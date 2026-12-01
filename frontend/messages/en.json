@@ -1061,6 +1061,12 @@
       "enable_label": "Allow Public Self-Service Signup",
       "enable_description": "When enabled, unauthenticated visitors can create their own realm and become its admin."
     },
+    "welcome_email": {
+      "title": "Post-Signup Welcome Email",
+      "description": "Send one English welcome email to each new realm admin after successful self-service signup. The operator contact address is used as Reply-To when configured; without it the email is sent with no Reply-To header. Changes only affect future signups — sent emails are neither re-sent nor recalled.",
+      "enable_label": "Send Welcome Email After Signup",
+      "enable_description": "When enabled, a welcome email with the console entry and a quick-start guide is sent to the signup email after each successful self-service signup."
+    },
     "ldap": {
       "tab": "Corporate directory (LDAP)",
       "title": "Corporate directory (LDAP)",

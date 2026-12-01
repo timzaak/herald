@@ -1061,6 +1061,12 @@
       "enable_label": "允许公开自助开通",
       "enable_description": "开启后，未登录访客可自行创建 Realm 并成为其管理员。"
     },
+    "welcome_email": {
+      "title": "开通欢迎邮件",
+      "description": "自助开通成功后向新 Realm 管理员发送一封英文欢迎邮件；已配置运营者联系邮箱时以其作为 Reply-To，未配置时邮件不带 Reply-To 头发送。开关变更仅影响之后的开通，不补发、不撤回已发送邮件。",
+      "enable_label": "开通成功后发送欢迎邮件",
+      "enable_description": "开启后，每次自助开通成功都会向注册邮箱发送一封含控制台入口与快速上手指引的欢迎邮件。"
+    },
     "ldap": {
       "tab": "企业目录（LDAP）",
       "title": "企业目录（LDAP）",

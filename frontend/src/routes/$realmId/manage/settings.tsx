@@ -18,6 +18,7 @@ import { TOTPConfigForm as TOTPConfigFormComponent } from '@/components/realm-co
 import { PasskeyConfigForm as PasskeyConfigFormComponent } from '@/components/realm-config/passkey-config-form'
 import { RegistrationConfigForm as RegistrationConfigFormComponent } from '@/components/realm-config/registration-config-form'
 import { PlatformSignupConfigForm as PlatformSignupConfigFormComponent } from '@/components/realm-config/platform-signup-config-form'
+import { WelcomeEmailConfigForm as WelcomeEmailConfigFormComponent } from '@/components/realm-config/welcome-email-config-form'
 import { EmailConfigForm as EmailConfigFormComponent } from '@/components/realm-config/email-config-form'
 import { SmsConfigForm as SmsConfigFormComponent } from '@/components/realm-config/sms-config-form'
 import { LdapConfigForm as LdapConfigFormComponent } from '@/components/realm-config/ldap-config-form'
@@ -33,6 +34,7 @@ import type {
   TOTPConfigForm,
   RegistrationConfigForm,
   PlatformSignupConfigForm,
+  WelcomeEmailConfigForm,
   EmailConfigForm,
   SmsConfigForm,
   PhoneLoginConfigForm,
@@ -46,10 +48,12 @@ import {
   parseTOTPConfig,
   parseRegistrationConfig,
   parsePlatformSignupConfig,
+  parseWelcomeEmailConfig,
   parseEmailConfig,
   buildTOTPConfigRequest,
   buildRegistrationConfigRequest,
   buildPlatformSignupConfigRequest,
+  buildWelcomeEmailConfigRequest,
   buildEmailConfigRequest,
   parseSmsConfig,
   buildSmsConfigRequest,
@@ -568,6 +572,8 @@ export function SettingsPage() {
   // Platform self-service signup is an admin-realm-only switch (DEC-001/009).
   // Parsed unconditionally; the tab/UI is gated on `realmId === 'admin'`.
   const platformSignupConfig = parsePlatformSignupConfig(configs || [])
+  // US-WE-002: admin-realm-only switch, gated with the platform-signup tab below.
+  const welcomeEmailConfig = parseWelcomeEmailConfig(configs || [])
 
   // Derive Passkey form values from the dedicated endpoint response.
   // The API returns `userVerification` as a generic string; narrow it to the
@@ -611,6 +617,15 @@ export function SettingsPage() {
     }
 
     await mutation.mutateAsync(buildPlatformSignupConfigRequest(config)).catch(() => {})
+  }
+
+  async function saveWelcomeEmailConfig(config: WelcomeEmailConfigForm) {
+    if (!canUpdateConfig) {
+      toast.error(m['settings.config_modify_denied']())
+      return
+    }
+
+    await mutation.mutateAsync(buildWelcomeEmailConfigRequest(config)).catch(() => {})
   }
 
   async function saveEmailConfig(config: EmailConfigForm) {
@@ -932,12 +947,20 @@ export function SettingsPage() {
         </TabsContent>
         {realmId === ADMIN_REALM_ID && (
           <TabsContent value="platform-signup">
-            <PlatformSignupConfigFormComponent
-              initialConfig={platformSignupConfig}
-              onSave={savePlatformSignupConfig}
-              isLoading={isLoading}
-              disabled={!canUpdateConfig}
-            />
+            <div className="space-y-6">
+              <PlatformSignupConfigFormComponent
+                initialConfig={platformSignupConfig}
+                onSave={savePlatformSignupConfig}
+                isLoading={isLoading}
+                disabled={!canUpdateConfig}
+              />
+              <WelcomeEmailConfigFormComponent
+                initialConfig={welcomeEmailConfig}
+                onSave={saveWelcomeEmailConfig}
+                isLoading={isLoading}
+                disabled={!canUpdateConfig}
+              />
+            </div>
           </TabsContent>
         )}
       </Tabs>

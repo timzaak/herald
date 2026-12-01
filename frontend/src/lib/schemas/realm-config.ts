@@ -45,6 +45,10 @@ export const platformSignupConfigSchema = z.object({
   enabled: z.boolean(), // 是否允许公开自助开通 Realm
 })
 
+export const welcomeEmailConfigSchema = z.object({
+  enabled: z.boolean(),
+})
+
 // Email 配置 Schema
 export const emailConfigSchema = z.object({
   provider: z.enum(['resend', 'smtp']),
@@ -217,6 +221,7 @@ export type PasskeyConfigForm = z.infer<typeof passkeyConfigSchema>
 export type EmailOtpConfigForm = z.infer<typeof emailOtpConfigSchema>
 export type RegistrationConfigForm = z.infer<typeof registrationConfigSchema>
 export type PlatformSignupConfigForm = z.infer<typeof platformSignupConfigSchema>
+export type WelcomeEmailConfigForm = z.infer<typeof welcomeEmailConfigSchema>
 export type EmailConfigForm = z.infer<typeof emailConfigSchema>
 export type SmsConfigForm = z.infer<typeof smsConfigSchema>
 export type PhoneLoginConfigForm = z.infer<typeof phoneLoginConfigSchema>

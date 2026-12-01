@@ -10,6 +10,7 @@ import {
   type TOTPConfigForm,
   type RegistrationConfigForm,
   type PlatformSignupConfigForm,
+  type WelcomeEmailConfigForm,
   type EmailConfigForm,
   type SmsConfigForm,
   type WhiteLabelConfigForm,
@@ -81,6 +82,16 @@ export function parsePlatformSignupConfig(
   }
 }
 
+/** US-WE-002: a missing row reads as false (fail-closed). */
+export function parseWelcomeEmailConfig(configs: RealmConfigResponse[]): WelcomeEmailConfigForm {
+  const enabledConfig = configs.find(
+    (c) => c.configType === 'welcome_email' && c.configKey === 'enabled'
+  )
+  return {
+    enabled: enabledConfig?.configValue === 'true',
+  }
+}
+
 /**
  * Builds TOTP config request for upsert operation
  * Converts frontend camelCase to backend snake_case
@@ -128,6 +139,18 @@ export function buildPlatformSignupConfigRequest(config: PlatformSignupConfigFor
   return [
     {
       configType: 'platform_signup' as const,
+      configKey: 'enabled',
+      configValue: config.enabled ? 'true' : 'false',
+      isSecret: false,
+      enabled: true,
+    },
+  ]
+}
+
+export function buildWelcomeEmailConfigRequest(config: WelcomeEmailConfigForm) {
+  return [
+    {
+      configType: 'welcome_email' as const,
       configKey: 'enabled',
       configValue: config.enabled ? 'true' : 'false',
       isSecret: false,
