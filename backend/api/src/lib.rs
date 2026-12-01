@@ -510,6 +510,13 @@ pub async fn build_app_state_with_migrations(
         .await
         .map_err(|e| anyhow::anyhow!("Failed to seed platform signup toggle: {e}"))?;
 
+    // Seed the welcome-email switch (default ON — the operator's outbound
+    // channel must work out of the box). The reply-to address is deliberately
+    // not seeded: it is operator-specific, set via the configs API.
+    ensure_welcome_email_defaults(pg_pool)
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to seed welcome email defaults: {e}"))?;
+
     // Build final state once, then call init functions
     let startup_time = std::time::Instant::now();
     let api_key_cache = ApiKeyCache::new(redis_manager.clone().into());
@@ -726,6 +733,23 @@ async fn ensure_platform_signup_default(pool: &sqlx::PgPool) -> anyhow::Result<(
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, is_secret, enabled, metadata)
          VALUES ('admin', 'platform_signup', 'enabled', 'false', false, true, '{}'::jsonb)
+         ON CONFLICT (realm_id, config_type, config_key) DO NOTHING",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Seed the welcome-email switch as enabled.
+///
+/// Idempotent: only inserts when the `(admin, welcome_email, enabled)` row is
+/// absent, so an admin flipping the switch is never overwritten. `enabled`
+/// (row-active) and `config_value` (the switch value) are independent axes,
+/// same as every other toggle row.
+async fn ensure_welcome_email_defaults(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, is_secret, enabled, metadata)
+         VALUES ('admin', 'welcome_email', 'enabled', 'true', false, true, '{}'::jsonb)
          ON CONFLICT (realm_id, config_type, config_key) DO NOTHING",
     )
     .execute(pool)

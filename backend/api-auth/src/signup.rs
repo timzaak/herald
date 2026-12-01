@@ -6,8 +6,10 @@ use axum::{
 use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
     ClientIp, is_email_configured, is_email_verification_required, is_platform_signup_enabled,
-    normalize_email, rate_limit_hit, user_agent_from_headers, verify_turnstile_for_client_app,
+    is_welcome_email_enabled, normalize_email, rate_limit_hit, user_agent_from_headers,
+    verify_turnstile_for_client_app,
 };
+use herald_api_base::application::http::common::public_helper::realm_public_url;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
@@ -18,7 +20,7 @@ use herald_core::domain::audit::{
 use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::client::{ADMIN_WEB_CONSOLE_CLIENT_ID, ports::ClientService};
 use herald_core::domain::realm::{
-    ADMIN_REALM_ID, CreateRealmRequest, InitialAdminUser, RealmService,
+    ADMIN_REALM_ID, CreateRealmRequest, InitialAdminUser, Realm, RealmService,
 };
 use herald_core::domain::security_constants::{
     EMAIL_VERIFICATION_CODE_TTL_SECONDS, SIGNUP_CODE_REQUEST_EMAIL_RATE_LIMIT,
@@ -26,7 +28,7 @@ use herald_core::domain::security_constants::{
 };
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::infrastructure::authentication::RedisBrowserTokenService;
-use herald_core::third::email::EmailService;
+use herald_core::third::email::{EmailService, WelcomeEmailContext};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
@@ -257,6 +259,10 @@ pub async fn signup(
     )
     .await;
 
+    // 7.5 Best-effort welcome email: never blocks or fails the signup. Runs
+    //     before the audit step below because that step consumes `email`.
+    dispatch_welcome_email(&state, &realm, &email).await;
+
     // Best-effort platform audit record (does not block the response).
     if let Err(e) = state
         .audit_event_repository
@@ -294,6 +300,55 @@ pub async fn signup(
         realm_id: realm.id.clone(),
         realm_name: realm.name.clone(),
     }))
+}
+
+/// Best-effort welcome mail for a successful platform signup: the gate reads,
+/// console-URL lookup and network send all run in a spawned fire-and-forget
+/// task whose failures are swallowed (read errors included), so the mail can
+/// never alter the signup result the visitor already received.
+async fn dispatch_welcome_email(state: &AppState, realm: &Realm, email: &str) {
+    let state = state.clone();
+    let realm_id = realm.id.clone();
+    let realm_name = realm.name.clone();
+    let to = email.to_string();
+    tokio::spawn(async move {
+        if !is_welcome_email_enabled(&state).await.unwrap_or(false) {
+            return;
+        }
+        // Separate log lines: a transient config-read failure must not grep
+        // like a deliberate "not configured" state.
+        match is_email_configured(&state, ADMIN_REALM_ID).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::info!(
+                    realm_id = %realm_id,
+                    "welcome email skipped: platform mail channel not configured"
+                );
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    realm_id = %realm_id,
+                    "welcome email skipped: failed to read platform mail channel config"
+                );
+                return;
+            }
+        }
+        let Ok(console_url) = realm_public_url(&state, &realm_id, "manage").await else {
+            return;
+        };
+        let ctx = WelcomeEmailContext {
+            realm_name,
+            realm_id: realm_id.clone(),
+            console_url,
+        };
+        if let Err(e) =
+            EmailService::send_welcome_email(&state.pool, ADMIN_REALM_ID, &to, &ctx).await
+        {
+            tracing::warn!(error = %e, realm_id = %ctx.realm_id, "welcome email delivery failed");
+        }
+    });
 }
 
 /// Email the 6-digit verification code the signup flow will later consume.

@@ -83,17 +83,21 @@ fn reject_phone_login_config(config_type: &ConfigType) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The platform self-service signup switch is an admin-realm-only config row
-/// (realm-create PRD §4.1); the signup flow reads it exclusively from the
-/// admin realm. Other realms must not write rows of this type — they would
+/// The platform-owned config switches (self-service signup, welcome email)
+/// are admin-realm-only rows; their flows read them exclusively from the
+/// admin realm. Other realms must not write rows of these types — they would
 /// be inert dirty data, so reject them at the API boundary.
-fn reject_non_admin_platform_signup(
+fn reject_non_admin_platform_config(
     realm_id: &str,
     config_type: &ConfigType,
 ) -> Result<(), ApiError> {
-    if matches!(config_type, ConfigType::PlatformSignup) && realm_id != ADMIN_REALM_ID {
+    if matches!(
+        config_type,
+        ConfigType::PlatformSignup | ConfigType::WelcomeEmail
+    ) && realm_id != ADMIN_REALM_ID
+    {
         return Err(ApiError::bad_request(
-            "platform_signup configuration is only valid on the admin realm",
+            "platform_signup / welcome_email configuration is only valid on the admin realm",
         ));
     }
     Ok(())
@@ -282,6 +286,29 @@ fn validate_sms_config_row(
     } else {
         Err(ApiError::bad_request(
             "SMS provider must be 'aliyun' or 'twilio'",
+        ))
+    }
+}
+
+/// Row-value validation for the welcome-email config: the `reply_to` value
+/// must parse as a mailbox under the SMTP send path's own grammar, so a
+/// stored address can never fail every later send (the failure this guards
+/// would otherwise surface only as a silent per-send warning and quietly
+/// kill the reply channel). `enabled` stays unvalidated — the read side is
+/// fail-closed, same as the platform signup toggle.
+fn validate_welcome_email_config_row(
+    config_type: &ConfigType,
+    config_key: &str,
+    config_value: &str,
+) -> Result<(), ApiError> {
+    if *config_type != ConfigType::WelcomeEmail || config_key != "reply_to" {
+        return Ok(());
+    }
+    if herald_core::third::email::is_smtp_parsable_address(config_value) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(
+            "welcome_email reply_to must be a valid email address",
         ))
     }
 }
@@ -737,7 +764,7 @@ pub async fn upsert_realm_config(
     );
 
     let config_type = parse_config_type(payload.config_type)?;
-    reject_non_admin_platform_signup(&realm_id, &config_type)?;
+    reject_non_admin_platform_config(&realm_id, &config_type)?;
     reject_custom_domain_config(&config_type)?;
     reject_white_label_config(&config_type)?;
     reject_phone_login_config(&config_type)?;
@@ -793,6 +820,11 @@ pub async fn upsert_realm_config(
         &request.config_value,
     )?;
     validate_sms_config_row(
+        &request.config_type,
+        &request.config_key,
+        &request.config_value,
+    )?;
+    validate_welcome_email_config_row(
         &request.config_type,
         &request.config_key,
         &request.config_value,
@@ -895,7 +927,7 @@ pub async fn batch_upsert_realm_configs(
     let mut requests: Vec<UpsertRealmConfigRequest> = Vec::new();
     for r in payload.configs {
         let config_type = parse_config_type(r.config_type)?;
-        reject_non_admin_platform_signup(&realm_id, &config_type)?;
+        reject_non_admin_platform_config(&realm_id, &config_type)?;
         reject_custom_domain_config(&config_type)?;
         reject_white_label_config(&config_type)?;
         reject_phone_login_config(&config_type)?;
@@ -949,6 +981,7 @@ pub async fn batch_upsert_realm_configs(
     for r in &requests {
         validate_ldap_settings_row(&r.config_type, &r.config_key, &r.config_value)?;
         validate_sms_config_row(&r.config_type, &r.config_key, &r.config_value)?;
+        validate_welcome_email_config_row(&r.config_type, &r.config_key, &r.config_value)?;
     }
 
     for (index, req) in requests.iter().enumerate() {
@@ -1114,7 +1147,7 @@ pub async fn delete_realm_config(
     );
 
     let parsed_config_type = parse_config_type(config_type.clone())?;
-    reject_non_admin_platform_signup(&realm_id, &parsed_config_type)?;
+    reject_non_admin_platform_config(&realm_id, &parsed_config_type)?;
     reject_custom_domain_config(&parsed_config_type)?;
     reject_white_label_config(&parsed_config_type)?;
     ensure_provider_config_deletable(&state, &realm_id, &parsed_config_type).await?;

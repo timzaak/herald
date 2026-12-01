@@ -99,6 +99,10 @@ pub mod points;
 // Email config scenarios
 pub mod email_config_scenarios;
 
+// Post-signup welcome email switch + reply-to config scenarios
+// (welcome-email: US-WE-002).
+pub mod welcome_email_scenarios;
+
 // Credit Bucket scenarios
 pub mod credit_bucket;
 

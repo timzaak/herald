@@ -551,27 +551,49 @@ pub async fn is_email_verification_required(
 /// endpoint must refuse to provision, so an unconfigured deployment never
 /// accidentally opens self-service to the public internet.
 pub async fn is_platform_signup_enabled(state: &AppState) -> Result<bool, ApiError> {
+    admin_realm_bool_config(state, "platform_signup", "platform signup").await
+}
+
+/// Fail-closed read of an admin-realm boolean config switch: the
+/// `enabled`/`config_value` row for `config_type` must exist, be row-enabled,
+/// and carry a true-ish value (`parse_bool` spellings), otherwise "off".
+/// Surrounding whitespace is ignored so a stored `" true "` reads as on; the
+/// spelling set itself stays strict.
+async fn admin_realm_bool_config(
+    state: &AppState,
+    config_type: &str,
+    log_label: &str,
+) -> Result<bool, ApiError> {
     let row = sqlx::query_as::<_, (String,)>(
         "SELECT config_value FROM realm_config
-         WHERE realm_id = $1 AND config_type = 'platform_signup' AND config_key = 'enabled' AND enabled = true",
+         WHERE realm_id = $1 AND config_type = $2 AND config_key = 'enabled' AND enabled = true",
     )
     .bind(herald_core::domain::realm::ADMIN_REALM_ID)
+    .bind(config_type)
     .fetch_optional(&state.pool)
     .await
     .map_err(|e| {
-        tracing::error!("Failed to query platform signup config: {e}");
-        ApiError::internal("Failed to query platform signup config")
+        tracing::error!("Failed to query {log_label} config: {e}");
+        ApiError::internal(format!("Failed to query {log_label} config"))
     })?;
 
+    // fail-closed: missing row => disabled
     let enabled = row
-        .and_then(|(value,)| match value.to_lowercase().as_str() {
-            "true" | "1" | "yes" => Some(true),
-            "false" | "0" | "no" => Some(false),
-            _ => None,
+        .and_then(|(value,)| {
+            crate::application::http::common::public_helper::parse_bool(value.trim())
         })
-        .unwrap_or(false); // fail-closed: missing row => disabled
+        .unwrap_or(false);
 
     Ok(enabled)
+}
+
+/// Check whether the post-signup welcome email is enabled.
+///
+/// Fail-closed like the platform signup toggle: a missing or non-true
+/// `welcome_email` / `enabled` row means no mail goes out. Independent of the
+/// `platform_signup` toggle — neither read consults the other.
+pub async fn is_welcome_email_enabled(state: &AppState) -> Result<bool, ApiError> {
+    admin_realm_bool_config(state, "welcome_email", "welcome email").await
 }
 
 /// Check if email is configured for a realm

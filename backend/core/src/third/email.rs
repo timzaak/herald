@@ -4,10 +4,6 @@ use herald_domain::telemetry::external_http::timed_external_http_span;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-// ---------------------------------------------------------------------------
-// EmailProvider trait
-// ---------------------------------------------------------------------------
-
 /// Trait abstracting email delivery backends.
 ///
 /// Implementors must be `Send + Sync` so they can be stored in shared state.
@@ -18,6 +14,7 @@ pub trait EmailProvider: Send + Sync {
         subject: &str,
         text: &str,
         html: &str,
+        reply_to: Option<&str>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
@@ -35,6 +32,10 @@ pub enum EmailTemplateKind {
     /// Self-service realm-signup verification code. Same `{{code}}`
     /// variable family as the OTP login mail.
     SignupVerify,
+    /// Post-signup welcome mail sent to the new realm admin. Action-URL
+    /// family plus the welcome-only variables (`realm_name`, `realm_id`,
+    /// `contact_email`); never carries `{{code}}`.
+    Welcome,
 }
 
 impl EmailTemplateKind {
@@ -46,6 +47,7 @@ impl EmailTemplateKind {
             Self::EmailChanged => "email_changed",
             Self::LoginOtp => "login_otp",
             Self::SignupVerify => "signup_verify",
+            Self::Welcome => "welcome",
         }
     }
 
@@ -71,9 +73,35 @@ struct RenderedEmail {
     html: String,
 }
 
-// ---------------------------------------------------------------------------
-// ResendClient (HTTP-based, wraps existing Resend API logic)
-// ---------------------------------------------------------------------------
+/// Values only the `welcome` kind may reference. Built internally by
+/// `send_welcome_email`; `contact_email` comes from the admin realm's
+/// `welcome_email/reply_to` config row ("" when unset).
+struct WelcomeTemplateVars {
+    realm_name: String,
+    realm_id: String,
+    contact_email: String,
+}
+
+/// Handler-built context for one welcome send (no contact/reply_to knowledge).
+pub struct WelcomeEmailContext {
+    pub realm_name: String,
+    pub realm_id: String,
+    /// Rendered as the template's `{{action_url}}` variable.
+    pub console_url: String,
+}
+
+/// Apply one channel transform to every welcome variable value, keeping the
+/// per-channel builds (subject scrub / html escape) a single call each.
+fn map_welcome_vars(
+    welcome: Option<&WelcomeTemplateVars>,
+    map: impl Fn(&str) -> String,
+) -> Option<WelcomeTemplateVars> {
+    welcome.map(|w| WelcomeTemplateVars {
+        realm_name: map(&w.realm_name),
+        realm_id: map(&w.realm_id),
+        contact_email: map(&w.contact_email),
+    })
+}
 
 /// Wall-clock bound for one outbound email delivery (Resend HTTP or the full
 /// SMTP dialogue). Generous for slow-but-alive providers, finite for silent
@@ -94,6 +122,8 @@ struct SendEmailRequest<'a> {
     subject: &'a str,
     text: &'a str,
     html: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<&'a str>,
 }
 
 impl ResendClient {
@@ -124,13 +154,21 @@ impl ResendClient {
 ///
 /// Returns an error if the API request fails or returns a non-success status.
 impl EmailProvider for ResendClient {
-    async fn send(&self, to: &str, subject: &str, text: &str, html: &str) -> anyhow::Result<()> {
+    async fn send(
+        &self,
+        to: &str,
+        subject: &str,
+        text: &str,
+        html: &str,
+        reply_to: Option<&str>,
+    ) -> anyhow::Result<()> {
         let body = SendEmailRequest {
             from: &self.from,
             to: vec![to],
             subject,
             text,
             html,
+            reply_to,
         };
 
         // external.http span + duration histogram. Host-only
@@ -155,10 +193,6 @@ impl EmailProvider for ResendClient {
         Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// SmtpEmailProvider (uses lettre crate)
-// ---------------------------------------------------------------------------
 
 /// TLS mode for SMTP connections.
 pub enum SmtpEncryption {
@@ -203,16 +237,28 @@ impl SmtpEmailProvider {
 ///
 /// Returns an error if the message cannot be built or the SMTP delivery fails.
 impl EmailProvider for SmtpEmailProvider {
-    async fn send(&self, to: &str, subject: &str, text: &str, html: &str) -> anyhow::Result<()> {
+    async fn send(
+        &self,
+        to: &str,
+        subject: &str,
+        text: &str,
+        html: &str,
+        reply_to: Option<&str>,
+    ) -> anyhow::Result<()> {
         use lettre::message::{Mailbox, MultiPart};
         use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
         let from_mailbox: Mailbox = self.from_address.parse()?;
         let to_mailbox: Mailbox = to.parse()?;
 
-        let email = Message::builder()
-            .from(from_mailbox)
-            .to(to_mailbox)
+        let builder = Message::builder().from(from_mailbox).to(to_mailbox);
+        let builder = match reply_to {
+            // An unparseable reply_to surfaces as a send failure (best-effort
+            // callers trace it) rather than a silently dropped header.
+            Some(addr) => builder.reply_to(addr.parse::<Mailbox>()?),
+            None => builder,
+        };
+        let email = builder
             .subject(subject)
             .multipart(MultiPart::alternative_plain_html(
                 text.to_string(),
@@ -259,10 +305,6 @@ impl EmailProvider for SmtpEmailProvider {
     }
 }
 
-// ---------------------------------------------------------------------------
-// EmailProviderKind (enum dispatch to avoid dyn)
-// ---------------------------------------------------------------------------
-
 /// Enum-dispatched email provider, avoiding the need for `Box<dyn EmailProvider>`.
 pub enum EmailProviderKind {
     Resend(ResendClient),
@@ -270,17 +312,20 @@ pub enum EmailProviderKind {
 }
 
 impl EmailProvider for EmailProviderKind {
-    async fn send(&self, to: &str, subject: &str, text: &str, html: &str) -> anyhow::Result<()> {
+    async fn send(
+        &self,
+        to: &str,
+        subject: &str,
+        text: &str,
+        html: &str,
+        reply_to: Option<&str>,
+    ) -> anyhow::Result<()> {
         match self {
-            Self::Resend(p) => p.send(to, subject, text, html).await,
-            Self::Smtp(p) => p.send(to, subject, text, html).await,
+            Self::Resend(p) => p.send(to, subject, text, html, reply_to).await,
+            Self::Smtp(p) => p.send(to, subject, text, html, reply_to).await,
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// EmailConfig — parsed realm email configuration
-// ---------------------------------------------------------------------------
 
 /// Parsed email configuration extracted from realm_config key-value entries.
 pub struct EmailConfig {
@@ -351,10 +396,6 @@ impl EmailConfig {
     }
 }
 
-// ---------------------------------------------------------------------------
-// EmailConfigStatus — result of checking email configuration completeness
-// ---------------------------------------------------------------------------
-
 /// Status of email configuration for a realm.
 #[derive(Debug, Clone, Serialize)]
 pub struct EmailConfigStatus {
@@ -367,10 +408,6 @@ pub struct EmailConfigStatus {
     /// List of config keys that are missing or empty.
     pub missing_fields: Vec<String>,
 }
-
-// ---------------------------------------------------------------------------
-// EmailService — reads per-realm email config from realm_config, sends email
-// ---------------------------------------------------------------------------
 
 /// Stateless service for reading email configuration from `realm_config` and
 /// sending emails through the appropriate provider.
@@ -452,6 +489,7 @@ impl EmailService {
             action_url,
             locale.unwrap_or("en"),
             code,
+            None,
         )
         .await?;
         Self::send_email(
@@ -472,8 +510,19 @@ impl EmailService {
         action_url: &str,
         locale: &str,
         code: Option<&str>,
+        welcome: Option<&WelcomeTemplateVars>,
     ) -> anyhow::Result<RenderedEmail> {
-        let brand_name = resolve_realm_brand(pool, realm_id).await?;
+        // The welcome mail speaks for the platform, not the admin realm:
+        // the realm's seeded name ("Admin") is an internal identifier, so
+        // the brand falls back straight to "Herald" instead of the realm name.
+        let brand_name = if kind == EmailTemplateKind::Welcome {
+            resolve_platform_brand(pool, realm_id).await?
+        } else {
+            resolve_realm_brand(pool, realm_id).await?
+        };
+        if kind == EmailTemplateKind::Welcome && welcome.is_none() {
+            anyhow::bail!("welcome email rendered without welcome variables");
+        }
 
         let localized_type = format!("{}:{locale}", kind.as_str());
         let stored = sqlx::query_scalar::<_, String>(
@@ -503,14 +552,27 @@ impl EmailService {
         validate_template_variables(&template.text, kind)?;
         validate_template_variables(&template.html, kind)?;
 
+        // Channel treatment per variable: the subject scrubs CR/LF (header
+        // injection), the html body escapes markup; the text body renders
+        // values raw, matching how brand/action_url/code were handled before.
+        let subject_welcome = map_welcome_vars(welcome, |value| value.replace(['\r', '\n'], " "));
+        let html_welcome = map_welcome_vars(welcome, escape_html);
+
         let subject_brand = brand_name.replace(['\r', '\n'], " ");
-        let subject = render_template(&template.subject, &subject_brand, action_url, code);
-        let text = render_template(&template.text, &brand_name, action_url, code);
+        let subject = render_template(
+            &template.subject,
+            &subject_brand,
+            action_url,
+            code,
+            subject_welcome.as_ref(),
+        );
+        let text = render_template(&template.text, &brand_name, action_url, code, welcome);
         let html = render_template(
             &template.html,
             &escape_html(&brand_name),
             &escape_html(action_url),
             &escape_html(code),
+            html_welcome.as_ref(),
         );
         Ok(RenderedEmail {
             subject,
@@ -659,6 +721,21 @@ impl EmailService {
         text: &str,
         html: &str,
     ) -> anyhow::Result<()> {
+        Self::send_email_with_reply_to(pool, realm_id, to, subject, text, html, None).await
+    }
+
+    /// Same as [`Self::send_email`] plus an optional Reply-To header.
+    /// Existing callers route through `send_email` with `None`, so every
+    /// pre-existing mail goes out byte-identical.
+    pub async fn send_email_with_reply_to(
+        pool: &PgPool,
+        realm_id: &str,
+        to: &str,
+        subject: &str,
+        text: &str,
+        html: &str,
+        reply_to: Option<&str>,
+    ) -> anyhow::Result<()> {
         let cfg = Self::read_email_config(pool, realm_id).await?;
 
         let Some(cfg) = cfg else {
@@ -672,10 +749,110 @@ impl EmailService {
         }
 
         let provider = cfg.build_provider()?;
-        provider.send(to, subject, text, html).await?;
+        provider.send(to, subject, text, html, reply_to).await?;
 
         Ok(())
     }
+
+    /// Send the post-signup welcome mail through the platform (admin) realm's
+    /// mail channel + template store. Renders `kind = Welcome` with
+    /// `action_url = console_url`, attaches Reply-To from the admin realm's
+    /// `welcome_email/reply_to` row (`None` => no header), and shares
+    /// `send_email`'s fail-open semantics: silent `Ok(())` when the platform
+    /// realm has no usable email config.
+    pub async fn send_welcome_email(
+        pool: &PgPool,
+        platform_realm_id: &str,
+        to: &str,
+        ctx: &WelcomeEmailContext,
+    ) -> anyhow::Result<()> {
+        let reply_to = read_welcome_reply_to(pool, platform_realm_id).await?;
+        let vars = WelcomeTemplateVars {
+            realm_name: ctx.realm_name.clone(),
+            realm_id: ctx.realm_id.clone(),
+            contact_email: reply_to.as_deref().unwrap_or("").to_string(),
+        };
+        let message = Self::render_email(
+            pool,
+            platform_realm_id,
+            EmailTemplateKind::Welcome,
+            &ctx.console_url,
+            // The welcome mail ships English-only; stored admin-realm
+            // templates still resolve via the `welcome:{locale}` mechanism.
+            "en",
+            None,
+            Some(&vars),
+        )
+        .await?;
+        Self::send_email_with_reply_to(
+            pool,
+            platform_realm_id,
+            to,
+            &message.subject,
+            &message.text,
+            &message.html,
+            reply_to.as_deref(),
+        )
+        .await
+    }
+}
+
+/// Write-side acceptance for operator reply addresses: an address is valid
+/// iff the SMTP transport can actually parse it into a mailbox — the same
+/// grammar the send path applies ([`SmtpEmailProvider::send`]'s
+/// `Mailbox::parse`), so a stored reply_to can never fail every later send.
+pub fn is_smtp_parsable_address(value: &str) -> bool {
+    value.parse::<lettre::message::Mailbox>().is_ok()
+}
+
+/// Admin realm `welcome_email/reply_to` row (enabled rows only); a missing or
+/// blank row yields `None`, and the mail goes out without the Reply-To header.
+async fn read_welcome_reply_to(pool: &PgPool, realm_id: &str) -> anyhow::Result<Option<String>> {
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT config_value FROM realm_config
+         WHERE realm_id = $1 AND config_type = 'welcome_email'
+           AND config_key = 'reply_to' AND enabled = true",
+    )
+    .bind(realm_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row
+        .map(|(value,)| value)
+        .filter(|value| !value.trim().is_empty()))
+}
+
+/// The realm's white-label `brandName` (enabled `settings` row) when set and
+/// non-empty; `None` when the row is missing, malformed, or blank. Shared
+/// source of truth for every brand resolution below.
+async fn read_white_label_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result<Option<String>> {
+    let config = sqlx::query_scalar::<_, String>(
+        "SELECT config_value FROM realm_config
+         WHERE realm_id = $1 AND config_type = 'white_label'
+           AND config_key = 'settings' AND enabled = true",
+    )
+    .bind(realm_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(config
+        .as_deref()
+        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
+        .and_then(|value| {
+            value
+                .get("brandName")
+                .and_then(|name| name.as_str())
+                .map(str::to_owned)
+        })
+        .filter(|name| !name.trim().is_empty()))
+}
+
+/// Platform brand for the welcome mail: the white-label `brandName` when set
+/// and non-empty, else `"Herald"`. Skips the realm-name rung of
+/// [`resolve_realm_brand`] because the admin realm's seeded name is an
+/// internal identifier, not a brand.
+async fn resolve_platform_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result<String> {
+    Ok(read_white_label_brand(pool, realm_id)
+        .await?
+        .unwrap_or_else(|| "Herald".to_string()))
 }
 
 fn default_email_template(kind: EmailTemplateKind) -> StoredEmailTemplate {
@@ -708,6 +885,15 @@ fn default_email_template(kind: EmailTemplateKind) -> StoredEmailTemplate {
             "Your {{brand_name}} account email has been changed",
             "Sign in",
         ),
+        // Self-contained: the welcome mail carries the welcome-only variables
+        // and the docs quick-start link, so it does not ride the action-URL
+        // builder. Operators override it with a `welcome` (or
+        // `welcome:{locale}`) stored template.
+        EmailTemplateKind::Welcome => StoredEmailTemplate {
+            subject: "Welcome to {{brand_name}} — your realm {{realm_name}} is ready".to_string(),
+            text: "{{brand_name}}\n\nYour realm is ready. Here is everything in one place:\n\n- Realm: {{realm_name}} ({{realm_id}})\n- Admin console: {{action_url}}\n- Quick start guide: https://www.fornetcode.com/en/docs/getting-started\n\nNeed a hand? Just reply to this email — it goes straight to us ({{contact_email}}). We read every message.".to_string(),
+            html: "<p>{{brand_name}}</p><p>Your realm is ready. Here is everything in one place:</p><ul><li>Realm: {{realm_name}} ({{realm_id}})</li><li>Admin console: <a href=\"{{action_url}}\">Open your admin console</a></li><li>Quick start guide: <a href=\"https://www.fornetcode.com/en/docs/getting-started\">Getting started</a></li></ul><p>Need a hand? Just reply to this email — it goes straight to us ({{contact_email}}). We read every message.</p>".to_string(),
+        },
     }
 }
 
@@ -734,6 +920,9 @@ fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyho
         let legal = match variable {
             "brand_name" | "action_url" => true,
             "code" => kind.allows_code(),
+            // Welcome-only variables: only the welcome kind may reference
+            // them, so other templates fail loud instead of rendering empty.
+            "realm_name" | "realm_id" | "contact_email" => kind == EmailTemplateKind::Welcome,
             _ => false,
         };
         if !legal {
@@ -754,29 +943,18 @@ pub async fn resolve_realm_brand(pool: &PgPool, realm_id: &str) -> anyhow::Resul
         .fetch_optional(pool)
         .await?
         .unwrap_or_else(|| "Herald".to_string());
-    let config = sqlx::query_scalar::<_, String>(
-        "SELECT config_value FROM realm_config
-         WHERE realm_id = $1 AND config_type = 'white_label'
-           AND config_key = 'settings' AND enabled = true",
-    )
-    .bind(realm_id)
-    .fetch_optional(pool)
-    .await?;
-    let brand_name = config
-        .as_deref()
-        .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
-        .and_then(|value| {
-            value
-                .get("brandName")
-                .and_then(|name| name.as_str())
-                .map(str::to_owned)
-        })
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(realm_name);
-    Ok(brand_name)
+    Ok(read_white_label_brand(pool, realm_id)
+        .await?
+        .unwrap_or(realm_name))
 }
 
-fn render_template(template: &str, brand_name: &str, action_url: &str, code: &str) -> String {
+fn render_template(
+    template: &str,
+    brand_name: &str,
+    action_url: &str,
+    code: &str,
+    welcome: Option<&WelcomeTemplateVars>,
+) -> String {
     let mut output = String::with_capacity(template.len());
     let mut remainder = template;
     while let Some(start) = remainder.find("{{") {
@@ -790,6 +968,9 @@ fn render_template(template: &str, brand_name: &str, action_url: &str, code: &st
             "brand_name" => brand_name,
             "action_url" => action_url,
             "code" => code,
+            "realm_name" => welcome.map(|w| w.realm_name.as_str()).unwrap_or(""),
+            "realm_id" => welcome.map(|w| w.realm_id.as_str()).unwrap_or(""),
+            "contact_email" => welcome.map(|w| w.contact_email.as_str()).unwrap_or(""),
             _ => "",
         });
         remainder = &after[end + 2..];
@@ -818,6 +999,7 @@ mod template_tests {
             "Acme",
             "https://example.test/action",
             "",
+            None,
         );
         assert_eq!(rendered, "Acme: https://example.test/action");
     }
@@ -850,6 +1032,7 @@ mod template_tests {
             &escape_html("<Acme & Co>"),
             &escape_html("https://example.test/?a=1&b=2"),
             "",
+            None,
         );
         assert!(rendered.contains("&lt;Acme &amp; Co&gt;"));
         assert!(rendered.contains("a=1&amp;b=2"));
@@ -894,6 +1077,7 @@ mod template_tests {
             &escape_html("Acme"),
             "",
             &escape_html("654321"),
+            None,
         );
         assert!(rendered.contains("654321"));
     }
@@ -919,6 +1103,7 @@ mod template_tests {
             &escape_html("Acme"),
             "",
             &escape_html("765432"),
+            None,
         );
         assert!(rendered.contains("765432"));
         // Code-variable legality is per-kind: SignupVerify may use {{code}},
@@ -984,6 +1169,7 @@ mod template_tests {
             "https://example.test/a?x=1&y=2",
             "zh-CN",
             None,
+            None,
         )
         .await
         .unwrap();
@@ -998,12 +1184,247 @@ mod template_tests {
             "https://example.test/b",
             "zh-CN",
             None,
+            None,
         )
         .await
         .unwrap();
         assert_eq!(other_message.subject, "global localized");
         assert!(other_message.text.contains("Realm B"));
         assert!(!other_message.text.contains("Brand A"));
+
+        handle.teardown().await;
+    }
+
+    #[test]
+    fn welcome_default_template_is_english_with_welcome_variables_only() {
+        // The welcome mail is the platform's outbound reachability: it must
+        // render every content element the product promises (realm identity,
+        // console entry, docs quick start, operator contact) and stay inside
+        // the welcome variable whitelist. A regression to the action-URL
+        // family would drop the realm/contact content; a stray {{code}} would
+        // fail validation and kill the send.
+        let template = default_email_template(EmailTemplateKind::Welcome);
+        for body in [&template.subject, &template.text, &template.html] {
+            assert!(!body.contains("{{code}}"));
+        }
+        for body in [&template.text, &template.html] {
+            for variable in [
+                "{{brand_name}}",
+                "{{action_url}}",
+                "{{realm_name}}",
+                "{{realm_id}}",
+                "{{contact_email}}",
+            ] {
+                assert!(
+                    body.contains(variable),
+                    "welcome template missing {variable}"
+                );
+            }
+        }
+        // The subject stays a one-line mail header: brand + realm identity,
+        // no URL payload.
+        assert!(template.subject.contains("{{brand_name}}"));
+        assert!(template.subject.contains("{{realm_name}}"));
+        assert!(!template.subject.contains("{{action_url}}"));
+        assert!(
+            template
+                .text
+                .contains("https://www.fornetcode.com/en/docs/getting-started")
+        );
+        assert!(
+            template
+                .html
+                .contains("https://www.fornetcode.com/en/docs/getting-started")
+        );
+        validate_template_variables(&template.subject, EmailTemplateKind::Welcome).unwrap();
+        validate_template_variables(&template.text, EmailTemplateKind::Welcome).unwrap();
+        validate_template_variables(&template.html, EmailTemplateKind::Welcome).unwrap();
+    }
+
+    #[test]
+    fn welcome_variables_are_illegal_outside_the_welcome_kind() {
+        // Variable legality is per-kind: the welcome-only variables must fail
+        // loud for every other template kind instead of rendering empty.
+        for kind in [
+            EmailTemplateKind::VerifyEmail,
+            EmailTemplateKind::ResetPassword,
+            EmailTemplateKind::ChangeEmail,
+            EmailTemplateKind::EmailChanged,
+            EmailTemplateKind::LoginOtp,
+            EmailTemplateKind::SignupVerify,
+        ] {
+            assert!(
+                validate_template_variables("{{realm_name}}", kind).is_err(),
+                "{kind:?} templates must not accept welcome variables"
+            );
+            assert!(validate_template_variables("{{contact_email}}", kind).is_err());
+        }
+        assert!(validate_template_variables("{{realm_id}}", EmailTemplateKind::Welcome).is_ok());
+    }
+
+    #[tokio::test]
+    async fn welcome_render_prefers_stored_template_and_neutralizes_injection() {
+        // realm_name is raw user input (no charset restriction): a CR/LF in
+        // the subject would inject mail headers and a <script> in the html
+        // body would ride into the reader's client, so both channels must
+        // neutralize it. The stored admin-realm `welcome` template must win
+        // over the builtin default (same fallback order as every kind).
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "email-welcome-realm";
+        sqlx::query(
+            "INSERT INTO email_templates (realm_id, type, content) VALUES ($1, 'welcome', $2)",
+        )
+        .bind(realm_id)
+        .bind(
+            serde_json::json!({
+                "subject": "Stored {{brand_name}} mail for {{realm_name}}",
+                "text": "Realm {{realm_name}} ({{realm_id}}) reply to {{contact_email}}",
+                "html": "<p>{{realm_name}}</p><a href=\"{{action_url}}\">console</a><p>{{contact_email}}</p>"
+            })
+            .to_string(),
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let vars = WelcomeTemplateVars {
+            realm_name: "Evil\r\nBcc: victim@example.test<script>".to_string(),
+            realm_id: "realm-123".to_string(),
+            contact_email: "operator@example.test".to_string(),
+        };
+        let message = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::Welcome,
+            "https://console.example.test/manage",
+            "en",
+            None,
+            Some(&vars),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            message.subject.contains("Stored"),
+            "stored template must win"
+        );
+        assert!(!message.subject.contains('\r'));
+        assert!(!message.subject.contains('\n'));
+        // Each CR and LF becomes its own space, so the header line stays
+        // unfoldable.
+        assert!(
+            message
+                .subject
+                .contains("Evil  Bcc: victim@example.test<script>")
+        );
+        assert!(message.html.contains("&lt;script&gt;"));
+        assert!(!message.html.contains("<script>"));
+        assert!(
+            message
+                .text
+                .contains("Evil\r\nBcc: victim@example.test<script>")
+        );
+        assert!(message.text.contains("operator@example.test"));
+
+        handle.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn welcome_reply_to_reads_only_enabled_nonblank_rows() {
+        // The Reply-To header is the product's reply channel: an absent or
+        // disabled row must drop the header (None), not send to a stale or
+        // half-removed address.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "email-welcome-realm";
+
+        assert!(
+            read_welcome_reply_to(&pool, realm_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        sqlx::query(
+            "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+             VALUES ($1, 'welcome_email', 'reply_to', 'operator@example.test', false)",
+        )
+        .bind(realm_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(
+            read_welcome_reply_to(&pool, realm_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        sqlx::query("UPDATE realm_config SET enabled = true WHERE realm_id = $1")
+            .bind(realm_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            read_welcome_reply_to(&pool, realm_id).await.unwrap(),
+            Some("operator@example.test".to_string())
+        );
+
+        handle.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn welcome_send_gates_follow_email_config_fail_open_and_real_send_attempt() {
+        // send_welcome_email keeps send_email's fail-open contract: with no
+        // email config rows the send is a silent Ok (best-effort, never a
+        // surfaced error). With a config pointing at a refused port, the
+        // error proves the mail got past rendering and the config gates all
+        // the way to a real provider send attempt — offline deterministic.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "email-welcome-realm";
+        let ctx = WelcomeEmailContext {
+            realm_name: "Acme".to_string(),
+            realm_id: "acme".to_string(),
+            console_url: "https://console.example.test/manage".to_string(),
+        };
+
+        EmailService::send_welcome_email(&pool, realm_id, "admin@example.test", &ctx)
+            .await
+            .unwrap();
+
+        for (key, value) in [
+            ("provider", "smtp"),
+            ("from_address", "platform@example.test"),
+            ("smtp_host", "127.0.0.1"),
+            ("smtp_port", "9"),
+            ("smtp_username", "user"),
+            ("smtp_password", "pass"),
+        ] {
+            sqlx::query(
+                "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+                 VALUES ($1, 'email', $2, $3, true)",
+            )
+            .bind(realm_id)
+            .bind(key)
+            .bind(value)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+             VALUES ($1, 'welcome_email', 'reply_to', 'operator@example.test', true)",
+        )
+        .bind(realm_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert!(
+            EmailService::send_welcome_email(&pool, realm_id, "admin@example.test", &ctx)
+                .await
+                .is_err(),
+            "an unreachable SMTP channel must surface as Err, proving the send attempt happened"
+        );
 
         handle.teardown().await;
     }

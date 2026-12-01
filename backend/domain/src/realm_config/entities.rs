@@ -507,6 +507,20 @@ pub enum ConfigType {
     /// SMS channel (`ConfigType::Sms`) is fully configured; missing/malformed
     /// rows read as disabled.
     PhoneLogin,
+
+    /// Post-signup welcome email switch + operator reply-to (admin realm only)
+    ///
+    /// Stored as two rows reusing the `realm_config` KV table (no DDL):
+    /// - config_key: `enabled` — `"true"` | `"false"`; fail-closed read
+    ///   (missing row = off), deployment seeds it ON
+    /// - config_key: `reply_to` — operator contact email; drives the welcome
+    ///   mail's Reply-To header and its `{{contact_email}}` template variable
+    /// - is_secret: false
+    ///
+    /// Writes from non-admin realms are rejected with 400 (same rule as
+    /// `PlatformSignup`) — the signup flow reads these rows exclusively from
+    /// the admin realm.
+    WelcomeEmail,
 }
 
 impl From<String> for ConfigType {
@@ -537,6 +551,7 @@ impl ConfigType {
             "ldap" => ConfigType::Ldap,
             "sms" => ConfigType::Sms,
             "phone_login" => ConfigType::PhoneLogin,
+            "welcome_email" => ConfigType::WelcomeEmail,
             _ => return Err(format!("Invalid config type: {}", s)),
         };
         Ok(config_type)
@@ -567,6 +582,7 @@ impl ConfigType {
             ConfigType::Ldap => "ldap",
             ConfigType::Sms => "sms",
             ConfigType::PhoneLogin => "phone_login",
+            ConfigType::WelcomeEmail => "welcome_email",
         }
     }
 }
@@ -916,6 +932,27 @@ mod config_type_tests {
         // into Turnstile — it must resolve to PlatformSignup.
         let ct: ConfigType = "platform_signup".to_string().into();
         assert_eq!(ct, ConfigType::PlatformSignup);
+        assert_ne!(ct, ConfigType::Turnstile);
+    }
+
+    /// Post-signup welcome email: the canonical string is `welcome_email` and
+    /// must round-trip.
+    #[test]
+    fn welcome_email_round_trip() {
+        assert_eq!(ConfigType::WelcomeEmail.as_ref(), "welcome_email");
+        assert_eq!(String::from(ConfigType::WelcomeEmail), "welcome_email");
+        assert_eq!(
+            ConfigType::try_from_str("welcome_email").unwrap(),
+            ConfigType::WelcomeEmail
+        );
+        assert_eq!(
+            ConfigType::try_from_str("WELCOME_EMAIL").unwrap(),
+            ConfigType::WelcomeEmail
+        );
+        // The From<String> fallback quirk must NOT silently turn the welcome
+        // rows into Turnstile — they must resolve to WelcomeEmail.
+        let ct: ConfigType = "welcome_email".to_string().into();
+        assert_eq!(ct, ConfigType::WelcomeEmail);
         assert_ne!(ct, ConfigType::Turnstile);
     }
 

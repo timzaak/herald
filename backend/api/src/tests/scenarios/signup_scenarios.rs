@@ -7,11 +7,16 @@
 // - US-SR-001: 访客一次提交即开通新 realm，成为 realm-admin
 // - US-SR-002: 开通后立即获得新 realm 的 admin-web-console 会话
 // - US-SR-003: 自助开通的 realm 与手动创建一致（复用 create_realm 链路）
-// - US-SR-004: 平台开关控制入口可见性与开通（fail-closed）
+// - US-SR-004: 平台开关控制入口可见性与开通（fail-closed；开关值首尾空白按去
+//   空白解读，拼写集仍严格）
 // - US-SR-005: 自助开通邮箱验证（前置验证码）——email_code 端点门控
 //   （404/403/400 无通道）、发码 newest-wins、限流 429、signup 码校验
 //   （必填/错码/跨邮箱/单次消费/TTL）、无通道 fail-open、status 的
 //   emailVerificationRequired 组合翻转（docs/user-stories/core/realm-create.md 故事 5）。
+// - US-WE-001: welcome 邮件随 signup 触发的边界——开关开启 + 通道指向不可达
+//   SMTP 时注册仍 200 且会话照发（发送失败不阻塞不回滚）、开关缺失时注册
+//   无差异（fail-closed 不发送）、开关开启但无通道时注册无差异（fail-open
+//   跳过）。邮件内容/Reply-To/开关管理见 welcome_email_scenarios。
 //
 // Environment behaviour (design §6.1 / §7, P2):
 // - `RateLimitConfig.enforce_in_dev` defaults to `false`, so `rate_limit_hit`
@@ -67,6 +72,25 @@ async fn set_platform_signup_enabled(ctx: &TestContext, enabled: bool) {
     .execute(&ctx.app_state.pool)
     .await
     .expect("failed to set platform signup toggle");
+}
+
+/// Upsert an admin-realm boolean toggle row via SQL, shared by the per-toggle
+/// helpers (welcome email below; signup/verification keep their pre-existing
+/// copies). `config_value` is stored verbatim so tests can pin how the read
+/// side treats odd spellings; the conflict branch also restores row-level
+/// `enabled`, so toggling on works against a row the API wrote disabled.
+async fn set_admin_config_toggle(ctx: &TestContext, config_type: &str, config_value: &str) {
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, is_secret, enabled, metadata)
+         VALUES ('admin', $1, 'enabled', $2, false, true, '{}'::jsonb)
+         ON CONFLICT (realm_id, config_type, config_key) DO UPDATE
+           SET config_value = EXCLUDED.config_value, enabled = true, updated_at = now()",
+    )
+    .bind(config_type)
+    .bind(config_value)
+    .execute(&ctx.app_state.pool)
+    .await
+    .unwrap_or_else(|_| panic!("failed to set {config_type} toggle"));
 }
 
 fn signup_body(realm_name: &str, realm_slug: Option<&str>, email: &str, password: &str) -> String {
@@ -167,6 +191,13 @@ async fn set_email_verification_required(ctx: &TestContext, enabled: bool) {
     .execute(&ctx.app_state.pool)
     .await
     .expect("failed to set signup email verification toggle");
+}
+
+/// Toggle the post-signup welcome email switch via SQL. The read path is
+/// fail-closed and the test context never runs the startup seed, so scenarios
+/// exercising the send path must explicitly upsert an enabled row.
+async fn set_welcome_email_enabled(ctx: &TestContext, enabled: bool) {
+    set_admin_config_toggle(ctx, "welcome_email", if enabled { "true" } else { "false" }).await;
 }
 
 /// POST /api/auth/{realm}/signup/email_code for a mailbox. Caller owns the
@@ -1127,5 +1158,181 @@ async fn test_signup_status_email_verification_required_matrix(ctx: &mut TestCon
     assert_eq!(
         status["emailVerificationRequired"], false,
         "verification explicitly off (channel present) → not required"
+    );
+}
+
+// Scenario 16 — US-WE-001 (场景 3): welcome send failure never touches signup
+//
+// User Story: US-WE-001 自助开通成功后收到可回复的 welcome 邮件 (P0)
+// Covers: welcome 开关开启 + 通道指向不可达回环 SMTP（发送必然失败）→
+// signup 仍 200，token/realm 断言照旧，响应无任何邮件错误痕迹。welcome 发送
+// 是 best-effort 副作用：后台 spawn 失败只留日志，注册成功语义不可被改变。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_signup_succeeds_when_welcome_send_fails(ctx: &mut TestContext) {
+    set_platform_signup_enabled(ctx, true).await;
+    set_welcome_email_enabled(ctx, true).await;
+    insert_unreachable_smtp_email_config_direct(&ctx.app_state.pool, ADMIN_REALM).await;
+    let app = ctx.create_unified_test_router();
+
+    let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap();
+    let slug = format!("sr-we-fail-{stamp}");
+    let email = format!("owner-we-fail-{stamp}@signup.test");
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{ADMIN_REALM}/signup"))
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", "203.0.113.24")
+        .body(Body::from(signup_body(
+            "Welcome Fail Realm",
+            Some(&slug),
+            &email,
+            "Password123",
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "a failing welcome send must not block or fail the signup"
+    );
+    let body: serde_json::Value = response_json(resp).await;
+    assert_eq!(body["realmId"], slug);
+    assert!(
+        body["accessToken"].as_str().is_some_and(|t| !t.is_empty()),
+        "the first-party session must still be issued"
+    );
+    let has_realm: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM realm WHERE id = $1)")
+        .bind(&slug)
+        .fetch_one(&ctx.app_state.pool)
+        .await
+        .unwrap();
+    assert!(has_realm, "the realm must be persisted normally");
+
+    cleanup_realm(ctx, &slug).await;
+}
+
+// Scenario 17 — US-WE-001 (场景 2): welcome switch off/missing ⇒ no difference
+//
+// User Story: US-WE-001 自助开通成功后收到可回复的 welcome 邮件 (P0)
+// Covers: welcome 开关行缺失（fail-closed 读作关闭）→ signup 200，与关闭
+// 开关的体验完全一致，无任何用户可见差异。测试上下文不跑启动种子，缺失行
+// 就是生产"未配置部署"的形态。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_signup_unchanged_when_welcome_switch_missing(ctx: &mut TestContext) {
+    set_platform_signup_enabled(ctx, true).await;
+    // No welcome_email row at all — fail-closed reads it as off.
+    sqlx::query(
+        "DELETE FROM realm_config WHERE realm_id = 'admin' AND config_type = 'welcome_email'",
+    )
+    .execute(&ctx.app_state.pool)
+    .await
+    .expect("failed to clear welcome email rows");
+    insert_unreachable_smtp_email_config_direct(&ctx.app_state.pool, ADMIN_REALM).await;
+    let app = ctx.create_unified_test_router();
+
+    let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap();
+    let slug = format!("sr-we-off-{stamp}");
+    let email = format!("owner-we-off-{stamp}@signup.test");
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{ADMIN_REALM}/signup"))
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", "203.0.113.25")
+        .body(Body::from(signup_body(
+            "Welcome Off Realm",
+            Some(&slug),
+            &email,
+            "Password123",
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "a missing welcome switch must leave the signup experience unchanged"
+    );
+    let body: serde_json::Value = response_json(resp).await;
+    assert_eq!(body["realmId"], slug);
+    assert!(body["accessToken"].as_str().is_some_and(|t| !t.is_empty()));
+
+    cleanup_realm(ctx, &slug).await;
+}
+
+// Scenario 18 — welcome switch on but no mail channel ⇒ silent skip
+//
+// Covers: welcome 开关开启但 admin realm 未配置邮件通道 → 发送分发在通道
+// 判定处静默跳过（fail-open 于注册流程），signup 200 无差异。通道缺配是
+// 管理员配置状态，不得以任何形式打扰注册者。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_signup_unchanged_when_welcome_enabled_without_mail_channel(ctx: &mut TestContext) {
+    set_platform_signup_enabled(ctx, true).await;
+    set_welcome_email_enabled(ctx, true).await;
+    delete_email_config_direct(&ctx.app_state.pool, ADMIN_REALM).await;
+    let app = ctx.create_unified_test_router();
+
+    let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap();
+    let slug = format!("sr-we-nochan-{stamp}");
+    let email = format!("owner-we-nochan-{stamp}@signup.test");
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{ADMIN_REALM}/signup"))
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", "203.0.113.26")
+        .body(Body::from(signup_body(
+            "Welcome No Channel Realm",
+            Some(&slug),
+            &email,
+            "Password123",
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "welcome enabled without a mail channel must skip silently, not disturb signup"
+    );
+    let body: serde_json::Value = response_json(resp).await;
+    assert_eq!(body["realmId"], slug);
+
+    cleanup_realm(ctx, &slug).await;
+}
+
+// Scenario 19 — US-SR-004: a whitespace-padded switch value reads as written
+//
+// Covers: 开关值带首尾空白（如管理员经通用配置 API 存入 " true "）时，status
+// 与强制门控共用的读取 helper 按去空白后的拼写解读——存储行显示为开，入口就
+// 读作开，而不是 fail-closed 静默读成关。容错仅限首尾空白：拼写集保持严格，
+// 未知拼写仍 fail-closed（platform_signup 是公网暴露开关，"什么算开"不得放宽
+// 到空白以外）。welcome_email 开关经同一 helper 读取。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_signup_status_reads_padded_switch_value_as_written(ctx: &mut TestContext) {
+    let app = ctx.create_unified_test_router();
+
+    set_admin_config_toggle(ctx, "platform_signup", " true ").await;
+    let status = get_signup_status(&app).await;
+    assert_eq!(
+        status["enabled"], true,
+        "a padded \" true \" must read as on, the way the stored row displays"
+    );
+
+    set_admin_config_toggle(ctx, "platform_signup", " false ").await;
+    let status = get_signup_status(&app).await;
+    assert_eq!(
+        status["enabled"], false,
+        "trimming must not turn a padded off value into on"
+    );
+
+    set_admin_config_toggle(ctx, "platform_signup", "on").await;
+    let status = get_signup_status(&app).await;
+    assert_eq!(
+        status["enabled"], false,
+        "tolerance is whitespace-only: an unknown spelling stays fail-closed"
     );
 }
