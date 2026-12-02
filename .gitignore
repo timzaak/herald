@@ -34,3 +34,6 @@ scripts/deploy/
 
 # ZCode workspace artifacts
 .zcode/
+
+# pi-agent local config
+.pi
