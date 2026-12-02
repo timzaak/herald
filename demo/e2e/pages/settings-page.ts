@@ -150,6 +150,9 @@ export class SettingsPage extends BasePage {
   readonly platformSignupEnabledSwitch: Locator
   readonly platformSignupSaveButton: Locator
 
+  readonly welcomeEmailEnabledSwitch: Locator
+  readonly welcomeEmailSaveButton: Locator
+
   // OAuth Provider Configuration elements
   readonly addProviderButton: Locator
   readonly providerTypeSelect: Locator
@@ -288,6 +291,12 @@ export class SettingsPage extends BasePage {
     this.platformSignupTab = page.getByTestId('platform-signup-tab')
     this.platformSignupEnabledSwitch = page.getByTestId('platform-signup-switch')
     this.platformSignupSaveButton = page.getByTestId('platform-signup-save-button')
+
+    // Welcome Email Configuration (admin realm only, US-WE-002). Switch
+    // testid derives from ConfigSwitchField `id="welcome-email"` →
+    // `${id}-switch`; these ids are demo-pinned.
+    this.welcomeEmailEnabledSwitch = page.getByTestId('welcome-email-switch')
+    this.welcomeEmailSaveButton = page.getByTestId('welcome-email-save-button')
 
     // OAuth Provider Configuration - using data-testid selectors
     this.addProviderButton = page.getByTestId('add-provider-button')
@@ -1757,6 +1766,70 @@ export class SettingsPage extends BasePage {
     } catch (error) {
       console.warn(
         `[SettingsPage] resetPlatformSignupConfig failed for realm "${this.realmId}":`,
+        error
+      )
+    }
+  }
+
+  // Second single-switch card inside the same admin-only `platform-signup`
+  // tab (US-WE-002), so navigation reuses switchToPlatformSignupTab().
+
+  /**
+   * Enable the welcome email for platform self-service signups.
+   */
+  async enableWelcomeEmail(): Promise<void> {
+    await this.setSwitch(this.welcomeEmailEnabledSwitch, true)
+  }
+
+  /**
+   * Disable the welcome email for platform self-service signups.
+   */
+  async disableWelcomeEmail(): Promise<void> {
+    await this.setSwitch(this.welcomeEmailEnabledSwitch, false)
+  }
+
+  /**
+   * Save Welcome Email Configuration.
+   *
+   * Mirrors savePlatformSignupConfig: clicks save and waits for the button
+   * text to return to 'Save' (indicates the batch upsert settled).
+   */
+  async saveWelcomeEmailConfig(): Promise<void> {
+    await this.smartClick(this.welcomeEmailSaveButton)
+
+    await expect(async () => {
+      const buttonText = await this.welcomeEmailSaveButton.textContent()
+      expect(buttonText).toBe('Save')
+    }).toPass({ timeout: 15000 })
+  }
+
+  /**
+   * Get the current welcome-email enabled state.
+   *
+   * Reads the Radix Switch `data-state` attribute (consistent with
+   * isPlatformSignupEnabled), NOT isChecked(), to avoid reading the switch
+   * mid-transition.
+   */
+  async isWelcomeEmailEnabled(): Promise<boolean> {
+    const state = await this.welcomeEmailEnabledSwitch.getAttribute('data-state')
+    return state === 'checked'
+  }
+
+  /**
+   * Best-effort teardown: re-enable the welcome email.
+   *
+   * The startup seed leaves the switch ON (deploy default), so resetting to
+   * enabled keeps the demo env in its seeded state. Mirrors
+   * resetPlatformSignupConfig's try/catch so teardown never hard-fails the run.
+   */
+  async resetWelcomeEmailConfig(): Promise<void> {
+    try {
+      await this.switchToPlatformSignupTab()
+      await this.enableWelcomeEmail()
+      await this.saveWelcomeEmailConfig()
+    } catch (error) {
+      console.warn(
+        `[SettingsPage] resetWelcomeEmailConfig failed for realm "${this.realmId}":`,
         error
       )
     }
