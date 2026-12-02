@@ -17,8 +17,7 @@ import type { UpsertRealmConfigRequest } from '@/lib/api-generated/types.gen'
 import { TOTPConfigForm as TOTPConfigFormComponent } from '@/components/realm-config/totp-config-form'
 import { PasskeyConfigForm as PasskeyConfigFormComponent } from '@/components/realm-config/passkey-config-form'
 import { RegistrationConfigForm as RegistrationConfigFormComponent } from '@/components/realm-config/registration-config-form'
-import { PlatformSignupConfigForm as PlatformSignupConfigFormComponent } from '@/components/realm-config/platform-signup-config-form'
-import { WelcomeEmailConfigForm as WelcomeEmailConfigFormComponent } from '@/components/realm-config/welcome-email-config-form'
+import { SingleSwitchConfigForm } from '@/components/realm-config/single-switch-config-form'
 import { EmailConfigForm as EmailConfigFormComponent } from '@/components/realm-config/email-config-form'
 import { SmsConfigForm as SmsConfigFormComponent } from '@/components/realm-config/sms-config-form'
 import { LdapConfigForm as LdapConfigFormComponent } from '@/components/realm-config/ldap-config-form'
@@ -46,14 +45,10 @@ import type {
 } from '@/lib/schemas/realm-config'
 import {
   parseTOTPConfig,
-  parseRegistrationConfig,
-  parsePlatformSignupConfig,
-  parseWelcomeEmailConfig,
+  parseBoolConfigValue,
   parseEmailConfig,
   buildTOTPConfigRequest,
-  buildRegistrationConfigRequest,
-  buildPlatformSignupConfigRequest,
-  buildWelcomeEmailConfigRequest,
+  buildBoolConfigRow,
   buildEmailConfigRequest,
   parseSmsConfig,
   buildSmsConfigRequest,
@@ -81,6 +76,7 @@ import {
 } from '@/data/query-options'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { updateRealmSchema, type UpdateRealmFormData } from '@/lib/schemas/realm'
+import { platformSignupConfigSchema, welcomeEmailConfigSchema } from '@/lib/schemas/realm-config'
 import { useFormMutation } from '@/hooks/use-form-mutation'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -566,14 +562,25 @@ export function SettingsPage() {
   }
 
   const totpConfig = parseTOTPConfig(configs || [])
-  const registrationConfig = parseRegistrationConfig(configs || [])
+  const registrationConfig: RegistrationConfigForm = {
+    enabled: parseBoolConfigValue(configs, 'registration', 'enabled'),
+    requireEmailVerification: parseBoolConfigValue(
+      configs,
+      'registration',
+      'require_email_verification'
+    ),
+  }
   const emailConfig = parseEmailConfig(configs || [])
   const smsConfig = parseSmsConfig(configs || [])
   // Platform self-service signup is an admin-realm-only switch (DEC-001/009).
   // Parsed unconditionally; the tab/UI is gated on `realmId === 'admin'`.
-  const platformSignupConfig = parsePlatformSignupConfig(configs || [])
+  const platformSignupConfig: PlatformSignupConfigForm = {
+    enabled: parseBoolConfigValue(configs, 'platform_signup'),
+  }
   // US-WE-002: admin-realm-only switch, gated with the platform-signup tab below.
-  const welcomeEmailConfig = parseWelcomeEmailConfig(configs || [])
+  const welcomeEmailConfig: WelcomeEmailConfigForm = {
+    enabled: parseBoolConfigValue(configs, 'welcome_email'),
+  }
 
   // Derive Passkey form values from the dedicated endpoint response.
   // The API returns `userVerification` as a generic string; narrow it to the
@@ -588,11 +595,14 @@ export function SettingsPage() {
       }
     : undefined
 
+  function ensureConfigUpdateAllowed(): boolean {
+    if (canUpdateConfig) return true
+    toast.error(m['settings.config_modify_denied']())
+    return false
+  }
+
   async function saveTOTPConfig(config: TOTPConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     // The mutation's `onError` surfaces the failure toast and logs the error.
     // Swallow the rejected promise so it doesn't propagate as an unhandled
@@ -602,47 +612,45 @@ export function SettingsPage() {
   }
 
   async function saveRegistrationConfig(config: RegistrationConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
-    await mutation.mutateAsync(buildRegistrationConfigRequest(config)).catch(() => {})
+    await mutation
+      .mutateAsync([
+        buildBoolConfigRow('registration', 'enabled', config.enabled),
+        buildBoolConfigRow(
+          'registration',
+          'require_email_verification',
+          config.requireEmailVerification
+        ),
+      ])
+      .catch(() => {})
   }
 
   async function savePlatformSignupConfig(config: PlatformSignupConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
-    await mutation.mutateAsync(buildPlatformSignupConfigRequest(config)).catch(() => {})
+    await mutation
+      .mutateAsync([buildBoolConfigRow('platform_signup', 'enabled', config.enabled)])
+      .catch(() => {})
   }
 
   async function saveWelcomeEmailConfig(config: WelcomeEmailConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
-    await mutation.mutateAsync(buildWelcomeEmailConfigRequest(config)).catch(() => {})
+    await mutation
+      .mutateAsync([buildBoolConfigRow('welcome_email', 'enabled', config.enabled)])
+      .catch(() => {})
   }
 
   async function saveEmailConfig(config: EmailConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await mutation.mutateAsync(buildEmailConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.emailStatus(realmId) })
   }
 
   async function saveSmsConfig(config: SmsConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     // The shared generic `mutation` invalidates `realmConfigs`; the status
     // badge + switch gate additionally need `smsStatus` (email precedent).
@@ -651,37 +659,25 @@ export function SettingsPage() {
   }
 
   async function savePhoneLoginConfig(config: PhoneLoginConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await phoneLoginMutation.mutateAsync(config).catch(() => {})
   }
 
   async function savePasskeyConfig(config: PasskeyConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await passkeyMutation.mutateAsync(config).catch(() => {})
   }
 
   async function saveEmailOtpConfig(config: EmailOtpConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await emailOtpMutation.mutateAsync(config).catch(() => {})
   }
 
   async function saveLdapConfig(config: LdapConfigForm) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await ldapMutation.mutateAsync(config).catch(() => {})
   }
@@ -689,37 +685,25 @@ export function SettingsPage() {
   // Each wrapper guards `settings.manage` (matching sibling forms) and swallows
   // the rejected promise — the mutation's `onError` already surfaces the toast.
   async function saveWhiteLabelDraft(config: WhiteLabelConfigFormValues) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await saveWhiteLabelDraftMutation.mutateAsync(config).catch(() => {})
   }
 
   async function publishWhiteLabel(config: WhiteLabelConfigFormValues) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await publishWhiteLabelMutation.mutateAsync(config).catch(() => {})
   }
 
   async function discardWhiteLabelDraft() {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await discardWhiteLabelDraftMutation.mutateAsync().catch(() => {})
   }
 
   async function restoreWhiteLabel() {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await restoreWhiteLabelMutation.mutateAsync().catch(() => {})
   }
@@ -727,10 +711,7 @@ export function SettingsPage() {
   // Guards `settings.manage` and swallows the rejected promise — the mutation's
   // `onError` already surfaces the toast.
   async function updateCustomDomain(config: CustomDomainConfigFormValues) {
-    if (!canUpdateConfig) {
-      toast.error(m['settings.config_modify_denied']())
-      return
-    }
+    if (!ensureConfigUpdateAllowed()) return
 
     await updateCustomDomainMutation.mutateAsync(config).catch(() => {})
   }
@@ -948,13 +929,25 @@ export function SettingsPage() {
         {realmId === ADMIN_REALM_ID && (
           <TabsContent value="platform-signup">
             <div className="space-y-6">
-              <PlatformSignupConfigFormComponent
+              <SingleSwitchConfigForm
+                schema={platformSignupConfigSchema}
+                idPrefix="platform-signup"
+                title={m['settings.platform_signup.title']()}
+                description={m['settings.platform_signup.description']()}
+                switchLabel={m['settings.platform_signup.enable_label']()}
+                switchDescription={m['settings.platform_signup.enable_description']()}
                 initialConfig={platformSignupConfig}
                 onSave={savePlatformSignupConfig}
                 isLoading={isLoading}
                 disabled={!canUpdateConfig}
               />
-              <WelcomeEmailConfigFormComponent
+              <SingleSwitchConfigForm
+                schema={welcomeEmailConfigSchema}
+                idPrefix="welcome-email"
+                title={m['settings.welcome_email.title']()}
+                description={m['settings.welcome_email.description']()}
+                switchLabel={m['settings.welcome_email.enable_label']()}
+                switchDescription={m['settings.welcome_email.enable_description']()}
                 initialConfig={welcomeEmailConfig}
                 onSave={saveWelcomeEmailConfig}
                 isLoading={isLoading}

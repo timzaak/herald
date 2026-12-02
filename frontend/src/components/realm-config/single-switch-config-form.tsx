@@ -1,33 +1,46 @@
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
-import {
-  welcomeEmailConfigSchema,
-  type WelcomeEmailConfigForm as WelcomeEmailConfigFormValues,
-} from '@/lib/schemas/realm-config'
+import type { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfigSwitchField } from './config-switch-field'
 import { useFormSubmit } from './use-form-submit'
 import { m } from '@/paraglide/messages'
 
-interface WelcomeEmailConfigFormProps {
-  initialConfig?: WelcomeEmailConfigFormValues
-  onSave: (config: WelcomeEmailConfigFormValues) => Promise<void>
+interface SingleSwitchConfigFormProps {
+  /** Zod schema of the config values (a single `enabled` boolean). */
+  schema: z.ZodType<{ enabled: boolean }>
+  title: string
+  description: string
+  switchLabel: string
+  switchDescription: string
+  /**
+   * Field/button id + data-testid prefix (`${idPrefix}-switch`,
+   * `${idPrefix}-save-button`, `${idPrefix}-error`); tests and demo selectors
+   * pin these ids, so changing a prefix is a demo-breaking change.
+   */
+  idPrefix: string
+  initialConfig?: { enabled: boolean }
+  onSave: (config: { enabled: boolean }) => Promise<void>
   isLoading?: boolean
   disabled?: boolean
 }
 
-// US-WE-002: admin-realm-only switch. Sending is a best-effort server-side
-// action with no delivery status, so this card exposes the switch only.
-export function WelcomeEmailConfigForm({
+export function SingleSwitchConfigForm({
+  schema,
+  title,
+  description,
+  switchLabel,
+  switchDescription,
+  idPrefix,
   initialConfig,
   onSave,
   isLoading,
   disabled,
-}: WelcomeEmailConfigFormProps) {
+}: SingleSwitchConfigFormProps) {
   const { handleSubmit: submitConfig, isSubmitting } = useFormSubmit(onSave)
 
   const form = useAppForm({
-    schema: welcomeEmailConfigSchema,
+    schema,
     defaultValues: initialConfig ?? { enabled: false },
     onSubmit: async ({ value }) => {
       try {
@@ -42,8 +55,8 @@ export function WelcomeEmailConfigForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{m['settings.welcome_email.title']()}</CardTitle>
-        <CardDescription>{m['settings.welcome_email.description']()}</CardDescription>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
         <AppForm>
@@ -60,11 +73,11 @@ export function WelcomeEmailConfigForm({
                 <ConfigSwitchField
                   field={field}
                   form={form}
-                  id="welcome-email"
-                  label={m['settings.welcome_email.enable_label']()}
-                  description={m['settings.welcome_email.enable_description']()}
+                  id={idPrefix}
+                  label={switchLabel}
+                  description={switchDescription}
                   disabled={disabled}
-                  errorTestId="welcome-email-error"
+                  errorTestId={`${idPrefix}-error`}
                 />
               )}
             />
@@ -73,7 +86,7 @@ export function WelcomeEmailConfigForm({
               <Button
                 type="submit"
                 disabled={isLoading || isSubmitting || disabled}
-                data-testid="welcome-email-save-button"
+                data-testid={`${idPrefix}-save-button`}
               >
                 {isSubmitting ? m['realm_config.saving']() : m['realm_config.save']()}
               </Button>

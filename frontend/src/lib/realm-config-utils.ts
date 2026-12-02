@@ -1,4 +1,5 @@
 import type {
+  ConfigType,
   RealmConfigResponse,
   UpdateWhiteLabelConfigRequest,
   UpdateCustomDomainConfigRequest,
@@ -8,9 +9,6 @@ import {
   whiteLabelConfigSchema,
   customDomainConfigSchema,
   type TOTPConfigForm,
-  type RegistrationConfigForm,
-  type PlatformSignupConfigForm,
-  type WelcomeEmailConfigForm,
   type EmailConfigForm,
   type SmsConfigForm,
   type WhiteLabelConfigForm,
@@ -50,46 +48,17 @@ export function parseTOTPConfig(configs: RealmConfigResponse[]): TOTPConfigForm 
 }
 
 /**
- * Parses Registration configuration from realm config array
+ * Reads a single boolean realm-config row into a boolean. A missing or
+ * non-'true' row reads as `false` (fail-closed): deployment defaults are
+ * guaranteed by backend seed rows, never by the UI assuming them.
  */
-export function parseRegistrationConfig(configs: RealmConfigResponse[]): RegistrationConfigForm {
-  const enabledConfig = configs.find(
-    (c) => c.configType === 'registration' && c.configKey === 'enabled'
-  )
-  const requireEmailConfig = configs.find(
-    (c) => c.configType === 'registration' && c.configKey === 'require_email_verification'
-  )
-
-  return {
-    enabled: enabledConfig?.configValue === 'true',
-    requireEmailVerification: requireEmailConfig?.configValue === 'true',
-  }
-}
-
-/**
- * Parses Platform self-service signup configuration from realm config array.
- * Admin-realm-only single-row switch (DEC-009/013); missing row → false
- * (fail-closed), matching the public status endpoint's behavior.
- */
-export function parsePlatformSignupConfig(
-  configs: RealmConfigResponse[]
-): PlatformSignupConfigForm {
-  const enabledConfig = configs.find(
-    (c) => c.configType === 'platform_signup' && c.configKey === 'enabled'
-  )
-  return {
-    enabled: enabledConfig?.configValue === 'true',
-  }
-}
-
-/** US-WE-002: a missing row reads as false (fail-closed). */
-export function parseWelcomeEmailConfig(configs: RealmConfigResponse[]): WelcomeEmailConfigForm {
-  const enabledConfig = configs.find(
-    (c) => c.configType === 'welcome_email' && c.configKey === 'enabled'
-  )
-  return {
-    enabled: enabledConfig?.configValue === 'true',
-  }
+export function parseBoolConfigValue(
+  configs: RealmConfigResponse[],
+  configType: ConfigType,
+  configKey = 'enabled'
+): boolean {
+  const row = configs.find((c) => c.configType === configType && c.configKey === configKey)
+  return row?.configValue === 'true'
 }
 
 /**
@@ -109,54 +78,19 @@ export function buildTOTPConfigRequest(config: TOTPConfigForm) {
   }
 }
 
-/**
- * Builds Registration config request for upsert operation
- */
-export function buildRegistrationConfigRequest(config: RegistrationConfigForm) {
-  return [
-    {
-      configType: 'registration' as const,
-      configKey: 'enabled',
-      configValue: config.enabled ? 'true' : 'false',
-      isSecret: false,
-      enabled: true,
-    },
-    {
-      configType: 'registration' as const,
-      configKey: 'require_email_verification',
-      configValue: config.requireEmailVerification ? 'true' : 'false',
-      isSecret: false,
-      enabled: true,
-    },
-  ]
-}
-
-/**
- * Builds Platform self-service signup config request for upsert operation.
- * Single row: configType=platform_signup, configKey=enabled (DEC-013).
- */
-export function buildPlatformSignupConfigRequest(config: PlatformSignupConfigForm) {
-  return [
-    {
-      configType: 'platform_signup' as const,
-      configKey: 'enabled',
-      configValue: config.enabled ? 'true' : 'false',
-      isSecret: false,
-      enabled: true,
-    },
-  ]
-}
-
-export function buildWelcomeEmailConfigRequest(config: WelcomeEmailConfigForm) {
-  return [
-    {
-      configType: 'welcome_email' as const,
-      configKey: 'enabled',
-      configValue: config.enabled ? 'true' : 'false',
-      isSecret: false,
-      enabled: true,
-    },
-  ]
+/** Row-active column stays `true`; the switch value lives in `configValue`. */
+export function buildBoolConfigRow(
+  configType: ConfigType,
+  configKey: string,
+  value: boolean
+): UpsertRealmConfigRequest {
+  return {
+    configType,
+    configKey,
+    configValue: value ? 'true' : 'false',
+    isSecret: false,
+    enabled: true,
+  }
 }
 
 /** Masked placeholder returned by backend for secret fields */
