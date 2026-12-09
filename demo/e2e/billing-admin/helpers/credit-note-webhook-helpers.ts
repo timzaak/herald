@@ -10,7 +10,7 @@
  */
 
 import type { APIRequestContext, APIResponse } from '@playwright/test'
-import { signStripeWebhook } from '../../helpers/webhook-renewal-simulation'
+import { signStripeWebhook } from '../../helpers/billing/webhook-renewal-simulation'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const API_TIMEOUT = 10_000

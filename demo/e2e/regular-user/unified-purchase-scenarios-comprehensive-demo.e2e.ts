@@ -9,7 +9,6 @@
  * - P1: Important for user experience (7 scenarios)
  *
  * NOTE: Payment Contract (hosted checkout, frontend 533ec22d + a71c72a4)
- * =====================================================================
  * realm-001 wires a single stripe provider, so a stripe purchase SKIPS the
  * in-app payment-method step: the packages-step Next click fires the payment
  * attempt POST directly, and a checkout URL in the response redirects the
@@ -29,7 +28,6 @@
  * - Purchase history viewing
  *
  * IMPORTANT: Data Creation Strategy
- * ==================================
  * This test uses Demo seed data (realm-001 with pre-configured one-time entitlement mappings).
  * - Demo Seed creates: realm-001, admin@realm-001.com, user@realm-001.com
  * - Demo Seed creates: One-time entitlement mappings with Stripe payment providers
@@ -43,8 +41,8 @@
 import { test, expect, type Page } from "../fixtures/demo-page.fixtures";
 import { verifyTestEnvironment } from "../helpers/environment-setup";
 import { SELECTORS } from "../selectors";
-import { initiatePurchaseFlow } from "../helpers/unified-purchase.helpers";
-import { fulfillPayment } from "../helpers/payment-simulation";
+import { initiatePurchaseFlow } from "../helpers/billing/unified-purchase-helpers";
+import { fulfillPayment } from "../helpers/billing/payment-simulation";
 import type { LoginPage } from "../pages/login-page";
 
 const REALM_ID = "realm-001";
@@ -63,9 +61,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
     request,
     loginPage,
   }) => {
-    // ============================================================================
     // P0 Scenarios: Critical Happy Paths
-    // ============================================================================
     // Note: Using Demo Seed data (realm-001 with pre-configured one-time entitlement mappings)
     // Rule: No admin data creation in tests (live demos use seeded demo data)
 
@@ -242,9 +238,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       );
     });
 
-    // ============================================================================
     // P1 Scenarios: Error Handling and State Management
-    // ============================================================================
 
     await test.step("[P1] User: Payment Attempt Expiration", async () => {
       // Session self-heal at step entry (see ensureAppPageSession) — final2

@@ -45,14 +45,14 @@ import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
 import { SELECTORS } from '../selectors'
-import { TEST_DATA, extractPaymentAttemptId } from '../helpers/unified-purchase.helpers'
-import { selectPriceCard } from '../helpers/multi-price-purchase.helpers'
+import { TEST_DATA, extractPaymentAttemptId } from '../helpers/billing/unified-purchase-helpers'
+import { selectPriceCard } from '../helpers/billing/multi-price-purchase-helpers'
 import {
   setupWechatPayRealm,
   WECHAT_DEMO,
   type WechatPayDemoEnv,
-} from '../helpers/wechat-demo-setup'
-import { deliverWechatCallback, forgeWechatCallback } from '../helpers/wechat-webhook-simulation'
+} from '../helpers/billing/wechat-demo-setup'
+import { deliverWechatCallback, forgeWechatCallback } from '../helpers/billing/wechat-webhook-simulation'
 
 const REALM_ID = TEST_DATA.REALMS.REALM_001
 const USER_EMAIL = TEST_DATA.USERS.USER_REALM_001
@@ -104,9 +104,7 @@ test.describe('[Regular User] wechat-support — in-WeChat JSAPI purchase', () =
     env = null
   })
 
-  // ==========================================================================
   // S1: openid provided → JSAPI order + invoke UI + callback success
-  // ==========================================================================
 
   test('[US-WP-003 S1] jsapi order carries URL-injected openid; callback succeeds', async ({
     page,
@@ -178,9 +176,7 @@ test.describe('[Regular User] wechat-support — in-WeChat JSAPI purchase', () =
     })
   })
 
-  // ==========================================================================
   // S2: missing openid → refuse to order
-  // ==========================================================================
 
   test('[US-WP-003 S2] missing openid refuses to order (stays on packages)', async ({
     page,

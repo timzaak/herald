@@ -43,7 +43,7 @@ import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginAsAdmin, DEMO_ADMIN } from '../helpers/auth'
 import { PaymentProvidersPage } from '../pages/payment-providers-page'
 import { SELECTORS } from '../selectors'
-import { generateWechatDemoKeyMaterial } from '../helpers/wechat-webhook-simulation'
+import { generateWechatDemoKeyMaterial } from '../helpers/billing/wechat-webhook-simulation'
 
 test.describe('US-WP-001 — WeChat Pay provider configuration', () => {
   let testStartTime: number

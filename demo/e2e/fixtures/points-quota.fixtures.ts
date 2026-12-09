@@ -37,7 +37,7 @@ export const QUOTA_DEMO_PASSWORD = 'password'
  * The placeholder product id (`prod_stripe_multi_pro`) was removed from the
  * seed. Live quota demos resolve the REAL Stripe product id at runtime via
  * `ensureMultiPriceProduct()` (see
- * `demo/e2e/helpers/multi-price-live-product.ts`) and pass it to
+ * `demo/e2e/helpers/billing/multi-price-live-product.ts`) and pass it to
  * `createEntitlementMappingWithQuotaWindows`. The shared entitlement key
  * remains stable across seed and live catalogs.
  */

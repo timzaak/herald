@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/support-paywall.md](/docs/prd/billing/support-paywall.md)。
+
 ## 用户故事
 
 ### 故事 1：配置 entitlement 映射的 role 授予维度 [US-PW-001]

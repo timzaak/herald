@@ -43,6 +43,7 @@ export const SELECTORS = {
     menuAuthorization: '[data-testid="sidebar-menu-authorization"]',
     menuPermissions: '[data-testid="sidebar-menu-permissions"]',
     menuApiKeys: '[data-testid="sidebar-menu-api-keys"]',
+    menuWebhooks: '[data-testid="sidebar-menu-webhooks"]',
     menuAuditLog: '[data-testid="sidebar-menu-audit-log"]',
     menuEntitlementMappings: '[data-testid="sidebar-menu-entitlement-mappings"]',
   },
@@ -399,6 +400,61 @@ export const SELECTORS = {
     roleSelectorSearch: '[data-testid="role-selector-search"]',
     roleSelectorItem: (roleId: string) =>
       `[data-testid="role-selector-item-${roleId}"]`,
+  },
+
+  webhooks: {
+    page: '[data-testid="webhooks-page"]',
+    heading: '[data-testid="webhooks-heading"]',
+    table: '[data-testid="webhooks-table"]',
+    addButton: '[data-testid="add-webhook-button"]',
+    endpointUrl: '[data-testid="webhook-endpoint-url"]',
+    categories: '[data-testid="webhook-categories"]',
+    statusBadge: '[data-testid="webhook-status-badge"]',
+    secretHint: '[data-testid="webhook-secret-hint"]',
+    editButton: '[data-testid="edit-webhook-button"]',
+    disableButton: '[data-testid="webhook-disable-button"]',
+    enableButton: '[data-testid="webhook-enable-button"]',
+    resumeButton: '[data-testid="webhook-resume-button"]',
+    rotateSecretButton: '[data-testid="rotate-webhook-secret-button"]',
+    deleteButton: '[data-testid="delete-webhook-button"]',
+  },
+
+  webhookForm: {
+    page: '[data-testid="webhook-form-page"]',
+    pageTitle: '[data-testid="page-title"]',
+    backButton: '[data-testid="webhook-form-back-button"]',
+    endpointUrlInput: '[data-testid="webhook-endpoint-url-input"]',
+    endpointUrlError: '[data-testid="webhook-endpoint-url-error"]',
+    // The form writes the category with underscores replaced by dashes.
+    categoryCheckbox: (category: string) =>
+      `[data-testid="webhook-category-checkbox-${category.replace(/_/g, '-')}"]`,
+    categoriesError: '[data-testid="webhook-categories-error"]',
+    // The edit form repeats the list row's status badge and secret hint.
+    statusBadge: '[data-testid="webhook-status-badge"]',
+    secretHint: '[data-testid="webhook-secret-hint"]',
+    cancelButton: '[data-testid="webhook-cancel-button"]',
+    saveButton: '[data-testid="webhook-save-button"]',
+  },
+
+  webhookReveal: {
+    page: '[data-testid="webhook-secret-reveal-page"]',
+    pageTitle: '[data-testid="page-title"]',
+    backButton: '[data-testid="webhook-secret-reveal-back-button"]',
+    secretValue: '[data-testid="webhook-secret-reveal-value"]',
+    copyButton: '[data-testid="copy-webhook-secret-button"]',
+    doneButton: '[data-testid="webhook-secret-reveal-done-button"]',
+  },
+
+  webhookRotateSecret: {
+    dialog: '[data-testid="rotate-webhook-secret-dialog"]',
+    cancelButton: '[data-testid="cancel-rotate-webhook-secret-button"]',
+    confirmButton: '[data-testid="confirm-rotate-webhook-secret-button"]',
+  },
+
+  webhookDelete: {
+    dialog: '[data-testid="delete-webhook-confirm-dialog"]',
+    cancelButton: '[data-testid="cancel-delete-webhook-button"]',
+    confirmButton: '[data-testid="confirm-delete-webhook-button"]',
   },
 
   /**

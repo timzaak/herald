@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/invoice.md](/docs/prd/billing/invoice.md)。
+
 ## 用户故事
 
 ### 故事 1：创建发票 [US-IV-001]

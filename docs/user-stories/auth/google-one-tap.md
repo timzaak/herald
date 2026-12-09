@@ -1,6 +1,6 @@
 # Google One Tap 登录用户故事
 
-> 角色定义以 [统一角色定义](../_roles.md) 为准。
+> 角色定义以 [统一角色定义](/docs/user-stories/_roles.md) 为准。
 
 ## 用户故事
 
@@ -8,7 +8,7 @@
 
 **优先级**: P0
 
-**作为**：普通用户（详见 [统一角色定义](../_roles.md)）  
+**作为**：普通用户（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：在第三方应用页面上看到 Google One Tap 浮层，点击一次即可完成登录，无需跳转到 Herald 登录页  
 **从而**：减少登录操作步骤，不被页面跳转打断当前任务
 
@@ -71,7 +71,7 @@ And 浏览器控制台显示 Google 授权域名错误
 
 **优先级**: P0
 
-**作为**：第三方应用开发者（详见 [统一角色定义](../_roles.md)）  
+**作为**：第三方应用开发者（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：在我的应用页面上嵌入 Google One Tap，用户完成 Google 认证后通过 Herald 后端验证并建立会话  
 **从而**：提供比跳转登录更低摩擦的登录体验，同时保持 Herald 统一的用户管理和安全控制
 
@@ -131,7 +131,7 @@ And 不创建任何会话或用户
 
 **优先级**: P1
 
-**作为**：普通用户（详见 [统一角色定义](../_roles.md)）  
+**作为**：普通用户（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：通过 One Tap 登录时，系统能识别我已有的 Herald 账号（即使之前用密码或其他方式注册）  
 **从而**：不会因为使用 One Tap 而产生重复账号
 
@@ -170,6 +170,6 @@ And 返回错误提示邮箱未验证
 
 ### 与现有用户故事的关系
 
-- 扩展 [US-RU-003](../core/regular-user.md) OAuth 第三方登录，提供更低摩擦的 Google 登录入口
+- 扩展 [US-RU-003](/docs/user-stories/core/regular-user.md) OAuth 第三方登录，提供更低摩擦的 Google 登录入口
 - 与 [US-TP-001](third-party-app.md) OAuth 授权码登录兼容，One Tap 可嵌入下游 Code+PKCE 流程
 - 用户匹配逻辑复用现有 OAuth 回调的 `find_or_create_user` 策略

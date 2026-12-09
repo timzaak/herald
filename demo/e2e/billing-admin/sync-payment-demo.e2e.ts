@@ -20,12 +20,12 @@ import { createBearerApiContext, DEMO_ADMIN } from '../helpers/auth'
 import { SELECTORS } from '../selectors'
 import { secrets, hasStripePayment, hasCreemPayment } from '../secrets/env'
 import { seedCreemConfig } from '../secrets/realm-seed'
-import { ensureMultiPriceCatalog } from '../helpers/resolve-mappings'
+import { ensureMultiPriceCatalog } from '../helpers/billing/resolve-mappings'
 import {
   ensureMetadataProduct,
   METADATA_PRODUCT_NAME,
   updateProductMetadata,
-} from '../helpers/multi-price-live-product'
+} from '../helpers/billing/multi-price-live-product'
 import { EntitlementMappingsPage } from '../pages/entitlement-mappings-page'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'

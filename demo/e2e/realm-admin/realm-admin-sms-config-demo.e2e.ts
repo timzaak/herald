@@ -5,7 +5,7 @@ import { REALM_ADMINS, createBearerApiContext } from '../helpers/auth'
 import { LoginPage } from '../pages/login-page'
 import { SettingsPage } from '../pages/settings-page'
 import { SmsLoginPage } from '../pages/sms-login-page'
-import { disablePhoneLoginAndClearChannel, getPhoneLoginConfig } from '../helpers/phone-login-setup'
+import { disablePhoneLoginAndClearChannel, getPhoneLoginConfig } from '../helpers/login-methods/phone-login-setup'
 import { SELECTORS } from '../selectors'
 
 const REALM_ID = 'realm-001'

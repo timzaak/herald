@@ -11,13 +11,13 @@ export const siteUrl = "https://www.fornetcode.com";
 export const siteOgImage = `${siteUrl}/og-image.png`;
 
 export const homeTitles: Record<string, string> = {
-  en: "Herald — Open-source Self-hosted Auth & Billing for AI Apps",
-  zh: "Herald — AI 产品的开源认证与计费后端",
+  en: "Herald — Open-source Self-hosted Auth for AI-Built Apps",
+  zh: "Herald — AI 产品的开源自托管安全认证",
 };
 
 export const siteDescriptions: Record<string, string> = {
-  en: "Open-source (Apache-2.0) auth + billing platform for AI products: multi-tenant identity (passkeys, OIDC, API keys), Stripe/Creem/WeChat Pay, prepaid credits and usage quotas. Single Docker process, no per-MAU fees, data stays on your server.",
-  zh: "开源（Apache-2.0）的 AI 产品认证与计费平台：多租户身份（Passkey、OIDC、API Key）、Stripe/Creem/微信支付、预付积分与用量配额。单个 Docker 进程，无按 MAU 收费，数据留在你自己的服务器。",
+  en: "Open-source (Apache-2.0) account system for AI-built products: multi-tenant identity with passkeys, OIDC, TOTP 2FA, RBAC, and audit trails, self-hosted so user data stays on your server. Billing (Stripe/Creem/WeChat Pay), prepaid credits, and an MCP server for AI agents. Single Docker process, no per-MAU fees.",
+  zh: "开源（Apache-2.0）的账户体系，面向用 AI 构建的产品：多租户身份（Passkey、OIDC、TOTP 双因素、RBAC、审计轨迹），自托管，数据留在你自己的服务器。计费（Stripe/Creem/微信支付）、预付积分，以及面向 AI Agent 的 MCP 服务。单个 Docker 进程，无按 MAU 收费。",
 };
 
 export const blogDescription =

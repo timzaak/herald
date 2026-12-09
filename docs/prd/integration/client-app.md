@@ -17,7 +17,7 @@
 | US-TP-010 | 启用/禁用 Client App | P0 | `docs/user-stories/auth/client-app-settings.md` |
 | US-TP-011 | 配置浏览器 token 生命周期策略 | P0 | `docs/user-stories/auth/client-app-settings.md` |
 
-> 编号口径：US-TP-001~004 属 OAuth 授权流故事（见 [docs/prd/auth/oauth.md](../auth/oauth.md) §1）；Client App 的列表/详情/编辑/删除等管理端 CRUD 未单列用户故事，由 US-TP-005 配置管理与本 PRD §4 规则承载。
+> 编号口径：US-TP-001~004 属 OAuth 授权流故事（见 [docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md) §1）；Client App 的列表/详情/编辑/删除等管理端 CRUD 未单列用户故事，由 US-TP-005 配置管理与本 PRD §4 规则承载。
 
 ---
 
@@ -33,7 +33,7 @@
 - 浏览器 token 生命周期配置（browser_refresh_absolute_ttl_seconds：refresh token 绝对有效上限，默认 2,592,000 秒/30 天，合法区间 86,400–7,776,000 秒）
 - 浏览器 token 会话模型（短时效 access token + 旋转 refresh token + 复用检测吊销 + 绝对上限）
 - 应用外观配置（icon_url）
-- Client App 级人机验证（Turnstile）配置（启用开关、site_key、secret_key）——人机验证配置归属 Client App 级（见 [docs/prd/core/realm-settings.md](../core/realm-settings.md) §7）
+- Client App 级人机验证（Turnstile）配置（启用开关、site_key、secret_key）——人机验证配置归属 Client App 级（见 [docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md) §7）
 - Client Secret 重新生成
 - Client App 快速切换（启用/禁用）
 - Client App 作为 API Key 的作用域边界：绑定到该 App 的 API Key 可随 App 禁用而失效
@@ -73,7 +73,7 @@
 - **人机验证（Turnstile）配置归属 Client App 级**：每个 Client App 配置自己的 Turnstile 启用开关、site_key 与 secret_key；未认证身份端点（注册/登录/找回密码/重置密码/邮箱验证/邮箱验证码登录）的人机验证按当前请求绑定的 Client App 的配置执行，未启用 Turnstile 的 Client App 不强制人机验证
 - **Turnstile secret 不回显**：Turnstile secret_key 属敏感凭证，读取 Client App 详情时不返回；仅在创建/编辑时接受明文
 - 内置第一方 Client App 不允许被删除：`admin-web-console`（管理控制台）与用户账户中心 Client App（`user-account-center`）；二者的 `client_id` 同时受保留字保护，新建 Client App 不得占用。防止内置管理/用户入口不可用
-- 内置 API Key Client App（`admin-api-client`）与内置 MCP 公共客户端（`herald-mcp`）同样不允许被删除（返回 400）：二者仅在 Realm 创建时播种（播种与默认启停的唯一权威定义见 [Realm 管理 PRD](../core/realm.md) §4.1 内置客户端基线）、无自动重建路径——删除 `admin-api-client` 后该 Realm 的 API Key 将失去内置绑定宿主（见 [API Key Roles PRD](api-key-roles.md) §2.1），删除 `herald-mcp` 后该 Realm 将失去 MCP 接入宿主（禁用才是关闭 MCP 接入的受支持方式，见 [MCP Server PRD](mcp-server.md) §4.1）
+- 内置 API Key Client App（`admin-api-client`）与内置 MCP 公共客户端（`herald-mcp`）同样不允许被删除（返回 400）：二者仅在 Realm 创建时播种（播种与默认启停的唯一权威定义见 [Realm 管理 PRD](/docs/prd/core/realm.md) §4.1 内置客户端基线）、无自动重建路径——删除 `admin-api-client` 后该 Realm 的 API Key 将失去内置绑定宿主（见 [API Key Roles PRD](api-key-roles.md) §2.1），删除 `herald-mcp` 后该 Realm 将失去 MCP 接入宿主（禁用才是关闭 MCP 接入的受支持方式，见 [MCP Server PRD](mcp-server.md) §4.1）
 - `device_code_grant_enabled` 字段控制是否启用 Device Code Grant 流程，默认 false；启用后允许该 Client App 参与 Device Code 授权流程
 
 ### 4.2 关键状态与异常
@@ -122,7 +122,7 @@
 
 - **client_id 格式**：仅允许 ASCII 字母数字、连字符（`-`）和下划线（`_`），3-36 字符
 - **ext API 自动生成 client_id**：ext API 创建 Client App 时使用 UUID v7 自动生成 client_id，不允许自定义；admin API 允许自定义 client_id
-- **人机验证配置归属 Client App 级（D-PROTECT-01）**：Turnstile 配置（启用开关、site_key、secret_key）归属 Client App 级；未认证身份端点的人机验证按当前请求绑定的 Client App 的配置执行。该决策与 Realm Settings PRD、自建用户 UI PRD 的 Turnstile 表述同步（见 [docs/prd/core/realm-settings.md](../core/realm-settings.md) §7、[docs/prd/integration/custom-user-ui.md](custom-user-ui.md) D-PROTECT-01）
+- **人机验证配置归属 Client App 级（D-PROTECT-01）**：Turnstile 配置（启用开关、site_key、secret_key）归属 Client App 级；未认证身份端点的人机验证按当前请求绑定的 Client App 的配置执行。该决策与 Realm Settings PRD、自建用户 UI PRD 的 Turnstile 表述同步（见 [docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md) §7、[docs/prd/integration/custom-user-ui.md](custom-user-ui.md) D-PROTECT-01）
 
 ---
 

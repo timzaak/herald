@@ -25,10 +25,10 @@ import {
   grantPointsViaExtApi,
   createTestApiKeyWithPermission,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import { makeExtApiRequest } from '../helpers/ext-api-helper'
-import { listBucketsViaApi } from '../helpers/bucket-helpers'
-import { CREDIT_BUCKET_KEYS } from '../helpers/bucket-seed-ids'
+import { listBucketsViaApi } from '../helpers/billing/bucket-helpers'
+import { CREDIT_BUCKET_KEYS } from '../helpers/billing/bucket-seed-ids'
 
 // Non-existent but valid UUID for S5 (UserNotFound test).
 // Must be valid UUID format -- a non-UUID string triggers 400 InvalidUserIdFormat instead of 404.
@@ -238,9 +238,7 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
     }
   })
 
-  // ==========================================================================
   // US-TP-017 Scenario 1: Grant points with validity days (happy path)
-  // ==========================================================================
   test('S1: Grant points with validity days returns 200 with transaction details', async () => {
     const amount = 100
     const reason = 'Level up bonus'
@@ -280,9 +278,7 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
     })
   })
 
-  // ==========================================================================
   // US-TP-017 Scenario 2: Grant permanent points (no validity)
-  // ==========================================================================
   test('S2: Grant permanent points returns 200 with null expiresAt', async () => {
     const amount = 50
     const reason = 'Permanent reward'
@@ -319,10 +315,8 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
     })
   })
 
-  // ==========================================================================
   // US-TP-017 Scenario 3: Amount = 0 validation error (400)
   // Backend: grant_points_ext checks amount <= 0 and returns 400 InvalidAmount
-  // ==========================================================================
   test('S3: Amount = 0 returns 400 validation error', async () => {
     await test.step('Given: SDK is initialized with a valid API key', async () => {
       expect(apiKeyWithPermission.apiKey.length).toBeGreaterThan(0)
@@ -354,7 +348,6 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
     })
   })
 
-  // ==========================================================================
   // US-TP-017 Scenario 4: Missing points.manage permission (403)
   //
   // Uses the secondary API key created without points.manage permission.
@@ -363,7 +356,6 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
   // to distinguish between keys with and without points.manage.
   // If no role differentiation exists, both keys behave identically and
   // this test will return the same status as S1 (either both 403 or both 200).
-  // ==========================================================================
   test('S4: API key without points.manage permission returns 403', async () => {
     await test.step('Given: SDK uses API key WITHOUT points.manage permission', async () => {
       expect(apiKeyWithoutPermission.apiKey.length).toBeGreaterThan(0)
@@ -395,10 +387,8 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
     })
   })
 
-  // ==========================================================================
   // US-TP-017 Scenario 5: User not found (404) with valid UUID format
   // Backend: valid UUID but no matching user returns 404 UserNotFound
-  // ==========================================================================
   test('S5: Non-existent user with valid UUID returns 404', async () => {
     await test.step('Given: SDK is initialized and target user does not exist', async () => {
       expect(apiKeyWithPermission.apiKey.length).toBeGreaterThan(0)
@@ -431,10 +421,8 @@ test.describe('[SDK Ext API] Grant Points Demo Tests (US-TP-017)', () => {
     })
   })
 
-  // ==========================================================================
   // US-TP-017 Scenario 6: Cross-realm access denied (403)
   // Backend: realm isolation check occurs before permission check
-  // ==========================================================================
   test('S6: Cross-realm grant returns 403 forbidden', async () => {
     await test.step('Given: API key belongs to admin realm', async () => {
       expect(apiKeyWithPermission.apiKey.length).toBeGreaterThan(0)

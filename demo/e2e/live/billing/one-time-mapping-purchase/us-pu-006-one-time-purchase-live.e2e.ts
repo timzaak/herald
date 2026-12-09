@@ -38,7 +38,7 @@ import {
   extractPaymentAttemptId,
   verifyRedirectPromptOrDegraded,
   TEST_DATA,
-} from '../../../helpers/unified-purchase.helpers'
+} from '../../../helpers/billing/unified-purchase-helpers'
 
 const REALM_ID = TEST_DATA.REALMS.REALM_001
 const USER_EMAIL = TEST_DATA.USERS.USER_REALM_001

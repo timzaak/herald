@@ -175,17 +175,23 @@ Catalog (category, type, `data` fields, and trigger):
 
 | Category | Type | `data` fields | Fires when |
 |----------|------|---------------|------------|
-| `user_lifecycle` | `user.created` | `userId` | A user is created via admin console, ext API, or self-service registration |
+| `user_lifecycle` | `user.created` | `userId` | A user is created through one of three sources: the admin console, the ext API, or self-service registration. Other account-creation paths — third-party login auto-provisioning, email-code auto-register, LDAP first login, the first admin of a newly created realm — do not emit it |
 | `user_lifecycle` | `user.disabled` | `userId` | A user's status flips to disabled |
 | `user_lifecycle` | `user.deleted` | `userId` | A user is deleted or anonymized (admin or self-service) |
-| `role_events` | `role.granted` | `userId`, `roleId`, `roleName`, `source` (`manual`\|`payment`), `expiresAt` (nullable) | A role is granted manually or by payment fulfillment (both sources emit) |
-| `role_events` | `role.revoked` | `userId`, `roleId`, `roleName`, `source` (`manual`\|`payment`) | A role is revoked manually, on refund, or on subscription cancel |
-| `subscription_lifecycle` | `subscription.activated` | `userId`, `subscriptionId`, `entitlementKey` (nullable), `currentPeriodEnd` (nullable) | A subscription enters an entitlement-holding state (first activation, `incomplete` to `active`, trial start, dispute recovery) |
-| `subscription_lifecycle` | `subscription.renewed` | `userId`, `subscriptionId`, `entitlementKey` (nullable), `currentPeriodStart`, `currentPeriodEnd` | A renewal payment succeeds |
-| `subscription_lifecycle` | `subscription.expired` | `userId`, `subscriptionId`, `entitlementKey` (nullable) | A subscription flips to expired |
-| `subscription_lifecycle` | `subscription.refunded` | `userId`, `subscriptionId` (nullable) | A full refund or IAP revocation is established (`subscriptionId` is `null` for one-time purchases) |
+| `role_events` | `role.granted` | `userId`, `roleId`, `roleName`, `source` (`manual`\|`payment`), `expiresAt` | A role is granted manually or by payment fulfillment (both sources emit) |
+| `role_events` | `role.revoked` | `userId`, `roleId`, `roleName`, `source` (`manual`\|`payment`), `expiresAt` | A role is revoked manually, on refund, or on subscription cancel |
+| `subscription_lifecycle` | `subscription.activated` | `userId`, `subscriptionId`, `entitlementKey`, `currentPeriodStart`, `currentPeriodEnd` | A subscription enters an entitlement-holding state (first activation, `incomplete` to `active`, trial start, dispute recovery) |
+| `subscription_lifecycle` | `subscription.renewed` | `userId`, `subscriptionId`, `entitlementKey`, `currentPeriodStart`, `currentPeriodEnd` | A renewal payment succeeds |
+| `subscription_lifecycle` | `subscription.expired` | `userId`, `subscriptionId`, `entitlementKey`, `currentPeriodStart`, `currentPeriodEnd` | A subscription flips to expired |
+| `subscription_lifecycle` | `subscription.refunded` | `userId`, `subscriptionId`, `entitlementKey`, `currentPeriodStart`, `currentPeriodEnd` | A full refund or IAP revocation is established |
 
-`roleName` is a snapshot at event time. `expiresAt` applies only to grants (payment grants carry the period end; manual grants are `null`). The envelope and existing `data` fields evolve additively: new fields and new event types are non-breaking, while breaking changes ship as new type names (`.v2`) or a new envelope version.
+Every event within a category carries the same `data` keys, and every key is always present — a key without a value is `null` rather than missing:
+
+- `roleName` is a snapshot of the role name at event time (`null` if it can no longer be resolved).
+- `expiresAt` is the granted role's expiry: payment-driven grants carry the period end; manual grants and every `role.revoked` are `null`.
+- `subscriptionId`, `entitlementKey`, `currentPeriodStart`, and `currentPeriodEnd` are all `null` on `subscription.refunded` for a one-time purchase, which has no subscription row. Otherwise they carry the subscription's values; the period fields are `null` when the subscription has no current period.
+
+The envelope and existing `data` fields evolve additively: new fields and new event types are non-breaking, while breaking changes ship as new type names (`.v2`) or a new envelope version.
 
 ## 7. Consumption Examples
 

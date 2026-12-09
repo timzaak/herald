@@ -2,6 +2,17 @@
 
 Herald 是多租户认证与授权系统，技术栈为 Rust + React。
 
+## Repo Map
+
+Read the module README before changing that module. Update this section when a module entry point is added or moved.
+
+- Backend (Rust, multi-crate; layered map): `backend/README.md`
+- Frontend (React; route tree): `frontend/README.md`
+- SDKs (`herald-sdk` for Rust and Node, `herald-auth-web` for browsers): `sdk/rust/README.md`, `sdk/node/README.md`, `sdk/web/README.md`
+- End-to-end demo and e2e tests: `demo/e2e/README.md`
+- Docs site and Docker images: `docs-web/README.md`, `docker/README.md`
+- Indexes — PRDs `docs/prd/index.md`, user stories `docs/user-stories/index.md`, how to run tests `scripts/index.md`
+
 These rules apply to every task in this project unless explicitly overridden.
 Bias: caution over speed on non-trivial work. Use judgment on trivial tasks.
 

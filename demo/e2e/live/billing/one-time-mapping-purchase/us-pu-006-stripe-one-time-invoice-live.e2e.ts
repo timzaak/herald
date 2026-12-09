@@ -31,17 +31,13 @@ import { secrets, requireStripeOneTimePayment } from '../../../secrets/env'
 import { seedStripeConfig } from '../../../secrets/realm-seed'
 import { loginAsAdmin } from '../../../helpers/auth'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
-import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/payment-simulation'
+import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
 const ENTITLEMENT_KEY = 'herald-live-stripe-onetime-entitlement'
 
 type SearchRoot = Page | Frame
-
-// ---------------------------------------------------------------------------
-// File-private helpers
-// ---------------------------------------------------------------------------
 
 async function findVisibleCheckoutControl(
   page: Page,
@@ -142,10 +138,6 @@ async function waitForStripeInvoice(
 
   throw new Error(`Timed out waiting for Stripe external invoice after ${timeout}ms`)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoice verification', () => {
 

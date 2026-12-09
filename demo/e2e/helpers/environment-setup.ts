@@ -13,15 +13,11 @@
  */
 
 import { Page, expect } from '@playwright/test'
-import { validateBackendHealth, formatValidationErrors, type ValidationResult } from './api-validator'
+import { validateBackendHealth, formatValidationErrors, type ValidationResult } from './diagnostics/api-validator'
 import { UsersPage } from '../pages/users-page'
 import { loginAsAdminWithConsent } from './legal-consent/consent-aware-login'
 
 export const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
-
-// ============================================================================
-// Types
-// ============================================================================
 
 /**
  * Realm验证规范
@@ -87,10 +83,6 @@ export interface CleanupDataOptions {
   aggressive?: boolean
   testUserEmails?: string[]
 }
-
-// ============================================================================
-// Environment Verification
-// ============================================================================
 
 /**
  * 验证测试环境状态
@@ -356,10 +348,6 @@ export async function verifyRequiredRoles(
 
   return true
 }
-
-// ============================================================================
-// Data Cleanup
-// ============================================================================
 
 /**
  * 清理测试创建的用户

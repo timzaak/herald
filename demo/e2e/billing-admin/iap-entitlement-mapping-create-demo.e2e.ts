@@ -48,7 +48,7 @@
  *   - The seeded default bucket in the admin realm is the registration pool
  *     'Primary Pool' (display name) — `scripts/lib/demo_seed.py::
  *     CREDIT_BUCKET_NAME_PRIMARY`, mirrored in
- *     `helpers/bucket-seed-ids.ts::CREDIT_BUCKET_NAMES.PRIMARY_POOL`. Resolved
+ *     `helpers/billing/bucket-seed-ids.ts::CREDIT_BUCKET_NAMES.PRIMARY_POOL`. Resolved
  *     by DISPLAY NAME (bucket ids are dynamic UUIDs). If the seed bucket display
  *     name is not stable across envs, pass NO bucketName and the helper falls
  *     back to selecting the first bucket option (recorded gap).
@@ -65,7 +65,7 @@ import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginAsAdmin, DEMO_ADMIN } from '../helpers/auth'
 import { PaymentProvidersPage } from '../pages/payment-providers-page'
 import { EntitlementMappingsPage } from '../pages/entitlement-mappings-page'
-import { CREDIT_BUCKET_NAMES } from '../helpers/bucket-seed-ids'
+import { CREDIT_BUCKET_NAMES } from '../helpers/billing/bucket-seed-ids'
 import { SELECTORS } from '../selectors'
 
 /**
@@ -153,10 +153,8 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // ==========================================================================
   // S1: recurring IAP mapping (Apple App Store)
   // US-IAP-002 S1 — create succeeds, page returns to the list, product row appears.
-  // ==========================================================================
 
   test('[US-IAP-002 S1] recurring IAP mapping (Apple App Store)', async ({
     page,
@@ -200,12 +198,10 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
     })
   })
 
-  // ==========================================================================
   // S2: one_time IAP mapping (Google Play)
   // US-IAP-002 S2 — create succeeds, page returns to the list, product row appears.
   // (No billing-period field for one_time; validity-days only renders for
   //  one_time + canManagePoints — admin has points.manage.)
-  // ==========================================================================
 
   test('[US-IAP-002 S2] one_time IAP mapping (Google Play)', async ({
     page,
@@ -246,14 +242,12 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
     })
   })
 
-  // ==========================================================================
   // S3: duplicate provider + externalProductId → 409 inline error
   // US-IAP-002 S3 — self-contained: create once, then attempt the same
   // provider + externalProductId again (with a fresh entitlementKey, since the
   // unique constraint is on provider + external_product_id).
   // The backend 409 surfaces the inline `create-mapping-submit-error` region
   // (NOT a toast); the form REMAINS on the page on the failed submit.
-  // ==========================================================================
 
   test('[US-IAP-002 S3] duplicate provider+product id → 409 inline error', async ({
     page,

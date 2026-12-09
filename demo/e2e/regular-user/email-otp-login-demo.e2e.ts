@@ -41,11 +41,11 @@ import { loginWithCredentials } from '../helpers/auth'
 import {
   enableEmailOtpForRealm,
   disableEmailOtpForRealm,
-} from '../helpers/email-otp-setup'
+} from '../helpers/login-methods/email-otp-setup'
 import {
   getLatestOtpCode,
   clearOtpCode,
-} from '../helpers/email-otp-redis-helper'
+} from '../helpers/login-methods/email-otp-redis-helper'
 import { SELECTORS } from '../selectors'
 
 const REALM_ID = 'realm-001'
@@ -104,9 +104,7 @@ test.describe('[Regular User] Email-OTP Login Demo Tests', () => {
   // own worker/fixture scope, but we reset defensively at the top of each test.
   let usedEmails: string[] = []
 
-  // --------------------------------------------------------------------------
   // US-EO-001 — registered user OTP login
-  // --------------------------------------------------------------------------
   test('US-EO-001: registered user logs in with email OTP', async ({ page, demoLogger }) => {
     usedEmails = []
 
@@ -185,9 +183,7 @@ test.describe('[Regular User] Email-OTP Login Demo Tests', () => {
     })
   })
 
-  // --------------------------------------------------------------------------
   // US-EO-002 — unregistered email auto-register (incl. consent)
-  // --------------------------------------------------------------------------
   test('US-EO-002: unregistered email auto-registers after consent', async ({ page, demoLogger }) => {
     // A clearly-unique unregistered email per run; cleaned up in afterEach via
     // `testUserEmails` (the auto-registered account is created by the backend
@@ -281,9 +277,7 @@ test.describe('[Regular User] Email-OTP Login Demo Tests', () => {
     })
   })
 
-  // --------------------------------------------------------------------------
   // US-EO-003-degradation — disabling OTP hides the entry; password login works
-  // --------------------------------------------------------------------------
   test('US-EO-003-degradation: disabling OTP hides the entry; password login still works', async ({
     page,
     demoLogger,

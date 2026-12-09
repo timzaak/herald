@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm.md](/docs/prd/core/realm.md)。
+
 ## 用户故事
 
 ### 故事 1：创建 Realm [US-AR-001]

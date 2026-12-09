@@ -24,7 +24,7 @@
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { SELECTORS } from '../selectors'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
-import { POINTS_ROUTES, generateTestEmail, registerUser, navigateToPointsPageAndVerify } from '../helpers/points-helpers'
+import { POINTS_ROUTES, generateTestEmail, registerUser, navigateToPointsPageAndVerify } from '../helpers/billing/points-helpers'
 
 const TEST_REALM = 'realm-001'
 const TEST_USER = 'user@realm-001.com'
@@ -103,9 +103,7 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
     await demoLogger.testCode.info('Test data cleaned up')
   })
 
-  // ============================================================================
   // User Story US-PU-001: View My Points Balance
-  // ============================================================================
 
   test.describe('US-PU-001: View My Points Balance', () => {
     test('should view complete points balance information', async ({ page, loginPage, demoLogger }) => {
@@ -184,9 +182,7 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-PU-002: View My Transaction History
-  // ============================================================================
 
   test.describe('US-PU-002: View My Transaction History', () => {
     test('should view transaction history with pagination', async ({ page, loginPage, demoLogger }) => {
@@ -270,9 +266,7 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-PU-003: Filter Transaction Records
-  // ============================================================================
 
   test.describe('US-PU-003: Filter Transaction Records', () => {
     test('should apply individual filters', async ({ page, loginPage, demoLogger }) => {
@@ -433,11 +427,9 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-FU-001: Registration with Initial Points
   // User Story US-FU-002: Daily Points Grant
   // User Story US-FU-003: Upgrade to Paid Plan
-  // ============================================================================
 
   // TODO: Skip until backend implements automatic points grant on registration
   test.describe.skip('[Free User] Points System Comprehensive Demo Tests', () => {
@@ -506,9 +498,7 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-FU-001/02/03: Free User Points Experience
-  // ============================================================================
 
   test.describe.skip('Free User Points Experience (US-FU-001/02/03)', () => {
     test('should receive registration and periodic points on signup (US-FU-001/02)', async ({ page, loginPage, demoLogger, testStartTime }) => {

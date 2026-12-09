@@ -20,7 +20,7 @@ import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
 import { SELECTORS } from '../selectors'
-import { TEST_DATA } from '../helpers/unified-purchase.helpers'
+import { TEST_DATA } from '../helpers/billing/unified-purchase-helpers'
 
 const REALM_ID = TEST_DATA.REALMS.REALM_001
 const USER_EMAIL = TEST_DATA.USERS.USER_REALM_001
@@ -50,12 +50,10 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
     })
   })
 
-  // ---------------------------------------------------------------------------
   // Test 1: US-PU-006 S5/S8 — Mapping card without payment provider
   // S5 (no provider disables button) and S8 (product exists but no payment)
   // collapse to the same frontend behavior: card has no-provider-hint,
   // opacity-60 class, and is non-interactive.
-  // ---------------------------------------------------------------------------
   test('should show no-provider hint and disable selection for mapping cards without payment provider (US-PU-006 S5/S8)', async ({
     page,
     demoLogger,
@@ -145,11 +143,9 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
     })
   })
 
-  // ---------------------------------------------------------------------------
   // Test 2: US-PU-006 — Empty state when no one-time mappings available
   // This test is conditional. If realm-001 always has seed mappings, it is
   // deferred with a logged note.
-  // ---------------------------------------------------------------------------
   test('should show empty state when no one-time mappings available (US-PU-006)', async ({
     page,
     demoLogger,
@@ -197,11 +193,9 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
     })
   })
 
-  // ---------------------------------------------------------------------------
   // Test 3: US-PU-007 S1 — Purchase history list display
   // Requires seed data with at least one completed purchase. Gracefully
   // handles empty state.
-  // ---------------------------------------------------------------------------
   test('should display purchase history list (US-PU-007 S1)', async ({
     page,
     demoLogger,
@@ -266,11 +260,9 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
     })
   })
 
-  // ---------------------------------------------------------------------------
   // Test 4: US-PU-007 S2 — Purchase details dialog
   // Requires at least one purchase history item. Opens the details dialog by
   // clicking the details button on the first item.
-  // ---------------------------------------------------------------------------
   test('should open purchase details dialog when clicking details button (US-PU-007 S2)', async ({
     page,
     demoLogger,

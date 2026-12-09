@@ -49,7 +49,7 @@ import { secrets, requireCreemPayment } from '../../../secrets/env'
 import { seedCreemConfig } from '../../../secrets/realm-seed'
 import { loginAsAdmin } from '../../../helpers/auth'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
-import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/payment-simulation'
+import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'

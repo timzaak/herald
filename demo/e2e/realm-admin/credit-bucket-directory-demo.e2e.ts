@@ -53,11 +53,11 @@ import {
   confirmDeleteBucket,
   parseBucketIdFromListItem,
   listBucketsViaApi,
-} from '../helpers/bucket-helpers'
+} from '../helpers/billing/bucket-helpers'
 import {
   CREDIT_BUCKET_KEYS,
   CREDIT_BUCKET_REALMS,
-} from '../helpers/bucket-seed-ids'
+} from '../helpers/billing/bucket-seed-ids'
 
 /**
  * Realm used for admin-side directory tests.
@@ -95,9 +95,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     await cleanupTestData(page, REALM_ID, { timestamp: testStartTime })
   })
 
-  // ==========================================================================
   // US-CB-001 场景1 (a): create + edit a Credit Bucket
-  // ==========================================================================
 
   test('US-CB-001 场景1 (a): 创建并编辑 Credit Bucket', async ({ page, loginPage, demoLogger }) => {
     const directory = new CreditBucketDirectoryPage(page, demoLogger)
@@ -172,7 +170,6 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
   })
 
-  // ==========================================================================
   // US-CB-001 场景1 (b): rule references — fresh bucket has none; seeded
   // registration-receiver bucket exposes its distribution rules read-only.
   //
@@ -187,7 +184,6 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
   //      editor's empty-rule-references copy.
   //   2. The seeded `primary-pool` (targeted by rules) has `ruleReferenceCount
   //      >= 1` and its editor lists those rule references read-only.
-  // ==========================================================================
 
   test('US-CB-001 场景1 (b): 新建 bucket 无规则引用；被规则指向的 seed bucket 在编辑器只读展示规则引用', async ({
     page,
@@ -294,9 +290,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
   })
 
-  // ==========================================================================
   // US-CB-002 场景1: coverage set ≥1 required (fail-loud)
-  // ==========================================================================
 
   test('US-CB-002 场景1: 覆盖集 ≥1 必填（空覆盖提交被阻止；绑定后列表项 coveredClientAppCount ≥1）', async ({
     page,
@@ -390,7 +384,6 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
   })
 
-  // ==========================================================================
   // US-CB-003 场景1: a purchasable mapping targets a bucket via a distribution
   // rule; that ownership is surfaced on the bucket as a read-only
   // `ruleReferences` entry and is stable across editor reopen.
@@ -403,7 +396,6 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
   // via an entitlement_mapping-owned `topup` rule, so `primary-pool` carries an
   // `entitlement_mapping`-owned reference — the real, current expression of
   // "把可购买的套餐归属到积分账户" (US-CB-003 场景1).
-  // ==========================================================================
 
   test('US-CB-003 场景1: 被套餐规则指向的 bucket 持久化展示 mapping 规则引用（只读，重新打开仍在）', async ({
     page,
@@ -511,9 +503,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
   })
 
-  // ==========================================================================
   // US-CB-001 场景2: disabling a bucket keeps held balances intact
-  // ==========================================================================
 
   test('US-CB-001 场景2: 禁用 Bucket 后已持有余额保持不变', async ({
     page,
@@ -621,9 +611,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
   })
 
-  // ==========================================================================
   // US-CB-001 delete: blocked when bucket in use; succeeds for empty throwaway
-  // ==========================================================================
 
   test('US-CB-001 删除: 使用中 bucket 被 409 bucket_in_use 阻止；空 throwaway bucket 删除成功', async ({
     page,
@@ -694,9 +682,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
   })
 
-  // ==========================================================================
   // Helper: resolve the first coverage app id from the editor multiselect.
-  // ==========================================================================
 
   /**
    * Resolve a client-app id from the coverage multiselect by briefly opening the

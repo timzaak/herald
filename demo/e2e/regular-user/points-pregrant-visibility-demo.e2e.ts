@@ -1,17 +1,18 @@
 /**
  * Point-Time — Pre-granted future-effective credits are invisible and
- * non-consumable to a regular user (US-PU-009).
+ * non-consumable to a regular user (US-PU-010).
  *
  * Role: regular-user (the seeded demo points user `user@realm-001.com` in
  * realm-001) + an ext-API key minted in realm-001 with `points.manage`.
  *
  * User Story (docs/user-stories/billing/points-user.md):
- * - US-PU-009 按时使用本期积分 — the user-observable corollary tested here:
+ * - US-PU-010 滚动窗口额度与充值余额的可用性体验 (scenario 5: the user sees the
+ *   balance that is actually available) — the invariant tested here:
  *   a credit row whose `effective_at` is in the future is NOT part of the
  *   regular user's visible balance and is NOT consumable until `effective_at
  *   <= NOW()`. `effective_at` is admin/audit-only.
  *
- * Feature backend design (story US-PU-009, docs/user-stories/billing/points-user.md): pure backend, zero
+ * Feature backend design (story US-PU-010, docs/user-stories/billing/points-user.md): pure backend, zero
  * frontend changes (PRD §7/§8). Both the derived balance and the consumption
  * selection predicate gate on
  *   (effective_at IS NULL OR effective_at <= NOW())
@@ -69,7 +70,7 @@
  * Backend contract verified against:
  * - backend/api-ext/src/points.rs (consume 409 `insufficient_points` body
  *   shape: { code, message, have, need }).
- * - docs/user-stories/billing/points-user.md US-PU-009 (derived balance + consume predicate
+ * - docs/user-stories/billing/points-user.md US-PU-010 (derived balance + consume predicate
  *   both gate on effective_at).
  *
  * Assertion discipline: assertions 1 & 2 land on persistent UI state
@@ -81,20 +82,16 @@ import { expect } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
-import { listBucketsViaApi, createAdminBearerContext } from '../helpers/bucket-helpers'
+import { listBucketsViaApi, createAdminBearerContext } from '../helpers/billing/bucket-helpers'
 import {
   createTestApiKeyWithPermission,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import { makeExtApiRequest } from '../helpers/ext-api-helper'
-import { CREDIT_BUCKET_KEYS, CREDIT_BUCKET_REALMS } from '../helpers/bucket-seed-ids'
+import { CREDIT_BUCKET_KEYS, CREDIT_BUCKET_REALMS } from '../helpers/billing/bucket-seed-ids'
 
 // Shared demo fixtures: provides `demoLogger` (auto-finalized) + `loginPage`.
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = CREDIT_BUCKET_REALMS.POINTS // 'realm-001'
 const POINTS_USER_EMAIL = 'user@realm-001.com'
@@ -129,9 +126,6 @@ const GRANTED_TYPE_KEY = 'granted'
  */
 const PREGRANT_ISOLATION_GAP = 500
 
-// ============================================================================
-// In-file consume helper
-// ============================================================================
 //
 // Co-located IN-FILE rather than extracted to a helper module: this file is
 // the single consumer and there is no reusable UI/POM surface around consume
@@ -239,10 +233,6 @@ async function readEffectiveBalanceViaExtApi(
   return balanceBody.balance
 }
 
-// ============================================================================
-// Shared setup context
-// ============================================================================
-
 interface SetupContext {
   /** UUID of the seeded `primary-pool` bucket (holds the pregrant ledger row). */
   primaryPoolBucketId: string
@@ -265,10 +255,8 @@ let setupCtx: SetupContext | null = null
  */
 let setupStartTime = 0
 
-// ============================================================================
 // beforeAll — resolve ids + mint a realm-001 points.manage API key bound to
 //             the covered client app
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   setupStartTime = Date.now()
@@ -385,11 +373,7 @@ test.afterEach(async ({ page }) => {
   })
 })
 
-// ============================================================================
-// Test suite
-// ============================================================================
-
-test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不可见不可消费 (US-PU-009)', () => {
+test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不可见不可消费 (US-PU-010)', () => {
   test.beforeEach(async ({ page, loginPage }) => {
     await verifyTestEnvironment(page, {
       requiredRealms: [TEST_REALM],
@@ -406,11 +390,9 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     )
   })
 
-  // ==========================================================================
   // Assertion 1 — pregrant excluded from the regular user's visible balance
-  // ==========================================================================
 
-  test('US-PU-009 断言1: 预发积分不计入普通用户可见余额 (granted 类型芯片不渲染)', async ({
+  test('US-PU-010 断言1: 预发积分不计入普通用户可见余额 (granted 类型芯片不渲染)', async ({
     page,
   }) => {
     expect(setupCtx, 'beforeAll must have resolved ids').not.toBeNull()
@@ -465,9 +447,7 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     })
   })
 
-  // ==========================================================================
   // Assertion 2 — pregrant is NOT consumable (isolated insufficient_points)
-  // ==========================================================================
 
   test('US-PU009 断言2: 预发积分不可消费 (E+500 → 409 insufficient_points)', async () => {
     expect(setupCtx, 'beforeAll must have resolved ids').not.toBeNull()
@@ -541,16 +521,14 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     })
   })
 
-  // ==========================================================================
   // Assertion 3 — admin/audit visibility of effective_at (DEFERRED)
-  // ==========================================================================
 
-  test('US-PU-009 断言3: 管理员/审计 effective_at 可见性 (loud-noted, deferred)', async ({
+  test('US-PU-010 断言3: 管理员/审计 effective_at 可见性 (loud-noted, deferred)', async ({
     page,
   }) => {
     // LOUD NOTE — assertion 3 SKIPPED at runtime with justification.
     //
-    // The point-time design (US-PU-009, docs/user-stories/billing/points-user.md) exposes
+    // The point-time design (US-PU-010, docs/user-stories/billing/points-user.md) exposes
     // `effective_at` to admins/auditors ONLY via `PointsTransactionResponse`
     // (admin path fills it; `points.view` path forces it to None + skips
     // serialization). But the seed inserts the pregrant as a LEDGER row
@@ -570,7 +548,7 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     //       (out of scope — zero new frontend, PRD §7).
     //
     // Assertions 1 & 2 are the load-bearing USER-OBSERVABLE coverage for
-    // US-PU-009 (the pregrant is invisible to the regular user and not
+    // US-PU-010 (the pregrant is invisible to the regular user and not
     // consumable). Assertion 3 is admin/audit-only and is loud-noted here
     // rather than faked. This test.step exists only to document the gap.
     //
@@ -594,10 +572,6 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     ).toHaveCount(0)
   })
 })
-
-// ============================================================================
-// Local utilities
-// ============================================================================
 
 /**
  * Parse a localized numeric string (e.g. "1,234" or "4,900") into a number.

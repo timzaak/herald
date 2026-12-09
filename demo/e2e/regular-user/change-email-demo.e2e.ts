@@ -15,7 +15,7 @@
  * address) BEFORE the send attempt, and the fake Resend key then makes the
  * send fail with a 500 — which the dialog reports honestly instead of
  * pretending the mail went out. The flow reads the code from the database
- * via helpers/verification-code-db-helper.ts (exactly what the emailed link would
+ * via helpers/login-methods/verification-code-db-helper.ts (exactly what the emailed link would
  * carry) and opens the confirmation page as the logged-in owner.
  * (US-RU-016 scenario 1)
  *
@@ -41,11 +41,11 @@ import { createAdminApiContext, loginWithCredentials } from '../helpers/auth'
 import {
   ensureEmailChannelConfigured,
   ensureEmailChannelNotConfigured,
-} from '../helpers/email-otp-setup'
+} from '../helpers/login-methods/email-otp-setup'
 import {
   getLatestVerificationCode,
   clearVerificationCodes,
-} from '../helpers/verification-code-db-helper'
+} from '../helpers/login-methods/verification-code-db-helper'
 import { SELECTORS } from '../selectors'
 import type { APIRequestContext } from '@playwright/test'
 

@@ -23,7 +23,7 @@ import type { UnifiedLogger } from 'playwright-unified-logger'
  *
  * This POM wraps only navigation, list selection, editor open, and overview
  * navigation. Editor field interaction, coverage multiselect, and delete
- * confirmation live in `helpers/bucket-helpers.ts` (these are shared
+ * confirmation live in `helpers/billing/bucket-helpers.ts` (these are shared
  * imperative flows, not page-state concerns).
  *
  * @see docs/user-stories/billing/credit-bucket.md

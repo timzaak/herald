@@ -55,8 +55,8 @@
 - **本 Realm 既有配置管理能力**：目录配置复用既有租户配置管理（存储、凭据敏感标记与 secrets 读取路径），不新建独立配置体系。
 - **现有登录管线**：Client App 上下文解析、人机验证（按 Client App 配置）、IP+标识符限流、TOTP/Passkey 二因素探测、协议同意闸门、下游授权码分支、token 签发（详见 [docs/prd/auth/oauth.md](oauth.md)、[docs/prd/auth/email-otp-login.md](email-otp-login.md) 的既有语义）。
 - **既有身份链接与自动建号能力**：第三方登录 JIT 建号范式（无本地密码建号 + 身份链接 + 占位邮箱策略）。
-- **协议同意模型**：复用"登录即同意"语义（[docs/prd/core/legal-consent-account-deletion.md](../core/legal-consent-account-deletion.md)）。
-- **审计日志能力**：登录事件按认证方式记录（[docs/prd/core/audit.md](../core/audit.md)）。
+- **协议同意模型**：复用"登录即同意"语义（[docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)）。
+- **审计日志能力**：登录事件按认证方式记录（[docs/prd/core/audit.md](/docs/prd/core/audit.md)）。
 - **前端登录页状态开关机制**：按 Realm 公共配置显隐登录方式（邮箱验证码/Passkey 入口同型）。
 
 ---
@@ -152,8 +152,8 @@
 
 - 既有登录管线与替代第一因子基线：[邮箱验证码登录](email-otp-login.md)、[苹果手机 App native 登录](support-mobile-apple-login.md)
 - 外部身份 JIT 与占位邮箱范式：[微信 OAuth](wechat-oauth.md)
-- Client App 级人机验证：[Client App 管理](../integration/client-app.md)
-- 协议同意模型：[合规适配](../core/legal-consent-account-deletion.md)
-- 审计：[Audit 审计日志](../core/audit.md)
+- Client App 级人机验证：[Client App 管理](/docs/prd/integration/client-app.md)
+- 协议同意模型：[合规适配](/docs/prd/core/legal-consent-account-deletion.md)
+- 审计：[Audit 审计日志](/docs/prd/core/audit.md)
 - 角色定义：`docs/user-stories/_roles.md`
 - 用户故事来源见 §1

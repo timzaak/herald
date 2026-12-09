@@ -1,9 +1,3 @@
-// =============================================================================
-// effective_at Semantics (P0)
-// =============================================================================
-//
-// Encodes design `.ai/design/point-time.md` P0 scenarios 3-5:
-//
 //   3. "未到生效时间不可见/不可消费": a future-effective active row is excluded
 //      from the consumption selection predicate AND from the derived available
 //      balance — it does not leak into any "available / remaining"口径.
@@ -30,7 +24,6 @@
 // on `points_quota_entitlements` and does not use `points_credit_ledger`
 // `effective_at` semantics.
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::{
     assert_derived_balance, count_future_effective_active_rows,
@@ -46,9 +39,7 @@ use herald_core::domain::points::entities::{CreditSourceType, CreditType};
 use test_context::test_context;
 use uuid::Uuid;
 
-// ----------------------------------------------------------------------------
 // Scenario #3: future-effective row is invisible & unconsumable
-// ----------------------------------------------------------------------------
 
 // User Story: US-PU-001 / US-PU-004 / US-PU-005 (future-period credits must
 // not be visible or consumable before their effective time).
@@ -152,11 +143,9 @@ async fn test_future_effective_not_visible_not_consumable(ctx: &mut TestContext)
     );
 }
 
-// ----------------------------------------------------------------------------
 // Scenario #4: zero-delay availability — advance clock ONLY, no worker
-// ----------------------------------------------------------------------------
 
-// User Story: US-PU-009 (use this period's credits on time, unaffected by
+// User Story: US-PU-010 scenario 1 (use this period's credits on time, unaffected by
 // distribution / webhook / scheduler latency).
 //
 // Covers P0 "零延迟可用" + risk "派生余额替代 Stored 列读取".
@@ -202,12 +191,10 @@ async fn test_zero_delay_available_advance_clock_only(ctx: &mut TestContext) {
         "row is future-effective before clock advance"
     );
 
-    // === THE core gesture: simulate "the clock reached effective_at" by
     // directly UPDATE-ing `effective_at` to 1 second in the past. We do NOT
     // call any worker / scheduler / job / state-machine. If point-time's
     // availability were state-driven (pending→active flip job), this single
     // UPDATE would have NO effect on the derived balance and the next
-    // assertion would fail. ===
     sqlx::query(
         "UPDATE points_credit_ledger
          SET effective_at = NOW() - INTERVAL '1 second', updated_at = NOW()
@@ -256,9 +243,7 @@ async fn test_zero_delay_available_advance_clock_only(ctx: &mut TestContext) {
     assert_eq!(ledger.remaining_amount, 0);
 }
 
-// ----------------------------------------------------------------------------
 // Scenario #5: immediate availability when effective_at IS NULL
-// ----------------------------------------------------------------------------
 
 // User Story: US-PU-001 (view my balance) — zero regression for every existing
 // ledger row, which by construction has `effective_at = NULL` (additive

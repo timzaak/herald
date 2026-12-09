@@ -27,6 +27,10 @@ Two things worth knowing before you submit:
 
 Herald provisions the realm with default roles and permissions, the built-in client apps, and your account with the `realm-admin` role. You are logged in immediately and land in the admin console at `https://auth.fornetcode.com/<realmId>/manage`, with a welcome banner on first visit. Everything below happens in this console.
 
+### If you host Herald yourself
+
+The self-service signup switch lives in Settings → Platform (admin realm only), and a fresh install ships with it off. The same tab holds the "Post-Signup Welcome Email" card. While it is on, every successful self-service signup is sent one English welcome email with the new realm's admin console link. The switch is on by default; until email delivery is configured under Settings → Email on the admin realm, the email is skipped and the visitor sees no error. Fill in "Operator Reply-To Address" if replies should reach you — left empty, the mail goes out without a Reply-To header.
+
 ## Open registration
 
 A new realm ships with registration off; nobody can sign up until you turn it on.

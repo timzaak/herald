@@ -51,25 +51,21 @@ import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
 import {
   listBucketsViaApi,
-} from '../helpers/bucket-helpers'
+} from '../helpers/billing/bucket-helpers'
 import {
   openGrantDialog,
   fillGrantForm,
   confirmGrantDialog,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import {
   CREDIT_BUCKET_KEYS,
   CREDIT_BUCKET_NAMES,
   CREDIT_BUCKET_REALMS,
   REGISTRATION_POOL_KEY,
-} from '../helpers/bucket-seed-ids'
+} from '../helpers/billing/bucket-seed-ids'
 
 // Shared demo fixtures: provides `demoLogger` (auto-finalized) + `loginPage`.
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = CREDIT_BUCKET_REALMS.POINTS // 'realm-001'
 const POINTS_USER_EMAIL = 'user@realm-001.com'
@@ -87,10 +83,6 @@ const PROMO_POOL_GRANT_AMOUNT = 250
 const PROMO_POOL_GRANT_REASON =
   'DE-D03 test setup: establish >=2-bucket wallet state for US-CB-005 scenario 1'
 
-// ============================================================================
-// Shared test-context type
-// ============================================================================
-
 interface SetupContext {
   /** UUID of the seeded `primary-pool` (registration pool) bucket. */
   primaryPoolBucketId: string
@@ -105,9 +97,7 @@ interface SetupContext {
  */
 let setupCtx: SetupContext | null = null
 
-// ============================================================================
 // beforeAll — establish the >=2-bucket wallet state via the real admin grant UI
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   const context = await browser.newContext()
@@ -175,10 +165,6 @@ test.afterEach(async ({ page, demoLogger }) => {
   logger.testCode?.info('[DE-D03] test cleanup complete')
 })
 
-// ============================================================================
-// Test suite
-// ============================================================================
-
 test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (US-CB-005/006)', () => {
   test.beforeEach(async ({ page, loginPage, demoLogger }) => {
     await verifyTestEnvironment(page, {
@@ -197,9 +183,7 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     logger.testCode?.log('[DE-D03] Logged in as regular user; on /user/points')
   })
 
-  // ==========================================================================
   // US-CB-005 场景1 — ≥2 bucket wallets → one card per bucket + cross-bucket total
-  // ==========================================================================
 
   test('US-CB-005 场景1: 多桶余额卡片与跨桶合计 (≥2 buckets)', async ({
     page,
@@ -274,9 +258,7 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     })
   })
 
-  // ==========================================================================
   // US-CB-005 场景2 — registration-pool bucket renders as its own card
-  // ==========================================================================
 
   test('US-CB-005 场景2: 注册池桶与其他桶并列展示', async ({ page, demoLogger }) => {
     const logger = demoLogger as { testCode?: { log: (m: string) => void } }
@@ -309,9 +291,7 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     })
   })
 
-  // ==========================================================================
   // US-CB-005 cross-bucket-total condition (<2 case)
-  // ==========================================================================
 
   test('US-CB-005 跨桶合计条件: <2 桶不渲染合计条 (loud-noted)', async ({
     page,
@@ -355,9 +335,7 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     })
   })
 
-  // ==========================================================================
   // US-CB-006 场景1 — transaction bucket column + bucket filter
-  // ==========================================================================
 
   test('US-CB-006 场景1: 交易 Bucket 列展示与按桶筛选', async ({
     page,
@@ -471,10 +449,6 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
   })
 })
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
 /**
  * Parse a numeric amount from a card/cell textContent.
  *
@@ -527,8 +501,7 @@ async function grantPromoPoolBalanceViaAdminUI(
     reason: PROMO_POOL_GRANT_REASON,
     // bucketId is REQUIRED by `fillGrantForm`.
     // Pass the seeded promo-pool KEY; the helper resolves it to the visible
-    // "Promo Pool" option label and selects it. This replaces the manual
-    // bucket-select step that previously followed `fillGrantForm`.
+    // "Promo Pool" option label and selects it.
     bucketId: CREDIT_BUCKET_KEYS.SECONDARY_POOL,
   })
 
@@ -569,9 +542,6 @@ async function readBucketCell(
   return (await cell.textContent()) ?? ''
 }
 
-// ============================================================================
-// LOUD NOTES
-// ============================================================================
 //
 // 1. >=2-bucket wallet state establishment (US-CB-005 scenario 1):
 //    The demo seed (`scripts/lib/demo_seed.py::_seed_points_data`) grants the

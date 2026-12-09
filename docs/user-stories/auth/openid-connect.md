@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/auth/openid-connect.md](/docs/prd/auth/openid-connect.md)。
+
 **故事范围**: US-OC-001 ~ US-OC-004
 
 ---

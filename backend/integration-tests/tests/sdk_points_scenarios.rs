@@ -1,9 +1,9 @@
-// =============================================================================
-// SDK Points Scenarios
-// =============================================================================
 //
-// Test SDK points API against real API
-// =============================================================================
+// Test SDK points API against real API.
+// Covers US-CB-007 (SDK 按 Client App 跨积分账户消费): a successful consume
+// (scenario 1, single-pool case) and an insufficient-balance refusal
+// (scenario 2). The balance read is the server-side counterpart of US-PU-001
+// (查看我的积分余额).
 
 use herald_sdk::Client;
 use herald_test_support::SchemaTestContext;
@@ -111,10 +111,6 @@ async fn create_points_wallet_with_balance(
     account_uuid
 }
 
-/// ============================================================================
-/// Points API Scenarios
-/// ============================================================================
-/// Test scenario: SDK get balance - success
 ///
 /// Verifies that SDK correctly retrieves user points balance
 #[test_context(SchemaTestContext)]

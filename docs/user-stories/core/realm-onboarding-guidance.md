@@ -3,6 +3,8 @@
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 > 与既有 `US-SR-001`~`US-SR-004`（[core/realm-create.md](realm-create.md)）的关系：本组故事只覆盖「入口曝光」与「首登引导」两层体验，不重复定义自助开通能力本身。
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm-onboarding-guidance.md](/docs/prd/core/realm-onboarding-guidance.md)。
+
 ## 用户故事
 
 ### 故事 1：访客在平台门面登录页看到自助开通强指引 [US-OG-001]

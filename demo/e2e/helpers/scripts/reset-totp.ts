@@ -35,11 +35,7 @@ import {
   resetRealmTOTP,
   disableAdminTOTPByEmail,
   closePool,
-} from '../totp-db-helper.js'
-
-// ============================================================================
-// Command Line Interface
-// ============================================================================
+} from '../login-methods/totp-db-helper.js'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -127,10 +123,6 @@ async function main() {
   }
 }
 
-// ============================================================================
-// Command Handlers
-// ============================================================================
-
 async function handleDisableUser(userId: string): Promise<void> {
   console.log(`Disabling TOTP for user: ${userId}`)
   await disableUserTOTP(userId)
@@ -202,10 +194,6 @@ async function handleRealmStatus(realmId: string): Promise<void> {
   console.log(`  Force Enabled: ${settings?.force_enabled}`)
 }
 
-// ============================================================================
-// Usage
-// ============================================================================
-
 function printUsage(): void {
   console.log(`
 TOTP Reset Script
@@ -235,9 +223,5 @@ Environment Variables:
                              (default: postgres://postgres:postgres@127.0.0.1:5432/herald_demo)
 `)
 }
-
-// ============================================================================
-// Main Execution
-// ============================================================================
 
 main().catch(console.error)

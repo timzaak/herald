@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/ui-custom.md](/docs/prd/core/ui-custom.md)。
+
 ## 用户故事
 
 ### 故事 1：配置 Realm 品牌资产 [US-WL-001]

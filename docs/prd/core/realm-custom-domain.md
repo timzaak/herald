@@ -12,7 +12,7 @@
 | US-ID | 标题 | 优先级 | 来源 |
 |-------|------|--------|------|
 | US-CD-001 | 为本 Realm 配置自定义登录域名 | P0 | `docs/user-stories/core/realm-custom-domain.md` |
-| US-CD-003 | 自定义域名配置的授权门控 | P1 | `docs/user-stories/core/realm-custom-domain.md` |
+| US-CD-003 | 自定义域名配置保存即生效 | P1 | `docs/user-stories/core/realm-custom-domain.md` |
 | US-CD-005 | 未授权域名访问的拒绝 | P1 | `docs/user-stories/core/realm-custom-domain.md` |
 
 ---

@@ -10,7 +10,7 @@
  *   - Stripe provider_reference = `stripe_renewal:{sub}:{in_}`
  *
  * The factories are thin wrappers over the payload builders in
- * `helpers/webhook-renewal-simulation.ts`; they exist so DE-D02 scenario
+ * `helpers/billing/webhook-renewal-simulation.ts`; they exist so DE-D02 scenario
  * tests can call one factory and get a fully-formed, signed-deliverable
  * payload without re-specifying boilerplate fields every time.
  *
@@ -25,16 +25,13 @@ import {
   buildStripePaymentSucceededPayload,
   type CreemSubscriptionPaidRenewalPayload,
   type StripeInvoicePaymentSucceededPayload,
-} from '../helpers/webhook-renewal-simulation'
+} from '../helpers/billing/webhook-renewal-simulation'
 
-// ---------------------------------------------------------------------------
-// ID generators
 //
 // `process.pid` + a monotonic counter keep ids unique within a single test
 // worker run; `workers:1` (demo-fast) means there is no cross-worker risk.
 // A coarse timestamp is folded in so ids also differ across runs, which
 // matters for `payment_event.external_event_id` event-level idempotency.
-// ---------------------------------------------------------------------------
 
 const RUN_TAG = `${Date.now().toString(36)}-${process.pid.toString(36)}`
 let tranSeq = 0
@@ -76,10 +73,6 @@ function nextPaymentIntentId(): string {
   return `pi_demo_${RUN_TAG}_${piSeq}`
 }
 
-// ---------------------------------------------------------------------------
-// Renewal scenario descriptors
-// ---------------------------------------------------------------------------
-
 /**
  * A fully-resolved Creem renewal scenario: the payload to deliver PLUS the
  * stable identifiers the test will later assert against (invoice list/detail,
@@ -114,10 +107,6 @@ export interface StripeRenewalScenario {
   expectedCurrency: string
 }
 
-// ---------------------------------------------------------------------------
-// Shared option shape
-// ---------------------------------------------------------------------------
-
 export interface RenewalScenarioOptions {
   /**
    * Amount in minor currency units (e.g. cents). MUST be > 0 — zero-amount
@@ -145,10 +134,6 @@ function defaultAmount(opts: RenewalScenarioOptions | undefined): number {
   }
   return amount
 }
-
-// ---------------------------------------------------------------------------
-// Factories
-// ---------------------------------------------------------------------------
 
 /**
  * Build a fresh Creem `subscription.paid` renewal scenario.
@@ -232,13 +217,11 @@ export function makeStripeRenewalScenario(
   }
 }
 
-// ---------------------------------------------------------------------------
 // Reset (test isolation helper)
 //
 // Not required for correctness (ids are run-scoped), but exposed so a test
 // suite that wants deterministic sequence numbers within a run can reset
 // between describe blocks.
-// ---------------------------------------------------------------------------
 
 export function __resetRenewalEventSequences(): void {
   tranSeq = 0

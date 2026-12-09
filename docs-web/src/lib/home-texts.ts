@@ -61,9 +61,9 @@ export interface HomeTexts {
 
 export const en: HomeTexts = {
   badge: "Open source · Self-hosted · Rust + React",
-  heroTitle: "The open-source backend for AI products",
+  heroTitle: "Your AI tool builds the product. Herald runs the accounts.",
   heroDesc:
-    "Multi-tenant auth, billing, payments, credits, and an admin console, already wired together. Self-host it and every tenant's records sit in your own Postgres. Hand the repo to your AI coding tool instead of a blank starter.",
+    "Multi-tenant auth done the standard way — isolated realms, RBAC, passkeys, TOTP 2FA, audit trails — self-hosted, so every user record sits in your own Postgres and the security-relevant code is there to read. Billing, payments, and credits come wired to the same accounts. Docs ship as llms.txt, the API as OpenAPI, and an MCP server lets your AI coding tool integrate from real interfaces instead of guessing.",
   getStarted: "Get Started",
   liveDemo: "Live Demo",
   terminal: {
@@ -163,7 +163,7 @@ export const en: HomeTexts = {
     {
       num: "03",
       title: "Build your product logic",
-      desc: "Your app integrates through the Node, Rust, and browser SDKs and OAuth 2.0 endpoints, then keeps iterating on the experience customers pay for.",
+      desc: "Your app integrates through the Node, Rust, and browser SDKs and OAuth 2.0 endpoints, then keeps iterating on the product.",
     },
   ],
   compareSectionTitle: "Herald vs. the alternatives",
@@ -218,12 +218,17 @@ export const en: HomeTexts = {
     {
       question: "What is Herald?",
       answer:
-        "An open-source, self-hosted backend for AI products. One Apache-2.0 codebase ships multi-tenant auth, RBAC, billing, payments, credits, and an admin console, and you keep adapting it with AI coding tools.",
+        "An open-source, self-hosted account system for products built with AI coding tools. One Apache-2.0 codebase ships multi-tenant auth — isolated realms, RBAC, passkeys, TOTP 2FA, audit trails — plus billing, payments, credits, and an admin console, and you keep adapting it with AI coding tools.",
     },
     {
       question: "How does Herald help me build faster?",
       answer:
         "The product itself takes days with AI tools; the parts users never see take weeks. Instead of stitching an auth provider, a payment provider, and a billing service, you start with those systems connected. When each provider has its own user IDs and webhooks, one dropped webhook can lock out a paying customer; in Herald those connections are one codebase.",
+    },
+    {
+      question: "Why not let my AI coding tool write the auth from scratch?",
+      answer:
+        "It can, but auth is security-critical: generated code can look finished while missing token expiry, tenant isolation, rate limiting, or safe credential handling. Herald gives the agent a working, standard account system to integrate against — browser and server SDKs, OpenAPI, llms.txt docs, and an MCP server — so the AI wires up real interfaces instead of inventing security logic.",
     },
     {
       question: "How is Herald different from an auth provider?",
@@ -266,7 +271,7 @@ export const en: HomeTexts = {
         "Yes. Email zsy.evan@gmail.com and tell us about your product; we can help with deployment, payment-provider setup, and architecture questions. Bugs and feature requests can go to the GitHub issue tracker.",
     },
   ],
-  ctaTitle: "Build the AI product users pay for",
+  ctaTitle: "Give your AI-built product a safer account system",
   ctaDesc:
     "Create a realm on the live demo and look around first, or clone the repo and run it yourself. Apache-2.0, no per-user fee, user data in your own database.",
   ctaContactHint: "Questions, or building something with Herald? Email us:",
@@ -281,9 +286,9 @@ export const en: HomeTexts = {
 
 export const zh: HomeTexts = {
   badge: "开源 · 自托管 · Rust + React",
-  heroTitle: "AI 产品的开源后端",
+  heroTitle: "产品让 AI 做，账户交给 Herald",
   heroDesc:
-    "多租户认证、计费、支付、积分和管理后台，接线已经完成。自己部署，租户数据都在你自己的 Postgres 里；把仓库交给 AI 编程工具，从能跑的产品开始改。",
+    "多租户认证按标准方式做——Realm 隔离、RBAC、Passkey、TOTP 双因素、审计轨迹；自己部署，用户数据都在你自己的 Postgres 里，安全相关代码读得到。计费、支付和积分接到同一套账户上。文档以 llms.txt 提供，API 有 OpenAPI 描述，MCP 服务让 AI 编程工具对着真实接口接入，不用猜。",
   getStarted: "快速开始",
   liveDemo: "在线演示",
   terminal: {
@@ -371,7 +376,7 @@ export const zh: HomeTexts = {
     {
       num: "03",
       title: "构建产品逻辑",
-      desc: "你的应用通过 Node、Rust 和浏览器 SDK 以及 OAuth 2.0 端点接入，然后持续迭代用户愿意付费的体验。",
+      desc: "你的应用通过 Node、Rust 和浏览器 SDK 以及 OAuth 2.0 端点接入，然后持续迭代产品本身。",
     },
   ],
   compareSectionTitle: "Herald 与常见方案对比",
@@ -426,12 +431,17 @@ export const zh: HomeTexts = {
     {
       question: "Herald 是什么？",
       answer:
-        "一个开源、自托管的 AI 产品后端。一套 Apache-2.0 代码提供多租户认证、RBAC、计费、支付、积分和管理后台，可以持续用 AI 编程工具改造。",
+        "一个开源、自托管的账户体系，面向用 AI 编程工具构建的产品。一套 Apache-2.0 代码提供多租户认证——Realm 隔离、RBAC、Passkey、TOTP 双因素、审计轨迹——外加计费、支付、积分和管理后台，可以持续用 AI 编程工具改造。",
     },
     {
       question: "Herald 怎么帮我更快构建产品？",
       answer:
         "产品本体用 AI 工具几天就能做出来，用户看不见的部分要耗几周。与其拼接认证、支付、计费三家服务，不如从已连接的系统开始。每家服务有自己的用户 ID 和 webhook，一次 webhook 丢失就可能让付费用户失去访问；在 Herald 里这些连接是同一套代码。",
+    },
+    {
+      question: "为什么不让 AI 编程工具直接从零写认证？",
+      answer:
+        "可以写，但认证是安全攸关的代码：生成的代码看起来能用，却可能漏掉 token 过期、租户隔离、限流或凭证安全处理这些环节。Herald 给 agent 一套现成的、标准的账户体系去接入——浏览器和服务端 SDK、OpenAPI、llms.txt 文档和 MCP 服务——AI 对接的是真实接口，不是自己发明安全逻辑。",
     },
     {
       question: "Herald 和单纯的认证服务有什么不同？",
@@ -474,7 +484,7 @@ export const zh: HomeTexts = {
         "可以。发邮件到 zsy.evan@gmail.com 说明你的产品场景，我们可以协助部署、支付提供商接入和架构问题。Bug 与功能需求也可以提交 GitHub Issue。",
     },
   ],
-  ctaTitle: "构建用户愿意付费的 AI 产品",
+  ctaTitle: "给 AI 做的产品配一套更安全的账户体系",
   ctaDesc:
     "先在在线演示开个 Realm 逛一圈，或者克隆仓库自己跑。Apache-2.0、不按用户数收费、用户数据在自己的数据库里。",
   ctaContactHint: "有疑问，或正在基于 Herald 构建产品？欢迎邮件联系：",

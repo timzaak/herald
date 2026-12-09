@@ -25,7 +25,7 @@
  *   onClick=undefined + `purchase-price-card-${priceId}-reason` child;
  *   hosted checkout since 533ec22d + a71c72a4: stripe attempts redirect the
  *   SAME TAB to checkout.stripe.com — the flow below aborts that redirect and
- *   resumes via `?attemptId=` through unified-purchase.helpers).
+ *   resumes via `?attemptId=` through unified-purchase-helpers).
  * - frontend/src/components/shared/role-selector.tsx (RoleSelector).
  * - backend/api-ext/src/permission.rs (request `{accessToken, rules:[{resource,action}]}`
  *   — `accessToken` since f3b8d48a replaced the `sessionToken` field —
@@ -96,22 +96,18 @@ import { makeExtApiRequest } from '../helpers/ext-api-helper'
 import {
   createTestApiKeyWithPermission,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
-import { fulfillPayment } from '../helpers/payment-simulation'
-import { initiatePurchaseFlow } from '../helpers/unified-purchase.helpers'
+} from '../helpers/billing/grant-points-helpers'
+import { fulfillPayment } from '../helpers/billing/payment-simulation'
+import { initiatePurchaseFlow } from '../helpers/billing/unified-purchase-helpers'
 import {
   buildStripeChargeRefundedPayload,
   buildStripeSubscriptionDeletedPayload,
   deliverStripeChargeRefundedWebhook,
   deliverStripeSubscriptionDeletedWebhook,
-} from '../helpers/webhook-renewal-simulation'
+} from '../helpers/billing/webhook-renewal-simulation'
 
 // Shared demo fixtures: provides `demoLogger` (auto-finalized) + `loginPage`.
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = 'realm-001'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
@@ -165,9 +161,7 @@ let setupCtx: SetupContext | null = null
  */
 const runAttemptIds: string[] = []
 
-// ============================================================================
 // beforeAll — admin: configure grant mapping + bind permission + mint RBAC key
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   // Use a dedicated admin page (NOT a test fixture page) so the setup is
@@ -326,7 +320,6 @@ test.beforeAll(async ({ browser }) => {
   }
 })
 
-// ============================================================================
 // afterAll — cancel THIS run's subscriptions so it leaves the demo user
 // "not owning" the grant (the self-cleaning counterpart of the beforeAll
 // reset; the revoke demo's proven pattern). Each fulfilled attempt's external
@@ -335,7 +328,6 @@ test.beforeAll(async ({ browser }) => {
 // (ImmediateCancel) revokes exactly this run's payment-granted role rows.
 // Fault-tolerant by design: a cleanup failure is LOGGED, not thrown — the next
 // run's beforeAll reset covers the leftover.
-// ============================================================================
 
 test.afterAll(async () => {
   if (runAttemptIds.length === 0 || !setupCtx) return
@@ -366,9 +358,7 @@ test.afterAll(async () => {
   }
 })
 
-// ============================================================================
 // Demo: US-PW-002/003/004/006 — purchase grants role + alreadyOwned + RBAC
-// ============================================================================
 
 test.describe('[Regular User] Support Paywall — purchase grants role + alreadyOwned + RBAC (US-PW-002/003/004/006)', () => {
   test.beforeEach(async ({ page, loginPage }) => {
@@ -763,10 +753,6 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
   })
 })
 
-// ============================================================================
-// Local helpers
-// ============================================================================
-
 /** Backend base URL for direct API calls (port 8080). */
 function purchaseBaseUrl(): string {
   return (
@@ -1031,8 +1017,7 @@ async function resolveClientAppId(
  *
  * Uses the supplied Bearer-authenticated `apiContext` — the entitlement-mapping
  * endpoints 401 on cookie-only requests under the auth-rewrite (see
- * `findRoleIdByName` for the full rationale). Previously this silently degraded
- * to returning `priceKey` unchanged on a 401, which masked setup failures.
+ * `findRoleIdByName` for the full rationale).
  */
 async function resolveMappingId(
   apiContext: APIRequestContext,

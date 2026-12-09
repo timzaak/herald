@@ -252,6 +252,17 @@ Then 返回权限不足错误
 
 ---
 
+## 与既有故事的关系
+
+本文件只收录「SDK 封装本身即用户目标」的故事（Realm / 用户 / Client App 管理、积分发放）。SDK 的其余能力是既有故事的服务端接入方式，不另立故事：
+
+- **组织管理**（SDK 的组织与成员方法、组织级权限判定）：用户目标与业务规则由 US-OA-001~US-OA-007（[auth/org-authorization.md](/docs/user-stories/auth/org-authorization.md)）承载。
+- **权限检查**（`check_permission`，含可区分的拒绝原因）：US-TP-003（[auth/third-party-app.md](/docs/user-stories/auth/third-party-app.md)）。
+- **积分消费与余额读取**：US-CB-007、US-CB-005（[billing/credit-bucket.md](/docs/user-stories/billing/credit-bucket.md)）。
+- **webhook 验签辅助**（仅 Node SDK）：US-WEP-004（[integration/webhook-event-push.md](webhook-event-push.md)）。
+
+---
+
 ## 相关文档
 
 - **SDK 增强**: [docs/prd/integration/sdk.md](/docs/prd/integration/sdk.md)

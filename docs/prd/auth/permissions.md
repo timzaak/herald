@@ -8,6 +8,7 @@
 ## 1. 相关用户故事
 
 > 详细故事与验收标准请查看 `docs/user-stories/` 中对应文档。
+> Dashboard（US-RA-010~012）与审计日志（US-AU-001~005）的故事由 `docs/prd/core/dashboard.md`、`docs/prd/core/audit.md` 承载，本 PRD 只定义它们的权限点（`dashboard.view` / `audit.view`）。
 
 | US-ID | 标题 | 优先级 | 来源 |
 |-------|------|--------|------|
@@ -19,15 +20,7 @@
 | US-RA-006 | 用户角色分配 | P0 | `docs/user-stories/core/realm-admin.md` |
 | US-RA-007 | 权限策略管理 | P0 | `docs/user-stories/core/realm-admin.md` |
 | US-RA-009 | 权限层级验证 | P0 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-010 | 查看 Dashboard 用户活跃概览 | P1 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-011 | 查看 Dashboard 认证趋势图 | P1 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-012 | 通过 Dashboard 快捷导航跳转 | P1 | `docs/user-stories/core/realm-admin.md` |
-| US-BP-001 | 默认角色和权限保护 | P0 | `docs/user-stories/core/builtin-protection.md` |
-| US-AU-001 | 查看 Realm 审计日志 | P0 | `docs/user-stories/core/audit.md` |
-| US-AU-002 | 按条件筛选审计日志 | P0 | `docs/user-stories/core/audit.md` |
-| US-AU-003 | 查看审计日志详情 | P1 | `docs/user-stories/core/audit.md` |
-| US-AU-004 | 查看 Admin Realm 审计日志 | P0 | `docs/user-stories/core/audit.md` |
-| US-AU-005 | 系统自动记录核心操作 | P0 | `docs/user-stories/core/audit.md` |
+| US-BP-001 | 内置角色和权限保护 | P0 | `docs/user-stories/core/builtin-protection.md` |
 
 ---
 
@@ -188,7 +181,7 @@
 | 角色策略关联（查询 / 添加 / 移除） | 查询 `policies.view`；添加 `policies.manage` 且授予方自持被授予的 `resource.action`；移除 `policies.manage`（移除不受自持约束，与 §4.1 防提权规则 1 只约束添加一致） |
 | 用户的角色分配（查询 / 分配 / 移除） | 查询 `users.view`；分配 `roles.manage` 且授予方自持对应策略权限；移除 `roles.manage` |
 | 管理端批量权限检查 | **任一**规则命中即 `allowed=true`。仅限自省（RFC 7662 式）：调用者须为已认证用户身份（API Key 被 403；CustomUserUi 凭证需持 `ProfileRead` scope，与用户中心的自身权限查询同规则），且被探测 token 必须属于调用者本人——不可探测他人令牌；被探测 token 的主体与 ext 内省同规则复查（Client App 禁用/删除后的存活令牌回答 allowed=false，不回显 userId） |
-| SDK/ext 批量权限检查（API Key 认证） | **全部**规则命中才 `allowed=true`（与管理端检查的任一命中语义相反，混用易误判） |
+| SDK/ext 批量权限检查（API Key 认证） | **全部**规则命中才 `allowed=true`（与管理端检查的任一命中语义相反，混用易误判）。拒绝原因可区分：检查本身恒为成功响应，`allowed=false` 时以 `error` 标明令牌不可用（不存在、失效或跨 Realm）或其他拒绝原因，规则未命中则不带 `error`；`rules` 缺失或为空是请求错误（400 `rules_required`），不得当作「全部允许」 |
 
 **Principal 角色与权限管理**:
 

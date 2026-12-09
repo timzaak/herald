@@ -14,7 +14,7 @@
  *
  * The demo environment has no readable mailbox, so the reset code written by the
  * backend is fetched directly from the `email_verification_code` table via
- * helpers/reset-password-db-helper.ts.
+ * helpers/login-methods/reset-password-db-helper.ts.
  *
  * database helper only reads the code that the email link would carry.
  */
@@ -25,7 +25,7 @@ import { loginWithCredentials } from '../helpers/auth'
 import {
   getLatestResetCode,
   clearResetCodes,
-} from '../helpers/reset-password-db-helper'
+} from '../helpers/login-methods/reset-password-db-helper'
 
 const REALM_ID = 'realm-001'
 const ADMIN_EMAIL = 'admin@realm-001.com'
@@ -59,9 +59,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
     })
   })
 
-  // --------------------------------------------------------------------------
   // Scenario 1: Login page exposes the "forgot password" entry
-  // --------------------------------------------------------------------------
   test('Scenario 1: Login page has a forgot-password link that navigates to the form', async ({
     page,
   }) => {
@@ -82,9 +80,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
     })
   })
 
-  // --------------------------------------------------------------------------
   // Scenario 2: Forgot-password request shows the anti-enumeration success notice
-  // --------------------------------------------------------------------------
   test('Scenario 2: Submitting an email shows the reset-link-sent confirmation', async ({
     page,
   }) => {
@@ -112,9 +108,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
     })
   })
 
-  // --------------------------------------------------------------------------
   // Scenario 3: Full end-to-end reset flow and login with the new password
-  // --------------------------------------------------------------------------
   test('Scenario 3: Full reset flow — request, set new password, then log in', async ({
     page,
   }) => {
@@ -203,9 +197,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
     // afterEach restores ORIGINAL_PASSWORD so the seed user is reusable.
   })
 
-  // --------------------------------------------------------------------------
   // Scenario 4: Mismatched passwords block submission on the reset page
-  // --------------------------------------------------------------------------
   test('Scenario 4: Mismatched passwords are rejected on the reset page', async ({
     page,
   }) => {
@@ -232,10 +224,6 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
     })
   })
 })
-
-// ============================================================================
-// Local helpers
-// ============================================================================
 
 /** Navigate to the forgot-password form and submit the email to seed a code. */
 async function seedResetCodeViaUi(page: import('@playwright/test').Page, email: string) {

@@ -80,17 +80,17 @@ import {
   selectPeriod,
   selectPriceCard,
   initiateMultiPriceCheckout,
-} from '../../../helpers/multi-price-purchase.helpers'
+} from '../../../helpers/billing/multi-price-purchase-helpers'
 import {
   MULTI_PRICE_REALM_ID,
   MULTI_PRICE_PAYMENT_PROVIDER,
-} from '../../../helpers/multi-price-seed-ids'
+} from '../../../helpers/billing/multi-price-seed-ids'
 import {
   ensureMultiPriceProduct,
   archiveProduct,
   MONTHLY_POINTS_STRATEGY,
   ANNUAL_POINTS_STRATEGY,
-} from '../../../helpers/multi-price-live-product'
+} from '../../../helpers/billing/multi-price-live-product'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = MULTI_PRICE_REALM_ID // 'realm-001'

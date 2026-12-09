@@ -190,7 +190,7 @@
 - **D-LOGIN-01（登录链路）**：集成方自建 UI 登录入口经 `/login` 签发 `CustomUserUi` token，跨域场景不设 cookie；二因素流程同步支持。OAuth Authorization Code + PKCE 链路用于签发 `FirstParty` token（Herald 自有前端），不作为自建 UI 的登录入口；普通 Client App 经 PKCE 换码获得的是 `CustomUserUi` 类浏览器 token（权限上限与 `/login` 签发一致），不升级为 FirstParty。
 - **D-TOK-01（生命周期 = 旋转 refresh token）**：短时效 access token（内存）+ 旋转 refresh token（每次刷新换发新 RT、旧 RT 作废）+ 复用检测（旧 RT 再用吊销整个家族）+ RT 绝对有效上限。
 - **D-TOK-02（吊销）**：浏览器 token 变体支持即时吊销；server-side token 不支持撤销（见 `docs/prd/auth/oauth.md` §2.2）。
-- **D-PROTECT-01（身份端点防护，Client App 级 Turnstile）**：未认证身份端点跨域开放后，人机验证（Turnstile）按当前请求绑定的 Client App 的 Turnstile 配置执行（Turnstile 配置在 Client App 级，见 [docs/prd/core/realm-settings.md](../core/realm-settings.md) §7）；维持 IP/identifier 限流，不新增 client 维度限流。
+- **D-PROTECT-01（身份端点防护，Client App 级 Turnstile）**：未认证身份端点跨域开放后，人机验证（Turnstile）按当前请求绑定的 Client App 的 Turnstile 配置执行（Turnstile 配置在 Client App 级，见 [docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md) §7）；维持 IP/identifier 限流，不新增 client 维度限流。
 - **D-AUTHZ-01（权限边界）**：CORS 不是授权机制。`CustomUserUi` token 只获得用户自服务权限上限，管理员与未知能力默认拒绝；新增能力必须显式归类。
 - **D-PASSKEY-01（RP 隔离）**：获准 Client App HTTPS origin 使用自身 host 作为 RP ID，credential 按 RP 隔离；既有 credential 继续归属原 Herald RP。
 - **D-REAUTH-01（高危操作确认）**：改密码、绑定或移除 TOTP/Passkey、注销账号必须先完成短时单次重新认证；可使用已绑定密码、TOTP 或要求用户验证的 Passkey。仅重命名 Passkey 不要求重新认证。
@@ -206,4 +206,5 @@
 - 冲突承接 PRD：[docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md)（§2.2 Token 撤销）
 - 冲突承接用户故事：[docs/user-stories/auth/third-party-app.md](/docs/user-stories/auth/third-party-app.md)（US-TP-015/016）
 - 相关 PRD：[Client App](/docs/prd/integration/client-app.md)、[SDK](/docs/prd/integration/sdk.md)、[Users](/docs/prd/core/users.md)、[积分](/docs/prd/billing/points.md)、[积分账户](/docs/prd/billing/credit-bucket.md)、[订阅](/docs/prd/billing/subscription.md)、[发票](/docs/prd/billing/invoice.md)、[TOTP](/docs/prd/auth/totp.md)、[Passkey](/docs/prd/auth/passkey.md)、[White-label](/docs/prd/core/ui-custom.md)
+- 近名区分：[docs/prd/core/ui-custom.md](/docs/prd/core/ui-custom.md)（White-label）定义 Herald 托管的登录/注册等 auth 流页面的品牌化；本 PRD 定义集成方在自家前端实现终端用户 UI、以浏览器 token 调用 Herald。后者改的是 Herald 页面的外观，前者界面由集成方自己实现
 - 用户故事来源见 §1 表格

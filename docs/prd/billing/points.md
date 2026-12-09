@@ -38,7 +38,7 @@
 | US-PU-008 | 理解积分包与订阅购买的区别 | P1 | `docs/user-stories/billing/points-package-purchase.md` |
 | US-TP-017 | 通过 SDK 发放积分 | P0 | `docs/user-stories/integration/sdk.md` |
 
-> 注：本地积分包管理（US-PP-001~005）与促销积分包（US-PP-006, US-PP-016~018）不实现，商品与积分策略由支付平台产品管理 + Entitlement 映射承载。
+> 注：Herald 不提供本地积分包管理与促销积分包功能——积分包商品与积分策略由支付平台产品管理 + Entitlement 映射承载，用户侧的购买与购买记录见 US-PU-006~008。
 
 ---
 

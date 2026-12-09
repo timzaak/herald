@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   listRealmConfigs,
   batchUpsertRealmConfigs,
+  deleteRealmConfig,
   updateRealm,
   handleUpdateRealmPasskeyConfig,
   handleUpdateRealmEmailOtpConfig,
@@ -18,6 +19,7 @@ import { TOTPConfigForm as TOTPConfigFormComponent } from '@/components/realm-co
 import { PasskeyConfigForm as PasskeyConfigFormComponent } from '@/components/realm-config/passkey-config-form'
 import { RegistrationConfigForm as RegistrationConfigFormComponent } from '@/components/realm-config/registration-config-form'
 import { SingleSwitchConfigForm } from '@/components/realm-config/single-switch-config-form'
+import { WelcomeEmailConfigForm as WelcomeEmailConfigFormComponent } from '@/components/realm-config/welcome-email-config-form'
 import { EmailConfigForm as EmailConfigFormComponent } from '@/components/realm-config/email-config-form'
 import { SmsConfigForm as SmsConfigFormComponent } from '@/components/realm-config/sms-config-form'
 import { LdapConfigForm as LdapConfigFormComponent } from '@/components/realm-config/ldap-config-form'
@@ -46,9 +48,11 @@ import type {
 import {
   parseTOTPConfig,
   parseBoolConfigValue,
+  parseStringConfigValue,
   parseEmailConfig,
   buildTOTPConfigRequest,
   buildBoolConfigRow,
+  buildStringConfigRow,
   buildEmailConfigRequest,
   parseSmsConfig,
   buildSmsConfigRequest,
@@ -76,7 +80,7 @@ import {
 } from '@/data/query-options'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { updateRealmSchema, type UpdateRealmFormData } from '@/lib/schemas/realm'
-import { platformSignupConfigSchema, welcomeEmailConfigSchema } from '@/lib/schemas/realm-config'
+import { platformSignupConfigSchema } from '@/lib/schemas/realm-config'
 import { useFormMutation } from '@/hooks/use-form-mutation'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -323,6 +327,29 @@ export function SettingsPage() {
     },
     onError: (error: unknown) => {
       console.error('Failed to save config:', error)
+      toast.error(resolveConfigSaveError(error))
+    },
+  })
+
+  // Clearing the welcome-email Reply-To deletes its row (see
+  // saveWelcomeEmailConfig); silent on success — the follow-up save toast is
+  // the user-facing confirmation.
+  const deleteWelcomeEmailReplyToMutation = useMutation({
+    mutationFn: () =>
+      deleteRealmConfig({
+        path: { configType: 'welcome_email', configKey: 'reply_to' },
+      }).then((response) => {
+        // 404 = the row was already cleared elsewhere: the clear's end state
+        // is achieved, so it resolves as success (idempotent) instead of
+        // failing an otherwise achievable save.
+        if (response.error && response.response?.status !== 404) throw response.error
+        return response.data
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.realmConfigs(realmId) })
+    },
+    onError: (error: unknown) => {
+      console.error('Failed to clear welcome email reply_to:', error)
       toast.error(resolveConfigSaveError(error))
     },
   })
@@ -577,9 +604,11 @@ export function SettingsPage() {
   const platformSignupConfig: PlatformSignupConfigForm = {
     enabled: parseBoolConfigValue(configs, 'platform_signup'),
   }
-  // US-WE-002: admin-realm-only switch, gated with the platform-signup tab below.
+  // US-WE-002: admin-realm-only switch + operator Reply-To, gated with the
+  // platform-signup tab below.
   const welcomeEmailConfig: WelcomeEmailConfigForm = {
     enabled: parseBoolConfigValue(configs, 'welcome_email'),
+    replyTo: parseStringConfigValue(configs, 'welcome_email', 'reply_to'),
   }
 
   // Derive Passkey form values from the dedicated endpoint response.
@@ -637,8 +666,27 @@ export function SettingsPage() {
   async function saveWelcomeEmailConfig(config: WelcomeEmailConfigForm) {
     if (!ensureConfigUpdateAllowed()) return
 
+    // The write boundary only accepts parseable mailboxes, so an emptied
+    // Reply-To clears the stored address by deleting its row (a blank row
+    // can never be upserted). The delete is issued whenever the input is
+    // empty — the configs cache it used to consult can be stale — and a
+    // row already gone answers 404, which counts as cleared. Any other
+    // failure stops the save: the address is still in effect, so saving the
+    // switch alone would misreport the outcome.
+    const replyTo = config.replyTo.trim()
+    if (!replyTo) {
+      const cleared = await deleteWelcomeEmailReplyToMutation.mutateAsync().then(
+        () => true,
+        () => false
+      )
+      if (!cleared) return
+    }
+
     await mutation
-      .mutateAsync([buildBoolConfigRow('welcome_email', 'enabled', config.enabled)])
+      .mutateAsync([
+        buildBoolConfigRow('welcome_email', 'enabled', config.enabled),
+        ...(replyTo ? [buildStringConfigRow('welcome_email', 'reply_to', replyTo)] : []),
+      ])
       .catch(() => {})
   }
 
@@ -941,13 +989,7 @@ export function SettingsPage() {
                 isLoading={isLoading}
                 disabled={!canUpdateConfig}
               />
-              <SingleSwitchConfigForm
-                schema={welcomeEmailConfigSchema}
-                idPrefix="welcome-email"
-                title={m['settings.welcome_email.title']()}
-                description={m['settings.welcome_email.description']()}
-                switchLabel={m['settings.welcome_email.enable_label']()}
-                switchDescription={m['settings.welcome_email.enable_description']()}
+              <WelcomeEmailConfigFormComponent
                 initialConfig={welcomeEmailConfig}
                 onSave={saveWelcomeEmailConfig}
                 isLoading={isLoading}

@@ -23,6 +23,9 @@ const rawBaseUrl =
   'http://localhost:8080'
 export const API_EXT_BASE_URL = rawBaseUrl + '/api/ext'
 
+/** Base URL of the backend server itself (no path suffix). */
+export const BACKEND_BASE_URL = rawBaseUrl
+
 /**
  * Common request headers for API Key authentication
  */

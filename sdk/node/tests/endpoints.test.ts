@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { HeraldClient } from '../src'
+import { HeraldClient, type PointsBalanceResponse } from '../src'
 import { server } from './mocks/server'
 import { API_KEY, BASE_URL } from './helpers'
 
@@ -42,27 +42,52 @@ describe('billing', () => {
 })
 
 describe('points', () => {
+  // WHY: callers consume the balance pool by pool and use `expiresAt` for
+  // expiry warnings. `PointsBalanceResponse` claims to mirror the wire shape,
+  // so the payload here is the backend's full response — a field the backend
+  // sends without a counterpart on the type fails the type-check below.
+  const backendBalance = {
+    userId: 'user-1',
+    balance: 120,
+    topupBalance: 100,
+    subscriptionBalance: 10,
+    grantedBalance: 5,
+    registrationBalance: 5,
+    freePeriodicBalance: 0,
+    totalPaidGranted: 110,
+    totalRecharged: 110,
+    totalConsumed: 30,
+    unit: 'points',
+    currency: 'points',
+    updatedAt: '2026-12-01T00:00:00Z',
+    expiresAt: '2026-12-20T00:00:00Z',
+  } satisfies PointsBalanceResponse
+
   it('getBalance passes userId as a query parameter', async () => {
     let capturedUrl = ''
     server.use(
       http.get(`${BASE_URL}/api/ext/points/realm1/balance`, ({ request }) => {
         capturedUrl = request.url
-        return HttpResponse.json({
-          userId: 'user-1',
-          balance: 500,
-          totalPaidGranted: 0,
-          totalRecharged: 500,
-          totalConsumed: 0,
-          unit: 'credit',
-          updatedAt: '2025-01-01T00:00:00Z',
-        })
+        return HttpResponse.json(backendBalance)
       }),
     )
 
     const balance = await client().getBalance('realm1', 'user-1')
 
     expect(new URL(capturedUrl).searchParams.get('userId')).toBe('user-1')
-    expect(balance.balance).toBe(500)
+    expect(balance.balance).toBe(120)
+  })
+
+  it('getBalance returns every wire field, including the per-pool balances and expiry', async () => {
+    server.use(
+      http.get(`${BASE_URL}/api/ext/points/realm1/balance`, () =>
+        HttpResponse.json(backendBalance),
+      ),
+    )
+
+    const balance = await client().getBalance('realm1', 'user-1')
+
+    expect(balance).toEqual(backendBalance)
   })
 
   it('consumePoints sends the camelCase body contract', async () => {

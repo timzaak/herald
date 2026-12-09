@@ -72,7 +72,7 @@ pub struct Config {
 
 ```toml
 [dependencies]
-herald-sdk = "0.6"
+herald-sdk = "0.7"
 ```
 
 TypeScript backend? The [Node.js SDK](#7-nodejs-sdk-typescript) section covers the npm package of the same name; it mirrors this crate method for method.
@@ -924,7 +924,7 @@ Subscription entitlements are synced from payment-provider products into Herald 
 
 ## 7. Node.js SDK (TypeScript)
 
-The Rust crate has a TypeScript counterpart published as `herald-sdk` on npm (source at `sdk/node`). It is a 1:1 port: same method names in camelCase, same caching behavior, wire types matching the crate's public structs. Zero runtime dependencies on native `fetch`, Node 18+, ESM and CommonJS dual build. When your backend is Node instead of Rust, every `herald_sdk::Client` call shown in sections 2, 4, 5, and 6 has a same-named method here.
+The Rust crate has a TypeScript counterpart published as `herald-sdk` on npm (source at `sdk/node`). It mirrors the crate method for method: same method names in camelCase, same caching behavior, wire types matching the crate's public structs. The one Node-only addition is the outbound-webhook verification helper (`verifyWebhookSignature` / `verifyAndParseWebhookEvent`), which has no crate counterpart. Zero runtime dependencies on native `fetch`, Node 18+, ESM and CommonJS dual build. When your backend is Node instead of Rust, every `herald_sdk::Client` call shown in sections 2, 4, 5, and 6 has a same-named method here.
 
 ### Install
 

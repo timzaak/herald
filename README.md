@@ -6,17 +6,17 @@
 [![CD Pipeline](https://github.com/timzaak/herald/actions/workflows/cd.yml/badge.svg)](https://github.com/timzaak/herald/actions/workflows/cd.yml)
 [![Release](https://img.shields.io/github/v/release/timzaak/herald)](https://github.com/timzaak/herald/releases/latest)
 
-**Auth, billing, credits, and an admin console for AI products, in one open-source codebase.**
+**A safer, AI-ready account system for products built with AI coding tools — with billing, credits, and an admin console wired in.**
 
-Run it yourself, and every identity, payment, and credit record sits in your own Postgres. Hand the repo to your AI coding tool, and it starts from a working product instead of a blank project. Licensed under Apache-2.0, with no per-user license fee.
+Run it yourself: isolated realms, RBAC, passkeys, and TOTP 2FA out of the box, every user record in your own Postgres, and the security-relevant code open for you to read. Hand the repo to your AI coding tool, and it starts from a working, wired-together product instead of improvising accounts from a blank project. Licensed under Apache-2.0, with no per-user license fee.
 
 [Website](https://www.fornetcode.com) · [Live demo](https://auth.fornetcode.com) · [Get started](https://www.fornetcode.com/en/docs/getting-started) · [Star on GitHub](https://github.com/timzaak/herald)
 
 ## Why Herald
 
-AI tools build the product itself in days. The parts users never see then take weeks: accounts, tenant isolation, roles, subscriptions, usage credits, an admin console. You either write all of that from scratch, or stitch together separate auth, payment, and billing services.
+AI tools build the product itself in days. The parts users never see then take weeks: accounts, tenant isolation, roles, subscriptions, usage credits, an admin console. And the account layer is security-critical — auth written from scratch, by you or by an AI tool, tends to look finished and quietly miss what attackers look for. This is the last code you want improvised.
 
-With separate services, each provider keeps its own user IDs, its own webhooks, its own retry rules. A subscription renews, the webhook gets dropped, and the customer has paid for access they no longer have. You find out from a support email.
+Herald is a safer account system for that situation. It ships multi-tenant identity the standard way — isolated realms, RBAC, passkeys, TOTP 2FA, audit trails — self-hosted, so every user record sits in your own Postgres instead of a third party's cloud, and the security-relevant paths are Rust you can read rather than a black box.
 
 Identity, payments, entitlements, and usage all live in Herald, so the connections between them are code you can read and change:
 
@@ -24,7 +24,7 @@ Identity, payments, entitlements, and usage all live in Herald, so the connectio
 - a refund or canceled subscription revokes them;
 - every tenant can have its own users, roles, apps, branding, and billing setup.
 
-If all you need is login plus card payments, a hosted service is less work. Herald pays off when you want tenant-level control, credit-based pricing, or user data in your own database.
+If all you need is login plus card payments, a hosted service is less work. Herald pays off when you want tenant-level control, credit-based pricing, or user data in your own database — and an account layer you didn't improvise.
 
 ## What you get
 
@@ -37,7 +37,7 @@ If all you need is login plus card payments, a hosted service is less work. Hera
 | **Admin and operations** | Users, roles, billing, credits, apps, tenant settings, audit trails, account lifecycle management |
 | **Product customization** | Custom domains, white-label branding, transactional email, versioned legal agreements, API docs, SDKs |
 
-It targets AI products with a paywall, free allowances, paid plans, metered usage, or credit-based pricing.
+It targets products built with AI coding tools that need a real account system — and, for many of them, a paywall, free allowances, paid plans, metered usage, or credit-based pricing.
 
 ## How integration works
 

@@ -53,11 +53,11 @@
 
 ### 2.3 依赖项
 
-- **Client App 级 Turnstile 防护**（防护层级下放依赖）：短信验证码发送的人机验证按当前请求绑定 Client App 的 Turnstile 配置执行，与邮箱验证码登录同口径；配置能力由 Client App PRD 承载（见 [Client App 管理](../integration/client-app.md)）。
-- **现有协议同意模型**：复用"登录即同意/协议更新重新确认"既有语义（见 [合规适配](../core/legal-consent-account-deletion.md)）；本功能不新增同意模型（无自动注册路径，不引入注册即同意新分支）。
-- **Realm Config 配置体系**：短信通道与「手机号登录」开关纳入 Realm Config 管理与权限门禁（见 [Realm 设置](../core/realm-settings.md)，对齐邮件服务先例）。
-- **现有用户与账户基础设施**：账户状态枚举、注册政策、标识唯一性与注销匿名化管线（见 [用户管理](../core/users.md)）。
-- **自建用户 UI 的 Bearer 登录能力**：短信验证码登录成功签发的会话按 Bearer access/refresh token 方向建立（见 [自建用户 UI](../integration/custom-user-ui.md)），本 PRD 只声明依赖。
+- **Client App 级 Turnstile 防护**（防护层级下放依赖）：短信验证码发送的人机验证按当前请求绑定 Client App 的 Turnstile 配置执行，与邮箱验证码登录同口径；配置能力由 Client App PRD 承载（见 [Client App 管理](/docs/prd/integration/client-app.md)）。
+- **现有协议同意模型**：复用"登录即同意/协议更新重新确认"既有语义（见 [合规适配](/docs/prd/core/legal-consent-account-deletion.md)）；本功能不新增同意模型（无自动注册路径，不引入注册即同意新分支）。
+- **Realm Config 配置体系**：短信通道与「手机号登录」开关纳入 Realm Config 管理与权限门禁（见 [Realm 设置](/docs/prd/core/realm-settings.md)，对齐邮件服务先例）。
+- **现有用户与账户基础设施**：账户状态枚举、注册政策、标识唯一性与注销匿名化管线（见 [用户管理](/docs/prd/core/users.md)）。
+- **自建用户 UI 的 Bearer 登录能力**：短信验证码登录成功签发的会话按 Bearer access/refresh token 方向建立（见 [自建用户 UI](/docs/prd/integration/custom-user-ui.md)），本 PRD 只声明依赖。
 - **外部短信服务商**：阿里云（国内）与 Twilio（国际）账号、签名与模板报备由租户自备。
 
 ---
@@ -69,7 +69,7 @@
 - **标识与身份**：手机号是与 email 并列的登录标识；email 仍为账户必填身份与恢复渠道；不引入无邮箱账户。注册流程不收集手机号，手机号仅经注册后自助绑定获得。
 - **规范化与唯一性**：手机号统一规范化为 E.164 形式后存储与比对；未带国家码的输入按 Realm 默认国家码解析（默认国家码为「手机号登录」配置的组成部分）；唯一性粒度为同 Realm 内的规范化手机号，与 email/username 一致；绑定/换绑时与同 Realm 既有手机号冲突则拒绝。格式或号段非法的输入返回统一错误，不区分具体失败原因（防探测）。
 - **能力开关**：单一「手机号登录」Realm 开关，开启后同时生效：① 密码登录标识分流接受手机号；② 短信验证码登录入口。开关 fail-closed：短信通道未配置或配置不完整时，开关不可开启——控制台禁用并提示原因，API 侧拒绝写入（对齐 email_otp"未配置邮件不可开启"口径）；关闭方向不受限。关闭后平滑降级：已绑定用户仍可用密码/TOTP/Passkey 登录，已绑定手机号数据保留，重新开启后无需再次绑定。
-- **绑定与占有验证**：绑定手机号必须通过向该手机号发送验证码并验证成功来证明占有；仅验证过的手机号可用于登录（已绑定 = 已验证占有）。自助绑定/换绑/解绑均为敏感操作：需先完成 reauth（密码/TOTP/Passkey 任一因素），且仅限用户本人第一方浏览器会话发起（对齐自助改邮箱边界，见 [用户管理](../core/users.md) §4.1）。换绑 = reauth + 新手机号验证码验证 + 唯一性检查。
+- **绑定与占有验证**：绑定手机号必须通过向该手机号发送验证码并验证成功来证明占有；仅验证过的手机号可用于登录（已绑定 = 已验证占有）。自助绑定/换绑/解绑均为敏感操作：需先完成 reauth（密码/TOTP/Passkey 任一因素），且仅限用户本人第一方浏览器会话发起（对齐自助改邮箱边界，见 [用户管理](/docs/prd/core/users.md) §4.1）。换绑 = reauth + 新手机号验证码验证 + 唯一性检查。
 - **短信验证码登录流程**：两阶段（发送/验证），结构与邮箱验证码登录对齐：验证码一次性消费、新码覆盖旧码、连续错误达上限作废该次验证码；仅对已绑定且账号状态可登录的用户有效。登录成功按 Bearer 会话方向签发；不得绕过二因素（TOTP/Passkey 任一启用即进入二阶段验证）与高危操作 reauth。凭证定位与 email OTP 一致：便利入口，非强认证。
 - **未注册/未绑定分支**：手机号在当前 Realm 不匹配任何账号时，不发送验证码、不创建账户，返回未注册提示或引导到注册入口/其他登录方式。防枚举口径与 email OTP 一致：对存在但非激活（禁用等）的账号，发送反馈与正常发送一致，不暴露差异。
 - **账号状态约束**：被禁用账号即使验证码正确也拒绝登录，提示账号已被禁用。
@@ -153,11 +153,11 @@
 
 ## 8. 参考资料
 
-- 用户故事：[docs/user-stories/auth/phone-login.md](../../user-stories/auth/phone-login.md)
+- 用户故事：[docs/user-stories/auth/phone-login.md](/docs/user-stories/auth/phone-login.md)
 - 流程与门控范式基线：[邮箱验证码登录](email-otp-login.md)（OTP 两阶段流程、防枚举、未配置门控）
-- 标识管理、改邮箱边界、状态枚举与匿名化基线：[用户管理](../core/users.md)
-- Realm Config 与未配置门控基线：[Realm 设置](../core/realm-settings.md)
+- 标识管理、改邮箱边界、状态枚举与匿名化基线：[用户管理](/docs/prd/core/users.md)
+- Realm Config 与未配置门控基线：[Realm 设置](/docs/prd/core/realm-settings.md)
 - SMS 二次认证 out-of-scope 边界：[TOTP 二次认证](totp.md)
-- Client App 级 Turnstile 配置承载：[Client App 管理](../integration/client-app.md)
-- Bearer 会话方向承接：[自建用户 UI](../integration/custom-user-ui.md)
+- Client App 级 Turnstile 配置承载：[Client App 管理](/docs/prd/integration/client-app.md)
+- Bearer 会话方向承接：[自建用户 UI](/docs/prd/integration/custom-user-ui.md)
 - 角色定义：`docs/user-stories/_roles.md`

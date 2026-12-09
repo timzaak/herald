@@ -45,7 +45,6 @@
  *   /$realmId/manage/billing/subscriptions with search={paymentProvider});
  *   payment-attempt span `invoice-attribution-payment-attempt` (:370, font-mono).
  *
- * -------------------------------------------------------------------------
  * STEP 0 — Establishing a renewable external subscription (recoverability
  * hard-prerequisite). Method chosen: **(a) synthetic first-period chain**,
  * provider-specific (documented loudly below). The seed has NO subscription
@@ -78,15 +77,13 @@
  * events use FRESH tran_/in_/sub_ ids from the DE-D01 factories so they never
  * collide.
  *
- * -------------------------------------------------------------------------
  * Creem delivery note: `buildCreemSubscriptionPaidRenewalPayload`
- * (helpers/webhook-renewal-simulation.ts) already emits the top-level `id`,
+ * (helpers/billing/webhook-renewal-simulation.ts) already emits the top-level `id`,
  * `eventType`, and `type` that `handle_creem_webhook`
  * (backend/api-billing/src/webhook_handlers.rs) requires (it 400s without
  * `event.id` + `event.eventType`). `deliverCreemRenewal` therefore only
  * injects metadata — it must NOT overwrite `id`, or re-delivering the same
  * payload would bypass the payment_event-level idempotency dedup.
- * -------------------------------------------------------------------------
  *
  * ngrok: NOT needed. The synthetic webhooks are posted directly to the local
  * backend; no real provider callback is involved.
@@ -98,7 +95,7 @@ import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { createBearerApiContext, DEMO_ADMIN, REALM_ADMINS } from '../helpers/auth'
 import { seedCreemConfig, seedStripeConfig } from '../secrets/realm-seed'
 import { secrets, hasStripePayment, hasCreemPayment } from '../secrets/env'
-import { ensureMultiPriceCatalog } from '../helpers/resolve-mappings'
+import { ensureMultiPriceCatalog } from '../helpers/billing/resolve-mappings'
 import {
   deliverCreemRenewalWebhook,
   deliverStripeRenewalWebhook,
@@ -106,7 +103,7 @@ import {
   WEBHOOK_ROUTES,
   type CreemSubscriptionPaidRenewalPayload,
   type StripeInvoicePaymentSucceededPayload,
-} from '../helpers/webhook-renewal-simulation'
+} from '../helpers/billing/webhook-renewal-simulation'
 import {
   makeCreemRenewalScenario,
   makeStripeRenewalScenario,
@@ -132,9 +129,7 @@ let STRIPE_RENEWAL_PRICE_ID = ''
 /** Polling cap (ms) for backend write propagation after a webhook delivery. */
 const WRITE_PROPAGATION_TIMEOUT = 12_000
 
-// ---------------------------------------------------------------------------
 // Local types (API DTO shapes — camelCase per backend serde rename_all)
-// ---------------------------------------------------------------------------
 
 interface InvoiceApiResponse {
   total: number
@@ -168,20 +163,14 @@ interface AttributionAnomaliesResponse {
   }>
 }
 
-// ---------------------------------------------------------------------------
 // Id generators — keep event-level ids unique across the suite run so the
 // backend `payment_event.external_event_id` idempotency dedup never collapses
 // distinct logical deliveries.
-// ---------------------------------------------------------------------------
 
 const RUN_TAG = `${Date.now().toString(36)}-${process.pid.toString(36)}`
 function nextCheckoutEventId(): string {
   return `evt_checkout_demo_${randomUUID()}`
 }
-
-// ===========================================================================
-// Test suite
-// ===========================================================================
 
 test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-001/002/003', () => {
   let testStartTime: number
@@ -210,10 +199,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     await demoLogger.testCode.log('Test data cleanup requested (webhook secret not deleted)')
   })
 
-  // =========================================================================
   // US-PM-001/002 — Creem multi-period renewal: each tran_ → 1 Paid invoice +
   // 1 succeeded attempt, attribution non-null.
-  // =========================================================================
   test('Creem multi-period renewal', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -278,10 +265,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-001/002 — Creem same tran_ idempotent: re-delivery does not duplicate
   // the invoice row and does not create a second attempt.
-  // =========================================================================
   test('Creem same tran_ idempotent', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -338,11 +323,9 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-002/003 — Stripe renewal aligned with Creem: invoice.payment_succeeded
   // (with subscription) → 1 Paid Stripe invoice, attribution non-null, same
   // coverage shape as Creem.
-  // =========================================================================
   test('Stripe renewal aligned with Creem', async ({ loginPage, demoLogger }) => {
     const { adminUserId, clientAppId, apiContext } = await setupRealmAndEstablishStripeSubscription(
       loginPage,
@@ -406,10 +389,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-003 — Stripe same in_ idempotent: re-delivery does not duplicate the
   // invoice and does NOT null-out attribution (COALESCE on ON CONFLICT UPDATE).
-  // =========================================================================
   test('Stripe same in_ idempotent', async ({ loginPage, demoLogger }) => {
     const { adminUserId, clientAppId, apiContext } = await setupRealmAndEstablishStripeSubscription(
       loginPage,
@@ -477,10 +458,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-001 §5.1 — Zero-amount period skipped: amount=0 renewal produces no
   // new attempt and no invoice (CHECK(amount>0) at the write side).
-  // =========================================================================
   test('Zero-amount period skipped', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -521,12 +500,10 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-002 §5.2 — First-period attempt_id not duplicated: a Creem
   // subscription.paid carrying an attempt_id takes the first-period branch and
   // must NOT enter the renewal invoice logic (no tran_ invoice, no renewal
   // attempt). This is the P0 first/renewal de-dup guard.
-  // =========================================================================
   test('First-period attempt_id not duplicated', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -582,12 +559,10 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-003 — Unattributed invoice discoverable: when an externally-synced
   // invoice lacks both subscription_id and payment_attempt_id, it is surfaced
   // by the `attribution=missing` filter AND the anomalies endpoint, and the
   // admin UI renders the per-row unattributed badge.
-  // =========================================================================
   test('Unattributed invoice discoverable', async ({ page, loginPage, demoLogger }) => {
     // A Stripe one-time invoice (no subscription, no renewal) arrives via
     // invoice.payment_succeeded WITHOUT a subscription field → the backend
@@ -677,11 +652,9 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // =========================================================================
   // US-PM-003 — Invoice detail attribution block: opening a RENEWAL invoice in
   // the admin detail dialog renders the attribution section + subscription
   // link + payment-attempt span (font-mono UUID).
-  // =========================================================================
   test('Invoice detail attribution block', async ({ page, loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -775,10 +748,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 })
-
-// ===========================================================================
-// Helpers — establishment + delivery + API queries
-// ===========================================================================
 
 /**
  * Realm setup shared by every Creem scenario:
@@ -1023,10 +992,6 @@ async function establishStripeSubscription(
   return { ok: response.ok(), status: response.status(), body }
 }
 
-// ---------------------------------------------------------------------------
-// Auth + config seeding
-// ---------------------------------------------------------------------------
-
 async function seedCreemWebhookConfig(
   request: import('@playwright/test').APIRequestContext,
 ): Promise<void> {
@@ -1164,10 +1129,6 @@ async function discoverCreemProductId(
   }
   return productId
 }
-
-// ---------------------------------------------------------------------------
-// Invoice API queries
-// ---------------------------------------------------------------------------
 
 async function listInvoices(
   request: import('@playwright/test').APIRequestContext,

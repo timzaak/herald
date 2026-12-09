@@ -48,10 +48,10 @@
 
 ### 2.3 依赖项
 
-- **自建用户 UI 的 Bearer 登录能力**（强依赖，发布顺序约束）：OTP 登录成功后签发的会话必须按 Bearer access/refresh token 方向建立。该能力由自建用户 UI PRD 承载（见 [docs/prd/integration/custom-user-ui.md](../integration/custom-user-ui.md)）；自建用户 UI 的 Bearer 登录能力须先于或同期交付，本 PRD 不重复设计会话机制。
-- **Client App 级 Turnstile 防护（防护层级下放依赖，见 D-PROTECT-01）**：人机验证（Turnstile）配置在 Client App 级别——每个 Client App 配置自己的 Turnstile site_key/secret_key 与启用开关，`realm_config` 不承载 Turnstile。OTP 登录/自动注册的人机验证按**当前请求绑定的 Client App** 的 Turnstile 配置执行。维持 IP/identifier 限流，不新增 client 维度限流。Client App 级 Turnstile 配置能力本身不在本 PRD 定义，由 Client App PRD 承载（见 [docs/prd/integration/client-app.md](../integration/client-app.md)）；本 PRD 只声明依赖。
-- **现有协议同意模型**：复用合规适配 PRD 的"登录即同意"语义承载自动注册的有效同意（见 [docs/prd/core/legal-consent-account-deletion.md](../core/legal-consent-account-deletion.md)）。
-- **现有用户与 Realm 基础设施**：账户实体、状态枚举、Realm 隔离与 per-Realm 设置承载开关（见 [docs/prd/core/users.md](../core/users.md)、[docs/prd/core/realm-settings.md](../core/realm-settings.md)）。
+- **自建用户 UI 的 Bearer 登录能力**（强依赖，发布顺序约束）：OTP 登录成功后签发的会话必须按 Bearer access/refresh token 方向建立。该能力由自建用户 UI PRD 承载（见 [docs/prd/integration/custom-user-ui.md](/docs/prd/integration/custom-user-ui.md)）；自建用户 UI 的 Bearer 登录能力须先于或同期交付，本 PRD 不重复设计会话机制。
+- **Client App 级 Turnstile 防护（防护层级下放依赖，见 D-PROTECT-01）**：人机验证（Turnstile）配置在 Client App 级别——每个 Client App 配置自己的 Turnstile site_key/secret_key 与启用开关，`realm_config` 不承载 Turnstile。OTP 登录/自动注册的人机验证按**当前请求绑定的 Client App** 的 Turnstile 配置执行。维持 IP/identifier 限流，不新增 client 维度限流。Client App 级 Turnstile 配置能力本身不在本 PRD 定义，由 Client App PRD 承载（见 [docs/prd/integration/client-app.md](/docs/prd/integration/client-app.md)）；本 PRD 只声明依赖。
+- **现有协议同意模型**：复用合规适配 PRD 的"登录即同意"语义承载自动注册的有效同意（见 [docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)）。
+- **现有用户与 Realm 基础设施**：账户实体、状态枚举、Realm 隔离与 per-Realm 设置承载开关（见 [docs/prd/core/users.md](/docs/prd/core/users.md)、[docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md)）。
 - **现有邮件通道**：用于发送验证码邮件。
 
 ---
@@ -147,11 +147,11 @@
 
 ## 8. 参考资料
 
-- 会话方向承接：[docs/prd/integration/custom-user-ui.md](../integration/custom-user-ui.md)（Bearer access/refresh token）
-- 协议同意模型：[docs/prd/core/legal-consent-account-deletion.md](../core/legal-consent-account-deletion.md)（注册即同意 / 登录即同意）
-- 用户管理 PRD：[docs/prd/core/users.md](../core/users.md)（账户状态枚举、注册政策）
-- Realm 设置 PRD：[docs/prd/core/realm-settings.md](../core/realm-settings.md)（per-Realm 配置）
-- Client App PRD：[docs/prd/integration/client-app.md](../integration/client-app.md)（Client App 级 Turnstile 配置）
+- 会话方向承接：[docs/prd/integration/custom-user-ui.md](/docs/prd/integration/custom-user-ui.md)（Bearer access/refresh token）
+- 协议同意模型：[docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)（注册即同意 / 登录即同意）
+- 用户管理 PRD：[docs/prd/core/users.md](/docs/prd/core/users.md)（账户状态枚举、注册政策）
+- Realm 设置 PRD：[docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md)（per-Realm 配置）
+- Client App PRD：[docs/prd/integration/client-app.md](/docs/prd/integration/client-app.md)（Client App 级 Turnstile 配置）
 - Passkey PRD：[docs/prd/auth/passkey.md](passkey.md)（Passkey 作为增强/未来主入口）
-- 用户故事：[docs/user-stories/auth/email-otp-login.md](../../user-stories/auth/email-otp-login.md)
-- 角色定义：[docs/user-stories/_roles.md](../../user-stories/_roles.md)
+- 用户故事：[docs/user-stories/auth/email-otp-login.md](/docs/user-stories/auth/email-otp-login.md)
+- 角色定义：[docs/user-stories/_roles.md](/docs/user-stories/_roles.md)

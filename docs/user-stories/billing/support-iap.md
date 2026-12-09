@@ -8,6 +8,8 @@
 > - Entitlement 映射：`docs/user-stories/billing/entitlement-mapping.md`
 > 本文件仅承载 IAP 渠道独有的场景：客户端凭证提交履约（主路径）、Apple 通知驱动生命周期与兜底、Google 定时轮询驱动生命周期、权益查询、定时拉取对账。
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)。
+
 ## 用户故事
 
 ### 故事 1：配置 IAP 支付渠道凭证 [US-IAP-001]

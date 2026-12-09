@@ -6,6 +6,8 @@
 > - 统一支付尝试与履约：`docs/user-stories/billing/payment-attempt.md`（US-PA-001～004）
 > 本文件仅承载「按货币选择/本地化体验」特有的场景。
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/multiple-currency.md](/docs/prd/billing/multiple-currency.md)。
+
 ## 用户故事
 
 ### 故事 3：购买页按货币分组、显式选择货币（无默认） [US-MC-003]

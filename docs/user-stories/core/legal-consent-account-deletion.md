@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)。
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)。
+
 ---
 
 ## 普通用户（Regular User）

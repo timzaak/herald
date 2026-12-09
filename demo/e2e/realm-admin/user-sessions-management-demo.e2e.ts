@@ -67,7 +67,7 @@ const SESSIONS_USER_PASSWORD = 'TestPass123!'
 
 /**
  * Backend base URL. Mirrors the resolution used in
- * user-reset-password-demo.e2e.ts and helpers/api-validator.ts.
+ * user-reset-password-demo.e2e.ts and helpers/diagnostics/api-validator.ts.
  *
  * ⚠️ Auth note (corrected): the `/api/users/{realmId}` CRUD endpoints and
  * `/api/client-apps/{realmId}` are mounted under `inject_token_identity`

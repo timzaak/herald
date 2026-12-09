@@ -6,6 +6,8 @@
 > - 通用支付尝试生命周期：`docs/user-stories/billing/payment-attempt.md`（US-PA-001~004）
 > 本文件仅承载 WeChat Pay 渠道特有的场景：商户凭据配置、PC 扫码 Native 支付、微信内 JSAPI 唤起支付、回调验签解密与幂等履约、平台证书自动维护。
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)。
+
 ## 用户故事
 
 ### 故事 1：配置 WeChat Pay 凭据 [US-WP-001]

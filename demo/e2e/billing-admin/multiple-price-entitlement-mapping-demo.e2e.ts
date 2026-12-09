@@ -15,7 +15,7 @@
  *     / expectProtectedPriceDialog / getProtectedPriceActiveSubs / cancelProtectedPrice
  *     / sync
  *     + exposed locator fields (mappingDetailPanel, saveMappingButton, …).
- * - seed ids: `demo/e2e/helpers/multi-price-seed-ids.ts`.
+ * - seed ids: `demo/e2e/helpers/billing/multi-price-seed-ids.ts`.
  *
  * The multi-price product is a REAL Stripe product ensured in beforeAll via
  * `ensureMultiPriceCatalog` (create-or-reuse + provider sync). S1 drives the
@@ -39,9 +39,9 @@ import type { UnifiedLogger } from 'playwright-unified-logger'
 import { createBearerApiContext, DEMO_ADMIN } from '../helpers/auth'
 import {
   MULTI_PRICE_PAYMENT_PROVIDER,
-} from '../helpers/multi-price-seed-ids'
+} from '../helpers/billing/multi-price-seed-ids'
 import { secrets, hasStripePayment } from '../secrets/env'
-import { ensureMultiPriceCatalog } from '../helpers/resolve-mappings'
+import { ensureMultiPriceCatalog } from '../helpers/billing/resolve-mappings'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
@@ -116,10 +116,8 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // ==========================================================================
   // S1 — Sync multi-price → one mapping row per price (prices_synced count)
   // US-EM-007 S1 + reused US-EM-002 sync surface.
-  // ==========================================================================
   test('S1 同步多价格产品并展开每价格一行 (prices_synced ≥ 2)', async ({
     page,
     loginPage,
@@ -185,11 +183,9 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
   })
 
-  // ==========================================================================
   // S2 — Provider-owned shared entitlement key + per-price point rules.
   // The current sync contract owns entitlement keys; operators only configure
   // the independent PointDistributionRuleEditor on each price.
-  // ==========================================================================
   test('S2 共享 entitlement_key + 每价格积分策略 (monthly 1000 / annual 12000)', async ({
     page,
     loginPage,
@@ -247,11 +243,9 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
   })
 
-  // ==========================================================================
   // S3 — Per-price provider billing periods remain independently observable.
-  // The published rename story is obsolete: synced keys are read-only, and the
-  // public create API has no matching delete operation for isolated cleanup.
-  // ==========================================================================
+  // Synced keys are read-only and the public create API has no matching delete
+  // operation for isolated cleanup.
   test('S3 同产品月付/年付价格保留各自 provider billing period', async ({
     page,
     loginPage,
@@ -285,10 +279,8 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
   })
 
-  // ==========================================================================
   // S4 — Single-price product → exactly one price-edit-row
   // US-EM-007 S4. A product with one price yields exactly one edit row.
-  // ==========================================================================
   test('S4 单价格产品 → 仅一行 price-edit-row', async ({
     page,
     loginPage,
@@ -326,13 +318,11 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     }
   })
 
-  // ==========================================================================
   // Protected price (US-EM-009 S2 admin surface)
   // Active-subscription state is not deterministic in this demo environment.
   // The scenario therefore observes exactly two valid outcomes: 409 with the
   // protected-price contract, or a successful disable which is persisted and
   // then restored. Authentication failures are never treated as business state.
-  // ==========================================================================
   test('价格禁用条件观测：有活跃订阅时 409，否则持久禁用并恢复', async ({
     page,
     loginPage,
@@ -446,10 +436,6 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
   // was removed instead of sending unsupported DTO fields. A focused frontend
   // component regression for this state is still a known coverage gap.
 })
-
-// ============================================================================
-// Helpers
-// ============================================================================
 
 /**
  * Log in as the DEMO_ADMIN persona and navigate to the entitlement mappings

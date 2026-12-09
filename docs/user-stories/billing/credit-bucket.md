@@ -1,6 +1,8 @@
 # 积分账户用户故事
 
-> 角色定义以 [docs/user-stories/_roles.md](../_roles.md) 为准。
+> 角色定义以 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) 为准。
+
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/credit-bucket.md](/docs/prd/billing/credit-bucket.md)。
 
 ## 用户故事
 
@@ -9,7 +11,7 @@
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在本 Realm 内创建、编辑、启用/禁用多个积分账户
 **从而**：为不同业务线或应用群配置独立的积分账户目录与消费隔离边界
 
@@ -39,7 +41,7 @@ And 已持有该积分账户的用户仍可消费其剩余积分
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为每个积分账户指定它覆盖的 Client App 集合
 **从而**：限定只有被覆盖的 Client App 才能消费该积分账户内的积分
 
@@ -66,9 +68,9 @@ And 管理员为其配置覆盖集后，仅被覆盖的应用可消费该账户�
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为每个可购买的套餐或积分包配置积分分发规则（每条规则指定一个目标积分账户）
-**从而**：用户购买该套餐/积分包后，积分按规则进入对应积分账户（支持 0..N 条规则扇出，见 [multi-wallet-grant-rules.md](../../prd/billing/multi-wallet-grant-rules.md)）
+**从而**：用户购买该套餐/积分包后，积分按规则进入对应积分账户（支持 0..N 条规则扇出，见 [multi-wallet-grant-rules.md](/docs/prd/billing/multi-wallet-grant-rules.md)）
 
 **【验收标准】**
 
@@ -93,7 +95,7 @@ And 该次购买不发放积分（无积分规则即无积分入账），商品�
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Regular User（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：购买某个积分账户对应的套餐或积分包，积分进入该积分账户
 **从而**：为特定应用群充值独立、隔离的积分
 
@@ -120,7 +122,7 @@ And 两个账户的余额互相独立、互不影响
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Regular User（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在积分页面看到我持有的每个积分账户的独立余额，以及跨全部积分账户的合计
 **从而**：清楚每个应用群可用积分和总体积分
 
@@ -146,7 +148,7 @@ Then 该积分账户的余额与其他积分账户一并分组展示
 **优先级**: P1
 
 **【用户故事】**
-**作为**：Regular User（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在交易历史中看到每笔交易所属的积分账户，并能按积分账户筛选
 **从而**：核对每个积分账户的收支明细
 
@@ -165,7 +167,7 @@ And 用户可按积分账户筛选交易记录
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Third-Party App（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 消费积分时，系统按当前 Client App 自动从覆盖该应用的积分账户中扣减
 **从而**：在不感知积分账户的情况下，按应用授权范围正确消费用户积分
 
@@ -199,7 +201,7 @@ Then 系统拒绝消费，该账户池不被扣减
 **优先级**: P0
 
 **【用户故事】**
-**作为**：Herald 系统（详见 [docs/user-stories/_roles.md](../_roles.md)）
+**作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：订阅的首次发放、续费、升级、降级、取消、退款的积分都按套餐的分发规则准确定位到目标积分账户
 **从而**：保证积分发放与回收始终回到正确的积分账户，不串账户
 

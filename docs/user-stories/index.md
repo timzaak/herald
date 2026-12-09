@@ -8,7 +8,7 @@
 
 | 能力包 | 连续旅程 | 用户故事文件 |
 |-------|----------|--------------|
-| 租户与运营 | 创建 Realm / 自助开通（含入口指引）→ 首登引导 → 配置 → Dashboard 运营 → 审计 | [Admin Realm](core/admin-realm.md)、[自助开通 Realm](core/realm-create.md)、[自助开通指引与首登引导](core/realm-onboarding-guidance.md)、[Realm Admin](core/realm-admin.md)、[审计](core/audit.md)、[内置保护](core/builtin-protection.md) |
+| 租户与运营 | 创建 Realm / 自助开通（含入口指引）→ 首登引导 → 配置 → Dashboard 运营 → 审计 | [Admin Realm](core/admin-realm.md)、[自助开通 Realm](core/realm-create.md)、[Welcome 邮件](core/welcome-email.md)、[自助开通指引与首登引导](core/realm-onboarding-guidance.md)、[Realm Admin](core/realm-admin.md)、[审计](core/audit.md)、[内置保护](core/builtin-protection.md) |
 | 用户生命周期与合规 | 注册/登录 → 资料维护 → 协议确认 → 账户注销 | [普通用户](core/regular-user.md)、[合规适配](core/legal-consent-account-deletion.md) |
 | 登录体验与品牌 | 第三方登录 → 品牌页面 → 自定义域名 → 多语言 | [OAuth 应用](auth/third-party-app.md)、[OpenID Connect](auth/openid-connect.md)、[OAuth 扩展](auth/oauth-extension.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/white-label.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md) |
 | 强认证 | 管理员配置 → 用户绑定 → 登录/恢复 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
@@ -43,6 +43,8 @@
 | US-SR-003 | Admin Realm 管理员查看自助开通的 Realm | Admin Realm | P1 | [core/realm-create](core/realm-create.md#故事-3admin-realm-管理员查看自助开通的-realm-us-sr-003) |
 | US-SR-004 | 平台自助开通开关控制 | Admin Realm | P0 | [core/realm-create](core/realm-create.md#故事-4平台自助开通开关控制-us-sr-004) |
 | US-SR-005 | 自助开通邮箱验证 | Admin Realm | P0 | [core/realm-create](core/realm-create.md#故事-5自助开通邮箱验证-us-sr-005) |
+| US-WE-001 | 自助开通成功后收到可回复的 welcome 邮件 | 新 realm-admin | P0 | [core/welcome-email](core/welcome-email.md#故事-1自助开通成功后收到可回复的-welcome-邮件-us-we-001) |
+| US-WE-002 | 管理员配置 welcome 邮件开关与回复邮箱 | Admin Realm | P0 | [core/welcome-email](core/welcome-email.md#故事-2管理员配置-welcome-邮件开关与回复邮箱-us-we-002) |
 | US-OG-001 | 访客在平台门面登录页看到自助开通强指引 | SaaS 自助注册访客 | P0 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-1访客在平台门面登录页看到自助开通强指引-us-og-001) |
 | US-OG-002 | 新 realm 管理员首登获得价值引导 | 新 realm-admin | P0 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-2新-realm-管理员首登获得价值引导-us-og-002) |
 | US-OG-003 | 既有 realm 管理员首次进入控制台获得同等引导 | Realm Admin | P1 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-3既有-realm-管理员首次进入控制台获得同等引导-us-og-003) |
@@ -165,7 +167,7 @@
 | US-FU-001 | 注册时获得初始积分 | Free User | P0 | [billing/points-free-user](billing/points-free-user.md#故事-1注册时获得初始积分-us-fu-001) |
 | US-FU-002 | 定期自动获得免费积分 | Free User | P0 | [billing/points-free-user](billing/points-free-user.md#故事-2定期自动获得免费积分-us-fu-002) |
 | US-FU-003 | 升级到付费套餐时保留注册初始积分 | Free User | P1 | [billing/points-free-user](billing/points-free-user.md#故事-3升级到付费套餐时保留注册初始积分-us-fu-003) |
-| US-FU-005 | 免费周期积分改为滚动窗口配额 | Regular User | P0 | [billing/points-free-user.md](billing/points-free-user.md#故事-5免费周期积分改为滚动窗口配额-us-fu-005) |
+| US-FU-005 | 免费周期积分为滚动窗口配额 | Regular User | P0 | [billing/points-free-user.md](billing/points-free-user.md#故事-5免费周期积分为滚动窗口配额-us-fu-005) |
 | US-PV-001 | 配置支付平台（Creem/Stripe） | Realm Admin | P0 | [billing/payment-provider](billing/payment-provider.md#故事-1配置支付平台-us-pv-001) |
 | US-PV-002 | 查看支付平台配置 | Realm Admin | P0 | [billing/payment-provider](billing/payment-provider.md#故事-2查看支付平台配置-us-pv-002) |
 | US-PV-003 | 编辑支付平台配置 | Realm Admin | P1 | [billing/payment-provider](billing/payment-provider.md#故事-3编辑支付平台配置-us-pv-003) |
@@ -347,6 +349,7 @@
 | Admin Realm | [core/admin-realm.md](core/admin-realm.md) | [Realm PRD](/docs/prd/core/realm.md) |
 | 自助开通 Realm | [core/realm-create.md](core/realm-create.md) | [SaaS 自助注册开通 Realm PRD](/docs/prd/core/realm-create.md) |
 | 自助开通指引与首登引导 | [core/realm-onboarding-guidance.md](core/realm-onboarding-guidance.md) | [Onboarding Guidance PRD](/docs/prd/core/realm-onboarding-guidance.md) |
+| Welcome 邮件 | [core/welcome-email.md](core/welcome-email.md) | [Realm Settings PRD](/docs/prd/core/realm-settings.md), [SaaS 自助注册开通 Realm PRD](/docs/prd/core/realm-create.md) |
 | Realm Admin | [core/realm-admin.md](core/realm-admin.md), [core/builtin-protection.md](core/builtin-protection.md), [core/legal-consent-account-deletion.md](core/legal-consent-account-deletion.md) | [Users PRD](/docs/prd/core/users.md), [Permissions PRD](/docs/prd/auth/permissions.md), [Client Apps PRD](/docs/prd/integration/client-app.md), [Realm Settings PRD](/docs/prd/core/realm-settings.md), [Dashboard PRD](/docs/prd/core/dashboard.md), [API Key Roles PRD](/docs/prd/integration/api-key-roles.md), [Legal Consent PRD](/docs/prd/core/legal-consent-account-deletion.md) |
 | Regular User | [core/regular-user.md](core/regular-user.md), [core/legal-consent-account-deletion.md](core/legal-consent-account-deletion.md) | [Users PRD](/docs/prd/core/users.md), [OAuth PRD](/docs/prd/auth/oauth.md), [Legal Consent PRD](/docs/prd/core/legal-consent-account-deletion.md) |
 | i18n | [core/i18n.md](core/i18n.md) | [i18n PRD](/docs/prd/core/i18n.md) |
@@ -364,6 +367,7 @@
 | Passkey User | [auth/passkey.md](auth/passkey.md) | [Passkey PRD](/docs/prd/auth/passkey.md) |
 | OAuth Extension | [auth/oauth-extension.md](auth/oauth-extension.md) | [OAuth PRD](/docs/prd/auth/oauth.md) |
 | 邮箱验证码登录 | [auth/email-otp-login.md](auth/email-otp-login.md) | [Email-OTP 登录 PRD](/docs/prd/auth/email-otp-login.md) |
+| 手机号登录 | [auth/phone-login.md](auth/phone-login.md) | [Phone Login PRD](/docs/prd/auth/phone-login.md) |
 | Google One Tap | [auth/google-one-tap.md](auth/google-one-tap.md) | [Google One Tap PRD](/docs/prd/auth/google-one-tap.md) |
 | WeChat OAuth | [auth/wechat-oauth.md](auth/wechat-oauth.md) | [WeChat OAuth PRD](/docs/prd/auth/wechat-oauth.md) |
 | Apple Native Login | [auth/support-mobile-apple-login.md](auth/support-mobile-apple-login.md) | [Apple native 登录 PRD](/docs/prd/auth/support-mobile-apple-login.md) |

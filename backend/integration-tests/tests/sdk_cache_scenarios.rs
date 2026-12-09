@@ -1,19 +1,14 @@
-// =============================================================================
-// SDK Cache Scenarios
-// =============================================================================
 //
-// Test SDK caching behavior against real API
-// =============================================================================
+// Test SDK caching behavior against real API.
+// Covers the SDK-side result cache of US-TP-003 (检查用户权限), an SDK
+// behaviour with no separate story: a repeat check inside the TTL is served
+// from the cache, and invalidate_cache forces the next check back to Herald.
 
 use herald_sdk::{Client, PermissionCheckRequest, Rule};
 use herald_test_support::SchemaTestContext;
 use std::time::Duration;
 use test_context::test_context;
 
-/// ============================================================================
-/// Cache Scenarios
-/// ============================================================================
-/// Test scenario: SDK permission cache hit
 ///
 /// Verifies that the SDK correctly caches permission check results
 #[test_context(SchemaTestContext)]

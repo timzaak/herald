@@ -33,21 +33,21 @@ import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { SELECTORS } from '../selectors'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { createBearerApiContext } from '../helpers/auth'
-import { listBucketsViaApi } from '../helpers/bucket-helpers'
+import { listBucketsViaApi } from '../helpers/billing/bucket-helpers'
 import {
   createTestApiKeyWithPermission,
   grantPointsViaExtApi,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import {
   grantQuotaEntitlement,
   revokeQuotaEntitlement,
-} from '../helpers/quota-entitlement-helpers'
+} from '../helpers/billing/quota-entitlement-helpers'
 import {
   consumePointsViaExtApi,
   getWindowRemaining,
-} from '../helpers/points-quota-helpers'
-import { registerUser } from '../helpers/points-helpers'
+} from '../helpers/billing/points-quota-helpers'
+import { registerUser } from '../helpers/billing/points-helpers'
 import {
   QUOTA_DEMO_REALM,
   QUOTA_DEMO_USER_EMAIL,
@@ -55,10 +55,6 @@ import {
   QUOTA_DEMO_ADMIN_EMAIL,
   type QuotaWindowFixture,
 } from '../fixtures/points-quota.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = QUOTA_DEMO_REALM
 /** Seeded user only used for environment verification; scenarios run as a per-run throwaway user. */
@@ -87,10 +83,6 @@ const MIXED_CONSUME_QUOTA_WINDOWS: QuotaWindowFixture[] = [
  */
 const QUOTA_SOURCE_ID = 'demo-quota-mixed-consume'
 
-// ============================================================================
-// Shared setup context
-// ============================================================================
-
 interface SetupContext {
   bucketId: string
   userId: string
@@ -102,10 +94,6 @@ interface SetupContext {
 
 let setupCtx: SetupContext | null = null
 let setupStartTime = 0
-
-// ============================================================================
-// Helpers
-// ============================================================================
 
 function assertSetup(): SetupContext {
   expect(setupCtx, 'beforeAll must have resolved setup context').not.toBeNull()
@@ -210,9 +198,7 @@ function dashboardCard(page: Page) {
   return page.locator(`[data-testid="points-usage-dashboard-${bucketId}"]`)
 }
 
-// ============================================================================
 // beforeAll — throwaway user, resolve ids, mint API key, seed top-up balance
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   setupStartTime = Date.now()
@@ -329,10 +315,6 @@ test.afterEach(async ({ page }) => {
     keepUsers: [SEED_USER_EMAIL],
   })
 })
-
-// ============================================================================
-// Test suite
-// ============================================================================
 
 test.describe('[Regular User] 混合消费协调 (US-PU-010)', () => {
   test.beforeEach(async ({ page, loginPage }) => {

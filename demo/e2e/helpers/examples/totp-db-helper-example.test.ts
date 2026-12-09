@@ -18,7 +18,7 @@ import {
   listUsersWithTOTPEnabled,
   ensureAdminNoTOTP,
   closePool,
-} from '../totp-db-helper'
+} from '../login-methods/totp-db-helper'
 
 test.describe('TOTP Database Helper Examples', () => {
   // Cleanup after all tests
@@ -152,10 +152,6 @@ test.describe('TOTP Database Helper Examples', () => {
     expect(settings?.force_enabled).toBe(false)
   })
 })
-
-// ============================================================================
-// Test Suite with beforeEach/afterEach Hooks
-// ============================================================================
 
 test.describe('TOTP Tests with Automatic Cleanup', () => {
   const realmId = 'admin'

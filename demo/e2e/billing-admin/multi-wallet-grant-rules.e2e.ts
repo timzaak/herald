@@ -9,12 +9,12 @@ import { expect } from '@playwright/test'
 
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { loginWithCredentials } from '../helpers/auth'
-import { fulfillPayment } from '../helpers/payment-simulation'
+import { fulfillPayment } from '../helpers/billing/payment-simulation'
 import {
   initiateMultiPriceCheckout,
   selectPriceCard,
-} from '../helpers/multi-price-purchase.helpers'
-import { extractPaymentAttemptId } from '../helpers/unified-purchase.helpers'
+} from '../helpers/billing/multi-price-purchase-helpers'
+import { extractPaymentAttemptId } from '../helpers/billing/unified-purchase-helpers'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { SELECTORS } from '../selectors'
 

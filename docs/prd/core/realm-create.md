@@ -17,6 +17,7 @@
 | US-SR-003 | Admin Realm 管理员查看自助开通的 Realm | P1 | `docs/user-stories/core/realm-create.md` |
 | US-SR-004 | 平台自助开通开关控制 | P0 | `docs/user-stories/core/realm-create.md` |
 | US-SR-005 | 自助开通邮箱验证 | P0 | `docs/user-stories/core/realm-create.md` |
+| US-WE-001 | 自助开通成功后收到可回复的 welcome 邮件 | P0 | `docs/user-stories/core/welcome-email.md` |
 
 ---
 
@@ -63,6 +64,10 @@
 
 - **注册即开通**：访客提交通过校验的注册信息后，系统立即开通新 realm；注册环节不引入套餐选择或支付（DEC-realm-create-002）。
 - 开通时**复用既有 realm 初始化机制**（默认 RBAC 角色/权限/策略、`admin-web-console`、`admin-api-client`、`registration.enabled=false`、Normal 状态管理员），不新建并行路径（DEC-realm-create-003）。
+
+**开通后 welcome 邮件（跨 PRD 指针）**
+
+- 自助开通成功后，系统向注册邮箱发送一封可回复至运营者联系邮箱的 welcome 邮件（US-WE-001）。发送范围、开关、默认值、回复邮箱与失败隔离等规则只在 `docs/prd/core/realm-settings.md` §4.1「自助开通 welcome 邮件」定义，本 PRD 不复述；邮件的发送与否不改变本 PRD 定义的开通结果。
 
 **Realm 标识规则**
 

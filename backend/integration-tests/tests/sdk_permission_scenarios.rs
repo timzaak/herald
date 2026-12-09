@@ -1,6 +1,8 @@
 // SDK Permission Scenarios
 //
-// Test SDK permission checking against real API
+// Test SDK permission checking against real API.
+// Covers US-TP-003 (检查用户权限): allowed (scenario 4), rule denial
+// (scenario 2), and an unknown token answering allowed=false.
 
 use herald_sdk::{Client, PermissionCheckRequest, Rule};
 use herald_test_support::SchemaTestContext;

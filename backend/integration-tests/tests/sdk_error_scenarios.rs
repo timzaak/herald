@@ -1,18 +1,14 @@
-// =============================================================================
-// SDK Error Scenarios
-// =============================================================================
 //
-// Test SDK error handling against real API
-// =============================================================================
+// Test SDK error handling against real API.
+// Covers US-TP-006 (处理异常情况) scenarios 2-3 on the SDK path: a network
+// failure surfaces as a typed error the caller can turn into "service
+// unavailable". Unauthorized / not-found / malformed-body mapping is the SDK
+// error contract for that same handling path.
 
 use herald_sdk::{Client, PermissionCheckRequest, Rule};
 use herald_test_support::SchemaTestContext;
 use test_context::test_context;
 
-/// ============================================================================
-/// Error Handling Scenarios
-/// ============================================================================
-/// Test scenario: SDK unauthorized error
 ///
 /// Verifies that the SDK correctly handles 401 unauthorized errors
 #[test_context(SchemaTestContext)]

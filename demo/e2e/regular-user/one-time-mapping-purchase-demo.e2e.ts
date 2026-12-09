@@ -15,7 +15,7 @@ import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
 import { SELECTORS } from '../selectors'
-import { TEST_DATA } from '../helpers/unified-purchase.helpers'
+import { TEST_DATA } from '../helpers/billing/unified-purchase-helpers'
 
 const REALM_ID = TEST_DATA.REALMS.REALM_001
 const USER_EMAIL = TEST_DATA.USERS.USER_REALM_001
@@ -83,11 +83,10 @@ test.describe('[Regular User] US-PU-006: One-Time Mapping Purchase Flow', () => 
     })
 
     await test.step('Verify cards display entitlement key text', async () => {
-      // Card testid changed from `mapping-card-{key}` to
-      // `purchase-price-card-{priceId}`; the card still renders the entitlement
-      // key as display text, so the textContent assertion still encodes the
-      // US-PU-006 S7 "user sees a purchasable pack" intent. one_time cards
-      // live in the Credit packs section under the section IA.
+      // The card renders the entitlement key as display text, so the
+      // textContent assertion still encodes the US-PU-006 S7 "user sees a
+      // purchasable pack" intent. one_time cards live in the Credit packs
+      // section under the section IA.
       const creditPacksGrid = page.locator(
         SELECTORS.purchasePriceCard.creditPacksGrid,
       )

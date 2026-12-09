@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则按接入渠道分属以下 PRD 的 §4：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)、[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)、[docs/prd/billing/support-googlepay-applepay.md](/docs/prd/billing/support-googlepay-applepay.md)（US-PA-001～004），[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)（US-PA-005）。
+
 ## 用户故事
 
 ### 故事 1：创建支付尝试（订阅或积分包） [US-PA-001]

@@ -189,7 +189,7 @@ export class BasePage {
    *   - a plain `click()` (NOT `click({ force: true })`), which lets Playwright
    *     run its normal actionability checks and hit the real interactive layer.
    *
-   * Mirrors the proven pattern in helpers/bucket-helpers.ts: click only when
+   * Mirrors the proven pattern in helpers/billing/bucket-helpers.ts: click only when
    * the current state differs from the target, then assert the `data-state`
    * transitioned before returning (assertion-based wait, no fixed sleeps).
    *

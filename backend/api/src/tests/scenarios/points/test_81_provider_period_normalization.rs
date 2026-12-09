@@ -1,6 +1,3 @@
-// =============================================================================
-// provider Period Normalization (Stripe + Creem)
-// =============================================================================
 //
 // SCENARIO-LAYER coverage:
 //   * provider period normalization — Stripe top-level + item-level periods
@@ -43,7 +40,6 @@
 //   (e) Creem currentPeriodStart/End (camelCase)    → Some  → grant
 //   (f) Creem period fields missing                 → None  → SKIP grant
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::{assert_derived_balance, get_user_quota_entitlements};
 use crate::tests::helpers::webhook_helpers::{
@@ -54,10 +50,6 @@ use crate::tests::schema_test_context::SchemaTestContext;
 use herald_core::domain::points::entities::CreditType;
 use test_context::test_context;
 use uuid::Uuid;
-
-// ----------------------------------------------------------------------------
-// Shared local helpers
-// ----------------------------------------------------------------------------
 
 /// Create a test account row directly (mirrors fixtures::create_test_user but
 /// avoids pulling in points_helpers::create_test_user which lives in a
@@ -161,11 +153,9 @@ fn build_creem_subscription_paid_event(
     })
 }
 
-// ============================================================================
 // Scenario (c): Stripe multi-item disagreeing periods → None → SKIP grant
-// ============================================================================
 
-// User Story: US-PU-009 (never grant against a guessed period).
+// User Story: US-EM-004 scenario 2 (never grant against a guessed period).
 // Covers normalization precondition failure, quadrant (c):
 //   when a subscription has MULTIPLE items with DISAGREEING periods, the
 //   points entitlement cannot be uniquely mapped to one item's period. The
@@ -268,11 +258,9 @@ async fn test_stripe_multi_item_period_unresolvable_skips_pregrant(ctx: &mut Sch
     assert_derived_balance(ctx, user_id, &realm_id, CreditType::SubscriptionCredit, 0).await;
 }
 
-// ============================================================================
 // Scenario (d): Stripe top-level AND item-level both absent → None → SKIP
-// ============================================================================
 
-// User Story: US-PU-009 (never grant against a guessed period).
+// User Story: US-EM-004 scenario 2 (never grant against a guessed period).
 // Covers normalization precondition failure, quadrant (d):
 //   when NEITHER top-level NOR item-level period fields are present (a
 //   malformed / partial payload, or a provider quirk), the normalizer
@@ -350,11 +338,9 @@ async fn test_stripe_no_period_anywhere_skips_pregrant(ctx: &mut SchemaTestConte
     assert_derived_balance(ctx, user_id, &realm_id, CreditType::SubscriptionCredit, 0).await;
 }
 
-// ============================================================================
 // Scenario (e): Creem currentPeriodStart/End (camelCase) → Some → grant
-// ============================================================================
 
-// User Story: US-PU-009.
+// User Story: US-EM-004 scenario 2.
 // Covers provider period normalization — Creem symmetric case:
 //   Creem exposes the period under several field-name variants
 //   (`currentPeriodStart` / `current_period_start` /
@@ -437,11 +423,9 @@ async fn test_creem_period_normalized(ctx: &mut SchemaTestContext) {
     .await;
 }
 
-// ============================================================================
 // Scenario (f): Creem period fields missing → None → SKIP grant
-// ============================================================================
 
-// User Story: US-PU-009 (never grant against a guessed period).
+// User Story: US-EM-004 scenario 2 (never grant against a guessed period).
 // Covers normalization precondition failure — Creem symmetric:
 //   when neither period endpoint can be resolved (fields missing / partial /
 //   inverted), the normalizer returns None and the handler MUST skip the

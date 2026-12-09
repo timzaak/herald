@@ -152,6 +152,7 @@ export class SettingsPage extends BasePage {
 
   readonly welcomeEmailEnabledSwitch: Locator
   readonly welcomeEmailSaveButton: Locator
+  readonly welcomeEmailReplyToInput: Locator
 
   // OAuth Provider Configuration elements
   readonly addProviderButton: Locator
@@ -297,6 +298,8 @@ export class SettingsPage extends BasePage {
     // `${id}-switch`; these ids are demo-pinned.
     this.welcomeEmailEnabledSwitch = page.getByTestId('welcome-email-switch')
     this.welcomeEmailSaveButton = page.getByTestId('welcome-email-save-button')
+    // Reply-To text input testid is pinned by WelcomeEmailConfigForm.
+    this.welcomeEmailReplyToInput = page.getByTestId('welcome-email-reply-to-input')
 
     // OAuth Provider Configuration - using data-testid selectors
     this.addProviderButton = page.getByTestId('add-provider-button')
@@ -1383,7 +1386,7 @@ export class SettingsPage extends BasePage {
    * visible before any switch/save interaction.
    *
    * The method name is retained for call-site compatibility
-   * (helpers/email-otp-setup.ts and the OTP config demo both call it).
+   * (helpers/login-methods/email-otp-setup.ts and the OTP config demo both call it).
    */
   async switchToEmailOtpTab(): Promise<void> {
     // switchToEmailTab() clicks the `email-tab` and waits for the email save
@@ -1771,8 +1774,8 @@ export class SettingsPage extends BasePage {
     }
   }
 
-  // Second single-switch card inside the same admin-only `platform-signup`
-  // tab (US-WE-002), so navigation reuses switchToPlatformSignupTab().
+  // Second config card inside the same admin-only `platform-signup` tab
+  // (US-WE-002), so navigation reuses switchToPlatformSignupTab().
 
   /**
    * Enable the welcome email for platform self-service signups.
@@ -1816,16 +1819,32 @@ export class SettingsPage extends BasePage {
   }
 
   /**
-   * Best-effort teardown: re-enable the welcome email.
+   * Set the welcome-email operator Reply-To address.
+   */
+  async fillWelcomeEmailReplyTo(email: string): Promise<void> {
+    await this.welcomeEmailReplyToInput.fill(email)
+  }
+
+  /**
+   * Get the Reply-To address currently rendered in the card.
+   */
+  async getWelcomeEmailReplyTo(): Promise<string> {
+    return this.welcomeEmailReplyToInput.inputValue()
+  }
+
+  /**
+   * Best-effort teardown: re-enable the welcome email and clear its Reply-To.
    *
-   * The startup seed leaves the switch ON (deploy default), so resetting to
-   * enabled keeps the demo env in its seeded state. Mirrors
-   * resetPlatformSignupConfig's try/catch so teardown never hard-fails the run.
+   * The startup seed leaves the switch ON (deploy default) and no Reply-To
+   * row, so resetting to enabled + empty keeps the demo env in its seeded
+   * state. Mirrors resetPlatformSignupConfig's try/catch so teardown never
+   * hard-fails the run.
    */
   async resetWelcomeEmailConfig(): Promise<void> {
     try {
       await this.switchToPlatformSignupTab()
       await this.enableWelcomeEmail()
+      await this.fillWelcomeEmailReplyTo('')
       await this.saveWelcomeEmailConfig()
     } catch (error) {
       console.warn(

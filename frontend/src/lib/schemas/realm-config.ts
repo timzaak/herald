@@ -45,8 +45,17 @@ export const platformSignupConfigSchema = z.object({
   enabled: z.boolean(), // 是否允许公开自助开通 Realm
 })
 
+// ✅ admin realm 独有：`enabled` 开关 + `reply_to` 运营者联系邮箱（存于
+//    realm_config(welcome_email, reply_to) 单行）。`replyTo` 留空 = 不带
+//    Reply-To；非空时必须是邮箱（服务端按 SMTP 可解析地址权威校验）。
 export const welcomeEmailConfigSchema = z.object({
   enabled: z.boolean(),
+  replyTo: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || z.email().safeParse(value).success, {
+      error: () => m['settings.welcome_email.reply_to_invalid'](),
+    }),
 })
 
 // Email 配置 Schema

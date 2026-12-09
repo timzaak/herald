@@ -3,6 +3,8 @@
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 > 与既有 `US-AR-001`（手动内部开通，actor：Admin Realm 管理员）的边界说明见本文末“与既有故事的关系”。
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm-create.md](/docs/prd/core/realm-create.md)。
+
 ## 角色说明
 
 **SaaS 自助注册访客（SaaS Self-Signup Visitor）**：未登录的匿名访客，希望通过公共注册页面开通一个属于自己的 Herald realm，并成为该 realm 的 realm-admin。该角色注册前无独立入口；注册成功后其身份转化为所开通 realm 的 realm-admin（详见 `docs/user-stories/_roles.md`）。

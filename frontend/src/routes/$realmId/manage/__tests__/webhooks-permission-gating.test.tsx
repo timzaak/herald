@@ -60,7 +60,7 @@ vi.mock('@/hooks/use-dialog-state', () => ({
   }),
 }))
 
-vi.mock('@/components/webhook-subscription-table', () => ({
+vi.mock('@/components/webhooks/webhook-subscription-table', () => ({
   WebhookSubscriptionTable: ({ canManage }: { canManage?: boolean }) => (
     <div data-testid="webhooks-table">
       <span data-testid="table-can-manage">{String(canManage ?? true)}</span>

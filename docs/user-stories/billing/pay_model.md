@@ -1,6 +1,8 @@
 # 履约模型扩展：买断与非续期订阅 用户故事
 
-> 角色定义以 [统一角色定义](../_roles.md) 为准。
+> 角色定义以 [统一角色定义](/docs/user-stories/_roles.md) 为准。
+
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/pay_model.md](/docs/prd/billing/pay_model.md)。
 
 ## 用户故事
 
@@ -8,7 +10,7 @@
 
 **优先级**: P0
 
-**作为**：Realm Admin（详见 [统一角色定义](../_roles.md)）  
+**作为**：Realm Admin（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：将 IAP 非消耗型商品映射为一次性购买加永久角色授予  
 **从而**：销售一次付款、永久解锁的商品
 
@@ -30,7 +32,7 @@ Then 两个映射独立生效
 
 **优先级**: P0
 
-**作为**：Realm Admin（详见 [统一角色定义](../_roles.md)）  
+**作为**：Realm Admin（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：为 IAP 商品配置非续期订阅和固定服务期  
 **从而**：销售不会自动续费的固定时长服务
 
@@ -52,7 +54,7 @@ Then 系统拒绝保存并提示服务期时长必填
 
 **优先级**: P1
 
-**作为**：Realm Admin（详见 [统一角色定义](../_roles.md)）  
+**作为**：Realm Admin（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：在订阅管理中区分非续期订阅  
 **从而**：准确判断是否自动续费和何时到期
 
@@ -74,7 +76,7 @@ Then 状态显示为 Expired 且变更历史包含失效记录
 
 **优先级**: P0
 
-**作为**：Regular User（详见 [统一角色定义](../_roles.md)）  
+**作为**：Regular User（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：购买买断商品后立即获得永久权益  
 **从而**：无需订阅即可永久解锁功能
 
@@ -96,7 +98,7 @@ Then 系统拒绝购买并提示用户已拥有该权益
 
 **优先级**: P0
 
-**作为**：Regular User（详见 [统一角色定义](../_roles.md)）  
+**作为**：Regular User（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：在换机或重装后恢复买断权益  
 **从而**：已购权益不会丢失
 
@@ -118,7 +120,7 @@ Then 系统拒绝补授并说明凭证无效或归属不符
 
 **优先级**: P0
 
-**作为**：Regular User（详见 [统一角色定义](../_roles.md)）  
+**作为**：Regular User（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：购买固定时长且不自动续费的服务  
 **从而**：按需购买而不担心后续扣费
 
@@ -140,7 +142,7 @@ Then 用户获得新的固定服务期
 
 **优先级**: P1
 
-**作为**：Third-party App（详见 [统一角色定义](../_roles.md)）  
+**作为**：Third-party App（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：查询非续期订阅，并通过角色判断买断权益  
 **从而**：正确决定功能可见性
 
@@ -162,7 +164,7 @@ Then 订阅结果不包含买断权益，应用通过角色或权限检查判断
 
 **优先级**: P0
 
-**作为**：Herald 系统（System Actor，详见 [统一角色定义](../_roles.md)）  
+**作为**：Herald 系统（System Actor，详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：在买断交易被整笔退款或撤销（Stripe、Creem 为累计退款达到原支付金额）时回收支付来源的永久角色  
 **从而**：退款后不保留支付产生的权益，商家的部分补偿不剥夺已购永久权益
 
@@ -185,7 +187,7 @@ Then 系统不产生二次错误或额外回收
 
 **优先级**: P0
 
-**作为**：Herald 系统（System Actor，详见 [统一角色定义](../_roles.md)）  
+**作为**：Herald 系统（System Actor，详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：依据商店状态处理非续期订阅的失效和退款  
 **从而**：权益状态与商店结果保持一致
 

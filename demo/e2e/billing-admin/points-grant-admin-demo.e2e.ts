@@ -22,9 +22,9 @@ import {
   openGrantDialog,
   fillGrantForm,
   confirmGrantDialog,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import { SELECTORS } from '../selectors'
-import { CREDIT_BUCKET_NAMES, REGISTRATION_POOL_KEY } from '../helpers/bucket-seed-ids'
+import { CREDIT_BUCKET_NAMES, REGISTRATION_POOL_KEY } from '../helpers/billing/bucket-seed-ids'
 
 test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
   let testStartTime: number
@@ -44,9 +44,7 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // ==========================================================================
   // US-PO-008 Scenario 1: Grant points with validity days
-  // ==========================================================================
 
   test('should grant points with validity days to a user (US-PO-008 S1)', async ({
     page,
@@ -80,9 +78,7 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // ==========================================================================
   // US-PO-008 Scenario 2: Grant permanent points
-  // ==========================================================================
 
   test('should grant permanent points to a user (US-PO-008 S2)', async ({
     page,
@@ -114,7 +110,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // ==========================================================================
   // US-PO-008 Scenario 3: Amount auto-correction prevents invalid input
   //
   // NOTE: US-PO-008 S3 says "display validation error" but the actual frontend
@@ -124,7 +119,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
   // This test verifies the actual behavior: clearing the field yields an
   // empty string which Number() converts to 0, and then Zod rejects it.
   // The acceptance report should flag this discrepancy for user story reconciliation.
-  // ==========================================================================
 
   test('should auto-correct or reject invalid amount input (US-PO-008 S3)', async ({
     page,
@@ -189,9 +183,7 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // ==========================================================================
   // US-PO-008 Scenario 6: Reason required validation
-  // ==========================================================================
 
   test('should show validation error when reason is empty (US-PO-008 S6)', async ({
     page,
@@ -252,12 +244,10 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // ==========================================================================
   // US-PO-008 Scenario 4: Server error for non-existent user via admin UI
   //
   // Uses page.route() to intercept the POST grant request and modify the userId
   // to a non-existent UUID, testing the full admin UI -> backend -> error display chain.
-  // ==========================================================================
 
   test('should display server error when granting points to non-existent user (US-PO-008 S4)', async ({
     page,
@@ -331,12 +321,10 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // ==========================================================================
   // US-PO-008 Scenario 5: Cross-realm user rejected via admin UI
   //
   // Uses page.route() to intercept the POST grant request and replace the userId
   // with a cross-realm user ID, testing the admin UI cross-realm rejection path.
-  // ==========================================================================
 
   test('should display permission denied error for cross-realm user (US-PO-008 S5)', async ({
     page,

@@ -63,7 +63,7 @@ import { makeExtApiRequest } from '../../../helpers/ext-api-helper'
 import {
   createTestApiKeyWithPermission,
   type ApiKeyWithPermission,
-} from '../../../helpers/grant-points-helpers'
+} from '../../../helpers/billing/grant-points-helpers'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const API_BASE_URL =
@@ -86,10 +86,6 @@ const CHECK_RULE = { resource: 'billing', action: 'view' }
 const ADMIN_API_CLIENT_ID = 'admin-api-client'
 
 type SearchRoot = Page | Frame
-
-// ---------------------------------------------------------------------------
-// File-private helpers
-// ---------------------------------------------------------------------------
 
 /**
  * Resolve a Stripe checkout input field across the page and any iframe
@@ -318,10 +314,6 @@ async function createPaymentAttemptAndGetCheckoutUrl(
   expect(checkoutUrl, 'paymentContext.stripeCheckoutUrl must be present').toBeTruthy()
   return { attemptId: body.id as string, checkoutUrl: checkoutUrl as string }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants role + RBAC gate', () => {
   test.beforeEach(async ({ page, demoLogger }) => {

@@ -3,15 +3,13 @@
  *
  * Role: regular-user (seeded demo points user `user@realm-001.com` in realm-001).
  *
- * ============================================================================
  * SCOPE DECISION — OUT-OF-DEMO-SCOPE (LOUD-NOTED, NOT A STUB)
- * ============================================================================
  *
  * Investigation outcome (DE-D05 step 1, read-only):
  * The demo harness CANNOT reliably drive subscription lifecycle webhooks
  * end-to-end. Specifically:
  *
- *   - `demo/e2e/helpers/payment-simulation.ts` exposes ONLY the one-time
+ *   - `demo/e2e/helpers/billing/payment-simulation.ts` exposes ONLY the one-time
  *     purchase fulfillment path (`POST /api/internal/bill/purchase/
  *     payment-attempts/{id}/fulfill`). It does NOT emit any of:
  *       * `invoice.paid` (renewal grant — 场景1)
@@ -69,7 +67,6 @@
  *
  * Assertion discipline: lands on `points-balance-card-${bucketId}` (user
  * side, persistent list/detail state). No toast-only assertions.
- * ============================================================================
  */
 
 import { expect } from '@playwright/test'
@@ -77,26 +74,18 @@ import { expect } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
-import { listBucketsViaApi } from '../helpers/bucket-helpers'
+import { listBucketsViaApi } from '../helpers/billing/bucket-helpers'
 import {
   CREDIT_BUCKET_KEYS,
   CREDIT_BUCKET_REALMS,
-} from '../helpers/bucket-seed-ids'
+} from '../helpers/billing/bucket-seed-ids'
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = CREDIT_BUCKET_REALMS.POINTS // 'realm-001'
 const POINTS_USER_EMAIL = 'user@realm-001.com' // Created by Demo Seed
 const POINTS_USER_PASSWORD = 'password'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
 const REALM_ADMIN_PASSWORD = 'password'
-
-// ============================================================================
-// Shared setup context — bucket UUIDs resolved once in beforeAll
-// ============================================================================
 
 interface SetupContext {
   /** UUID of the seeded `primary-pool` (registration/bound pool) bucket. */
@@ -132,9 +121,7 @@ function requireSetupCtx(): SetupContext {
   return setupCtx
 }
 
-// ============================================================================
 // beforeAll — resolve seeded bucket UUIDs (read-only; no DB mutation)
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   const context = await browser.newContext()
@@ -191,7 +178,6 @@ test.describe('[Herald System / User] 订阅生命周期按 Bucket 池发放与�
     await demoLogger.testCode.info('[DE-D05] test cleanup completed')
   })
 
-  // ==========================================================================
   // Driveable baseline assertion: bound-pool populated, sibling-pool isolated
   //
   // This is the ONLY behavior the demo harness can reliably observe for
@@ -205,7 +191,6 @@ test.describe('[Herald System / User] 订阅生命周期按 Bucket 池发放与�
   // state proves the `points-balance-card-${bucketId}` selectors and the
   // bucket-isolation contract that the (out-of-demo-scope) lifecycle
   // events would preserve.
-  // ==========================================================================
   test('US-CB-008 基线: 订阅绑定池有余额, 兄弟池不受影响 (持久状态, 不串池基线)', async ({
     page,
     demoLogger,
@@ -270,7 +255,6 @@ test.describe('[Herald System / User] 订阅生命周期按 Bucket 池发放与�
     })
   })
 
-  // ==========================================================================
   // OUT-OF-DEMO-SCOPE — US-CB-008 lifecycle scenarios (LOUD-NOTED)
   //
   // Each `test.skip` below documents ONE user-story scenario that the demo
@@ -281,7 +265,6 @@ test.describe('[Herald System / User] 订阅生命周期按 Bucket 池发放与�
   //
   // NOTE: `test.skip` callbacks still type-check, so the function bodies
   // below are intentionally minimal (no unused-variable noise).
-  // ==========================================================================
 
   test.skip('US-CB-008 场景1 (续费→原池): 订阅续费积分继续进入同一 Bucket 池 [OUT-OF-DEMO-SCOPE]', async () => {
     // REASON: Requires emitting `invoice.paid` against an existing

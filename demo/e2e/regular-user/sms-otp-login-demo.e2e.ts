@@ -1,9 +1,9 @@
 /** US-PL-002: SMS login authenticates bound users and never registers unknown phones. */
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
-import { enablePhoneLoginForRealm, disablePhoneLoginAndClearChannel } from '../helpers/phone-login-setup'
-import { injectSmsLoginCode, getSmsLoginCode, clearSmsLoginCode, closeSmsOtpRedis } from '../helpers/sms-otp-redis-helper'
-import { bindUserPhoneByEmail, clearUserPhoneByEmail, closePhoneDbPool } from '../helpers/phone-db-helper'
+import { enablePhoneLoginForRealm, disablePhoneLoginAndClearChannel } from '../helpers/login-methods/phone-login-setup'
+import { injectSmsLoginCode, getSmsLoginCode, clearSmsLoginCode, closeSmsOtpRedis } from '../helpers/login-methods/sms-otp-redis-helper'
+import { bindUserPhoneByEmail, clearUserPhoneByEmail, closePhoneDbPool } from '../helpers/login-methods/phone-db-helper'
 import { SmsLoginPage } from '../pages/sms-login-page'
 import { PhoneSecurityPage } from '../pages/phone-security-page'
 

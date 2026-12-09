@@ -1,7 +1,3 @@
-// =============================================================================
-// Stripe invoice.payment_succeeded period (renewal path)
-// normalization (P0)
-// =============================================================================
 //
 // SCENARIO-LAYER coverage of the renewal grant on a REALISTIC Stripe Invoice
 // payload. Sibling to `test_81_provider_period_normalization.rs`, which covers
@@ -46,7 +42,6 @@
 //   (g) Stripe invoice single-line period              → Some  → grant
 //   (h) Stripe invoice with NO line carrying a period  → None  → SKIP grant
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::{assert_derived_balance, get_user_quota_entitlements};
 use crate::tests::helpers::webhook_helpers::{
@@ -58,10 +53,8 @@ use herald_core::domain::points::entities::CreditType;
 use test_context::test_context;
 use uuid::Uuid;
 
-// ----------------------------------------------------------------------------
 // Shared local helpers (mirror test_81 — kept self-contained per sibling test
 // convention; avoids pulling in cross-test import paths that drift)
-// ----------------------------------------------------------------------------
 
 /// Create a test account row directly. Mirrors test_81's local `create_user`
 /// to keep this file self-contained.
@@ -142,11 +135,9 @@ pub(crate) fn build_stripe_invoice_payment_succeeded_event(
     })
 }
 
-// ============================================================================
 // Scenario (g): Stripe invoice single-line period → Some → renewal grant
-// ============================================================================
 
-// User Story: US-PU-009 (use this period's credits on time, on renewal).
+// User Story: US-EM-004 scenario 2 (this period's credits are granted on time, on renewal).
 // Covers P0 "provider 周期归一化" + P0 renewal quadrant (g):
 //   a Stripe `invoice.payment_succeeded` renewal invoice carries the billing
 //   period on each subscription line's `period.{start,end}`. The normalizer
@@ -244,11 +235,9 @@ async fn test_stripe_invoice_period_normalized_drives_renewal_grant(ctx: &mut Sc
     .await;
 }
 
-// ============================================================================
 // Scenario (h): Stripe invoice with NO line carrying a period → None → SKIP
-// ============================================================================
 
-// User Story: US-PU-009 (never grant against a guessed period).
+// User Story: US-EM-004 scenario 2 (never grant against a guessed period).
 // Covers P0 "provider 周期归一化前置失败" + P0 renewal quadrant (h):
 //   when the renewal invoice's subscription line does NOT carry a `period`
 //   (a malformed / partial payload, or a provider quirk), the normalizer

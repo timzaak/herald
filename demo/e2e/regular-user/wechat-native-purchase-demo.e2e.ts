@@ -55,17 +55,17 @@ import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
 import { SELECTORS } from '../selectors'
-import { TEST_DATA, initiatePurchaseFlow } from '../helpers/unified-purchase.helpers'
+import { TEST_DATA, initiatePurchaseFlow } from '../helpers/billing/unified-purchase-helpers'
 import {
   setupWechatPayRealm,
   WECHAT_DEMO,
   type WechatPayDemoEnv,
-} from '../helpers/wechat-demo-setup'
+} from '../helpers/billing/wechat-demo-setup'
 import {
   deliverWechatCallback,
   forgeWechatCallback,
   generateWechatRsaKeyPair,
-} from '../helpers/wechat-webhook-simulation'
+} from '../helpers/billing/wechat-webhook-simulation'
 import type { Page } from '@playwright/test'
 
 const REALM_ID = TEST_DATA.REALMS.REALM_001
@@ -116,9 +116,7 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     env = null
   })
 
-  // ==========================================================================
   // US-WP-002 S1 + US-WP-004 S1: happy path — QR then legally signed callback
-  // ==========================================================================
 
   test('[US-WP-002 S1 / US-WP-004 S1] native order renders QR; signed callback fulfils it', async ({
     page,
@@ -177,9 +175,7 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     })
   })
 
-  // ==========================================================================
   // US-WP-004 S2: signature verification failure
-  // ==========================================================================
 
   test('[US-WP-004 S2] callback with invalid signature is rejected, attempt stays pending', async ({
     page,
@@ -218,9 +214,7 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     })
   })
 
-  // ==========================================================================
   // US-WP-004 S3: amount mismatch
-  // ==========================================================================
 
   test('[US-WP-004 S3] callback amount mismatch is rejected, attempt stays pending', async ({
     page,
@@ -256,9 +250,7 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     })
   })
 
-  // ==========================================================================
   // US-WP-004 S4: duplicate callback idempotency
-  // ==========================================================================
 
   test('[US-WP-004 S4] duplicate callback is idempotent (no double fulfilment)', async ({
     page,
@@ -302,9 +294,7 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     })
   })
 
-  // ==========================================================================
   // US-WP-002 S4: non-renewing membership — fixed period, repeatable
-  // ==========================================================================
 
   test('[US-WP-002 S4] non-renewing membership purchase is repeatable (no auto-renewal)', async ({
     page,
@@ -324,10 +314,8 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     })
   })
 
-  // ==========================================================================
   // US-WP-002 S3: abandonment feedback (user cancel — see header note on why
   // the literal Failed status is not backend-reachable for wechat)
-  // ==========================================================================
 
   test('[US-WP-002 S3] cancelled payment shows terminal state, no fulfilment, repurchase available', async ({
     page,
@@ -364,10 +352,6 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// Shared flow helper
-// ---------------------------------------------------------------------------
 
 /**
  * Drive the UI to a pending WeChat Native attempt and return its id.

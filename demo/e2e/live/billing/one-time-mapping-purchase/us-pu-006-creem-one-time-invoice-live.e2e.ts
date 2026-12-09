@@ -29,17 +29,13 @@ import { secrets, requireCreemOneTimePayment } from '../../../secrets/env'
 import { seedCreemConfig } from '../../../secrets/realm-seed'
 import { loginAsAdmin } from '../../../helpers/auth'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
-import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/payment-simulation'
+import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
 const ENTITLEMENT_KEY = 'herald-live-creem-onetime-entitlement'
 
 type SearchRoot = Page | Frame
-
-// ---------------------------------------------------------------------------
-// File-private helpers
-// ---------------------------------------------------------------------------
 
 /** Navigate to a URL with retry on timeout. */
 async function navigateWithRetry(page: Page, url: string, maxRetries = 2): Promise<void> {
@@ -155,8 +151,7 @@ async function fillWithVerification(locator: Locator, value: string, minLength =
  *
  * Creem's masked card-number input ships with a placeholder string
  * "1234 1234 1234 1234" (16 digits) that `inputValue()` echoes even when the
- * field is visually empty, so digit-length checks are unreliable and have
- * previously fooled the test into clicking "Pay" with an empty card.
+ * field is visually empty, so digit-length checks are unreliable.
  *
  * The ONLY reliable signals are:
  *   - POSITIVE: the brand indicator element's text has actually moved off
@@ -190,7 +185,7 @@ async function isCardBrandDetected(page: Page): Promise<boolean> {
   // SECONDARY (positive): the brand indicator element must no longer show the
   // "Select card brand (optional)" placeholder text. We re-query the text node
   // directly rather than getByRole('option'), which does not match Creem's
-  // custom (non-ARIA) brand widget and previously caused false positives.
+  // custom (non-ARIA) brand widget.
   for (const root of roots) {
     const selectBrandText = await root
       .getByText(/select card brand/i)
@@ -440,10 +435,6 @@ async function waitForCreemInvoice(
   throw new Error(`Timed out waiting for Creem external invoice after ${timeout}ms`)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoice verification', () => {
 
   test.beforeEach(async ({ page, demoLogger }) => {
@@ -594,7 +585,7 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
 
       // Fill test card. The card number is verified via brand detection, NOT
       // inputValue() — Creem's placeholder "1234 1234 1234 1234" fools digit
-      // checks and previously caused the test to click "Pay" on an empty card.
+      // checks.
       //
       // fillCardNumberWithBrandCheck needs the expiry locator up-front so it
       // can click it after typing — moving focus out of the card field is what

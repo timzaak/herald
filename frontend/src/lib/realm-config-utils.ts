@@ -62,6 +62,19 @@ export function parseBoolConfigValue(
 }
 
 /**
+ * Reads a single string realm-config row, trimmed. A missing row reads as ''
+ * (a clearable string setting stores nothing until it is first set).
+ */
+export function parseStringConfigValue(
+  configs: RealmConfigResponse[],
+  configType: ConfigType,
+  configKey: string
+): string {
+  const row = configs.find((c) => c.configType === configType && c.configKey === configKey)
+  return row?.configValue?.trim() ?? ''
+}
+
+/**
  * Builds TOTP config request for upsert operation
  * Converts frontend camelCase to backend snake_case
  */
@@ -88,6 +101,21 @@ export function buildBoolConfigRow(
     configType,
     configKey,
     configValue: value ? 'true' : 'false',
+    isSecret: false,
+    enabled: true,
+  }
+}
+
+/** Row-active column stays `true`; the string value lives in `configValue`. */
+export function buildStringConfigRow(
+  configType: ConfigType,
+  configKey: string,
+  configValue: string
+): UpsertRealmConfigRequest {
+  return {
+    configType,
+    configKey,
+    configValue,
     isSecret: false,
     enabled: true,
   }

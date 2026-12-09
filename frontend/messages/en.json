@@ -1065,7 +1065,10 @@
       "title": "Post-Signup Welcome Email",
       "description": "Send one English welcome email to each new realm admin after successful self-service signup. The operator contact address is used as Reply-To when configured; without it the email is sent with no Reply-To header. Changes only affect future signups — sent emails are neither re-sent nor recalled.",
       "enable_label": "Send Welcome Email After Signup",
-      "enable_description": "When enabled, a welcome email with the console entry and a quick-start guide is sent to the signup email after each successful self-service signup."
+      "enable_description": "When enabled, a welcome email with the console entry and a quick-start guide is sent to the signup email after each successful self-service signup.",
+      "reply_to_label": "Operator Reply-To Address",
+      "reply_to_description": "Optional. Used as the welcome email's Reply-To and shown in the email as the contact address. Leave empty to send without Reply-To.",
+      "reply_to_invalid": "Enter a valid email address, or leave it empty."
     },
     "ldap": {
       "tab": "Corporate directory (LDAP)",

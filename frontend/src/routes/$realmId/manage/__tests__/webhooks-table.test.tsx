@@ -11,7 +11,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { WebhookSubscriptionTable } from '@/components/webhook-subscription-table'
+import { WebhookSubscriptionTable } from '@/components/webhooks/webhook-subscription-table'
 import { makeWebhookSubscription } from '@/test/fixtures/webhook-subscriptions'
 
 describe('WebhookSubscriptionTable status-to-action mapping', () => {

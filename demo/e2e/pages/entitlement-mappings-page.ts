@@ -151,8 +151,6 @@ export class EntitlementMappingsPage extends BasePage {
     return await this.isVisible(this.emptyState)
   }
 
-  // ==================== Master list ====================
-
   /**
    * Select a product in the master list (left pane) by its external product id.
    * The product row testid is `mapping-product-row-${externalProductId}`.
@@ -181,8 +179,6 @@ export class EntitlementMappingsPage extends BasePage {
     const current = await row.getAttribute('aria-current')
     return current === 'true'
   }
-
-  // ==================== Detail panel ====================
 
   /**
    * Get the price-edit-row locator for a single price.
@@ -351,7 +347,6 @@ export class EntitlementMappingsPage extends BasePage {
     )
   }
 
-  // ==================== Granted-roles dimension ====================
   //
   // The granted-roles field is a `<div className="sm:col-span-2"
   // data-testid="price-granted-roles-${priceKey}">` wrapper (priceKey =
@@ -572,8 +567,6 @@ export class EntitlementMappingsPage extends BasePage {
     return response
   }
 
-  // ==================== Protected-price 409 dialog ====================
-
   /**
    * Assert the protected-price 409 dialog is visible (surfaces after a save that
    * the backend rejected because the toggled price protects active subscriptions).
@@ -603,8 +596,6 @@ export class EntitlementMappingsPage extends BasePage {
     await expect(this.protectedPriceConfirmDialog).toBeHidden({ timeout: 3000 })
   }
 
-  // ==================== Webhook-unresolved banner ====================
-
   /**
    * Assert the webhook-price-unresolved banner is visible (rendered when at
    * least one loaded mapping has an unresolved webhook price).
@@ -612,8 +603,6 @@ export class EntitlementMappingsPage extends BasePage {
   async expectWebhookUnresolvedBanner(): Promise<void> {
     await expect(this.webhookPriceUnresolvedBanner).toBeVisible()
   }
-
-  // ==================== Provider sync ====================
 
   /**
    * Trigger a provider product sync via the toolbar sync button.
@@ -658,8 +647,6 @@ export class EntitlementMappingsPage extends BasePage {
       pricesSynced: pricesMatch ? Number(pricesMatch[0]) : 0,
     }
   }
-
-  // ==================== Create-mapping page ====================
 
   /**
    * Navigate to the Create Entitlement Mapping page from the toolbar.
@@ -750,7 +737,7 @@ export class EntitlementMappingsPage extends BasePage {
    *
    * Bucket is resolved by display name (the seeded registration pool display
    * name is "Primary Pool" — `scripts/lib/demo_seed.py::CREDIT_BUCKET_NAME_PRIMARY`,
-   * mirrored in `helpers/bucket-seed-ids.ts::CREDIT_BUCKET_NAMES.PRIMARY_POOL`).
+   * mirrored in `helpers/billing/bucket-seed-ids.ts::CREDIT_BUCKET_NAMES.PRIMARY_POOL`).
    * If `bucketName` is omitted, the first bucket option is selected as a
    * documented fallback.
    *

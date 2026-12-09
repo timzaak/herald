@@ -1,6 +1,3 @@
-// =============================================================================
-// worker-down + read-path realization + fail-loud
-// =============================================================================
 //
 // Encodes US-FU-004 scenario 1.1 (read-path realization when the worker
 // never runs) plus the realization write-failure fail-loud contract; the
@@ -61,7 +58,6 @@
 //   * test_realization_failure_consume_fail_loud
 //       → same service-direct Err propagation via `consume_points`.
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::{
     assert_derived_balance, create_free_grant_schedule, create_subscription_grant_schedule,
@@ -77,9 +73,7 @@ use std::sync::Arc;
 use test_context::test_context;
 use uuid::Uuid;
 
-// =============================================================================
 // Scenario "worker 未运行仍可用" (子用例 b) + US-FU-004 场景 1.1
-// =============================================================================
 
 // User Story: US-FU-004 scenario 1.1 (free user receives each period's free
 // credits on time even when the worker never runs).
@@ -137,9 +131,7 @@ async fn test_free_periodic_worker_down_read_path_realization(ctx: &mut TestCont
         "precondition: no grant_record for period 1 yet"
     );
 
-    // === THE core gesture: call `get_balance` WITHOUT touching the worker.
     // Realization (`reconcile_due_for_user`) runs inline before the derived
-    // SUM, writing period 1. ===
     let identity = create_test_third_party_identity(&realm_id);
     let balance = ctx
         .app_state
@@ -171,11 +163,9 @@ async fn test_free_periodic_worker_down_read_path_realization(ctx: &mut TestCont
     .await;
 }
 
-// ----------------------------------------------------------------------------
 // Scenario: read-path realization — consume entry-point also triggers
 // realization, so a consume request immediately after period start succeeds
 // without any worker tick.
-// ----------------------------------------------------------------------------
 
 // User Story: US-FU-004 scenario 1.1 (consume after period start succeeds
 // because consume also reconciles inline).
@@ -261,10 +251,8 @@ async fn test_free_periodic_consume_triggers_realization(ctx: &mut TestContext) 
     .await;
 }
 
-// =============================================================================
 // Scenario: read-path realization — concurrent get_balance calls do NOT
 // double-grant (idempotency).
-// =============================================================================
 
 // User Story: US-FU-004 (correctness backstop must not double-grant under
 // concurrent requests — free credits are bounded and double-granting would
@@ -379,9 +367,7 @@ async fn test_realization_concurrent_no_duplicate_grant(ctx: &mut TestContext) {
     .await;
 }
 
-// =============================================================================
 // Scenario "兑现期数上限 N (默认 3)"
-// =============================================================================
 
 // User Story: US-FU-004 (the read-path backstop must stay bounded — a single
 // request must not write an unbounded number of ledger rows when many
@@ -498,9 +484,7 @@ async fn test_realization_period_cap_n(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario "兑现 lead_time=0"
-// =============================================================================
 
 // User Story: US-FU-004 (realization is a catch-up path, not a pre-grant
 // path — it must not grant future periods early).
@@ -563,11 +547,9 @@ async fn test_realization_lead_time_zero_no_advance(ctx: &mut TestContext) {
     assert_derived_balance(ctx, user_id, &realm_id, CreditType::FreePeriodicCredit, 0).await;
 }
 
-// =============================================================================
 // Scenario "兑现仅 subscription_id IS NULL"
-// =============================================================================
 
-// User Story: US-PU-009 (subscription grant fulfillment must NOT be guessed
+// User Story: US-PU-010 scenario 1 (subscription grant fulfillment must NOT be guessed
 // by the request path — it relies on event-driven chained pre-grant, not on
 // read-path reconciliation).
 //
@@ -632,9 +614,7 @@ async fn test_realization_skips_subscription_schedule(ctx: &mut TestContext) {
     assert_derived_balance(ctx, user_id, &realm_id, CreditType::SubscriptionCredit, 0).await;
 }
 
-// =============================================================================
 // Scenario: read-path realization write-failure fail-loud — get_balance
-// =============================================================================
 
 // User Story: US-FU-004 (system write faults must surface as system errors,
 // not be masked as user-visible "low balance").
@@ -766,11 +746,9 @@ async fn test_realization_failure_fail_loud_get_balance_5xx(ctx: &mut TestContex
     );
 }
 
-// ----------------------------------------------------------------------------
 // Scenario: read-path realization write-failure fail-loud — consume entry-point
-// ----------------------------------------------------------------------------
 
-// User Story: US-PU-009 (the SDK consume path must also fail loud — it must
+// User Story: US-PU-010 scenario 1 (the SDK consume path must also fail loud — it must
 // not fabricate an `InsufficientBalance` response when the real cause is a
 // realization write fault).
 //

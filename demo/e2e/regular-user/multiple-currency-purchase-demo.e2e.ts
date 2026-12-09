@@ -35,13 +35,13 @@ import { hasStripePayment, secrets } from '../secrets/env'
 import {
   initiateMultiPriceCheckout,
   selectPriceCard,
-} from '../helpers/multi-price-purchase.helpers'
+} from '../helpers/billing/multi-price-purchase-helpers'
 import {
   type MultiCurrencyCatalog,
   setupMultiCurrencyDemo,
   teardownMultiCurrencyDemo,
   slugifyEntitlementKey,
-} from '../helpers/multiple-currency-helpers'
+} from '../helpers/billing/multiple-currency-helpers'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'realm-001'
@@ -96,12 +96,10 @@ test.describe('[Regular User] 多货币显式选择购买 (US-MC-003/004)', () =
     })
   })
 
-  // ==========================================================================
   // US-MC-003 — purchase page groups by currency, shows every available
   // currency, and renders NO price rows until the user explicitly picks one.
   // Also covers the degrade-display invariant (US-MC-006 semantics): a
   // single-currency entitlement group renders NO currency switcher.
-  // ==========================================================================
   test('US-MC-003: 按货币分组全展示，无默认货币，显式选择后才显示价格行', async ({
     page,
     loginPage,
@@ -188,13 +186,11 @@ test.describe('[Regular User] 多货币显式选择购买 (US-MC-003/004)', () =
     })
   })
 
-  // ==========================================================================
   // US-MC-004 S1 (display side) — manual switch to EUR, select the EUR price
   // row, and verify the real Stripe checkout session charges the EUR row
   // (id + currency + amount). Browser checkout always submits an explicit
   // mapping id (DEC-008), so the charged currency must equal the displayed
   // one — the no-cross-currency invariant.
-  // ==========================================================================
   test('US-MC-004 S1: 手动选择 EUR 并按 EUR 价格行发起购买（不串货币）', async ({
     page,
     loginPage,
@@ -289,10 +285,6 @@ test.describe('[Regular User] 多货币显式选择购买 (US-MC-003/004)', () =
     })
   })
 })
-
-// ============================================================================
-// Helpers
-// ============================================================================
 
 function requireCatalog(): void {
   if (!catalog || !entitlementSlug) {

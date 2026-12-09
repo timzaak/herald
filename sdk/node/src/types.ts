@@ -73,11 +73,25 @@ export interface SubscriptionDetail {
 export interface PointsBalanceResponse {
   userId: string
   balance: number
+  /** Balance per credit pool; `balance` is their total. Optional — mirrors
+   * the Rust crate's `#[serde(default)]`: servers that predate these fields
+   * omit them, and this SDK does no runtime validation. */
+  topupBalance?: number
+  subscriptionBalance?: number
+  grantedBalance?: number
+  registrationBalance?: number
+  freePeriodicBalance?: number
   totalPaidGranted?: number
   totalRecharged: number
   totalConsumed: number
   unit: string
+  /** Mirrors `unit` on today's backend (both carry the point unit); optional
+   * for the same pre-legacy-server reason as the per-pool fields. */
+  currency?: string
   updatedAt: string
+  /** Earliest upcoming pool expiry (RFC3339) within this balance's scope;
+   * `null` when no pool balance expires; omitted by servers that predate it. */
+  expiresAt?: string | null
 }
 
 /** Per-bucket transaction inside a multi-bucket consume response.

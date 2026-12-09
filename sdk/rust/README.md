@@ -5,9 +5,10 @@ Rust SDK for [Herald](https://github.com/timzaak/herald) — a multi-tenant auth
 ## Features
 
 - **Permission checking** with built-in caching and token-based invalidation
+- **Organization authorization** — create/delete organizations, manage memberships, check per-organization permissions, and list user organizations
 - **Subscription management** — get subscription details with `entitlement_key`
 - **Points system** — check balance, consume points with idempotency support
-- Async/await native, built on `reqwest`
+- Async/await native, built on `reqwest`, with an optional per-client HTTP timeout (`with_http_timeout`)
 
 ## Usage
 

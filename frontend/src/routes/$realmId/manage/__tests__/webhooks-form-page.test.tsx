@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { WebhookSubscriptionFormPage } from '@/components/webhook-subscription-form-page'
+import { WebhookSubscriptionFormPage } from '@/components/webhooks/webhook-subscription-form-page'
 import type { WebhookSubscriptionItem } from '@/lib/api-generated'
 import { makeWebhookSubscription } from '@/test/fixtures/webhook-subscriptions'
 

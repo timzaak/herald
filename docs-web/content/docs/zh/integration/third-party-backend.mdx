@@ -74,7 +74,7 @@ pub struct Config {
 
 ```toml
 [dependencies]
-herald-sdk = "0.6"
+herald-sdk = "0.7"
 ```
 
 后端是 TypeScript？看下面的 [Node.js SDK](#7-nodejs-sdk-typescript) 一节，npm 上有同名包，方法和这个 crate 一一对应。
@@ -926,7 +926,7 @@ if sub.status == herald_sdk::SubscriptionStatus::Active {
 
 ## 7. Node.js SDK (TypeScript)
 
-Rust crate 有一个 TypeScript 对应版本，发布在 npm 上，包名同样是 `herald-sdk`（源码在 `sdk/node`）。它是 1:1 移植：方法名换成 camelCase，缓存行为一致，线上类型与 crate 的公开结构体对应。零运行时依赖，直接用原生 `fetch`（Node 18+），ESM 和 CommonJS 双格式构建。后端是 Node 而不是 Rust 时，第 2、4、5、6 节里所有走 `herald_sdk::Client` 的调用，这里都有同名方法。
+Rust crate 有一个 TypeScript 对应版本，发布在 npm 上，包名同样是 `herald-sdk`（源码在 `sdk/node`）。它逐方法对应 crate：方法名换成 camelCase，缓存行为一致，线上类型与 crate 的公开结构体对应。Node 独有的一处增补是出站 webhook 验签辅助函数（`verifyWebhookSignature` / `verifyAndParseWebhookEvent`），crate 中没有对应物。零运行时依赖，直接用原生 `fetch`（Node 18+），ESM 和 CommonJS 双格式构建。后端是 Node 而不是 Rust 时，第 2、4、5、6 节里所有走 `herald_sdk::Client` 的调用，这里都有同名方法。
 
 ### 安装
 

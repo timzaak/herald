@@ -53,9 +53,9 @@ import { type APIRequestContext, type Frame, type Locator, type Page } from '@pl
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, requireStripePayment } from '../../../secrets/env'
 import { seedStripeConfig } from '../../../secrets/realm-seed'
-import { createAdminBearerContext } from '../../../helpers/bucket-helpers'
+import { createAdminBearerContext } from '../../../helpers/billing/bucket-helpers'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
-import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/payment-simulation'
+import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'

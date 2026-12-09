@@ -15,7 +15,7 @@
  * The directory is the REAL demo OpenLDAP container (seeded users: alice with
  * mail, a duplicate uid under two OUs). The realm's config — including the
  * private-CA trust the v1 Settings UI does not manage — is seeded via the
- * admin configs API by helpers/ldap-setup.ts; every user-visible step below
+ * admin configs API by helpers/login-methods/ldap-setup.ts; every user-visible step below
  * is driven through the UI. This mirrors the email-otp demos reading the OTP
  * code from Redis: the flow is real, the out-of-band input is injected.
  *
@@ -37,7 +37,7 @@ import {
   DEMO_LDAP,
   enableLdapForRealm,
   disableLdapForRealm,
-} from '../helpers/ldap-setup'
+} from '../helpers/login-methods/ldap-setup'
 import type { Response } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 
@@ -128,9 +128,7 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
     return text.replace(/\s*\([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\)$/i, '')
   }
 
-  // --------------------------------------------------------------------------
   // US-LD-001 + US-LD-002 — corporate first login: JIT-provisioned, no friction
-  // --------------------------------------------------------------------------
   test('US-LD-001+US-LD-002: first corporate login JIT-provisions the account and signs in', async ({ page, demoLogger }) => {
     usedEmails = [DEMO_LDAP.users.alice.email]
 
@@ -169,10 +167,8 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
     })
   })
 
-  // --------------------------------------------------------------------------
   // US-LD-001 — anti-enumeration: wrong password / unknown user / multi-match
   // all show the SAME generalized error
-  // --------------------------------------------------------------------------
   test('US-LD-001: wrong password, unknown user and multi-match show the same generalized error', async ({ page, demoLogger }) => {
     usedEmails = []
 
@@ -203,9 +199,7 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
     })
   })
 
-  // --------------------------------------------------------------------------
   // US-LD-001 — directory unavailable: localized message, other entries intact
-  // --------------------------------------------------------------------------
   test('US-LD-001: unreachable directory shows the localized unavailable message and other entries keep working', async ({ page, demoLogger }) => {
     usedEmails = []
 
@@ -235,10 +229,8 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
     })
   })
 
-  // --------------------------------------------------------------------------
   // US-LD-003-degradation — disabling LDAP hides the entry; password login
   // still works (shared login state machine regression guard)
-  // --------------------------------------------------------------------------
   test('US-LD-003-degradation: disabling LDAP hides the entry; password login still works', async ({ page, demoLogger }) => {
     usedEmails = []
 

@@ -68,7 +68,7 @@ const STATUS_FORBIDDEN = 'forbidden' as const
 // The sibling `user-sessions-management-demo.e2e.ts` keeps `backendBaseUrl()`
 // as a module-local (non-exported) helper. We duplicate it here rather than
 // mutate that file's shared infrastructure. The resolution mirrors it and
-// helpers/api-validator.ts exactly.
+// helpers/diagnostics/api-validator.ts exactly.
 
 /**
  * Backend base URL. Mirrors the sibling sessions demo's helper

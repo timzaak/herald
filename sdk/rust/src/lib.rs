@@ -91,12 +91,29 @@ pub struct SubscriptionDetail {
 pub struct PointsBalanceResponse {
     pub user_id: String,
     pub balance: i64,
+    /// Balance per credit pool; `balance` is their total.
+    #[serde(default)]
+    pub topup_balance: i64,
+    #[serde(default)]
+    pub subscription_balance: i64,
+    #[serde(default)]
+    pub granted_balance: i64,
+    #[serde(default)]
+    pub registration_balance: i64,
+    #[serde(default)]
+    pub free_periodic_balance: i64,
     #[serde(default)]
     pub total_paid_granted: i64,
     pub total_recharged: i64,
     pub total_consumed: i64,
     pub unit: String,
+    #[serde(default)]
+    pub currency: String,
     pub updated_at: String,
+    /// Earliest upcoming pool expiry (RFC3339) within this balance's scope;
+    /// `None` when no pool balance expires.
+    #[serde(default)]
+    pub expires_at: Option<String>,
 }
 
 /// Points consume request
@@ -1606,6 +1623,93 @@ mod tests {
         let subscription = result.unwrap();
         assert_eq!(subscription.status, SubscriptionStatus::Active);
         assert_eq!(subscription.entitlement_key, "basic-plan");
+
+        server.verify().await;
+    }
+
+    // WHY: the balance is consumed pool by pool and `expiresAt` drives expiry
+    // warnings, but this struct used to stop at the legacy totals — every
+    // per-pool field the backend sends was dropped at deserialization. This
+    // pins the full wire shape: a field the backend sends without an SDK
+    // counterpart fails here.
+    #[tokio::test]
+    async fn test_get_balance_parses_every_wire_field() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        Mock::given(method("GET"))
+            .and(path("/api/ext/points/realm1/balance"))
+            .and(query_param("userId", "user1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "userId": "user1",
+                "balance": 120,
+                "topupBalance": 100,
+                "subscriptionBalance": 10,
+                "grantedBalance": 5,
+                "registrationBalance": 5,
+                "freePeriodicBalance": 0,
+                "totalPaidGranted": 110,
+                "totalRecharged": 110,
+                "totalConsumed": 30,
+                "unit": "points",
+                "currency": "points",
+                "updatedAt": "2026-12-01T00:00:00Z",
+                "expiresAt": "2026-12-20T00:00:00Z"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let balance = client.get_balance("realm1", "user1").await.unwrap();
+
+        assert_eq!(balance.balance, 120);
+        assert_eq!(balance.topup_balance, 100);
+        assert_eq!(balance.subscription_balance, 10);
+        assert_eq!(balance.granted_balance, 5);
+        assert_eq!(balance.registration_balance, 5);
+        assert_eq!(balance.free_periodic_balance, 0);
+        assert_eq!(balance.total_paid_granted, 110);
+        assert_eq!(balance.total_recharged, 110);
+        assert_eq!(balance.total_consumed, 30);
+        assert_eq!(balance.unit, "points");
+        assert_eq!(balance.currency, "points");
+        assert_eq!(balance.expires_at.as_deref(), Some("2026-12-20T00:00:00Z"));
+
+        server.verify().await;
+    }
+
+    // WHY: the backend sends `expiresAt: null` (not an absent key) when no
+    // pool balance expires, and the per-pool fields are `#[serde(default)]` so
+    // this SDK still deserializes answers from servers that predate them —
+    // neither case may turn a successful balance read into a decode error.
+    #[tokio::test]
+    async fn test_get_balance_tolerates_null_expiry_and_legacy_shape() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        let legacy_body = json!({
+            "userId": "user1",
+            "balance": 500,
+            "totalRecharged": 500,
+            "totalConsumed": 0,
+            "unit": "points",
+            "updatedAt": "2026-12-01T00:00:00Z",
+            "expiresAt": null
+        });
+
+        Mock::given(method("GET"))
+            .and(path("/api/ext/points/realm1/balance"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&legacy_body))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let balance = client.get_balance("realm1", "user1").await.unwrap();
+
+        assert_eq!(balance.balance, 500);
+        assert_eq!(balance.expires_at, None);
+        assert_eq!(balance.topup_balance, 0);
+        assert_eq!(balance.total_paid_granted, 0);
 
         server.verify().await;
     }

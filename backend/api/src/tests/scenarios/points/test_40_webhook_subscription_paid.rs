@@ -1,6 +1,3 @@
-// =============================================================================
-// Test: Subscription Paid Webhook
-// =============================================================================
 //
 // Tests for subscription.paid webhook events (initial subscription and renewals)
 // under the window-quota model.
@@ -13,7 +10,6 @@
 // points_grant_schedules, no points_grant_records, and no chained next-period
 // pre-grants.
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::helpers::webhook_helpers::*;
@@ -156,10 +152,6 @@ async fn seed_subscription_row(
     subscription_id
 }
 
-// ============================================================================
-// Test 1: Subscription Paid Grant
-// ============================================================================
-
 // User Story: docs/user-stories/points-billing-events.md
 // Covers: US-PO-06 场景 - subscription.paid grants subscription_credit
 //
@@ -234,16 +226,13 @@ async fn test_subscription_paid_initial_grant(ctx: &mut SchemaTestContext) {
     );
 }
 
-// ============================================================================
-// Subscription activation / renewal window-quota idempotency
-// ============================================================================
 //
 // These tests exercise the period-aware `handle_subscription_paid` path
 // directly with a pre-seeded `subscription` row. Direct service invocation
 // lets the test bind a known `subscription_id` and assert on the resulting
 // `points_quota_entitlements` rows deterministically.
 
-/// User Story: US-PU-009 (use current-period points without distribution delay).
+/// User Story: US-PU-010 scenario 1 (the current period's quota is available on first use).
 /// Covers (P0 — 订阅当前周期配额):
 ///   - Subscription activation grants the CURRENT period only.
 ///   - Derived available balance equals one period's worth.
@@ -279,7 +268,6 @@ async fn test_subscription_activation_grants_current_period_only(ctx: &mut Schem
     let current_period_start = now - chrono::Duration::seconds(10);
     let current_period_end = now + chrono::Duration::days(30);
 
-    // --- When: subscription renewal fires handle_subscription_paid -----------
     // Initial activation grants no points (BE-D04 owns initial fulfillment);
     // the renewal route is the grant-bearing path, so seed a subscription_renewal
     // rule on this mapping and drive a renewal.
@@ -301,7 +289,6 @@ async fn test_subscription_activation_grants_current_period_only(ctx: &mut Schem
         .await;
     assert!(result.is_ok(), "renewal grant failed: {:?}", result);
 
-    // --- Then: exactly one active entitlement for the current period ---------
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(
@@ -343,7 +330,7 @@ async fn test_subscription_activation_grants_current_period_only(ctx: &mut Schem
     );
 }
 
-/// User Story: US-PU-009 (renewal must not double-grant the same period).
+/// User Story: US-EM-004 scenario 2 (renewal must not double-grant the same period).
 /// Covers (P0 — 续费周期幂等): calling `handle_subscription_paid` twice with
 /// the same `(subscription_id, period_start)` produces exactly one quota
 /// entitlement row.
@@ -382,7 +369,6 @@ async fn test_subscription_renewal_period_idempotency(ctx: &mut SchemaTestContex
     seed_subscription_renewal_rule(ctx, &realm_id, mapping.id, points_per_period).await;
     let event_id = format!("evt_be_t04_pi_{}", Uuid::now_v7());
 
-    // --- When: first renewal for this period --------------------------------
     let result1 = ctx
         .app_state
         .subscription_service
@@ -403,14 +389,12 @@ async fn test_subscription_renewal_period_idempotency(ctx: &mut SchemaTestContex
         result1
     );
 
-    // --- Then: one entitlement exists ---------------------------------------
     let count1 = count_subscription_quota_entitlements(ctx, user_id).await;
     assert_eq!(
         count1, 1,
         "first renewal should create exactly one quota entitlement"
     );
 
-    // --- When: same period is processed again -------------------------------
     let result2 = ctx
         .app_state
         .subscription_service
@@ -431,7 +415,6 @@ async fn test_subscription_renewal_period_idempotency(ctx: &mut SchemaTestContex
         result2
     );
 
-    // --- Then: still exactly one entitlement, still active ------------------
     let count2 = count_subscription_quota_entitlements(ctx, user_id).await;
     assert_eq!(
         count2, 1,
@@ -448,7 +431,7 @@ async fn test_subscription_renewal_period_idempotency(ctx: &mut SchemaTestContex
     );
 }
 
-/// User Story: US-PU-009 (duplicate provider webhook delivery must not
+/// User Story: US-EM-003 scenario 4 (duplicate provider webhook delivery must not
 /// double-grant).
 /// Covers (P0 — provider event-level idempotency preserved):
 /// when the SAME `event_id` is delivered twice, the webhook layer deduplicates
@@ -488,7 +471,6 @@ async fn test_subscription_renewal_event_idempotency(ctx: &mut SchemaTestContext
 
     let app = ctx.create_unified_test_router();
 
-    // --- When: first webhook delivery ---------------------------------------
     let response1 =
         send_webhook_with_signature(&app, &realm_id, event.clone(), "test_webhook_secret").await;
     assert_webhook_success(&response1);
@@ -499,12 +481,10 @@ async fn test_subscription_renewal_event_idempotency(ctx: &mut SchemaTestContext
         "first delivery should create exactly one quota entitlement"
     );
 
-    // --- When: second webhook delivery (SAME event_id) ----------------------
     let response2 =
         send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
     assert_webhook_success(&response2);
 
-    // --- Then: the duplicate delivery must NOT add any additional row -------
     let count_after_second = count_subscription_quota_entitlements(ctx, user_id).await;
     assert_eq!(
         count_after_first, count_after_second,

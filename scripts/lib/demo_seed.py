@@ -1776,7 +1776,7 @@ def _error(logger: "Logger | None", message: str) -> None:
 
 # Credit Bucket directory seed constants.
 #
-# These keys mirror `demo/e2e/helpers/bucket-seed-ids.ts::CREDIT_BUCKET_KEYS`.
+# These keys mirror `demo/e2e/helpers/billing/bucket-seed-ids.ts::CREDIT_BUCKET_KEYS`.
 # Keep both in sync: a key change here must be reflected there (and vice versa)
 # so authoring items reference stable constants, not magic strings.
 #

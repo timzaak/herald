@@ -20,11 +20,11 @@ Regular User (user 角色)
     ├── 基本登录权限
     └── 仅拥有 points.view
 
-Third-party App (Principal Type: CLIENT)
+Third-party App (Principal Type: client)
     ├── 客户端凭证认证
     └── 服务间调用
 
-API Key (Principal Type: API_KEY)
+API Key (Principal Type: api_key)
     ├── API 密钥认证
     └── 第三方集成
 
@@ -43,8 +43,8 @@ Herald 系统（System Actor，非角色）
 | Admin Realm 管理员 | `realm-admin` | 平台级别（Realm管理 via `realm.manage`）+ Admin Realm内部 | 系统初始化创建 `admin@cas.com` |
 | Realm Admin | `realm-admin` | 仅本 Realm | 由 Admin Realm 管理员创建 Realm 时指定 |
 | Regular User | `user` | 个人资源 | 用户注册或由管理员创建 |
-| Third-party App | — | 客户端凭证认证（Principal Type: `CLIENT`） | 在管理后台注册客户端应用 |
-| API Key | — | API 密钥访问（Principal Type: `API_KEY`） | 在管理后台创建 API Key |
+| Third-party App | — | 客户端凭证认证（Principal Type: `client`） | 在管理后台注册客户端应用 |
+| API Key | — | API 密钥访问（Principal Type: `api_key`） | 在管理后台创建 API Key |
 | Herald 系统 | — | 系统级任务和回调处理（非角色，非 Principal） | N/A |
 
 ---
@@ -172,10 +172,10 @@ Herald 系统（System Actor，非角色）
 
 ### Third-party App（第三方应用）
 
-**Principal Type**：`CLIENT`
+**Principal Type**：`client`
 **认证方式**：Client Credentials（客户端凭证）
 
-> 第三方应用不是内置角色，而是通过 Principal Type `CLIENT` 进行身份识别。其权限通过角色分配和策略配置实现。
+> 第三方应用不是内置角色，而是通过 Principal Type `client` 进行身份识别。其权限通过角色分配和策略配置实现。
 
 **能力清单**：
 
@@ -227,11 +227,11 @@ Herald 系统（System Actor，非角色）
 
 | 用户故事角色 | 后端内置角色 | 后端 Principal Type | 后端校验方式 |
 |--------------|-------------|---------------------|-------------|
-| Admin Realm 管理员 | `realm-admin`（+ `realm.manage` in admin realm） | `USER` | 具体权限检查 + `Identity::has_access_to_realm` |
-| Realm Admin | `realm-admin` | `USER` | 具体权限检查 + `Identity::has_access_to_realm` |
-| Regular User | `user` | `USER` | 业务逻辑层处理 |
-| Third-party App | — | `CLIENT` | 客户端凭证流程（`/oauth/token`） |
-| API Key | — | `API_KEY` | API Key 凭证流程 |
+| Admin Realm 管理员 | `realm-admin`（+ `realm.manage` in admin realm） | `user` | 具体权限检查 + `Identity::has_access_to_realm` |
+| Realm Admin | `realm-admin` | `user` | 具体权限检查 + `Identity::has_access_to_realm` |
+| Regular User | `user` | `user` | 业务逻辑层处理 |
+| Third-party App | — | `client` | 客户端凭证流程（`/oauth/token`） |
+| API Key | — | `api_key` | API Key 凭证流程 |
 
 ---
 
@@ -312,7 +312,7 @@ Realm-2 Admin (realm-admin 角色，具体 resource.action 检查 + Identity::ha
 User (user 角色)
     └── 仅拥有 points.view 权限
 
-Third-party App / API Key (Principal Type: CLIENT / API_KEY)
+Third-party App / API Key (Principal Type: client / api_key)
     └── 权限通过角色分配和策略配置实现
 ```
 

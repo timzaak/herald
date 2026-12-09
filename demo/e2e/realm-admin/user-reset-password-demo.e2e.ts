@@ -41,7 +41,7 @@ const testUserEmailFor = (testStartTime: number) =>
  * Backend base URL for the admin user API (search/delete).
  *
  * Mirrors the resolution used in billing-admin/points-grant-sdk-demo.e2e.ts
- * and helpers/api-validator.ts.
+ * and helpers/diagnostics/api-validator.ts.
  *
  * ⚠️ Auth note: the `/api/users/{realmId}` search/delete endpoints are gated
  * on `Authorization: Bearer` (inject_token_identity,

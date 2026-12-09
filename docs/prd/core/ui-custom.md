@@ -144,4 +144,5 @@
 - 相关 PRD：`docs/prd/core/realm-settings.md`（Realm Config 配置模式基线）
 - 相关 PRD：`docs/prd/core/realm.md`
 - 角色定义：`docs/user-stories/_roles.md`
+- 近名区分：`docs/prd/integration/custom-user-ui.md`（自建用户 UI）定义集成方在自家前端实现终端用户 UI、以浏览器 token 调用 Herald；本 PRD 定义 Herald 托管的登录/注册等 auth 流页面的品牌化。前者界面由集成方自己实现，后者改的是 Herald 页面的外观
 - 用户故事来源见 §1 表格

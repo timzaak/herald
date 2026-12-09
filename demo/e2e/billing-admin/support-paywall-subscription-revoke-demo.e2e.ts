@@ -45,7 +45,7 @@
  *    therefore a manual grant survives the webhook (source isolation).
  *
  * subscription_id resolution (load-bearing assumption):
- *  - The simulated fulfill (`demo/e2e/helpers/payment-simulation.ts`) sets
+ *  - The simulated fulfill (`demo/e2e/helpers/billing/payment-simulation.ts`) sets
  *    `provider_transaction_id = "demo-fulfill-${attemptId}"`, which is stored as
  *    the subscription's `external_subscription_id`
  *    (`fulfillment_service.rs:217`). So the EXTERNAL subscription id for the
@@ -105,12 +105,12 @@ import { makeExtApiRequest } from '../helpers/ext-api-helper'
 import {
   createTestApiKeyWithPermission,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
-import { fulfillPayment } from '../helpers/payment-simulation'
+} from '../helpers/billing/grant-points-helpers'
+import { fulfillPayment } from '../helpers/billing/payment-simulation'
 import {
   initiateMultiPriceCheckout,
   selectPriceCard,
-} from '../helpers/multi-price-purchase.helpers'
+} from '../helpers/billing/multi-price-purchase-helpers'
 import {
   buildStripeSubscriptionDeletedPayload,
   buildStripeChargeRefundedPayload,
@@ -118,14 +118,10 @@ import {
   deliverStripeSubscriptionDeletedWebhook,
   deliverStripeChargeRefundedWebhook,
   deliverCreemSubscriptionCanceledWebhook,
-} from '../helpers/webhook-renewal-simulation'
+} from '../helpers/billing/webhook-renewal-simulation'
 
 // Shared demo fixtures: provides `demoLogger` (auto-finalized) + `loginPage`.
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = 'realm-001'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
@@ -165,9 +161,7 @@ interface SetupContext {
 }
 let setupCtx: SetupContext | null = null
 
-// ============================================================================
 // beforeAll — admin: configure grant mapping + bind permission + mint RBAC key
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   // Use a dedicated admin page (NOT a test fixture page) so the setup is
@@ -287,9 +281,7 @@ test.beforeAll(async ({ browser }) => {
   }
 })
 
-// ============================================================================
 // Demo: US-PW-005 — subscription role revoke (cancel + idempotent + refund + one_time control)
-// ============================================================================
 
 test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-PW-005)', () => {
   test.beforeEach(async ({ page, loginPage }) => {
@@ -314,10 +306,8 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     expect(setupCtx, 'beforeAll must have configured the grant mapping').not.toBeNull()
     const { apiKey, roleId, userId, mappingId, priceKey, billingType } = setupCtx!
 
-    // ============================================================
     // Sub-flow A — payment-sourced revoke + idempotent redelivery
     // (payment-only arrangement: no manual grant, so allowed flips false)
-    // ============================================================
 
     const sessionToken = loginPage.getAccessToken()
 
@@ -474,10 +464,8 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
       expect(firstDeliveryStatus, 'first delivery was 200').toBe(200)
     })
 
-    // ============================================================
     // Sub-flow B — manual grant survives the webhook (source isolation)
     // (manual grant arrangement: the webhook must NOT delete the manual row)
-    // ============================================================
 
     await test.step('And: 手工授予同一 role 后投递 cancel webhook，手工授予保留（source 隔离）', async () => {
       // Manually grant the SAME role to the user via the admin PUT endpoint.
@@ -747,10 +735,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     })
   })
 })
-
-// ============================================================================
-// Local helpers
-// ============================================================================
 
 /** Backend base URL for direct API calls (port 8080). */
 function backendBaseUrl(): string {

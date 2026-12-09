@@ -175,17 +175,23 @@ at-least-once 语义要求处理函数可以安全重入：
 
 | 类别 | 类型 | `data` 字段 | 触发时机 |
 |------|------|-------------|----------|
-| `user_lifecycle` | `user.created` | `userId` | 用户创建（管理端、ext API、自助注册全部来源） |
+| `user_lifecycle` | `user.created` | `userId` | 用户创建，仅覆盖三个来源：管理端建户、ext API 建户、用户自助注册。第三方登录自动建号、邮箱验证码自动注册、LDAP 首登建号、创建 Realm 时的首个管理员等其他建户路径不触发 |
 | `user_lifecycle` | `user.disabled` | `userId` | 用户状态翻转为禁用 |
 | `user_lifecycle` | `user.deleted` | `userId` | 用户注销或匿名化（管理端或自助） |
-| `role_events` | `role.granted` | `userId`、`roleId`、`roleName`、`source`（`manual`\|`payment`）、`expiresAt`（可空） | 角色授予（管理端手工或支付驱动履约均触发） |
-| `role_events` | `role.revoked` | `userId`、`roleId`、`roleName`、`source`（`manual`\|`payment`） | 角色撤销（管理端、退款或订阅取消） |
-| `subscription_lifecycle` | `subscription.activated` | `userId`、`subscriptionId`、`entitlementKey`（可空）、`currentPeriodEnd`（可空） | 订阅进入持有权益状态（首次生效、`incomplete` 转 `active`、试用开始、争议恢复） |
-| `subscription_lifecycle` | `subscription.renewed` | `userId`、`subscriptionId`、`entitlementKey`（可空）、`currentPeriodStart`、`currentPeriodEnd` | 续期扣款成功 |
-| `subscription_lifecycle` | `subscription.expired` | `userId`、`subscriptionId`、`entitlementKey`（可空） | 订阅状态翻转为过期 |
-| `subscription_lifecycle` | `subscription.refunded` | `userId`、`subscriptionId`（可空） | 全额退款或 IAP 撤销成立（一次性购买无订阅，`subscriptionId` 为 `null`） |
+| `role_events` | `role.granted` | `userId`、`roleId`、`roleName`、`source`（`manual`\|`payment`）、`expiresAt` | 角色授予（管理端手工或支付驱动履约均触发） |
+| `role_events` | `role.revoked` | `userId`、`roleId`、`roleName`、`source`（`manual`\|`payment`）、`expiresAt` | 角色撤销（管理端、退款或订阅取消） |
+| `subscription_lifecycle` | `subscription.activated` | `userId`、`subscriptionId`、`entitlementKey`、`currentPeriodStart`、`currentPeriodEnd` | 订阅进入持有权益状态（首次生效、`incomplete` 转 `active`、试用开始、争议恢复） |
+| `subscription_lifecycle` | `subscription.renewed` | `userId`、`subscriptionId`、`entitlementKey`、`currentPeriodStart`、`currentPeriodEnd` | 续期扣款成功 |
+| `subscription_lifecycle` | `subscription.expired` | `userId`、`subscriptionId`、`entitlementKey`、`currentPeriodStart`、`currentPeriodEnd` | 订阅状态翻转为过期 |
+| `subscription_lifecycle` | `subscription.refunded` | `userId`、`subscriptionId`、`entitlementKey`、`currentPeriodStart`、`currentPeriodEnd` | 全额退款或 IAP 撤销成立 |
 
-`roleName` 是事件发生时刻的角色名快照。`expiresAt` 仅在授予事件中有意义（支付授予携带周期结束时间，手工授予为 `null`）。信封与既有 `data` 字段仅做增量演进：新增字段与新增事件类型是非破坏性的，破坏性变更通过 `.v2` 新类型名或新信封版本发布，不原地修改已有字段语义。
+同一类别下的每个事件都携带相同的 `data` 键，且键恒存在——没有值时为 `null`，而不是缺失：
+
+- `roleName` 是事件发生时刻的角色名快照（已无法解析时为 `null`）。
+- `expiresAt` 是被授予角色的过期时间：支付驱动的授予携带周期结束时间；手工授予与所有 `role.revoked` 均为 `null`。
+- `subscriptionId`、`entitlementKey`、`currentPeriodStart`、`currentPeriodEnd` 在一次性购买（没有订阅记录）触发的 `subscription.refunded` 中全为 `null`；其余情况携带订阅自身的值，订阅没有当前周期时周期字段为 `null`。
+
+信封与既有 `data` 字段仅做增量演进：新增字段与新增事件类型是非破坏性的，破坏性变更通过 `.v2` 新类型名或新信封版本发布，不原地修改已有字段语义。
 
 ## 7. 消费示例
 

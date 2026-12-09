@@ -2,6 +2,8 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
+> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/refund-clawback.md](/docs/prd/billing/refund-clawback.md)。
+
 ## 用户故事
 
 ### 故事 1：多次部分退款按每笔增量回收积分 [US-RC-001]

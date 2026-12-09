@@ -47,7 +47,7 @@ docs/
 | [realm-onboarding-guidance.md](core/realm-onboarding-guidance.md) | Realm Onboarding Guidance（登录页自助开通强指引 + 管理员首登引导） | SaaS 自助注册访客, Realm Admin |
 | [users.md](core/users.md) | 用户管理 | Realm Admin, Regular User |
 | [kickoff-user.md](core/kickoff-user.md) | 会话管理 / 强制用户下线（查看与撤销用户活跃会话 + Forbidden 联动下线） | Realm Admin |
-| [realm-settings.md](core/realm-settings.md) | Realm 设置 | Realm Admin |
+| [realm-settings.md](core/realm-settings.md) | Realm 设置 | Realm Admin, Admin Realm |
 | [ui-custom.md](core/ui-custom.md) | White-label（Per-Realm 登录/注册及 Auth 流 UI 定制） | Realm Admin, Regular User |
 | [realm-custom-domain.md](core/realm-custom-domain.md) | Realm 自定义域名（配置 + 证书授权门控） | Realm Admin, Regular User |
 | [frontend-realm-isolation.md](core/frontend-realm-isolation.md) | Realm 入口与会话隔离（多 realm 同浏览器并存：URL 入口确定与标签级会话隔离） | All Users |

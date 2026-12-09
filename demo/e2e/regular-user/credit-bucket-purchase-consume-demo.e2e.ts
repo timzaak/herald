@@ -79,25 +79,21 @@ import { loginWithCredentials } from '../helpers/auth'
 import {
   listBucketsViaApi,
   createAdminBearerContext,
-} from '../helpers/bucket-helpers'
+} from '../helpers/billing/bucket-helpers'
 import {
   grantPointsViaExtApi,
   createTestApiKeyWithPermission,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import { makeExtApiRequest } from '../helpers/ext-api-helper'
-import { fulfillPayment } from '../helpers/payment-simulation'
+import { fulfillPayment } from '../helpers/billing/payment-simulation'
 import {
   CREDIT_BUCKET_KEYS,
   CREDIT_BUCKET_REALMS,
-} from '../helpers/bucket-seed-ids'
+} from '../helpers/billing/bucket-seed-ids'
 
 // Shared demo fixtures: provides `demoLogger` (auto-finalized) + `loginPage`.
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = CREDIT_BUCKET_REALMS.POINTS // 'realm-001'
 const POINTS_USER_EMAIL = 'user@realm-001.com'
@@ -147,9 +143,7 @@ const CROSS_SPLIT_A_GRANT = 300 // bucket A (primary-pool), validityDays 1
 const CROSS_SPLIT_B_GRANT = 200 // bucket B (promo-pool), validityDays 2
 const CROSS_BUCKET_CONSUME_AMOUNT = CROSS_SPLIT_A_GRANT + CROSS_SPLIT_B_GRANT // 500
 
-// ============================================================================
 // In-file consume helper (US-CB-007)
-// ============================================================================
 //
 // PINNED SPLIT DECISION: the consume helper is co-located IN-FILE rather
 // than extracted to `demo/e2e/helpers/consume-points-helpers.ts`.
@@ -234,10 +228,6 @@ async function consumePointsViaExtApi(
   return { status, body: responseBody }
 }
 
-// ============================================================================
-// Shared setup context
-// ============================================================================
-
 interface SetupContext {
   /** UUID of the seeded `primary-pool` (registration pool, bucket A). */
   primaryPoolBucketId: string
@@ -268,9 +258,7 @@ let setupCtx: SetupContext | null = null
  */
 let setupStartTime = 0
 
-// ============================================================================
 // beforeAll — resolve ids, mint realm-001 API key, establish cross-bucket state
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   setupStartTime = Date.now()
@@ -461,10 +449,6 @@ test.afterEach(async ({ page }) => {
   })
 })
 
-// ============================================================================
-// Test suite
-// ============================================================================
-
 test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-004/007)', () => {
   test.beforeEach(async ({ page, loginPage }) => {
     await verifyTestEnvironment(page, {
@@ -483,7 +467,6 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     )
   })
 
-  // ==========================================================================
   // US-CB-003 场景2 / US-CB-004 — unassigned mapping not purchasable
   // REMOVED 2026-06-21: structurally impossible under the credit-bucket NOT
   // NULL design decision (migration 20260607_product_reduce.sql makes
@@ -495,11 +478,8 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
   // `purchase-points.tsx` / `entitlement-mapping-detail-dialog.tsx` is now
   // dead code (separate frontend follow-up, out of demo scope). See the file
   // header for the full rationale.
-  // ==========================================================================
 
-  // ==========================================================================
   // US-CB-004 场景1 — purchase → bound pool (balance increases)
-  // ==========================================================================
 
   test('US-CB-004 场景1: 购买已归属 mapping 入账到绑定 Bucket 余额', async ({
     page,
@@ -697,9 +677,7 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     })
   })
 
-  // ==========================================================================
   // US-CB-004 场景2 — multiple independent buckets
-  // ==========================================================================
 
   test('US-CB-004 场景2: 多桶余额互相独立 (granting B 不改变 A)', async ({
     page,
@@ -769,9 +747,7 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     })
   })
 
-  // ==========================================================================
   // US-CB-007 场景1 — cross-bucket consume, N transactions by correlationId
-  // ==========================================================================
 
   test('US-CB-007 场景1: 跨池消费返回多条 transaction 共享 correlationId 且对账一致', async () => {
     expect(setupCtx, 'beforeAll must have resolved ids').not.toBeNull()
@@ -937,9 +913,7 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     })
   })
 
-  // ==========================================================================
   // US-CB-007 场景2 — insufficient_points + no_covered_pool
-  // ==========================================================================
 
   test('US-CB-007 场景2: 余额不足 → 409 insufficient_points; 无覆盖池 → 409 no_covered_pool', async () => {
     expect(setupCtx, 'beforeAll must have resolved ids').not.toBeNull()
@@ -991,9 +965,7 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     })
   })
 
-  // ==========================================================================
   // US-CB-007 场景3 — over-scope (bucket NOT covering client app is excluded)
-  // ==========================================================================
 
   test('US-CB-007 场景3: 越权 Bucket 不参与消费 (其 bucket_id 不出现在 transactions)', async () => {
     expect(setupCtx, 'beforeAll must have resolved ids').not.toBeNull()
@@ -1060,10 +1032,6 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     })
   })
 })
-
-// ============================================================================
-// Local utilities
-// ============================================================================
 
 /**
  * Parse a localized numeric string (e.g. "1,234" or "1234") into a number.

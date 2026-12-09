@@ -43,8 +43,8 @@ import {
   generateTOTPCodeSequence,
   TEST_SECRETS,
   isValidTOTPCode,
-} from '../helpers/totp-helper'
-import { resetRealmTOTP } from '../helpers/totp-db-helper'
+} from '../helpers/login-methods/totp-code'
+import { resetRealmTOTP } from '../helpers/login-methods/totp-db-helper'
 import { SELECTORS } from '../selectors'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
@@ -353,9 +353,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-002：用户启用 TOTP 二次认证
-  // ============================================================================
 
   test.describe('用户故事 US-TO-002：用户启用 TOTP 二次认证', () => {
     test('综合演示：启用 TOTP 的各种场景', async ({ page, demoLogger, testStartTime }) => {
@@ -686,9 +684,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-002：用户启用 TOTP 二次认证 - 超时测试（独立块，不继承 afterEach）
-  // ============================================================================
 
   test.describe('用户故事 US-TO-002：用户启用 TOTP 二次认证 - 超时测试', () => {
     test.afterEach(async ({ page }) => {
@@ -801,9 +797,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-003：用户使用 TOTP 登录
-  // ============================================================================
 
   test.describe('用户故事 US-TO-003：用户使用 TOTP 登录', () => {
     test('综合演示：使用 TOTP 登录的各种场景', async ({ page, demoLogger, testStartTime }) => {
@@ -981,9 +975,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-003：用户使用 TOTP 登录 - 超时测试（独立块，不继承 afterEach）
-  // ============================================================================
 
   test.describe('用户故事 US-TO-003：用户使用 TOTP 登录 - 超时测试', () => {
     test.afterEach(async ({ page }) => {
@@ -1079,9 +1071,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-004：用户禁用 TOTP
-  // ============================================================================
 
   test.describe('用户故事 US-TO-004：用户禁用 TOTP', () => {
     test('综合演示：禁用 TOTP 的各种场景', async ({ page, demoLogger, testStartTime }) => {
@@ -1232,9 +1222,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-005：用户重新生成 TOTP 密钥
-  // ============================================================================
 
   test.describe('用户故事 US-TO-005：用户重新生成 TOTP 密钥', () => {
     test('综合演示：重新生成 TOTP 密钥的各种场景', async ({ page, demoLogger, testStartTime }) => {
@@ -1486,10 +1474,6 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
-  // Keyboard Navigation Accessibility Tests
-  // ============================================================================
-
   test.describe('Keyboard Navigation Accessibility', () => {
     test('should verify Tab key navigation through TOTP setup page', async ({ page, demoLogger, testStartTime }) => {
       const { SettingsPage } = await import('../pages/settings-page')
@@ -1527,7 +1511,6 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
 
           await page.keyboard.press('Tab')
 
-          // Verify focus moved to Generate button
           const focusedElement = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))
           expect(focusedElement).toBe('totp-setup-generate-button')
           console.log('[Scenario] ✓ Tab 2: Focus moved to Generate button')
@@ -1688,7 +1671,6 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
       })
 
       await test.step('Then: 验证焦点在数字输入框之间移动', async () => {
-        // Verify focus moved to another digit input
         const focusedElement = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))
 
         if (focusedElement && focusedElement.startsWith('totp-otp-digit-')) {
@@ -1749,10 +1731,6 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
       })
     })
   })
-
-  // ============================================================================
-  // Animation and Micro-Interaction Tests
-  // ============================================================================
 
   test.describe('Animation and Micro-Interactions', () => {
     test('should verify TOTP Setup Page transition animations', async ({ page, demoLogger, testStartTime }) => {
@@ -2048,9 +2026,7 @@ test.describe('[Regular User] TOTP 综合演示测试', () => {
     })
   })
 
-  // ============================================================================
   // 用户故事 US-TO-007：用户查看 TOTP 使用情况
-  // ============================================================================
 
   test.describe('用户故事 US-TO-007：用户查看 TOTP 使用情况', () => {
     test('综合演示：查看 TOTP 使用情况的各种场景', async ({ page, demoLogger, testStartTime }) => {

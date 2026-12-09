@@ -1,9 +1,9 @@
 /** US-PL-001: binding changes require reauth and proof of the new phone. */
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
-import { enablePhoneLoginForRealm, disablePhoneLoginAndClearChannel } from '../helpers/phone-login-setup'
-import { injectSmsBindCode, getSmsBindCode, clearSmsBindCode, closeSmsOtpRedis } from '../helpers/sms-otp-redis-helper'
-import { getUserIdByEmail, getUserPhoneByEmail, clearUserPhoneByEmail, closePhoneDbPool } from '../helpers/phone-db-helper'
+import { enablePhoneLoginForRealm, disablePhoneLoginAndClearChannel } from '../helpers/login-methods/phone-login-setup'
+import { injectSmsBindCode, getSmsBindCode, clearSmsBindCode, closeSmsOtpRedis } from '../helpers/login-methods/sms-otp-redis-helper'
+import { getUserIdByEmail, getUserPhoneByEmail, clearUserPhoneByEmail, closePhoneDbPool } from '../helpers/login-methods/phone-db-helper'
 import { PhoneSecurityPage } from '../pages/phone-security-page'
 
 const REALM_ID = 'realm-001'

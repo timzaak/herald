@@ -15,7 +15,7 @@
  * This file reuses the selectors, fixtures and helpers produced by DE-D01:
  * - `demo/e2e/selectors.ts`
  * - `demo/e2e/fixtures/points-quota.fixtures.ts`
- * - `demo/e2e/helpers/points-quota-helpers.ts`
+ * - `demo/e2e/helpers/billing/points-quota-helpers.ts`
  *
  * Assertion discipline: every business assertion lands on a persistent page
  * element, a stable `data-testid`, or the wallet API response. No toast-only
@@ -28,16 +28,16 @@ import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { SELECTORS } from '../selectors'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { createBearerApiContext } from '../helpers/auth'
-import { listBucketsViaApi } from '../helpers/bucket-helpers'
+import { listBucketsViaApi } from '../helpers/billing/bucket-helpers'
 import {
   createTestApiKeyWithPermission,
   grantPointsViaExtApi,
   type ApiKeyWithPermission,
-} from '../helpers/grant-points-helpers'
+} from '../helpers/billing/grant-points-helpers'
 import {
   grantQuotaEntitlement,
   revokeQuotaEntitlement,
-} from '../helpers/quota-entitlement-helpers'
+} from '../helpers/billing/quota-entitlement-helpers'
 import {
   createEntitlementMappingWithQuotaWindows,
   consumePointsViaExtApi,
@@ -46,8 +46,8 @@ import {
   getWindowResetsIn,
   fetchWalletsByBucket,
   getSpendableFromPool,
-} from '../helpers/points-quota-helpers'
-import { registerUser } from '../helpers/points-helpers'
+} from '../helpers/billing/points-quota-helpers'
+import { registerUser } from '../helpers/billing/points-helpers'
 import {
   QUOTA_DEMO_REALM,
   QUOTA_DEMO_USER_EMAIL,
@@ -56,13 +56,9 @@ import {
   DEMO_QUOTA_WINDOWS,
 } from '../fixtures/points-quota.fixtures'
 import { secrets, hasStripePayment } from '../secrets/env'
-import { ensureMultiPriceCatalog } from '../helpers/resolve-mappings'
+import { ensureMultiPriceCatalog } from '../helpers/billing/resolve-mappings'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const TEST_REALM = QUOTA_DEMO_REALM
 const USER_EMAIL = QUOTA_DEMO_USER_EMAIL
@@ -87,10 +83,6 @@ const SMALLEST_WINDOW_KEY = '5h'
  */
 const QUOTA_SOURCE_ID = 'demo-quota-dashboard'
 
-// ============================================================================
-// Shared setup context
-// ============================================================================
-
 interface SetupContext {
   /** UUID of the `primary-pool` bucket (window quota + topup live here). */
   bucketId: string
@@ -105,9 +97,7 @@ interface SetupContext {
 let setupCtx: SetupContext | null = null
 let setupStartTime = 0
 
-// ============================================================================
 // beforeAll — configure mapping, resolve ids, mint API key, seed top-up balance
-// ============================================================================
 
 test.beforeAll(async ({ browser }) => {
   // Skip gracefully when Stripe credentials are absent (live dependency).
@@ -267,10 +257,6 @@ test.afterEach(async ({ page }) => {
   })
 })
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
 function assertSetup(): SetupContext {
   expect(setupCtx, 'beforeAll must have resolved setup context').not.toBeNull()
   return setupCtx!
@@ -328,10 +314,6 @@ async function consumeForTest(amount: number): Promise<void> {
   expect(result.status).toBe(200)
 }
 
-// ============================================================================
-// Test suite
-// ============================================================================
-
 test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
   test.beforeEach(async ({ page, loginPage }) => {
     await verifyTestEnvironment(page, {
@@ -355,9 +337,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     ).toBeVisible({ timeout: 15000 })
   })
 
-  // --------------------------------------------------------------------------
   // Window rows rendered
-  // --------------------------------------------------------------------------
 
   test('US-PU-010 场景5: 窗口行展示剩余/上限/已用/进度条/恢复时点', async ({
     page,
@@ -382,9 +362,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     }
   })
 
-  // --------------------------------------------------------------------------
   // Tightest constraint on top
-  // --------------------------------------------------------------------------
 
   test('US-PU-010 场景2: 最严约束窗口置顶', async ({ page }) => {
     const { bucketId } = assertSetup()
@@ -413,9 +391,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     }
   })
 
-  // --------------------------------------------------------------------------
   // Total formula
-  // --------------------------------------------------------------------------
 
   test('US-PU-010 场景5: 当前可消费总额 = 各窗口剩余最小值 + 充值余额', async ({
     page,
@@ -466,9 +442,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     }
   })
 
-  // --------------------------------------------------------------------------
   // Resets-at visible after consume
-  // --------------------------------------------------------------------------
 
   test('US-PU-010 场景5: 消费后窗口行显示恢复时点文案', async ({ page }) => {
     const { bucketId } = assertSetup()
@@ -488,9 +462,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     expect(resetsIn).toMatch(/\d+(m|h|d)/)
   })
 
-  // --------------------------------------------------------------------------
   // Exhausted red alert
-  // --------------------------------------------------------------------------
 
   test('US-PU-010 场景2: 5小时窗耗尽后显示红色警示', async ({ page }) => {
     const { bucketId } = assertSetup()
@@ -525,9 +497,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
   })
 })
 
-// --------------------------------------------------------------------------
 // Loading state (standalone: needs to observe the initial load)
-// --------------------------------------------------------------------------
 
 test('US-PU-010 加载态: 初始加载时显示骨架占位', async ({
   page,
@@ -566,9 +536,7 @@ test('US-PU-010 加载态: 初始加载时显示骨架占位', async ({
   ).toBeVisible({ timeout: 15000 })
 })
 
-// --------------------------------------------------------------------------
 // Empty state (standalone: needs a user with no quota and no balance)
-// --------------------------------------------------------------------------
 
 test('US-PU-010 空态: 无配额且无余额的用户显示空态提示', async ({
   page,

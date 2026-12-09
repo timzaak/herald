@@ -14,6 +14,7 @@
 | US-RA-013 | 配置 Realm 邮件服务 | P0 | `docs/user-stories/core/realm-admin.md` |
 | US-RA-014 | 发送测试邮件 | P1 | `docs/user-stories/core/realm-admin.md` |
 | US-RA-015 | 邮件依赖功能开关前置验证 | P0 | `docs/user-stories/core/realm-admin.md` |
+| US-WE-002 | 管理员配置 welcome 邮件开关与回复邮箱 | P0 | `docs/user-stories/core/welcome-email.md` |
 
 ---
 
@@ -21,10 +22,11 @@
 
 ### 2.1 包含功能
 
-- Realm Config 管理（Registration、Email、TOTP、TotpKey、Creem、Stripe；Turnstile 仅遗留兼容，见 §7）
+- Realm Config 管理（Registration、Email、TOTP、TotpKey；Creem、Stripe 与 Turnstile 仅遗留兼容，见 §7）
 - OAuth Provider 配置管理（独立系统，不在 Realm Config 中管理）
 - Email 邮件服务配置（Per-Realm，支持 Resend / SMTP）
 - 邮件依赖功能开关前置验证
+- 自助开通 welcome 邮件配置（仅 admin realm：发送开关 + 运营者回复邮箱）
 - 前端 Settings 页面（多 Tab 布局）
 - 配置项批量更新（batch_upsert）和删除（delete）
 - 测试邮件发送（含速率限制）
@@ -60,12 +62,26 @@
 - **审计要求**：关键配置变更应记录审计日志
 - **测试邮件速率限制**：同一 realm + 用户组合限制 3 次 / 60 秒，超限返回 429
 
+**自助开通 welcome 邮件**（规则唯一定义点；触发时机见 [realm-create.md](realm-create.md) §4.1）
+
+- **平台级归属**：welcome 邮件配置为 admin realm 独有，含发送开关与运营者回复邮箱两个配置项；读取与更新复用 Realm Settings 配置管理端点，按上方权限要求授权。非 admin realm 经通用 configs API 对该类型的写与删一律 400 拒绝——signup 流程只从 admin realm 读取该配置，其他 realm 的同类型配置行只会是无效脏数据
+- **开关读取 fail-closed**：开关行缺失、被停用或值不被识别为开启时一律视为关闭；与平台自助开通开关相互独立，互不读取
+- **默认值**：代码缺省为关闭（开关行缺失）；服务启动时幂等地为 admin realm 种子一行「开启」的开关配置（已存在则不覆盖管理员的选择），全新部署因此默认开启（DEC-realm-settings-002）
+- **触发范围**：仅在平台自助开通注册成功后，向注册邮箱发送一封 welcome 邮件；管理员建户、普通注册、第三方登录自动建号等其他建户路径不发送。配置变更只影响之后的开通，不补发、不撤回已发送邮件（DEC-realm-settings-001）
+- **发送不改变开通结果**：welcome 邮件是 best-effort 副作用——开关判定、邮件通道判定、控制台地址解析与发送均在开通响应之外执行，任一步失败只留日志，不阻塞、不回滚开通，也不向注册者暴露错误（DEC-realm-settings-001）
+- **发送前置**：admin realm 未配置可用的邮件服务时跳过发送；welcome 开关的写入不以邮件服务已配置为前提，不受上方「功能开关前置验证」约束（DEC-realm-settings-003）
+- **运营者回复邮箱**：可选；须为可解析的邮箱地址，服务端校验为权威，非法值写入被 400 拒绝。已配置时作为 welcome 邮件的 Reply-To 头并渲染为邮件正文中的联系邮箱；未配置时邮件不带 Reply-To 头。空值不可写入——清空即删除该配置项（DEC-realm-settings-004）
+- **邮件内容与通道**：固定英文，经 admin realm 的邮件通道与模板存储发送（运营者可用 `welcome` 模板覆盖），默认包含 realm 标识、管理控制台入口与快速上手指引（DEC-realm-settings-005）
+
 ### 4.2 关键状态与异常
 
 - **未配置邮件 + 尝试开启邮箱验证**：开关禁用，显示提示信息，阻止开启
 - **Provider 切换**：切换邮件 Provider 时，隐藏/显示对应字段（Resend 显示 API Key；SMTP 显示 Host/Port/Username/Password）
 - **测试邮件**：保存配置后可通过 "Send Test Email" 验证配置正确性，速率限制 3 次/60 秒
 - **Registration 键名统一**：注册开关使用 `config_key = "enabled"`，创建 Realm、查询注册状态和 public config 均使用同一键名。
+- **welcome 邮件开关关闭 / 邮件服务未配置 / 发送失败**：自助开通照常成功，注册者无任何可见差异；后两种情况仅记录日志
+- **welcome 回复邮箱被清空**：删除该配置项，之后的 welcome 邮件不带 Reply-To 头
+- **welcome 回复邮箱格式错误**：保存被拒（前端即时提示，服务端 400 兜底），不落任何配置项
 
 > **计划中功能**：以下功能当前代码无实现，属未来扩展：
 > - 密码策略配置（最小长度、大小写、数字、特殊字符要求）：`password_min_length`、`require_uppercase`、`require_lowercase`、`require_numbers`、`require_special_chars` 在 ConfigType::Registration 的代码注释中明确声明为 NOT consumed by any reader——密码规则由用户服务执行，不经该配置类型配置（前端密码强度规则为硬编码常量，不从 Realm Config 读取）；实际被读取的 Registration 键仅为 `enabled`、`require_email_verification`、`allowed_domains`、`block_disposable_domains`
@@ -82,6 +98,8 @@
 - 不同 Realm 的配置相互隔离
 - 支持批量更新配置（batch_upsert）和删除单个配置项
 - 测试邮件受速率限制保护
+- Admin Realm 管理员可在 Settings 页开启 / 关闭 welcome 邮件并设置或清空运营者回复邮箱，保存后持久化；不持有 `settings.manage` 的账号无法修改（US-WE-002）
+- 自助开通成功后，注册者收到一封可回复至运营者联系邮箱的 welcome 邮件；开关关闭、邮件服务未配置或发送失败时，开通结果与体验不受任何影响（US-WE-001）
 
 ---
 
@@ -91,7 +109,7 @@
 
 **API / 集成边界:**
 
-- 接口能力范围：Realm Config 的查询、单个 Upsert、批量 Upsert（batch_upsert）、删除（delete），涵盖 registration、email、totp、totp_key、passkey、white_label、custom_domain、ldap、email_otp、platform_signup、stripe、creem、apple、google、wechat、invoice_policy、turnstile 配置类型（以 ConfigType 枚举为准），以及 OAuth Provider 的独立配置管理。`turnstile` 配置类型仅保留遗留兼容，不再承载有效配置（见 §7）。**例外类型两种：`custom_domain` 与 `white_label`——通用 configs API 对这两类仅放行查询，全部写路径（单个/批量 Upsert、删除）一律 400 拒绝**：`custom_domain` 的写会绕过专用 custom-domain 端点对 `custom_domain_mapping` 耦合表的同步维护（见 realm-custom-domain.md §2.3）；`white_label` 的写会绕过专用白标端点对品牌值（CSS 注入、URL 加载等）的校验直接把未校验值发布给第三方登录 UI，且通用 DELETE 可清除已发布品牌配置或 `previous_settings` 恢复快照、绕过草稿/发布/恢复生命周期（见 ui-custom.md §6）。因此这两类行的写与删必须走各自的专用端点。**第三类写拒绝：`platform_signup` 仅对 admin realm 有效**——自助开通开关只从 admin realm 读取（见 realm-create PRD），非 admin realm 经通用 configs API 对该类型的写与删一律 400 拒绝，避免产生无人读取的脏数据。此外，TOTP、Passkey、Email OTP 三类认证方式配置除通用 configs API 外，另有各自的专用配置端点承载读取与更新（更新操作记录审计日志）
+- 接口能力范围：Realm Config 的查询、单个 Upsert、批量 Upsert（batch_upsert）、删除（delete），涵盖 registration、email、totp、totp_key、passkey、white_label、custom_domain、ldap、email_otp、platform_signup、welcome_email、stripe、creem、apple、google、wechat、invoice_policy、turnstile 配置类型（以 ConfigType 枚举为准），以及 OAuth Provider 的独立配置管理。`turnstile` 配置类型仅保留遗留兼容，不再承载有效配置（见 §7）。**例外类型两种：`custom_domain` 与 `white_label`——通用 configs API 对这两类仅放行查询，全部写路径（单个/批量 Upsert、删除）一律 400 拒绝**：`custom_domain` 的写会绕过专用 custom-domain 端点对 `custom_domain_mapping` 耦合表的同步维护（见 realm-custom-domain.md §2.3）；`white_label` 的写会绕过专用白标端点对品牌值（CSS 注入、URL 加载等）的校验直接把未校验值发布给第三方登录 UI，且通用 DELETE 可清除已发布品牌配置或 `previous_settings` 恢复快照、绕过草稿/发布/恢复生命周期（见 ui-custom.md §6）。因此这两类行的写与删必须走各自的专用端点。**第三类写拒绝：`platform_signup` 与 `welcome_email` 仅对 admin realm 有效**——自助开通开关只从 admin realm 读取（见 realm-create PRD），welcome 邮件配置同理（见 §4.1）；非 admin realm 经通用 configs API 对这两个类型的写与删一律 400 拒绝，避免产生无人读取的脏数据。此外，TOTP、Passkey、Email OTP 三类认证方式配置除通用 configs API 外，另有各自的专用配置端点承载读取与更新（更新操作记录审计日志）
 - 详细接口契约、验证规则和错误模型在技术设计文档中维护
 
 **前端 / 交互边界:**
@@ -103,6 +121,7 @@
 - **功能开关联动**：未配置邮件时，Registration Tab 中邮箱验证开关显示为禁用状态，并提示原因
 - **开启注册的默认协议提醒**：触发 §4.1「开启注册的默认协议拦截」时，弹出可确认的提醒对话框——「前往协议设置」跳转协议配置 Tab 并放弃本次未保存的开关状态；「仍然开启」确认后继续执行保存；直接关闭对话框同样放弃本次保存
 - **操作反馈**：保存成功/失败有明确反馈，测试邮件发送有结果反馈
+- **welcome 邮件配置入口**：仅 admin realm 的 Settings 页显示「平台自助开通」页签，welcome 邮件卡片（发送开关 + 运营者回复邮箱输入框）与平台自助开通开关并列且相互独立；不持有 `settings.manage` 时整卡只读。回复邮箱格式错误即时提示（服务端校验为权威）；清空后保存即删除该配置项
 
 ---
 
@@ -112,7 +131,17 @@
 - 邮件服务配置纳入 Realm Config 管理，使用 `email` 配置类型
 - Settings 页面使用多 Tab 布局而非分组卡片布局
 - 支付提供商配置（Creem/Stripe）在独立的 Payment Providers 页面管理，不通过 Realm Config 管理。Realm Config 中的 creem/stripe 配置类型仅用于遗留兼容，新功能应在 Payment Providers 页面操作
-- 人机验证（Turnstile）配置归属 Client App 级别（每个 Client App 配置自己的 Turnstile site_key/secret_key 与启用开关），不作为 Realm 级配置管理。Realm Config 中的 `turnstile` 配置类型仅保留遗留兼容，新的人机验证配置入口在 Client App（见 [docs/prd/integration/client-app.md](../integration/client-app.md)）
+- 人机验证（Turnstile）配置归属 Client App 级别（每个 Client App 配置自己的 Turnstile site_key/secret_key 与启用开关），不作为 Realm 级配置管理。Realm Config 中的 `turnstile` 配置类型仅保留遗留兼容，新的人机验证配置入口在 Client App（见 [docs/prd/integration/client-app.md](/docs/prd/integration/client-app.md)）
+
+- **DEC-realm-settings-001 · welcome 邮件的触发范围与失败隔离**（repository-fact）：仅在平台自助开通注册成功后向注册邮箱发送一封 welcome 邮件，其他建户路径不发送；发送为 best-effort 副作用，开关判定、通道判定、控制台地址解析与发送失败均只留日志，不阻塞、不回滚开通，也不向注册者暴露错误。理由：welcome 邮件是运营触达而非开通业务的一部分，邮件通道属外部依赖，不得让它决定注册结果。落点：§2.1、§4.1、§4.2、§5。重开条件：运营要求其他建户路径也发送，或要求发送失败时向注册者提示。
+- **DEC-realm-settings-002 · 开关默认值双轨**（repository-fact，运营背书见 Q-realm-settings-001）：开关读取 fail-closed——配置行缺失即关闭；服务启动时幂等种子一行「开启」的开关配置（已存在则不覆盖管理员的选择），全新部署因此默认开启。理由：读侧 fail-closed 与平台自助开通开关同一姿态（配置丢失不得误发邮件）；默认开启是因为 welcome 邮件属于开箱即用的外发能力，通道未配置时发送路径自行跳过，不会误发。落点：§4.1。重开条件：运营要求默认关闭（去掉启动种子即可，读侧不变）。
+- **DEC-realm-settings-003 · welcome 开关不做邮件通道前置验证**（repository-fact）：welcome 开关的写入不以 admin realm 已配置邮件服务为前提，不纳入「功能开关前置验证」。理由：前置验证面向「开启后必须靠邮件才能完成的产品流程」（注册邮箱验证）；welcome 开关默认开启，且邮件缺失不影响任何流程完成，通道未配置时发送路径自行跳过。落点：§4.1。重开条件：运营要求未配置邮件服务时禁止开启 welcome 开关。
+- **DEC-realm-settings-004 · 运营者回复邮箱的写入、清空与 UI 入口**（repository-fact + user，2026-12-09）：`reply_to` 可选，写入只接受可解析的邮箱地址（非法值 400），已配置时作为 Reply-To 头与正文联系邮箱；空值不可写入，清空即删除该配置项。管理后台在 welcome 邮件卡片内提供回复邮箱输入框（Settings 平台页签），不再仅限经 API 配置。理由：写入侧校验保证已存地址一定能被发送路径解析，避免「已存却每次发送都失败」静默切断回复渠道；用户确认补 UI 入口。落点：§2.1、§4.1、§5、§6。重开条件：要求空值可直接写入以表达清空，或要求移除 UI 入口。
+- **DEC-realm-settings-005 · 邮件语言与模板**（repository-fact）：welcome 邮件固定以英文发送，经 admin realm 的邮件通道与模板存储渲染（运营者可用 `welcome` 模板覆盖），默认内容含 realm 标识、管理控制台入口与快速上手指引。理由：当前实现只提供英文默认模板。落点：§4.1。重开条件：运营要求按注册者语言提供模板。
+
+**问题记录**：
+
+- Q-realm-settings-001（延期）：welcome 邮件「全新部署默认开启」的运营决策背书。当前实现以启动种子表达该默认（DEC-realm-settings-002），仓库内无对应的运营决策记录。
 
 ---
 
@@ -121,4 +150,5 @@
 - 相关 PRD：`docs/prd/core/realm.md`
 - 相关 PRD：`docs/prd/core/users.md`
 - 相关 PRD：`docs/prd/integration/client-app.md`
+- 相关 PRD：`docs/prd/core/realm-create.md`（welcome 邮件的触发点：平台自助开通）
 - 用户故事来源见 §1 表格

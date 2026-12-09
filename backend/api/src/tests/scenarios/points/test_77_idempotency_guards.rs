@@ -1,6 +1,3 @@
-// =============================================================================
-// Idempotency Guard Tests
-// =============================================================================
 //
 // Tests that verify DB-level idempotency guards prevent duplicate operations.
 //
@@ -16,7 +13,6 @@
 // `(realm_id, user_id, bucket_id, credit_type, idempotency_key)` on
 // `points_quota_entitlements`.
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::scenarios::points::fixtures::*;
@@ -60,9 +56,6 @@ async fn seed_subscription_row_77(
     subscription_id
 }
 
-// ============================================================================
-// Test 1: grant_points_internal idempotency prevents duplicate ledger
-// ============================================================================
 //
 // User Story: As a billing system, when I retry a grant-points request with
 // an explicit idempotency key, I must not create a duplicate ledger or
@@ -185,9 +178,6 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
     );
 }
 
-// ============================================================================
-// Test 2: revoke_quota_entitlement idempotency for subscription credits
-// ============================================================================
 //
 // User Story: As a billing system, when I retry a subscription credit
 // revocation with the same source_id, I must not create a duplicate
@@ -294,9 +284,6 @@ async fn test_revoke_subscription_quota_entitlement_idempotency(ctx: &mut Schema
     );
 }
 
-// ============================================================================
-// Test 3: revoke_topup_proportional idempotency
-// ============================================================================
 //
 // User Story: As a billing system, when I retry a topup proportional
 // revocation with the same refund_id, I must not revoke additional credits.
@@ -413,9 +400,6 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
     );
 }
 
-// ============================================================================
-// Two-layer subscription idempotency
-// ============================================================================
 //
 // Layer 1 — PERIOD / SCHEDULE business idempotency:
 //   `points_grant_records(schedule_id, period_number)` UNIQUE. The pre-grant
@@ -431,7 +415,7 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
 //
 // The two layers are defense-in-depth; both must hold independently.
 
-/// User Story: US-PU-009 — period-level business idempotency dedup.
+/// User Story: US-EM-004 scenario 2 — period-level business idempotency dedup.
 /// Covers (P1 — business idempotency dimension shift from event
 /// to schedule/period): the `points_grant_records(schedule_id, period_number)`
 /// UNIQUE constraint is the single source of truth. A second insert for the
@@ -482,7 +466,6 @@ async fn test_period_schedule_business_idempotency_dedup(ctx: &mut SchemaTestCon
     )
     .await;
 
-    // --- Given: a pre-grant already occupies (schedule_id, period_number=2) -
     let ledger_id = create_credit_ledger_entry_with_effective_at(
         ctx,
         user_id,
@@ -511,7 +494,6 @@ async fn test_period_schedule_business_idempotency_dedup(ctx: &mut SchemaTestCon
             .await
             .len();
 
-    // --- When: a second grant_record insert for the SAME (schedule_id,
     // period_number) is attempted directly at the DB layer.
     let duplicate_insert_result = sqlx::query(
         "INSERT INTO points_grant_records
@@ -526,13 +508,11 @@ async fn test_period_schedule_business_idempotency_dedup(ctx: &mut SchemaTestCon
     .execute(&ctx.app_state.pool)
     .await;
 
-    // --- Then: the UNIQUE(schedule_id, period_number) constraint rejects it ---
     assert!(
         duplicate_insert_result.is_err(),
         "UNIQUE(schedule_id, period_number) must reject duplicate grant_record (business idempotency gate)"
     );
 
-    // --- And: only ONE ledger row for this (schedule, period) exists --------
     let ledger_count_after =
         get_user_ledgers_by_credit_type(ctx, user_id, CreditType::SubscriptionCredit)
             .await
