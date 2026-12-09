@@ -5,7 +5,7 @@
  * with Playwright E2E tests for setup, cleanup, and debugging.
  *
  * To run this example:
- *   pwsh -File scripts/run-test-quiet.ps1 demo/e2e/helpers/examples/totp-db-helper-example.test.ts
+ *   uv run scripts/demo-test-runner.py "demo/e2e/helpers/examples/totp-db-helper-example.test.ts" --run-id <唯一ID> --no-ngrok
  */
 
 import { test, expect } from '@playwright/test'

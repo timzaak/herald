@@ -16,3 +16,29 @@
 - **重试**：保留失败日志，修复后重跑原命令；Demo 每次换新 run ID，单用例筛选可追加 `--grep "<测试标题>"`，通过后重跑整文件。
 - **结果**：零用例、类型检查和编译成功不等于测试通过；未运行须说明。测试入口变更时同步更新本文件。
 - **前端路由树约定**（真实树/镜像树/公共页三组入口）见 `frontend/README.md`。
+
+## 其他运行入口
+
+| 用途 | 命令 | cwd | 前置条件 | 结果位置 | 清理边界 |
+| --- | --- | --- | --- | --- | --- |
+| 后端格式检查 | `uv run scripts/backend-format-check.py` | 项目根 | uv、Rust | 终端 | 无产物 |
+| Markdown 死链检查 | `uv run scripts/check-markdown-links.py [--report <path>]` | 项目根 | uv | 终端（`--report` 时另写文件） | 自行删除报告 |
+| 任务 DAG 环检测 | `uv run scripts/check-task-dag.py` | 项目根 | uv | 终端 | 无产物 |
+| scripts 自身单测 | `uv run python -m unittest discover -s scripts/tests` | 项目根 | uv | 终端 | 无产物 |
+| Demo 环境启动 | `uv run scripts/demo-start.py` | 项目根 | uv、Docker | `scripts/log/backend-demo.log.*` | `uv run scripts/demo-stop.py` |
+| Demo 环境停止 | `uv run scripts/demo-stop.py` | 项目根 | uv | 终端 | — |
+| Demo 批量编排 | `uv run scripts/demo-run-all.py <子命令>`（discover/checkpoint/record/block/scan/cluster/finalize） | 项目根 | uv、Demo 环境 | `demo/test-results/` | `uv run scripts/cleanup-demo.py [--what-if]` |
+| Demo 失败摘要 | `uv run scripts/demo-failure-summary.py <results.json> [--ci]` | 项目根 | uv、Playwright JSON 报告 | CI 写 `$GITHUB_STEP_SUMMARY`，本地打印终端 | 无产物 |
+| Demo 测试日志清理 | `uv run scripts/cleanup-test-logs.py --run-id <id> --test-name <name> [--what-if]` | 项目根 | uv | 终端 | 即清理入口 |
+| 后端测试容器启/停 | `uv run scripts/test-start.py` / `uv run scripts/test-stop.py` | 项目根 | uv、Docker | 容器 `cas-test-*` | `test-stop.py` 移除容器 |
+| ngrok 隧道（第三方回调调试） | `uv run scripts/ngrok-tunnel.py` | 项目根 | uv、Docker | 终端 | 手动停止 |
+| 后端全量验收 | `uv run scripts/accept-backend.py` | 项目根 | uv、Rust、cargo-nextest | `backend-test-output.log` | 日志随下次运行覆盖 |
+| t-push 门禁+提交推送 | `uv run scripts/push.py -m "<message>" --ci-session <id> [--force-checks]` | 项目根 | uv、git、按改动区域所需工具链 | 终端；区域 CI 缓存在 `.git/t-tools-push-ci/<session>.json` | 缓存位于 git 私有目录，无工作区产物 |
+| 发布版本 | `uv run scripts/release.py [X.Y.Z] [--dry-run] [--yes] [--no-push]` | 项目根 | uv、git | release commit 与 `vX.Y.Z` tag | — |
+| Docker 镜像构建 | `uv run scripts/docker-build.py` | 项目根 | uv、Docker | 本地镜像 | 自行删除镜像 |
+| Markdown 相对路径转为根路径 | `uv run scripts/fix-relative-paths.py` | 项目根 | uv | 就地修改 Markdown | 无 |
+
+## 缺口
+
+- 无 `scripts/ci.py`；t-push 本地门禁由 `scripts/push.py` 承担（内置 `--ci-session`，按 backend/frontend/demo/sdk-web/sdk-node 区域运行局部 CI）。
+- `scripts/deploy/` 被 gitignore（含服务器 IP 与密钥），不在此索引。

@@ -1,0 +1,66 @@
+{
+  "$schema_version": 1,
+  "source_revision": "918aa0a51cad",
+  "domains": ["core", "product", "web-demo"],
+  "guides": {
+    "core": [
+      { "path": "source:guides/core/quality.md", "when": "开发、测试与验收前读质量基线" },
+      { "path": "source:guides/core/environment-and-testing-guide.md", "when": "环境分层与测试策略确认前" }
+    ],
+    "product": [
+      { "path": "source:guides/product/prd.md", "when": "写 PRD 前" },
+      { "path": "source:guides/product/user-story.md", "when": "写用户故事前" },
+      { "path": "source:guides/product/prd-governance.md", "when": "需求转正或治理前" }
+    ],
+    "web-demo": [
+      { "path": "source:guides/web-demo/e2e-testing.md", "when": "Demo 测试框架与运行前" },
+      { "path": "source:guides/web-demo/authoring.md", "when": "编写 Demo 故事前" },
+      { "path": "source:guides/web-demo/quality.md", "when": "Demo 验收前" },
+      { "path": "source:guides/web-demo/maintenance.md", "when": "维护已有 Demo 前" },
+      { "path": "source:guides/web-demo/demo-debugging.md", "when": "Demo 失败排查前" }
+    ]
+  },
+  "protocols": {
+    "core": [
+      { "path": "source:protocols/runtime-boundaries.md", "when": "读取上下文、判定来源冲突或选择脚本入口前" },
+      { "path": "source:protocols/project-routing-contract.md", "when": "解析本项目映射配置或本地覆写前" },
+      { "path": "source:protocols/requirement-source-contract.md", "when": "区分 PRD/用户故事/技术预研来源前" },
+      { "path": "source:protocols/decision-continuity-contract.md", "when": "提问、复用 Active Decision 或校验决策闭合前" },
+      { "path": "source:protocols/subagent-dispatch.md", "when": "派发 subagent 前" }
+    ],
+    "design": [
+      { "path": "source:protocols/design-contract.md", "when": "生成或校验技术设计前" }
+    ],
+    "execution": [
+      { "path": "source:protocols/task-phase-execution.md", "when": "规划、恢复或调度交付阶段前" },
+      { "path": "source:protocols/super-run-state-contract.md", "when": "运行或恢复 t-super-run 前" },
+      { "path": "source:protocols/agent-task-output-contract.md", "when": "解析执行/测试 agent 输出前" },
+      { "path": "source:protocols/verification-evidence-contract.md", "when": "规划或核对测试与验收证据前" },
+      { "path": "source:protocols/acceptance-contract.md", "when": "执行独立只读验收前" },
+      { "path": "source:protocols/tests-to-run-contract.md", "when": "返回或执行补测清单前" }
+    ],
+    "quality": [
+      { "path": "source:protocols/review-scope-contract.md", "when": "确定代码审查范围前" },
+      { "path": "source:protocols/review-correctness-contract.md", "when": "审查正确性缺陷前" },
+      { "path": "source:protocols/simplify-cleanup-contract.md", "when": "执行代码简化清理前" },
+      { "path": "source:protocols/code-comment-contract.md", "when": "审计或整理注释前" }
+    ],
+    "product": [
+      { "path": "source:protocols/prd-code-consistency.md", "when": "发布 PRD 前核对草稿与实现一致性" },
+      { "path": "source:protocols/doc-anchor-contract.md", "when": "校验文档锚点前" }
+    ],
+    "web-demo": [
+      { "path": "source:protocols/demo-run-repair-contract.md", "when": "运行或修复 Web Demo 前" },
+      { "path": "source:protocols/diagnostic-report-contract.md", "when": "输出 Demo 诊断报告前" }
+    ]
+  },
+  "custom": {
+    "guides": {
+      "overrides": {},
+      "append": {}
+    },
+    "protocols": {
+      "append": {}
+    }
+  }
+}

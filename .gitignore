@@ -37,3 +37,6 @@ scripts/deploy/
 
 # pi-agent local config
 .pi
+
+# t-tools local source path (keep .agents/t-tools.json tracked)
+.agents/t-tools-source.json
