@@ -74,17 +74,8 @@ pub fn validate_icon_url(url: Option<&String>) -> Result<(), CoreError> {
 /// - Must be a valid URL
 /// - Must NOT use `javascript:` protocol (security risk)
 /// - Must NOT be a protocol-relative URL (starts with `//`)
-/// - Production environments require HTTPS
-///
-/// # Arguments
-/// * `uri` - The redirect URI to validate
-/// * `is_development` - Whether this is a development environment (allows HTTP)
-///
-/// # Returns
-/// * `Ok(())` if the URI is valid
-/// * `Err(CoreError)` if validation fails
-pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), CoreError> {
-    // Check for protocol-relative URLs (security risk)
+/// - Only `http` and `https` schemes are allowed
+pub fn validate_redirect_uri(uri: &str, _is_development: bool) -> Result<(), CoreError> {
     if uri.starts_with("//") {
         return Err(CoreError::BadRequest(
             "Protocol-relative URLs (starting with //) are not allowed for redirect URIs"
@@ -92,32 +83,21 @@ pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), Core
         ));
     }
 
-    // Check for javascript: protocol (security risk)
     if uri.to_lowercase().starts_with("javascript:") {
         return Err(CoreError::BadRequest(
             "javascript: protocol is not allowed for redirect URIs".to_string(),
         ));
     }
 
-    // Parse and validate the URL
     let url = Url::parse(uri)
         .map_err(|_| CoreError::BadRequest(format!("Invalid redirect URI: {}", uri)))?;
 
-    // Ensure the URL has a scheme
     if url.scheme().is_empty() {
         return Err(CoreError::BadRequest(
             "Redirect URI must have a scheme (http:// or https://)".to_string(),
         ));
     }
 
-    // Enforce HTTPS in production
-    if !is_development && url.scheme() != "https" {
-        return Err(CoreError::BadRequest(
-            "Redirect URIs must use HTTPS in production environments".to_string(),
-        ));
-    }
-
-    // Only allow http and https schemes
     match url.scheme() {
         "http" | "https" => Ok(()),
         _ => Err(CoreError::BadRequest(format!(
@@ -199,8 +179,9 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_redirect_uri_http_rejected_in_production() {
-        assert!(validate_redirect_uri("http://example.com/callback", false).is_err());
+    fn test_validate_redirect_uri_http_allowed_in_production() {
+        assert!(validate_redirect_uri("http://example.com/callback", false).is_ok());
+        assert!(validate_redirect_uri("http://127.0.0.1:3218/api/auth/callback", false).is_ok());
     }
 
     #[test]
