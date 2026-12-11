@@ -5,6 +5,12 @@
 FROM rust:1.90-alpine AS backend-chef
 WORKDIR /app
 
+# backend/rust-toolchain.toml pins the toolchain for the build step, but it
+# only reaches /app with the later `COPY backend/`. rustup picks the toolchain
+# when `cargo chef cook` starts, so without this copy the deps cook on the
+# image default toolchain and cargo rebuilds every one of them afterwards.
+COPY backend/rust-toolchain.toml ./
+
 # Install build dependencies for Rust compilation
 RUN apk add --no-cache \
     musl-dev \
