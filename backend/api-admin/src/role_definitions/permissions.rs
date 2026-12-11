@@ -93,17 +93,18 @@ pub async fn assign_permission_to_role(
         return Err(ApiError::not_found("Role not found"));
     }
 
-    let perm_row: Option<(String, String)> =
-        sqlx::query_as("SELECT resource, action FROM permissions WHERE id = $1 AND realm_id = $2")
-            .bind(payload.permission_id)
-            .bind(&realm_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(|e| {
-                tracing::error!("Failed to lookup permission for policy sync: {e}");
-                ApiError::internal("Failed to sync role policy")
-            })?;
-    let Some((resource, action)) = perm_row else {
+    let perm_row: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT resource, action, is_builtin FROM permissions WHERE id = $1 AND realm_id = $2",
+    )
+    .bind(payload.permission_id)
+    .bind(&realm_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!("Failed to lookup permission for policy sync: {e}");
+        ApiError::internal("Failed to sync role policy")
+    })?;
+    let Some((resource, action, is_builtin)) = perm_row else {
         record_role_permission_failure(
             &state,
             &identity,
@@ -117,12 +118,13 @@ pub async fn assign_permission_to_role(
         return Err(ApiError::not_found("Permission not found"));
     };
 
-    // Security: a delegated roles.manage holder may only attach permissions
-    // they hold themselves — otherwise a sub-admin could craft a role that
-    // out-ranks them (attach ("users","manage") to a fresh custom role, then
-    // self-assign it). Mirrors the guard on add_policy_to_role and direct
-    // user-permission assignment.
-    admin.require_permission(&state, &resource, &action).await?;
+    if is_builtin {
+        admin.require_permission(&state, &resource, &action).await?;
+    } else {
+        admin
+            .require_permission(&state, "permissions", "manage")
+            .await?;
+    }
 
     sqlx::query(
         r#"

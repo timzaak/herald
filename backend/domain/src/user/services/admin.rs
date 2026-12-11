@@ -206,6 +206,26 @@ where
 /// Same grantor self-hold check for roles the caller already loaded and
 /// validated — `replace_api_key_roles` fetches them moments earlier, so
 /// re-fetching by id would be a duplicate round trip.
+fn is_builtin_platform_resource(resource: &str) -> bool {
+    matches!(
+        resource,
+        "realm"
+            | "dashboard"
+            | "audit"
+            | "users"
+            | "clients"
+            | "roles"
+            | "permissions"
+            | "policies"
+            | "settings"
+            | "api_keys"
+            | "billing"
+            | "points"
+            | "orgs"
+            | "webhooks"
+    )
+}
+
 async fn require_role_grant_hierarchy_for_roles<RP, P>(
     role_policy_repository: &RP,
     permission_checker: &P,
@@ -217,11 +237,33 @@ where
     RP: RolePolicyRepository,
     P: PermissionService,
 {
+    let mut cached_can_manage_custom: Option<bool> = None;
     for role in roles.iter().filter(|r| !(r.is_builtin && r.name == "user")) {
         let policies = role_policy_repository
             .get_role_policies_for_user(realm_id, &[role.id])
             .await?;
         for (_, policy) in &policies {
+            if !is_builtin_platform_resource(&policy.resource) {
+                let can_manage = match cached_can_manage_custom {
+                    Some(v) => v,
+                    None => {
+                        let v = permission_checker
+                            .check_permission(
+                                realm_id,
+                                &identity.user_id().to_string(),
+                                "permissions",
+                                "manage",
+                            )
+                            .await
+                            .unwrap_or(false);
+                        cached_can_manage_custom = Some(v);
+                        v
+                    }
+                };
+                if can_manage {
+                    continue;
+                }
+            }
             require_permission(
                 permission_checker,
                 identity,
