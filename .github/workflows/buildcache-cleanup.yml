@@ -1,10 +1,11 @@
 name: Buildcache Cleanup
 
-# Weekly wipe of the herald-buildcache package pushed by the CD pipeline's
-# cache-to registry refs (vaultwarden-style): mode=max caches accumulate
-# stale layers over time, so the package is bounded by deleting all versions
-# on a fixed schedule. Never delete it per-release in cd.yml — that would
-# wipe the cache before the next build can reuse it.
+# Weekly cleanup of the herald-buildcache package pushed by the CD pipeline's
+# cache-to registry refs (vaultwarden-style): every release re-pushes the
+# per-platform tags, leaving the superseded manifests untagged, so deleting
+# only those bounds the package. The tagged (latest) cache must survive — a
+# full wipe forces the next release to rebuild every dependency from scratch.
+# Cleanup stays here on its schedule; cd.yml never touches the package.
 
 on:
   schedule:
@@ -19,7 +20,7 @@ permissions: {}
 
 jobs:
   buildcache-cleanup:
-    name: Delete herald-buildcache versions
+    name: Delete untagged herald-buildcache versions
     permissions:
       packages: write # To be able to delete package versions
     runs-on: ubuntu-24.04
@@ -31,5 +32,7 @@ jobs:
         with:
           package-name: herald-buildcache
           package-type: container
+          # Applies to the untagged set only; left unset, the action deletes
+          # a single version per run.
           min-versions-to-keep: 0
-          delete-only-untagged-versions: 'false'
+          delete-only-untagged-versions: 'true'
