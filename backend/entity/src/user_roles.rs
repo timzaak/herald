@@ -9,6 +9,10 @@ pub struct Model {
     pub realm_id: String,
     pub user_id: Option<Uuid>,
     pub role_id: Uuid,
+    /// Pure provenance: the client context the grant was made from (admin
+    /// console writes `admin-web-console`; payment grants write NULL). NOT an
+    /// authorization boundary — role lookups key on (realm_id, principal_type,
+    /// principal_id) and never read this column.
     pub client_id: Option<String>,
     pub principal_type: String,
     pub principal_id: String,

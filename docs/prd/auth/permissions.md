@@ -49,7 +49,7 @@
 
 - 用户认证系统 — 提供登录和会话管理
 - Realm 系统 — 权限属于 Realm 级别
-- Client App 系统 — 权限与 Client App 关联
+- Client App 系统 — 角色定义按 Client App 命名空间分组（仅管理维度，不构成授权边界，见 §7）
 - Redis 缓存 — 提升权限检查性能（P95 < 50ms）
 
 ---
@@ -264,6 +264,7 @@
 - `manage` 是唯一具有向下隐含能力的 action，简化权限授予策略
 - 不使用 `admin` action，不引入 `realm.admin:{realm_id}` 等特殊策略
 - 用户修改 profile 和 password 不走权限检查，在业务逻辑层直接处理
+- 角色定义与角色分配记录中的 `client_id` 是管理命名空间/溯源字段，**不构成授权边界**：权限判定按 (realm, principal → role → resource.action) 扁平进行，不读取 client_id，角色一经授予在 Realm 全域生效；角色列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图。Client App 作用域隔离由 API Key 绑定（`docs/prd/integration/api-key-roles.md`）与组织层（`docs/prd/auth/org-authorization.md`）承载
 
 ---
 

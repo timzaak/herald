@@ -3,7 +3,7 @@
 **创建时间**: 2026-10-13
 **优先级**: P1
 
-> 场景背景：下游应用在产品内部普遍存在实例级分组（参照 OnceWise Flow 的 workspace）——同一用户在不同分组里持有不同角色，成员由应用邀请、提升和移除；Herald 既有 RBAC 是 (realm, Client App, resource, action) 的扁平模型，没有实例维度，无法表达这种「角色随实例变化」的授权。组织（Organization）是扁平 RBAC 基线（`docs/prd/auth/permissions.md`）之上的一个**独立的实例级授权能力层**：应用后端把应用内分组映射为 Herald 组织，由 Herald 托管成员与角色，并在用户请求时提供组织级判定；一次实现、所有 Client App 共用，应用不再各自实现成员表与角色检查。本层与扁平 RBAC 的规则互不引用、互不调和（层间隔离见 §4.1）；唯一交叉点是内置 realm-admin 网格加法式新增 `orgs.view` / `orgs.manage` 两个权限项，作为组织能力面的开通通路（见 §4.1「策略门与开通」）。本文档不承载接口端点、请求/响应 schema、HTTP 状态码、数据库建表/迁移或代码类型定义；技术方案细节参见对应技术设计。
+> 场景背景：下游应用在产品内部普遍存在实例级分组（参照 OnceWise Flow 的 workspace）——同一用户在不同分组里持有不同角色，成员由应用邀请、提升和移除；Herald 既有 RBAC 是 (realm, resource, action) 的扁平模型（角色定义按 Client App 命名空间管理，但判定不读取 client 维度），没有实例维度，无法表达这种「角色随实例变化」的授权。组织（Organization）是扁平 RBAC 基线（`docs/prd/auth/permissions.md`）之上的一个**独立的实例级授权能力层**：应用后端把应用内分组映射为 Herald 组织，由 Herald 托管成员与角色，并在用户请求时提供组织级判定；一次实现、所有 Client App 共用，应用不再各自实现成员表与角色检查。本层与扁平 RBAC 的规则互不引用、互不调和（层间隔离见 §4.1）；唯一交叉点是内置 realm-admin 网格加法式新增 `orgs.view` / `orgs.manage` 两个权限项，作为组织能力面的开通通路（见 §4.1「策略门与开通」）。本文档不承载接口端点、请求/响应 schema、HTTP 状态码、数据库建表/迁移或代码类型定义；技术方案细节参见对应技术设计。
 
 ---
 

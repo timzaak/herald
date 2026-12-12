@@ -8,16 +8,15 @@ use validator::Validate;
 use crate::authentication::Identity;
 use crate::common::entities::{Entity, app_errors::CoreError};
 
-// ============================================================================
-// Entities
-// ============================================================================
-
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq)]
 pub struct Role {
     pub id: Uuid,
     pub name: String,
     pub description: Option<String>,
     pub realm_id: String,
+    /// Management namespace only: the client app this role definition is
+    /// grouped under. NOT an authorization boundary — evaluation never reads
+    /// this; a granted role is effective realm-wide.
     pub client_id: String,
     pub is_builtin: bool,
     pub created_at: DateTime<Utc>,
@@ -68,15 +67,13 @@ impl Entity for Permission {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PolicyCheck {
     pub realm_id: String,
+    /// Request context only — not part of evaluation. The repository adapter
+    /// drops it before calling the checker (client is not an authz boundary).
     pub client_id: String,
     pub user_id: String,
     pub resource: String,
     pub action: String,
 }
-
-// ============================================================================
-// Value Objects (DTOs)
-// ============================================================================
 
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, Validate)]
 pub struct CreateRoleRequest {
@@ -124,10 +121,6 @@ pub struct CheckPermissionRequest {
 pub struct CheckPermissionResponse {
     pub allowed: bool,
 }
-
-// ============================================================================
-// Repository Ports
-// ============================================================================
 
 #[cfg_attr(test, mockall::automock)]
 pub trait RoleRepository: Send + Sync {
@@ -239,10 +232,6 @@ pub trait AuthorizationRepository: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Role>, CoreError>> + Send;
 }
 
-// ============================================================================
-// User Role Management
-// ============================================================================
-
 /// Request to assign a role to a user
 #[derive(Debug, Clone)]
 pub struct AssignRoleToUserRequest {
@@ -268,10 +257,6 @@ pub trait UserRoleRepository: Send + Sync {
         user_id: &str,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
-
-// ============================================================================
-// Service Ports
-// ============================================================================
 
 #[cfg_attr(test, mockall::automock)]
 pub trait RoleService: Send + Sync {

@@ -9,6 +9,11 @@ pub struct Model {
     pub name: String,
     pub description: Option<String>,
     pub realm_id: String,
+    /// Management namespace only: the client app this role definition is
+    /// grouped under (admin UI filtering/grouping; builtin roles sit under
+    /// `admin-web-console`). NOT an authorization boundary — the permission
+    /// checker never reads this; a granted role is effective realm-wide.
+    /// Plain text, not a FK.
     pub client_id: String,
     pub is_builtin: bool,
     pub created_at: DateTimeWithTimeZone,
