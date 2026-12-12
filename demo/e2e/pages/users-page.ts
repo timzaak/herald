@@ -759,4 +759,104 @@ export class UsersPage extends BasePage {
   async expectRevokeAllButtonAbsent(): Promise<void> {
     await expect(this.sessionsRevokeAllButton).toHaveCount(0)
   }
+
+  // ==========================================================================
+  // Edit-user dialog: custom attributes section (user-attributes, US-UA-002)
+  //
+  // Renders from get_user_attributes (entry-defined fields inlined); the
+  // value-editor prefix is `user-attribute-` (profile self-service uses
+  // `my-attribute-`).
+  // ==========================================================================
+
+  /** Value-editor testid prefix inside the edit-user dialog. */
+  private static readonly ATTRIBUTE_PREFIX = 'user-attribute-'
+
+  private attributeField(kind: 'input' | 'select' | 'error', name: string): Locator {
+    return this.editDialog.locator(
+      SELECTORS.userAttributes.attributeField(UsersPage.ATTRIBUTE_PREFIX, name, kind)
+    )
+  }
+
+  /**
+   * Open the edit dialog and wait for the attributes section to render.
+   *
+   * Reuses clickEditUser (page reload clears a stale user list row), then
+   * anchors on `user-attributes-section` — the section only renders when the
+   * realm has at least one declared attribute, so callers must seed one first.
+   */
+  async openEditUserAttributes(email: string): Promise<void> {
+    await this.clickEditUser(email)
+    await expect(
+      this.editDialog.locator(SELECTORS.userAttributes.section)
+    ).toBeVisible({ timeout: 10000 })
+  }
+
+  /**
+   * Fill a single-value TEXT attribute (string/integer/decimal) in the
+   * attributes section. Enum attributes render as selects and cannot be
+   * filled as text (use countUserAttributeOptions to inspect them).
+   */
+  async fillUserAttributeText(name: string, value: string): Promise<void> {
+    await this.fillField(this.attributeField('input', name), value)
+  }
+
+  /** Count options inside an open enum attribute listbox after opening it. */
+  async countUserAttributeOptions(name: string): Promise<number> {
+    await this.smartClick(this.attributeField('select', name))
+    const listbox = this.page.locator('[data-slot="select-content"]')
+    await expect(listbox).toBeVisible({ timeout: 3000 })
+    const count = await listbox.locator('[data-slot="select-item"]').count()
+    await this.page.keyboard.press('Escape')
+    await expect(listbox).toBeHidden({ timeout: 3000 })
+    return count
+  }
+
+  /**
+   * Add one row to a multi-value attribute and fill it. The row index equals
+   * the number of already-rendered rows (values.length before this call).
+   */
+  async addUserAttributeValueRow(name: string, value: string): Promise<void> {
+    const prefix = UsersPage.ATTRIBUTE_PREFIX
+    await this.smartClick(this.editDialog.locator(SELECTORS.userAttributes.attributeAddRow(prefix, name)))
+    const existingRows = await this.editDialog
+      .locator(`[data-testid^="${prefix}${name}-value-"]`)
+      .count()
+    const newIndex = existingRows - 1
+    if (newIndex < 0) {
+      throw new Error(`[UsersPage] no value row rendered for "${name}" after add-row click`)
+    }
+    await this.fillField(
+      this.editDialog.locator(SELECTORS.userAttributes.attributeValueRow(prefix, name, newIndex)),
+      value
+    )
+  }
+
+  /** Field-level error text region for an attribute (`…-{name}-error`). */
+  userAttributeError(name: string): Locator {
+    return this.attributeField('error', name)
+  }
+
+  /** Multi-value row input of an attribute at the given index (read-back). */
+  userAttributeValueRow(name: string, index: number): Locator {
+    return this.editDialog.locator(
+      SELECTORS.userAttributes.attributeValueRow(UsersPage.ATTRIBUTE_PREFIX, name, index)
+    )
+  }
+
+  /** Current committed value of a single-value text attribute input. */
+  async getUserAttributeInputValue(name: string): Promise<string> {
+    return this.attributeField('input', name).inputValue()
+  }
+
+  /**
+   * Click the edit dialog's submit button WITHOUT waiting for the base-info
+   * PUT. The attribute-rejection flow submits in the expectation that the
+   * attributes PUT answers 400 and the base-info PUT never fires —
+   * submitEditUserForm would misread that as a validation stall. The caller
+   * owns the response waits and error assertions.
+   */
+  async clickEditUserSubmit(): Promise<void> {
+    const submitButton = this.editDialog.locator('[data-testid="user-edit-submit-button"]')
+    await this.smartClick(submitButton)
+  }
 }

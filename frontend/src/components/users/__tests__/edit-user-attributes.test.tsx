@@ -208,21 +208,32 @@ describe('EditUserDialog attribute region', () => {
   it('submits only the changed keys (an untouched unset required attribute stays out)', async () => {
     const user = userEvent.setup()
     let attributeBody: Record<string, unknown> | undefined
+    let attributeWrites = 0
+    let baseUpdates = 0
     server.use(
       http.put(BASE + '/api/users/user-001/attributes', async ({ request }) => {
+        attributeWrites += 1
         attributeBody = (await request.json()) as Record<string, unknown>
         return HttpResponse.json({ attributes: ATTRIBUTES })
       }),
-      http.put(BASE + '/api/users/user-001', () => HttpResponse.json({}))
+      http.put(BASE + '/api/users/user-001', () => {
+        baseUpdates += 1
+        return HttpResponse.json({})
+      })
     )
 
     renderDialog({})
     await user.type(await screen.findByTestId('user-attribute-required_note-input'), 'hello')
     await user.click(screen.getByTestId('user-edit-submit-button'))
 
+    // Wait for the save to fully settle (base update runs after the
+    // attribute step) before counting.
     await waitFor(() => {
-      expect(attributeBody).toBeDefined()
+      expect(baseUpdates).toBeGreaterThan(0)
     })
+    // One save is exactly one attribute write — a duplicated write would
+    // re-send the merge payload and double the audit events.
+    expect(attributeWrites).toBe(1)
     // The touched key is the ONLY attribute key in the payload — the
     // untouched, never-set required attribute is omitted (DEC-007: no user
     // is forced to fill a required attribute to save anything else).

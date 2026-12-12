@@ -164,53 +164,6 @@ export function EditUserDialog({
       //    rejection aborts the whole save — the base-profile update is
       //    never issued, so a validation failure leaves zero writes
       //    behind (save-order invariant).
-      if (canManage && attributeEntries && attributeEntries.length > 0) {
-        const payload = buildChangedValuesPayload(attributeInitial, attributeValues)
-        if (payload !== null) {
-          const schema = buildAttributesRecordSchema(attributeEntries)
-          const parsed = schema.safeParse(payload)
-          if (!parsed.success) {
-            setFieldErrors(issuesToFieldErrors(parsed.error))
-            return
-          }
-          const wire = toWirePayload(payload, attributeEntries)
-          setSavingAttributes(true)
-          let attributeFailed = false
-          try {
-            const response = await setUserAttributes({
-              path: { userId: user.id },
-              body: { attributes: wire },
-            })
-            if (response.error) {
-              attributeFailed = true
-              const resolved = resolveApiError(response.error)
-              if (resolved.code === 'attribute_validation_failed') {
-                setFieldErrors(mapAttributeValidationErrors(resolved.details))
-              } else {
-                // attribute_undeclared (concurrent definition change) or a
-                // transport failure: banner with the server's guidance.
-                setAttributeBanner(resolved.message ?? getErrorMessage(response.error))
-              }
-            } else {
-              setFieldErrors(Object.create(null))
-              void queryClient.invalidateQueries({
-                queryKey: queryKeys.userAttributes(realmId, user.id),
-              })
-            }
-          } catch (transportError) {
-            attributeFailed = true
-            setAttributeBanner(getErrorMessage(transportError))
-          } finally {
-            setSavingAttributes(false)
-          }
-          if (attributeFailed) return
-        }
-      }
-
-      // 1. Attribute step (merge write of the CHANGED keys only). A
-      //    rejection aborts the whole save — the base-profile update is
-      //    never issued, so a validation failure leaves zero writes
-      //    behind (save-order invariant).
       let attributesPersisted = false
       if (canManage && attributeEntries && attributeEntries.length > 0) {
         const payload = buildChangedValuesPayload(attributeInitial, attributeValues)

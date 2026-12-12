@@ -1664,6 +1664,75 @@ export const SELECTORS = {
     defaultCountryCodeInput: '[data-testid="default-country-code-input"]',
     phoneLoginSaveButton: '[data-testid="phone-login-save-button"]',
   },
+
+  /**
+   * User Attributes (declarative custom user attributes) — Settings tab,
+   * definition dialog, edit-user dialog section, profile self-service form.
+   *
+   * Anchors calibrated against shipped source (data-testid verified):
+   * - frontend/src/routes/$realmId/manage/settings.tsx (`user-attributes-tab`)
+   * - frontend/src/components/settings/user-attributes-panel.tsx (panel, list,
+   *   create button, per-row testids keyed by attribute NAME)
+   * - frontend/src/components/settings/attribute-definition-dialog.tsx
+   * - frontend/src/components/users/user-attributes-section.tsx +
+   *   shared/attribute-values-editor.tsx (`user-attribute-` prefix)
+   * - frontend/src/components/profile/self-service-attributes-form.tsx +
+   *   shared/attribute-values-editor.tsx (`my-attribute-` prefix)
+   *
+   * LOUD NOTE — definition value-type select: the
+   * `attribute-value-type-select` testid sits on the Radix Select ROOT
+   * (renders no DOM node), so it is NOT observable. The SelectTrigger carries
+   * the DOM id `attribute-value-type`; locate the trigger by that id inside
+   * the definition dialog. The value-editor selects DO carry their testids on
+   * the trigger button and are directly usable.
+   *
+   * User stories: US-UA-001 (definition CRUD), US-UA-002 (admin maintenance),
+   * US-UA-005 (self-service editing).
+   */
+  userAttributes: {
+    settingsTab: '[data-testid="user-attributes-tab"]',
+    panel: '[data-testid="user-attributes-panel"]',
+    createButton: '[data-testid="create-attribute-button"]',
+    // The displayName cell span carries `attribute-row-{name}`; the row's
+    // edit/delete buttons carry `attribute-row-{name}-edit-button` /
+    // `attribute-row-{name}-delete-button` (unique per name — no row scoping).
+    row: (name: string) => `[data-testid="attribute-row-${name}"]`,
+    rowEditButton: (name: string) => `[data-testid="attribute-row-${name}-edit-button"]`,
+    rowDeleteButton: (name: string) => `[data-testid="attribute-row-${name}-delete-button"]`,
+
+    definitionDialog: '[data-testid="attribute-definition-dialog"]',
+    nameInput: '[data-testid="attribute-name-input"]',
+    displayNameInput: '[data-testid="attribute-display-name-input"]',
+    // Radix trigger DOM id (see the loud note above) — NOT a testid.
+    valueTypeSelectTrigger: '#attribute-value-type',
+    maxLengthInput: '[data-testid="attribute-max-length-input"]',
+    regexInput: '[data-testid="attribute-regex-input"]',
+    enumOptionsInput: '[data-testid="attribute-enum-options-input"]',
+    requiredSwitch: '[data-testid="attribute-required-switch"]',
+    multiValueSwitch: '[data-testid="attribute-multi-value-switch"]',
+    selfEditableSwitch: '[data-testid="attribute-self-editable-switch"]',
+    thirdPartyVisibleSwitch: '[data-testid="attribute-third-party-visible-switch"]',
+    definitionError: '[data-testid="attribute-definition-error"]',
+    conflictCount: '[data-testid="attribute-conflict-count"]',
+    conflictSamples: '[data-testid="attribute-conflict-samples"]',
+    definitionSubmitButton: '[data-testid="attribute-definition-submit-button"]',
+    definitionCancelButton: '[data-testid="attribute-definition-cancel-button"]',
+    deleteDialog: '[data-testid="delete-attribute-dialog"]',
+    confirmDeleteButton: '[data-testid="confirm-delete-attribute-button"]',
+
+    // Edit-user dialog section (AttributeValuesEditor, prefix `user-attribute-`).
+    section: '[data-testid="user-attributes-section"]',
+    attributeField: (prefix: string, name: string, kind: 'input' | 'select' | 'error') =>
+      `[data-testid="${prefix}${name}-${kind}"]`,
+    attributeValueRow: (prefix: string, name: string, index: number) =>
+      `[data-testid="${prefix}${name}-value-${index}"]`,
+    attributeAddRow: (prefix: string, name: string) =>
+      `[data-testid="${prefix}${name}-add-row"]`,
+
+    // Profile self-service form (prefix `my-attribute-`).
+    selfServiceSection: '[data-testid="self-service-attributes-section"]',
+    selfServiceSaveButton: '[data-testid="self-service-attributes-save-button"]',
+  },
 };
 
 /**

@@ -111,6 +111,26 @@ export interface EmailOtpConfigData {
 }
 
 /**
+ * Attribute-definition dialog form fragment (user-attributes, US-UA-001; see
+ * SettingsPage.fillDefinitionDialog). Only provided fields are
+ * touched; `enumOptions` is a list rendered as newline-separated textarea
+ * lines (the frontend's parse format). `name` is create-only — the edit form
+ * keeps the name read-only (names are immutable after creation).
+ */
+export interface AttributeDefinitionFormData {
+  name?: string
+  displayName?: string
+  valueType?: 'string' | 'integer' | 'decimal'
+  maxLength?: string | null
+  enumOptions?: string[] | null
+  regex?: string | null
+  required?: boolean
+  multiValue?: boolean
+  selfEditable?: boolean
+  thirdPartyVisible?: boolean
+}
+
+/**
  * Settings Page Object
  *
  * Represents Settings page at /admin/settings
@@ -1967,5 +1987,207 @@ export class SettingsPage extends BasePage {
     }
 
     throw new Error(`Provider "${providerType}" was not removed from the list within ${timeout}ms`)
+  }
+
+  // ==========================================================================
+  // User Attributes (declarative custom user attributes, US-UA-001)
+  //
+  // Drives user-attributes-panel.tsx + attribute-definition-dialog.tsx
+  // (frontend/src/components/settings/).
+  // ==========================================================================
+
+  readonly userAttributesTab: Locator = this.page.locator(SELECTORS.userAttributes.settingsTab)
+  readonly userAttributesPanel: Locator = this.page.locator(SELECTORS.userAttributes.panel)
+  readonly createAttributeButton: Locator = this.page.locator(SELECTORS.userAttributes.createButton)
+  readonly definitionDialog: Locator = this.page.locator(SELECTORS.userAttributes.definitionDialog)
+  readonly deleteAttributeConfirmDialog: Locator = this.page.locator(
+    SELECTORS.userAttributes.deleteDialog
+  )
+
+  /**
+   * Switch to the User Attributes tab and wait for the panel to be ready.
+   * Mirrors switchToTOTPTab: the create button anchors the loaded content.
+   */
+  async switchToUserAttributesTab(): Promise<void> {
+    await this.smartClick(this.userAttributesTab)
+    await expect(this.userAttributesPanel).toBeVisible({ timeout: 10000 })
+    await expect(this.createAttributeButton).toBeVisible({ timeout: 10000 })
+    await this.page.waitForLoadState('networkidle')
+  }
+
+  /**
+   * Open the create dialog and fill the provided fields.
+   *
+   * The success condition is the dialog closing (onSuccess → onOpenChange
+   * false); a rejected save keeps the dialog open with the error region
+   * rendered, which fails the wait loudly instead of passing silently.
+   */
+  async createAttributeDefinition(data: AttributeDefinitionFormData): Promise<void> {
+    await this.openCreateAttributeDialog()
+    await this.fillDefinitionDialog(data)
+    await this.submitAttributeDefinition()
+    await expect(this.definitionDialog).toBeHidden({ timeout: 15000 })
+  }
+
+  /** Open the empty create dialog (rejection flows fill + submit manually). */
+  async openCreateAttributeDialog(): Promise<void> {
+    await this.smartClick(this.createAttributeButton)
+    await expect(this.definitionDialog).toBeVisible({ timeout: 5000 })
+  }
+
+  /**
+   * Open the edit dialog for a definition (row action). The name field is
+   * disabled in edit mode and never filled (names are immutable).
+   */
+  async openEditAttributeDialog(name: string): Promise<void> {
+    await this.smartClick(this.page.locator(SELECTORS.userAttributes.rowEditButton(name)))
+    await expect(this.definitionDialog).toBeVisible({ timeout: 5000 })
+  }
+
+  /**
+   * Open the edit dialog for a definition, fill the provided fields and
+   * save. Success waits for the dialog to close; a rejected save keeps the
+   * dialog open with the error region rendered, which fails the wait loudly.
+   */
+  async editAttributeDefinition(name: string, data: AttributeDefinitionFormData): Promise<void> {
+    await this.openEditAttributeDialog(name)
+    await this.fillDefinitionDialog(data)
+    await this.submitAttributeDefinition()
+    await expect(this.definitionDialog).toBeHidden({ timeout: 15000 })
+  }
+
+  /**
+   * Submit the open definition dialog and wait for the save to SETTLE.
+   *
+   * Two settled outcomes exist: success closes the dialog; any rejection
+   * (client schema, server 400/409) keeps it open and renders the in-dialog
+   * error region and/or a field-level alert. This method resolves on either
+   * — the caller asserts which one happened. It never waits on the network
+   * itself: client-side rejections (e.g. invalid name characters) produce no
+   * request at all.
+   */
+  async submitAttributeDefinition(): Promise<void> {
+    const submitButton = this.definitionDialog.locator(
+      SELECTORS.userAttributes.definitionSubmitButton
+    )
+    await expect(submitButton).toBeEnabled({ timeout: 5000 })
+
+    const closedSignal = expect(this.definitionDialog)
+      .toBeHidden({ timeout: 15000 })
+      .then(
+        () => 'closed' as const,
+        () => 'not-closed' as const
+      )
+    const errorRegion = this.definitionDialog
+      .locator(SELECTORS.userAttributes.definitionError)
+      .or(this.definitionDialog.locator('[role="alert"]'))
+    const errorSignal = expect(errorRegion)
+      .toBeVisible({ timeout: 15000 })
+      .then(
+        () => 'error' as const,
+        () => 'no-error' as const
+      )
+
+    await this.smartClick(submitButton)
+    const outcome = await Promise.race([closedSignal, errorSignal])
+    if (outcome === 'closed') return
+    if (outcome === 'error') return
+    throw new Error(
+      'Definition save did not settle: the dialog neither closed nor rendered an error region within 15s'
+    )
+  }
+
+  /**
+   * Cancel the open definition dialog (rejection-recovery path: the admin
+   * backs out instead of saving the narrowed rules).
+   */
+  async cancelAttributeDefinitionDialog(): Promise<void> {
+    await this.smartClick(
+      this.definitionDialog.locator(SELECTORS.userAttributes.definitionCancelButton)
+    )
+    await expect(this.definitionDialog).toBeHidden({ timeout: 5000 })
+  }
+
+  /**
+   * Open the row-action confirmation dialog for deleting a definition.
+   *
+   * The confirm-dialog body carries the "values are kept, re-declaring the
+   * same name restores them" semantics; specs assert that copy against
+   * {@link deleteAttributeConfirmDialog} before confirming.
+   */
+  async openDeleteAttributeDialog(name: string): Promise<void> {
+    await this.smartClick(this.page.locator(SELECTORS.userAttributes.rowDeleteButton(name)))
+    await expect(this.deleteAttributeConfirmDialog).toBeVisible({ timeout: 5000 })
+  }
+
+  /** Confirm the open delete-confirmation dialog and wait for it to close. */
+  async confirmDeleteAttributeDialog(): Promise<void> {
+    await this.smartClick(this.page.locator(SELECTORS.userAttributes.confirmDeleteButton))
+    await expect(this.deleteAttributeConfirmDialog).toBeHidden({ timeout: 10000 })
+  }
+
+  /**
+   * Fill the currently-open definition dialog. Only provided fields are
+   * touched so edit flows can narrow a single rule. Pass `''`/`null` values
+   * to clear optional fields (maxLength, regex, enumOptions).
+   */
+  async fillDefinitionDialog(data: AttributeDefinitionFormData): Promise<void> {
+    if (data.name !== undefined) {
+      await this.fillField(this.definitionDialog.locator(SELECTORS.userAttributes.nameInput), data.name)
+    }
+    if (data.displayName !== undefined) {
+      await this.fillField(
+        this.definitionDialog.locator(SELECTORS.userAttributes.displayNameInput),
+        data.displayName
+      )
+    }
+    if (data.valueType !== undefined) {
+      // Radix Select: the testid sits on the non-DOM root — drive the trigger
+      // by its DOM id (see the SELECTORS.userAttributes loud note).
+      const trigger = this.definitionDialog.locator(SELECTORS.userAttributes.valueTypeSelectTrigger)
+      await this.selectRadixOption(trigger, data.valueType)
+    }
+    if (data.maxLength !== undefined) {
+      await this.fillField(
+        this.definitionDialog.locator(SELECTORS.userAttributes.maxLengthInput),
+        data.maxLength ?? ''
+      )
+    }
+    if (data.regex !== undefined) {
+      await this.fillField(
+        this.definitionDialog.locator(SELECTORS.userAttributes.regexInput),
+        data.regex ?? ''
+      )
+    }
+    if (data.enumOptions !== undefined) {
+      await this.fillField(
+        this.definitionDialog.locator(SELECTORS.userAttributes.enumOptionsInput),
+        data.enumOptions === null ? '' : data.enumOptions.join('\n')
+      )
+    }
+    if (data.required !== undefined) {
+      await this.setSwitch(
+        this.definitionDialog.locator(SELECTORS.userAttributes.requiredSwitch),
+        data.required
+      )
+    }
+    if (data.multiValue !== undefined) {
+      await this.setSwitch(
+        this.definitionDialog.locator(SELECTORS.userAttributes.multiValueSwitch),
+        data.multiValue
+      )
+    }
+    if (data.selfEditable !== undefined) {
+      await this.setSwitch(
+        this.definitionDialog.locator(SELECTORS.userAttributes.selfEditableSwitch),
+        data.selfEditable
+      )
+    }
+    if (data.thirdPartyVisible !== undefined) {
+      await this.setSwitch(
+        this.definitionDialog.locator(SELECTORS.userAttributes.thirdPartyVisibleSwitch),
+        data.thirdPartyVisible
+      )
+    }
   }
 }

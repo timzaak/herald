@@ -9,7 +9,7 @@ PRD 文件保留独立主题，便于评审和追踪；规划、排期和端到�
 | 能力包 | 目标 | 应合并阅读的 PRD |
 |-------|------|------------------|
 | 租户与运营 | 创建、配置和运营 Realm | [Realm](core/realm.md)、[SaaS 自助注册开通 Realm](core/realm-create.md)、[Onboarding Guidance（自助开通强指引与首登引导）](core/realm-onboarding-guidance.md)、[Realm Settings](core/realm-settings.md)、[Realm 入口与会话隔离](core/frontend-realm-isolation.md)、[Dashboard](core/dashboard.md)、[Audit](core/audit.md) |
-| 用户生命周期与合规 | 用户从注册、资料维护到协议确认和注销 | [Users](core/users.md)、[会话管理/强制下线](core/kickoff-user.md)、[合规适配](core/legal-consent-account-deletion.md) |
+| 用户生命周期与合规 | 用户从注册、资料维护到协议确认和注销 | [Users](core/users.md)、[用户属性](core/user-attributes.md)、[会话管理/强制下线](core/kickoff-user.md)、[合规适配](core/legal-consent-account-deletion.md) |
 | 登录体验与品牌 | 提供统一、可品牌化且可本地化的认证入口 | [OAuth](auth/oauth.md)、[OpenID Connect](auth/openid-connect.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/ui-custom.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md) |
 | 强认证 | 配置并完成多因素或无密码认证 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
 | 授权与应用接入 | 管理 RBAC、Client App、API Key、组织级成员托管、SDK 与 Webhook 事件接入 | [权限管理](auth/permissions.md)、[组织授权](auth/org-authorization.md)、[Client App](integration/client-app.md)、[API Key 角色](integration/api-key-roles.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[MCP Server](integration/mcp-server.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
@@ -46,6 +46,7 @@ docs/
 | [realm-create.md](core/realm-create.md) | SaaS 自助注册开通 Realm | SaaS 自助注册访客, Admin Realm, Realm Admin |
 | [realm-onboarding-guidance.md](core/realm-onboarding-guidance.md) | Realm Onboarding Guidance（登录页自助开通强指引 + 管理员首登引导） | SaaS 自助注册访客, Realm Admin |
 | [users.md](core/users.md) | 用户管理 | Realm Admin, Regular User |
+| [user-attributes.md](core/user-attributes.md) | 用户属性（Realm 级声明式自定义用户属性：声明管理、三面读写、OIDC claim 暴露） | Realm Admin, Regular User, Third-Party App |
 | [kickoff-user.md](core/kickoff-user.md) | 会话管理 / 强制用户下线（查看与撤销用户活跃会话 + Forbidden 联动下线） | Realm Admin |
 | [realm-settings.md](core/realm-settings.md) | Realm 设置 | Realm Admin, Admin Realm |
 | [ui-custom.md](core/ui-custom.md) | White-label（Per-Realm 登录/注册及 Auth 流 UI 定制） | Realm Admin, Regular User |

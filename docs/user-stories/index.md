@@ -9,7 +9,7 @@
 | 能力包 | 连续旅程 | 用户故事文件 |
 |-------|----------|--------------|
 | 租户与运营 | 创建 Realm / 自助开通（含入口指引）→ 首登引导 → 配置 → Dashboard 运营 → 审计 | [Admin Realm](core/admin-realm.md)、[自助开通 Realm](core/realm-create.md)、[Welcome 邮件](core/welcome-email.md)、[自助开通指引与首登引导](core/realm-onboarding-guidance.md)、[Realm Admin](core/realm-admin.md)、[审计](core/audit.md)、[内置保护](core/builtin-protection.md) |
-| 用户生命周期与合规 | 注册/登录 → 资料维护 → 协议确认 → 账户注销 | [普通用户](core/regular-user.md)、[合规适配](core/legal-consent-account-deletion.md) |
+| 用户生命周期与合规 | 注册/登录 → 资料维护 → 协议确认 → 账户注销 | [普通用户](core/regular-user.md)、[用户属性](core/user-attributes.md)、[合规适配](core/legal-consent-account-deletion.md) |
 | 登录体验与品牌 | 第三方登录 → 品牌页面 → 自定义域名 → 多语言 | [OAuth 应用](auth/third-party-app.md)、[OpenID Connect](auth/openid-connect.md)、[OAuth 扩展](auth/oauth-extension.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/white-label.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md) |
 | 强认证 | 管理员配置 → 用户绑定 → 登录/恢复 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
 | 授权与应用接入 | RBAC 配置 → Client App/API Key → 组织级成员托管 → SDK 调用 → 自建用户 UI → Webhook 事件推送 | [Realm Admin](core/realm-admin.md)、[Client App 设置](auth/client-app-settings.md)、[组织授权](auth/org-authorization.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[MCP Server](integration/mcp-server.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
@@ -86,6 +86,12 @@
 | US-RU-014 | 自助注销账户（软删除） | Regular User | P0 | [core/legal-consent-account-deletion](core/legal-consent-account-deletion.md#故事-14自助注销账户软删除-us-ru-014) |
 | US-RU-015 | 登录时确认同意用户协议与隐私政策 | Regular User | P0 | [core/legal-consent-account-deletion](core/legal-consent-account-deletion.md#故事-15登录时确认同意用户协议与隐私政策-us-ru-015) |
 | US-RU-016 | 修改邮箱（自助更换登录邮箱） | Regular User | P1 | [core/regular-user](core/regular-user.md#故事-16修改邮箱自助更换登录邮箱-us-ru-016) |
+| US-UA-001 | Realm 管理员声明自定义用户属性 | Realm Admin | P0 | [core/user-attributes](core/user-attributes.md#故事-1realm-管理员声明自定义用户属性-us-ua-001) |
+| US-UA-002 | 管理员为用户维护属性值 | Realm Admin | P0 | [core/user-attributes](core/user-attributes.md#故事-2管理员为用户维护属性值-us-ua-002) |
+| US-UA-003 | 第三方后端通过 SDK 读写用户属性 | Third-Party App | P0 | [core/user-attributes](core/user-attributes.md#故事-3第三方后端通过-sdk-读写用户属性-us-ua-003) |
+| US-UA-004 | 第三方应用从登录凭证获取可见属性 | Third-Party App | P0 | [core/user-attributes](core/user-attributes.md#故事-4第三方应用从登录凭证获取可见属性-us-ua-004) |
+| US-UA-005 | 用户自助编辑属性 | Regular User | P1 | [core/user-attributes](core/user-attributes.md#故事-5用户自助编辑属性-us-ua-005) |
+| US-UA-006 | 通过 agent 查询用户属性 | Realm Admin | P2 | [core/user-attributes](core/user-attributes.md#故事-6通过-agent-查询用户属性-us-ua-006) |
 | US-WO-001 | WeChat OAuth Provider 配置 | Realm Admin | P1 | [auth/wechat-oauth](auth/wechat-oauth.md#故事-1wechat-oauth-provider-配置-us-wo-001) |
 | US-WO-002 | WeChat Mini Program Provider 配置 | Realm Admin | P1 | [auth/wechat-oauth](auth/wechat-oauth.md#故事-2wechat-mini-program-provider-配置-us-wo-002) |
 | US-WO-003 | 微信网站应用登录 | Regular User | P1 | [auth/wechat-oauth](auth/wechat-oauth.md#故事-3微信网站应用登录-us-wo-003) |
@@ -352,6 +358,7 @@
 | Welcome 邮件 | [core/welcome-email.md](core/welcome-email.md) | [Realm Settings PRD](/docs/prd/core/realm-settings.md), [SaaS 自助注册开通 Realm PRD](/docs/prd/core/realm-create.md) |
 | Realm Admin | [core/realm-admin.md](core/realm-admin.md), [core/builtin-protection.md](core/builtin-protection.md), [core/legal-consent-account-deletion.md](core/legal-consent-account-deletion.md) | [Users PRD](/docs/prd/core/users.md), [Permissions PRD](/docs/prd/auth/permissions.md), [Client Apps PRD](/docs/prd/integration/client-app.md), [Realm Settings PRD](/docs/prd/core/realm-settings.md), [Dashboard PRD](/docs/prd/core/dashboard.md), [API Key Roles PRD](/docs/prd/integration/api-key-roles.md), [Legal Consent PRD](/docs/prd/core/legal-consent-account-deletion.md) |
 | Regular User | [core/regular-user.md](core/regular-user.md), [core/legal-consent-account-deletion.md](core/legal-consent-account-deletion.md) | [Users PRD](/docs/prd/core/users.md), [OAuth PRD](/docs/prd/auth/oauth.md), [Legal Consent PRD](/docs/prd/core/legal-consent-account-deletion.md) |
+| 用户属性 | [core/user-attributes.md](core/user-attributes.md) | [用户属性 PRD](/docs/prd/core/user-attributes.md) |
 | i18n | [core/i18n.md](core/i18n.md) | [i18n PRD](/docs/prd/core/i18n.md) |
 | Audit | [core/audit.md](core/audit.md) | [Audit PRD](/docs/prd/core/audit.md) |
 | White-label | [core/white-label.md](core/white-label.md) | [White-label PRD](/docs/prd/core/ui-custom.md) |
