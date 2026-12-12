@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RoleSelector } from '@/components/shared/role-selector'
 import { useRealmId } from '@/stores/auth-store'
 import { adminRolesQueryOptions, adminUserRolesQueryOptions, queryKeys } from '@/data/query-options'
+import { useClientNames } from '@/data/use-client-names'
 import { updateUserRoles } from '@/lib/api-generated'
 import {
   Dialog,
@@ -30,6 +31,11 @@ export function UserRolesDialog({ open, onOpenChange, userId, userEmail }: UserR
 
   // Fetch available roles
   const { data: rolesData, isLoading: isLoadingRoles } = useQuery(adminRolesQueryOptions(realmId))
+
+  // Client display names for grouping third-party client roles; a failure
+  // (e.g. no clients.view) degrades to raw clientId headings, not an error.
+  // Fetched only while the dialog is open.
+  const clientNames = useClientNames(realmId, open)
 
   // Fetch user's current roles using admin API
   const { data: userRolesResponse, isLoading: isLoadingUserRoles } = useQuery({
@@ -109,6 +115,7 @@ export function UserRolesDialog({ open, onOpenChange, userId, userEmail }: UserR
                 onChange={handleRoleChange}
                 disabled={isSaving}
                 placeholder={m['users.manage_roles_select_placeholder']()}
+                clientNames={clientNames}
               />
               <p className="mt-2 text-xs text-muted-foreground">{m['users.manage_roles_help']()}</p>
             </div>

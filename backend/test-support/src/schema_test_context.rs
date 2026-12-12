@@ -212,7 +212,7 @@ impl AsyncTestContext for SchemaTestContext {
         ));
 
         // Build the user-role repository ahead of the subscription service so
-        // the subscription ImmediateCancel role revoke (BE-D05 / design §5.5)
+        // the subscription ImmediateCancel role revoke (BE-D05)
         // can be wired in at construction time.
         let user_role_repository =
             Arc::new(PostgresUserRoleRepository::new(pool_with_schema.clone()));
@@ -229,6 +229,21 @@ impl AsyncTestContext for SchemaTestContext {
         let webhook_publisher: Arc<
             dyn herald_core::domain::webhook_outbound::OutboundEventPublisher,
         > = webhook_outbound_service.clone();
+
+        // User-attribute service (user-attributes): definition face + the
+        // three value surfaces, on the same schema-scoped pool.
+        let user_attribute_service = Arc::new(
+            herald_core::domain::user_attributes::UserAttributeService::new(
+                Arc::new(
+                    herald_core::infrastructure::user_attributes::
+                        PostgresUserAttributeRepository::new(Arc::new(pool_with_schema.clone())),
+                ),
+                user_repository.clone(),
+                Arc::new(herald_core::infrastructure::audit::PostgresAuditEventRepository::new(
+                    sea_conn.clone(),
+                )),
+            ),
+        );
 
         // Create subscription service
         let subscription_service = Arc::new(
@@ -340,6 +355,7 @@ impl AsyncTestContext for SchemaTestContext {
             http_client: reqwest::Client::new(),
             redis_manager: redis_manager.clone(), // NEW: 使用 RedisConnectionManager
             webhook_outbound: webhook_outbound_service,
+            user_attribute_service,
             billing_repository: billing_repository.clone(),
             invoice_repository: Arc::new(
                 herald_core::infrastructure::billing::PostgresInvoiceRepository::new(

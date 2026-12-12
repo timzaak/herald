@@ -1,6 +1,3 @@
-// =============================================================================
-// MCP Server Scenario Tests (OAuth user-credential era)
-// =============================================================================
 //
 // End-to-end coverage of the /mcp/{realmId} endpoint after the API-Key -> OAuth
 // migration: a real rmcp client transport (Streamable HTTP) drives a real
@@ -30,8 +27,6 @@
 // schema-isolated context.
 //
 // Reference: docs/user-stories/integration/mcp-server.md
-//
-// =============================================================================
 
 use axum::{
     body::Body,
@@ -55,19 +50,14 @@ use crate::tests::helpers::oauth_pkce_helpers::{
     compute_code_challenge, extract_auth_code_from_redirect, generate_code_verifier,
     generate_state, login_with_oauth, oauth_authorize, oauth_token_exchange,
 };
+use crate::tests::helpers::rbac_helpers::grant_mcp_user_permission;
 use crate::tests::helpers::subscription_test_helpers::create_test_subscription_for_user;
 use crate::tests::helpers::test_setup_helpers::{create_test_user, login_user};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use herald_core::domain::authentication::BrowserTokenService;
-use herald_core::domain::authorization::permission_service::PermissionService;
-use herald_core::domain::authorization::principal_types;
 use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 type McpClient = RunningService<RoleClient, ()>;
-
-// =============================================================================
-// Local helpers
-// =============================================================================
 
 /// Spawn the full production router (create_api_routes) on an ephemeral
 /// loopback port and return the MCP base URL (`http://{addr}/mcp`). The rmcp
@@ -219,71 +209,6 @@ fn www_authenticate(response: &rmcp_test_reqwest::Response) -> String {
         .to_string()
 }
 
-/// Grant ONE permission to a USER principal via a dedicated role (the tool
-/// layer checks RBAC on the OAuth user, never on an API key) and drop the
-/// user's cached role bindings so the grant is visible immediately.
-async fn grant_mcp_user_permission(
-    ctx: &TestContext,
-    user_id: uuid::Uuid,
-    resource: &str,
-    action: &str,
-) {
-    let role_uuid = uuid::Uuid::now_v7();
-    // roles.name is unique per (realm, client_id); the suffix uses the UUIDv7
-    // random tail because its leading chars encode the timestamp and collide
-    // for same-millisecond generations.
-    sqlx::query(
-        "INSERT INTO roles (id, name, description, realm_id, client_id, is_builtin)
-         VALUES ($1, $2, $3, $4, $5, false)",
-    )
-    .bind(role_uuid)
-    .bind(format!(
-        "mcp-user-role-{}-{}-{}",
-        resource,
-        action,
-        &role_uuid.to_string()[24..]
-    ))
-    .bind(format!("MCP test role for {}.{}", resource, action))
-    .bind(&ctx._realm_id)
-    .bind(&ctx._client_id)
-    .execute(&ctx._app_state.pool)
-    .await
-    .expect("Failed to create MCP test role");
-
-    sqlx::query(
-        "INSERT INTO role_policies (id, role_id, realm_id, resource, action)
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(uuid::Uuid::now_v7())
-    .bind(role_uuid)
-    .bind(&ctx._realm_id)
-    .bind(resource)
-    .bind(action)
-    .execute(&ctx._app_state.pool)
-    .await
-    .expect("Failed to add policy to MCP test role");
-
-    sqlx::query(
-        "INSERT INTO user_roles (id, user_id, role_id, realm_id, client_id, principal_type, principal_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $2::text)",
-    )
-    .bind(uuid::Uuid::now_v7())
-    .bind(user_id)
-    .bind(role_uuid)
-    .bind(&ctx._realm_id)
-    .bind(&ctx._client_id)
-    .bind(principal_types::USER)
-    .execute(&ctx._app_state.pool)
-    .await
-    .expect("Failed to bind MCP test role to user");
-
-    let _ = ctx
-        ._app_state
-        .permission_checker
-        .invalidate_user_role_cache(&ctx._realm_id, &user_id.to_string())
-        .await;
-}
-
 async fn seed_audit_event(ctx: &TestContext, category: &str, action: &str, actor_id: &str) {
     sqlx::query(
         "INSERT INTO audit_events (id, realm_id, category, action, actor_id, target_type, target_id, result, created_at)
@@ -382,10 +307,6 @@ async fn set_herald_mcp_enabled(
     );
 }
 
-// =============================================================================
-// Scenario 1: connection + tools/list (US-MCP-001)
-// =============================================================================
-
 // Given a user holding all four MCP scopes (and NO admin RBAC roles),
 // When an agent client connects and lists tools,
 // Then the handshake succeeds and exactly the nine read-only tools are
@@ -433,10 +354,6 @@ async fn mcp_connect_lists_all_nine_tools(ctx: &mut TestContext) {
 
     let _ = client.close().await;
 }
-
-// =============================================================================
-// Scenario 2: 401 challenge states (US-MCP-001, bidirectional isolation)
-// =============================================================================
 
 // Given the MCP face accepts ONLY OAuth MCP tokens,
 // When raw HTTP POSTs arrive with (a) no credential, (b) a forged token,
@@ -585,10 +502,6 @@ async fn mcp_unknown_realm_returns_404(ctx: &mut TestContext) {
     assert_eq!(body["error"], "not_found");
 }
 
-// =============================================================================
-// Scenario 3: scope preflight + strict envelope (US-MCP-008)
-// =============================================================================
-
 // Given a token carrying ONLY mcp:profile:read,
 // When get_my_points_balance is called,
 // Then the transport rejects it with the RFC 6750 insufficient_scope
@@ -693,10 +606,6 @@ async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestCo
 
     let _ = client.close().await;
 }
-
-// =============================================================================
-// Scenario 4: admin-face RBAC — view suffices (US-MCP-002)
-// =============================================================================
 
 // Given a user whose ONLY permission is users.view (no manage, no other
 // resources),
@@ -1054,10 +963,6 @@ async fn mcp_self_tools_are_scope_gated_and_reject_user_id_arguments(ctx: &mut T
     let _ = client.close().await;
 }
 
-// =============================================================================
-// Scenario 5: V6 admin output surfaces (US-MCP-003, US-MCP-004)
-// =============================================================================
-
 // Given a points.view-only viewer (NOT the target, and without
 // points.manage) and a seeded target wallet with a recharge and a consume,
 // When the balance and transactions of the TARGET are queried,
@@ -1405,10 +1310,6 @@ async fn mcp_my_subscriptions_lifecycle_and_page_independent_summary(ctx: &mut T
 
     let _ = client.close().await;
 }
-
-// =============================================================================
-// Scenario 6: V5 lifecycle — refresh, reuse detection, bindings
-// =============================================================================
 
 // Given a full-chain MCP family,
 // When the standard refresh grant runs,
@@ -1807,10 +1708,6 @@ async fn mcp_user_family_revocation_kills_credentials(ctx: &mut TestContext) {
     assert_eq!(body["error"], "invalid_grant");
 }
 
-// =============================================================================
-// Scenario 7: V3 isolation — MCP credentials on browser faces (reverse)
-// =============================================================================
-
 // Given a valid MCP access token,
 // When it is presented as a Bearer credential on browser-facing endpoints
 // (session status, the points REST surface, change-email, OIDC userinfo,
@@ -2028,10 +1925,6 @@ async fn mcp_permission_probes_do_not_introspect_mcp_tokens(ctx: &mut TestContex
         "the ext probe must not reveal who owns the MCP token: {probe}"
     );
 }
-
-// =============================================================================
-// Scenario 8: per-user rate limit + body ceiling
-// =============================================================================
 
 // Given the per-user MCP quota of 60 requests / 60s (keyed by the
 // AUTHENTICATED user, so quotas never leak across users),

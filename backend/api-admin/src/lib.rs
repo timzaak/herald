@@ -8,6 +8,7 @@ pub mod client_apps;
 pub mod dashboard;
 pub mod permission;
 pub mod role_definitions;
+pub mod user_attributes;
 pub mod webhooks;
 
 // Re-export router functions for use by the main api crate
@@ -71,6 +72,12 @@ pub use admin::admin_router_with_middleware;
         crate::api_keys::rotate::rotate_api_key,
         crate::api_keys::roles::get_api_key_roles,
         crate::api_keys::roles::update_api_key_roles,
+        crate::user_attributes::list_user_attribute_definitions,
+        crate::user_attributes::create_user_attribute_definition,
+        crate::user_attributes::update_user_attribute_definition,
+        crate::user_attributes::delete_user_attribute_definition,
+        crate::admin::admin_users::attributes::get_user_attributes,
+        crate::admin::admin_users::attributes::set_user_attributes,
         crate::webhooks::list_webhook_subscriptions,
         crate::webhooks::create_webhook_subscription,
         crate::webhooks::get_webhook_subscription,
@@ -125,6 +132,14 @@ pub use admin::admin_router_with_middleware;
         herald_api_base::application::http::common::pagination::PaginationMeta,
         herald_api_base::application::http::server::api_entities::PageResponse<crate::client_apps::types::ClientAppItem>,
         herald_api_base::application::http::server::api_entities::PageResponse<crate::api_keys::types::ApiKeyListItem>,
+        crate::user_attributes::UserAttributeDefinitionDto,
+        crate::user_attributes::UserAttributeDefinitionsDto,
+        crate::user_attributes::CreateUserAttributeDefinitionRequest,
+        crate::user_attributes::UpdateUserAttributeDefinitionRequest,
+        crate::admin::admin_users::attributes::UserAttributeEntryDto,
+        crate::admin::admin_users::attributes::UserAttributesDto,
+        crate::admin::admin_users::attributes::AttributeValueWire,
+        crate::admin::admin_users::attributes::SetUserAttributesRequest,
         crate::webhooks::CreateWebhookSubscriptionRequest,
         crate::webhooks::UpdateWebhookSubscriptionRequest,
         crate::webhooks::SetWebhookSubscriptionStatusRequest,

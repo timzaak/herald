@@ -27,6 +27,7 @@ import { WhiteLabelConfigForm as WhiteLabelConfigFormComponent } from '@/compone
 import { CustomDomainConfigForm as CustomDomainConfigFormComponent } from '@/components/realm-config/custom-domain-config-form'
 import { ProviderConfigPage } from '@/components/oauth-config/provider-config-page'
 import { LegalAgreementTab } from '@/components/settings/LegalAgreementTab'
+import { UserAttributesPanel } from '@/components/settings/user-attributes-panel'
 import { useAuth } from '@/hooks/use-auth'
 import { ADMIN_REALM_ID, PERMISSION } from '@/lib/constants/auth-constants'
 import { toast } from 'sonner'
@@ -794,6 +795,9 @@ export function SettingsPage() {
           <TabsTrigger value="providers" data-testid="providers-tab">
             {m['settings.tab_providers']()}
           </TabsTrigger>
+          <TabsTrigger value="user-attributes" data-testid="user-attributes-tab">
+            {m['settings.tab_user_attributes']()}
+          </TabsTrigger>
           <TabsTrigger value="legal" data-testid="legal-tab">
             {m['settings.legal.tab_legal']()}
           </TabsTrigger>
@@ -904,6 +908,9 @@ export function SettingsPage() {
           <ProviderConfigPage realmId={realmId} />
         </TabsContent>
 
+        <TabsContent value="user-attributes">
+          <UserAttributesPanel realmId={realmId} canManage={canUpdateConfig} />
+        </TabsContent>
         <TabsContent value="legal">
           <LegalAgreementTab realmId={realmId} canManage={canUpdateConfig} />
         </TabsContent>

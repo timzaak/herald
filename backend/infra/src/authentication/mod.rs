@@ -377,12 +377,30 @@ impl RedisBrowserTokenService {
             .collect()
     }
 
+    /// The frozen scope set that marks a consent-restricted browser family
+    /// (see create_consent_restricted_token_family). Consent is enforced
+    /// purely through this set — there is no separate marker column — so
+    /// scope backfill treats an exact match as "do not widen". If a future
+    /// consent variant freezes a different set, update it there AND here.
+    fn consent_restricted_scopes() -> HashSet<CredentialScope> {
+        use CredentialScope::*;
+        [ProfileRead, DeleteAccount, Logout].into_iter().collect()
+    }
+
+    fn is_consent_restricted_set(scopes: &HashSet<CredentialScope>) -> bool {
+        scopes == &Self::consent_restricted_scopes()
+    }
+
     fn custom_user_ui_scopes() -> HashSet<CredentialScope> {
         use CredentialScope::*;
         [
             FeatureRead,
             ProfileRead,
             ProfileWriteNickname,
+            // Self-service user-attribute writes are classified for the
+            // third-party portal face too (same face as the first-party
+            // profile page). Consent-restricted sessions never hold it.
+            ProfileWriteAttributes,
             ChangePassword,
             DeleteAccount,
             TotpManage,
@@ -408,6 +426,8 @@ impl RedisBrowserTokenService {
             FeatureRead,
             ProfileRead,
             ProfileWriteNickname,
+            // Self-service user-attribute writes: first-party profile page face.
+            ProfileWriteAttributes,
             ChangePassword,
             ChangeEmail,
             DeleteAccount,
@@ -443,13 +463,12 @@ impl RedisBrowserTokenService {
         user_agent: Option<String>,
         client_ip: Option<String>,
     ) -> Result<BrowserTokenSet, CoreError> {
-        use CredentialScope::*;
         self.create_family(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
             CredentialClass::CustomUserUi,
-            [ProfileRead, DeleteAccount, Logout].into_iter().collect(),
+            Self::consent_restricted_scopes(),
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -723,7 +742,22 @@ impl RedisBrowserTokenService {
             user_id: current.user_id.clone(),
             family_id: current.family_id,
             credential_class: family.credential_class,
-            allowed_scopes: family.allowed_scopes,
+            // Backfill scopes added by later releases (e.g.
+            // ProfileWriteAttributes): the family record froze its scope set
+            // at creation, so pre-upgrade sessions would 403 on the new
+            // endpoints until they re-logged-in. Union with the current
+            // server-curated set — strictly additive, never per-client.
+            // Consent-restricted families are exempt: their frozen set IS
+            // the consent boundary ("refusal must not grant application
+            // access"), so backfilling would trade it for the full portal
+            // scope list on the very first refresh.
+            allowed_scopes: {
+                let mut scopes = family.allowed_scopes;
+                if !Self::is_consent_restricted_set(&scopes) {
+                    scopes.extend(Self::custom_user_ui_scopes());
+                }
+                scopes
+            },
             audience: family.audience,
             mcp_token_generation: family.mcp_token_generation,
             expires_at: now + Duration::seconds(access_ttl as i64),
@@ -860,6 +894,12 @@ impl RedisBrowserTokenService {
             user_id: current.user_id.clone(),
             family_id: current.family_id,
             credential_class: CredentialClass::Mcp,
+            // MCP families never backfill: the creation-time guard
+            // (create_mcp_token_family) rejects anything beyond the four
+            // mcp read scopes, and the family record is the trusted scope
+            // source for the refreshed access token — widening here would
+            // hand browser capabilities to a credential class that by
+            // definition never holds them.
             allowed_scopes: family.allowed_scopes.clone(),
             audience: Some(family_audience.clone()),
             mcp_token_generation: Some(family_generation),

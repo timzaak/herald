@@ -24,6 +24,8 @@ use [`herald-auth-web`](../web) instead.
 - **Points system** — check balance, consume points with idempotency support,
   grant points to explicit Credit Buckets
 - **Realm / user / client-app administration** over the external API
+- **User attributes** — read every declared realm attribute with a user's
+  values, merge-write values (`getUserAttributes` / `setUserAttributes`)
 - ESM + CommonJS dual build, async/await native, optional `withHttpTimeout`
 
 ## Install
@@ -99,6 +101,37 @@ const orgCheck = await client.checkOrgPermission('realm-id', org.id, {
 })
 console.log('org allowed:', orgCheck.member && orgCheck.allowed)
 ```
+
+### User Attributes
+
+Reads return every **declared** attribute of the realm together with the
+target user's values — visibility flags never filter this
+permission-granted surface; your API Key's `users.view` / `users.manage`
+is the gate. Writes are merge semantics: provided keys replace their
+attribute's values, omitted keys stay untouched, and the whole call is
+all-or-nothing:
+
+```ts
+const attrs = await client.getUserAttributes('realm-id', 'user-id')
+for (const entry of attrs.attributes) {
+  console.log(entry.name, entry.values)
+}
+
+await client.setUserAttributes('realm-id', 'user-id', {
+  attributes: {
+    plan: 'pro', // single value
+    tags: ['vip', 'beta'], // multi value
+    deprecatedNote: null, // clears (an empty array clears too)
+  },
+})
+```
+
+A rejected write throws a `HeraldSdkError` with `code: 'api-error'` and
+`status: 400`; its `body` is the raw response text and names the attribute
+and the error code (`attribute_undeclared` for an undeclared name,
+`attribute_validation_failed` with per-field details for an invalid value).
+The SDK performs no client-side allow-list — the server is the single
+gate, and the rejection is loud, never silently dropped.
 
 ### Outbound Webhooks
 

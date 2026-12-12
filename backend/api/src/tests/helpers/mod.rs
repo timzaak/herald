@@ -31,6 +31,7 @@ pub mod rbac_helpers;
 pub mod subscription_test_helpers;
 #[cfg(test)]
 pub mod test_setup_helpers;
+pub mod user_attribute_helpers;
 pub mod user_helpers;
 pub mod webhook_helpers;
 pub mod wechat_mocks;

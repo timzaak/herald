@@ -27,6 +27,13 @@ pub struct OidcUserInfoResponse {
     pub email_verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// Flat user-attribute claims (user-attributes): the same read, same
+    /// values as the id_token (single shared lookup — the two identity
+    /// surfaces cannot drift). Only third-party-visible attributes with
+    /// values enter; empty maps serialize to nothing, so realms without
+    /// visible attribute values keep the exact pre-attribute response.
+    #[serde(flatten, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[utoipa::path(
@@ -81,9 +88,14 @@ pub async fn oidc_userinfo(
         return Err(ApiError::unauthorized("invalid bearer token"));
     }
 
-    // nickname comes from the same shared lookup the id_token uses, so the
-    // two identity surfaces cannot drift.
-    let nickname = crate::oidc_id_token::profile_nickname(&state, user).await?;
+    // The profile row and the third-party-visible attribute claims are
+    // independent reads — fetch them concurrently instead of paying two
+    // serial DB round-trips on the userinfo path (same pattern as the
+    // authorization-code exchange in token.rs).
+    let (nickname, attribute_claims) = tokio::try_join!(
+        crate::oidc_id_token::profile_nickname(&state, user),
+        crate::oidc_id_token::third_party_attribute_claims(&state, user)
+    )?;
 
     tracing::debug!(realm_id = %realm_id, user_id = %user.id, "OIDC userinfo served");
 
@@ -96,6 +108,7 @@ pub async fn oidc_userinfo(
             email: user.email.clone(),
             email_verified: crate::oidc_id_token::email_verified_from_status(&user.status),
             nickname,
+            attributes: attribute_claims,
         }),
     )
         .into_response())

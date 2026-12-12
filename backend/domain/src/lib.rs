@@ -35,6 +35,7 @@ pub mod security_constants;
 pub mod telemetry;
 pub mod totp_key_management;
 pub mod user;
+pub mod user_attributes;
 pub mod user_passkey;
 pub mod user_totp;
 pub mod webhook_outbound;

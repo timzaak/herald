@@ -30,6 +30,8 @@ hex = { workspace = true }
 # E.164 phone normalization/masking (phone login). Same 0.3-line lock note as
 # the workspace declaration.
 phonenumber = { workspace = true }
+# User-attribute value regex validation (RE2 semantics).
+regex = { workspace = true }
 mockall = { workspace = true }
 utoipa = { workspace = true, features = ["uuid", "chrono"] }
 validator = { workspace = true, features = ["derive"] }

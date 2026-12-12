@@ -48,6 +48,12 @@ export const AUDIT_ACTION_LABELS: Record<string, () => string> = {
   'agreement.consent': () => m['audit.action_agreement_consent'](),
   'agreement.published': () => m['audit.action_agreement_published'](),
   'agreement.reverted': () => m['audit.action_agreement_reverted'](),
+  'user_attribute_definition.create': () => m['audit.action_user_attribute_definition_create'](),
+  'user_attribute_definition.update': () => m['audit.action_user_attribute_definition_update'](),
+  'user_attribute_definition.delete': () => m['audit.action_user_attribute_definition_delete'](),
+  'user_attribute.admin_set': () => m['audit.action_user_attribute_admin_set'](),
+  'user_attribute.ext_set': () => m['audit.action_user_attribute_ext_set'](),
+  'user_attribute.self_set': () => m['audit.action_user_attribute_self_set'](),
 }
 
 /** Return the localized action name, falling back to the raw string if unmapped. */

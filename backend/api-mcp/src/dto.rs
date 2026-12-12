@@ -19,10 +19,6 @@ pub const DEFAULT_PAGE: u64 = 1;
 pub const DEFAULT_PAGE_SIZE: u64 = 20;
 pub const MAX_PAGE_SIZE: u64 = 100;
 
-// ============================================================================
-// Input DTOs (schemars derives become the MCP tool input schemas)
-// ============================================================================
-
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueryUsersInput {
@@ -123,10 +119,6 @@ pub struct MySubscriptionsInput {
 #[serde(deny_unknown_fields)]
 pub struct NoInput {}
 
-// ============================================================================
-// Output DTOs (minimal field surfaces — see each tool's mapping notes)
-// ============================================================================
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserItem {
@@ -136,6 +128,24 @@ pub struct UserItem {
     /// Numeric status: 0=wait_verified, 1=normal, 2=forbidden, 3=deleted.
     pub status: i32,
     pub created_at: String,
+    /// Declared realm attributes with this user's values (user-attributes).
+    /// Present ONLY on the single-user detail branch of query_users and on
+    /// get_my_profile; the list branch keeps it absent (field minimization
+    /// — the list response must not swell with per-user attribute data).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<Vec<McpUserAttribute>>,
+}
+
+/// Minimal per-attribute rendering an agent needs: name, display name,
+/// current values. Validators and visibility switches stay off this face
+/// (field minimization; full rendering lives on the admin/ext APIs).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpUserAttribute {
+    pub name: String,
+    pub display_name: String,
+    /// The user's current values; empty = unset.
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -257,10 +267,6 @@ pub struct MySubscriptionsPage {
     pub page_size: u64,
     pub total: u64,
 }
-
-// ============================================================================
-// Argument normalization helpers
-// ============================================================================
 
 /// Normalize tool-facing pagination: 1-based, page<1 rejected (agent should
 /// self-correct rather than silently read a different page), pageSize clamped

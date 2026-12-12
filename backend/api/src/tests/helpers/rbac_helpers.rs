@@ -1,7 +1,3 @@
-// =============================================================================
-// 通用 RBAC 辅助函数
-// =============================================================================
-
 #![allow(dead_code)]
 
 use crate::application::http::role_definitions::types::{RoleCreateRequest, RoleResponse};
@@ -15,10 +11,6 @@ use herald_core::domain::authorization::principal_types;
 use serde_json::json;
 use tower::ServiceExt;
 
-/// ============================================================================
-/// 角色定义管理
-/// ============================================================================
-///
 /// 创建角色定义
 ///
 /// **返回**: role_id (String)
@@ -144,5 +136,70 @@ pub async fn grant_single_permission(
         ._app_state
         .permission_checker
         .invalidate_user_role_cache(&ctx._realm_id, user_id)
+        .await;
+}
+
+/// Grant ONE permission to a USER principal via a dedicated role (the tool
+/// layer checks RBAC on the OAuth user, never on an API key) and drop the
+/// user's cached role bindings so the grant is visible immediately.
+pub(crate) async fn grant_mcp_user_permission(
+    ctx: &TestContext,
+    user_id: uuid::Uuid,
+    resource: &str,
+    action: &str,
+) {
+    let role_uuid = uuid::Uuid::now_v7();
+    // roles.name is unique per (realm, client_id); the suffix uses the UUIDv7
+    // random tail because its leading chars encode the timestamp and collide
+    // for same-millisecond generations.
+    sqlx::query(
+        "INSERT INTO roles (id, name, description, realm_id, client_id, is_builtin)
+         VALUES ($1, $2, $3, $4, $5, false)",
+    )
+    .bind(role_uuid)
+    .bind(format!(
+        "mcp-user-role-{}-{}-{}",
+        resource,
+        action,
+        &role_uuid.to_string()[24..]
+    ))
+    .bind(format!("MCP test role for {}.{}", resource, action))
+    .bind(&ctx._realm_id)
+    .bind(&ctx._client_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to create MCP test role");
+
+    sqlx::query(
+        "INSERT INTO role_policies (id, role_id, realm_id, resource, action)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(role_uuid)
+    .bind(&ctx._realm_id)
+    .bind(resource)
+    .bind(action)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to add policy to MCP test role");
+
+    sqlx::query(
+        "INSERT INTO user_roles (id, user_id, role_id, realm_id, client_id, principal_type, principal_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $2::text)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(user_id)
+    .bind(role_uuid)
+    .bind(&ctx._realm_id)
+    .bind(&ctx._client_id)
+    .bind(principal_types::USER)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to bind MCP test role to user");
+
+    let _ = ctx
+        ._app_state
+        .permission_checker
+        .invalidate_user_role_cache(&ctx._realm_id, &user_id.to_string())
         .await;
 }

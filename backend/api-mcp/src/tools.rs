@@ -74,13 +74,69 @@ fn enum_str<T: Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-fn user_item(user: herald_core::domain::user::User) -> dto::UserItem {
+fn user_item(
+    user: herald_core::domain::user::User,
+    attributes: Option<Vec<dto::McpUserAttribute>>,
+) -> dto::UserItem {
     dto::UserItem {
         id: user.id.to_string(),
         email: user.email,
         nickname: user.nickname,
         status: i16::from(user.status) as i32,
         created_at: user.created_at.to_rfc3339(),
+        attributes,
+    }
+}
+
+/// Render realm attribute entries as the minimal MCP per-attribute view.
+fn mcp_attributes(
+    entries: Vec<herald_core::domain::user_attributes::UserAttributeEntry>,
+) -> Vec<dto::McpUserAttribute> {
+    entries
+        .into_iter()
+        .map(|entry| dto::McpUserAttribute {
+            name: entry.name,
+            display_name: entry.display_name,
+            values: entry.values,
+        })
+        .collect()
+}
+
+/// Attribute read for a tool. Returns the raw domain error so callers can
+/// keep the user-lookup error contract deterministic (see
+/// map_user_attribute_error): for an unknown/undeclared target both the
+/// user lookup and the attribute read fail with UserNotFound, and whichever
+/// wins a concurrent join must surface the same not_found.
+async fn tool_user_attributes(
+    state: &AppState,
+    realm_id: &str,
+    user_id: uuid::Uuid,
+    surface: herald_core::domain::user_attributes::AttributeSurface,
+) -> Result<Vec<dto::McpUserAttribute>, herald_core::domain::user_attributes::UserAttributeError> {
+    state
+        .user_attribute_service
+        .read_user_attributes(realm_id, user_id, surface)
+        .await
+        .map(mcp_attributes)
+}
+
+/// Map a user-attribute read failure to a tool error. A missing target is
+/// the same condition the user lookup reports — it surfaces as not_found
+/// (identical wording) so the two failure paths of query_users' joined
+/// reads agree; every other failure is internal (DB) — the raw domain error
+/// goes to tracing only, per the MCP error contract.
+fn map_user_attribute_error(
+    error: herald_core::domain::user_attributes::UserAttributeError,
+    user_id: uuid::Uuid,
+) -> ToolError {
+    match error {
+        herald_core::domain::user_attributes::UserAttributeError::UserNotFound => {
+            ToolError::not_found(format!("User {user_id} was not found in this realm."))
+        }
+        other => {
+            tracing::error!(%other, user_id = %user_id, "MCP user-attribute read failed");
+            ToolError::internal()
+        }
     }
 }
 
@@ -191,7 +247,10 @@ impl HeraldMcpService {
     #[tool(
         description = "List or look up users in your Herald realm. Omit 'userId' to page \
         through all users (optionally filtered by exact 'email'); provide 'userId' (UUID) \
-        to fetch a single user's detail. Requires the users.view permission. User status \
+        to fetch a single user's detail, which includes the realm's declared custom \
+        attributes and this user's values for them (every declared attribute — \
+        visibility flags do not filter this permission-granted face). The list view \
+        carries no attribute data. Requires the users.view permission. User status \
         codes: 0=wait_verified, 1=normal, 2=forbidden, 3=deleted."
     )]
     async fn query_users(
@@ -211,15 +270,32 @@ impl HeraldMcpService {
 
             if let Some(user_id) = input.user_id.as_deref() {
                 let uuid = dto::parse_uuid("userId", user_id)?;
-                let user = self
-                    .state
-                    .service
-                    .user_service()
-                    .get_user(identity.clone(), uuid)
-                    .await
-                    .map_err(|e| map_user_lookup_error(e, user_id))?;
+                // Single-user detail: attribute values ride along (Admin
+                // face = every declared attribute, DEC-user-attributes-006).
+                // User lookup and attribute reads are independent — join
+                // them instead of paying two serial DB round-trips.
+                let (user, attributes) = tokio::try_join!(
+                    async {
+                        self.state
+                            .service
+                            .user_service()
+                            .get_user(identity.clone(), uuid)
+                            .await
+                            .map_err(|e| map_user_lookup_error(e, user_id))
+                    },
+                    async {
+                        tool_user_attributes(
+                            &self.state,
+                            &realm_id,
+                            uuid,
+                            herald_core::domain::user_attributes::AttributeSurface::Admin,
+                        )
+                        .await
+                        .map_err(|e| map_user_attribute_error(e, uuid))
+                    },
+                )?;
                 Ok(dto::UsersPage {
-                    users: vec![user_item(user)],
+                    users: vec![user_item(user, Some(attributes))],
                     page,
                     page_size,
                     total: 1,
@@ -241,7 +317,9 @@ impl HeraldMcpService {
                     .await
                     .map_err(|e| map_core_error(e, "users.view"))?;
                 Ok(dto::UsersPage {
-                    users: users.into_iter().map(user_item).collect(),
+                    // List branch: no attribute data — the list response
+                    // stays minimal (field minimization contract).
+                    users: users.into_iter().map(|u| user_item(u, None)).collect(),
                     page,
                     page_size,
                     total: total.max(0) as u64,
@@ -472,8 +550,10 @@ impl HeraldMcpService {
     // The scope gate ran in the transport preflight; the marker check below
     // guards against drift.
 
-    #[tool(description = "Get your own account profile. Requires the \
-        mcp:profile:read scope (granted by default on MCP authorization).")]
+    #[tool(description = "Get your own account profile, including the \
+        realm's self-service editable custom attributes and your values for \
+        them. Requires the mcp:profile:read scope (granted by default on MCP \
+        authorization).")]
     async fn get_my_profile(
         &self,
         Extension(parts): Extension<Parts>,
@@ -483,7 +563,16 @@ impl HeraldMcpService {
         let identity = identity_from_parts(&parts)?;
         let result: Result<dto::UserItem, ToolError> = async {
             let user = identity.as_user().ok_or_else(ToolError::internal)?;
-            Ok(user_item(user.clone()))
+            // Self face: only self-editable attributes (server-filtered).
+            let attributes = tool_user_attributes(
+                &self.state,
+                &user.realm_id,
+                user.id,
+                herald_core::domain::user_attributes::AttributeSurface::SelfFace,
+            )
+            .await
+            .map_err(|e| map_user_attribute_error(e, user.id))?;
+            Ok(user_item(user.clone(), Some(attributes)))
         }
         .await;
 

@@ -7,9 +7,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { BuiltinBadge } from '@/components/shared/builtin-badge'
 import { Edit, Trash2, Shield } from 'lucide-react'
 import type { RoleResponse, PermissionResponse } from '@/lib/api-generated'
+import { ADMIN_WEB_CONSOLE_CLIENT_ID } from '@/lib/constants/auth-constants'
 import { EditRoleDialog } from './edit-role-dialog'
 import { DeleteRoleDialog } from './delete-role-dialog'
 import { RolePermissionsDialog } from './role-permissions-dialog'
@@ -23,6 +25,8 @@ interface RoleTableProps {
   roles: RoleResponse[]
   isLoading: boolean
   error: unknown
+  /** clientId → display name for the client column; unknown clients show the raw id. */
+  clientNames?: Record<string, string>
   /**
    * `roles.manage` gate (permissions.md §6 按钮级控制): with view-only access
    * the list still renders but the create/edit/delete actions stay disabled.
@@ -43,6 +47,7 @@ export function RoleTable({
   error,
   canManage,
   canManagePermissions,
+  clientNames,
 }: RoleTableProps) {
   const realmId = useRealmId()
   const editDialog = useDialogManager<RoleResponse>()
@@ -71,6 +76,7 @@ export function RoleTable({
           <TableHeader>
             <TableRow>
               <TableHead>{m['roles.table_name']()}</TableHead>
+              <TableHead>{m['roles.table_client']()}</TableHead>
               <TableHead>{m['roles.table_description']()}</TableHead>
               <TableHead>{m['roles.table_permissions']()}</TableHead>
               <TableHead className="text-right">{m['roles.table_actions']()}</TableHead>
@@ -78,7 +84,7 @@ export function RoleTable({
           </TableHeader>
           <TableBody>
             <TableRow>
-              <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+              <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
                 {m['roles.loading']()}
               </TableCell>
             </TableRow>
@@ -95,6 +101,7 @@ export function RoleTable({
           <TableHeader>
             <TableRow>
               <TableHead>{m['roles.table_name']()}</TableHead>
+              <TableHead>{m['roles.table_client']()}</TableHead>
               <TableHead>{m['roles.table_description']()}</TableHead>
               <TableHead>{m['roles.table_permissions']()}</TableHead>
               <TableHead className="text-right">{m['roles.table_actions']()}</TableHead>
@@ -102,7 +109,7 @@ export function RoleTable({
           </TableHeader>
           <TableBody>
             <TableRow>
-              <TableCell colSpan={4} className="text-center py-8 text-destructive">
+              <TableCell colSpan={5} className="text-center py-8 text-destructive">
                 {m['roles.error']()}
               </TableCell>
             </TableRow>
@@ -119,6 +126,7 @@ export function RoleTable({
           <TableHeader>
             <TableRow>
               <TableHead>{m['roles.table_name']()}</TableHead>
+              <TableHead>{m['roles.table_client']()}</TableHead>
               <TableHead>{m['roles.table_description']()}</TableHead>
               <TableHead>{m['roles.table_permissions']()}</TableHead>
               <TableHead className="text-right">{m['roles.table_actions']()}</TableHead>
@@ -126,7 +134,7 @@ export function RoleTable({
           </TableHeader>
           <TableBody>
             <TableRow>
-              <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+              <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
                 {m['roles.empty']()}
               </TableCell>
             </TableRow>
@@ -143,6 +151,7 @@ export function RoleTable({
           <TableHeader>
             <TableRow>
               <TableHead>{m['roles.table_name']()}</TableHead>
+              <TableHead>{m['roles.table_client']()}</TableHead>
               <TableHead>{m['roles.table_description']()}</TableHead>
               <TableHead>{m['roles.table_permissions']()}</TableHead>
               <TableHead className="text-right">{m['roles.table_actions']()}</TableHead>
@@ -156,6 +165,9 @@ export function RoleTable({
                     {role.name}
                     <BuiltinBadge isBuiltin={role.isBuiltin} />
                   </div>
+                </TableCell>
+                <TableCell>
+                  <ClientBadge role={role} clientNames={clientNames} />
                 </TableCell>
                 <TableCell className="text-muted-foreground max-w-md truncate">
                   {role.description || '-'}
@@ -231,6 +243,26 @@ export function RoleTable({
         />
       )}
     </>
+  )
+}
+
+// Client attribution badge for the client column: console roles say so via
+// i18n, third-party clients show their display name (raw clientId fallback).
+function ClientBadge({
+  role,
+  clientNames,
+}: {
+  role: RoleResponse
+  clientNames?: Record<string, string>
+}) {
+  const label =
+    role.clientId === ADMIN_WEB_CONSOLE_CLIENT_ID
+      ? m['shared.role_group_console']()
+      : (clientNames?.[role.clientId] ?? role.clientId)
+  return (
+    <Badge variant="outline" title={role.clientId}>
+      {label}
+    </Badge>
   )
 }
 

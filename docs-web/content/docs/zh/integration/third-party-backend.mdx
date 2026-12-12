@@ -865,6 +865,29 @@ let users = herald_client.list_users("my-realm").await?;
 let user = herald_client.get_user("my-realm", &user_id).await?;
 ```
 
+#### 用户属性
+
+读取返回该 Realm 全部**已声明**属性及该用户的值（可见性开关不过滤这个权限授予面）；写入为合并语义——提供的键整体替换、未提及的键不动、全有全无。声明模型与错误码见[用户属性](/zh/docs/integration/user-attributes)。
+
+```rust
+let attrs = herald_client.get_user_attributes("my-realm", &user_id).await?;
+for entry in &attrs.attributes {
+    println!("{} = {:?}", entry.name, entry.values);
+}
+
+use herald_sdk::{SetUserAttributesRequest, UserAttributeValue};
+use std::collections::BTreeMap;
+let mut attributes = BTreeMap::new();
+attributes.insert("plan".to_string(), UserAttributeValue::Single("pro".to_string()));
+attributes.insert(
+    "tags".to_string(),
+    UserAttributeValue::Multiple(vec!["vip".to_string(), "beta".to_string()]),
+);
+herald_client
+    .set_user_attributes("my-realm", &user_id, SetUserAttributesRequest { attributes })
+    .await?;
+```
+
 ### 管理 Client App
 
 ```rust
@@ -994,6 +1017,16 @@ const realm = await client.createRealm({
   adminUser: { email: 'admin@example.com', password: 'secure-password' },
 })
 const apps = await client.listClientApps('my-realm')
+
+// 用户属性（第 4 节）：读取返回全部已声明属性及该用户值；
+// 写入为合并语义、全有全无。
+const attrs = await client.getUserAttributes('my-realm', userId)
+for (const entry of attrs.attributes) {
+  console.log(entry.name, entry.values)
+}
+await client.setUserAttributes('my-realm', userId, {
+  attributes: { plan: 'pro', tags: ['vip', 'beta'] },
+})
 ```
 
 扣减结果里每个受影响的 Credit Bucket 对应一条 transaction（单池时长度为 1）。第 5 节的幂等规则原样适用：consume 每次都传幂等 key，扣哪个账户由 `clientAppId` 决定，它必须是 Client App 的 UUID `id`。

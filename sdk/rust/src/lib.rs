@@ -627,6 +627,73 @@ pub struct UserPage {
     pub total: i64,
 }
 
+/// Attribute value type as declared by the realm (`valueType` on the wire).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UserAttributeValueType {
+    String,
+    Integer,
+    Decimal,
+}
+
+/// One declared attribute of the realm with the target user's values.
+/// Mirrors the wire `UserAttributeEntry` 1:1; validator fields the backend
+/// always emits as null are Option
+/// (never skipped).
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAttributeEntry {
+    pub name: String,
+    pub display_name: String,
+    pub value_type: UserAttributeValueType,
+    /// Required means writes must not leave this attribute empty
+    /// (DEC-user-attributes-007); the server rejects clearing it.
+    pub required: bool,
+    /// Length cap; `None` = unconstrained (wire null).
+    pub max_length: Option<u32>,
+    /// Enum constraint; `None` = unconstrained (wire null).
+    pub enum_options: Option<Vec<String>>,
+    /// Regex constraint; `None` = unconstrained (wire null).
+    pub regex: Option<String>,
+    pub multi_value: bool,
+    pub self_editable: bool,
+    /// Metadata only. This is a permission-granted surface: every declared
+    /// attribute is returned regardless of the flag (DEC-user-attributes-006).
+    pub third_party_visible: bool,
+    /// The user's current values; empty = unset.
+    pub values: Vec<String>,
+}
+
+/// Response of `get_user_attributes` / `set_user_attributes` — the wire
+/// `UserAttributesResponse`. JSON has no type names, so the SDK-side name
+/// `UserAttributes` maps the wire object 1:1.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAttributes {
+    /// Every active declaration of the realm, in creation order.
+    pub attributes: Vec<UserAttributeEntry>,
+}
+
+/// Value for one key of the merge write (wire union `string | [string] |
+/// null`). Untagged: `Single` ↔ string, `Multiple` ↔ array (multi-valued
+/// attributes; an empty array also clears), `Clear` ↔ null (removes values).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(untagged)]
+pub enum UserAttributeValue {
+    Single(String),
+    Multiple(Vec<String>),
+    Clear,
+}
+
+/// Merge-write request (wire `SetUserAttributesRequest`): each provided key
+/// replaces that attribute's values, omitted keys stay untouched, and the
+/// call is all-or-nothing on the server. `BTreeMap` keeps serialized key
+/// order deterministic (stable wire bytes for logging and tests).
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SetUserAttributesRequest {
+    pub attributes: std::collections::BTreeMap<String, UserAttributeValue>,
+}
+
 #[derive(Debug, Deserialize)]
 struct ClientAppListResponse {
     #[serde(rename = "clientApps")]
@@ -1106,6 +1173,58 @@ impl Client {
         resp
     }
 
+    /// Read every declared attribute of the realm together with the user's
+    /// values. Permission surface: API Key + `users.view`. All declared
+    /// attributes are returned regardless of `thirdPartyVisible`
+    /// (DEC-user-attributes-006: permission-granted surface).
+    pub async fn get_user_attributes(
+        &self,
+        realm_id: &str,
+        user_id: &str,
+    ) -> Result<UserAttributes, Error> {
+        let url = format!(
+            "{}/api/ext/realms/{}/users/{}/attributes",
+            self.base_url, realm_id, user_id
+        );
+        let response = self.build_request(Method::GET, &url).send().await?;
+
+        let status = response.status();
+        let resp = handle_response(response).await;
+        debug!(status = %status, "API Response for get_user_attributes: {:?}", resp);
+        resp
+    }
+
+    /// Merge-write attribute values: each provided key replaces that
+    /// attribute's values (`UserAttributeValue::Clear` or an empty array
+    /// removes), omitted keys stay untouched, and the whole call is
+    /// all-or-nothing on the server. Permission surface: API Key +
+    /// `users.manage`. Writing an undeclared attribute or an invalid value
+    /// fails with a 400 whose message names the attribute (US-UA-003
+    /// scenario 3) — see the error passthrough contract in the README; the
+    /// SDK performs no client-side allow-list or validation, the server is
+    /// the single gate.
+    pub async fn set_user_attributes(
+        &self,
+        realm_id: &str,
+        user_id: &str,
+        request: SetUserAttributesRequest,
+    ) -> Result<UserAttributes, Error> {
+        let url = format!(
+            "{}/api/ext/realms/{}/users/{}/attributes",
+            self.base_url, realm_id, user_id
+        );
+        let response = self
+            .build_request(Method::PUT, &url)
+            .json(&request)
+            .send()
+            .await?;
+
+        let status = response.status();
+        let resp = handle_response(response).await;
+        debug!(status = %status, "API Response for set_user_attributes: {:?}", resp);
+        resp
+    }
+
     // Client App methods
 
     /// Create a new client app in a realm
@@ -1372,6 +1491,7 @@ impl Client {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeMap;
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -2031,6 +2151,315 @@ mod tests {
         let user = result.unwrap();
         assert_eq!(user.id, "user-001");
         assert_eq!(user.email, "test@example.com");
+
+        server.verify().await;
+    }
+    // User attribute API tests (user-attributes, US-UA-003)
+    //
+    // WHY: the wire shape is the contract the backend produces and the Node
+    // SDK mirrors — a renamed field or flipped nullability only explodes at
+    // runtime; these tests pin every field (plus the error passthrough).
+
+    #[tokio::test]
+    async fn test_get_user_attributes_success() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        let response = json!({
+            "attributes": [
+                {
+                    "name": "plan",
+                    "displayName": "Plan",
+                    "valueType": "string",
+                    "required": false,
+                    "maxLength": 32,
+                    "enumOptions": ["free", "pro"],
+                    "regex": null,
+                    "multiValue": false,
+                    "selfEditable": false,
+                    "thirdPartyVisible": false,
+                    "values": ["pro"]
+                },
+                {
+                    "name": "tags",
+                    "displayName": "Tags",
+                    "valueType": "string",
+                    "required": false,
+                    "maxLength": null,
+                    "enumOptions": null,
+                    "regex": null,
+                    "multiValue": true,
+                    "selfEditable": false,
+                    "thirdPartyVisible": false,
+                    "values": ["vip", "beta"]
+                },
+                {
+                    "name": "unset_note",
+                    "displayName": "Note",
+                    "valueType": "string",
+                    "required": false,
+                    "maxLength": null,
+                    "enumOptions": null,
+                    "regex": null,
+                    "multiValue": false,
+                    "selfEditable": true,
+                    "thirdPartyVisible": true,
+                    "values": []
+                }
+            ]
+        });
+
+        Mock::given(method("GET"))
+            .and(path("/api/ext/realms/realm-001/users/user-001/attributes"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let result = client.get_user_attributes("realm-001", "user-001").await;
+        assert!(
+            result.is_ok(),
+            "get_user_attributes should succeed: {:?}",
+            result
+        );
+        let attrs = result.unwrap();
+        assert_eq!(attrs.attributes.len(), 3);
+
+        let plan = &attrs.attributes[0];
+        assert_eq!(plan.name, "plan");
+        assert_eq!(plan.display_name, "Plan");
+        assert_eq!(plan.value_type, UserAttributeValueType::String);
+        assert!(!plan.required);
+        assert_eq!(plan.max_length, Some(32));
+        assert_eq!(
+            plan.enum_options,
+            Some(vec!["free".to_string(), "pro".to_string()])
+        );
+        assert_eq!(plan.regex, None);
+        assert!(!plan.multi_value);
+        assert!(!plan.self_editable);
+        assert!(!plan.third_party_visible);
+        assert_eq!(plan.values, vec!["pro".to_string()]);
+
+        let tags = &attrs.attributes[1];
+        assert!(tags.multi_value);
+        assert_eq!(tags.max_length, None);
+        assert_eq!(tags.enum_options, None);
+        assert_eq!(tags.values, vec!["vip".to_string(), "beta".to_string()]);
+
+        // Unset = empty array, never null; a self-editable,
+        // third-party-visible declaration rides along as metadata.
+        let unset = &attrs.attributes[2];
+        assert!(unset.values.is_empty());
+        assert!(unset.self_editable);
+        assert!(unset.third_party_visible);
+
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn test_set_user_attributes_success_roundtrip() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        let response = json!({
+            "attributes": [
+                {
+                    "name": "plan",
+                    "displayName": "Plan",
+                    "valueType": "string",
+                    "required": false,
+                    "maxLength": null,
+                    "enumOptions": null,
+                    "regex": null,
+                    "multiValue": false,
+                    "selfEditable": false,
+                    "thirdPartyVisible": false,
+                    "values": ["pro"]
+                }
+            ]
+        });
+
+        // Capture the request body to pin the untagged union's wire forms:
+        // single = string, multi = array, clear = null. The sync mutex is
+        // held only inside the (synchronous) responder closure.
+        let body_capture = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let capture = body_capture.clone();
+        Mock::given(method("PUT"))
+            .and(path("/api/ext/realms/realm-001/users/user-001/attributes"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body = String::from_utf8_lossy(&req.body).to_string();
+                let mut guard = capture.lock().unwrap();
+                *guard = body;
+                ResponseTemplate::new(200).set_body_json(&response)
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let request = SetUserAttributesRequest {
+            attributes: BTreeMap::from([
+                ("plan".to_string(), UserAttributeValue::Single("pro".into())),
+                (
+                    "tags".to_string(),
+                    UserAttributeValue::Multiple(vec!["vip".into(), "beta".into()]),
+                ),
+                ("note".to_string(), UserAttributeValue::Clear),
+            ]),
+        };
+        let result = client
+            .set_user_attributes("realm-001", "user-001", request)
+            .await;
+        assert!(
+            result.is_ok(),
+            "set_user_attributes should succeed: {:?}",
+            result
+        );
+        assert_eq!(result.unwrap().attributes.len(), 1);
+
+        let sent = body_capture.lock().unwrap().clone();
+        let sent_json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(sent_json["attributes"]["plan"], "pro", "body: {sent}");
+        assert_eq!(
+            sent_json["attributes"]["tags"],
+            json!(["vip", "beta"]),
+            "body: {sent}"
+        );
+        assert_eq!(sent_json["attributes"]["note"], json!(null), "body: {sent}");
+
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn test_set_user_attributes_undeclared_carries_body() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        let error_body = json!({
+            "status": 400,
+            "code": "attribute_undeclared",
+            "message": "attribute 'internal_score' is not declared in this realm; declare it in Realm Settings first",
+            "error": "attribute 'internal_score' is not declared in this realm",
+            "details": { "attribute": "internal_score" },
+            "requestId": null
+        });
+
+        Mock::given(method("PUT"))
+            .and(path("/api/ext/realms/realm-001/users/user-001/attributes"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .insert_header("Content-Type", "application/json")
+                    .set_body_json(&error_body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let request = SetUserAttributesRequest {
+            attributes: BTreeMap::from([(
+                "internal_score".to_string(),
+                UserAttributeValue::Single("99".into()),
+            )]),
+        };
+        let result = client
+            .set_user_attributes("realm-001", "user-001", request)
+            .await;
+        match result {
+            Err(Error::ApiError { status, message }) => {
+                assert_eq!(status, 400);
+                assert!(
+                    message.contains("internal_score") && message.contains("attribute_undeclared"),
+                    "the raw body must carry the attribute name and the code: {message}"
+                );
+            }
+            other => panic!("expected ApiError, got {:?}", other.map(|_| ())),
+        }
+
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn test_set_user_attributes_validation_failed_carries_body() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        let error_body = json!({
+            "status": 400,
+            "code": "attribute_validation_failed",
+            "message": "one or more attribute values failed validation",
+            "error": "one or more attribute values failed validation",
+            "details": {
+                "errors": [
+                    { "attribute": "level", "reason": "not_integer", "message": "value must be an integer" },
+                    { "attribute": "plan", "reason": "not_in_enum", "message": "value is not one of the declared enum options" }
+                ]
+            },
+            "requestId": null
+        });
+
+        Mock::given(method("PUT"))
+            .and(path("/api/ext/realms/realm-001/users/user-001/attributes"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .insert_header("Content-Type", "application/json")
+                    .set_body_json(&error_body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let request = SetUserAttributesRequest {
+            attributes: BTreeMap::from([(
+                "level".to_string(),
+                UserAttributeValue::Single("2.5".into()),
+            )]),
+        };
+        let result = client
+            .set_user_attributes("realm-001", "user-001", request)
+            .await;
+        match result {
+            Err(Error::ApiError { status, message }) => {
+                assert_eq!(status, 400);
+                assert!(
+                    message.contains("attribute_validation_failed"),
+                    "body: {message}"
+                );
+                assert!(
+                    message.contains("level"),
+                    "field names ride in the body: {message}"
+                );
+            }
+            other => panic!("expected ApiError, got {:?}", other.map(|_| ())),
+        }
+
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn test_set_user_attributes_forbidden() {
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        Mock::given(method("PUT"))
+            .and(path("/api/ext/realms/realm-001/users/user-001/attributes"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let request = SetUserAttributesRequest {
+            attributes: BTreeMap::from([(
+                "plan".to_string(),
+                UserAttributeValue::Single("pro".into()),
+            )]),
+        };
+        let result = client
+            .set_user_attributes("realm-001", "user-001", request)
+            .await;
+        match result {
+            Err(Error::Forbidden(_)) => {}
+            other => panic!("expected Forbidden, got {:?}", other.map(|_| ())),
+        }
 
         server.verify().await;
     }

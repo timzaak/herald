@@ -57,6 +57,9 @@ sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "any", "postgres",
 bcrypt = "0.17"
 hmac = "0.12"
 sha2 = "0.10"
+# RE2-style linear-time regex engine for user-attribute value validation
+# (declarative regex constraints; compiled at definition-save time).
+regex = "1"
 # Aliyun SMS signature; stay on the 0.10 line until the SendSms signature vectors are re-checked.
 sha1 = "0.10"
 # E.164 phone normalization; stay on the 0.3 line: metadata upgrades can

@@ -103,6 +103,20 @@ impl ApiError {
         code: impl Into<String>,
         message: impl Into<String>,
     ) -> Self {
+        Self::with_error_code_details(status, code, message, None)
+    }
+
+    /// Standard-body error with a structured details payload — the single
+    /// error shape every surface sees (legacy error field and requestId
+    /// included, unlike with_json's custom body). Used by the
+    /// user-attribute surfaces for attribute_validation_failed /
+    /// attribute_conflict / attribute_undeclared details.
+    pub fn with_error_code_details(
+        status: StatusCode,
+        code: impl Into<String>,
+        message: impl Into<String>,
+        details: Option<serde_json::Value>,
+    ) -> Self {
         let mut message = message.into();
         if status.is_server_error() {
             tracing::error!(%status, error = %message, "API request failed");
@@ -119,7 +133,7 @@ impl ApiError {
                 status: status.as_u16(),
                 code: code.into(),
                 message,
-                details: None,
+                details,
                 request_id: crate::application::http::request_context::current_request_id(),
             }),
         }
@@ -316,6 +330,84 @@ impl From<herald_core::domain::common::entities::app_errors::CoreError> for ApiE
                 )
                 .as_str(),
             ),
+        }
+    }
+}
+
+impl From<herald_core::domain::user_attributes::UserAttributeError> for ApiError {
+    fn from(err: herald_core::domain::user_attributes::UserAttributeError) -> Self {
+        use herald_core::domain::user_attributes::UserAttributeError;
+
+        let message = err.to_string();
+        match err {
+            UserAttributeError::InvalidAttributeName(name) => Self::with_error_code_details(
+                StatusCode::BAD_REQUEST,
+                "invalid_attribute_name",
+                message,
+                Some(serde_json::json!({ "attribute": name })),
+            ),
+            UserAttributeError::ReservedAttributeName(name) => Self::with_error_code_details(
+                StatusCode::BAD_REQUEST,
+                "reserved_attribute_name",
+                message,
+                Some(serde_json::json!({ "attribute": name })),
+            ),
+            UserAttributeError::InvalidDefinition(_) => Self::with_error_code_details(
+                StatusCode::BAD_REQUEST,
+                "invalid_attribute_definition",
+                message,
+                None,
+            ),
+            UserAttributeError::AttributeNameExists(name) => Self::with_error_code_details(
+                StatusCode::CONFLICT,
+                "attribute_name_exists",
+                message,
+                Some(serde_json::json!({ "attribute": name })),
+            ),
+            UserAttributeError::AttributeConflict {
+                attribute,
+                conflicting_users,
+                samples,
+            } => Self::with_error_code_details(
+                StatusCode::CONFLICT,
+                "attribute_conflict",
+                format!(
+                    "{conflicting_users} user(s) have stored values that conflict with the \
+                     new validation rules for attribute '{attribute}'"
+                ),
+                Some(serde_json::json!({
+                    "attribute": attribute,
+                    "conflictingUsers": conflicting_users,
+                    "samples": samples,
+                })),
+            ),
+            UserAttributeError::AttributeUndeclared(name) => Self::with_error_code_details(
+                StatusCode::BAD_REQUEST,
+                "attribute_undeclared",
+                message,
+                Some(serde_json::json!({ "attribute": name })),
+            ),
+            UserAttributeError::AttributeValidation(errors) => Self::with_error_code_details(
+                StatusCode::BAD_REQUEST,
+                "attribute_validation_failed",
+                "one or more attribute values failed validation",
+                Some(serde_json::json!({ "errors": errors })),
+            ),
+            UserAttributeError::InvalidValueType { attribute } => Self::with_error_code_details(
+                StatusCode::BAD_REQUEST,
+                "invalid_attribute_value_type",
+                message,
+                Some(serde_json::json!({ "attribute": attribute })),
+            ),
+            UserAttributeError::UserNotFound => Self::not_found("User not found"),
+            UserAttributeError::UserDeleted => Self::conflict("User is deleted"),
+            UserAttributeError::DefinitionNotFound => {
+                Self::not_found("Attribute definition not found")
+            }
+            UserAttributeError::Database(msg) => {
+                tracing::error!(error = %msg, "user-attribute database error");
+                Self::internal("Internal server error")
+            }
         }
     }
 }

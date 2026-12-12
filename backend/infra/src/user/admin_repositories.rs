@@ -335,6 +335,28 @@ impl AdminUserRepository for PostgresAdminUserRepository {
                 UserAdminError::DatabaseError(format!("Failed to delete account: {}", e))
             })?;
 
+        // Delete user attribute values AFTER the account row — explicit
+        // deletes (no FK, no cascade), covering hidden values of already
+        // deleted definitions (DEC-user-attributes-009). Order matters:
+        // merge_write_values guards with SELECT ... FOR SHARE on the
+        // account row, so deleting account first blocks a concurrent
+        // attribute write until this transaction commits, and the guard
+        // then aborts on the missing/deleted row. Purging attribute values
+        // first would let that write slip in between the two statements
+        // and leave orphaned value rows behind (the soft-delete path
+        // orders UPDATE account first for the same reason).
+        sqlx::query("DELETE FROM user_attribute_value WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to delete user_attribute_value: {}", e);
+                UserAdminError::DatabaseError(format!(
+                    "Failed to delete user_attribute_value: {}",
+                    e
+                ))
+            })?;
+
         // Commit transaction
         tx.commit().await.map_err(|e| {
             tracing::error!("Failed to commit transaction: {}", e);

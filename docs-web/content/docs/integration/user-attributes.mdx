@@ -1,0 +1,137 @@
+---
+title: User Attributes
+description: "Attach declarative custom attributes to users in your realm: declare validation rules once, write from the admin console, the ext API, or self-service profile, and expose selected attributes as OIDC claims."
+---
+
+Herald's user model ships with fixed fields (email, nickname, phone, username). **User Attributes** let each realm declare additional business attributes — plan tiers, tags, external IDs — and attach values to users. The declaration is the single source of truth: the same validation rules apply to every write surface, and undeclared attributes are rejected loudly instead of being silently dropped.
+
+```mermaid
+flowchart LR
+    A["Realm Admin declares attribute<br/>(name, type, validators, switches)"] --> B["user_attribute_definition"]
+    B --> C["Admin console users.edit"]
+    B --> D["Ext API (API Key + users.*)"]
+    B --> E["Self-service profile<br/>selfEditable only"]
+    C --> F["Single validation engine"]
+    D --> F
+    E --> F
+    F --> G["user_attribute_value"]
+    G --> H["OIDC id_token / userinfo<br/>thirdPartyVisible only"]
+```
+
+## 1. Declare Attributes
+
+Open **Realm Settings → User Attributes** in the admin console. Listing requires `settings.view`; creating, editing, or deleting requires `settings.manage`. No new permissions are introduced.
+
+Each definition declares:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | 1–64 characters from letters, digits, `.`, `_`, `-`. **Immutable after creation** — it is the identity of stored values. Reserved names (built-in fields, claims Herald issues, OIDC standard claims, JWT registered claims like `email_verified`, `sub`, `nbf`) are rejected. |
+| `displayName` | 1–100 characters, shown in consoles and returns. |
+| `valueType` | `string`, `integer`, or `decimal`. |
+| `required` | Writes may not leave this attribute empty. Users who never had a value are not affected — this constrains writes, not existing users. |
+| `maxLength` | Optional per-value length cap (1–1024). Omitted = server default (256). |
+| `enumOptions` | Optional closed set of allowed values. |
+| `regex` | Optional RE2 pattern, matched fully anchored. Compiled and validated at save time. |
+| `multiValue` | Allow up to 20 ordered values. Single-valued attributes reject arrays with more than one element. |
+| `selfEditable` | The user themselves can view and edit the attribute on their profile page. Off = the attribute never appears on any user-facing surface. |
+| `thirdPartyVisible` | Opt-in passive exposure: the attribute becomes an OIDC claim in `id_token` and `userinfo`. Off (default) = the attribute never leaves through tokens. |
+
+### Lifecycle
+
+- **Deleting a definition keeps stored values.** They become hidden — invisible on every surface — and reappear if the same name is declared again. Deleting is not a data-cleanup tool; values are only erased by account anonymization or physical user deletion.
+- **Narrowing validation conflicts with stored values is rejected.** Saving a definition whose new rules invalidate existing values fails with `409 attribute_conflict`, reporting the number of affected users and up to five samples (`userId` + current values). Widen the rules, fix the stored values, then narrow.
+- **Renaming is delete + re-declare.** Values do not migrate.
+
+## 2. Manage Values
+
+### Admin Console
+
+The user edit dialog renders one field per declared attribute — enum attributes become select boxes, multi-value attributes become row editors. Reads need `users.view`; writes need `users.manage`. Saving writes attributes first, then base profile fields, so a validation rejection leaves nothing persisted.
+
+### Ext API (server-side SDK)
+
+Third-party backends read and write attributes with an API Key holding `users.view` / `users.manage`:
+
+- `GET /api/ext/realms/{realmId}/users/{userId}/attributes`
+- `PUT /api/ext/realms/{realmId}/users/{userId}/attributes`
+
+**This is a permission-granted surface**: it returns every declared attribute — including ones marked not third-party-visible. Visibility flags do not filter authorized reads; they only gate tokens (see §3).
+
+### Self-Service Profile
+
+Users read and write their own attributes on the profile page:
+
+- `GET /api/user/profile/attributes` — only `selfEditable` attributes, with the caller's values.
+- `PUT /api/user/profile/attributes` — merge-write of `selfEditable` attributes.
+
+A custom user UI calls the same endpoints; the server enforces the filtering, so a UI cannot probe for hidden attributes — an unknown name and a not-self-editable name return the same error.
+
+### Merge Semantics
+
+The value writes are **merge** operations:
+
+- Each provided key replaces that attribute's values entirely.
+- `null` or `[]` clears the value (a `required` attribute refuses to clear).
+- Omitted keys are untouched.
+- The whole request is all-or-nothing: any invalid value rejects the entire write.
+
+## 3. OIDC Claims
+
+Attributes declared **third-party visible** and carrying values enter the `id_token` and `userinfo` responses as flat top-level claims: single-valued attributes as strings, multi-valued ones as string arrays. The claim name is the attribute name (reserved-name screening at declaration time guarantees it can never collide with a standard claim).
+
+Realms without visible attribute values issue byte-identical tokens and userinfo responses as before.
+
+> **Lag is known behavior**: an `id_token` is valid for 600 seconds and immutable after issuance, so attribute changes take up to 10 minutes to appear in tokens issued before the change. `userinfo` is read live on every request and is always current — prefer it when freshness matters.
+
+## 4. Error Codes
+
+Every attribute error uses the standard error envelope `{ status, code, message, details, requestId }`:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `invalid_attribute_name` | 400 | Name shape invalid. `details.attribute` names it. |
+| `reserved_attribute_name` | 400 | Name collides with a built-in field or standard claim. |
+| `invalid_attribute_definition` | 400 | Invalid displayName / maxLength / enumOptions / regex / valueType. |
+| `attribute_name_exists` | 409 | Same-name definition already exists in the realm. |
+| `attribute_conflict` | 409 | Stored values violate the new rules. `details` carries `attribute`, `conflictingUsers`, `samples`. |
+| `attribute_undeclared` | 400 | Write of an undeclared attribute (on the self face: or a not-self-editable one). `details.attribute` names it. |
+| `attribute_validation_failed` | 400 | Value validation failure. `details.errors[]` carries `{ attribute, reason, message }` per field. |
+
+Validation `reason` values: `empty_value`, `too_long`, `not_in_enum`, `regex_mismatch`, `not_integer`, `not_decimal`, `multiple_values_not_allowed`, `duplicate_value`, `too_many_values`.
+
+## 5. SDK Usage
+
+**Rust**
+
+```rust
+// Read every declared attribute with the user's values.
+let attrs = client.get_user_attributes(realm_id, user_id).await?;
+
+// Merge-write: provided keys replace, omitted keys stay, all-or-nothing.
+use herald_sdk::{SetUserAttributesRequest, UserAttributeValue};
+let mut attributes = std::collections::BTreeMap::new();
+attributes.insert("plan".to_string(), UserAttributeValue::Single("pro".to_string()));
+attributes.insert(
+    "tags".to_string(),
+    UserAttributeValue::Multiple(vec!["vip".into(), "beta".into()]),
+);
+client
+    .set_user_attributes(realm_id, user_id, SetUserAttributesRequest { attributes })
+    .await?;
+```
+
+**Node**
+
+```ts
+const attrs = await client.getUserAttributes(realmId, userId)
+
+await client.setUserAttributes(realmId, userId, {
+  attributes: {
+    plan: 'pro',
+    tags: ['vip', 'beta'],
+  },
+})
+```
+
+Rejected writes surface as the SDK's generic API error carrying the raw response body — the body text names the attribute and the error code (`attribute_undeclared` / `attribute_validation_failed`), which is all a caller needs to show a field-level message. The SDKs perform no client-side allow-listing: the server is the single gate.

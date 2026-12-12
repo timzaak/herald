@@ -21,6 +21,7 @@ use herald_core::domain::user::AdminUserService;
 use herald_core::domain::user::admin_dtos::CreateUserWithRolesRequest;
 use herald_core::domain::user::admin_errors::UserAdminError;
 use herald_core::domain::user::ports::UserService;
+use herald_core::domain::user_attributes::AttributeSurface;
 use herald_core::domain::webhook_outbound::{
     OutboundEventInput, OutboundEventPublisher, OutboundEventType,
 };
@@ -389,5 +390,268 @@ fn user_to_response(user: herald_core::domain::user::entities::User) -> UserInfo
         nickname: user.nickname,
         status: user.status,
         created_at: user.created_at.to_rfc3339(),
+    }
+}
+
+// User attribute values (user-attributes, US-UA-003)
+//
+// GET/PUT '/api/ext/realms/{realmId}/users/{userId}/attributes'. Same
+// guard order as get_user above (permission → realm membership → uuid);
+// read needs users.view, write users.manage. This is a permission-granted
+// face: every declared attribute is returned regardless of
+// thirdPartyVisible (DEC-user-attributes-006). DTO shapes mirror the admin
+// value face (api-admin admin_users/attributes.rs) — pinned by tests.
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAttributeEntryExtDto {
+    pub name: String,
+    pub display_name: String,
+    /// "string" | "integer" | "decimal"
+    pub value_type: String,
+    pub required: bool,
+    /// Declared per-value length cap; null = server default.
+    pub max_length: Option<i32>,
+    /// Declared enum options; null = not an enum.
+    pub enum_options: Option<Vec<String>>,
+    /// Declared regex (RE2, fully anchored server-side); null = none.
+    pub regex: Option<String>,
+    pub multi_value: bool,
+    pub self_editable: bool,
+    pub third_party_visible: bool,
+    /// The user's current values; empty array = unset.
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAttributesExtDto {
+    pub attributes: Vec<UserAttributeEntryExtDto>,
+}
+
+/// Wire union of one value in a merge write: string (single value),
+/// array of strings (multi value), or null (clear). An empty array clears
+/// too — same semantics as null.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum AttributeValueExtWire {
+    Single(String),
+    Multiple(Vec<String>),
+    Clear,
+    /// Type-mismatched JSON (number/bool/object), matching last. Without
+    /// this variant serde's untagged failure would surface as axum's 422
+    /// plain-text rejection, breaking the documented standard error
+    /// envelope; routing it here rejects with the standard 400 instead.
+    Unsupported(serde_json::Value),
+}
+
+impl AttributeValueExtWire {
+    fn into_write(
+        self,
+        name: &str,
+    ) -> Result<Option<Vec<String>>, herald_core::domain::user_attributes::UserAttributeError> {
+        match self {
+            AttributeValueExtWire::Single(value) => Ok(Some(vec![value])),
+            AttributeValueExtWire::Multiple(values) => Ok(Some(values)),
+            AttributeValueExtWire::Clear => Ok(None),
+            AttributeValueExtWire::Unsupported(_) => Err(
+                herald_core::domain::user_attributes::UserAttributeError::InvalidValueType {
+                    attribute: name.to_string(),
+                },
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetUserAttributesExtRequest {
+    /// Merge semantics: each provided key replaces that attribute's values
+    /// (null / empty array clears), omitted keys stay untouched,
+    /// all-or-nothing on the server.
+    pub attributes: std::collections::BTreeMap<String, AttributeValueExtWire>,
+}
+
+fn attributes_to_dto(
+    entries: Vec<herald_core::domain::user_attributes::UserAttributeEntry>,
+) -> UserAttributesExtDto {
+    UserAttributesExtDto {
+        attributes: entries
+            .into_iter()
+            .map(|entry| UserAttributeEntryExtDto {
+                name: entry.name,
+                display_name: entry.display_name,
+                value_type: entry.value_type.as_str().to_string(),
+                required: entry.required,
+                max_length: entry.max_length,
+                enum_options: entry.enum_options,
+                regex: entry.regex,
+                multi_value: entry.multi_value,
+                self_editable: entry.self_editable,
+                third_party_visible: entry.third_party_visible,
+                values: entry.values,
+            })
+            .collect(),
+    }
+}
+
+/// Audit actor for the ext face: the Client App the key is bound to; an
+/// unbound key falls back to the key itself as the acting client.
+async fn ext_attribute_audit_context(
+    state: &AppState,
+    identity: &Identity,
+    ip: String,
+    user_agent: Option<String>,
+) -> AuditContext {
+    let bound_app_id = identity.as_third_party().and_then(|key| key.client_app_id);
+    if let Some(app_id) = bound_app_id
+        && let Ok(Some(app)) = crate::client_app_scope::load_bound_client_app(state, app_id).await
+    {
+        return AuditContext::ext_client(&app.client_id, Some(app.name), ip, user_agent);
+    }
+    let key = identity.as_third_party();
+    AuditContext {
+        actor_id: key.map(|k| k.id.clone()).unwrap_or_default(),
+        actor_type: Some(herald_core::domain::audit::ActorType::Client),
+        actor_name: key.map(|k| k.name.clone()),
+        ip_address: Some(ip),
+        user_agent,
+        trace_id: None,
+    }
+}
+
+/// Read a user's attributes (ext face)
+#[utoipa::path(
+    get,
+    path = "/api/ext/realms/{realmId}/users/{userId}/attributes",
+    tag = "ext",
+    operation_id = "get_user_attributes_ext",
+    params(
+        ("realmId" = String, Path, description = "Realm ID"),
+        ("userId" = String, Path, description = "User ID")
+    ),
+    responses(
+        (status = 200, description = "Every declared attribute with the user's values (permission face: includes not-third-party-visible attributes)", body = UserAttributesExtDto),
+        (status = 400, description = "Invalid user ID format", body = ErrorResponse),
+        (status = 401, description = "Unauthorized - Invalid or missing API Key", body = ErrorResponse),
+        (status = 403, description = "Forbidden - Cross-realm access or permission denied", body = ErrorResponse),
+        (status = 404, description = "User not found", body = ErrorResponse),
+        (status = 500, description = "Internal server error", body = ErrorResponse)
+    ),
+    security(("api_key" = []))
+)]
+pub async fn get_user_attributes_ext(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    Path((realm_id, user_id)): Path<(String, String)>,
+) -> Response {
+    // 1. Authorization: requires users.view in the target realm
+    if let Err(resp) =
+        require_principal_permission(&state, &identity, &realm_id, "users", "view").await
+    {
+        return resp.into_response();
+    }
+
+    // 2. Cross-realm ownership check
+    if let Err(resp) = require_realm_membership(&identity, &realm_id, "user attribute access") {
+        return resp.into_response();
+    }
+
+    // 3. Parse user ID
+    let user_uuid = match Uuid::parse_str(&user_id) {
+        Ok(uuid) => uuid,
+        Err(_) => {
+            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
+        }
+    };
+
+    tracing::debug!(
+        realm_id = %realm_id,
+        user_id = %user_uuid,
+        "User attributes requested via ext API"
+    );
+
+    // 4. Domain service (target guards live there)
+    match state
+        .user_attribute_service
+        .read_user_attributes(&realm_id, user_uuid, AttributeSurface::Ext)
+        .await
+    {
+        Ok(entries) => Json(attributes_to_dto(entries)).into_response(),
+        Err(e) => ApiError::from(e).into_response(),
+    }
+}
+
+/// Merge-write a user's attributes (ext face)
+#[utoipa::path(
+    put,
+    path = "/api/ext/realms/{realmId}/users/{userId}/attributes",
+    tag = "ext",
+    operation_id = "set_user_attributes_ext",
+    params(
+        ("realmId" = String, Path, description = "Realm ID"),
+        ("userId" = String, Path, description = "User ID")
+    ),
+    request_body = SetUserAttributesExtRequest,
+    responses(
+        (status = 200, description = "Post-write state (same shape as the GET)", body = UserAttributesExtDto),
+        (status = 400, description = "Undeclared attribute, validation failure, or invalid user ID", body = ErrorResponse),
+        (status = 401, description = "Unauthorized - Invalid or missing API Key", body = ErrorResponse),
+        (status = 403, description = "Forbidden - Cross-realm access or permission denied", body = ErrorResponse),
+        (status = 404, description = "User not found", body = ErrorResponse),
+        (status = 409, description = "Target user is deleted", body = ErrorResponse),
+        (status = 500, description = "Internal server error", body = ErrorResponse)
+    ),
+    security(("api_key" = []))
+)]
+pub async fn set_user_attributes_ext(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Path((realm_id, user_id)): Path<(String, String)>,
+    Json(payload): Json<SetUserAttributesExtRequest>,
+) -> Response {
+    // 1. Authorization: requires users.manage in the target realm
+    if let Err(resp) =
+        require_principal_permission(&state, &identity, &realm_id, "users", "manage").await
+    {
+        return resp.into_response();
+    }
+
+    // 2. Cross-realm ownership check
+    if let Err(resp) = require_realm_membership(&identity, &realm_id, "user attribute write") {
+        return resp.into_response();
+    }
+
+    // 3. Parse user ID
+    let user_uuid = match Uuid::parse_str(&user_id) {
+        Ok(uuid) => uuid,
+        Err(_) => {
+            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
+        }
+    };
+
+    // 4. Build the merge-write ops (BTreeMap keeps a stable key order)
+    let writes: Vec<(String, Option<Vec<String>>)> = match payload
+        .attributes
+        .into_iter()
+        .map(|(name, value)| value.into_write(&name).map(|op| (name, op)))
+        .collect::<Result<_, _>>()
+    {
+        Ok(writes) => writes,
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+
+    // 5. Domain service (single validation gate + audit, names only)
+    let audit =
+        ext_attribute_audit_context(&state, &identity, ip, user_agent_from_headers(&headers)).await;
+    match state
+        .user_attribute_service
+        .set_user_attributes(&realm_id, user_uuid, AttributeSurface::Ext, writes, &audit)
+        .await
+    {
+        Ok(entries) => Json(attributes_to_dto(entries)).into_response(),
+        Err(e) => ApiError::from(e).into_response(),
     }
 }

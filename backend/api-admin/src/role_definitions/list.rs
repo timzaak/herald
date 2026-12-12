@@ -15,16 +15,16 @@ pub struct ListRolesQuery {
     pub client_id: Option<String>,
 }
 
-/// List roles by realm_id (defaults to admin-web-console client; pass clientId=all for all clients)
+/// List roles by realm_id (omit clientId to list roles from all clients)
 #[utoipa::path(
     get,
     path = "/api/roles/define",
     tag = "role-definitions",
     params(
-        ("clientId" = Option<String>, Query, description = "Client ID filter (defaults to admin-web-console; pass 'all' for all clients in realm)")
+        ("clientId" = Option<String>, Query, description = "Client ID filter (omit to list roles from all clients in the realm)")
     ),
     summary = "List roles in the realm",
-    description = "List role definitions in the realm. Defaults to admin-web-console client; pass clientId to filter by a specific client or 'all'. Requires `roles.view` permission.",
+    description = "List role definitions in the realm. Omit clientId to list roles from all clients; pass clientId to filter to a specific client. Requires `roles.view` permission.",
         responses(
         (status = 200, description = "List of roles", body = Vec<RoleResponse>),
         (status = 403, description = "Forbidden - Insufficient permissions (requires roles.view)", body = ErrorResponse),
@@ -40,26 +40,15 @@ pub async fn list_roles(
     let admin = AdminIdentity::require(identity, "role definitions")?;
     let realm_id = admin.realm_id().to_string();
     admin.require_permission(&state, "roles", "view").await?;
-    let client_id = query
+    // Absent/blank clientId = no client filter (all clients in the realm).
+    // No magic values: a client literally named "all" filters like any other.
+    let client_filter = query
         .client_id
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("admin-web-console");
+        .filter(|s| !s.is_empty());
 
-    let rows = if client_id == "all" || client_id == "*" {
-        sqlx::query_as::<_, RoleResponse>(
-            r#"
-            SELECT id, name, description, realm_id, client_id, is_builtin
-            FROM roles
-            WHERE realm_id = $1
-            ORDER BY created_at DESC
-            "#,
-        )
-        .bind(&realm_id)
-        .fetch_all(&state.pool)
-        .await
-    } else {
+    let rows = if let Some(client_id) = client_filter {
         sqlx::query_as::<_, RoleResponse>(
             r#"
             SELECT id, name, description, realm_id, client_id, is_builtin
@@ -72,6 +61,18 @@ pub async fn list_roles(
         .bind(client_id)
         .fetch_all(&state.pool)
         .await
+    } else {
+        sqlx::query_as::<_, RoleResponse>(
+            r#"
+            SELECT id, name, description, realm_id, client_id, is_builtin
+            FROM roles
+            WHERE realm_id = $1
+            ORDER BY created_at DESC
+            "#,
+        )
+        .bind(&realm_id)
+        .fetch_all(&state.pool)
+        .await
     }
     .map_err(|e| {
         tracing::error!("Failed to list roles for realm {}: {e}", realm_id);
@@ -79,18 +80,18 @@ pub async fn list_roles(
     })?;
 
     tracing::info!(
-        "Listed {} roles for realm {} with client_id={}",
+        "Listed {} roles for realm {} with client_id filter={:?}",
         rows.len(),
         realm_id,
-        client_id
+        client_filter
     );
 
     if rows.is_empty() {
         tracing::warn!(
-            "No roles found for realm {} with client_id={}. \
+            "No roles found for realm {} (client_id filter={:?}). \
              This may indicate RBAC initialization did not complete successfully.",
             realm_id,
-            client_id
+            client_filter
         );
     }
 

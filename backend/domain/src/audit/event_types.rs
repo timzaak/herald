@@ -154,6 +154,22 @@ pub enum AuditAction {
     /// last error.
     #[serde(rename = "webhook_subscription.auto_paused")]
     WebhookSubscriptionAutoPaused,
+    /// Realm-level user-attribute definition lifecycle (user-attributes).
+    /// Details carry the post-change switch summary — never user values.
+    #[serde(rename = "user_attribute_definition.create")]
+    UserAttributeDefinitionCreate,
+    #[serde(rename = "user_attribute_definition.update")]
+    UserAttributeDefinitionUpdate,
+    #[serde(rename = "user_attribute_definition.delete")]
+    UserAttributeDefinitionDelete,
+    /// User-attribute value writes. Details carry the changed attribute
+    /// NAMES only — values never enter the audit log (audit PRD).
+    #[serde(rename = "user_attribute.admin_set")]
+    UserAttributeAdminSet,
+    #[serde(rename = "user_attribute.ext_set")]
+    UserAttributeExtSet,
+    #[serde(rename = "user_attribute.self_set")]
+    UserAttributeSelfSet,
 }
 
 /// Type of the target entity an audit event refers to.

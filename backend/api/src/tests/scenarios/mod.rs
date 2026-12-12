@@ -80,6 +80,10 @@ pub mod api_keys_permission_scenarios;
 
 // Outbound webhook subscription management + delivery scenarios
 // (webhook-event-push: US-WEP-001/002/003).
+pub mod user_attribute_definition_scenarios;
+pub mod user_attribute_mcp_scenarios;
+pub mod user_attribute_oidc_claim_scenarios;
+pub mod user_attribute_value_scenarios;
 pub mod webhook_delivery_scenarios;
 pub mod webhook_subscription_scenarios;
 

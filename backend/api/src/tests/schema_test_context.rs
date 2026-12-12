@@ -275,6 +275,19 @@ impl AsyncTestContext for SchemaTestContext {
             dyn herald_core::domain::webhook_outbound::OutboundEventPublisher,
         > = webhook_outbound_service.clone();
 
+        // User-attribute service (user-attributes): definition face + the
+        // three value surfaces, on the same schema-scoped pool.
+        let user_attribute_service = Arc::new(
+            herald_core::domain::user_attributes::UserAttributeService::new(
+                Arc::new(
+                    herald_core::infrastructure::user_attributes::
+                        PostgresUserAttributeRepository::new(Arc::new(pool_with_schema.clone())),
+                ),
+                user_repository.clone(),
+                audit_event_repository.clone(),
+            ),
+        );
+
         let fulfillment_service = Arc::new(
             herald_core::infrastructure::purchase::PostgresFulfillmentService::new(
                 Arc::new(
@@ -389,11 +402,11 @@ impl AsyncTestContext for SchemaTestContext {
                     ),
                     // SubscriptionService::new() third parameter: the
                     // user-role repo backing the ImmediateCancel role revoke
-                    // (BE-D05 / design §5.5).
+                    // (BE-D05).
                     user_role_repository.clone(),
                     // SubscriptionService::new() fourth parameter: the
                     // permission service backing the role-cache invalidation
-                    // after a payment-driven grant (BE-T05 / design §5.3).
+                    // after a payment-driven grant (BE-T05).
                     permission_checker.clone(),
                     None,
                     // Publisher: outbound role/subscription lifecycle events.
@@ -407,6 +420,7 @@ impl AsyncTestContext for SchemaTestContext {
                 pool_with_schema.clone(),
             )))),
             webhook_outbound: webhook_outbound_service,
+            user_attribute_service,
             registration_service: Arc::new(
                 herald_core::domain::points::services::RegistrationService::new(
                     Arc::new(

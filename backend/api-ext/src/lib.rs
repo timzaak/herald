@@ -41,6 +41,8 @@ use herald_api_base::application::http::state::AppState;
         crate::user::create_user,
         crate::user::list_users,
         crate::user::get_user,
+        crate::user::get_user_attributes_ext,
+        crate::user::set_user_attributes_ext,
         crate::client_app::create_client_app,
         crate::client_app::list_client_apps,
         crate::client_app::get_client_app,
@@ -79,6 +81,10 @@ use herald_api_base::application::http::state::AppState;
         crate::user::CreateUserExtRequest,
         crate::user::UserInfoResponse,
         crate::user::UserListResponse,
+        crate::user::UserAttributeEntryExtDto,
+        crate::user::UserAttributesExtDto,
+        crate::user::AttributeValueExtWire,
+        crate::user::SetUserAttributesExtRequest,
         crate::client_app::CreateClientAppExtRequest,
         crate::client_app::ClientAppInfoResponse,
         crate::client_app::ClientAppListItem,
@@ -183,6 +189,10 @@ pub fn create_router(state: AppState) -> Router<AppState> {
         .route(
             "/realms/{realmId}/users/{userId}",
             axum::routing::get(user::get_user),
+        )
+        .route(
+            "/realms/{realmId}/users/{userId}/attributes",
+            axum::routing::get(user::get_user_attributes_ext).put(user::set_user_attributes_ext),
         )
         .route(
             "/realms/{realmId}/client-apps",

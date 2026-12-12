@@ -7,6 +7,7 @@ import { profileQueryOptions, publicConfigQueryOptions } from '@/data/query-opti
 import { useResolvedRealmId } from '@/lib/realm-routing'
 import { PageHeader } from '@/components/shared'
 import { NicknameEditForm } from '@/components/profile/nickname-edit-form'
+import { SelfServiceAttributesForm } from '@/components/profile/self-service-attributes-form'
 import { ChangeEmailDialog } from '@/components/profile/change-email-dialog'
 import { m } from '@/paraglide/messages'
 
@@ -77,6 +78,8 @@ export function ProfileIndex() {
           <NicknameEditForm key={profile.nickname ?? ''} initialNickname={profile.nickname ?? ''} />
         </div>
       </section>
+
+      <SelfServiceAttributesForm />
 
       {changeEmailOpen && (
         <ChangeEmailDialog currentEmail={profile.email} onClose={() => setChangeEmailOpen(false)} />

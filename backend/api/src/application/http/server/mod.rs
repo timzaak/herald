@@ -303,6 +303,8 @@ pub struct HealthCheckResponse {
         user::get_profile,
         user::update_profile,
         user::change_password,
+        user::get_my_attributes,
+        user::set_my_attributes,
         user::delete_account::delete_account,
         realm::totp_config::handle_update_realm_totp_config,
         realm::totp_config::handle_get_realm_totp_config,
@@ -345,6 +347,10 @@ pub struct HealthCheckResponse {
             user::profile::ChangePasswordRequest,
             user::profile::UserProfile,
             user::profile::UpdateProfileRequest,
+            user::profile_attributes::UserAttributeEntrySelfDto,
+            user::profile_attributes::UserAttributesSelfDto,
+            user::profile_attributes::AttributeValueSelfWire,
+            user::profile_attributes::SetMyAttributesRequest,
             user::delete_account::DeleteAccountRequest,
             user::permissions::UserPermissionsResponse,
             user::roles::UserProfileRolesResponse,
@@ -881,6 +887,16 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
         .nest(
             "/api/webhooks",
             webhooks::router()
+                .layer(axum::middleware::from_fn(require_admin_console_token))
+                .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
+        )
+        // User-attribute definition management (tag = "user-attributes") —
+        // same session-derived realm; per-handler permission checks use
+        // settings.view / settings.manage. Value faces live under
+        // /api/users and /api/user/profile (their own routers).
+        .nest(
+            "/api/user-attributes",
+            herald_api_admin::user_attributes::router()
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )

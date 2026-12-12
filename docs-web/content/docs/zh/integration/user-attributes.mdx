@@ -1,0 +1,137 @@
+---
+title: 用户属性
+description: "为 Realm 内的用户附加声明式自定义属性：一次声明校验规则，管理后台、ext API 与用户自助三个写入面共用，并可将选定属性以 OIDC claim 形式暴露给第三方。"
+---
+
+Herald 的用户模型自带固定字段（邮箱、昵称、手机号、用户名）。**用户属性（User Attributes）** 允许每个 Realm 声明额外的业务属性 —— 套餐、标签、外部 ID —— 并为用户附加值。声明是单一事实来源：同一套校验规则作用于所有写入面，未声明属性的写入被明确拒绝，绝不静默丢弃。
+
+```mermaid
+flowchart LR
+    A["Realm 管理员声明属性<br/>(名称、类型、校验器、开关)"] --> B["user_attribute_definition"]
+    B --> C["管理后台 users.edit"]
+    B --> D["Ext API（API Key + users.*）"]
+    B --> E["用户自助资料页<br/>仅 selfEditable"]
+    C --> F["单一校验引擎"]
+    D --> F
+    E --> F
+    F --> G["user_attribute_value"]
+    G --> H["OIDC id_token / userinfo<br/>仅 thirdPartyVisible"]
+```
+
+## 1. 声明属性
+
+在管理后台打开 **Realm Settings → User Attributes**。查看列表需要 `settings.view`；新建、编辑、删除需要 `settings.manage`。不引入任何新权限。
+
+每个定义声明以下字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `name` | 1–64 个字符，可用字母、数字、`.`、`_`、`-`。**创建后不可修改** —— 它是已存值的身份。保留名（内置字段、Herald 可发的 claim、OIDC 标准 claim、JWT 注册 claim 如 `email_verified`、`sub`、`nbf`）会被拒绝。 |
+| `displayName` | 1–100 个字符，用于各控制台与返回展示。 |
+| `valueType` | `string`、`integer` 或 `decimal`。 |
+| `required` | 写入时不可为空。从未持有值的用户不受影响 —— 约束的是写入，不是存量用户。 |
+| `maxLength` | 可选的单值长度上限（1–1024）。缺省 = 服务端默认 256。 |
+| `enumOptions` | 可选的封闭取值集合。 |
+| `regex` | 可选的 RE2 正则，全程锚定匹配。保存时编译验证。 |
+| `multiValue` | 允许最多 20 个有序值。单值属性收到多元素数组会被拒绝。 |
+| `selfEditable` | 用户本人可在资料页查看并编辑该属性。关闭 = 该属性不出现在任何用户侧界面。 |
+| `thirdPartyVisible` | 被动暴露 opt-in 开关：开启后该属性以 OIDC claim 进入 `id_token` 与 `userinfo`。关闭（默认）= 该属性绝不经令牌外泄。 |
+
+### 生命周期
+
+- **删除定义保留已存值。** 值进入隐藏态 —— 在所有界面上不可见 —— 重新声明同名后恢复可见。删除定义不是数据清理工具；值只在账户注销匿名化或物理删除用户时被清除。
+- **收窄校验与存量值冲突会被拒绝。** 保存一个使存量值失效的新规则会返回 `409 attribute_conflict`，报告受影响用户数量与最多 5 条样例（`userId` + 当前值）。先放宽规则或修正存量值，再收窄。
+- **改名 = 删除 + 重新声明。** 值不迁移。
+
+## 2. 维护值
+
+### 管理后台
+
+用户编辑对话框按声明逐个渲染字段 —— 枚举属性渲染为下拉选择，多值属性渲染为多行输入。读取需要 `users.view`；写入需要 `users.manage`。保存时先写属性、再写基础信息，校验被拒时不会有任何数据落库。
+
+### Ext API（服务端 SDK）
+
+第三方后端凭持有 `users.view` / `users.manage` 的 API Key 读写属性：
+
+- `GET /api/ext/realms/{realmId}/users/{userId}/attributes`
+- `PUT /api/ext/realms/{realmId}/users/{userId}/attributes`
+
+**这是权限授予面**：返回全部已声明属性 —— 包括标记为第三方不可见的属性。可见性开关不过滤授权读取，只收口令牌（见 §3）。
+
+### 用户自助
+
+用户在资料页读写自己的属性：
+
+- `GET /api/user/profile/attributes` —— 仅返回 `selfEditable` 属性及本人值。
+- `PUT /api/user/profile/attributes` —— 合并写入 `selfEditable` 属性。
+
+自建用户 UI 调用同一组端点；服务端强制过滤，UI 无法探测隐藏属性 —— 未知名与不可自助编辑名返回相同错误。
+
+### 合并写语义
+
+值写入是 **merge** 操作：
+
+- 请求中每个键整体替换该属性的值。
+- `null` 或 `[]` 清除该值（`required` 属性拒绝清除）。
+- 未出现的键不受影响。
+- 整个请求全有全无：任一值非法即整体拒绝。
+
+## 3. OIDC Claim
+
+声明为 **第三方可见** 且持有值的属性以扁平顶级 claim 进入 `id_token` 与 `userinfo`：单值属性为字符串，多值属性为字符串数组。claim 名即属性名（声明时的保留名拦截保证其绝不与标准 claim 冲突）。
+
+无可见属性值的 Realm 签发的令牌与 userinfo 响应和从前逐字节一致。
+
+> **滞后是已知行为**：`id_token` 有效期 600 秒且签发后不可改写，属性变更最多需要 10 分钟才反映到此前签发的令牌。`userinfo` 每次请求实读、始终最新 —— 需要新鲜度时优先使用它。
+
+## 4. 错误码
+
+所有属性错误使用标准错误包络 `{ status, code, message, details, requestId }`：
+
+| 错误码 | 状态 | 含义 |
+| --- | --- | --- |
+| `invalid_attribute_name` | 400 | 名称形状非法。`details.attribute` 指明属性名。 |
+| `reserved_attribute_name` | 400 | 名称与内置字段或标准 claim 冲突。 |
+| `invalid_attribute_definition` | 400 | displayName / maxLength / enumOptions / regex / valueType 非法。 |
+| `attribute_name_exists` | 409 | Realm 内已存在同名定义。 |
+| `attribute_conflict` | 409 | 存量值违反新规则。`details` 携带 `attribute`、`conflictingUsers`、`samples`。 |
+| `attribute_undeclared` | 400 | 写入未声明属性（自助面上：或不可自助编辑属性）。`details.attribute` 指明属性名。 |
+| `attribute_validation_failed` | 400 | 值校验失败。`details.errors[]` 按字段携带 `{ attribute, reason, message }`。 |
+
+校验 `reason@ 取值：`empty_value`、`too_long`、`not_in_enum`、`regex_mismatch`、`not_integer`、`not_decimal`、`multiple_values_not_allowed`、`duplicate_value`、`too_many_values`。
+
+## 5. SDK 用法
+
+**Rust**
+
+```rust
+// 读取全部已声明属性及该用户的值。
+let attrs = client.get_user_attributes(realm_id, user_id).await?;
+
+// 合并写入：提供的键整体替换，未提及的键不动，全有全无。
+use herald_sdk::{SetUserAttributesRequest, UserAttributeValue};
+let mut attributes = std::collections::BTreeMap::new();
+attributes.insert("plan".to_string(), UserAttributeValue::Single("pro".to_string()));
+attributes.insert(
+    "tags".to_string(),
+    UserAttributeValue::Multiple(vec!["vip".into(), "beta".into()]),
+);
+client
+    .set_user_attributes(realm_id, user_id, SetUserAttributesRequest { attributes })
+    .await?;
+```
+
+**Node**
+
+```ts
+const attrs = await client.getUserAttributes(realmId, userId)
+
+await client.setUserAttributes(realmId, userId, {
+  attributes: {
+    plan: 'pro',
+    tags: ['vip', 'beta'],
+  },
+})
+```
+
+被拒绝的写入以 SDK 的通用 API 错误抛出，携带原始响应体 —— 响应体文本指明属性名与错误码（`attribute_undeclared` / `attribute_validation_failed`），调用方足以渲染字段级提示。SDK 不做客户端白名单：服务端是唯一闸门。

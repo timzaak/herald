@@ -34,10 +34,6 @@ use utoipa::ToSchema;
 
 const FIRST_PARTY_CALLBACK_PATH: &str = "/callback";
 
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
-
 /// OAuth 2.0 token request (RFC 6749), grant-discriminated.
 ///
 /// Field names use snake_case per OAuth 2.0 specification rather than the
@@ -99,10 +95,6 @@ pub struct OAuthTokenError {
     pub error: String,
     pub error_description: String,
 }
-
-// ---------------------------------------------------------------------------
-// PKCE verification
-// ---------------------------------------------------------------------------
 
 /// Verify PKCE code_verifier against stored code_challenge.
 ///
@@ -214,10 +206,6 @@ fn parse_mcp_scope(scope: &str) -> Result<HashSet<CredentialScope>, (String, Str
     Ok(scopes)
 }
 
-// ---------------------------------------------------------------------------
-// Handler
-// ---------------------------------------------------------------------------
-
 #[utoipa::path(
     post,
     path = "/api/oauth/{realmId}/token",
@@ -266,7 +254,7 @@ pub async fn oauth_token(
     let req = parse_token_request(&headers, &body)?;
 
     // Request-side MCP discrimination: the error-body contract differs by
-    // client class (design §4.2/§4.3). MCP grant errors are the RFC 6749
+    // client class. MCP grant errors are the RFC 6749
     // OAuthTokenError shape; every other client keeps the historical
     // ApiError shape so existing integrations' error parsing is untouched.
     let is_mcp_request = req.client_id.as_deref().is_some_and(is_mcp_client);
@@ -545,10 +533,11 @@ async fn token_authorization_code(
             return Err(ApiError::bad_request("authorization code user is invalid"));
         }
         let nonce = stored["nonce"].as_str().map(str::to_string);
-        // The profile row, the active signing key, and the realm origin are
-        // independent reads — fetch them concurrently instead of paying three
-        // serial DB round-trips on the login critical path.
-        let (nickname, active_key, origin) = tokio::try_join!(
+        // The profile row, the active signing key, the realm origin, and
+        // the third-party-visible attribute claims are independent reads —
+        // fetch them concurrently instead of paying four serial DB
+        // round-trips on the login critical path.
+        let (nickname, active_key, origin, attribute_claims) = tokio::try_join!(
             crate::oidc_id_token::profile_nickname(state, &user),
             async {
                 state
@@ -561,6 +550,7 @@ async fn token_authorization_code(
                     })
             },
             crate::oidc_discovery::build_realm_oauth_origin(state, realm_id),
+            crate::oidc_id_token::third_party_attribute_claims(state, &user),
         )?;
         Some(crate::oidc_id_token::issue_id_token(
             realm_id,
@@ -568,6 +558,7 @@ async fn token_authorization_code(
             &user,
             nickname,
             nonce,
+            attribute_claims,
             &active_key,
             &origin,
         )?)
@@ -774,10 +765,6 @@ async fn token_refresh(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 fn map_client_error(
     error: herald_core::domain::common::entities::app_errors::CoreError,
 ) -> ApiError {
@@ -832,10 +819,6 @@ pub(crate) fn validate_first_party_redirect(
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

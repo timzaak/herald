@@ -373,6 +373,20 @@ pub async fn build_app_state_with_migrations(
         webhook_outbound_service.clone();
     info!("Webhook outbound service initialized");
 
+    // User-attribute service: the single gate behind the admin/ext/self
+    // attribute surfaces, definition saves, and the OIDC claim read.
+    let user_attribute_service = Arc::new(
+        herald_core::domain::user_attributes::UserAttributeService::new(
+            Arc::new(
+                herald_core::infrastructure::user_attributes::PostgresUserAttributeRepository::new(
+                    Arc::new(pg_pool.clone()),
+                ),
+            ),
+            user_repository.clone(),
+            audit_event_repository.clone(),
+        ),
+    );
+
     // Create subscription service
     let subscription_service = Arc::new(points::SubscriptionService::new(
         points_service.clone(),
@@ -587,6 +601,7 @@ pub async fn build_app_state_with_migrations(
         oidc_signing_key_store,
         org_service,
         webhook_outbound: webhook_outbound_service,
+        user_attribute_service,
     });
 
     // Initialize Redis Functions using the final state's redis_manager

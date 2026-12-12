@@ -29,6 +29,14 @@ pub enum CredentialScope {
     FeatureRead,
     ProfileRead,
     ProfileWriteNickname,
+    /// Self-service user-attribute writes ('/api/user/profile/attributes').
+    /// A dedicated scope instead of reusing ProfileWriteNickname: reusing
+    /// would weld attribute writes to nickname writes, and smuggle the new
+    /// capability into CustomUserUi consent grants that never approved it
+    /// (custom-user-ui PRD: new capabilities are deny-by-default and must be
+    /// classified explicitly). Granted by both first-party and CustomUserUi
+    /// sessions; consent-restricted sessions never hold it.
+    ProfileWriteAttributes,
     ChangePassword,
     ChangeEmail,
     DeleteAccount,

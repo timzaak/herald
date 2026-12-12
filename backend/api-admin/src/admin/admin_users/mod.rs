@@ -1,3 +1,4 @@
+pub mod attributes;
 pub mod create;
 pub mod delete;
 pub mod get;
@@ -14,8 +15,12 @@ use axum::{
     Router,
     routing::{delete, get, post},
 };
+
+use attributes::{get_user_attributes, set_user_attributes};
 use herald_api_base::application::http::state::AppState;
 
+pub use attributes::__path_get_user_attributes;
+pub use attributes::__path_set_user_attributes;
 // Re-export for utoipa
 pub use create::__path_create_user;
 pub use delete::__path_delete_user;
@@ -64,6 +69,11 @@ pub fn router() -> Router<AppState> {
         .route(
             "/{userId}/sessions/{familyId}",
             delete(sessions::revoke_user_session),
+        )
+        // User attribute values (user-attributes, US-UA-002)
+        .route(
+            "/{userId}/attributes",
+            get(get_user_attributes).put(set_user_attributes),
         )
         // Phone disposition (phone login, US-PL-005)
         .route("/{userId}/phone", delete(phone::admin_user_phone_unbind))

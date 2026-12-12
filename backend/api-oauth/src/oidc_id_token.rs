@@ -17,6 +17,7 @@ use herald_core::domain::user::{User, UserRepository, UserStatus};
 use herald_core::infrastructure::oidc_signing_key::ActiveSigningKey;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use crate::oidc_discovery::build_issuer;
 
@@ -33,6 +34,15 @@ pub struct OidcIdTokenClaims {
     pub nickname: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
+    /// Flat user-attribute claims (user-attributes): only attributes
+    /// declared third-party-visible AND carrying values enter. The map is
+    /// empty for realms without visible attribute values — an empty map
+    /// is skipped at serialization, so those tokens stay byte-identical
+    /// to the pre-attribute issuance. Attribute names are reserved-name
+    /// screened at declaration time, so a flattened claim can never
+    /// collide with the fixed claims above or standard claim names.
+    #[serde(flatten, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, serde_json::Value>,
 }
 
 /// Only Normal counts as a verified mailbox; WaitVerified users still
@@ -60,16 +70,37 @@ pub(crate) async fn profile_nickname(
     }
 }
 
+/// The third-party-visible attribute claim map shared by id_token
+/// issuance and userinfo (user-attributes, US-UA-004) — the same read, so
+/// the two identity surfaces cannot drift (same pattern as
+/// [`profile_nickname`]). Only `thirdPartyVisible` attributes with values
+/// are included (DEC-user-attributes-006: passive exposure is opt-in).
+pub(crate) async fn third_party_attribute_claims(
+    state: &AppState,
+    user: &User,
+) -> Result<BTreeMap<String, serde_json::Value>, ApiError> {
+    state
+        .user_attribute_service
+        .third_party_claims(&user.realm_id, user.id)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, user_id = %user.id, "OIDC attribute claim lookup failed");
+            ApiError::internal("Internal server error")
+        })
+}
+
 /// Assemble the claims and sign the RS256 JWT with the key id in the header
 /// so clients pick the right JWKS entry. Free of I/O by design: the caller
-/// (`token.rs`) fetches the nickname/key/origin inputs concurrently before
-/// the token family is written.
+/// (`token.rs`) fetches the nickname/key/origin/attribute-claim inputs
+/// concurrently before the token family is written.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn issue_id_token(
     realm_id: &str,
     client_id: &str,
     user: &User,
     nickname: Option<String>,
     nonce: Option<String>,
+    attribute_claims: BTreeMap<String, serde_json::Value>,
     active_key: &ActiveSigningKey,
     origin: &str,
 ) -> Result<String, ApiError> {
@@ -84,6 +115,7 @@ pub(crate) fn issue_id_token(
         email_verified: email_verified_from_status(&user.status),
         nickname,
         nonce,
+        attributes: attribute_claims,
     };
 
     let mut header = Header::new(Algorithm::RS256);
@@ -146,5 +178,61 @@ mod tests {
         assert!(!email_verified_from_status(&UserStatus::WaitVerified));
         assert!(!email_verified_from_status(&UserStatus::Forbidden));
         assert!(!email_verified_from_status(&UserStatus::Deleted));
+    }
+
+    // WHY: the flattened attribute map serializes alongside the fixed
+    // claims — a custom attribute named like a fixed claim would emit
+    // duplicate JSON keys in id_token/userinfo, and strict clients reject
+    // that. Declaration-time screening relies on
+    // RESERVED_ATTRIBUTE_NAMES covering every fixed field; the struct
+    // literals below stop compiling when a fixed claim is added, forcing
+    // the reserved list in herald_core::domain::user_attributes to be
+    // revisited instead of leaving the collision to production.
+    #[test]
+    fn fixed_oidc_claims_are_all_reserved_attribute_names() {
+        use herald_core::domain::user_attributes::is_reserved_attribute_name;
+
+        let _ = OidcIdTokenClaims {
+            iss: String::new(),
+            sub: String::new(),
+            aud: String::new(),
+            exp: 0,
+            iat: 0,
+            email: String::new(),
+            email_verified: false,
+            nickname: None,
+            nonce: None,
+            attributes: BTreeMap::new(),
+        };
+        for name in [
+            "iss",
+            "sub",
+            "aud",
+            "exp",
+            "iat",
+            "email",
+            "email_verified",
+            "nickname",
+            "nonce",
+        ] {
+            assert!(
+                is_reserved_attribute_name(name),
+                "fixed id_token claim '{name}' is missing from RESERVED_ATTRIBUTE_NAMES"
+            );
+        }
+
+        let _ = crate::oidc_userinfo::OidcUserInfoResponse {
+            sub: String::new(),
+            email: String::new(),
+            email_verified: false,
+            nickname: None,
+            attributes: BTreeMap::new(),
+        };
+        for name in ["sub", "email", "email_verified", "nickname"] {
+            assert!(
+                is_reserved_attribute_name(name),
+                "fixed userinfo claim '{name}' is missing from RESERVED_ATTRIBUTE_NAMES"
+            );
+        }
     }
 }

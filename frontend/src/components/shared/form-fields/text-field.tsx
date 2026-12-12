@@ -11,6 +11,7 @@ interface TextFieldProps {
   inputId?: string
   dataTestId?: string
   type?: React.InputHTMLAttributes<HTMLInputElement>['type']
+  inputMode?: React.InputHTMLAttributes<HTMLInputElement>['inputMode']
   placeholder?: string
   disabled?: boolean
   helpText?: ReactNode
@@ -28,6 +29,7 @@ export function TextField({
   inputId,
   dataTestId,
   type = 'text',
+  inputMode,
   placeholder,
   disabled = false,
   helpText,
@@ -61,6 +63,7 @@ export function TextField({
             id={inputId ?? field.name}
             data-testid={dataTestId}
             type={type}
+            inputMode={inputMode}
             value={field.state.value ?? ''}
             onBlur={field.handleBlur}
             onChange={(e) =>

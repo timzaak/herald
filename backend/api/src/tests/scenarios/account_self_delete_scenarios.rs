@@ -345,13 +345,7 @@ async fn protected_endpoint_status(ctx: &TestContext, token: &str) -> StatusCode
     app.oneshot(req).await.unwrap().status()
 }
 
-// =============================================================================
-// Scenario Tests
-// =============================================================================
-
-/// ============================================================================
 /// User Story: US-RU-014
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_wrong_password_returns_401(ctx: &mut TestContext) {
@@ -383,13 +377,11 @@ async fn test_delete_account_wrong_password_returns_401(ctx: &mut TestContext) {
     );
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
 ///         account is rejected. Because self-delete revokes ALL sessions
 ///         (including the caller's), the reused token is invalidated by the
 ///         auth layer before the endpoint can observe the account state, so the
 ///         observable status is 401 rather than 409.
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_already_deleted_returns_401(ctx: &mut TestContext) {
@@ -416,11 +408,9 @@ async fn test_delete_account_already_deleted_returns_401(ctx: &mut TestContext) 
     assert_eq!(status, 3, "Account must remain Deleted");
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
 ///         derived email, NULL password/username, empty provider_ids,
 ///         NULL profile nickname)
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_success_anonymizes_pii(ctx: &mut TestContext) {
@@ -450,9 +440,7 @@ async fn test_delete_account_success_anonymizes_pii(ctx: &mut TestContext) {
     assert!(nickname_after.is_none(), "Profile nickname must be NULL");
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_deletes_totp(ctx: &mut TestContext) {
@@ -479,9 +467,7 @@ async fn test_delete_account_deletes_totp(ctx: &mut TestContext) {
     );
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_cancels_active_subscriptions(ctx: &mut TestContext) {
@@ -509,10 +495,8 @@ async fn test_delete_account_cancels_active_subscriptions(ctx: &mut TestContext)
     );
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
 ///         current session and any other session for the user
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_revokes_all_sessions(ctx: &mut TestContext) {
@@ -549,10 +533,8 @@ async fn test_delete_account_revokes_all_sessions(ctx: &mut TestContext) {
     );
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
 ///         and anonymized=true is recorded under Compliance category
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_writes_audit_self_service(ctx: &mut TestContext) {
@@ -580,9 +562,7 @@ async fn test_delete_account_writes_audit_self_service(ctx: &mut TestContext) {
     assert_eq!(details["anonymized"], true);
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_login_fails_after_delete(ctx: &mut TestContext) {
@@ -609,10 +589,8 @@ async fn test_login_fails_after_delete(ctx: &mut TestContext) {
     assert_eq!(status, 3);
 }
 
-/// ============================================================================
 /// User Story: US-RU-014
 ///         self-delete (no refund audit, no change to payment attempt)
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_does_not_refund_one_time_purchase(ctx: &mut TestContext) {
@@ -644,4 +622,59 @@ async fn test_delete_account_does_not_refund_one_time_purchase(ctx: &mut TestCon
     let (status, amount) = attempt.expect("Payment attempt row must still exist");
     assert_eq!(status, "Succeeded");
     assert_eq!(amount, 999);
+}
+
+/// User attribute purge on self-deletion (user-attributes, DEC-user-attributes-009)
+///
+/// Custom attributes may carry personal data; the anonymization
+/// transaction must purge EVERY stored value — including hidden values of
+/// already-deleted definitions (no FK: hidden rows survive definition
+/// deletes). A surviving row would be identifiable personal-data residue
+/// in a "deleted" account.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_delete_account_purges_user_attribute_values(ctx: &mut TestContext) {
+    use crate::tests::helpers::user_attribute_helpers::{
+        declare_user_attribute, seed_user_attribute_value,
+    };
+
+    let realm_id = ctx._realm_id.clone();
+    let password = "CorrectPassword123!";
+    let (user_id, email) = seed_normal_user_with_password(ctx, &realm_id, password).await;
+
+    // Visible attribute with a value…
+    declare_user_attribute(
+        ctx,
+        "ua_del_note",
+        "Note",
+        "string",
+        false,
+        None,
+        None,
+        None,
+        false,
+        false,
+        false,
+    )
+    .await;
+    seed_user_attribute_value(ctx, user_id, "ua_del_note", &["personal data"]).await;
+    // …and a HIDDEN value whose definition was deleted (DEC-005 lifecycle):
+    // the row must be purged just the same.
+    seed_user_attribute_value(ctx, user_id, "ua_del_hidden", &["hidden residue"]).await;
+
+    let token = login_and_get_token(ctx, &realm_id, &email, password).await;
+    let reauth_token = obtain_reauth_token(ctx, &token, "delete_account", password).await;
+    let resp = call_delete_account(ctx, &token, &reauth_token).await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let rows = sqlx::query("SELECT COUNT(*) AS c FROM user_attribute_value WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&ctx._app_state.pool)
+        .await
+        .unwrap();
+    let count: i64 = rows.try_get("c").unwrap();
+    assert_eq!(
+        count, 0,
+        "self-deletion must purge every attribute value, hidden ones included"
+    );
 }

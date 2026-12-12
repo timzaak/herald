@@ -224,6 +224,7 @@ export function UsersPage() {
           onOpenChange={editDialog.onOpenChange}
           realmId={realmId}
           user={editDialog.selectedItem}
+          canManage={canManage}
         />
       )}
 

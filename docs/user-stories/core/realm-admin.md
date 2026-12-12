@@ -71,6 +71,8 @@ And 列表包含默认角色：
   | realm-admin  | Realm 管理员     |
   | user         | 普通用户        |
 And 列表包含我创建的自定义角色
+And 列表包含本 Realm 全部 Client App 的角色，而不仅是管理台自身的角色
+And 每个角色显示其所属 Client，便于跨 Client 区分同名角色
 ```
 
 **场景 3：编辑角色定义**

@@ -863,6 +863,33 @@ let users = herald_client.list_users("my-realm").await?;
 let user = herald_client.get_user("my-realm", &user_id).await?;
 ```
 
+#### User Attributes
+
+Reads return every **declared** attribute of the realm with the user's
+values (visibility flags never filter this permission-granted surface);
+writes are merge semantics — provided keys replace, omitted keys stay
+untouched, all-or-nothing. See [User Attributes](/docs/integration/user-attributes)
+for the declaration model and error codes.
+
+```rust
+let attrs = herald_client.get_user_attributes("my-realm", &user_id).await?;
+for entry in &attrs.attributes {
+    println!("{} = {:?}", entry.name, entry.values);
+}
+
+use herald_sdk::{SetUserAttributesRequest, UserAttributeValue};
+use std::collections::BTreeMap;
+let mut attributes = BTreeMap::new();
+attributes.insert("plan".to_string(), UserAttributeValue::Single("pro".to_string()));
+attributes.insert(
+    "tags".to_string(),
+    UserAttributeValue::Multiple(vec!["vip".to_string(), "beta".to_string()]),
+);
+herald_client
+    .set_user_attributes("my-realm", &user_id, SetUserAttributesRequest { attributes })
+    .await?;
+```
+
 ### Manage Client Apps
 
 ```rust
@@ -992,6 +1019,16 @@ const realm = await client.createRealm({
   adminUser: { email: 'admin@example.com', password: 'secure-password' },
 })
 const apps = await client.listClientApps('my-realm')
+
+// User attributes (section 4): reads return every declared attribute with
+// the user's values; writes are merge semantics, all-or-nothing.
+const attrs = await client.getUserAttributes('my-realm', userId)
+for (const entry of attrs.attributes) {
+  console.log(entry.name, entry.values)
+}
+await client.setUserAttributes('my-realm', userId, {
+  attributes: { plan: 'pro', tags: ['vip', 'beta'] },
+})
 ```
 
 The consume result carries one transaction per affected Credit Bucket (length 1 for a single pool). The idempotency rules from section 5 apply unchanged: always pass an idempotency key on consume, and remember the debit target is decided by `clientAppId`, which must be the client app's UUID `id`.

@@ -8,6 +8,7 @@ Rust SDK for [Herald](https://github.com/timzaak/herald) — a multi-tenant auth
 - **Organization authorization** — create/delete organizations, manage memberships, check per-organization permissions, and list user organizations
 - **Subscription management** — get subscription details with `entitlement_key`
 - **Points system** — check balance, consume points with idempotency support
+- **User attributes** — read every declared realm attribute with a user's values, merge-write values
 - Async/await native, built on `reqwest`, with an optional per-client HTTP timeout (`with_http_timeout`)
 
 ## Usage
@@ -63,6 +64,36 @@ async fn main() {
     let primary = &result.transactions[0];
     println!("correlationId: {}", result.correlation_id);
     println!("remaining balance: {}", primary.balance_after);
+
+    // User attributes: reads return every DECLARED attribute of the realm
+    // with the user's values (visibility flags never filter this
+    // permission-granted surface — your API Key's users.view/user.manage
+    // is the gate). Writes are merge semantics: provided keys replace,
+    // omitted keys stay untouched, and the call is all-or-nothing.
+    let attrs = client.get_user_attributes("realm-id", "user-id").await.unwrap();
+    for entry in &attrs.attributes {
+        println!("{}: {:?}", entry.name, entry.values);
+    }
+
+    use herald_sdk::{SetUserAttributesRequest, UserAttributeValue};
+    use std::collections::BTreeMap;
+    let mut attributes = BTreeMap::new();
+    attributes.insert("plan".to_string(), UserAttributeValue::Single("pro".to_string()));
+    attributes.insert(
+        "tags".to_string(),
+        UserAttributeValue::Multiple(vec!["vip".to_string(), "beta".to_string()]),
+    );
+    let written = client
+        .set_user_attributes("realm-id", "user-id", SetUserAttributesRequest { attributes })
+        .await
+        .unwrap();
+    println!("plan now: {:?}", written.attributes[0].values);
+    // A rejected write fails with `Error::ApiError { status: 400, .. }` whose
+    // message is the RAW response body — it names the attribute and carries
+    // the error code (`attribute_undeclared` for an undeclared name,
+    // `attribute_validation_failed` with per-field details for an invalid
+    // value). The SDK performs no client-side allow-list: the server is the
+    // single gate, and the rejection is loud, never silently dropped.
 }
 ```
 

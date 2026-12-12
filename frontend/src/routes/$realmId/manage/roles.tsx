@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useRealmId } from '@/stores/auth-store'
 import { adminRolesQueryOptions } from '@/data/query-options'
+import { useClientNames } from '@/data/use-client-names'
 import { RoleTable } from '@/components/roles/role-table'
 import { CreateRoleDialog } from '@/components/roles/create-role-dialog'
 import { Card, CardContent } from '@/components/ui/card'
@@ -32,6 +33,10 @@ export function RolesPage() {
     ...adminRolesQueryOptions(realmId),
   })
 
+  // Client display names for the「所属应用」column; failure (no
+  // clients.view) degrades to raw clientId badges, not an error.
+  const clientNames = useClientNames(realmId)
+
   return (
     <div className="space-y-6" data-testid="roles-page">
       <PageHeader
@@ -53,6 +58,7 @@ export function RolesPage() {
             error={error}
             canManage={canManage}
             canManagePermissions={canManagePermissions}
+            clientNames={clientNames}
           />
         </CardContent>
       </Card>

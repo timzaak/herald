@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { HeraldClient, type PointsBalanceResponse } from '../src'
+import { HeraldClient, HeraldSdkError, type PointsBalanceResponse, type UserAttributes } from '../src'
 import { server } from './mocks/server'
 import { API_KEY, BASE_URL } from './helpers'
 
@@ -359,5 +359,159 @@ describe('client apps', () => {
     const app = await client().getClientApp('realm-001', 'app-001')
 
     expect(app.redirectUris).toEqual(['https://example.com/callback'])
+  })
+})
+
+
+describe('user attributes', () => {
+  // WHY: the Rust crate is the SDK source of truth (client.ts header) —
+  // these tests pin the identical wire shapes so the two SDKs cannot drift:
+  // path, camelCase fields, null validator columns, the unset = []
+  // convention, and the 400 raw-body passthrough.
+
+  const attributesPath = BASE_URL + '/api/ext/realms/realm-001/users/user-001/attributes'
+
+  const fullEntry = {
+    name: 'plan',
+    displayName: 'Plan',
+    valueType: 'string',
+    required: false,
+    maxLength: 32,
+    enumOptions: ['free', 'pro'],
+    regex: null,
+    multiValue: false,
+    selfEditable: false,
+    thirdPartyVisible: false,
+    values: ['pro'],
+  }
+
+  it('getUserAttributes hits the ext attributes path and parses declared entries', async () => {
+    server.use(
+      http.get(attributesPath, () =>
+        HttpResponse.json({
+          attributes: [
+            fullEntry,
+            {
+              name: 'tags',
+              displayName: 'Tags',
+              valueType: 'string',
+              required: false,
+              maxLength: null,
+              enumOptions: null,
+              regex: null,
+              multiValue: true,
+              selfEditable: false,
+              thirdPartyVisible: false,
+              values: ['vip', 'beta'],
+            },
+            {
+              name: 'unset_note',
+              displayName: 'Note',
+              valueType: 'string',
+              required: false,
+              maxLength: null,
+              enumOptions: null,
+              regex: null,
+              multiValue: false,
+              selfEditable: true,
+              thirdPartyVisible: true,
+              values: [],
+            },
+          ],
+        }),
+      ),
+    )
+
+    const attrs = await client().getUserAttributes('realm-001', 'user-001')
+
+    const payload = { attributes: attrs.attributes } satisfies UserAttributes
+    expect(payload.attributes).toHaveLength(3)
+    expect(attrs.attributes[0]).toEqual(fullEntry)
+    expect(attrs.attributes[1]?.multiValue).toBe(true)
+    // Unset = empty array (never null on the wire).
+    expect(attrs.attributes[2]?.values).toEqual([])
+  })
+
+  it('setUserAttributes sends the merge body (string, array, null)', async () => {
+    let capturedBody: Record<string, unknown> | undefined
+    server.use(
+      http.put(attributesPath, async ({ request }) => {
+        capturedBody = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ attributes: [fullEntry] })
+      }),
+    )
+
+    const written = await client().setUserAttributes('realm-001', 'user-001', {
+      attributes: { plan: 'pro', tags: ['vip', 'beta'], note: null },
+    })
+
+    expect(written.attributes[0]?.values).toEqual(['pro'])
+    expect(capturedBody).toEqual({
+      attributes: { plan: 'pro', tags: ['vip', 'beta'], note: null },
+    })
+  })
+
+  it('setUserAttributes surfaces the undeclared-attribute rejection body', async () => {
+    server.use(
+      http.put(attributesPath, () =>
+        HttpResponse.json(
+          {
+            status: 400,
+            code: 'attribute_undeclared',
+            message: "attribute 'internal_score' is not declared in this realm",
+            error: "attribute 'internal_score' is not declared in this realm",
+            details: { attribute: 'internal_score' },
+            requestId: null,
+          },
+          { status: 400 },
+        ),
+      ),
+    )
+
+    const rejection = client().setUserAttributes('realm-001', 'user-001', {
+      attributes: { internal_score: '99' },
+    })
+
+    await expect(rejection).rejects.toSatisfy((error: unknown) => {
+      if (!(error instanceof HeraldSdkError)) return false
+      expect(error.code).toBe('api-error')
+      expect(error.status).toBe(400)
+      expect(error.body).toContain('internal_score')
+      expect(error.body).toContain('attribute_undeclared')
+      return true
+    })
+  })
+
+  it('setUserAttributes surfaces validation failures', async () => {
+    server.use(
+      http.put(attributesPath, () =>
+        HttpResponse.json(
+          {
+            status: 400,
+            code: 'attribute_validation_failed',
+            message: 'one or more attribute values failed validation',
+            error: 'one or more attribute values failed validation',
+            details: {
+              errors: [{ attribute: 'level', reason: 'not_integer', message: 'value must be an integer' }],
+            },
+            requestId: null,
+          },
+          { status: 400 },
+        ),
+      ),
+    )
+
+    const rejection = client().setUserAttributes('realm-001', 'user-001', {
+      attributes: { level: '2.5' },
+    })
+
+    await expect(rejection).rejects.toSatisfy((error: unknown) => {
+      if (!(error instanceof HeraldSdkError)) return false
+      expect(error.code).toBe('api-error')
+      expect(error.status).toBe(400)
+      expect(error.body).toContain('attribute_validation_failed')
+      expect(error.body).toContain('level')
+      return true
+    })
   })
 })

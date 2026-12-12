@@ -43,8 +43,10 @@ import type {
   TransactionDetail,
   UpsertOrgMemberSdkRequest,
   UserInfo,
+  UserAttributes,
   UserOrgPage,
   UserPage,
+  SetUserAttributesRequest,
 } from './types'
 
 /** Rust `is_token_expired` threshold: 5 minutes, independent of the cache TTL. */
@@ -137,7 +139,7 @@ export class HeraldClient {
   }
 
   private async sendRequest(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     options: RequestOptions = {},
   ): Promise<Response> {
@@ -162,7 +164,7 @@ export class HeraldClient {
   }
 
   private async requestJson<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
@@ -360,6 +362,33 @@ export class HeraldClient {
     return this.requestJson(
       'GET',
       `/api/ext/realms/${encodeURIComponent(realmId)}/users/${encodeURIComponent(userId)}`,
+    )
+  }
+
+  /** Read every declared attribute of the realm with the user's values.
+   * Permission surface: API Key + users.view; all declared attributes are
+   * returned regardless of thirdPartyVisible. */
+  getUserAttributes(realmId: string, userId: string): Promise<UserAttributes> {
+    return this.requestJson(
+      'GET',
+      `/api/ext/realms/${encodeURIComponent(realmId)}/users/${encodeURIComponent(userId)}/attributes`,
+    )
+  }
+
+  /** Merge-write attribute values: each provided key replaces that
+   * attribute's values (null/[] clears), omitted keys stay untouched,
+   * all-or-nothing on the server. Permission surface: API Key +
+   * users.manage. An undeclared name or invalid value rejects with a 400
+   * whose body text names the attribute (see the SDK README). */
+  setUserAttributes(
+    realmId: string,
+    userId: string,
+    request: SetUserAttributesRequest,
+  ): Promise<UserAttributes> {
+    return this.requestJson(
+      'PUT',
+      `/api/ext/realms/${encodeURIComponent(realmId)}/users/${encodeURIComponent(userId)}/attributes`,
+      { body: request },
     )
   }
 

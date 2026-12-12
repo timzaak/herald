@@ -1,6 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
 };
 use sha2::Digest;
 use std::sync::Arc;
@@ -441,7 +441,19 @@ impl UserRepository for PostgresUserRepository {
         acc_model.updated_at = Set(now.into());
         acc_model.update(&txn).await?;
 
-        // 2. profile.nickname = NULL (optional row; 0 rows affected is fine).
+        // 2. user_attribute_value: purge every stored attribute value,
+        //    INCLUDING hidden values of already-deleted definitions — custom
+        //    attributes may carry personal data and must not survive the
+        //    anonymization (DEC-user-attributes-009). Same transaction, and
+        //    0 rows affected is fine.
+        txn.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM user_attribute_value WHERE realm_id = $1 AND user_id = $2",
+            [realm_id.into(), user_id.into()],
+        ))
+        .await?;
+
+        // 3. profile.nickname = NULL (optional row; 0 rows affected is fine).
         //    Use update_many so a missing profile row is not an error.
         profile::Entity::update_many()
             .col_expr(

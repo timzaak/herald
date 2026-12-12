@@ -30,6 +30,9 @@ import {
   listRealmConfigsByType,
   getSignupStatus,
   getProfile,
+  listUserAttributeDefinitions,
+  getUserAttributes,
+  getMyAttributes,
   handleGetTotpStatus,
   handleListPasskeyCredentials,
   handleGetRealmPasskeyConfig,
@@ -119,6 +122,8 @@ import type {
   UserFeatureAvailabilityResponse,
   UserStatus,
   TransactionType,
+  UserAttributeDefinitionDto,
+  UserAttributeEntryDto,
 } from '@/lib/api-generated'
 import type {
   HistoryFilters,
@@ -153,6 +158,11 @@ export const queryKeys = {
   users: (realmId: string, filters: Record<string, unknown>) =>
     [QUERY_KEYS.USERS, realmId, filters] as const,
   usersList: (realmId: string) => [QUERY_KEYS.USERS, realmId] as const,
+  userAttributeDefinitions: (realmId: string) =>
+    [QUERY_KEYS.USER_ATTRIBUTE_DEFINITIONS, realmId] as const,
+  userAttributes: (realmId: string, userId: string) =>
+    [QUERY_KEYS.USER_ATTRIBUTES, realmId, userId] as const,
+  myUserAttributes: () => [QUERY_KEYS.MY_USER_ATTRIBUTES] as const,
   user: (realmId: string, userId: string) => [QUERY_KEYS.USER, realmId, userId] as const,
   adminUser: (realmId: string, userId: string) =>
     [QUERY_KEYS.USER, realmId, 'admin', userId] as const,
@@ -274,6 +284,19 @@ export const queryKeys = {
     [QUERY_KEYS.LEGAL_DRAFT, realmId, agreementType] as const,
   legalVersion: (realmId: string, versionId: string) =>
     [QUERY_KEYS.LEGAL_AGREEMENT, realmId, versionId] as const,
+}
+
+/**
+ * Invalidate every user-attribute query family for `realmId`. The value
+ * faces embed definition fields in their entries — a definition change
+ * (create/update/delete) must also punch through the per-user value caches,
+ * or the staleTime window keeps rendering the stale definitions (and saves
+ * would hit attribute_undeclared).
+ */
+export function invalidateUserAttributeCaches(queryClient: QueryClient, realmId: string) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.userAttributeDefinitions(realmId) })
+  void queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.USER_ATTRIBUTES, realmId] })
+  void queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.MY_USER_ATTRIBUTES] })
 }
 
 export const publicConfigQueryOptions = (realmId: string) =>
@@ -465,6 +488,8 @@ export const permissionQueryOptions = (realmId: string, permissionId: string) =>
 export const rolesQueryOptions = (realmId: string) =>
   queryOptions({
     queryKey: queryKeys.roles(realmId),
+    // 不传 clientId：后端返回 realm 内全部 client 的角色（含第三方
+    // client 角色），供角色页与授角选择器展示；传具体 clientId 才过滤。
     queryFn: async () => handleApiResponse(await listRoles({})),
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_5_MIN,
@@ -595,6 +620,50 @@ export const profileQueryOptions = queryOptions({
 })
 
 export const currentUserProfileQueryOptions = profileQueryOptions
+
+// User attributes (user-attributes): the Settings-panel definition list,
+// the user-edit-dialog value source (entry-embedded definitions — no
+// dependency on the settings.view-gated list endpoint), and the
+// self-service profile source.
+
+export const userAttributeDefinitionsQueryOptions = (realmId: string) =>
+  queryOptions({
+    queryKey: queryKeys.userAttributeDefinitions(realmId),
+    queryFn: async (): Promise<UserAttributeDefinitionDto[]> => {
+      const response = await listUserAttributeDefinitions()
+      if (response.error) throw response.error
+      return response.data.definitions
+    },
+    retry: RETRY_COUNT,
+    staleTime: STALE_TIME_2_MIN,
+    gcTime: GC_TIME_5_MIN,
+  })
+
+export const userAttributesQueryOptions = (realmId: string, userId: string, enabled: boolean) =>
+  queryOptions({
+    queryKey: queryKeys.userAttributes(realmId, userId),
+    queryFn: async (): Promise<UserAttributeEntryDto[]> => {
+      const response = await getUserAttributes({ path: { userId } })
+      if (response.error) throw response.error
+      return response.data.attributes
+    },
+    enabled,
+    retry: RETRY_COUNT,
+    staleTime: STALE_TIME_2_MIN,
+    gcTime: GC_TIME_5_MIN,
+  })
+
+export const myUserAttributesQueryOptions = queryOptions({
+  queryKey: queryKeys.myUserAttributes(),
+  queryFn: async (): Promise<UserAttributeEntryDto[]> => {
+    const response = await getMyAttributes()
+    if (response.error) throw response.error
+    return response.data.attributes
+  },
+  retry: RETRY_COUNT,
+  staleTime: STALE_TIME_2_MIN,
+  gcTime: GC_TIME_5_MIN,
+})
 
 // `clientId` defaults to the first-party Client App: every non-login auth page
 // (register/forgot-password/reset-password/verify-email) targets it, so they

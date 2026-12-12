@@ -3,6 +3,7 @@
   "defaultOpen": true,
   "pages": [
     "third-party-backend",
+    "user-attributes",
     "python",
     "custom-user-ui",
     "mcp",

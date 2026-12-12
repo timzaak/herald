@@ -275,6 +275,49 @@ export interface UserPage {
   total: number
 }
 
+/** Attribute value type as declared by the realm (`valueType` on the wire). */
+export type UserAttributeValueType = 'string' | 'integer' | 'decimal'
+
+/** One declared attribute of the realm with the target user's values
+ * (wire `UserAttributeEntry`). */
+export interface UserAttributeEntry {
+  name: string
+  displayName: string
+  valueType: UserAttributeValueType
+  /** Required means writes must not leave this attribute empty; the
+   * server rejects clearing it. */
+  required: boolean
+  /** `null` = unconstrained. */
+  maxLength: number | null
+  /** `null` = unconstrained. */
+  enumOptions: string[] | null
+  /** `null` = unconstrained. */
+  regex: string | null
+  multiValue: boolean
+  selfEditable: boolean
+  /** Metadata only: this permission-granted surface returns every
+   * declared attribute regardless of the flag. */
+  thirdPartyVisible: boolean
+  /** The user's current values; empty array = unset. */
+  values: string[]
+}
+
+/** Response of getUserAttributes / setUserAttributes. */
+export interface UserAttributes {
+  /** Every active declaration of the realm, in creation order. */
+  attributes: UserAttributeEntry[]
+}
+
+/** Value for one key of the merge write: string for single-valued,
+ * string[] for multi-valued, null (or []) clears the values. */
+export type UserAttributeValue = string | string[] | null
+
+export interface SetUserAttributesRequest {
+  /** Each provided key replaces that attribute's values (null/[] clears),
+   * omitted keys stay untouched, all-or-nothing on the server. */
+  attributes: Record<string, UserAttributeValue>
+}
+
 /** Request body for creating a client app. */
 export interface CreateClientAppSdkRequest {
   name: string

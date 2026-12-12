@@ -53,6 +53,14 @@ pub type AppWebhookOutboundService = herald_core::domain::webhook_outbound::Webh
     PostgresOutboundEventRepository,
 >;
 
+/// Concrete user-attribute service instantiation for AppState: the
+/// definition face, the three value surfaces, and the OIDC claim read.
+pub type AppUserAttributeService = herald_core::domain::user_attributes::UserAttributeService<
+    herald_core::infrastructure::user_attributes::PostgresUserAttributeRepository,
+    PostgresUserRepository,
+    PostgresAuditEventRepository,
+>;
+
 /// Type alias for the PurchaseService to reduce complexity in AppState
 type PurchaseServiceImpl = PurchaseService<
     PostgresBillingRepository,
@@ -273,7 +281,7 @@ pub struct AppState {
 
     /// Role policy repository for direct role reads (e.g. validating that
     /// `granted_role_ids` on an entitlement mapping belong to the realm —
-    /// design §5.2 / BE-D02). Direct AppState field, same pattern as
+    /// BE-D02). Direct AppState field, same pattern as
     /// `billing_repository`; NOT the `state.service.<svc>()` registry.
     pub role_policy_repository: Arc<PostgresRolePolicyRepository>,
 
@@ -311,7 +319,7 @@ pub struct AppState {
         >,
     >,
 
-    /// Custom-domain host→realm mapping repository (design §4.3.2 / §5.1).
+    /// Custom-domain host→realm mapping repository.
     ///
     /// Request-time query surface for the `custom_domain_mapping` table, shared
     /// by the custom-domain lifecycle handlers (BE-D03 publish/restore
@@ -322,16 +330,15 @@ pub struct AppState {
     pub custom_domain_mapping_repo: Arc<PostgresCustomDomainMappingRepository>,
 
     /// Herald-owned CNAME target hostname tenants point their custom login
-    /// domain at (design §4.2.2 `cnameTarget`). Surfaced to realm admins in the
+    /// domain at (`cnameTarget`). Surfaced to realm admins in the
     /// custom-domain GET response. Empty when unset.
     pub custom_domain_cname_target: String,
 
     /// Shared secret for the Caddy On-Demand TLS ask authorization endpoint
-    /// (design §4.2.2 ask). The `GET /api/internal/custom-domain/authorize`
+    /// The `GET /api/internal/custom-domain/authorize`
     /// handler compares the request's `X-Herald-Ask-Key` header against this
     /// value; mismatch/missing → 401. Validated non-empty at startup
-    /// (`build_app_state_with_migrations`, design §4.2.2 "Herald 启动期校验
-    /// 非空"). Held as a direct AppState field alongside
+    /// (`build_app_state_with_migrations`). Held as a direct AppState field alongside
     /// `custom_domain_cname_target` since the ask handler reads it per request
     /// without a service-layer indirection.
     pub custom_domain_ask_key: String,
@@ -370,4 +377,10 @@ pub struct AppState {
     /// (as `Arc<dyn OutboundEventPublisher>`) into the deep billing services
     /// that cannot reach handler-layer state.
     pub webhook_outbound: std::sync::Arc<AppWebhookOutboundService>,
+
+    /// User-attribute definition + value service (user-attributes): the
+    /// single gate behind the admin/ext/self surfaces, the definition-save
+    /// conflict check, and the OIDC third-party claim read. Direct AppState
+    /// field — same pattern as webhook_outbound.
+    pub user_attribute_service: std::sync::Arc<AppUserAttributeService>,
 }
