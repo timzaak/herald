@@ -40,6 +40,7 @@ fn map_key_error(error: OidcSigningKeyError) -> ApiError {
     ApiError::internal("Internal server error")
 }
 
+/// JSON Web Key Set with a realm's OIDC signing public keys
 #[utoipa::path(
     get,
     path = "/api/oauth/{realmId}/.well-known/jwks.json",

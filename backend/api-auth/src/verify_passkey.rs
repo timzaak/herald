@@ -164,6 +164,7 @@ struct TempSessionData {
     state: Option<String>,
 }
 
+/// Start a first-factor passkey login and get an assertion challenge
 #[utoipa::path(
     post,
     path = "/api/auth/{realmId}/login/passkey/options",
@@ -226,6 +227,7 @@ pub async fn handle_passkey_options(
     }))
 }
 
+/// Verify a first-factor passkey login assertion and issue a session
 #[utoipa::path(
     post,
     path = "/api/auth/{realmId}/login/passkey/verify",
@@ -313,6 +315,7 @@ pub async fn handle_passkey_verify(
     .await
 }
 
+/// Start a second-factor passkey challenge for a pending login
 #[utoipa::path(
     post,
     path = "/api/auth/{realmId}/login/passkey/2fa/options",
@@ -370,6 +373,7 @@ pub async fn handle_passkey_2fa_options(
     }))
 }
 
+/// Verify a second-factor passkey assertion and complete the login
 #[utoipa::path(
     post,
     path = "/api/auth/{realmId}/login/passkey/2fa/verify",
@@ -901,10 +905,6 @@ fn map_passkey_setup_error(err: PasskeyError) -> ApiError {
         | PasskeyError::OwnerMismatch => ApiError::unauthorized(PASSKEY_VERIFY_FAILED),
     }
 }
-
-// ---------------------------------------------------------------------------
-// status handler
-// ---------------------------------------------------------------------------
 
 /// Public passkey enablement flag for a Realm.
 ///

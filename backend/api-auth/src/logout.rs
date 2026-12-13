@@ -21,6 +21,7 @@ pub struct LogoutResponse {
     pub message: String,
 }
 
+/// Revoke the current browser-token family and sign the user out
 #[utoipa::path(
   post,
   path = "/api/auth/logout",

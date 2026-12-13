@@ -177,6 +177,7 @@ pub async fn list_transactions(
     }
 }
 
+/// List the current user's points transactions
 #[utoipa::path(
     get,
     path = "/api/user/transactions",

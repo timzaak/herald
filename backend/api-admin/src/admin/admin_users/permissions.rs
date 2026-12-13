@@ -142,10 +142,17 @@ pub async fn assign_user_permission(
 
     // Security: a delegated policies.manage holder must not grant a
     // permission they do not hold themselves — otherwise a sub-admin could
-    // self-assign e.g. ("users","manage") and take over the realm.
-    admin
-        .require_permission(&state, &payload.resource, &payload.action)
-        .await?;
+    // self-assign e.g. ("users","manage") and take over the realm. Custom
+    // (non-builtin-platform) permissions skip self-hold when the caller
+    // holds permissions.manage (permissions.md §4.1) — the same shared
+    // guard as the role-definition and role-policy surfaces.
+    crate::admin::middleware::require_grantor_self_hold(
+        &state,
+        &admin,
+        &payload.resource,
+        &payload.action,
+    )
+    .await?;
 
     // Security: the target user must exist in this realm, so policy rows are
     // never written for arbitrary ids (including users of other realms).

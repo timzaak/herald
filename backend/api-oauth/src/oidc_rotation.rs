@@ -86,6 +86,7 @@ async fn audit_rotation(state: &AppState, outcome: &RotationOutcome) {
     }
 }
 
+/// Rotate a realm's OIDC signing key (internal, ask-key gated)
 #[utoipa::path(
     post,
     path = "/api/internal/oidc/signing-key/rotate",

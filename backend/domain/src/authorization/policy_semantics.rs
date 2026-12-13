@@ -32,15 +32,83 @@ pub fn action_matches_hierarchy(granted_action: &str, requested_action: &str) ->
     }
 }
 
-// Hierarchy unit tests.
+/// Resources covered by the seeded builtin permission definitions (the
+/// platform's own management surface). Single source of the grantor
+/// self-hold exemption boundary (permissions PRD §4.1): every
+/// permission-granting surface — role permission attachment, role policy
+/// attachment, direct user permission grants, and role assignment via the
+/// user-admin service — reads this list so the custom-permission exemption
+/// can never apply to a platform resource on one surface but not another.
+/// A resource NOT in this list is a custom permission: nobody can self-hold
+/// one before its first grant, so granting it is gated on
+/// `permissions.manage` instead (`require_grantor_self_hold` in api-admin).
+/// Keep in sync with the realm seed list in `rbac_init`.
+pub fn is_builtin_platform_resource(resource: &str) -> bool {
+    matches!(
+        resource,
+        "realm"
+            | "dashboard"
+            | "audit"
+            | "users"
+            | "clients"
+            | "roles"
+            | "permissions"
+            | "policies"
+            | "settings"
+            | "api_keys"
+            | "billing"
+            | "points"
+            | "orgs"
+            | "webhooks"
+    )
+}
+
+// Semantics unit tests.
 //
 // WHY: the hierarchy is a published permission contract — `manage` conveys
 // `view`/`create` and nothing else conveys anything. If these semantics drift
 // (e.g. `create` starting to imply `view`), flat checks, listed effective
 // permissions, and organization tier evaluation all change meaning at once.
+// The builtin-resource list is the escalation boundary: wrongly adding a
+// platform resource here (or dropping one) silently widens or narrows the
+// delegated-admin self-hold exemption on every grant surface at once.
 #[cfg(test)]
 mod hierarchy_tests {
-    use super::{MANAGE_IMPLIES, action_matches_hierarchy};
+    use super::{MANAGE_IMPLIES, action_matches_hierarchy, is_builtin_platform_resource};
+
+    #[test]
+    fn builtin_platform_resources_are_pinned() {
+        // Every resource named by the seeded builtin permission definitions
+        // (permissions PRD §4.1 realm-admin/user/extension lists).
+        for resource in [
+            "realm",
+            "dashboard",
+            "audit",
+            "users",
+            "clients",
+            "roles",
+            "permissions",
+            "policies",
+            "settings",
+            "api_keys",
+            "billing",
+            "points",
+            "orgs",
+            "webhooks",
+        ] {
+            assert!(
+                is_builtin_platform_resource(resource),
+                "seeded platform resource must require grantor self-hold: {resource}"
+            );
+        }
+        // Custom (tenant-defined) resources are the exemption surface.
+        for resource in ["reports", "inventory", "documents", "user", "policie"] {
+            assert!(
+                !is_builtin_platform_resource(resource),
+                "custom resource must not be pinned as platform: {resource}"
+            );
+        }
+    }
 
     #[test]
     fn exact_match_always_grants() {

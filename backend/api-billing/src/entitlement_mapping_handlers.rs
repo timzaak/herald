@@ -437,6 +437,7 @@ pub async fn get_entitlement_mapping(
     Ok(Json(mapping_to_response(mapping, rules)))
 }
 
+/// Create an entitlement mapping
 ///
 /// Generic over provider (IAP, Stripe, Creem). Required permission:
 /// `billing.manage`; distribution-rule fields additionally require `points.manage`

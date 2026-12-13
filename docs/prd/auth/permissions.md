@@ -108,6 +108,8 @@
 | audit.view | audit | view | 查看审计日志列表和详情 |
 | orgs.view | orgs | view | 查看组织与成员（组织授权能力面的读门禁，见 `docs/prd/auth/org-authorization.md`） |
 | orgs.manage | orgs | manage | 组织与成员管理（组织授权能力面的写门禁，可授予绑定 Client App 的 API Key，见 `docs/prd/auth/org-authorization.md`） |
+| webhooks.view | webhooks | view | 查看本 Realm 的 Webhook 订阅列表与详情（见 `docs/prd/integration/webhook-event-push.md`） |
+| webhooks.manage | webhooks | manage | 管理本 Realm 的 Webhook 订阅（创建、编辑、停用、恢复、轮换密钥、删除，见 `docs/prd/integration/webhook-event-push.md`） |
 
 **Admin Realm 额外权限**:
 
@@ -147,10 +149,11 @@
 
 **防提权约束（授予方权限自持）**:
 
-1. 为角色添加策略/权限（`add_policy_to_role`、`assign_permission_to_role`）与为用户分配直接权限时，调用者在端点所需的管理权限（角色策略路径为 `policies.manage`；用户的角色分配为 `roles.manage`；用户直接权限分配为 `policies.manage`，见 §4.2 API 架构说明）之外，必须自身持有被授予的 `resource.action` 权限
+1. 为角色添加策略/权限（`add_policy_to_role`、`assign_permission_to_role`）与为用户分配直接权限时，调用者在端点所需的管理权限（角色策略路径为 `policies.manage`；用户的角色分配为 `roles.manage`；用户直接权限分配为 `policies.manage`，见 §4.2 API 架构说明）之外，必须自身持有被授予的 `resource.action` 权限（例外见规则 4 与规则 5）
 2. 修改既有用户的角色集合必须持有 `roles.manage`；创建用户时仅附带普通 `user` 角色可由 `users.manage` 完成，其他角色仍要求角色管理权限与授予方自持检查
 3. 该规则防止仅持部分管理权限的 delegated-admin 通过授权操作自我提权（例如把高权限内置角色或自身不具备的权限授予自己）；权限不满足时返回权限不足错误
-4. 唯一例外：向内置组织档位挂载策略词表时豁免授予方自持——规则定义与理由见 `docs/prd/auth/org-authorization.md` §4.1（组织角色，该处为唯一权威定义点）
+4. 例外一：向内置组织档位挂载策略词表时豁免授予方自持——规则定义与理由见 `docs/prd/auth/org-authorization.md` §4.1（组织角色，该处为唯一权威定义点）
+5. 例外二（自定义权限豁免）：被授予权限的 `resource` 不属于**内置平台资源**（即本节各清单中出现的 resource 集合，单一实现来源为 `backend/domain/src/authorization/policy_semantics.rs` 的 `is_builtin_platform_resource`，与 `rbac_init` 种子清单保持同步）时，豁免授予方自持，改以调用者持有 `permissions.manage` 为门控（未持 `permissions.manage` 时仍须自持该权限）。理由：自定义权限在首次授予前无人可能自持，严格自持将使其永远无法授予。该豁免在全部授予路径上一致生效——角色权限挂载（`/api/roles/define`）、角色策略挂载（`/api/permission/roles/{roleId}/policies`）、用户直接权限分配（`/api/users/{userId}/permissions`）、用户角色分配（`/api/permission/users/{userId}/roles` 与用户管理服务的角色更新/创建附带角色）、API Key 角色分配；内置平台资源在任何路径上均不豁免
 
 **Realm 操作权限**:
 
@@ -178,15 +181,15 @@
 |--------|--------------|
 | 权限定义（permission_definitions）的 CRUD | 读取 `permissions.view`，写入 `permissions.manage` |
 | 角色定义（role_definitions）的 CRUD 及角色权限关联 | 读取 `roles.view`，写入 `roles.manage` |
-| 角色策略关联（查询 / 添加 / 移除） | 查询 `policies.view`；添加 `policies.manage` 且授予方自持被授予的 `resource.action`；移除 `policies.manage`（移除不受自持约束，与 §4.1 防提权规则 1 只约束添加一致） |
-| 用户的角色分配（查询 / 分配 / 移除） | 查询 `users.view`；分配 `roles.manage` 且授予方自持对应策略权限；移除 `roles.manage` |
+| 角色策略关联（查询 / 添加 / 移除） | 查询 `policies.view`；添加 `policies.manage` 且授予方自持被授予的 `resource.action`（自定义权限按 §4.1 规则 5 豁免，改以 `permissions.manage` 门控）；移除 `policies.manage`（移除不受自持约束，与 §4.1 防提权规则 1 只约束添加一致） |
+| 用户的角色分配（查询 / 分配 / 移除） | 查询 `users.view`；分配 `roles.manage` 且授予方自持对应策略权限（自定义权限按 §4.1 规则 5 豁免）；移除 `roles.manage` |
 | 管理端批量权限检查 | **任一**规则命中即 `allowed=true`。仅限自省（RFC 7662 式）：调用者须为已认证用户身份（API Key 被 403；CustomUserUi 凭证需持 `ProfileRead` scope，与用户中心的自身权限查询同规则），且被探测 token 必须属于调用者本人——不可探测他人令牌；被探测 token 的主体与 ext 内省同规则复查（Client App 禁用/删除后的存活令牌回答 allowed=false，不回显 userId） |
 | SDK/ext 批量权限检查（API Key 认证） | **全部**规则命中才 `allowed=true`（与管理端检查的任一命中语义相反，混用易误判）。拒绝原因可区分：检查本身恒为成功响应，`allowed=false` 时以 `error` 标明令牌不可用（不存在、失效或跨 Realm）或其他拒绝原因，规则未命中则不带 `error`；`rules` 缺失或为空是请求错误（400 `rules_required`），不得当作「全部允许」 |
 
 **Principal 角色与权限管理**:
 
-- **API Key 角色分配**: API Key 可作为 Principal 分配角色，经 API Key 的角色列表管理能力操作（路径无 realm 段，realm 由 admin 会话钉定；查询需要 `api_keys.view`，更新需要 `roles.manage`）。内置角色不可分配给 API Key。更新时同样受 §4.1 授予方自持约束：分配的自定义角色所含权限须为调用者完整持有（防借 API Key 提权）。
-- **用户直接权限管理**: 支持绕过角色，直接为用户分配权限（查询需要 `users.view`，分配/移除需要 `policies.manage`；路径无 realm 段，realm 由 admin 会话钉定）；另提供用户有效权限查询（含角色继承 + 直接分配，每条权限标注来源——角色名或 "direct"）。安全约束：不可创建 `All` 或通配符权限策略。
+- **API Key 角色分配**: API Key 可作为 Principal 分配角色，经 API Key 的角色列表管理能力操作（路径无 realm 段，realm 由 admin 会话钉定；查询需要 `api_keys.view`，更新需要 `roles.manage`）。内置角色不可分配给 API Key。更新时同样受 §4.1 授予方自持约束：分配的自定义角色所含权限须为调用者完整持有（防借 API Key 提权；自定义权限按 §4.1 规则 5 豁免）。
+- **用户直接权限管理**: 支持绕过角色，直接为用户分配权限（查询需要 `users.view`，分配/移除需要 `policies.manage`；路径无 realm 段，realm 由 admin 会话钉定）；另提供用户有效权限查询（含角色继承 + 直接分配，每条权限标注来源——角色名或 "direct"）。安全约束：不可创建 `All` 或通配符权限策略；授予方自持约束见 §4.1 规则 1/5。
 
 ---
 
@@ -224,6 +227,7 @@
 | Dashboard | `dashboard.view` |
 | Realms | `realm.view`（仅 admin realm） |
 | Clients | `clients.view` |
+| Webhooks | `webhooks.view` |
 | Users | `users.view` |
 | Authorization › Permissions | `permissions.view` |
 | Authorization › Roles | `roles.view` |
@@ -248,10 +252,10 @@
 | Users | `users.view` | `users.manage` |
 | Permissions | `permissions.view` | `permissions.manage` |
 | Roles | `roles.view` | `roles.manage` |
-| Role policy assignment | 角色策略（`/api/permission/roles/{roleId}/policies`）`policies.view`；角色权限（`/api/roles/define`）`roles.view` | 角色策略 `policies.manage`；角色权限（`/define`）`roles.manage`；均需自持被授予权限 |
+| Role policy assignment | 角色策略（`/api/permission/roles/{roleId}/policies`）`policies.view`；角色权限（`/api/roles/define`）`roles.view` | 角色策略 `policies.manage`；角色权限（`/define`）`roles.manage`；均需自持被授予权限（自定义权限按 §4.1 规则 5 豁免） |
 | User role assignment | `users.view` | 用户角色分配（`/api/permission/users/{userId}/roles` 与用户管理服务）检查 `roles.manage`（创建用户仅附带普通 `user` 角色为受限例外） |
 | API Keys | `api_keys.view` | `api_keys.manage` |
-| API Key role assignment | `api_keys.view` | `roles.manage`；与用户角色分配同受授予方自持约束（分配的自定义角色所含权限须为调用者完整持有，防借 API Key 提权） |
+| API Key role assignment | `api_keys.view` | `roles.manage`；与用户角色分配同受授予方自持约束（分配的自定义角色所含权限须为调用者完整持有，防借 API Key 提权；自定义权限按 §4.1 规则 5 豁免） |
 | Products / Plans / Invoices | `billing.view` | `billing.manage` |
 | Points Rules / Wallets | `points.view`（Points Rules 读取与本人积分数据；管理端跨用户 wallets/transactions 查询需 `points.manage`，与 `docs/prd/billing/points.md` §6 访问控制一致——仅持 `points.view` 的自定义角色菜单可见但跨用户数据接口 403） | `points.manage` |
 | Settings（含支付 Provider 凭证配置） | `settings.view` | `settings.manage` |
@@ -265,6 +269,7 @@
 - 不使用 `admin` action，不引入 `realm.admin:{realm_id}` 等特殊策略
 - 用户修改 profile 和 password 不走权限检查，在业务逻辑层直接处理
 - 角色定义与角色分配记录中的 `client_id` 是管理命名空间/溯源字段，**不构成授权边界**：权限判定按 (realm, principal → role → resource.action) 扁平进行，不读取 client_id，角色一经授予在 Realm 全域生效；角色列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图。Client App 作用域隔离由 API Key 绑定（`docs/prd/integration/api-key-roles.md`）与组织层（`docs/prd/auth/org-authorization.md`）承载
+- **自定义权限授予豁免自持**（28a334e6 引入，2026-12-13 产品确认为有意决策）：`resource` 不属于内置平台资源清单的自定义权限在授予时豁免授予方自持，改以 `permissions.manage` 门控；全部授予路径（角色权限挂载 `/api/roles/define`、角色策略挂载 `/api/permission/roles/{roleId}/policies`、用户直接权限分配 `/api/users/{userId}/permissions`、用户角色分配（permission 端点与用户管理服务）、API Key 角色分配）语义一致，单一实现来源为 `policy_semantics::is_builtin_platform_resource` 谓词与共享卫兵 `require_grantor_self_hold`。理由：自定义权限首次授予前无人自持，严格自持使其永远无法授予；内置平台资源永不豁免，防 delegated-admin 借自定义定义绕过自持提权。重开条件：出现经自定义权限授予路径的实际提权滥用
 
 ---
 

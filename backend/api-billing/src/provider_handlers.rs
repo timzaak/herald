@@ -19,6 +19,7 @@ use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::{CredentialScope, Identity, TokenCredentialContext};
 use herald_core::domain::realm_config::RealmConfigRepository;
 
+/// List configured payment providers for a realm
 #[utoipa::path(
     get,
     path = "/api/bill/providers",

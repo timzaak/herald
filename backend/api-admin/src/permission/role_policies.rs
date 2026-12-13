@@ -1,14 +1,3 @@
-// =============================================================================
-// Role Policies Management API
-// =============================================================================
-//
-// Provides endpoints for managing role permission policies
-// GET /api/permission/roles/{roleId}/policies - Get role's policies
-// POST /api/permission/roles/{roleId}/policies - Add policy to role
-// DELETE /api/permission/roles/{roleId}/policies/{policyId} - Remove policy from role
-//
-// =============================================================================
-
 use axum::{
     Extension,
     extract::{Path, State},
@@ -27,10 +16,6 @@ use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::user::RolePolicyRepository;
 use herald_core::entity::role_policies;
-
-// ============================================================================
-// Request/Response Types
-// ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -55,10 +40,6 @@ pub struct AddPolicyRequest {
     #[validate(length(min = 1))]
     pub action: String,
 }
-
-// ============================================================================
-// Handlers
-// ============================================================================
 
 /// Role lookup scoped to the admin session's realm (permissions.md §4.2:
 /// admin endpoints take no realm path segment, and cross-realm resources 404
@@ -208,12 +189,20 @@ pub async fn add_policy_to_role(
     // not assignable as flat roles), and realm admins necessarily do not
     // hold app resource names, so without this exemption no tier could ever
     // be configured through the console.
+    //
+    // Exemption: custom (non-builtin-platform) permissions skip self-hold
+    // when the caller holds permissions.manage (permissions.md §4.1) — the
+    // same shared guard as the role-definition and direct-grant surfaces.
     let is_builtin_org_tier = role.is_builtin
         && herald_core::domain::organization::BUILTIN_ORG_TIERS.contains(&role.name.as_str());
     if !is_builtin_org_tier {
-        admin
-            .require_permission(&state, &request.resource, &request.action)
-            .await?;
+        crate::admin::middleware::require_grantor_self_hold(
+            &state,
+            &admin,
+            &request.resource,
+            &request.action,
+        )
+        .await?;
     }
 
     // Create new policy
@@ -348,10 +337,6 @@ pub async fn remove_policy_from_role(
     Ok(ApiResult::no_content())
 }
 
-// ============================================================================
-// Router
-// ============================================================================
-
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/{roleId}/policies", axum::routing::get(get_role_policies))
@@ -364,10 +349,6 @@ pub fn router() -> axum::Router<AppState> {
             axum::routing::delete(remove_policy_from_role),
         )
 }
-
-// ============================================================================
-// Helper Functions
-// ============================================================================
 
 /// Invalidate role policy cache after policy changes
 ///

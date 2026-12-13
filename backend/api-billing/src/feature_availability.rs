@@ -91,6 +91,7 @@ struct FeatureFacts {
     has_subscription_history: bool,
 }
 
+/// Get billing/points feature availability for the management console
 #[utoipa::path(
     get,
     path = "/api/bill/feature-availability",
@@ -170,6 +171,7 @@ pub async fn get_feature_availability(
     }))
 }
 
+/// Get feature availability for the current user
 #[utoipa::path(
     get,
     path = "/api/user/feature-availability",

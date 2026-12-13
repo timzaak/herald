@@ -130,7 +130,7 @@
 
 - **能力范围**：仅查询类工具能力（九项，见 §2.1）；授权能力面含受保护资源元数据发现（RFC 9728）、授权码 + PKCE 签发（resource 参数扩展）、标准刷新授权类型、受控 pass-through 客户端注册端点（RFC 7591 形状，返回预置身份）；无写入、回调或推送类能力
 - **访问控制**：OAuth 用户凭证（audience 绑定 MCP）+ 管理面既有 `resource.action` 权限检查 / self 面 MCP scope 门控 + 租户隔离（校验顺序见 §4.1）
-- **授权服务器关系与例外范围**：以 `docs/prd/auth/oauth.md` 为基线，MCP 侧补充 resource/audience 绑定、标准刷新授权类型、授权服务器元数据与受保护资源发现；另对内置 MCP 公共客户端解释 self 读 scope，并允许 §4.1 的 HTTP loopback 动态端口回调。这些例外仅适用于该客户端及 MCP 授权；其他客户端的非 openid scope 透传、生产 HTTPS 回调与端口精确匹配规则继续按发布基线执行
+- **授权服务器关系与例外范围**：以 `docs/prd/auth/oauth.md` 为基线，MCP 侧补充 resource/audience 绑定、标准刷新授权类型、授权服务器元数据与受保护资源发现；另对内置 MCP 公共客户端解释 self 读 scope，并允许 §4.1 的 HTTP loopback 动态端口回调。这些例外仅适用于该客户端及 MCP 授权；其他客户端的非 openid scope 透传与端口精确匹配规则继续按发布基线执行（redirect_uri 的 scheme 校验不区分环境，见 oauth PRD §7 决策）
 - **协议边界**：MCP 端点是独立于既有 REST 管理 API 的协议面，不进入 REST 接口文档（OpenAPI）体系；协议版本兼容性与具体端点形态、工具命名、入参结构、scope 命名不在本 PRD 定义，归技术设计阶段
 - **接口说明来源**：授权集成规则参考 [MCP Authorization Specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)，注册规则参考 [Client Registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) 与 RFC 7591（仅注册请求/响应形状，不含开放注册语义）；工具清单与调用语义通过工具发现向 agent 自描述，人类接入说明由官方 MCP 集成指南承载
 - **兼容性**：/mcp 不接受 Client API Key，属破坏性边界；Herald 其余 API Key 面（ext API，`docs/prd/integration/api-key-roles.md`）语义不受影响

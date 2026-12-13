@@ -288,6 +288,7 @@ fn fulfillment_result_to_response(result: FulfillmentResult) -> FulfillPaymentRe
     }
 }
 
+/// Create a payment attempt for a purchase
 #[utoipa::path(
     post,
     path = "/api/bill/purchase/payment-attempts",
@@ -361,6 +362,7 @@ pub async fn create_payment_attempt(
     Ok((StatusCode::CREATED, Json(response)))
 }
 
+/// Get the status of a payment attempt
 #[utoipa::path(
     get,
     path = "/api/bill/purchase/payment-attempts/{attemptId}",
@@ -415,6 +417,7 @@ pub async fn get_payment_attempt_status(
     Ok(Json(response))
 }
 
+/// Cancel a pending payment attempt
 #[utoipa::path(
     post,
     path = "/api/bill/purchase/payment-attempts/{attemptId}/cancel",
@@ -470,6 +473,7 @@ pub async fn cancel_payment_attempt(
     Ok(Json(response))
 }
 
+/// Complete a succeeded payment attempt (internal, for provider webhooks)
 #[utoipa::path(
     post,
     path = "/api/internal/bill/purchase/payment-attempts/{attemptId}/fulfill",
@@ -519,6 +523,7 @@ pub async fn fulfill_payment(
     Ok(Json(fulfillment_result_to_response(result)))
 }
 
+/// Get the current user's purchase history
 #[utoipa::path(
     get,
     path = "/api/user/bill/purchase/history",
@@ -551,6 +556,7 @@ pub async fn get_purchase_history(
     purchase_history_response(&state, &realm_id, Some(user_id), filters).await
 }
 
+/// Get a realm's purchase history (management console)
 #[utoipa::path(
     get,
     path = "/api/bill/purchase/history",

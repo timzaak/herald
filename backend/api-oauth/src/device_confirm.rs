@@ -20,10 +20,6 @@ use herald_core::domain::authentication::Identity;
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::user::ports::UserRepository;
 
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DeviceConfirmErrorResponse {
     pub error: String,
@@ -48,10 +44,7 @@ pub struct DeviceConfirmResponse {
     pub agreements: Option<Vec<LegalAgreementSummary>>,
 }
 
-// ---------------------------------------------------------------------------
-// Handler
-// ---------------------------------------------------------------------------
-
+/// Confirm a device code on behalf of the authenticated user
 #[utoipa::path(
     post,
     path = "/api/device/{realmId}/confirm",

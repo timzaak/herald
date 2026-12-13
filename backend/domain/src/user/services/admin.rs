@@ -13,6 +13,7 @@ use crate::authentication::ports::BrowserTokenService;
 use crate::{
     authentication::Identity,
     authorization::permission_service::PermissionService,
+    authorization::policy_semantics::is_builtin_platform_resource,
     common::{entities::app_errors::CoreError, policies::ensure_policy},
     security_constants::DEFAULT_BCRYPT_COST,
     user::entities::UserStatus,
@@ -206,26 +207,6 @@ where
 /// Same grantor self-hold check for roles the caller already loaded and
 /// validated — `replace_api_key_roles` fetches them moments earlier, so
 /// re-fetching by id would be a duplicate round trip.
-fn is_builtin_platform_resource(resource: &str) -> bool {
-    matches!(
-        resource,
-        "realm"
-            | "dashboard"
-            | "audit"
-            | "users"
-            | "clients"
-            | "roles"
-            | "permissions"
-            | "policies"
-            | "settings"
-            | "api_keys"
-            | "billing"
-            | "points"
-            | "orgs"
-            | "webhooks"
-    )
-}
-
 async fn require_role_grant_hierarchy_for_roles<RP, P>(
     role_policy_repository: &RP,
     permission_checker: &P,

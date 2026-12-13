@@ -69,6 +69,7 @@ struct WechatNotification {
     resource: EncryptedResource,
 }
 
+/// WeChat Pay callback: verify, decrypt, and settle a payment notification
 #[utoipa::path(
     post,
     path = "/api/third/pay/{realmId}/wechat/webhooks",

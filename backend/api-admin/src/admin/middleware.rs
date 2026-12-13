@@ -1,4 +1,8 @@
+use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::ApiError;
+use herald_api_base::application::http::state::AppState;
+use herald_core::domain::authorization::permission_service::PermissionService;
+use herald_core::domain::authorization::policy_semantics::is_builtin_platform_resource;
 use herald_core::domain::user::UserStatus;
 use uuid::Uuid;
 
@@ -34,6 +38,41 @@ pub fn validate_sensitive_permission_creation(
 /// user permissions) so they reject the same names in both segments.
 pub fn is_reserved_wildcard(resource: &str, action: &str) -> bool {
     resource == "All" || action == "All" || resource.contains('*') || action.contains('*')
+}
+
+/// Grantor self-hold guard shared by the permission-granting surfaces in
+/// this crate (role permission attachment, role policy attachment, direct
+/// user permission grants — permissions.md §4.1): the caller must hold the
+/// `resource.action` they grant. Exemption: custom (non-builtin-platform)
+/// resources skip self-hold when the caller holds `permissions.manage` —
+/// nobody can self-hold a custom permission before its first grant, so a
+/// strict rule would make custom permissions ungrantable. Mirrors
+/// `require_role_grant_hierarchy_for_roles` in the domain user-admin
+/// service, which enforces the same rule for role assignment.
+pub async fn require_grantor_self_hold(
+    state: &AppState,
+    admin: &AdminIdentity,
+    resource: &str,
+    action: &str,
+) -> Result<(), ApiError> {
+    if !is_builtin_platform_resource(resource)
+        && state
+            .permission_checker
+            .check_permission(
+                admin.realm_id(),
+                &admin.user_id_string(),
+                "permissions",
+                "manage",
+            )
+            .await
+            // A checker failure falls through to the self-hold check below,
+            // which surfaces the same failure as a 500 instead of silently
+            // widening the exemption.
+            .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    admin.require_permission(state, resource, action).await
 }
 
 /// Deleted(3) terminal-state guard for the admin write paths whose service

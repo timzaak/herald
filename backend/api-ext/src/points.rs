@@ -317,6 +317,7 @@ async fn ensure_idempotency_fingerprint(
     ))
 }
 
+/// Get a user's points balance via API Key
 #[utoipa::path(
     get,
     path = "/api/ext/points/{realmId}/balance",

@@ -93,18 +93,17 @@ pub async fn assign_permission_to_role(
         return Err(ApiError::not_found("Role not found"));
     }
 
-    let perm_row: Option<(String, String, bool)> = sqlx::query_as(
-        "SELECT resource, action, is_builtin FROM permissions WHERE id = $1 AND realm_id = $2",
-    )
-    .bind(payload.permission_id)
-    .bind(&realm_id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|e| {
-        tracing::error!("Failed to lookup permission for policy sync: {e}");
-        ApiError::internal("Failed to sync role policy")
-    })?;
-    let Some((resource, action, is_builtin)) = perm_row else {
+    let perm_row: Option<(String, String)> =
+        sqlx::query_as("SELECT resource, action FROM permissions WHERE id = $1 AND realm_id = $2")
+            .bind(payload.permission_id)
+            .bind(&realm_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to lookup permission for policy sync: {e}");
+                ApiError::internal("Failed to sync role policy")
+            })?;
+    let Some((resource, action)) = perm_row else {
         record_role_permission_failure(
             &state,
             &identity,
@@ -118,13 +117,10 @@ pub async fn assign_permission_to_role(
         return Err(ApiError::not_found("Permission not found"));
     };
 
-    if is_builtin {
-        admin.require_permission(&state, &resource, &action).await?;
-    } else {
-        admin
-            .require_permission(&state, "permissions", "manage")
-            .await?;
-    }
+    // Grantor self-hold (permissions.md §4.1): custom permissions skip
+    // self-hold when the caller holds permissions.manage — same shared
+    // guard as the role-policy and direct-grant surfaces.
+    crate::admin::middleware::require_grantor_self_hold(&state, &admin, &resource, &action).await?;
 
     sqlx::query(
         r#"

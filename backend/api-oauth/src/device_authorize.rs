@@ -56,6 +56,7 @@ fn generate_user_code() -> String {
     chars
 }
 
+/// Start an OAuth 2.0 Device Authorization Grant (RFC 8628)
 #[utoipa::path(
     post,
     path = "/api/device/{realmId}/authorize",

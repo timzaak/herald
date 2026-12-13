@@ -24,7 +24,7 @@ pub struct TurnstileConfig {
 
 /// Production-environment predicate shared by every production-only security
 /// gate (secret validation, first-boot admin password, payment-provider
-/// base_url rejection, OAuth redirect HTTPS enforcement, rate limiting).
+/// base_url rejection, rate limiting).
 /// "prod" is recognized case-insensitively as an alias — the same alias set
 /// the Turnstile test-secret gate uses — so a deployment spelling the value
 /// "prod" cannot silently skip those gates.
@@ -37,7 +37,7 @@ pub fn is_production(app_env: &str) -> bool {
 /// this set silently classifies the deployment as non-production and
 /// disables the production-only security gates (secret validation,
 /// first-boot admin password, provider base_url rejection, rate limiting,
-/// OAuth redirect HTTPS enforcement, Turnstile test-secret rejection) — so
+/// Turnstile test-secret rejection) — so
 /// an unrecognized spelling (a typo, a trailing space, "staging") must fail
 /// startup instead of failing every gate open (audit run-2:
 /// config.app-env-unrecognized-value-fail-open-gates).

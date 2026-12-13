@@ -57,36 +57,7 @@ Herald 系统（System Actor，非角色）
 **初始化账号**：`admin@cas.com`（在 admin realm 中）
 **权限范围**：平台级别（Realm管理）+ Admin Realm内部资源访问
 
-**权限清单**：
-
-| 权限项 | 说明 |
-|--------|------|
-| dashboard.view | 查看 Dashboard 统计 |
-| realm.view | 查看 Realm 信息 |
-| realm.manage | Realm 创建、更新（仅 admin realm；Realm 删除不受支持） |
-| users.view | 查看用户 |
-| users.manage | 用户管理（CRUD） |
-| clients.view | 查看客户端应用 |
-| clients.manage | 客户端应用管理 |
-| roles.view | 查看角色 |
-| roles.manage | 角色管理 |
-| permissions.view | 查看权限 |
-| permissions.manage | 权限管理 |
-| policies.view | 查看策略 |
-| policies.manage | 策略管理 |
-| settings.view | 查看设置 |
-| settings.manage | 设置管理 |
-| api_keys.view | 查看 API Key 列表和详情 |
-| api_keys.manage | API Key 创建、更新、删除、轮换 |
-| billing.view | 查看账单、订阅历史 |
-| billing.manage | 账单业务管理（账单、订阅、发票等业务对象；支付 Provider 凭证配置由 settings.view/settings.manage 门控，不含于本权限） |
-| points.view | 查看积分、积分规则 |
-| points.manage | 积分管理、Provider 映射管理 |
-| audit.view | 查看审计日志列表和详情 |
-| orgs.view | 查看组织与成员（组织授权能力面读门禁，见 `docs/prd/auth/org-authorization.md`） |
-| orgs.manage | 组织与成员管理（组织授权能力面写门禁，可授予绑定 Client App 的 API Key，见 `docs/prd/auth/org-authorization.md`） |
-| webhooks.view | 查看本 Realm 的 Webhook 订阅列表与详情（见 `docs/prd/integration/webhook-event-push.md`） |
-| webhooks.manage | 管理本 Realm 的 Webhook 订阅（创建、编辑、停用、恢复、轮换密钥、删除，见 `docs/prd/integration/webhook-event-push.md`） |
+**权限清单**：见 `docs/prd/auth/permissions.md` §4.1「realm-admin 权限清单（所有 Realm）」（唯一权威源，本文档不复述）；Admin Realm 管理员额外持有 admin realm 独有的 `realm.view` / `realm.manage`（同文档「Admin Realm 额外权限」表）。
 
 **边界约束**：
 - ❌ 不能访问其他 Realm 内部资源（用户、角色、配置、客户端应用）
@@ -103,34 +74,7 @@ Herald 系统（System Actor，非角色）
 **技术标识**：`realm-admin`
 **权限范围**：仅限所属 Realm
 
-**权限清单**：
-
-| 权限项 | 说明 |
-|--------|------|
-| dashboard.view | 查看 Dashboard 统计 |
-| users.view | 查看用户 |
-| users.manage | 用户管理（CRUD） |
-| clients.view | 查看客户端应用 |
-| clients.manage | 客户端应用管理 |
-| roles.view | 查看角色 |
-| roles.manage | 角色管理 |
-| permissions.view | 查看权限 |
-| permissions.manage | 权限管理 |
-| policies.view | 查看策略 |
-| policies.manage | 策略管理 |
-| settings.view | 查看设置 |
-| settings.manage | 设置管理 |
-| api_keys.view | 查看 API Key 列表和详情 |
-| api_keys.manage | API Key 创建、更新、删除、轮换 |
-| billing.view | 查看账单、订阅历史 |
-| billing.manage | 账单业务管理（账单、订阅、发票等业务对象；支付 Provider 凭证配置由 settings.view/settings.manage 门控，不含于本权限） |
-| points.view | 查看积分、积分规则 |
-| points.manage | 积分管理、Provider 映射管理 |
-| audit.view | 查看审计日志列表和详情 |
-| orgs.view | 查看组织与成员（组织授权能力面读门禁，见 `docs/prd/auth/org-authorization.md`） |
-| orgs.manage | 组织与成员管理（组织授权能力面写门禁，可授予绑定 Client App 的 API Key，见 `docs/prd/auth/org-authorization.md`） |
-| webhooks.view | 查看本 Realm 的 Webhook 订阅列表与详情（见 `docs/prd/integration/webhook-event-push.md`） |
-| webhooks.manage | 管理本 Realm 的 Webhook 订阅（创建、编辑、停用、恢复、轮换密钥、删除，见 `docs/prd/integration/webhook-event-push.md`） |
+**权限清单**：与 `realm-admin` 内置角色的默认清单一致，见 `docs/prd/auth/permissions.md` §4.1「realm-admin 权限清单（所有 Realm）」（唯一权威源，本文档不复述）。
 
 > **与 Admin Realm 管理员的差异**：Realm Admin 缺少 `realm.view` 和 `realm.manage` 权限（这些仅在 admin realm 中存在），其余权限相同。
 
@@ -147,11 +91,7 @@ Herald 系统（System Actor，非角色）
 **技术标识**：`user`
 **认证方式**：邮箱密码 / OAuth/OIDC
 
-**权限清单**：
-
-| 权限项 | 说明 |
-|--------|------|
-| points.view | 查看自己的积分余额 |
+**权限清单**：仅 `points.view`（查看自己的积分余额）；权威清单见 `docs/prd/auth/permissions.md` §4.1「user 权限清单」。
 
 **能力清单**（业务逻辑层处理，无需权限检查）：
 

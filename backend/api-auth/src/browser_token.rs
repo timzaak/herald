@@ -68,6 +68,7 @@ pub struct SwitchClientResponse {
     pub client_id: String,
 }
 
+/// Refresh a browser token pair using the refresh token
 #[utoipa::path(
     post,
     path = "/api/auth/browser-token/refresh",
@@ -111,6 +112,7 @@ const ADMIN_PERMISSIONS: &[&str] = &[
     "points.manage",
 ];
 
+/// Switch the current browser session to a different client app
 #[utoipa::path(
     post,
     path = "/api/auth/browser-token/switch-client",

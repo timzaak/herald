@@ -206,6 +206,7 @@ fn parse_mcp_scope(scope: &str) -> Result<HashSet<CredentialScope>, (String, Str
     Ok(scopes)
 }
 
+/// Exchange an authorization code or refresh token for OAuth/OIDC tokens
 #[utoipa::path(
     post,
     path = "/api/oauth/{realmId}/token",

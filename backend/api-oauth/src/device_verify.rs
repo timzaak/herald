@@ -18,10 +18,6 @@ use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::security_constants::DEVICE_CODE_USER_CODE_ALPHABET;
 
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DeviceVerifyErrorResponse {
     pub error: String,
@@ -38,10 +34,6 @@ pub struct DeviceVerifyResponse {
     pub client_app_name: String,
     pub client_app_icon_url: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
 
 /// Validate user_code format: XXXX-XXXX using BCDFGHJKMNPQRSTVWXYZ alphabet.
 fn validate_user_code(code: &str) -> Result<(), ApiError> {
@@ -81,10 +73,7 @@ fn validate_user_code(code: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Handler
-// ---------------------------------------------------------------------------
-
+/// Verify the user code shown on the requesting device
 #[utoipa::path(
     post,
     path = "/api/device/{realmId}/verify",
@@ -242,10 +231,6 @@ pub async fn device_verify(
         client_app_icon_url,
     }))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

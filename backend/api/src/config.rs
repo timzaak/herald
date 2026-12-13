@@ -481,7 +481,7 @@ cname_target = "custom.localhost"
     /// WHY: every gate used to compare the exact string `app_env ==
     /// "production"`, so a deployment spelled "prod" silently skipped secret
     /// validation, the first-boot admin password requirement, base_url
-    /// rejection, rate limiting and OAuth redirect HTTPS enforcement — while
+    /// rejection and rate limiting — while
     /// the Turnstile gate alone treated it as production. Pin both spellings
     /// (and case-insensitivity) so the gates can never diverge again.
     #[test]

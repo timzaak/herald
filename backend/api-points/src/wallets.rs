@@ -376,6 +376,7 @@ pub async fn list_wallets(
     }
 }
 
+/// List the current user's wallets grouped by Credit Bucket
 #[utoipa::path(
     get,
     path = "/api/user/wallets",
@@ -482,6 +483,7 @@ pub async fn get_wallet(
     }
 }
 
+/// Update a wallet's status (freeze/unfreeze)
 #[utoipa::path(
     patch,
     path = "/api/points/wallets/{userId}/{bucketId}/status",

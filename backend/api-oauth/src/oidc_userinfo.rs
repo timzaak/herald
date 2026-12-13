@@ -36,6 +36,7 @@ pub struct OidcUserInfoResponse {
     pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
+/// OIDC UserInfo claims for the access token's user
 #[utoipa::path(
     get,
     post,

@@ -55,6 +55,7 @@ pub struct PhoneLoginConfigResponse {
     pub sms_configured: bool,
 }
 
+/// Update a realm's phone-login configuration
 #[utoipa::path(
     put,
     path = "/api/realms/{realmId}/config/phone-login",
@@ -179,6 +180,7 @@ pub async fn handle_update_realm_phone_login_config(
     }))
 }
 
+/// Get a realm's phone-login configuration
 #[utoipa::path(
     get,
     path = "/api/realms/{realmId}/config/phone-login",

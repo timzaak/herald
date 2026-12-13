@@ -515,6 +515,7 @@ async fn promote_pending_apple_event(
     Ok(true)
 }
 
+/// Submit an in-app purchase receipt for verification and fulfillment
 #[utoipa::path(
     post,
     path = "/api/bill/purchase/iap/receipt",
@@ -1376,6 +1377,7 @@ async fn resolve_iap_dedup_conflict(
     }
 }
 
+/// Apple App Store server notification callback
 #[utoipa::path(
     post,
     path = "/api/third/pay/{realmId}/apple/webhooks",

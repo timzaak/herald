@@ -124,6 +124,7 @@ pub struct DeletePasskeyRequest {
     pub reauth_token: String,
 }
 
+/// Begin passkey registration and get a creation challenge
 #[utoipa::path(
     post,
     path = "/api/user/passkey/registration/begin",
@@ -196,6 +197,7 @@ pub async fn handle_begin_passkey_registration(
     }))
 }
 
+/// Finish passkey registration by verifying the attestation
 #[utoipa::path(
     post,
     path = "/api/user/passkey/registration/finish",
@@ -282,6 +284,7 @@ pub async fn handle_finish_passkey_registration(
     }))
 }
 
+/// List the current user's passkey credentials
 #[utoipa::path(
     get,
     path = "/api/user/passkey/credentials",
@@ -324,6 +327,7 @@ pub async fn handle_list_passkey_credentials(
     Ok(ApiResult::ok(ListPasskeysResponse { credentials }))
 }
 
+/// Rename a passkey credential
 #[utoipa::path(
     patch,
     path = "/api/user/passkey/credentials/{credentialId}",
@@ -379,6 +383,7 @@ pub async fn handle_rename_passkey_credential(
     Ok(ApiResult::no_content())
 }
 
+/// Delete a passkey credential
 #[utoipa::path(
     delete,
     path = "/api/user/passkey/credentials/{credentialId}",

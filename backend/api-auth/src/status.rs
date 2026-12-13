@@ -24,6 +24,7 @@ pub struct StatusResponse {
     pub scopes: Vec<CredentialScope>,
 }
 
+/// Get the authenticated session status for the current browser token
 #[utoipa::path(
   get,
   path = "/api/auth/status",

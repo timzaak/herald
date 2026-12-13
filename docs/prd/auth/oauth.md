@@ -88,7 +88,7 @@
 
 **OAuth 授权流程:**
 - 第三方 SPA 必须使用 Authorization Code + PKCE 流程，不支持 Implicit Flow
-- Client App 必须存在且已启用，redirect_uri 必须在白名单中精确匹配（origin + port 完全一致；第一方 Client App——内置管理控制台/用户账户中心——例外，其回调固定为 Herald 自有前端路由）；redirect_uri 仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议，生产环境强制 HTTPS（非生产环境允许 http，如 localhost 回调）
+- Client App 必须存在且已启用，redirect_uri 必须在白名单中精确匹配（origin + port 完全一致；第一方 Client App——内置管理控制台/用户账户中心——例外，其回调固定为 Herald 自有前端路由）；redirect_uri 仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议；http 与 https 在所有环境（含生产）均放行，应用层不按环境强制 HTTPS（取舍与重开条件见 §7 决策）
 - 访问令牌必须通过 HTTPS 传输
 - 授权码在签发时绑定 client_id、redirect_uri 与 code_challenge，令牌交换时逐一校验
 - Google One Tap 与 Apple 原生（Sign in with Apple）直连登录由专属 PRD 承载（[google-one-tap.md](google-one-tap.md)、[support-mobile-apple-login.md](support-mobile-apple-login.md)），不经本 PRD 的 authorize/code 交换流
@@ -210,7 +210,8 @@
 - 采用 Authorization Code + PKCE 替代旧 Implicit Flow，符合 OAuth 2.1 标准
 - OAuth Provider 配置独立于 Realm Config（key-value），使用独立的 Provider 实体管理
 - 命名使用 "Provider" / "Identity Provider"，避免与 OAuth Config 技术术语混淆
-- redirect_uri 白名单采用精确匹配策略（origin + port），不使用前缀匹配；仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议，生产环境强制 HTTPS（非生产环境允许 http，供 localhost 开发/演示回调）
+- redirect_uri 白名单采用精确匹配策略（origin + port），不使用前缀匹配；仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议
+- **生产环境不再强制 redirect_uri 使用 HTTPS**（8d632c16 放宽，2026-12-13 产品确认为有意长期决策）：应用层校验不区分环境，http 回调在生产同样放行。理由：该流的安全边界是白名单精确匹配 + 授权码绑定 client_id/redirect_uri/PKCE（scheme 强制不在其上增加实质约束）；端到端传输安全由部署层 TLS 终结/反向代理保障，与 `docs-web` 部署文档的 TLS 要求同一层面。重开条件：出现因生产 http 回调导致的安全事件，或产品决定恢复应用层强制（恢复时需同步本 PRD §4.1/§7、mcp-server.md、docs-web configuration.mdx 与 config 注释五处）
 - 第三方 API 认证使用独立 API Key 体系，与 session token 分离
 - State 和 authorization_code 存储在 Redis，一次性使用后删除
 

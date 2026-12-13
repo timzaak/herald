@@ -215,7 +215,10 @@ pub async fn assign_roles_to_user(
     // assigning a privileged builtin role (e.g. realm-admin) or another
     // administrator's custom role to themselves. Assigning any role other
     // than the plain builtin "user" role requires holding every permission it
-    // grants — only satisfied by callers already at that level.
+    // grants — only satisfied by callers already at that level. Custom
+    // (non-builtin-platform) permissions skip self-hold when the caller
+    // holds permissions.manage (§4.1 rule 5) — the same shared guard as the
+    // other grant surfaces and the domain role-assignment service.
     for role in &matching_roles {
         if role.is_builtin && role.name == "user" {
             continue;
@@ -230,9 +233,13 @@ pub async fn assign_roles_to_user(
                 ApiError::internal(format!("Failed to query role policies: {}", e))
             })?;
         for policy in &role_policies {
-            admin
-                .require_permission(&state, &policy.resource, &policy.action)
-                .await?;
+            crate::admin::middleware::require_grantor_self_hold(
+                &state,
+                &admin,
+                &policy.resource,
+                &policy.action,
+            )
+            .await?;
         }
     }
 

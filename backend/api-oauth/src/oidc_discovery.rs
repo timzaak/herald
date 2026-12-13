@@ -92,6 +92,7 @@ pub(crate) fn public_cached_json<T: Serialize>(body: T) -> axum::response::Respo
         .into_response()
 }
 
+/// OIDC discovery document for a realm
 #[utoipa::path(
     get,
     path = "/api/oauth/{realmId}/.well-known/openid-configuration",

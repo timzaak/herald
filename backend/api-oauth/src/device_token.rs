@@ -17,10 +17,6 @@ use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::user::ports::UserRepository;
 
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DeviceTokenRequest {
     pub grant_type: String,
@@ -43,10 +39,7 @@ pub struct DeviceTokenErrorResponse {
     pub error_description: String,
 }
 
-// ---------------------------------------------------------------------------
-// Handler
-// ---------------------------------------------------------------------------
-
+/// Poll for device-grant tokens until the user approves the request
 #[utoipa::path(
     post,
     path = "/api/device/{realmId}/token",
@@ -273,10 +266,6 @@ pub async fn device_token(
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

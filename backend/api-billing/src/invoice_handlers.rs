@@ -408,6 +408,7 @@ fn parse_optional_paid_at(
         .transpose()
 }
 
+/// Get the realm's invoice seller configuration
 #[utoipa::path(
     get,
     path = "/api/bill/invoice-seller-config",
@@ -438,6 +439,7 @@ pub async fn get_seller_config(
     Ok(Json(SellerConfigResponse::from(config)))
 }
 
+/// Create or update the realm's invoice seller configuration
 #[utoipa::path(
     put,
     path = "/api/bill/invoice-seller-config",
@@ -491,6 +493,7 @@ pub async fn upsert_seller_config(
     Ok(Json(SellerConfigResponse::from(saved)))
 }
 
+/// Create a manual invoice for a billing account
 #[utoipa::path(
     post,
     path = "/api/bill/invoices",
@@ -589,6 +592,7 @@ pub async fn create_invoice(
     ))
 }
 
+/// List invoices for a realm (management console)
 #[utoipa::path(
     get,
     path = "/api/bill/invoices",
@@ -763,6 +767,7 @@ pub async fn list_attribution_anomalies(
     }))
 }
 
+/// Get a single invoice with line items and credit notes
 #[utoipa::path(
     get,
     path = "/api/bill/invoices/{invoiceId}",
@@ -800,6 +805,7 @@ pub async fn get_invoice(
     )))
 }
 
+/// Update a draft invoice
 #[utoipa::path(
     patch,
     path = "/api/bill/invoices/{invoiceId}",
@@ -890,6 +896,7 @@ pub async fn update_invoice(
     Ok(Json(invoice_to_detail_response(detail)))
 }
 
+/// Issue a draft invoice to the billing contact
 #[utoipa::path(
     post,
     path = "/api/bill/invoices/{invoiceId}/issue",
@@ -987,6 +994,7 @@ pub async fn issue_invoice(
     Ok(Json(invoice_to_detail_response(detail)))
 }
 
+/// Void an invoice
 #[utoipa::path(
     post,
     path = "/api/bill/invoices/{invoiceId}/void",
@@ -1080,6 +1088,7 @@ pub async fn void_invoice(
     Ok(Json(invoice_to_detail_response(detail)))
 }
 
+/// Mark an issued invoice as manually paid
 #[utoipa::path(
     post,
     path = "/api/bill/invoices/{invoiceId}/mark-paid",
@@ -1151,6 +1160,7 @@ pub async fn mark_paid(
     Ok(Json(invoice_to_detail_response(detail)))
 }
 
+/// Record a manual refund credit note on a paid invoice
 #[utoipa::path(
     post,
     path = "/api/bill/invoices/{invoiceId}/credit-notes",
@@ -1237,6 +1247,7 @@ pub async fn create_credit_note(
     ))
 }
 
+/// Apply for an invoice for a payment or subscription (self-service)
 #[utoipa::path(
     post,
     path = "/api/user/bill/invoices",
@@ -1519,6 +1530,7 @@ pub async fn get_invoice_apply_eligibility(
     }))
 }
 
+/// List the current user's own invoices
 #[utoipa::path(
     get,
     path = "/api/user/bill/invoices",
@@ -1576,6 +1588,7 @@ pub async fn list_my_invoices(
     }))
 }
 
+/// Get one of the current user's own invoices
 #[utoipa::path(
     get,
     path = "/api/user/bill/invoices/{invoiceId}",
@@ -1746,6 +1759,7 @@ fn resolve_external_pdf_response(detail: &InvoiceDetail) -> Option<Result<Respon
     }
 }
 
+/// Download an invoice PDF (management console)
 #[utoipa::path(
     get,
     path = "/api/bill/invoices/{invoiceId}/pdf",
@@ -1796,6 +1810,7 @@ pub async fn download_invoice_pdf(
     ))
 }
 
+/// Download one of the current user's own invoice PDFs
 #[utoipa::path(
     get,
     path = "/api/user/bill/invoices/{invoiceId}/pdf",

@@ -76,6 +76,7 @@ pub struct ReauthTicket {
     pub expires_in: u64,
 }
 
+/// Begin a re-authentication flow for a sensitive operation
 #[utoipa::path(
     post,
     path = "/api/user/reauth",
@@ -105,6 +106,7 @@ pub async fn handle_begin_reauth(
         .await?,
     ))
 }
+/// Verify a re-authentication factor and issue a reauth ticket
 #[utoipa::path(
     post,
     path = "/api/user/reauth/verify",
