@@ -833,6 +833,7 @@ export function LoginPage() {
                       <Input
                         id="username"
                         type="text"
+                        autoComplete="username"
                         value={field.state.value}
                         onBlur={field.handleBlur}
                         onChange={(e) => field.handleChange(e.target.value)}
@@ -851,18 +852,10 @@ export function LoginPage() {
                 <form.Field name="password" validators={{ onChange: loginSchema.shape.password }}>
                   {(field) => (
                     <div>
-                      <div className="flex items-center justify-between">
-                        <Label htmlFor="password">{m['auth.login.password']()}</Label>
-                        <Link
-                          to={realmPath(realmContext, '/auth/forgot-password')}
-                          className="text-sm font-medium text-primary hover:text-primary/80"
-                          data-testid="forgot-password-link"
-                        >
-                          {m['auth.forgot_password.forgot_link']()}
-                        </Link>
-                      </div>
+                      <Label htmlFor="password">{m['auth.login.password']()}</Label>
                       <PasswordInput
                         id="password"
+                        autoComplete="current-password"
                         value={field.state.value}
                         onBlur={field.handleBlur}
                         onChange={(e) => field.handleChange(e.target.value)}
@@ -900,6 +893,21 @@ export function LoginPage() {
                     ? m['auth.login.logging_in']()
                     : m['auth.login.submit']()}
                 </Button>
+
+                {/* Secondary action kept below the submit button, never in the
+                    password label row: in DOM order a label-row link lands
+                    between the username and password fields, so Tab from the
+                    username field focuses the link instead of the password
+                    field. Down here the field → submit flow stays unbroken. */}
+                <div className="text-center">
+                  <Link
+                    to={realmPath(realmContext, '/auth/forgot-password')}
+                    className="text-sm font-medium text-primary hover:text-primary/80"
+                    data-testid="forgot-password-link"
+                  >
+                    {m['auth.forgot_password.forgot_link']()}
+                  </Link>
+                </div>
 
                 <div
                   className="pt-2 text-xs leading-relaxed text-muted-foreground"
