@@ -163,10 +163,13 @@ def ensure_environment(
     status = demo_env.check_environment_health(require_frontend=require_frontend)
 
     if status.healthy:
-        if demo_env.check_default_admin_credentials() and demo_env.ensure_demo_seed_data():
+        fp_ok = demo_env.check_runtime_fingerprint()
+        if not fp_ok:
+            print('[demo-test-runner] Demo runtime code fingerprint drifted; rebuilding environment...')
+        elif demo_env.check_default_admin_credentials() and demo_env.ensure_demo_seed_data():
             return True
-
-        print('[demo-test-runner] Demo environment is healthy but credentials or demo seed data are polluted; rebuilding environment...')
+        else:
+            print('[demo-test-runner] Demo environment is healthy but credentials or demo seed data are polluted; rebuilding environment...')
 
     # 环境不健康，启动新环境
     logger = Logger(LogLevel.NORMAL)
@@ -361,6 +364,7 @@ def run_tests(
     test_breakdown = parse_per_test_results(playwright_log)
 
     # 生成摘要
+    code_fp = demo_env.compute_demo_code_fingerprint()
     summary = {
         "success": "true" if exit_code == 0 else "false",
         "logs": str(log_dir).replace("\\", "/"),
@@ -371,7 +375,11 @@ def run_tests(
         "duration": duration,
         "runId": run_id,
         "grep": grep,
+        "gitHead": code_fp["head"],
+        "dirty": code_fp["dirty"],
     }
+    if code_fp["dirtyHash"]:
+        summary["dirtyHash"] = code_fp["dirtyHash"]
     if test_breakdown is not None:
         summary["passed"] = test_breakdown["passed"]
         summary["failed"] = test_breakdown["failed"]

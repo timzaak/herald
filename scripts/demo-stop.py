@@ -7,7 +7,7 @@ from pathlib import Path
 from lib import docker
 from lib import ngrok
 from lib.proc import kill_process_by_port, kill_processes_by_path
-from lib.paths import LOG_DIR, REPO_ROOT
+from lib.paths import LOG_DIR, REPO_ROOT, RUNTIME_DIR
 
 
 def should_print(quiet: bool) -> bool:
@@ -24,7 +24,9 @@ DEMO_LOG_FILES = [
     LOG_DIR / "frontend-demo.log.out",
     LOG_DIR / "frontend-demo.log.err",
 ]
-DEMO_RUNTIME_FILES: list[Path] = []
+DEMO_RUNTIME_FILES: list[Path] = [
+    RUNTIME_DIR / "demo-build-fingerprint.json",
+]
 
 verbose = False
 
@@ -51,8 +53,8 @@ def _delete_with_retry(path: Path) -> bool:
     return not path.exists()
 
 
-def cleanup_demo_files() -> tuple[list[Path], list[Path]]:
-    """Delete demo runtime/log files and return (failed_runtime, failed_logs)."""
+def cleanup_demo_files(*, clean_logs: bool = False) -> tuple[list[Path], list[Path]]:
+    """Delete demo runtime files and optionally log files; return (failed_runtime, failed_logs)."""
     failed_runtime: list[Path] = []
     failed_logs: list[Path] = []
 
@@ -60,9 +62,10 @@ def cleanup_demo_files() -> tuple[list[Path], list[Path]]:
         if not _delete_with_retry(path):
             failed_runtime.append(path)
 
-    for path in DEMO_LOG_FILES:
-        if not _delete_with_retry(path):
-            failed_logs.append(path)
+    if clean_logs:
+        for path in DEMO_LOG_FILES:
+            if not _delete_with_retry(path):
+                failed_logs.append(path)
 
     return failed_runtime, failed_logs
 
@@ -75,6 +78,11 @@ def main() -> int:
         "--keep-ngrok-image",
         action="store_true",
         help="Keep the ngrok Docker image after removing the container (default: remove it)",
+    )
+    parser.add_argument(
+        "--clean-logs",
+        action="store_true",
+        help="Also delete log/*-demo.log.* files (default: preserve logs as failure evidence)",
     )
     args = parser.parse_args()
     quiet = args.quiet
@@ -118,7 +126,10 @@ def main() -> int:
             log_verbose(f"Removing container: {container}")
             docker.rm_force_container(container)
 
-    failed_logs = cleanup_demo_files()[1]
+    failed_runtime, failed_logs = cleanup_demo_files(clean_logs=args.clean_logs)
+    if failed_runtime and should_print(quiet):
+        for failed in failed_runtime:
+            print(f"WARN: Failed to delete runtime file: {failed}")
     if failed_logs and should_print(quiet):
         for failed in failed_logs:
             print(f"WARN: Failed to delete log file (can be cleaned later): {failed}")

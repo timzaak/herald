@@ -45,10 +45,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // Phase 2-3: Permission and Role Definition Management [US-RA-002/003]
-  // ============================================================================
-
   test.describe('Phase 2-3: Permission and Role Definition Management [US-RA-002/003]', () => {
     test('权限和角色定义管理综合流程', async ({ page, loginPage, demoLogger, testStartTime }) => {
       // 跨 Client App 建角步骤含隔离登录 + 整页刷新，场景链路超出默认 120s
@@ -346,10 +342,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // Phase 4: Role Permission Assignment [US-RA-004/005]
-  // ============================================================================
-
   test.describe('Phase 4: Role Permission Assignment [US-RA-004/005]', () => {
     test('Scenario 1: 为角色分配和移除权限', async ({ page, loginPage, demoLogger, testStartTime }) => {
       // ✅ 添加登录步骤（必须在所有操作之前）
@@ -455,14 +447,10 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await rolesPage.cancelPermissions()
       })
 
-      await test.step('When: 为内置角色添加自定义权限（被授予者守卫拒绝）', async () => {
-        // 安全契约（commit 8c7b3aa8，
-        // backend/api-admin/src/role_definitions/permissions.rs:79）：
-        // POST /api/roles/{realmId}/define/{roleId}/permissions 要求授予者
-        // 本人持有被授予的权限。刚创建的自定义权限无人持有，把它授予内置
-        // realm-admin 角色必须被 403 拒绝（"Insufficient permissions: requires ..."）。
-        // 前端保存失败只 toast 不关对话框（role-permissions-dialog.tsx onError），
-        // 因此断言落在 API 响应与对话框保持打开的持久 UI 状态上，而非对话框关闭。
+      await test.step('When: 为内置角色添加自定义权限（permissions.md §7 豁免自持）', async () => {
+        // 安全契约（permissions.md §7，commit cdd65f5e）：自定义权限授予豁免授予方自持，
+        // 改由 permissions.manage 门控 —— 新建权限无人持有，严格自持将使其永远无法授予。
+        // admin 持有 permissions.manage，授予内置角色必须 200；豁免回退为自持（403）则本步变红。
 
         // 创建自定义权限
         await permissionsPage.goto()
@@ -478,20 +466,16 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await rolesPage.goto()
         await rolesPage.clickPermissionsButton('realm-admin')
 
-        // 勾选自定义权限并保存 — 期望被守卫 403 拒绝
+        // 勾选自定义权限并保存 — 期望豁免自持、授予成功
         await rolesPage.setPermission(customPermission.name, true)
         const response = await rolesPage.clickSavePermissions()
-        expect(response.status()).toBe(403)
-        const body = await response.json()
-        expect(String(body.message)).toContain('Insufficient permissions')
-        expect(String(body.message)).toContain(customPermission.name)
-        console.log(`✓ Grant rejected by guard: ${response.status()} ${body.message}`)
+        expect(response.status()).toBe(200)
+        console.log(`✓ Grant accepted (custom permission exempt from self-hold): ${response.status()}`)
 
-        // 保存失败前端不关对话框 — 对话框应保持打开（若守卫被移除、保存成功，
-        // 对话框会关闭，此断言失败，保证测试在契约回退时变红）
-        await expect(rolesPage.permissionsDialog).toBeVisible()
-        await rolesPage.cancelPermissions()
-        console.log('✓ Dialog stayed open after rejected save, then cancelled')
+        // 保存成功前端关闭对话框；若守卫重新拒绝（403），对话框保持打开，
+        // 此断言失败，保证测试在契约回退时变红
+        await expect(rolesPage.permissionsDialog).toBeHidden()
+        console.log('✓ Dialog closed after successful save')
       })
 
       await test.step('Then: 验证内置角色的权限保护机制', async () => {
@@ -509,19 +493,19 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         expect(isCustomPermissionDisabled).toBeFalsy() // 启用 — 可修改
         console.log('✓ Custom permission checkbox is enabled (editable on built-in role)')
 
-        // 8c7b3aa8 守卫：被拒绝的授予不应生效 — 自定义权限保持未勾选
-        expect(await rolesPage.isPermissionChecked(customPermissionName)).toBeFalsy()
-        console.log('✓ Custom permission remains unassigned (grant was rejected by guard)')
+        // §7 豁免自持：授予已生效 — 自定义权限位于已选面板
+        expect(await rolesPage.isPermissionChecked(customPermissionName)).toBeTruthy()
+        console.log('✓ Custom permission assignment took effect')
 
-        await rolesPage.cancelPermissions()
-        console.log('✓ Built-in role protection verified - built-in perms protected, custom perms editable, unheld grant rejected')
+        // 状态恢复：把自定义权限从内置角色移除，realm-admin 回到初始权限集
+        await rolesPage.setPermission(customPermissionName, false)
+        await rolesPage.savePermissions()
+        console.log('✓ Custom permission unassigned (realm-admin restored)')
+
+        console.log('✓ Built-in role protection verified - built-in perms protected, custom perms editable and grantable')
       })
     })
   })
-
-  // ============================================================================
-  // Phase 5: User Role Assignment [US-RA-006]
-  // ============================================================================
 
   test.describe('Phase 5: User Role Assignment [US-RA-006]', () => {
     test('Scenario 1: 为用户分配和移除角色', async ({ page, loginPage, demoLogger, testStartTime }) => {
@@ -701,12 +685,11 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // Phase 6-7: Built-in Protection and Complete RBAC Loop [US-BP-001]
-  // ============================================================================
-
   test.describe('Phase 6-7: Built-in Protection and Complete RBAC Loop [US-BP-001]', () => {
     test('内置保护和完整 RBAC 闭环演示', async ({ page, loginPage, demoLogger, testStartTime }) => {
+      // 场景覆盖 Phase 6 全部保护验证 + Phase 7 闭环 + 清理，链路超出默认 120s
+      test.setTimeout(240_000)
+
       // ✅ 添加登录步骤（必须在所有操作之前）
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
 
@@ -786,12 +769,10 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           await rolesPage.cancelPermissions()
         })
 
-        await test.step('Then: 验证内置角色的自定义权限授予受守卫保护', async () => {
-          // 安全契约（commit 8c7b3aa8，
-          // backend/api-admin/src/role_definitions/permissions.rs:79）：
-          // 授予者必须本人持有被授予的权限。刚创建的自定义权限无人持有，
-          // 授予内置 realm-admin 角色必须被 403 拒绝。前端保存失败只 toast
-          // 不关对话框，因此断言落在 API 响应与对话框保持打开的持久 UI 状态上。
+        await test.step('Then: 验证内置角色的自定义权限授予（permissions.md §7 豁免自持）', async () => {
+          // 安全契约（permissions.md §7，commit cdd65f5e）：自定义权限授予豁免授予方自持，
+          // 改由 permissions.manage 门控 —— 新建权限无人持有，严格自持将使其永远无法授予。
+          // admin 持有 permissions.manage，授予内置角色必须 200；豁免回退为自持（403）则本步变红。
 
           // 创建自定义权限
           await permissionsPage.goto()
@@ -803,32 +784,31 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           await permissionsPage.createPermission(customPermission)
           console.log('✓ Custom permission created')
 
-          // 为内置角色添加自定义权限 — 期望被守卫 403 拒绝
+          // 为内置角色添加自定义权限 — 期望豁免自持、授予成功
           await rolesPage.goto()
           await rolesPage.clickPermissionsButton('realm-admin')
 
           await rolesPage.setPermission(customPermission.name, true)
           const response = await rolesPage.clickSavePermissions()
-          expect(response.status()).toBe(403)
-          const body = await response.json()
-          expect(String(body.message)).toContain('Insufficient permissions')
-          expect(String(body.message)).toContain(customPermission.name)
-          console.log(`✓ Grant rejected by guard: ${response.status()} ${body.message}`)
+          expect(response.status()).toBe(200)
+          console.log(`✓ Grant accepted (custom permission exempt from self-hold): ${response.status()}`)
 
-          // 保存失败前端不关对话框 — 对话框应保持打开
-          await expect(rolesPage.permissionsDialog).toBeVisible()
-          await rolesPage.cancelPermissions()
+          // 保存成功前端关闭对话框；若守卫重新拒绝（403），对话框保持打开
+          await expect(rolesPage.permissionsDialog).toBeHidden()
 
-          // 验证授予未生效：自定义权限复选框仍启用（可编辑）但未被勾选
+          // 验证授予生效：自定义权限位于已选面板（复选框启用）
           await rolesPage.clickPermissionsButton('realm-admin')
 
           const isDisabled = await rolesPage.isPermissionCheckboxDisabled(customPermission.name)
           expect(isDisabled).toBeFalsy()
 
-          expect(await rolesPage.isPermissionChecked(customPermission.name)).toBeFalsy()
-          console.log('✓ Custom permission remains editable but unassigned (guard held)')
+          expect(await rolesPage.isPermissionChecked(customPermission.name)).toBeTruthy()
+          console.log('✓ Custom permission assignment took effect')
 
-          await rolesPage.cancelPermissions()
+          // 状态恢复：把自定义权限从内置角色移除，realm-admin 回到初始权限集
+          await rolesPage.setPermission(customPermission.name, false)
+          await rolesPage.savePermissions()
+          console.log('✓ Custom permission unassigned (realm-admin restored)')
         })
       })
 

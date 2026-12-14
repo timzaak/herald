@@ -1,33 +1,19 @@
 #!/usr/bin/env python
+"""Full backend acceptance wrapper: delegates to backend-test.py so DDL guard and test containers always run."""
+
 import subprocess
 import sys
 import time
 
-from lib.cli import require_executable
 from lib.paths import REPO_ROOT
 
 
 def main() -> int:
-    cargo = require_executable("cargo")
     start = time.time()
-    backend_test_log = REPO_ROOT / "backend-test-output.log"
-    with open(backend_test_log, "w", encoding="utf-8") as log_file:
-        test_result = subprocess.run(
-            [cargo, "nextest", "run", "--workspace"],
-            cwd=REPO_ROOT / "backend",
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            text=True
-        )
-    if test_result.returncode != 0:
-        print(f"Tests failed with exit code {test_result.returncode}")
-        print(f"Full output saved to: {backend_test_log}")
-        # Show last 50 lines for quick error diagnosis
-        with open(backend_test_log, "r", encoding="utf-8", errors="ignore") as log_file:
-            lines = log_file.readlines()
-            print("\nLast 50 lines:")
-            print("".join(lines[-50:]))
-        return 1
+    cmd = [sys.executable, str(REPO_ROOT / "scripts" / "backend-test.py"), *sys.argv[1:]]
+    result = subprocess.run(cmd, cwd=REPO_ROOT)
+    if result.returncode != 0:
+        return result.returncode
 
     elapsed = int(time.time() - start)
     print(f"Backend Acceptance: PASSED ({elapsed}s)")

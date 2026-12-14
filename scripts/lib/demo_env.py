@@ -4,6 +4,7 @@ Demo 环境管理模块。
 提供启动、停止和检查 Demo 测试环境健康状态的功能。
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -17,7 +18,7 @@ from pathlib import Path
 from . import docker
 from .cli import require_executable
 from .net import wait_for_http_ok, wait_for_tcp, wait_for_tcp_with_compile_awareness
-from .paths import LOG_DIR, REPO_ROOT, ensure_dir
+from .paths import LOG_DIR, REPO_ROOT, RUNTIME_DIR, ensure_dir
 from .demo_seed import ensure_demo_seed_data
 from typing import TYPE_CHECKING
 
@@ -259,11 +260,101 @@ def check_environment_health(require_frontend: bool = False) -> HealthStatus:
         frontend_ok = True
 
     # 更新环境状态
-    if pg_ok and redis_ok and ldap_ok and backend_ok:
+    if pg_ok and redis_ok and ldap_ok and backend_ok and frontend_ok:
         status.healthy = True
 
     # Skip environment state file updating - it may be inaccurate
     return status
+
+
+FINGERPRINT_PATH = RUNTIME_DIR / "demo-build-fingerprint.json"
+
+
+def compute_demo_code_fingerprint() -> dict[str, object]:
+    """Compute a lightweight fingerprint of current backend/frontend code for drift detection."""
+    head = "unknown"
+    dirty_hash = ""
+    dirty = False
+    try:
+        head_proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if head_proc.returncode == 0:
+            head = head_proc.stdout.strip()
+
+        diff_proc = subprocess.run(
+            ["git", "diff", "HEAD", "--", "backend/", "frontend/"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            timeout=10,
+        )
+        untracked_proc = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "--", "backend/", "frontend/"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        digest = hashlib.sha256()
+        if diff_proc.returncode == 0 and diff_proc.stdout:
+            dirty = True
+            digest.update(diff_proc.stdout)
+        if untracked_proc.returncode == 0:
+            untracked = [p.strip() for p in untracked_proc.stdout.splitlines() if p.strip()]
+            if untracked:
+                dirty = True
+                for rel in sorted(untracked):
+                    digest.update(rel.encode("utf-8"))
+                    p = REPO_ROOT / rel
+                    if p.is_file():
+                        digest.update(p.read_bytes())
+        dirty_hash = digest.hexdigest()[:16] if dirty else ""
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    return {"head": head, "dirty": dirty, "dirtyHash": dirty_hash}
+
+
+def write_runtime_fingerprint() -> None:
+    """Record the code fingerprint when Demo starts."""
+    ensure_dir(RUNTIME_DIR)
+    payload = compute_demo_code_fingerprint()
+    FINGERPRINT_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def check_runtime_fingerprint(status: HealthStatus | None = None) -> bool:
+    """Verify running Demo matches current backend/frontend workspace code."""
+    if not FINGERPRINT_PATH.is_file():
+        if status is not None:
+            status.add_service("fingerprint", "missing")
+            status.add_error("Demo code fingerprint missing (started before tracking or stale runtime)")
+        return False
+    try:
+        recorded = json.loads(FINGERPRINT_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        if status is not None:
+            status.add_service("fingerprint", "unreadable")
+            status.add_error("Demo code fingerprint file is unreadable")
+        return False
+
+    current = compute_demo_code_fingerprint()
+    if recorded == current:
+        if status is not None:
+            status.add_service("fingerprint", f"match ({current['head'][:8]})")
+        return True
+
+    if status is not None:
+        status.add_service("fingerprint", "drifted")
+        status.add_error(
+            f"Demo runtime code drifted: running={recorded.get('head', '?')[:8]}"
+            f"{'+dirty' if recorded.get('dirty') else ''}, "
+            f"workspace={current['head'][:8]}{'+dirty' if current['dirty'] else ''}"
+        )
+    return False
 
 
 def check_default_admin_credentials() -> bool:
@@ -318,7 +409,7 @@ def start_environment(
         logger.verbose_info("Executing demo-stop.py script...")
         try:
             stop_result = subprocess.run(
-                [sys.executable, str(REPO_ROOT / "scripts" / "demo-stop.py"), "--quiet"],
+                [sys.executable, str(REPO_ROOT / "scripts" / "demo-stop.py"), "--quiet", "--clean-logs"],
                 capture_output=True,
                 timeout=120,  # demo-stop's docker CLI calls can exceed 30s on Windows
             )
@@ -472,89 +563,9 @@ def start_environment(
             logger.error("Demo seed data setup failed")
             return False
 
-    # Skip environment state file saving - it may be inaccurate
+    write_runtime_fingerprint()
     logger.info("Demo Environment started "
                 f"(LDAP StartTLS=localhost:{LDAP_STARTTLS_PORT} LDAPS=localhost:{LDAP_LDAPS_PORT})")
-    return True
-
-
-def stop_environment() -> bool:
-    """优雅停止 Demo 环境。
-
-    Returns:
-        停止成功返回 True，否则返回 False
-    """
-    print("Stopping Demo environment...")
-
-    # Skip environment state file clearing - it may be inaccurate
-
-    # 停止后端进程 - use port instead of state file
-    print("  Stopping backend...")
-    # Kill processes by port 8080
-    try:
-        if sys.platform == "win32":
-            # Windows
-            result = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 f"Get-NetTCPConnection -LocalPort {BACKEND_PORT} -State Listen -ErrorAction SilentlyContinue | "
-                 "Select-Object -ExpandProperty OwningProcess | ForEach-Object { taskkill /PID $_ /F /T }"],
-                capture_output=True,
-                check=False,
-                timeout=5,
-            )
-        else:
-            # Unix-like
-            for cmd in [["lsof", "-ti", f":{BACKEND_PORT}"], ["fuser", "-k", f"{BACKEND_PORT}/tcp"]]:
-                try:
-                    subprocess.run(cmd, capture_output=True, check=False)
-                    break
-                except FileNotFoundError:
-                    continue
-    except Exception:
-        pass  # Ignore errors, best-effort cleanup
-
-    # 停止前端进程 - use demo ports instead of state file
-    print("  Stopping frontend...")
-    for port in [3000, 3001, 3002, 3003]:
-        try:
-            if sys.platform == "win32":
-                result = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command",
-                     f"Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | "
-                     "Select-Object -ExpandProperty OwningProcess | ForEach-Object { taskkill /PID $_ /F /T }"],
-                    capture_output=True,
-                    check=False,
-                    timeout=5,
-                )
-            else:
-                for cmd in [["lsof", "-ti", f":{port}"], ["fuser", "-k", f"{port}/tcp"]]:
-                    try:
-                        subprocess.run(cmd, capture_output=True, check=False)
-                        break
-                    except FileNotFoundError:
-                        continue
-        except Exception:
-            pass  # Ignore errors, best-effort cleanup
-
-    # 停止 Docker 容器
-    print("  Stopping containers...")
-    if docker.container_exists(REDIS_CONTAINER):
-        docker.stop_container(REDIS_CONTAINER)
-    if docker.container_exists(POSTGRES_CONTAINER):
-        docker.stop_container(POSTGRES_CONTAINER)
-    if docker.container_exists(LDAP_CONTAINER):
-        docker.stop_container(LDAP_CONTAINER)
-
-    time.sleep(1.0)
-
-    if docker.container_exists(REDIS_CONTAINER):
-        docker.rm_force_container(REDIS_CONTAINER)
-    if docker.container_exists(POSTGRES_CONTAINER):
-        docker.rm_force_container(POSTGRES_CONTAINER)
-    if docker.container_exists(LDAP_CONTAINER):
-        docker.rm_force_container(LDAP_CONTAINER)
-
-    print("Demo environment stopped")
     return True
 
 
