@@ -41,10 +41,12 @@ export class PermissionsPage extends BasePage {
   readonly createButton: Locator
   readonly dialog: Locator
   readonly dialogTitle: Locator
-  readonly createNameInput: Locator
+  readonly createResourceInput: Locator
+  readonly createActionInput: Locator
   readonly createDescriptionInput: Locator
   readonly createSubmitButton: Locator
-  readonly editNameInput: Locator
+  readonly editResourceInput: Locator
+  readonly editActionInput: Locator
   readonly editDescriptionInput: Locator
   readonly editSubmitButton: Locator
   readonly dialogCancelButton: Locator
@@ -64,12 +66,14 @@ export class PermissionsPage extends BasePage {
     // Support both dialog and alertdialog roles (Radix UI uses alertdialog)
     this.dialog = page.locator('[role="dialog"], [role="alertdialog"]')
     this.dialogTitle = page.locator('[data-testid="dialog-title"]')
-    this.createNameInput = page.locator('[data-testid="permission-create-name-input"]')
+    this.createResourceInput = page.locator('[data-testid="permission-create-resource-input"]')
+    this.createActionInput = page.locator('[data-testid="permission-create-action-input"]')
     this.createDescriptionInput = page.locator('[data-testid="permission-create-description-input"]')
     this.createSubmitButton = page.locator('[data-testid="permission-create-submit-button"]')
 
     // Edit dialog selectors
-    this.editNameInput = page.locator('[data-testid="permission-edit-name-input"]')
+    this.editResourceInput = page.locator('[data-testid="permission-edit-resource-input"]')
+    this.editActionInput = page.locator('[data-testid="permission-edit-action-input"]')
     this.editDescriptionInput = page.locator('[data-testid="permission-edit-description-input"]')
     this.editSubmitButton = page.locator('[data-testid="permission-edit-submit-button"]')
 
@@ -146,10 +150,20 @@ export class PermissionsPage extends BasePage {
   /**
    * Fill permission form fields
    *
+   * The dialog splits the name into resource and action inputs; the public API
+   * still takes the full "resource.action" name and splits it here.
+   *
    * @param permissionData Permission data to fill
    */
   async fillPermissionForm(permissionData: PermissionData): Promise<void> {
-    await this.fillField(this.createNameInput, permissionData.name)
+    const [resource, action] = permissionData.name.split('.')
+    if (!resource || !action) {
+      throw new Error(
+        `Invalid permission name "${permissionData.name}" — expected "resource.action" format`
+      )
+    }
+    await this.fillField(this.createResourceInput, resource)
+    await this.fillField(this.createActionInput, action)
 
     if (permissionData.description) {
       await this.fillField(this.createDescriptionInput, permissionData.description)
@@ -164,8 +178,11 @@ export class PermissionsPage extends BasePage {
     const isDisabled = await this.createSubmitButton.isDisabled()
     if (isDisabled) {
       // Log input values for debugging
-      const nameValue = await this.createNameInput.inputValue()
-      this.logger?.testCode.error(`Submit button disabled. Name input: "${nameValue}"`)
+      const resourceValue = await this.createResourceInput.inputValue()
+      const actionValue = await this.createActionInput.inputValue()
+      this.logger?.testCode.error(
+        `Submit button disabled. Resource input: "${resourceValue}", action input: "${actionValue}"`
+      )
       throw new Error('Submit button is disabled - form validation may have failed')
     }
 
@@ -173,8 +190,8 @@ export class PermissionsPage extends BasePage {
 
     // Click submit button and wait for dialog to close
     await Promise.all([
-      // Wait for dialog to close (create name input becomes hidden)
-      this.createNameInput.waitFor({ state: 'hidden', timeout: 10000 }),
+      // Wait for dialog to close (create inputs become hidden)
+      this.createResourceInput.waitFor({ state: 'hidden', timeout: 10000 }),
       this.smartClick(this.createSubmitButton)
     ])
 
@@ -271,8 +288,8 @@ export class PermissionsPage extends BasePage {
 
     // Click submit button and wait for dialog to close
     await Promise.all([
-      // Wait for dialog to close (edit name input becomes hidden)
-      this.editNameInput.waitFor({ state: 'hidden', timeout: 10000 }),
+      // Wait for dialog to close (edit inputs become hidden)
+      this.editResourceInput.waitFor({ state: 'hidden', timeout: 10000 }),
       this.smartClick(this.editSubmitButton)
     ])
 

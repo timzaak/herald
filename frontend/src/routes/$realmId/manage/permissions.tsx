@@ -58,6 +58,7 @@ export function PermissionsPage() {
         open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
         realmId={realmId}
+        allPermissions={permissions ?? []}
       />
     </div>
   )

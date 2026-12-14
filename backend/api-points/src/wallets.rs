@@ -297,7 +297,8 @@ async fn group_wallets_by_bucket(
     Ok((items, cross_bucket_total))
 }
 
-/// List points wallets. Regular users see their own wallets; managers see all wallets in the realm.
+/// List points wallets across the realm (admin console). `points.view` is the
+/// read authority; callers without it are hard-scoped to their own by the service.
 #[utoipa::path(
     get,
     path = "/api/points/wallets",
@@ -326,7 +327,7 @@ pub async fn list_wallets(
     let _user_id = require_authenticated_user_in_realm(&identity, &realm_id, "points wallets")?;
     state
         .points_service
-        .ensure_can_manage_points(identity.clone())
+        .ensure_can_view_points(identity.clone())
         .await
         .map_err(ApiError::from)?;
 
@@ -340,8 +341,9 @@ pub async fn list_wallets(
     };
 
     let filters = WalletFilters {
-        // user_id is left None here: the service hard-scopes non-managers to the
-        // caller; managers keep None for the realm-wide (cross-user) view.
+        // user_id is left None here: the service hard-scopes view-less callers
+        // to themselves; `points.view` holders keep None for the realm-wide
+        // (cross-user) view.
         user_id: None,
         bucket_id: bucket_filter,
         status: query.status.map(|s| s.as_str().to_string()),

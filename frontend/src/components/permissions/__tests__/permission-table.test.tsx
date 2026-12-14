@@ -217,4 +217,73 @@ describe('PermissionTable', () => {
     const hasDash = Array.from(tableRows).some((row) => row.textContent?.includes('-'))
     expect(hasDash).toBe(true)
   })
+
+  describe('resource grouping', () => {
+    it('GIVEN permissions across resources WHEN rendering THEN rows are grouped under resource headers with counts', () => {
+      // INTENT: resource 是权限唯一的分类维度（permissions.md），平铺大表正是
+      // 本页要修的问题——同资源的权限必须聚在同一个分组表头下。
+      const screen = render(
+        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      )
+
+      const usersHeader = screen.getAllByText('users', { exact: true })[0]
+      const rolesHeader = screen.getAllByText('roles', { exact: true })[0]
+      expect(usersHeader).toBeInTheDocument()
+      expect(rolesHeader).toBeInTheDocument()
+      expect(screen.getByText('(2 permissions)')).toBeInTheDocument()
+      expect(screen.getByText('(1 permission)')).toBeInTheDocument()
+    })
+
+    it('GIVEN same resource WHEN rendering THEN actions are sorted alphabetically within the group', () => {
+      const screen = render(
+        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      )
+
+      const rowTexts = Array.from(document.querySelectorAll('tbody tr')).map(
+        (row) => row.textContent
+      )
+      const manageIndex = rowTexts.findIndex((t) => t?.includes('users.manage'))
+      const viewIndex = rowTexts.findIndex((t) => t?.includes('users.view'))
+      expect(manageIndex).toBeGreaterThan(-1)
+      expect(viewIndex).toBeGreaterThan(manageIndex)
+    })
+  })
+
+  describe('search', () => {
+    it('GIVEN a search query WHEN typing THEN non-matching groups and rows are hidden', async () => {
+      // INTENT: 搜索是跨资源定位权限的主路径，必须同时命中名称、资源、操作
+      // 与描述；不匹配的分组表头也不得残留，否则用户会以为权限丢了。
+      const screen = render(
+        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      )
+
+      await userEvent.type(screen.getByTestId('permissions-search-input'), 'roles')
+
+      expect(screen.getByText('roles.view')).toBeInTheDocument()
+      expect(screen.queryByText('users.view')).not.toBeInTheDocument()
+      expect(screen.queryByText('users.manage')).not.toBeInTheDocument()
+      expect(screen.queryAllByText('users', { exact: true }).length).toBe(0)
+    })
+
+    it('GIVEN search matches description WHEN searching THEN the row stays visible', async () => {
+      const screen = render(
+        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      )
+
+      await userEvent.type(screen.getByTestId('permissions-search-input'), 'manage users')
+
+      expect(screen.getByText('users.manage')).toBeInTheDocument()
+      expect(screen.queryByText('users.view')).not.toBeInTheDocument()
+    })
+
+    it('GIVEN search matches nothing WHEN searching THEN shows the no-match state', async () => {
+      const screen = render(
+        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      )
+
+      await userEvent.type(screen.getByTestId('permissions-search-input'), 'nonexistent')
+
+      expect(screen.getByText('No matching permissions')).toBeInTheDocument()
+    })
+  })
 })

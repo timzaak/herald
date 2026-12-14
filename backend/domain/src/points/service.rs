@@ -41,11 +41,22 @@ where
         Self { repository, policy }
     }
 
-    /// Require realm-wide points management permission.
+    /// Require realm-wide points management permission (write authority).
     pub async fn ensure_can_manage_points(&self, identity: Identity) -> Result<(), CoreError> {
         ensure_policy(
             self.policy.can_manage_points(identity).await,
             "Insufficient permissions to manage points",
+        )
+    }
+
+    /// Require points read authority (plain `points.view`, no self-bypass).
+    /// `points.view` is the single read gate: cross-user wallets/transactions
+    /// and bucket catalog reads all check this; `points.manage` is write-only
+    /// (its holders keep read via the manage⇒view policy implication).
+    pub async fn ensure_can_view_points(&self, identity: Identity) -> Result<(), CoreError> {
+        ensure_policy(
+            self.policy.can_read_points(identity).await,
+            "Insufficient permissions to view points",
         )
     }
 
@@ -483,9 +494,9 @@ where
         Ok(())
     }
 
-    /// List wallets in a realm. `points.manage` holders see all users' wallets;
-    /// `points.view`-only callers are hard-scoped to their own (mirrors
-    /// `list_transactions`).
+    /// List wallets in a realm. `points.view` holders list across users (view
+    /// is the read authority); callers without it are hard-scoped to their own
+    /// (mirrors `list_transactions`).
     pub async fn list_wallets(
         &self,
         identity: Identity,
@@ -507,15 +518,15 @@ where
             ));
         }
 
-        // Only points managers list across users; points.view alone is scoped to self.
-        // HARD-SCOPE non-managers to their own wallets:
+        // `points.view` holders list across users; callers WITHOUT it are
+        // HARD-SCOPED to their own wallets:
         // - `user_id` is server-injected (NOT a query param in ListWalletsQuery),
         // so the client cannot set or override it.
         // - `search` is the only client field that can target another user; we drop
         // it so the ONLY user binding on the query is `user_id = caller`.
         // Remaining filters (bucket_id/status/paging) only narrow within the caller's
         // own rows. Mirrors list_transactions below, with explicit search stripping.
-        let can_view_all = self.policy.can_manage_points(identity.clone()).await;
+        let can_view_all = self.policy.can_read_points(identity.clone()).await;
         if !can_view_all && let Ok(current_user_id) = identity.user_id().parse::<Uuid>() {
             let mut restricted = filters;
             restricted.user_id = Some(current_user_id);
@@ -691,8 +702,9 @@ where
             ));
         }
 
-        // Only points managers can query across users; points.view alone is scoped to self.
-        let can_view_all = self.policy.can_manage_points(identity.clone()).await;
+        // `points.view` holders query across users; callers WITHOUT it are
+        // hard-scoped to their own transactions.
+        let can_view_all = self.policy.can_read_points(identity.clone()).await;
         if !can_view_all && let Ok(current_user_id) = identity.user_id().parse::<Uuid>() {
             // Override filters to only show current user's transactions
             let mut restricted_filters = filters;

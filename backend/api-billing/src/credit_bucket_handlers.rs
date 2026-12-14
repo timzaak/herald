@@ -29,7 +29,6 @@ use herald_core::domain::common::entities::app_errors::CoreError;
 /// (mirrors DB CHECK constraint `chk_credit_buckets_key`).
 const BUCKET_KEY_MAX_LEN: usize = 64;
 
-// ===== Named error bodies =====
 //
 // Surfaced as typed OpenAPI schemas so `@hey-api/openapi-ts` can generate
 // strongly-typed clients.
@@ -129,7 +128,18 @@ pub(crate) async fn require_points_manage_permission(
     admin.require_permission(state, "points", "manage").await
 }
 
-// ===== Response Types =====
+/// Read-side gate for the Credit Bucket catalog (`points.view` is the read
+/// authority; `points.manage` is write-only, its holders keep read via the
+/// manage⇒view implication). Mirrors `require_points_manage_permission`.
+pub(crate) async fn require_points_view_permission(
+    state: &AppState,
+    identity: &Identity,
+    realm_id: &str,
+) -> Result<(), ApiError> {
+    let admin =
+        AdminIdentity::require_in_realm(identity.clone(), realm_id, "credit bucket viewing")?;
+    admin.require_permission(state, "points", "view").await
+}
 
 /// Reference to a Client App covered by a Credit Bucket (detail view).
 ///
@@ -230,8 +240,6 @@ fn bucket_detail_to_response(detail: CreditBucketDetail) -> BucketDetailResponse
     }
 }
 
-// ===== Handlers =====
-
 /// List all Credit Buckets for a realm.
 #[utoipa::path(
     get,
@@ -252,7 +260,7 @@ pub async fn list_credit_buckets_handler(
     let realm_id = identity.realm_id();
     tracing::info!("Listing credit buckets for realm: {}", realm_id);
 
-    require_points_manage_permission(&state, &identity, &realm_id).await?;
+    require_points_view_permission(&state, &identity, &realm_id).await?;
 
     let items = state
         .billing_repository
@@ -300,7 +308,7 @@ pub async fn get_credit_bucket_handler(
         realm_id
     );
 
-    require_points_manage_permission(&state, &identity, &realm_id).await?;
+    require_points_view_permission(&state, &identity, &realm_id).await?;
 
     let detail = state
         .billing_repository
@@ -319,8 +327,6 @@ pub async fn get_credit_bucket_handler(
 
     Ok(Json(bucket_detail_to_response(detail)))
 }
-
-// ===== Request Types =====
 
 /// Request body for creating a Credit Bucket.
 ///
@@ -354,8 +360,6 @@ pub struct UpdateCreditBucketRequest {
     /// Replacement coverage set — at least one entry required.
     pub client_app_ids: Vec<Uuid>,
 }
-
-// ===== Overview Response Types =====
 
 /// Per-credit-type balance totals surfaced in the overview matrix.
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
@@ -409,8 +413,6 @@ fn overview_row_to_response(row: CreditBucketOverviewRow) -> OverviewRowResponse
         bucket_total: row.bucket_total,
     }
 }
-
-// ===== Write handlers =====
 
 /// Create a Credit Bucket.
 #[utoipa::path(
@@ -594,7 +596,7 @@ pub async fn get_bucket_overview_handler(
     let realm_id = identity.realm_id();
     tracing::info!("Getting bucket overview for realm: {}", realm_id);
 
-    require_points_manage_permission(&state, &identity, &realm_id).await?;
+    require_points_view_permission(&state, &identity, &realm_id).await?;
 
     let overview = state
         .billing_repository

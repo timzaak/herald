@@ -4,6 +4,7 @@ import { useUser } from '@/stores/auth-store'
 import { requireUserFeature } from '@/data/query-options'
 import { initializeAuth } from '@/lib/auth-utils'
 import { USER_ACCOUNT_CENTER_CLIENT_ID } from '@/lib/constants/auth-constants'
+import { isPointsEntryVisible } from '@/lib/points-entry'
 import { transactionBucketSearchSchema } from '@/lib/schemas/points-forms'
 import { useCurrentSearch, useResolvedRealmContext } from '@/lib/realm-routing'
 
@@ -14,7 +15,10 @@ export const Route = createFileRoute('/$realmId/user/points')({
     // Bearer token (401 → route error boundary). Idempotent: short-circuits
     // once the realm/client is initialized.
     await initializeAuth(params.realmId, USER_ACCOUNT_CENTER_CLIENT_ID)
-    await requireUserFeature(context.queryClient, (f) => f.user.pointsVisible, {
+    // Entry = wallet OR purchasable packs: a wallet-less user with purchasable
+    // packs must still reach this page (its CTA is the purchase entry; first
+    // purchase creates the wallet).
+    await requireUserFeature(context.queryClient, (f) => isPointsEntryVisible(f.user), {
       to: '/$realmId/user/profile',
       params: { realmId: params.realmId },
     })

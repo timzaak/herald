@@ -1,4 +1,5 @@
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
+import { KeyRound, MonitorSmartphone, MoreHorizontal, Pencil, Phone, Trash2 } from 'lucide-react'
 import {
   Table,
   TableBody,
@@ -7,40 +8,43 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Button } from '@/components/ui/button'
 import { formatDateTimeShort } from '@/lib/date-utils'
 import { UserTableSkeleton } from './user-table-skeleton'
 import { UserTableError } from './user-table-error'
 import { UserTableEmpty } from './user-table-empty'
-import { getUserStatusLabel, USER_STATUS_COLORS } from '@/lib/constants/user'
-import type { UserResponse, RoleResponse } from '@/lib/api-generated'
+import { UserStatusBadge } from './user-status-badge'
+import type { UserResponse, UserRoleDetail } from '@/lib/api-generated'
 import { Badge } from '@/components/ui/badge'
 import { m } from '@/paraglide/messages'
 
-// Type for user data with roles included (from API that extends UserResponse)
-interface UserWithRoles extends UserResponse {
-  roles?: RoleResponse[]
-}
-
 interface UserTableProps {
-  data?: UserWithRoles[]
+  data?: UserResponse[]
   isLoading?: boolean
   error?: Error
-  onEdit?: (user: UserWithRoles) => void
-  onDelete?: (user: UserWithRoles) => void
-  onManageRoles?: (user: UserWithRoles) => void
-  onResetPassword?: (user: UserWithRoles) => void
-  onManageSessions?: (user: UserWithRoles) => void
-  onManagePhone?: (user: UserWithRoles) => void
+  onViewDetail?: (user: UserResponse) => void
+  onEdit?: (user: UserResponse) => void
+  onDelete?: (user: UserResponse) => void
+  onResetPassword?: (user: UserResponse) => void
+  onManageSessions?: (user: UserResponse) => void
+  onManagePhone?: (user: UserResponse) => void
 }
 
 function createUserColumns(
-  onEdit?: (user: UserWithRoles) => void,
-  onDelete?: (user: UserWithRoles) => void,
-  onManageRoles?: (user: UserWithRoles) => void,
-  onResetPassword?: (user: UserWithRoles) => void,
-  onManageSessions?: (user: UserWithRoles) => void,
-  onManagePhone?: (user: UserWithRoles) => void
-): ColumnDef<UserWithRoles>[] {
+  onViewDetail?: (user: UserResponse) => void,
+  onEdit?: (user: UserResponse) => void,
+  onDelete?: (user: UserResponse) => void,
+  onResetPassword?: (user: UserResponse) => void,
+  onManageSessions?: (user: UserResponse) => void,
+  onManagePhone?: (user: UserResponse) => void
+): ColumnDef<UserResponse>[] {
   return [
     {
       id: 'id',
@@ -80,29 +84,6 @@ function createUserColumns(
       cell: ({ row }) => row.getValue('nickname') || '-',
     },
     {
-      accessorKey: 'status',
-      header: m['users.table_status'](),
-      cell: ({ row }) => {
-        const status = row.original.status
-        return (
-          <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${USER_STATUS_COLORS[status]}`}
-            data-testid={`user-table-status-${status}`}
-          >
-            {getUserStatusLabel(status)}
-          </span>
-        )
-      },
-    },
-    {
-      accessorKey: 'createdAt',
-      header: m['users.table_created_at'](),
-      cell: ({ row }) => {
-        const date = row.getValue('createdAt') as string
-        return date ? formatDateTimeShort(date) : '-'
-      },
-    },
-    {
       id: 'roles',
       header: m['users.table_roles'](),
       cell: ({ row }) => {
@@ -115,7 +96,7 @@ function createUserColumns(
 
         return (
           <div className="flex flex-wrap gap-1" data-testid={`user-table-${row.index}-roles`}>
-            {roles.slice(0, 2).map((role: RoleResponse) => (
+            {roles.slice(0, 2).map((role: UserRoleDetail) => (
               <Badge key={role.id} variant="secondary" className="text-xs">
                 {role.name}
               </Badge>
@@ -130,66 +111,107 @@ function createUserColumns(
       },
     },
     {
+      accessorKey: 'status',
+      header: m['users.table_status'](),
+      cell: ({ row }) => {
+        const status = row.original.status
+        return <UserStatusBadge status={status} testId={`user-table-status-${status}`} />
+      },
+    },
+    {
+      accessorKey: 'createdAt',
+      header: m['users.table_created_at'](),
+      cell: ({ row }) => {
+        const date = row.getValue('createdAt') as string
+        return date ? formatDateTimeShort(date) : '-'
+      },
+    },
+    {
       id: 'actions',
       header: m['users.table_actions'](),
-      cell: ({ row }) => (
-        <div className="flex gap-2" data-testid={`user-table-${row.index}-actions`}>
-          {onManageRoles && (
-            <button
-              onClick={() => onManageRoles(row.original)}
-              className="text-sm text-primary hover:text-primary/80"
-              data-testid={`user-table-${row.index}-manage-roles-button`}
-            >
-              {m['users.table_roles']()}
-            </button>
-          )}
-          {onManageSessions && (
-            <button
-              onClick={() => onManageSessions(row.original)}
-              className="text-sm text-primary hover:text-primary/80"
-              data-testid={`user-table-${row.index}-sessions-button`}
-            >
-              {m['users.sessions.entry_button']()}
-            </button>
-          )}
-          {onManagePhone && (
-            <button
-              onClick={() => onManagePhone(row.original)}
-              className="text-sm text-primary hover:text-primary/80"
-              data-testid={`user-table-${row.index}-manage-phone-button`}
-            >
-              {m['users.phone_manage_entry']()}
-            </button>
-          )}
-          {onResetPassword && (
-            <button
-              onClick={() => onResetPassword(row.original)}
-              className="text-sm text-warning hover:text-warning"
-              data-testid={`user-table-${row.index}-reset-password-button`}
-            >
-              {m['users.reset_password_title']()}
-            </button>
-          )}
-          {onEdit && (
-            <button
-              onClick={() => onEdit(row.original)}
-              className="text-sm text-primary hover:text-primary/80"
-              data-testid={`user-table-${row.index}-edit-button`}
-            >
-              {m['common.edit']()}
-            </button>
-          )}
-          {onDelete && (
-            <button
-              onClick={() => onDelete(row.original)}
-              className="text-sm text-destructive hover:text-destructive"
-              data-testid={`user-table-${row.index}-delete-button`}
-            >
-              {m['common.delete']()}
-            </button>
-          )}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const hasMenuActions = Boolean(
+          onEdit || onResetPassword || onManageSessions || onManagePhone || onDelete
+        )
+        return (
+          <div className="flex items-center gap-2" data-testid={`user-table-${row.index}-actions`}>
+            {onViewDetail && (
+              <button
+                onClick={() => onViewDetail(row.original)}
+                className="text-sm text-primary hover:text-primary/80"
+                data-testid={`user-table-${row.index}-detail-button`}
+              >
+                {m['users.table_detail']()}
+              </button>
+            )}
+            {hasMenuActions && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    className="h-8 w-8 p-0"
+                    data-testid={`user-table-${row.index}-actions-menu`}
+                  >
+                    <span className="sr-only">{m['users.table_open_actions']()}</span>
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {onEdit && (
+                    <DropdownMenuItem
+                      onClick={() => onEdit(row.original)}
+                      data-testid={`user-table-${row.index}-edit-button`}
+                    >
+                      <Pencil className="mr-2 h-4 w-4" />
+                      {m['common.edit']()}
+                    </DropdownMenuItem>
+                  )}
+                  {onResetPassword && (
+                    <DropdownMenuItem
+                      onClick={() => onResetPassword(row.original)}
+                      data-testid={`user-table-${row.index}-reset-password-button`}
+                    >
+                      <KeyRound className="mr-2 h-4 w-4" />
+                      {m['users.reset_password_title']()}
+                    </DropdownMenuItem>
+                  )}
+                  {onManageSessions && (
+                    <DropdownMenuItem
+                      onClick={() => onManageSessions(row.original)}
+                      data-testid={`user-table-${row.index}-sessions-button`}
+                    >
+                      <MonitorSmartphone className="mr-2 h-4 w-4" />
+                      {m['users.sessions.entry_button']()}
+                    </DropdownMenuItem>
+                  )}
+                  {onManagePhone && (
+                    <DropdownMenuItem
+                      onClick={() => onManagePhone(row.original)}
+                      data-testid={`user-table-${row.index}-manage-phone-button`}
+                    >
+                      <Phone className="mr-2 h-4 w-4" />
+                      {m['users.phone_manage_entry']()}
+                    </DropdownMenuItem>
+                  )}
+                  {onDelete && (onEdit || onResetPassword || onManageSessions || onManagePhone) && (
+                    <DropdownMenuSeparator />
+                  )}
+                  {onDelete && (
+                    <DropdownMenuItem
+                      onClick={() => onDelete(row.original)}
+                      className="text-destructive focus:text-destructive"
+                      data-testid={`user-table-${row.index}-delete-button`}
+                    >
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      {m['common.delete']()}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )
+      },
     },
   ]
 }
@@ -198,17 +220,17 @@ export function UserTable({
   data,
   isLoading = false,
   error,
+  onViewDetail,
   onEdit,
   onDelete,
-  onManageRoles,
   onResetPassword,
   onManageSessions,
   onManagePhone,
 }: UserTableProps) {
   const columns = createUserColumns(
+    onViewDetail,
     onEdit,
     onDelete,
-    onManageRoles,
     onResetPassword,
     onManageSessions,
     onManagePhone

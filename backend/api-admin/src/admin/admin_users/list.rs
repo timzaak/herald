@@ -1,4 +1,6 @@
-use crate::admin::admin_users::types::{ErrorResponse, ListUsersQuery, UserResponse};
+use crate::admin::admin_users::types::{
+    ErrorResponse, ListUsersQuery, UserResponse, UserRoleDetail,
+};
 use axum::{
     Extension,
     extract::{Query, State},
@@ -101,20 +103,53 @@ pub async fn list_users(
     // Fetch nicknames for all users using LEFT JOIN
     // Following pattern from backend/api/src/application/http/user/profile.rs:54
     let user_ids: Vec<uuid::Uuid> = users.iter().map(|u| u.id).collect();
-    let nicknames_query = sqlx::query(
-        r#"
-        SELECT p.id, p.nickname
-        FROM profile p
-        WHERE p.id = ANY($1)
-        "#,
-    )
-    .bind(&user_ids)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(|e| {
-        tracing::error!("Failed to fetch user nicknames: {e}");
-        ApiError::internal("Failed to fetch user nicknames")
-    })?;
+
+    // Nickname and role lookups are independent; run them concurrently instead
+    // of stacking serial round trips on this management-console path.
+    let (nicknames_query, roles_query) = tokio::join!(
+        async {
+            sqlx::query(
+                r#"
+                SELECT p.id, p.nickname
+                FROM profile p
+                WHERE p.id = ANY($1)
+                "#,
+            )
+            .bind(&user_ids)
+            .fetch_all(&state.pool)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to fetch user nicknames: {e}");
+                ApiError::internal("Failed to fetch user nicknames")
+            })
+        },
+        async {
+            // Batch-fetch bound roles for the whole page in one query: the
+            // roles column shows every binding, so a per-user fetch would be
+            // N+1. Same join as the repository's get_user_roles (infra
+            // admin_repositories), with the realm filter applied directly on
+            // user_roles.
+            sqlx::query(
+                r#"
+                SELECT ur.user_id, r.id AS role_id, r.name, r.description,
+                       ur.source, ur.source_id, ur.expires_at
+                FROM user_roles ur
+                INNER JOIN roles r ON r.id = ur.role_id
+                WHERE ur.user_id = ANY($1) AND ur.realm_id = $2
+                ORDER BY r.name
+                "#,
+            )
+            .bind(&user_ids)
+            .bind(&realm_id)
+            .fetch_all(&state.pool)
+            .await
+            .map_err(|e| {
+                tracing::error!("Failed to fetch user roles: {e}");
+                ApiError::internal("Failed to list users")
+            })
+        },
+    );
+    let nicknames_query = nicknames_query?;
 
     // Build a hashmap of user_id -> nickname
     let nickname_map: std::collections::HashMap<uuid::Uuid, Option<String>> = nicknames_query
@@ -122,11 +157,31 @@ pub async fn list_users(
         .map(|row| (row.get("id"), row.get("nickname")))
         .collect();
 
+    let roles_query = roles_query?;
+
+    let mut roles_map: std::collections::HashMap<uuid::Uuid, Vec<UserRoleDetail>> =
+        std::collections::HashMap::new();
+    for row in roles_query {
+        let user_id: uuid::Uuid = row.get("user_id");
+        roles_map.entry(user_id).or_default().push(UserRoleDetail {
+            id: row.get("role_id"),
+            name: row.get("name"),
+            description: row.get("description"),
+            source: row.get("source"),
+            source_id: row.get("source_id"),
+            expires_at: row
+                .get::<Option<chrono::DateTime<chrono::Utc>>, _>("expires_at")
+                .map(|dt| dt.to_rfc3339()),
+        });
+    }
+
     // Map User entities to UserResponse
     let user_responses: Vec<UserResponse> = users
         .into_iter()
         .map(|user| {
             let nickname = nickname_map.get(&user.id).cloned().flatten();
+            // remove() avoids cloning each user's vec out of the map.
+            let roles = roles_map.remove(&user.id).unwrap_or_default();
             UserResponse {
                 id: user.id,
                 realm_id: user.realm_id,
@@ -135,6 +190,7 @@ pub async fn list_users(
                 status: user.status,
                 phone_masked: user.phone.as_deref().and_then(mask_phone),
                 created_at: user.created_at.to_rfc3339(),
+                roles,
             }
         })
         .collect();

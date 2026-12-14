@@ -8,16 +8,19 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Shield, Loader2 } from 'lucide-react'
+import { Shield, Loader2, Plus } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { assignPermissionToRole, removePermissionFromRole } from '@/lib/api-generated'
 import { PermissionTransfer } from './permission-transfer'
+import { CreatePermissionDialog } from '@/components/permissions/create-permission-dialog'
 import { useRealmId } from '@/stores/auth-store'
 import type { RoleResponse, PermissionResponse } from '@/lib/api-generated'
 import { queryKeys } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
+import { usePermission } from '@/hooks/use-permission'
+import { PERMISSION } from '@/lib/constants/auth-constants'
 
 interface RolePermissionsDialogProps {
   open: boolean
@@ -39,6 +42,11 @@ export function RolePermissionsDialog({
   const storeRealmId = useRealmId()
   const realmId = realmIdProp ?? storeRealmId
   const queryClient = useQueryClient()
+  // 快捷创建入口与权限页同一门槛（permissions.manage）：没有它时本对话框
+  // 仍是纯选择器，避免依赖打开对话框所需的 policies.manage 之外的隐性放行。
+  const { hasPermission } = usePermission()
+  const canCreatePermissions = hasPermission(PERMISSION.PERMISSIONS_MANAGE)
+  const [createPermissionOpen, setCreatePermissionOpen] = useState(false)
 
   const [localAssignedIds, setLocalAssignedIds] = useState<string[]>(assignedPermissionIds)
 
@@ -129,6 +137,19 @@ export function RolePermissionsDialog({
                 <span>{m['roles.permissions_saving']()}</span>
               </div>
             )}
+            {canCreatePermissions && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                onClick={() => setCreatePermissionOpen(true)}
+                disabled={saveMutation.isPending}
+                data-testid="role-permissions-create-button"
+              >
+                <Plus className="h-4 w-4" />
+                {m['roles.add_permission']()}
+              </Button>
+            )}
           </div>
 
           {/* Permission transfer */}
@@ -170,6 +191,20 @@ export function RolePermissionsDialog({
             )}
           </Button>
         </div>
+
+        {/* 快捷创建：新权限经 query 失效回到 allPermissions，同时直接加入
+            已选列表，随 Save 一并分配 —— 与穿梭框的本地暂存语义一致。 */}
+        <CreatePermissionDialog
+          open={createPermissionOpen}
+          onOpenChange={setCreatePermissionOpen}
+          realmId={realmId}
+          allPermissions={allPermissions}
+          onPermissionCreated={(permission) => {
+            setLocalAssignedIds((prev) =>
+              prev.includes(permission.id) ? prev : [...prev, permission.id]
+            )
+          }}
+        />
       </DialogContent>
     </Dialog>
   )

@@ -137,6 +137,11 @@ pub mod invoice_refund_query_scenarios;
 //         so frontend can gate Create/Apply invoice buttons before submit.
 pub mod feature_availability_invoice_eligibility_scenarios;
 
+// Feature-availability points visibility (wallet-existence rule) scenario tests
+// Covers: user-side pointsVisible = caller's wallet existence (per-user),
+//         grant-created wallet flips the flag; purchaseVisible independence.
+pub mod feature_availability_points_visibility_scenarios;
+
 // Invoice per-resource apply-eligibility scenario tests
 // User Story: docs/user-stories/billing/invoice-fallback.md
 // Covers: P0-2 Phase B -- read-only, context-level apply-eligibility verdict

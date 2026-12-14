@@ -49,7 +49,22 @@ pub struct AdminFeatureAvailability {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserFeatureAvailability {
+    /// Whether the user-side points area (balance page, purchase history) is
+    /// visible: true iff the user holds at least one points wallet row.
+    /// Wallets are created lazily by grants/purchases/consumes, so existence
+    /// is the proof the realm's points flow has reached this user.
     pub points_visible: bool,
+    /// Whether the user holds at least one wallet row. Same signal as
+    /// `points_visible`, exposed separately so the frontend can render a
+    /// "no wallet yet" empty state (vs. hiding the whole area) when a
+    /// purchasable pack exists.
+    pub has_wallet: bool,
+    /// Whether the user can buy points: the realm has at least one enabled
+    /// one-time (purchasable) entitlement mapping. Independent of wallet
+    /// existence — first purchase creates the wallet in the same fulfillment
+    /// transaction, so the purchase entry must stay reachable for wallet-less
+    /// users (cold start).
+    pub purchase_visible: bool,
     pub subscription_visible: bool,
     pub invoices_visible: bool,
     /// Whether Passkey authentication is enabled for this realm. Consumed by
@@ -117,22 +132,28 @@ pub async fn get_feature_availability(
     if !can_view_billing && !can_view_points {
         return Err(ApiError::forbidden("Management permission required"));
     }
-    let facts = load_feature_facts(&state, &realm_id).await?;
-
     let admin_billing_visible = can_view_billing;
     let admin_points_visible = can_view_points;
+    // The admin response embeds a realm-level approximation of the user-side
+    // experience (this endpoint has no "the user"). Per-user truth lives in
+    // `/api/user/feature-availability`, where `points_visible` = the caller
+    // holds a wallet. Here the proxy is "any wallet exists in the realm" —
+    // proof the tenant's points flow has actually reached someone, which
+    // US-CB-005's registration/subscription credit satisfies as soon as it
+    // is granted (grant creates the wallet).
+    //
+    // facts / wallet / passkey / totp are independent reads — join them
+    // instead of stacking serial round trips on this management-console path.
+    let (facts_res, user_points_visible, passkey_enabled, (totp_enabled, totp_force_enabled)) = tokio::join!(
+        load_feature_facts(&state, &realm_id),
+        points_wallet_exists(&state, &realm_id, None),
+        read_realm_passkey_enabled(&state, &realm_id),
+        read_realm_totp_flags(&state, &realm_id),
+    );
+    let facts = facts_res?;
     let user_subscription_visible = facts.has_enabled_mappings;
-    // The points area (balance page, purchase page, purchase history, inline
-    // purchase CTA) is visible whenever the realm has any enabled entitlement
-    // mapping. US-CB-005 scenario 2 requires the points page to surface
-    // registration/free/system-granted credit, which is independent of any
-    // one_time mapping; a subscription-only realm still grants points to its
-    // users, so the gate follows `has_enabled_mappings` (same as
-    // `subscription_visible`) rather than `has_one_time_mappings`.
-    let user_points_visible = points_area_visible(&facts);
+    let user_purchase_visible = facts.has_one_time_mappings;
     let user_invoices_visible = facts.has_invoice_seller_config;
-    let passkey_enabled = read_realm_passkey_enabled(&state, &realm_id).await;
-    let (totp_enabled, totp_force_enabled) = read_realm_totp_flags(&state, &realm_id).await;
 
     // Realm-level invoice eligibility: reuse the already-loaded seller-config
     // fact so we do not issue a second seller-config query here.
@@ -151,6 +172,8 @@ pub async fn get_feature_availability(
         },
         user: UserFeatureAvailability {
             points_visible: user_points_visible,
+            has_wallet: user_points_visible,
+            purchase_visible: user_purchase_visible,
             subscription_visible: user_subscription_visible,
             invoices_visible: user_invoices_visible,
             passkey_enabled,
@@ -189,15 +212,31 @@ pub async fn get_user_feature_availability(
 ) -> Result<Json<UserFeatureAvailabilityResponse>, ApiError> {
     require_token_scope(&identity, &context, CredentialScope::FeatureRead)?;
     let realm_id = identity.realm_id();
-    let facts = load_feature_facts(&state, &realm_id).await?;
-    let passkey_enabled = read_realm_passkey_enabled(&state, &realm_id).await;
-    let (totp_enabled, totp_force_enabled) = read_realm_totp_flags(&state, &realm_id).await;
+    let user_id =
+        require_authenticated_user_in_realm(&identity, &realm_id, "user feature availability")?;
+    // Same independent-read group as the admin endpoint: facts / wallet /
+    // passkey / totp are joined; invoice eligibility depends on facts and
+    // stays after the join. This endpoint gates three user-area beforeLoads,
+    // so it pays off on every points/purchase entry.
+    let (facts_res, has_wallet, passkey_enabled, (totp_enabled, totp_force_enabled)) = tokio::join!(
+        load_feature_facts(&state, &realm_id),
+        // Wallet-existence is the per-user points visibility rule: a
+        // backend-created wallet proves the realm's points flow has
+        // reached this user (registration rule, purchase fulfillment,
+        // subscription or manual grant).
+        points_wallet_exists(&state, &realm_id, Some(&user_id)),
+        read_realm_passkey_enabled(&state, &realm_id),
+        read_realm_totp_flags(&state, &realm_id),
+    );
+    let facts = facts_res?;
     let invoice_eligibility =
         evaluate_realm_invoice_eligibility(&state, &realm_id, facts.has_invoice_seller_config)
             .await?;
     Ok(Json(UserFeatureAvailabilityResponse {
         user: UserFeatureAvailability {
-            points_visible: points_area_visible(&facts),
+            points_visible: has_wallet,
+            has_wallet,
+            purchase_visible: facts.has_one_time_mappings,
             subscription_visible: facts.has_enabled_mappings,
             invoices_visible: facts.has_invoice_seller_config,
             passkey_enabled,
@@ -258,16 +297,37 @@ async fn load_feature_facts(state: &AppState, realm_id: &str) -> Result<FeatureF
     })
 }
 
-/// Pure decision: is the user-facing points area visible for these facts?
+/// Does a points wallet row exist — for this user (`Some`), or for ANY user
+/// in the realm (`None`, the realm-level proxy the admin endpoint's embedded
+/// user view uses: that endpoint has no "the user"; per-user truth lives in
+/// `/api/user/feature-availability`)?
 ///
-/// Kept free of I/O so the gating rule can be unit-tested without a database.
-/// The points area (balance page, purchase page, purchase history, inline
-/// purchase CTA) is visible whenever the realm has any enabled entitlement
-/// mapping — a subscription-only realm still grants points to its users
-/// (US-CB-005 scenario 2: system-granted / registration credit must be
-/// surfaced regardless of whether a one_time pack exists).
-fn points_area_visible(facts: &FeatureFacts) -> bool {
-    facts.has_enabled_mappings
+/// Best-effort like the other readers (`read_realm_passkey_enabled`): a query
+/// failure resolves to `false` so feature-availability never hard-fails over
+/// the wallet lookup. Wallet rows are created lazily inside grant / purchase /
+/// consume transactions, so existence is the proof the realm's points flow has
+/// reached this user — the per-user points visibility rule.
+async fn points_wallet_exists(state: &AppState, realm_id: &str, user_id: Option<&Uuid>) -> bool {
+    let row = sqlx::query_as::<_, (bool,)>(
+        "SELECT EXISTS(SELECT 1 FROM points_wallets
+         WHERE realm_id = $1 AND ($2::uuid IS NULL OR user_id = $2))",
+    )
+    .bind(realm_id)
+    .bind(user_id)
+    .fetch_one(&state.pool)
+    .await;
+    match row {
+        Ok((exists,)) => exists,
+        Err(e) => {
+            tracing::warn!(
+                realm_id = %realm_id,
+                user_id = ?user_id,
+                error = %e,
+                "Failed to check points wallet existence"
+            );
+            false
+        }
+    }
 }
 
 /// Read the realm's passkey `enabled` flag from `realm_config`
@@ -343,48 +403,5 @@ async fn read_realm_totp_flags(state: &AppState, realm_id: &str) -> (bool, bool)
             tracing::warn!(realm_id = %realm_id, error = %e, "Failed to read totp realm config");
             (false, false)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn no_facts() -> FeatureFacts {
-        FeatureFacts {
-            has_payment_providers: false,
-            has_entitlement_mappings: false,
-            has_enabled_mappings: false,
-            has_one_time_mappings: false,
-            has_recurring_mappings: false,
-            has_invoice_seller_config: false,
-            has_invoices: false,
-            has_subscription_history: false,
-        }
-    }
-
-    #[test]
-    fn points_area_hidden_when_no_enabled_mappings() {
-        let facts = no_facts();
-        assert!(!points_area_visible(&facts));
-    }
-
-    #[test]
-    fn points_area_visible_when_only_one_time_mappings() {
-        let mut facts = no_facts();
-        facts.has_enabled_mappings = true;
-        facts.has_one_time_mappings = true;
-        assert!(points_area_visible(&facts));
-    }
-
-    #[test]
-    fn points_area_visible_when_only_recurring_mappings() {
-        // US-CB-008 / US-CB-005: a realm with recurring prices (month/year)
-        // but no one-time packs must still expose the points area — its users
-        // hold subscription-granted (and registration) credit.
-        let mut facts = no_facts();
-        facts.has_enabled_mappings = true;
-        facts.has_recurring_mappings = true;
-        assert!(points_area_visible(&facts));
     }
 }

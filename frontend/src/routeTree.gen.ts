@@ -66,6 +66,7 @@ import { Route as UserInvoicesNewRouteImport } from './routes/user/invoices/new'
 import { Route as UserChangeEmailConfirmRouteImport } from './routes/user/change-email/confirm'
 import { Route as ManageWebhooksRevealRouteImport } from './routes/manage/webhooks.reveal'
 import { Route as ManageWebhooksNewRouteImport } from './routes/manage/webhooks.new'
+import { Route as ManageUsersUserIdRouteImport } from './routes/manage/users.$userId'
 import { Route as ManagePointsWalletsRouteImport } from './routes/manage/points/wallets'
 import { Route as ManagePointsRegistrationRulesRouteImport } from './routes/manage/points/registration-rules'
 import { Route as ManagePointsDefaultConfigRouteImport } from './routes/manage/points/default-config'
@@ -132,6 +133,7 @@ import { Route as RealmIdUserInvoicesNewRouteImport } from './routes/$realmId/us
 import { Route as RealmIdUserChangeEmailConfirmRouteImport } from './routes/$realmId/user/change-email/confirm'
 import { Route as RealmIdManageWebhooksRevealRouteImport } from './routes/$realmId/manage/webhooks.reveal'
 import { Route as RealmIdManageWebhooksNewRouteImport } from './routes/$realmId/manage/webhooks.new'
+import { Route as RealmIdManageUsersUserIdRouteImport } from './routes/$realmId/manage/users.$userId'
 import { Route as RealmIdManagePointsWalletsRouteImport } from './routes/$realmId/manage/points/wallets'
 import { Route as RealmIdManagePointsRegistrationRulesRouteImport } from './routes/$realmId/manage/points/registration-rules'
 import { Route as RealmIdManagePointsDefaultConfigRouteImport } from './routes/$realmId/manage/points/default-config'
@@ -449,6 +451,11 @@ const ManageWebhooksNewRoute = ManageWebhooksNewRouteImport.update({
   id: '/webhooks/new',
   path: '/webhooks/new',
   getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageUsersUserIdRoute = ManageUsersUserIdRouteImport.update({
+  id: '/$userId',
+  path: '/$userId',
+  getParentRoute: () => ManageUsersRoute,
 } as any)
 const ManagePointsWalletsRoute = ManagePointsWalletsRouteImport.update({
   id: '/wallets',
@@ -820,6 +827,12 @@ const RealmIdManageWebhooksNewRoute =
     path: '/webhooks/new',
     getParentRoute: () => RealmIdManageRouteRoute,
   } as any)
+const RealmIdManageUsersUserIdRoute =
+  RealmIdManageUsersUserIdRouteImport.update({
+    id: '/$userId',
+    path: '/$userId',
+    getParentRoute: () => RealmIdManageUsersRoute,
+  } as any)
 const RealmIdManagePointsWalletsRoute =
   RealmIdManagePointsWalletsRouteImport.update({
     id: '/wallets',
@@ -1032,7 +1045,7 @@ export interface FileRoutesByFullPath {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
-  '/manage/users': typeof ManageUsersRoute
+  '/manage/users': typeof ManageUsersRouteWithChildren
   '/user/invoices': typeof UserInvoicesRouteWithChildren
   '/user/my-subscriptions': typeof UserMySubscriptionsRouteWithChildren
   '/user/points': typeof UserPointsRoute
@@ -1062,7 +1075,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
-  '/$realmId/manage/users': typeof RealmIdManageUsersRoute
+  '/$realmId/manage/users': typeof RealmIdManageUsersRouteWithChildren
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesRouteWithChildren
   '/$realmId/user/my-subscriptions': typeof RealmIdUserMySubscriptionsRouteWithChildren
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
@@ -1082,6 +1095,7 @@ export interface FileRoutesByFullPath {
   '/manage/points/default-config': typeof ManagePointsDefaultConfigRoute
   '/manage/points/registration-rules': typeof ManagePointsRegistrationRulesRoute
   '/manage/points/wallets': typeof ManagePointsWalletsRoute
+  '/manage/users/$userId': typeof ManageUsersUserIdRoute
   '/manage/webhooks/new': typeof ManageWebhooksNewRoute
   '/manage/webhooks/reveal': typeof ManageWebhooksRevealRoute
   '/user/change-email/confirm': typeof UserChangeEmailConfirmRoute
@@ -1109,6 +1123,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/points/default-config': typeof RealmIdManagePointsDefaultConfigRoute
   '/$realmId/manage/points/registration-rules': typeof RealmIdManagePointsRegistrationRulesRoute
   '/$realmId/manage/points/wallets': typeof RealmIdManagePointsWalletsRoute
+  '/$realmId/manage/users/$userId': typeof RealmIdManageUsersUserIdRoute
   '/$realmId/manage/webhooks/new': typeof RealmIdManageWebhooksNewRoute
   '/$realmId/manage/webhooks/reveal': typeof RealmIdManageWebhooksRevealRoute
   '/$realmId/user/change-email/confirm': typeof RealmIdUserChangeEmailConfirmRoute
@@ -1179,7 +1194,7 @@ export interface FileRoutesByTo {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
-  '/manage/users': typeof ManageUsersRoute
+  '/manage/users': typeof ManageUsersRouteWithChildren
   '/user/points': typeof UserPointsRoute
   '/user/profile': typeof UserProfileRoute
   '/user/purchase-points': typeof UserPurchasePointsRoute
@@ -1204,7 +1219,7 @@ export interface FileRoutesByTo {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
-  '/$realmId/manage/users': typeof RealmIdManageUsersRoute
+  '/$realmId/manage/users': typeof RealmIdManageUsersRouteWithChildren
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
   '/$realmId/user/profile': typeof RealmIdUserProfileRoute
   '/$realmId/user/purchase-points': typeof RealmIdUserPurchasePointsRoute
@@ -1217,6 +1232,7 @@ export interface FileRoutesByTo {
   '/manage/points/default-config': typeof ManagePointsDefaultConfigRoute
   '/manage/points/registration-rules': typeof ManagePointsRegistrationRulesRoute
   '/manage/points/wallets': typeof ManagePointsWalletsRoute
+  '/manage/users/$userId': typeof ManageUsersUserIdRoute
   '/manage/webhooks/new': typeof ManageWebhooksNewRoute
   '/manage/webhooks/reveal': typeof ManageWebhooksRevealRoute
   '/user/change-email/confirm': typeof UserChangeEmailConfirmRoute
@@ -1240,6 +1256,7 @@ export interface FileRoutesByTo {
   '/$realmId/manage/points/default-config': typeof RealmIdManagePointsDefaultConfigRoute
   '/$realmId/manage/points/registration-rules': typeof RealmIdManagePointsRegistrationRulesRoute
   '/$realmId/manage/points/wallets': typeof RealmIdManagePointsWalletsRoute
+  '/$realmId/manage/users/$userId': typeof RealmIdManageUsersUserIdRoute
   '/$realmId/manage/webhooks/new': typeof RealmIdManageWebhooksNewRoute
   '/$realmId/manage/webhooks/reveal': typeof RealmIdManageWebhooksRevealRoute
   '/$realmId/user/change-email/confirm': typeof RealmIdUserChangeEmailConfirmRoute
@@ -1319,7 +1336,7 @@ export interface FileRoutesById {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
-  '/manage/users': typeof ManageUsersRoute
+  '/manage/users': typeof ManageUsersRouteWithChildren
   '/user/invoices': typeof UserInvoicesRouteWithChildren
   '/user/my-subscriptions': typeof UserMySubscriptionsRouteWithChildren
   '/user/points': typeof UserPointsRoute
@@ -1349,7 +1366,7 @@ export interface FileRoutesById {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
-  '/$realmId/manage/users': typeof RealmIdManageUsersRoute
+  '/$realmId/manage/users': typeof RealmIdManageUsersRouteWithChildren
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesRouteWithChildren
   '/$realmId/user/my-subscriptions': typeof RealmIdUserMySubscriptionsRouteWithChildren
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
@@ -1369,6 +1386,7 @@ export interface FileRoutesById {
   '/manage/points/default-config': typeof ManagePointsDefaultConfigRoute
   '/manage/points/registration-rules': typeof ManagePointsRegistrationRulesRoute
   '/manage/points/wallets': typeof ManagePointsWalletsRoute
+  '/manage/users/$userId': typeof ManageUsersUserIdRoute
   '/manage/webhooks/new': typeof ManageWebhooksNewRoute
   '/manage/webhooks/reveal': typeof ManageWebhooksRevealRoute
   '/user/change-email/confirm': typeof UserChangeEmailConfirmRoute
@@ -1396,6 +1414,7 @@ export interface FileRoutesById {
   '/$realmId/manage/points/default-config': typeof RealmIdManagePointsDefaultConfigRoute
   '/$realmId/manage/points/registration-rules': typeof RealmIdManagePointsRegistrationRulesRoute
   '/$realmId/manage/points/wallets': typeof RealmIdManagePointsWalletsRoute
+  '/$realmId/manage/users/$userId': typeof RealmIdManageUsersUserIdRoute
   '/$realmId/manage/webhooks/new': typeof RealmIdManageWebhooksNewRoute
   '/$realmId/manage/webhooks/reveal': typeof RealmIdManageWebhooksRevealRoute
   '/$realmId/user/change-email/confirm': typeof RealmIdUserChangeEmailConfirmRoute
@@ -1526,6 +1545,7 @@ export interface FileRouteTypes {
     | '/manage/points/default-config'
     | '/manage/points/registration-rules'
     | '/manage/points/wallets'
+    | '/manage/users/$userId'
     | '/manage/webhooks/new'
     | '/manage/webhooks/reveal'
     | '/user/change-email/confirm'
@@ -1553,6 +1573,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/points/default-config'
     | '/$realmId/manage/points/registration-rules'
     | '/$realmId/manage/points/wallets'
+    | '/$realmId/manage/users/$userId'
     | '/$realmId/manage/webhooks/new'
     | '/$realmId/manage/webhooks/reveal'
     | '/$realmId/user/change-email/confirm'
@@ -1661,6 +1682,7 @@ export interface FileRouteTypes {
     | '/manage/points/default-config'
     | '/manage/points/registration-rules'
     | '/manage/points/wallets'
+    | '/manage/users/$userId'
     | '/manage/webhooks/new'
     | '/manage/webhooks/reveal'
     | '/user/change-email/confirm'
@@ -1684,6 +1706,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/points/default-config'
     | '/$realmId/manage/points/registration-rules'
     | '/$realmId/manage/points/wallets'
+    | '/$realmId/manage/users/$userId'
     | '/$realmId/manage/webhooks/new'
     | '/$realmId/manage/webhooks/reveal'
     | '/$realmId/user/change-email/confirm'
@@ -1812,6 +1835,7 @@ export interface FileRouteTypes {
     | '/manage/points/default-config'
     | '/manage/points/registration-rules'
     | '/manage/points/wallets'
+    | '/manage/users/$userId'
     | '/manage/webhooks/new'
     | '/manage/webhooks/reveal'
     | '/user/change-email/confirm'
@@ -1839,6 +1863,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/points/default-config'
     | '/$realmId/manage/points/registration-rules'
     | '/$realmId/manage/points/wallets'
+    | '/$realmId/manage/users/$userId'
     | '/$realmId/manage/webhooks/new'
     | '/$realmId/manage/webhooks/reveal'
     | '/$realmId/user/change-email/confirm'
@@ -2296,6 +2321,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/manage/webhooks/new'
       preLoaderRoute: typeof ManageWebhooksNewRouteImport
       parentRoute: typeof ManageRouteRoute
+    }
+    '/manage/users/$userId': {
+      id: '/manage/users/$userId'
+      path: '/$userId'
+      fullPath: '/manage/users/$userId'
+      preLoaderRoute: typeof ManageUsersUserIdRouteImport
+      parentRoute: typeof ManageUsersRoute
     }
     '/manage/points/wallets': {
       id: '/manage/points/wallets'
@@ -2759,6 +2791,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RealmIdManageWebhooksNewRouteImport
       parentRoute: typeof RealmIdManageRouteRoute
     }
+    '/$realmId/manage/users/$userId': {
+      id: '/$realmId/manage/users/$userId'
+      path: '/$userId'
+      fullPath: '/$realmId/manage/users/$userId'
+      preLoaderRoute: typeof RealmIdManageUsersUserIdRouteImport
+      parentRoute: typeof RealmIdManageUsersRoute
+    }
     '/$realmId/manage/points/wallets': {
       id: '/$realmId/manage/points/wallets'
       path: '/wallets'
@@ -3170,6 +3209,17 @@ const RealmIdManagePointsRouteChildren: RealmIdManagePointsRouteChildren = {
 const RealmIdManagePointsRouteWithChildren =
   RealmIdManagePointsRoute._addFileChildren(RealmIdManagePointsRouteChildren)
 
+interface RealmIdManageUsersRouteChildren {
+  RealmIdManageUsersUserIdRoute: typeof RealmIdManageUsersUserIdRoute
+}
+
+const RealmIdManageUsersRouteChildren: RealmIdManageUsersRouteChildren = {
+  RealmIdManageUsersUserIdRoute: RealmIdManageUsersUserIdRoute,
+}
+
+const RealmIdManageUsersRouteWithChildren =
+  RealmIdManageUsersRoute._addFileChildren(RealmIdManageUsersRouteChildren)
+
 interface RealmIdManageRouteRouteChildren {
   RealmIdManageApiKeysRoute: typeof RealmIdManageApiKeysRouteWithChildren
   RealmIdManageBillingRoute: typeof RealmIdManageBillingRouteWithChildren
@@ -3181,7 +3231,7 @@ interface RealmIdManageRouteRouteChildren {
   RealmIdManageSettingsRoute: typeof RealmIdManageSettingsRoute
   RealmIdManageSubscriptionRoute: typeof RealmIdManageSubscriptionRoute
   RealmIdManageSubscriptionHistoryRoute: typeof RealmIdManageSubscriptionHistoryRoute
-  RealmIdManageUsersRoute: typeof RealmIdManageUsersRoute
+  RealmIdManageUsersRoute: typeof RealmIdManageUsersRouteWithChildren
   RealmIdManageIndexRoute: typeof RealmIdManageIndexRoute
   RealmIdManageWebhooksNewRoute: typeof RealmIdManageWebhooksNewRoute
   RealmIdManageWebhooksRevealRoute: typeof RealmIdManageWebhooksRevealRoute
@@ -3201,7 +3251,7 @@ const RealmIdManageRouteRouteChildren: RealmIdManageRouteRouteChildren = {
   RealmIdManageSettingsRoute: RealmIdManageSettingsRoute,
   RealmIdManageSubscriptionRoute: RealmIdManageSubscriptionRoute,
   RealmIdManageSubscriptionHistoryRoute: RealmIdManageSubscriptionHistoryRoute,
-  RealmIdManageUsersRoute: RealmIdManageUsersRoute,
+  RealmIdManageUsersRoute: RealmIdManageUsersRouteWithChildren,
   RealmIdManageIndexRoute: RealmIdManageIndexRoute,
   RealmIdManageWebhooksNewRoute: RealmIdManageWebhooksNewRoute,
   RealmIdManageWebhooksRevealRoute: RealmIdManageWebhooksRevealRoute,
@@ -3510,6 +3560,18 @@ const ManagePointsRouteWithChildren = ManagePointsRoute._addFileChildren(
   ManagePointsRouteChildren,
 )
 
+interface ManageUsersRouteChildren {
+  ManageUsersUserIdRoute: typeof ManageUsersUserIdRoute
+}
+
+const ManageUsersRouteChildren: ManageUsersRouteChildren = {
+  ManageUsersUserIdRoute: ManageUsersUserIdRoute,
+}
+
+const ManageUsersRouteWithChildren = ManageUsersRoute._addFileChildren(
+  ManageUsersRouteChildren,
+)
+
 interface ManageRouteRouteChildren {
   ManageApiKeysRoute: typeof ManageApiKeysRouteWithChildren
   ManageBillingRoute: typeof ManageBillingRouteWithChildren
@@ -3521,7 +3583,7 @@ interface ManageRouteRouteChildren {
   ManageSettingsRoute: typeof ManageSettingsRoute
   ManageSubscriptionRoute: typeof ManageSubscriptionRoute
   ManageSubscriptionHistoryRoute: typeof ManageSubscriptionHistoryRoute
-  ManageUsersRoute: typeof ManageUsersRoute
+  ManageUsersRoute: typeof ManageUsersRouteWithChildren
   ManageIndexRoute: typeof ManageIndexRoute
   ManageWebhooksNewRoute: typeof ManageWebhooksNewRoute
   ManageWebhooksRevealRoute: typeof ManageWebhooksRevealRoute
@@ -3541,7 +3603,7 @@ const ManageRouteRouteChildren: ManageRouteRouteChildren = {
   ManageSettingsRoute: ManageSettingsRoute,
   ManageSubscriptionRoute: ManageSubscriptionRoute,
   ManageSubscriptionHistoryRoute: ManageSubscriptionHistoryRoute,
-  ManageUsersRoute: ManageUsersRoute,
+  ManageUsersRoute: ManageUsersRouteWithChildren,
   ManageIndexRoute: ManageIndexRoute,
   ManageWebhooksNewRoute: ManageWebhooksNewRoute,
   ManageWebhooksRevealRoute: ManageWebhooksRevealRoute,

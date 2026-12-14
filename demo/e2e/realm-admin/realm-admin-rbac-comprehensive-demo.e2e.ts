@@ -559,17 +559,8 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
       })
 
       await test.step('When: 为用户分配角色', async () => {
-        // 找到用户行并点击角色按钮
-        const userRow = usersPage.findUserRow(testUserEmail)
-        await expect(userRow).toBeVisible()
-
-        // 使用文本内容查找 "Roles" 按钮（更可靠）
-        const rolesButton = userRow.locator('button:has-text("Roles")').first()
-        await rolesPage.smartClick(rolesButton)
-
-        // 等待角色对话框打开
-        const dialogContent = page.locator('[data-testid="user-roles-dialog-content"]')
-        await expect(dialogContent).toBeVisible()
+        // 角色分配已合并进编辑弹窗（列表页 Actions 聚合为「详情 + ⋯ 菜单」）
+        await usersPage.clickEditUser(testUserEmail)
 
         // 使用 RoleSelector 选择角色（自动保存）
         // 点击角色选择器触发器
@@ -590,16 +581,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
       await test.step('Then: 验证用户拥有角色', async () => {
         // 关闭当前对话框
-        const cancelButton = page.locator('[data-testid="user-roles-dialog-cancel"]')
-        await cancelButton.click()
+        await page.locator('[data-testid="user-edit-cancel-button"]').click()
 
-        // 重新打开用户角色对话框
-        const userRow = usersPage.findUserRow(testUserEmail)
-        const rolesButton = userRow.locator('button:has-text("Roles")').first()
-        await rolesPage.smartClick(rolesButton)
-
-        const dialogContent = page.locator('[data-testid="user-roles-dialog-content"]')
-        await expect(dialogContent).toBeVisible()
+        await usersPage.clickEditUser(testUserEmail)
 
         // 验证角色已被选中（通过检查角色选择器中是否显示该角色）
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
@@ -608,7 +592,7 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         console.log('✓ User role assignment verified')
 
         // 关闭对话框
-        await page.locator('[data-testid="user-roles-dialog-cancel"]').click()
+        await page.locator('[data-testid="user-edit-cancel-button"]').click()
       })
 
       await test.step('When: 为用户分配多个角色', async () => {
@@ -622,14 +606,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await rolesPage.createRole(secondRole)
         console.log(`✓ Second role "${secondRoleName}" created`)
 
-        // 为用户分配第二个角色
+        // 为用户分配第二个角色（编辑弹窗内即时保存）
         await usersPage.goto()
-        const userRow = usersPage.findUserRow(testUserEmail)
-        const rolesButton = userRow.locator('button:has-text("Roles")').first()
-        await rolesPage.smartClick(rolesButton)
-
-        const dialogContent = page.locator('[data-testid="user-roles-dialog-content"]')
-        await expect(dialogContent).toBeVisible()
+        await usersPage.clickEditUser(testUserEmail)
 
         // 使用 RoleSelector 选择第二个角色（自动保存）
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
@@ -658,14 +637,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           await expect(anyOverlay).toHaveCount(0, { timeout: 5000 })
         }
 
-        // 打开用户角色对话框
+        // 打开编辑弹窗（角色分配在其内）
         await usersPage.goto()
-        const userRow = usersPage.findUserRow(testUserEmail)
-        const rolesButton = userRow.locator('button:has-text("Roles")').first()
-        await rolesPage.smartClick(rolesButton)
-
-        const dialogContent = page.locator('[data-testid="user-roles-dialog-content"]')
-        await expect(dialogContent).toBeVisible()
+        await usersPage.clickEditUser(testUserEmail)
 
         // 使用 RoleSelector 取消选择角色（自动保存）
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
@@ -923,12 +897,8 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
 
         await test.step('Step 5: 为用户分配角色', async () => {
-          const userRow = usersPage.findUserRow(userEmail)
-          const rolesButton = userRow.locator('button:has-text("Roles")').first()
-          await rolesPage.smartClick(rolesButton)
-
-          const dialogContent = page.locator('[data-testid="user-roles-dialog-content"]')
-          await expect(dialogContent).toBeVisible()
+          // 角色分配已合并进编辑弹窗（列表页 Actions 聚合为「详情 + ⋯ 菜单」）
+          await usersPage.clickEditUser(userEmail)
 
           // 使用 RoleSelector 选择角色（自动保存）
           const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
@@ -947,15 +917,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
         await test.step('Step 6: 验证用户拥有正确角色', async () => {
           // 关闭当前对话框
-          await page.locator('[data-testid="user-roles-dialog-cancel"]').click()
+          await page.locator('[data-testid="user-edit-cancel-button"]').click()
 
-          // 重新打开用户角色对话框
-          const userRow = usersPage.findUserRow(userEmail)
-          const rolesButton = userRow.locator('button:has-text("Roles")').first()
-          await rolesPage.smartClick(rolesButton)
-
-          const dialogContent = page.locator('[data-testid="user-roles-dialog-content"]')
-          await expect(dialogContent).toBeVisible()
+          await usersPage.clickEditUser(userEmail)
 
           // 验证角色已被选中
           const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
@@ -964,7 +928,7 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           console.log('✓ Step 6: Verified user has correct role')
 
           // 关闭对话框
-          await page.locator('[data-testid="user-roles-dialog-cancel"]').click()
+          await page.locator('[data-testid="user-edit-cancel-button"]').click()
         })
 
         await test.step('Step 7: 验证角色拥有正确权限', async () => {

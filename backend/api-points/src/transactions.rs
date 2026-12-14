@@ -4,7 +4,6 @@ use axum::extract::{Extension, Query, State};
 use uuid::Uuid;
 
 use crate::types::{ListTransactionsQuery, PointsTransactionResponse, UserTransactionsQuery};
-use herald_api_base::application::http::auth::util::check_permission_with_timeout;
 use herald_api_base::application::http::common::auth_utils::{
     require_authenticated_user_in_realm, require_token_scope,
 };
@@ -48,16 +47,13 @@ pub async fn list_transactions(
     Query(query): Query<ListTransactionsQuery>,
 ) -> Result<ApiResult<PageResponse<PointsTransactionResponse>>, ApiError> {
     let realm_id = identity.realm_id();
-    let user_id = require_authenticated_user_in_realm(&identity, &realm_id, "points transactions")?;
+    let _user_id =
+        require_authenticated_user_in_realm(&identity, &realm_id, "points transactions")?;
     state
         .points_service
-        .ensure_can_manage_points(identity.clone())
+        .ensure_can_view_points(identity.clone())
         .await
         .map_err(ApiError::from)?;
-    // Authenticated caller id, captured before the filter `user_id` (Option<Uuid>)
-    // shadows the outer binding below. Used for the `points.manage` probe that
-    // gates `effective_at` visibility.
-    let caller_user_id = user_id;
 
     // Parse filters
     let user_id = query.user_id.and_then(|s| s.parse::<Uuid>().ok());
@@ -113,23 +109,10 @@ pub async fn list_transactions(
         .await
     {
         Ok(paginated) => {
-            // `effective_at` is admin/audit-only. Regular users must never see
-            // it. Probe `points.manage` non-erroringly — deny resolves to
-            // `false`, which forces `effective_at = None` for every row below.
-            // Combined with `#[serde(skip_serializing_if = "Option::is_none")]`
-            // on the response type, this guarantees the key is absent from regular-user
-            // JSON. A `false` here means "not a points manager" (view-only or
-            // self-view).
-            let can_manage = check_permission_with_timeout(
-                &state,
-                &realm_id,
-                &caller_user_id.to_string(),
-                "points",
-                "manage",
-            )
-            .await
-            .unwrap_or(false);
-
+            // This admin endpoint requires `points.view` (read authority), so
+            // every reader here legitimately sees the full ledger row — including
+            // `effective_at`. Regular users are protected on the self endpoint
+            // `/api/user/transactions`, which always strips the field.
             let data = paginated
                 .data
                 .into_iter()
@@ -147,14 +130,7 @@ pub async fn list_transactions(
                     subscription_id: transaction.subscription_id,
                     external_ref_id: transaction.external_ref_id,
                     created_at: transaction.created_at.to_rfc3339(),
-                    // `points.view`-only callers get `None` (serialized away by
-                    // `skip_serializing_if`); `points.manage` callers get the real
-                    // ledger `effective_at`.
-                    effective_at: if can_manage {
-                        transaction.effective_at
-                    } else {
-                        None
-                    },
+                    effective_at: transaction.effective_at,
                 })
                 .collect();
 

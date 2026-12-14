@@ -1,6 +1,4 @@
-// =============================================================================
 // Scenario Tests: per-bucket query surface
-// =============================================================================
 //
 // Covers:
 //   - response contracts for the per-bucket query endpoints:
@@ -39,7 +37,6 @@
 // All scenarios drive the real production HTTP path through the unified test
 // router. Direct-DB seed helpers materialize bucket/wallet/transaction rows.
 //
-// =============================================================================
 
 #![allow(clippy::too_many_arguments)]
 
@@ -56,9 +53,7 @@ use serde_json::Value;
 use test_context::test_context;
 use uuid::Uuid;
 
-// =============================================================================
 // Local helpers
-// =============================================================================
 
 /// Extract the `items` array from a `ListWalletsByBucketResponse` body.
 fn items_array(body: &Option<Value>) -> Option<&Vec<Value>> {
@@ -85,9 +80,7 @@ fn find_row_by_bucket<'a>(items: &'a [Value], bucket_id: &str) -> Option<&'a Val
     })
 }
 
-// =============================================================================
 // Scenario 1: user wallets grouped by bucket with cross-bucket total
-// =============================================================================
 
 /// User Story: US-CB-005 (查看按 Bucket 分组的积分余额).
 /// Covers:
@@ -219,9 +212,7 @@ async fn user_wallets_grouped_by_bucket_with_cross_bucket_total(ctx: &mut TestCo
     );
 }
 
-// =============================================================================
 // Scenario 2: single bucket — crossBucketTotal still present, equals its total
-// =============================================================================
 
 /// User Story: US-CB-005 (查看按 Bucket 分组的积分余额 — single-bucket case).
 /// Covers:
@@ -282,9 +273,7 @@ async fn user_wallets_single_bucket_no_cross_bucket_total_degradation(ctx: &mut 
     );
 }
 
-// =============================================================================
 // Scenario 3: no buckets — empty array + crossBucketTotal 0
-// =============================================================================
 
 /// User Story: US-CB-005 (查看按 Bucket 分组的积分余额 — empty case).
 /// Covers:
@@ -321,9 +310,7 @@ async fn user_wallets_empty_when_no_buckets(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 4: transactions carry bucketId matching their pool
-// =============================================================================
 
 /// User Story: US-CB-006 (查看 Bucket 维度的交易历史 — bucketId field).
 /// Covers:
@@ -419,9 +406,7 @@ async fn user_transactions_include_bucket_id_field(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 5: transactions filtered by ?bucketId=<uuid>
-// =============================================================================
 
 /// User Story: US-CB-006 (查看 Bucket 维度的交易历史 — bucket filter).
 /// Covers:
@@ -537,9 +522,7 @@ async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 6: admin cross-tenant wallets — per (user, bucket) rows + userId
-// =============================================================================
 
 /// User Story: US-CB-005 (管理员视角 — 跨租户 WalletByBucket with userId).
 /// Covers:
@@ -654,24 +637,22 @@ async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 5 (Gap #2 regression): points.view-only user sees ONLY own wallets
-// =============================================================================
 //
-// Existing user_wallets_* scenarios all authenticate via realm-admin (which
-// carries points.manage), so they never exercised the points.view-ONLY path —
-// which is exactly why the original Gap #2 (service gated on can_manage_points)
-// 403'd real end-users undetected. This scenario closes that blind spot by
-// exercising the self-service `GET /api/user/wallets` endpoint (the admin
-// `GET /api/points/wallets` route is manage-gated):
-//   - A points.view-only (non-admin) caller MUST get 200 (view-gated, not
-//     manage-gated) and MUST see only its own wallet rows.
+// This scenario exercises the self-service `GET /api/user/wallets` endpoint —
+// the regular-user read surface. Under the "view = read, manage = write"
+// semantics the admin `GET /api/points/wallets` route is view-gated (see
+// test_03_balance_permission.rs Scenario 1.4), but a regular user session
+// never reaches it: `/api/points/*` sits behind the admin-console
+// session-type gate. The self-service endpoint is where the user-role
+// `points.view` story lives:
+//   - A points.view-only (non-admin) caller MUST get 200 and MUST see only
+//     its own wallet rows (identity hard-scoped by the handler + token
+//     scope, independent of any RBAC narrowing).
 //   - `?search=<other-user>` MUST NOT leak the other user's rows
 //     (`UserWalletsQuery` has no `search` field, so the parameter is ignored
 //     and `user_id` is hard-scoped to the caller by the handler).
 //   - `crossBucketTotal` is the caller's OWN sum, not the realm-wide total.
-// Contrast with `admin_wallets_cross_tenant_with_user_id` (points.manage sees
-// every user's rows).
 //
 /// User Story: US-CB-005 — a normal end-user viewing their own bucketed balance.
 #[test_context(TestContext)]
@@ -722,7 +703,6 @@ async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
     )
     .await;
 
-    // --- (1) Baseline: viewer lists wallets → 200 + own-only rows. ----------
     let (status, body) = auth_user_get_via_api(ctx, "/api/user/wallets", "", &viewer_token).await;
     assert_eq!(
         status,
@@ -770,7 +750,6 @@ async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
         body
     );
 
-    // --- (2) Negative: ?search=<other-user-uuid> must NOT leak other_user. --
     // `UserWalletsQuery` has no `search` field, so the unknown parameter is
     // ignored and this call is identical to (1): own-only rows, viewer's own total.
     let (status2, body2) = auth_user_get_via_api(
@@ -935,10 +914,8 @@ async fn test_multi_wallet_grant_rule_bucket_references_and_user_non_leak(ctx: &
     );
 }
 
-// =============================================================================
 // Scenario 7 (regression): wallet query surfaces carry the pool
 // expiry time
-// =============================================================================
 //
 // WHY this test exists: PRD points.md §4.1 declares 「用户可查看即将过期的
 // 池子类型积分」 and §4.2 「当前仅提供到期时间查询与页面展示」 — but the
@@ -999,7 +976,6 @@ async fn wallet_queries_surface_pool_expiry(ctx: &mut TestContext) {
     admin_grant_to_bucket(ctx, &realm_id, user_id, bucket_a, 30, Some(later_expiry)).await;
     admin_grant_to_bucket(ctx, &realm_id, user_id, bucket_b, 80, None).await;
 
-    // --- (1) by-bucket grouped view: row-level earliest expiry -------------
     let (status, body) = auth_user_get_via_api(ctx, "/api/points/wallets", "", &token).await;
     assert_eq!(
         status,
@@ -1033,7 +1009,6 @@ async fn wallet_queries_surface_pool_expiry(ctx: &mut TestContext) {
          expiry): row={row_b:?}"
     );
 
-    // --- (2) flat wallet view: earliest expiry across the user's pools -----
     let (status, body) =
         auth_user_get_via_api(ctx, &format!("/api/points/wallets/{}", user_id), "", &token).await;
     assert_eq!(
@@ -1054,7 +1029,6 @@ async fn wallet_queries_surface_pool_expiry(ctx: &mut TestContext) {
          (~{earlier_expiry:?}), got {got_flat:?}"
     );
 
-    // --- (3) self-service view: the user's own 即将过期 supply --------------
     // Shares group_wallets_by_bucket with the admin list; asserted here so
     // the PRD's user-facing wording is pinned to a real endpoint.
     let (status, body) = auth_user_get_via_api(ctx, "/api/user/wallets", "", &token).await;

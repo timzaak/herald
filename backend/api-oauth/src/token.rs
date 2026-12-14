@@ -917,11 +917,17 @@ mod tests {
             .post
             .as_ref()
             .expect("token path must have a POST operation");
-        let content = &post
+        let request_body = post
             .request_body
             .as_ref()
-            .expect("token operation must declare a request body")
-            .content;
+            .expect("token operation must declare a request body");
+        // utoipa 6: `request_body` is `RefOr<RequestBody>`; the
+        // #[utoipa::path] macro always inlines it — a $ref would leave the
+        // RFC 6749 form path undocumented.
+        let content = match request_body {
+            utoipa::openapi::RefOr::T(body) => &body.content,
+            utoipa::openapi::RefOr::Ref(_) => panic!("token requestBody must be inline"),
+        };
         for content_type in ["application/json", "application/x-www-form-urlencoded"] {
             assert!(
                 content.contains_key(content_type),

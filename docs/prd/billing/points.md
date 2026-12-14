@@ -292,7 +292,7 @@
 - 限流策略（生效范围：SDK ext 消费与发放两点）：realm 级别与 user 级别双层限流，阈值为后端运行常量；api-points 管理端点当前不设独立限流
 - SDK ext 消费幂等（`idempotencyKey`）：键上限 255 字节（超限 400，防共享 Redis 的持久键名膨胀）；同键同负载重放返回首次结果；同键异负载 409 `idempotency_conflict`；状态标记丢失（在途 TTL 到期/写入失败/完成前崩溃）时失败关闭为 409（先前排键重放会二次扣减）；缓存记录比请求指纹存活更久（完成滞后超出在途时域）同样 409——ext consume 路由（仅该路由，非 ext 整体）有请求时长上限，正常路径不可能进入该状态
 - 管理接口权限：所有管理端点经灵活认证中间件认证后，再经 admin-console 凭据闸门（仅第一方 admin-web-console Bearer token 可通过，API Key 与第三方 Bearer 一律 403；第三方 API Key 走 `/api/ext/points/*`），最后在 handler 内以 `require_authenticated_user_in_realm`（Realm 归属校验）+ 权限校验进行控制：
-  - 积分数据查询（wallets、transactions）：`points.manage`。`points.view` 授权用户本人数据查询（经用户自查端点）；管理端跨用户查询 wallets/transactions 需 `points.manage`（内置 user 角色持有 `points.view`，若管理端仅要求 view 会导致普通用户跨用户读取积分数据）
+  - **读权限统一为 `points.view`（view=读，manage=纯写）**：积分数据查询（跨用户 wallets/transactions、按用户钱包）、Credit Bucket 目录读（列表/详情/总览）、积分统计、注册规则读均只要 `points.view`；`points.manage` 只管写操作（发放/消耗、钱包状态、规则写入、Bucket 写入），其持有者经 manage⇒view 隐含保持读能力。普通用户不会因此获得跨用户读取——`/api/points/*` 的 admin-console 会话门在权限检查之前就拦截非管理台会话，用户自查走 `/api/user/*`（token scope 门控，身份钉定本人）
   - Entitlement Mapping 的积分分发规则（随 mapping 的 `point_rules`）：随 mapping CRUD，`billing.manage`（带 `point_rules` 时额外要 `points.manage`）
   - Realm 注册积分分发规则（`registration-rules`，`owner_type=realm_registration`）：读操作 `points.view`，写操作 `points.manage`
 - 钱包状态更新端点路径无 realm 段，realm 由 admin 会话钉定；目标用户、账户与调用身份均按 Realm 校验
@@ -301,7 +301,7 @@
 
 **前端 / 交互边界:**
 - 管理入口：租户管理员可在管理后台访问 Entitlement Mapping 积分策略配置（随 mapping 的分发规则）、积分报表、Realm 注册积分分发规则管理页面
-- 用户入口：用户可在个人中心查看积分余额（窗口剩余 + 充值余额双展示）和交易历史
+- 用户入口：用户可在个人中心查看积分余额（窗口剩余 + 充值余额双展示）和交易历史。**用户侧积分区可见性 = 本人 wallet 存在性**（`/api/user/feature-availability` 的 `hasWallet`；wallet 由注册规则/购买履约/订阅/手工发放惰性创建，存在即证明积分流已达该用户）；购买入口独立（`purchaseVisible` = 存在可购 one-time mapping，无 wallet 用户仍可达首购，购买履约同事务建 wallet）；无 wallet 时余额区渲染空状态提示
 - 积分充值页面：展示套餐兑换积分的比例和预期获得积分数
 - 套餐/积分策略配置页：积分策略支持配置多时间窗滚动配额（窗口长度 × 上限的集合）
 - Realm 注册积分分发规则页：注册与免费周期发放按 `points_distribution_rules`（`owner_type=realm_registration`）配置，每条规则指定目标账户和发放策略（fixed 周期积分或滚动窗口 quota），支持多时间窗滚动配额

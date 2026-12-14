@@ -464,20 +464,20 @@ pub fn build_openapi_spec() -> utoipa::openapi::OpenApi {
     let components = spec.components.get_or_insert_with(Default::default);
     components.security_schemes.insert(
         "bearer_auth".to_string(),
-        utoipa::openapi::security::SecurityScheme::Http(utoipa::openapi::security::Http::new(
-            utoipa::openapi::security::HttpAuthScheme::Bearer,
+        utoipa::openapi::RefOr::T(utoipa::openapi::security::SecurityScheme::Http(
+            utoipa::openapi::security::Http::new(utoipa::openapi::security::HttpAuthScheme::Bearer),
         )),
     );
     components.security_schemes.insert(
         "api_key".to_string(),
-        utoipa::openapi::security::SecurityScheme::ApiKey(
+        utoipa::openapi::RefOr::T(utoipa::openapi::security::SecurityScheme::ApiKey(
             utoipa::openapi::security::ApiKey::Header(
                 utoipa::openapi::security::ApiKeyValue::with_description(
                     "X-API-Key",
                     "Client-app API key (third-party external API).",
                 ),
             ),
-        ),
+        )),
     );
 
     spec

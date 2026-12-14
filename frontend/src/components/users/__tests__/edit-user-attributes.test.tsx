@@ -9,6 +9,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { EditUserDialog } from '../edit-user-dialog'
 import type { UserResponse } from '@/lib/api-generated'
+import { makeUserResponse } from '@/test/fixtures/user'
 
 /**
  * FE tests for the edit dialog's attribute region (US-UA-002).
@@ -34,17 +35,16 @@ vi.mock('@/stores/auth-store', () => ({
   useRealmId: () => 'test-realm',
 }))
 
-const USER: UserResponse = {
+const USER: UserResponse = makeUserResponse({
   id: 'user-001',
   email: 'user@test.com',
   // A non-empty nickname keeps the base form valid on submit (the
   // updateUserSchema mirror rejects empty strings).
   nickname: 'tester',
-  status: 'normal',
   realmId: 'test-realm',
   createdAt: '2026-12-01T00:00:00Z',
   phoneMasked: null,
-}
+})
 
 const ATTRIBUTES = [
   {

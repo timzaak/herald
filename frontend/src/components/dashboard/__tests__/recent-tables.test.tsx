@@ -179,8 +179,10 @@ describe('RecentAuditEventsTable', () => {
 })
 
 describe('RecentPointsTransactionsTable', () => {
-  it('renders realm-wide transactions for points managers when points is enabled', async () => {
-    permissions.current = [PERMISSION.POINTS_MANAGE]
+  it('renders realm-wide transactions for points readers (points.view) when points is enabled', async () => {
+    // `points.view` is the read authority (manage⇒view keeps managers covered);
+    // a view-only admin sees the same realm-wide rows.
+    permissions.current = [PERMISSION.POINTS_VIEW]
 
     renderWithProviders(<RecentPointsTransactionsTable realmId="admin" />)
 
@@ -189,7 +191,7 @@ describe('RecentPointsTransactionsTable', () => {
   })
 
   it('renders nothing when the realm has points disabled', async () => {
-    permissions.current = [PERMISSION.POINTS_MANAGE]
+    permissions.current = [PERMISSION.POINTS_VIEW]
     featureFlags.current = { pointsVisible: false }
 
     renderWithProviders(<RecentPointsTransactionsTable realmId="admin" />)

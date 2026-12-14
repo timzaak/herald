@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RolePermissionsDialog } from '../role-permissions-dialog'
@@ -8,10 +8,18 @@ import type { RoleResponse, PermissionResponse } from '@/lib/api-generated'
 // Mock API
 const mockAssignPermission = vi.fn().mockResolvedValue({ data: { success: true } })
 const mockRemovePermission = vi.fn().mockResolvedValue({ data: { success: true } })
+const mockCreatePermission = vi.fn()
 
 vi.mock('@/lib/api-generated', () => ({
   assignPermissionToRole: (...args: unknown[]) => mockAssignPermission(...args),
   removePermissionFromRole: (...args: unknown[]) => mockRemovePermission(...args),
+  createPermissionDefinition: (...args: unknown[]) => mockCreatePermission(...args),
+}))
+
+const mockHasPermission = vi.fn(() => true)
+
+vi.mock('@/hooks/use-permission', () => ({
+  usePermission: () => ({ hasPermission: mockHasPermission }),
 }))
 
 vi.mock('sonner', () => ({
@@ -71,6 +79,9 @@ describe('RolePermissionsDialog', () => {
 
   afterEach(() => {
     vi.clearAllMocks()
+    // vi.clearAllMocks 不清除 mockReturnValue：在这里显式恢复默认放行，
+    // 保证任一用例中断（expect 失败）也不会把 false 泄漏给后续用例。
+    mockHasPermission.mockReturnValue(true)
   })
 
   it('GIVEN dialog is open WHEN rendering THEN should display permission summary stats', async () => {
@@ -234,5 +245,73 @@ describe('RolePermissionsDialog', () => {
         path: expect.objectContaining({ permissionId: '1' }),
       })
     )
+  })
+
+  describe('quick-create permission (roles manage flow)', () => {
+    it('GIVEN admin lacks permissions.manage WHEN rendering THEN quick-create button is hidden', () => {
+      mockHasPermission.mockReturnValue(false)
+      render(
+        <RolePermissionsDialog
+          open={true}
+          onOpenChange={vi.fn()}
+          role={mockRole}
+          realmId="realm-1"
+          allPermissions={mockPermissions}
+          assignedPermissionIds={assignedPermissionIds}
+        />,
+        { wrapper }
+      )
+
+      expect(screen.queryByTestId('role-permissions-create-button')).not.toBeInTheDocument()
+    })
+
+    it('GIVEN a missing permission WHEN created via quick-create THEN it is auto-selected and assigned on Save', async () => {
+      // INTENT: 权限定义归属权限管理，但角色编辑时的常用动线是「这里正好缺一个
+      // 权限」——快捷创建后必须自动进入已选并随 Save 落库，否则管理员要重开
+      // 对话框再找一遍，快捷入口就失去了意义。
+      const created: PermissionResponse = {
+        id: 'new-1',
+        name: 'billing.view',
+        resource: 'billing',
+        action: 'view',
+        description: 'View billing',
+        realmId: 'realm-1',
+        isBuiltin: false,
+      }
+      mockCreatePermission.mockResolvedValue({ data: created })
+
+      const customRole = { ...mockRole, isBuiltin: false }
+      render(
+        <RolePermissionsDialog
+          open={true}
+          onOpenChange={vi.fn()}
+          role={customRole}
+          realmId="realm-1"
+          allPermissions={mockPermissions}
+          assignedPermissionIds={['1']}
+        />,
+        { wrapper }
+      )
+
+      await userEvent.click(screen.getByTestId('role-permissions-create-button'))
+      await userEvent.type(screen.getByTestId('permission-create-resource-input'), 'billing')
+      await userEvent.type(screen.getByTestId('permission-create-action-input'), 'view')
+      await userEvent.click(screen.getByTestId('permission-create-submit-button'))
+
+      const saveButton = screen.getByTestId('role-permissions-save-button')
+      await waitFor(() => expect(saveButton).toBeEnabled())
+      await userEvent.click(saveButton)
+
+      await waitFor(() => {
+        expect(mockCreatePermission).toHaveBeenCalledWith({
+          body: { name: 'billing.view', description: '' },
+        })
+      })
+      expect(mockAssignPermission).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: { permissionId: 'new-1' },
+        })
+      )
+    })
   })
 })

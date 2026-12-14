@@ -28,7 +28,7 @@ vi.mock('@/data/query-options', () => ({
   userPointsTransactionsQueryOptions: vi.fn(),
   userFeatureAvailabilityQueryOptions: {
     queryKey: ['user-feature-availability'],
-    queryFn: async () => ({ user: { pointsVisible: false } }),
+    queryFn: async () => featureResponse,
   },
 }))
 
@@ -46,7 +46,12 @@ function createTestQueryClient() {
 const REALM_ID = 'realm-001'
 const USER_ID = 'user-self'
 
-const walletsResponse: ListWalletsByBucketResponse = {
+// Mutable so per-test feature gates survive the mock queryFn's refetch.
+let featureResponse: { user: Record<string, boolean> } = {
+  user: { pointsVisible: false },
+}
+
+let walletsResponse: ListWalletsByBucketResponse = {
   crossBucketTotal: 100,
   items: [
     {
@@ -153,13 +158,13 @@ describe('UserPointsPage inline purchase block', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockQueryOptions()
+    featureResponse = { user: { pointsVisible: false } }
   })
 
-  it('GIVEN pointsVisible=true WHEN rendering THEN shows the inline purchase CTA', async () => {
+  it('GIVEN purchaseVisible=true WHEN rendering THEN shows the inline purchase CTA', async () => {
+    featureResponse = { user: { pointsVisible: true, hasWallet: true, purchaseVisible: true } }
     const queryClient = createTestQueryClient()
-    queryClient.setQueryData(['user-feature-availability'], {
-      user: { pointsVisible: true },
-    })
+    queryClient.setQueryData(['user-feature-availability'], featureResponse)
     renderPage({ queryClient })
 
     await waitFor(() =>
@@ -168,11 +173,34 @@ describe('UserPointsPage inline purchase block', () => {
     expect(screen.getByTestId('points-purchase-cta')).toBeInTheDocument()
   })
 
-  it('GIVEN pointsVisible=false WHEN rendering THEN hides the inline purchase block', async () => {
+  it('GIVEN purchaseVisible=false WHEN rendering THEN hides the inline purchase block', async () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByTestId('transaction-history-table')).toBeInTheDocument())
     expect(screen.queryByTestId('points-purchase-inline-block')).not.toBeInTheDocument()
     expect(screen.queryByTestId('points-purchase-cta')).not.toBeInTheDocument()
+  })
+
+  it('GIVEN hasWallet=false WHEN rendering THEN shows the empty-wallet hint instead of a silent blank', async () => {
+    // Cold start: the page is reachable in a purchasable realm, the user
+    // holds no wallet yet — the empty state must render (not a blank page)
+    // and the CTA follows purchaseVisible only.
+    const withWallets = walletsResponse
+    const withFeatures = featureResponse
+    walletsResponse = { crossBucketTotal: 0, items: [] }
+    featureResponse = { user: { pointsVisible: false, hasWallet: false, purchaseVisible: true } }
+    try {
+      const queryClient = createTestQueryClient()
+      queryClient.setQueryData(['user-feature-availability'], featureResponse)
+      renderPage({ queryClient })
+
+      await waitFor(() =>
+        expect(screen.getByTestId('user-points-empty-wallet')).toBeInTheDocument()
+      )
+      expect(screen.getByTestId('points-purchase-inline-block')).toBeInTheDocument()
+    } finally {
+      walletsResponse = withWallets
+      featureResponse = withFeatures
+    }
   })
 })

@@ -8,6 +8,7 @@ import { BuiltinBadge } from '@/components/shared/builtin-badge'
 import { AlertTriangle, ArrowLeft, ArrowRight, Lock, Search, Shield } from 'lucide-react'
 import type { PermissionResponse } from '@/lib/api-generated'
 import { m } from '@/paraglide/messages'
+import { groupPermissionsByResource, permissionCountText } from '@/lib/permission-utils'
 
 interface PermissionTransferProps {
   permissions: PermissionResponse[]
@@ -18,20 +19,6 @@ interface PermissionTransferProps {
   dataTestId?: string
 }
 
-function groupPermissionsByResource(
-  permissions: PermissionResponse[]
-): Map<string, PermissionResponse[]> {
-  const grouped = new Map<string, PermissionResponse[]>()
-  permissions.forEach((permission) => {
-    const resource = permission.resource
-    if (!grouped.has(resource)) {
-      grouped.set(resource, [])
-    }
-    grouped.get(resource)!.push(permission)
-  })
-  return grouped
-}
-
 function permissionMatchesSearch(permission: PermissionResponse, search: string): boolean {
   const query = search.trim().toLowerCase()
   if (!query) return true
@@ -40,12 +27,6 @@ function permissionMatchesSearch(permission: PermissionResponse, search: string)
     permission.resource.toLowerCase().includes(query) ||
     (permission.description?.toLowerCase().includes(query) ?? false)
   )
-}
-
-function permissionCountText(count: number): string {
-  return count === 1
-    ? m['roles.permission_count']({ count })
-    : m['roles.permission_count_plural']({ count })
 }
 
 interface TransferPaneProps {

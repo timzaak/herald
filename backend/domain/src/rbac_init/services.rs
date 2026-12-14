@@ -126,8 +126,14 @@ where
             ("api_keys.manage", "API Key management"),
             ("billing.view", "View billing plans"),
             ("billing.manage", "Manage billing plans"),
-            ("points.view", "View points accounts and transactions"),
-            ("points.manage", "Manage points accounts and transactions"),
+            (
+                "points.view",
+                "Read points data (wallets, transactions, buckets)",
+            ),
+            (
+                "points.manage",
+                "Write points: grants, consume, buckets, rules",
+            ),
             // Organization face gate — new builtin permissions must keep the
             // permissions list and the realm-admin policy list below in sync.
             ("orgs.view", "View organizations"),
@@ -165,6 +171,8 @@ where
         // 4. user 角色的基本权限（允许查看自己的积分）
         // 用户修改自己的 profile 和 password 不需要权限检查（在业务逻辑层处理）
         let user_permissions = vec![("points.view", "View own points balance")];
+        // Note: `points.view` 是唯一读权限点——管理端跨用户读取同样由它门控；
+        // 普通用户受 admin-console 会话类型限制，只能走 /api/user/* 自查端点。
 
         for (name, description) in user_permissions {
             let (resource, action) = parse_permission(name).map_err(|e| {

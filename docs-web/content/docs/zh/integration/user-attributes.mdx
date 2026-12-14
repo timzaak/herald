@@ -98,7 +98,7 @@ flowchart LR
 | `attribute_undeclared` | 400 | 写入未声明属性（自助面上：或不可自助编辑属性）。`details.attribute` 指明属性名。 |
 | `attribute_validation_failed` | 400 | 值校验失败。`details.errors[]` 按字段携带 `{ attribute, reason, message }`。 |
 
-校验 `reason@ 取值：`empty_value`、`too_long`、`not_in_enum`、`regex_mismatch`、`not_integer`、`not_decimal`、`multiple_values_not_allowed`、`duplicate_value`、`too_many_values`。
+校验 `reason` 取值：`empty_value`、`too_long`、`not_in_enum`、`regex_mismatch`、`not_integer`、`not_decimal`、`multiple_values_not_allowed`、`duplicate_value`、`too_many_values`。
 
 ## 5. SDK 用法
 
@@ -116,6 +116,8 @@ attributes.insert(
     "tags".to_string(),
     UserAttributeValue::Multiple(vec!["vip".into(), "beta".into()]),
 );
+// 清除某个键用专用变体（Node SDK 里写 null / []）：
+attributes.insert("external_id".to_string(), UserAttributeValue::Clear);
 client
     .set_user_attributes(realm_id, user_id, SetUserAttributesRequest { attributes })
     .await?;

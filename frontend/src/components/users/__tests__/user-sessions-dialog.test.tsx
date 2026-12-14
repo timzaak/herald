@@ -37,18 +37,13 @@ import {
 } from '@/test/mocks/handlers/user-sessions'
 import { makeUserSession, makeUserSessions } from '@/test/fixtures/user-sessions'
 import { UserSessionsDialog } from '../user-sessions-dialog'
+import { makeUserResponse } from '@/test/fixtures/user'
 import type { UserResponse } from '@/lib/api-generated'
 
 // The dialog reads only `id` + `email` off the user (for the query key + title).
+// The MSW handlers below pin realm 'r1' / user 'u1', so the id stays pinned here.
 function makeUser(overrides: Partial<UserResponse> = {}): UserResponse {
-  return {
-    id: 'u1',
-    email: 'alice@example.com',
-    realmId: 'r1',
-    status: 'normal',
-    createdAt: '2026-07-01T09:00:00Z',
-    ...overrides,
-  }
+  return makeUserResponse({ id: 'u1', ...overrides })
 }
 
 const DIALOG_PROPS = {

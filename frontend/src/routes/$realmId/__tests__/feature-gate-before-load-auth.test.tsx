@@ -156,7 +156,13 @@ function installFeatureHandlers() {
     http.get(`${API_BASE_URL}/api/user/feature-availability`, () => {
       authGate.events.push('feature-request')
       return HttpResponse.json({
-        user: { pointsVisible: true, subscriptionVisible: true, invoicesVisible: true },
+        user: {
+          pointsVisible: true,
+          hasWallet: true,
+          purchaseVisible: true,
+          subscriptionVisible: true,
+          invoicesVisible: true,
+        },
       })
     })
   )

@@ -236,8 +236,8 @@ export class UsersPage extends BasePage {
 
     const createResponse = await createResponsePromise
 
-    // Read the response body and fail loudly on 4xx/5xx. This is what
-    // previously turned a 400 "Email already exists" into a silent pass.
+    // Read the response body and fail loudly on 4xx/5xx — otherwise a 400
+    // like "Email already exists" would pass silently.
     let createdUserId = ''
     if (createResponse) {
       const status = createResponse.status()
@@ -327,6 +327,22 @@ export class UsersPage extends BasePage {
    *
    * @param email User email
    */
+  /**
+   * Open the ⋯ actions dropdown on a user row.
+   *
+   * Aggregated row actions (edit / reset password / sessions / phone /
+   * delete) live inside this menu (user-table.tsx renders the trigger as
+   * `user-table-${row.index}-actions-menu`). The menu content is portaled to
+   * document.body, so the menu ITEMS cannot be located relative to the row —
+   * row-action helpers must open the menu first, then suffix-match their item
+   * against the page (only one menu can be open at a time).
+   */
+  private async openRowActionsMenu(row: Locator): Promise<void> {
+    const menuTrigger = row.locator('[data-testid$="-actions-menu"]').first()
+    await this.smartClick(menuTrigger)
+    await expect(this.page.getByRole('menu').first()).toBeVisible()
+  }
+
   async clickEditUser(email: string): Promise<void> {
     // The usersPage fixture loads this table before the test body runs, but
     // session-setup helpers create the target user via the admin API AFTER
@@ -339,12 +355,14 @@ export class UsersPage extends BasePage {
     const row = this.findUserRow(email)
     await expect(row).toBeVisible()
 
-    // Find edit button in the row. The row renders
-    // `user-table-${row.index}-edit-button` (user-table.tsx:149); the row.index
-    // is not known to the caller, so suffix-match — the same pattern as the
-    // sibling row-action locators (`-delete-button`, `-reset-password-button`,
-    // `-sessions-button`).
-    const editButton = row.locator('[data-testid$="-edit-button"]').first()
+    await this.openRowActionsMenu(row)
+
+    // The edit menu item keeps the row's testid
+    // (`user-table-${row.index}-edit-button`); the row.index is not known to
+    // the caller, so suffix-match — the same pattern as the sibling
+    // row-action locators (`-delete-button`, `-reset-password-button`,
+    // `-sessions-button`), page-scoped because the menu is portaled.
+    const editButton = this.page.locator('[data-testid$="-edit-button"]').first()
     await this.smartClick(editButton)
 
     // The edit dialog's DialogContent/DialogTitle carry edit-specific testids
@@ -457,8 +475,10 @@ export class UsersPage extends BasePage {
     const row = this.findUserRow(email)
     await expect(row).toBeVisible()
 
-    // Find delete button in the row
-    const deleteButton = row.locator('[data-testid$="-delete-button"]').first()
+    await this.openRowActionsMenu(row)
+
+    // Delete lives in the portaled actions menu; page-scoped suffix match.
+    const deleteButton = this.page.locator('[data-testid$="-delete-button"]').first()
 
     // Click delete button to open the AlertDialog
     await deleteButton.click()
@@ -576,7 +596,10 @@ export class UsersPage extends BasePage {
     const row = this.findUserRow(email)
     await expect(row).toBeVisible()
 
-    const resetButton = row.locator('[data-testid$="-reset-password-button"]').first()
+    await this.openRowActionsMenu(row)
+
+    // Reset password lives in the portaled actions menu; page-scoped match.
+    const resetButton = this.page.locator('[data-testid$="-reset-password-button"]').first()
     await this.smartClick(resetButton)
 
     await expect(this.resetPasswordConfirmDialog).toBeVisible()
@@ -665,7 +688,10 @@ export class UsersPage extends BasePage {
     const row = this.findUserRow(email)
     await expect(row).toBeVisible()
 
-    const sessionsButton = row
+    await this.openRowActionsMenu(row)
+
+    // Sessions lives in the portaled actions menu; page-scoped suffix match.
+    const sessionsButton = this.page
       .locator('[data-testid$="-sessions-button"]')
       .first()
     await this.smartClick(sessionsButton)
@@ -760,13 +786,11 @@ export class UsersPage extends BasePage {
     await expect(this.sessionsRevokeAllButton).toHaveCount(0)
   }
 
-  // ==========================================================================
   // Edit-user dialog: custom attributes section (user-attributes, US-UA-002)
   //
   // Renders from get_user_attributes (entry-defined fields inlined); the
   // value-editor prefix is `user-attribute-` (profile self-service uses
   // `my-attribute-`).
-  // ==========================================================================
 
   /** Value-editor testid prefix inside the edit-user dialog. */
   private static readonly ATTRIBUTE_PREFIX = 'user-attribute-'

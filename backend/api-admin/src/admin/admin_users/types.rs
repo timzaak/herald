@@ -46,6 +46,10 @@ pub struct UserResponse {
     #[schema(required = false)]
     pub phone_masked: Option<String>,
     pub created_at: String,
+    /// Roles currently bound to the user (manual + payment grants).
+    /// Populated by the list endpoint; write-path responses return an
+    /// empty set (callers refetch the list after mutations).
+    pub roles: Vec<UserRoleDetail>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

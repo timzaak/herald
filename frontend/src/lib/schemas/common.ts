@@ -66,29 +66,40 @@ export type CreateUserFormData = z.infer<typeof createUserSchema>
 export type UpdateUserFormData = z.infer<typeof updateUserSchema>
 export type ChangePasswordFormData = z.infer<typeof changePasswordSchema>
 
-// Permission schemas
-export const permissionNameSchema = z
+// Permission schemas — resource and action are entered as separate fields and
+// joined into the `resource.action` name the API expects. Part format matches
+// the backend name-parsing rule; combined length mirrors the backend limit
+// (api-admin permission_definitions/types.rs: name max 36 including the dot).
+const permissionPartSchema = z
   .string()
-  .min(1, { error: () => m['permissions.name_required']() })
-  .max(100, { error: () => m['permissions.name_max_length']() })
-  .regex(/^[a-z0-9_]+\.[a-z0-9_]+$/, { error: () => m['permissions.name_format']() })
-  .refine((val) => !val.includes(' '), { error: () => m['permissions.name_no_spaces']() })
-  .refine((val) => !val.includes('..'), { error: () => m['permissions.name_no_double_dots']() })
+  .min(1, { error: () => m['permissions.part_required']() })
+  .regex(/^[a-z0-9_]+$/, { error: () => m['permissions.part_format']() })
 
 export const permissionDescriptionSchema = z
   .string()
-  .max(500, { error: () => m['permissions.description_max_length']() })
+  .max(255, { error: () => m['permissions.description_max_length']() })
   .optional()
 
-export const createPermissionSchema = z.object({
-  name: permissionNameSchema,
-  description: permissionDescriptionSchema,
-})
+export const createPermissionSchema = z
+  .object({
+    resource: permissionPartSchema,
+    action: permissionPartSchema,
+    description: permissionDescriptionSchema,
+  })
+  .superRefine((data, ctx) => {
+    if (data.resource.length + data.action.length > 35) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: m['permissions.name_max_length'](),
+        path: ['action'],
+      })
+    }
+  })
 
-export const updatePermissionSchema = z.object({
-  name: permissionNameSchema,
-  description: permissionDescriptionSchema,
-})
+// Create and update share the same resource/action/description contract:
+// one definition, so the backend-mirroring combined-length rule cannot
+// drift between the two dialogs.
+export const updatePermissionSchema = createPermissionSchema
 
 export type CreatePermissionFormData = z.infer<typeof createPermissionSchema>
 export type UpdatePermissionFormData = z.infer<typeof updatePermissionSchema>

@@ -97,9 +97,12 @@ describe('ProfileHub', () => {
   it('gates Points and Purchase Records together on the points-area visibility', () => {
     // Same merged gate as the desktop sidebar: the two entries belong to one
     // points area and must not drift apart between the two navigation surfaces.
+    // Wallet existence (not realm capability) is the user-side visibility rule.
     featureData = {
       user: {
         pointsVisible: true,
+        hasWallet: true,
+        purchaseVisible: false,
         subscriptionVisible: false,
         invoicesVisible: false,
       },

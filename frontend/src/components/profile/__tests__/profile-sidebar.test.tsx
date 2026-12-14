@@ -97,12 +97,15 @@ describe('ProfileSidebar', () => {
   })
 
   it('shows points and purchase records together when points area is available', () => {
-    // After the gate merge, `pointsVisible` drives both the Points and the
-    // PurchaseRecords entries — they belong to the same points area and no
-    // longer gate independently.
+    // After the gate merge, wallet existence (`hasWallet`, with
+    // `purchaseVisible` as the wallet-independent cold-start entry) drives
+    // both the Points and the PurchaseRecords entries — they belong to the
+    // same points area and no longer gate independently.
     featureData = {
       user: {
         pointsVisible: true,
+        hasWallet: true,
+        purchaseVisible: false,
         subscriptionVisible: false,
         invoicesVisible: false,
       },

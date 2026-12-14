@@ -13,6 +13,7 @@ import {
 } from '@/data/query-options'
 import { initializeAuth } from '@/lib/auth-utils'
 import { USER_ACCOUNT_CENTER_CLIENT_ID } from '@/lib/constants/auth-constants'
+import { isPointsEntryVisible } from '@/lib/points-entry'
 import { DEFAULT_PAGE_SIZE } from '@/lib/constants'
 import type { PurchaseHistoryItem } from '@/lib/api-generated'
 import { m } from '@/paraglide/messages'
@@ -25,7 +26,9 @@ export const Route = createFileRoute('/$realmId/user/subscription-history')({
     // Bearer token (401 → route error boundary). Idempotent: short-circuits
     // once the realm/client is initialized.
     await initializeAuth(params.realmId, USER_ACCOUNT_CENTER_CLIENT_ID)
-    await requireUserFeature(context.queryClient, (f) => f.user.pointsVisible, {
+    // Entry = wallet OR purchasable packs (purchase records host the
+    // "Purchase points" button; wallet-less buyers still need it).
+    await requireUserFeature(context.queryClient, (f) => isPointsEntryVisible(f.user), {
       to: '/$realmId/user/profile',
       params: { realmId: params.realmId },
     })
@@ -48,7 +51,7 @@ export function PurchaseRecordsRoute() {
   )
   const { data: features } = useQuery(userFeatureAvailabilityQueryOptions)
   const invoicesVisible = features?.user.invoicesVisible === true
-  const canPurchasePoints = features?.user.pointsVisible === true
+  const canPurchasePoints = features?.user.purchaseVisible === true
 
   const handleDetailsClick = useCallback(
     (attemptId: string) => {

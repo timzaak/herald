@@ -43,7 +43,9 @@ export const Route = createFileRoute('/$realmId/user/purchase-points')({
     // Bearer token (401 → route error boundary). Idempotent: short-circuits
     // once the realm/client is initialized.
     await initializeAuth(params.realmId, USER_ACCOUNT_CENTER_CLIENT_ID)
-    await requireUserFeature(context.queryClient, (f) => f.user.pointsVisible, {
+    // The purchase page requires an actual purchasable pack — independent of
+    // wallet existence (cold start: first purchase creates the wallet).
+    await requireUserFeature(context.queryClient, (f) => f.user.purchaseVisible, {
       to: '/$realmId/user/points',
       params: { realmId: params.realmId },
     })

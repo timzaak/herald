@@ -192,6 +192,9 @@ pub async fn update_user(
         status: UserStatus::from(admin_user.status),
         phone_masked: phone.as_deref().and_then(mask_phone),
         created_at: admin_user.created_at,
+        // Update never touches roles; the caller refetches the list for
+        // display (roles is a list-endpoint concern).
+        roles: Vec::new(),
     };
 
     tracing::info!(

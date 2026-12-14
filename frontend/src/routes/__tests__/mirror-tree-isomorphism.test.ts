@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { Route as RealUsersRoute } from '../$realmId/manage/users'
+import { Route as RealUserDetailRoute } from '../$realmId/manage/users.$userId'
 import { Route as RealRealmsRoute } from '../$realmId/manage/realms'
 import { Route as RealRolesRoute } from '../$realmId/manage/roles'
 import { Route as RealPermissionsRoute } from '../$realmId/manage/permissions'
@@ -35,6 +36,7 @@ import { Route as RealChangeEmailConfirmRoute } from '../$realmId/user/change-em
 import { Route as RealMySubscriptionsRoute } from '../$realmId/user/my-subscriptions'
 
 import { Route as MirrorUsersRoute } from '../manage/users'
+import { Route as MirrorUserDetailRoute } from '../manage/users.$userId'
 import { Route as MirrorRealmsRoute } from '../manage/realms'
 import { Route as MirrorRolesRoute } from '../manage/roles'
 import { Route as MirrorPermissionsRoute } from '../manage/permissions'
@@ -76,6 +78,11 @@ import { Route as MirrorMySubscriptionsRoute } from '../user/my-subscriptions'
  */
 const MIRROR_PAIRS = [
   { path: 'manage/users', real: RealUsersRoute, mirror: MirrorUsersRoute },
+  {
+    path: 'manage/users/$userId',
+    real: RealUserDetailRoute,
+    mirror: MirrorUserDetailRoute,
+  },
   { path: 'manage/realms', real: RealRealmsRoute, mirror: MirrorRealmsRoute },
   { path: 'manage/roles', real: RealRolesRoute, mirror: MirrorRolesRoute },
   { path: 'manage/permissions', real: RealPermissionsRoute, mirror: MirrorPermissionsRoute },

@@ -103,8 +103,8 @@ clap = { version = "4.5", features = ["derive", "env"] }
 dotenv = "0.15"
 
 # API Documentation
-utoipa = { version = "5.4", features = ["axum_extras", "uuid", "chrono", "openapi_extensions"] }
-utoipa-swagger-ui = { version = "9", features = ["axum", "vendored"] }
+utoipa = { version = "6.0", features = ["axum_extras", "uuid", "chrono", "openapi_extensions"] }
+utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 
 # Validation
 validator = { version = "0.20", features = ["derive"] }

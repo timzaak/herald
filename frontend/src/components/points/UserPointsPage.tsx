@@ -54,7 +54,13 @@ export function UserPointsPage({
   const { data: walletsData, isLoading: walletsLoading } = useQuery(userPointsWalletsQueryOptions)
 
   const { data: features } = useQuery(userFeatureAvailabilityQueryOptions)
-  const pointsAreaVisible = features?.user?.pointsVisible === true
+  // Purchase entry is independent of wallet existence (cold start): a
+  // wallet-less user with purchasable packs must still reach the first
+  // purchase — its fulfillment creates the wallet in the same transaction.
+  const purchaseVisible = features?.user?.purchaseVisible === true
+  // Wallet existence drives the balance display: no wallet row yet ⇒ empty
+  // state instead of a silently missing card stack.
+  const hasWallet = features?.user?.hasWallet === true
 
   // Bucket name lookup for the Bucket Select + Bucket column. The admin-only
   // credit-buckets directory (`/billing/credit-buckets`) 403s for regular users
@@ -138,7 +144,7 @@ export function UserPointsPage({
         <h1 className="text-xl font-semibold">{m['points.user_points_page_title']()}</h1>
       </div>
 
-      {pointsAreaVisible && (
+      {purchaseVisible && (
         <div
           className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center"
           data-testid="points-purchase-inline-block"
@@ -212,7 +218,13 @@ export function UserPointsPage({
             loading
           />
         </div>
-      ) : cards.length === 0 ? null : (
+      ) : cards.length === 0 ? (
+        !hasWallet && (
+          <p className="text-sm text-muted-foreground" data-testid="user-points-empty-wallet">
+            {m['points.no_wallet_yet']()}
+          </p>
+        )
+      ) : (
         <div className="space-y-4">
           {cards.map((card) => (
             <div key={card.bucketId || 'unnamed'} className="space-y-4">

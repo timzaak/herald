@@ -88,16 +88,14 @@ interface RecentPointsTransactionsTableProps {
 }
 
 /** Latest points activity on the manage dashboard — the first 5
- * transactions (backend orders by created_at desc). Requires
- * points.manage, not points.view: the list endpoint silently scopes
- * plain points.view to the caller's own transactions, which would
- * mislead on an admin dashboard. Hidden when the realm has points
- * disabled. */
+ * transactions (backend orders by created_at desc). `points.view` is the
+ * read authority (view holders list cross-user; only wallet-less
+ * non-view callers get self-scoped). Hidden when the admin lacks the
+ * read permission. */
 export function RecentPointsTransactionsTable({ realmId }: RecentPointsTransactionsTableProps) {
   const { hasPermission } = usePermission()
   const { data: features } = useQuery(featureAvailabilityQueryOptions(realmId))
-  const visible =
-    hasPermission(PERMISSION.POINTS_MANAGE) && (features?.admin?.pointsVisible ?? true)
+  const visible = hasPermission(PERMISSION.POINTS_VIEW) && (features?.admin?.pointsVisible ?? true)
 
   const { data, isLoading, error } = useQuery({
     ...pointsTransactionsQueryOptions(realmId, { page: 0, pageSize: 5 }),

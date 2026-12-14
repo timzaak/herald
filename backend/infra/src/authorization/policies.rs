@@ -466,12 +466,15 @@ impl PointsPolicy for PermissionBasedPointsPolicy {
                 return true;
             }
 
-            // For cross-user views, require points.view permission.
+            // For cross-user views, `points.view` is the read authority.
+            // `points.manage` is write-only; managers keep read access via the
+            // MANAGE_IMPLIES hierarchy in policy_semantics, so no extra check
+            // is needed here.
             let has_permission_result = checker
                 .check_permission(&realm_id, &user_id, "points", "view")
                 .await;
 
-            let has_permission = match has_permission_result {
+            match has_permission_result {
                 Ok(perm) => perm,
                 Err(e) => {
                     tracing::error!(
@@ -479,28 +482,6 @@ impl PointsPolicy for PermissionBasedPointsPolicy {
                         user_id = %user_id,
                         realm_id = %realm_id,
                         "Failed to check points.view permission"
-                    );
-                    return false;
-                }
-            };
-
-            if !has_permission {
-                return false;
-            }
-
-            // Check if user has points.manage permission (admin)
-            let has_manage_permission_result = checker
-                .check_permission(&realm_id, &user_id, "points", "manage")
-                .await;
-
-            match has_manage_permission_result {
-                Ok(perm) => perm,
-                Err(e) => {
-                    tracing::error!(
-                        error = %e,
-                        user_id = %user_id,
-                        realm_id = %realm_id,
-                        "Failed to check points.manage permission"
                     );
                     false
                 }
@@ -551,7 +532,7 @@ impl PointsPolicy for PermissionBasedPointsPolicy {
         }
     }
 
-    fn can_view_points_configs(&self, identity: Identity) -> impl Future<Output = bool> + Send {
+    fn can_read_points(&self, identity: Identity) -> impl Future<Output = bool> + Send {
         let checker = self.permission_checker.clone();
         let user_id = identity.user_id();
         async move {
@@ -569,7 +550,7 @@ impl PointsPolicy for PermissionBasedPointsPolicy {
                         user_id = %user_id,
                         realm_id = %realm_id,
                         has_permission,
-                        "Checked points.view permission (for configs)"
+                        "Checked points.view read permission"
                     );
                     has_permission
                 }

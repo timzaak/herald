@@ -2,9 +2,9 @@
  * Permission-gating behavior test for the user-sessions entry point.
  *
  * The gating contract has two halves:
- *   1. `UserTable` renders the inline "Sessions" button (testid
- *      `user-table-${row.index}-sessions-button`) ONLY when the parent passes
- *      `onManageSessions`.
+ *   1. `UserTable` renders the "Sessions" item (testid
+ *      `user-table-${row.index}-sessions-button`) inside the row's ⋯ actions
+ *      dropdown ONLY when the parent passes `onManageSessions`.
  *   2. The route passes `onManageSessions` only when `canManage`
  *      (`hasPermission('users.manage')`).
  *
@@ -14,6 +14,10 @@
  * it avoids mocking `@tanstack/react-router`, `usePermission`, and
  * `useDialogManager` (the heavier route-level pattern used by
  * `routes/$realmId/manage/api-keys/__tests__/permission-gating.test.tsx`).
+ *
+ * The dropdown content is portaled and only mounts when the trigger
+ * (`user-table-${row.index}-actions-menu`) is clicked, so each case opens the
+ * menu first — that click is part of the affordance under test.
  *
  * `UserTable` consumes already-resolved rows (no internal query), so a plain
  * `render` suffices — no `QueryClientProvider` needed. The router context is
@@ -25,34 +29,22 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { UserTable } from '../user-table'
-import type { UserResponse } from '@/lib/api-generated'
-
-// `UserTable` accepts `UserWithRoles` rows (`UserResponse & { roles? }`). Roles
-// are optional and irrelevant to the sessions entry, so a minimal user row is
-// enough — only `id`/`email`/`status`/`realmId`/`createdAt` are required by the
-// type, and the actions cell only reads `row.original` when a button fires.
-function makeRow(overrides: Partial<UserResponse> = {}): UserResponse {
-  return {
-    id: 'u-1',
-    email: 'alice@example.com',
-    nickname: 'Alice',
-    status: 'normal',
-    realmId: 'r1',
-    createdAt: '2026-07-01T09:00:00Z',
-    ...overrides,
-  }
-}
+import { makeUserResponse as makeRow } from '@/test/fixtures/user'
 
 describe('UserTable sessions entry — permission gating via onManageSessions', () => {
   describe('manager (onManageSessions provided)', () => {
-    it('renders the Sessions entry button and invokes the handler with the row user', async () => {
+    it('renders the Sessions menu item and invokes the handler with the row user', async () => {
       const user = userEvent.setup()
       const onManageSessions = vi.fn()
 
       render(<UserTable data={[makeRow()]} onManageSessions={onManageSessions} />)
 
+      // Open the row's ⋯ actions menu — the portaled items only exist after
+      // the trigger is clicked.
+      await user.click(screen.getByTestId('user-table-0-actions-menu'))
+
       // The entry exists — this is the manager-visible affordance.
-      const sessionsButton = screen.getByTestId('user-table-0-sessions-button')
+      const sessionsButton = await screen.findByTestId('user-table-0-sessions-button')
       expect(sessionsButton).toBeInTheDocument()
 
       // Clicking it reports the row's user to the parent — the bridge to the
@@ -66,13 +58,21 @@ describe('UserTable sessions entry — permission gating via onManageSessions', 
   })
 
   describe('view-only (onManageSessions omitted)', () => {
-    it('does not render the Sessions entry button', () => {
+    it('does not render the Sessions menu item', async () => {
       // Omitting `onManageSessions` is how the route expresses "no
       // users.manage". The entry point must be entirely absent — not disabled,
       // not greyed out — so a non-manager has nothing to attempt.
       // (`onManageSessions={canManage ? fn : undefined}` is the same runtime
       // shape as omission, so one test covers both.)
-      render(<UserTable data={[makeRow()]} />)
+      const user = userEvent.setup()
+
+      // Other menu actions are still present (a view-only admin can still
+      // edit/delete), so the menu itself renders — the gap must be the
+      // sessions item specifically.
+      render(<UserTable data={[makeRow()]} onEdit={vi.fn()} onDelete={vi.fn()} />)
+
+      await user.click(screen.getByTestId('user-table-0-actions-menu'))
+      await screen.findByTestId('user-table-0-edit-button')
 
       expect(screen.queryByTestId('user-table-0-sessions-button')).not.toBeInTheDocument()
     })

@@ -10,7 +10,6 @@ import { UserTable } from '@/components/users/user-table'
 import { ListPagination } from '@/components/shared'
 import { CreateUserDialog } from '@/components/users/create-user-dialog'
 import { EditUserDialog } from '@/components/users/edit-user-dialog'
-import { UserRolesDialog } from '@/components/users/user-roles-dialog'
 import { deleteUser, resetUserPassword } from '@/lib/api-generated'
 import { useRealmId, useAuthStore } from '@/stores/auth-store'
 import type { UserResponse } from '@/lib/api-generated'
@@ -20,7 +19,7 @@ import { ResetPasswordResultDialog } from '@/components/users/reset-password-res
 import { UserSessionsDialog } from '@/components/users/user-sessions-dialog'
 import { UserPhoneManageDialog } from '@/components/users/user-phone-manage-dialog'
 import { m } from '@/paraglide/messages'
-import { useCurrentSearch } from '@/lib/realm-routing'
+import { realmPath, useCurrentSearch, useResolvedRealmContext } from '@/lib/realm-routing'
 import { getErrorMessage } from '@/lib/error-utils'
 import { usePermission } from '@/hooks/use-permission'
 import { PERMISSION } from '@/lib/constants/auth-constants'
@@ -52,10 +51,10 @@ export function UsersPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const realmId = useRealmId()
+  const realmContext = useResolvedRealmContext()
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false)
   const editDialog = useDialogManager<UserResponse>()
   const deleteDialog = useDialogManager<UserResponse>()
-  const rolesDialog = useDialogManager<UserResponse>()
   const resetPasswordDialog = useDialogManager<UserResponse>()
   const sessionsDialog = useDialogManager<UserResponse>()
   const phoneDialog = useDialogManager<UserResponse>()
@@ -118,8 +117,10 @@ export function UsersPage() {
     setIsCreateDialogOpen(true)
   }
 
-  function handleManageRoles(user: UserResponse) {
-    rolesDialog.open(user)
+  function handleViewDetail(user: UserResponse) {
+    navigate({
+      to: realmPath(realmContext, `/manage/users/${user.id}`),
+    })
   }
 
   function handleResetPassword(user: UserResponse) {
@@ -191,9 +192,9 @@ export function UsersPage() {
               data={data?.items ?? []}
               isLoading={isLoading}
               error={error ?? undefined}
+              onViewDetail={handleViewDetail}
               onEdit={handleEdit}
               onDelete={handleDelete}
-              onManageRoles={handleManageRoles}
               onResetPassword={handleResetPassword}
               onManageSessions={canManage ? handleManageSessions : undefined}
               onManagePhone={canManage ? handleManagePhone : undefined}
@@ -225,17 +226,6 @@ export function UsersPage() {
           realmId={realmId}
           user={editDialog.selectedItem}
           canManage={canManage}
-        />
-      )}
-
-      {rolesDialog.selectedItem && (
-        <UserRolesDialog
-          open={rolesDialog.isOpen}
-          onOpenChange={(v) => {
-            if (!v) rolesDialog.close()
-          }}
-          userId={rolesDialog.selectedItem.id}
-          userEmail={rolesDialog.selectedItem.email}
         />
       )}
 

@@ -1,6 +1,4 @@
-// =============================================================================
 // User List API 场景测试
-// =============================================================================
 //
 // 测试用户列表 API 的功能性和错误处理
 //
@@ -18,7 +16,6 @@
 // cargo nextest run --workspace user_list_scenarios
 // ```
 //
-// =============================================================================
 
 use crate::tests::helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -29,7 +26,6 @@ use axum::{
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// ============================================================================
 /// User Story: Admin 管理员可以访问用户列表
 ///
 /// **场景描述**：
@@ -53,16 +49,13 @@ use tower::ServiceExt;
 /// ```bash
 /// cargo nextest run test_scenario_admin_list_users_success
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_list_users_success(ctx: &mut TestContext) {
     // 使用 admin router（包含权限中间件）
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
     // Setup: 创建管理员会话并授予权限
-    // ============================================================================
     println!("[Setup] 创建管理员会话");
 
     // 创建管理员会话
@@ -74,9 +67,7 @@ async fn test_scenario_admin_list_users_success(ctx: &mut TestContext) {
 
     println!("[Setup] ✓ 管理员会话创建成功，user_id={}", admin_user_id);
 
-    // ============================================================================
     // Step 1: 调用用户列表 API
-    // ============================================================================
     println!("[Step 1] 调用 GET /api/users?page=0&pageSize=20");
 
     let req = Request::builder()
@@ -91,9 +82,7 @@ async fn test_scenario_admin_list_users_success(ctx: &mut TestContext) {
 
     println!("[Step 1] 响应状态码: {}", status);
 
-    // ============================================================================
     // Step 2: 验证响应状态码
-    // ============================================================================
     println!("[Step 2] 验证响应状态码");
 
     if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -273,9 +262,7 @@ async fn test_scenario_admin_list_users_success(ctx: &mut TestContext) {
 
     println!("[Step 2] ✅ 状态码验证通过: 200 OK");
 
-    // ============================================================================
     // Step 3: 验证响应内容
-    // ============================================================================
     println!("[Step 3] 验证响应内容");
 
     let body: serde_json::Value = crate::tests::response_json(resp).await;
@@ -297,15 +284,12 @@ async fn test_scenario_admin_list_users_success(ctx: &mut TestContext) {
         body["page"], body["pageSize"], total_count
     );
 
-    // ============================================================================
     // 测试通过
-    // ============================================================================
     println!("\n✅ 用户列表 API 测试通过！");
     println!("   - 状态码: 200 OK");
     println!("   - 用户数量: {}", users.len());
     println!("   - 总记录数: {}", total_count);
 }
-/// ============================================================================
 /// User Story: User list includes nickname field
 ///
 /// **场景描述**：
@@ -325,7 +309,6 @@ async fn test_scenario_admin_list_users_success(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_user_list_includes_nicknames
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_list_includes_nicknames(ctx: &mut TestContext) {
@@ -400,4 +383,109 @@ async fn test_scenario_user_list_includes_nicknames(ctx: &mut TestContext) {
         user1_id, user1["nickname"]
     );
     println!("   - User2 ({}): nickname = null", user2_id);
+}
+
+/// User Story: User list includes bound roles
+///
+/// **场景描述**：
+/// 验证用户列表 API 返回的每个用户都携带其当前绑定的全部角色（roles 字段）。
+/// 列表页与"角色管理"弹窗读的是同一批 user_roles 行——若列表漏绑，管理员
+/// 会在两处看到不一致的角色视图，这是本次字段存在的业务理由。
+///
+/// **测试步骤**：
+/// 1. 创建管理员会话并授予 realm-admin
+/// 2. 创建两个角色定义、两个用户
+/// 3. 通过 PUT /api/users/{userId}/roles 为 user1 授予两个角色（与弹窗同源）
+/// 4. 调用 GET /api/users
+/// 5. 验证 user1 的 roles 含两个角色名；user2 的 roles 为空数组（非 null）
+///
+/// **验收标准**：
+/// - 有绑定角色的用户在列表中返回全部角色（name 正确）
+/// - 无角色用户返回空数组（前端据此显示"无角色"，而非字段缺失）
+///
+/// **运行方式**：
+/// ```bash
+/// cargo nextest run test_scenario_user_list_includes_roles
+/// ```
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_scenario_user_list_includes_roles(ctx: &mut TestContext) {
+    let app = ctx.create_unified_test_router();
+
+    let (admin_token, admin_user_id) =
+        create_admin_session_with_user(ctx, "admin-list-roles@test.com", 1800).await;
+    grant_realm_admin_role(ctx, &admin_user_id).await;
+
+    // Two role definitions, assigned through the same replace-surface the
+    // roles dialog uses, so the list assertion covers dialog-assigned rows.
+    let role_a = create_role(ctx, &ctx._realm_id, &admin_token, "list-role-a", "Role A").await;
+    let role_b = create_role(ctx, &ctx._realm_id, &admin_token, "list-role-b", "Role B").await;
+
+    let user1_id = create_simple_test_user(ctx, "user-list-roles-1@test.com")
+        .await
+        .to_string();
+    let user2_id = create_simple_test_user(ctx, "user-list-roles-2@test.com")
+        .await
+        .to_string();
+
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/users/{}/roles", user1_id))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {}", admin_token))
+        .body(Body::from(
+            serde_json::json!({ "roleIds": [role_a, role_b] }).to_string(),
+        ))
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/users?page=0&pageSize=20".to_string())
+        .header(header::AUTHORIZATION, format!("Bearer {}", admin_token))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let body: serde_json::Value = crate::tests::response_json(resp).await;
+    let users = body["items"].as_array().unwrap();
+
+    let user1 = users
+        .iter()
+        .find(|u| u["id"].as_str() == Some(user1_id.as_str()))
+        .unwrap();
+    let user2 = users
+        .iter()
+        .find(|u| u["id"].as_str() == Some(user2_id.as_str()))
+        .unwrap();
+
+    let role_names: Vec<&str> = user1["roles"]
+        .as_array()
+        .expect("roles must serialize as an array, never be omitted")
+        .iter()
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    assert!(
+        role_names.contains(&"list-role-a"),
+        "user1 roles missing list-role-a, got {role_names:?}"
+    );
+    assert!(
+        role_names.contains(&"list-role-b"),
+        "user1 roles missing list-role-b, got {role_names:?}"
+    );
+
+    // user2: empty array, not null — the UI distinguishes "no roles" via []
+    assert!(
+        user2["roles"].as_array().is_some_and(|r| r.is_empty()),
+        "unbound user must serialize roles as [], got {}",
+        user2["roles"]
+    );
+
+    println!("\n✅ 用户列表 roles 字段测试通过！");
+    println!("   - User1 ({}): roles = {:?}", user1_id, role_names);
+    println!("   - User2 ({}): roles = []", user2_id);
 }

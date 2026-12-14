@@ -7,6 +7,7 @@ import { userFeatureAvailabilityQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
 import type { ResolvedRealmContext } from '@/lib/realm-routing'
+import { isPointsEntryVisible } from '@/lib/points-entry'
 
 /** Menu sections of the account center. `account` always exists; `billing`
  * entries follow the realm's feature availability. */
@@ -26,6 +27,10 @@ export interface ProfileMenuItem {
 export interface UserFeatureVisibility {
   subscriptionVisible?: boolean
   pointsVisible?: boolean
+  /** Backend-created wallet exists for this user (points visibility rule). */
+  hasWallet?: boolean
+  /** Realm has purchasable one-time packs (purchase entry, wallet-independent). */
+  purchaseVisible?: boolean
   invoicesVisible?: boolean
 }
 
@@ -73,7 +78,10 @@ export function buildProfileMenuItems(
       path: to('/user/points'),
       icon: Coins,
       label: m['nav_profile.points'],
-      visible: userFeatures?.pointsVisible === true,
+      // Wallet existence drives user-side points visibility; purchasable
+      // packs alone still expose the entry (cold start: first purchase
+      // creates the wallet).
+      visible: isPointsEntryVisible(userFeatures),
     },
     {
       name: 'PurchaseRecords',
@@ -81,7 +89,7 @@ export function buildProfileMenuItems(
       path: to('/user/subscription-history'),
       icon: History,
       label: m['nav_profile.purchase_records'],
-      visible: userFeatures?.pointsVisible === true,
+      visible: isPointsEntryVisible(userFeatures),
     },
     {
       name: 'Invoices',

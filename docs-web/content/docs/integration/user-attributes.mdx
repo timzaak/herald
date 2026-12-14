@@ -116,6 +116,8 @@ attributes.insert(
     "tags".to_string(),
     UserAttributeValue::Multiple(vec!["vip".into(), "beta".into()]),
 );
+// Clearing a key uses the dedicated variant (null / [] in the Node SDK):
+attributes.insert("external_id".to_string(), UserAttributeValue::Clear);
 client
     .set_user_attributes(realm_id, user_id, SetUserAttributesRequest { attributes })
     .await?;

@@ -290,11 +290,17 @@ mod tests {
                 .post
                 .as_ref()
                 .unwrap_or_else(|| panic!("{path} must have a POST operation"));
-            let content = &post
+            let request_body = post
                 .request_body
                 .as_ref()
-                .unwrap_or_else(|| panic!("{path} must declare a request body"))
-                .content;
+                .unwrap_or_else(|| panic!("{path} must declare a request body"));
+            // utoipa 6: `request_body` is `RefOr<RequestBody>`; the
+            // #[utoipa::path] macro always inlines it — a $ref would leave
+            // the form path undocumented.
+            let content = match request_body {
+                utoipa::openapi::RefOr::T(body) => &body.content,
+                utoipa::openapi::RefOr::Ref(_) => panic!("{path} requestBody must be inline"),
+            };
             assert!(
                 content.contains_key("application/x-www-form-urlencoded"),
                 "{path} requestBody must declare application/x-www-form-urlencoded; declared: {:?}",

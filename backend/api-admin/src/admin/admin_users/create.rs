@@ -166,6 +166,9 @@ pub async fn create_user(
         status: UserStatus::from(admin_user.status),
         phone_masked: None,
         created_at: admin_user.created_at,
+        // Initial grants are reported via the role events below; the caller
+        // refetches the list for display (roles is a list-endpoint concern).
+        roles: Vec::new(),
     };
 
     tracing::info!(

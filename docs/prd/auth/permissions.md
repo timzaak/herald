@@ -103,8 +103,8 @@
 | api_keys.manage | api_keys | manage | API Key 创建、更新、删除、轮换 |
 | billing.view | billing | view | 查看账单、订阅历史 |
 | billing.manage | billing | manage | 账单业务管理（账单、订阅、发票等业务对象；不含支付 Provider 凭证配置——Provider 凭证由 `settings.view`/`settings.manage` 门控） |
-| points.view | points | view | 查看积分、积分规则 |
-| points.manage | points | manage | 积分管理、Provider 映射管理 |
+| points.view | points | view | 读取积分数据（唯一读权限点：跨用户 wallets/transactions、Credit Bucket 目录、积分规则、统计；普通用户经 `/api/user/*` 自查本人数据，受 admin-console 会话门保护） |
+| points.manage | points | manage | 积分写操作（发放/消耗、钱包状态、积分规则写入、Credit Bucket 写入、Provider 映射管理）；纯写权限，读能力经 manage⇒view 隐含 |
 | audit.view | audit | view | 查看审计日志列表和详情 |
 | orgs.view | orgs | view | 查看组织与成员（组织授权能力面的读门禁，见 `docs/prd/auth/org-authorization.md`） |
 | orgs.manage | orgs | manage | 组织与成员管理（组织授权能力面的写门禁，可授予绑定 Client App 的 API Key，见 `docs/prd/auth/org-authorization.md`） |
@@ -124,7 +124,7 @@
 
 | 权限项 | 资源 | 动作 | 说明 |
 |--------|------|------|------|
-| points.view | points | view | 查看自己的积分余额 |
+| points.view | points | view | 积分读取（与 realm-admin 持有的为同一权限定义）。普通用户实际只能经 `/api/user/*` 自查端点读本人数据（admin-console 会话门拦截 `/api/points/*`）；种子授予的意义在于把权限定义落入每个 Realm 并保持自查能力可撤销 |
 
 **扩展权限（不在内置角色清单内，需显式授予）**:
 
@@ -257,7 +257,7 @@
 | API Keys | `api_keys.view` | `api_keys.manage` |
 | API Key role assignment | `api_keys.view` | `roles.manage`；与用户角色分配同受授予方自持约束（分配的自定义角色所含权限须为调用者完整持有，防借 API Key 提权；自定义权限按 §4.1 规则 5 豁免） |
 | Products / Plans / Invoices | `billing.view` | `billing.manage` |
-| Points Rules / Wallets | `points.view`（Points Rules 读取与本人积分数据；管理端跨用户 wallets/transactions 查询需 `points.manage`，与 `docs/prd/billing/points.md` §6 访问控制一致——仅持 `points.view` 的自定义角色菜单可见但跨用户数据接口 403） | `points.manage` |
+| Points Rules / Wallets | `points.view`（读权限点：Points Rules 读取、本人积分数据、**管理端跨用户 wallets/transactions/credit-buckets 目录读取**；`points.manage` 为纯写权限，经 manage⇒view 隐含保持读能力——菜单可见即可达，无 403 陷阱） | `points.manage` |
 | Settings（含支付 Provider 凭证配置） | `settings.view` | `settings.manage` |
 
 ---
