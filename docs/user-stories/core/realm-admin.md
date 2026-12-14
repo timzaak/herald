@@ -56,9 +56,24 @@ When 我在角色管理页面点击 "Create Role" 按钮
 And 我填写角色信息：
   | Name        | user-admin       |
   | Description | 用户管理员        |
+  | 所属应用     | （默认管理控制台）  |
 And 我提交表单
 Then 角色定义创建成功
 And 系统显示成功消息："Role 'user-admin' created successfully"
+```
+
+**场景 1a：为其它 Client App 创建角色定义**
+```gherkin
+Given 我是 realm-1 的管理员
+And 本 Realm 已存在 Client App "mobile-app"
+When 我在角色管理页面点击 "Create Role" 按钮
+And 我将「所属应用」选择为 "mobile-app"
+And 我填写角色信息：
+  | Name        | mobile-viewer    |
+  | Description | 移动端只读角色     |
+And 我提交表单
+Then 角色定义创建成功，归属于 "mobile-app" 命名空间
+And 列表中该角色的「所属应用」列显示 "mobile-app"
 ```
 
 **场景 2：查看角色定义列表**

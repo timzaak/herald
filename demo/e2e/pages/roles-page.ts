@@ -17,6 +17,8 @@ import type { UnifiedLogger } from 'playwright-unified-logger'
 export interface RoleData {
   name: string
   description?: string
+  /** Target client namespace (client_id); omit to use the console default. */
+  clientId?: string
 }
 
 /**
@@ -171,6 +173,19 @@ export class RolesPage extends BasePage {
 
     if (roleData.description) {
       await this.fillField(this.createDescriptionInput, roleData.description)
+    }
+
+    // Select the owning client app namespace (defaults to the admin console
+    // when omitted; permissions.md §7 — management namespace only).
+    if (roleData.clientId) {
+      const selectorTrigger = this.page.locator(SELECTORS.apiKeyForm.clientAppSelectorTrigger)
+      await selectorTrigger.waitFor({ state: 'visible', timeout: 10000 })
+      await this.smartClick(selectorTrigger)
+      const selectorItem = this.page
+        .locator(SELECTORS.apiKeyForm.clientAppSelectorItemAny)
+        .filter({ hasText: roleData.clientId })
+        .first()
+      await this.smartClick(selectorItem)
     }
   }
 

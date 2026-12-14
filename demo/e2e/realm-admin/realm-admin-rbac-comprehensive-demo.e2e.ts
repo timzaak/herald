@@ -27,6 +27,9 @@ import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { PermissionsPage, type PermissionData } from '../pages/permissions-page'
 import { RolesPage, type RoleData } from '../pages/roles-page'
 import { UsersPage } from '../pages/users-page'
+import { createAdminBearerContext } from '../helpers/billing/bucket-helpers'
+import { BACKEND_BASE_URL } from '../helpers/ext-api-helper'
+import { seedOAuthClientApp } from '../helpers/oauth-helpers'
 
 const ADMIN_REALM = 'admin'
 const ADMIN_EMAIL = 'admin@cas.com'
@@ -48,6 +51,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
   test.describe('Phase 2-3: Permission and Role Definition Management [US-RA-002/003]', () => {
     test('权限和角色定义管理综合流程', async ({ page, loginPage, demoLogger, testStartTime }) => {
+      // 跨 Client App 建角步骤含隔离登录 + 整页刷新，场景链路超出默认 120s
+      test.setTimeout(240_000)
+
       // ✅ 添加登录步骤（必须在所有操作之前）
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
 
@@ -242,6 +248,55 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           const exists = await rolesPage.roleExists(testRole.name)
           expect(exists).toBeFalsy()
           demoLogger.testCode.log(`Role "${testRole.name}" deleted successfully`)
+        })
+
+        await test.step('When: 为其它 Client App 命名空间创建角色', async () => {
+          // permissions.md §7：client_id 仅是管理命名空间，不构成授权边界。
+          // 管理端 API 只认 Bearer 头（cookie 无效），通过隔离登录的
+          // admin Bearer 上下文准备一个非控制台 Client App。
+          const namespaceClient = `role-ns-app-${testStartTime}`
+          const apiContext = await createAdminBearerContext(page, ADMIN_REALM)
+          let clientAppId = ''
+          try {
+            const seededClient = await seedOAuthClientApp(
+              apiContext,
+              ADMIN_REALM,
+              {
+                appName: namespaceClient,
+                clientId: namespaceClient,
+                redirectUris: ['https://example.com/callback'],
+              },
+              BACKEND_BASE_URL
+            )
+            clientAppId = seededClient.appId
+
+            // API 建应用绕过了 UI 的缓存失效（UI 创建会 invalidate
+            // clientApps 查询）；整页刷新让选择器拉到最新列表
+            await page.reload()
+            await rolesPage.waitForReady()
+
+            const namespacedRole: RoleData = {
+              name: `mobile-viewer-${testStartTime}`,
+              description: 'Viewer role in a third-party client namespace',
+              clientId: namespaceClient,
+            }
+            await rolesPage.createRole(namespacedRole)
+
+            const row = rolesPage.findRoleRow(namespacedRole.name)
+            await expect(row).toBeVisible()
+            await expect(row).toContainText(namespaceClient)
+            demoLogger.testCode.log(
+              `Role "${namespacedRole.name}" created under client "${namespaceClient}"`
+            )
+
+            // 清理：删除角色；Client App 走 API 删除（cleanupTestData 不覆盖这两类数据）
+            await rolesPage.deleteRole(namespacedRole.name)
+          } finally {
+            if (clientAppId) {
+              await apiContext.delete(`${BACKEND_BASE_URL}/api/client/${clientAppId}`)
+            }
+            await apiContext.dispose()
+          }
         })
       })
 

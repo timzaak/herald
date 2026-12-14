@@ -391,6 +391,8 @@
     "name_placeholder": "user-admin",
     "name_help": "Role names can contain letters, numbers, hyphens, and underscores (e.g., user-admin)",
     "description_placeholder": "Describe what this role is for...",
+    "client_app_label": "Client App",
+    "client_app_help": "Roles are grouped under a client app namespace for management only; it does not affect authorization scope.",
     "add_button_short": "Add",
     "adding": "Adding...",
     "added_success": "Role \"{name}\" added successfully",

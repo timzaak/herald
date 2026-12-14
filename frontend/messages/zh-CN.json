@@ -391,6 +391,8 @@
     "name_placeholder": "user-admin",
     "name_help": "角色名称可包含字母、数字、连字符和下划线（例如 user-admin）",
     "description_placeholder": "描述此角色的用途...",
+    "client_app_label": "所属应用",
+    "client_app_help": "角色按所属应用命名空间分组，仅用于管理归类，不影响授权范围。",
     "add_button_short": "添加",
     "adding": "添加中...",
     "added_success": "角色 \"{name}\" 添加成功",

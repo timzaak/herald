@@ -5,8 +5,6 @@
 >
 > 设计蓝本：[impeccable.style](https://impeccable.style/) 的「kinpaku（金箔）」设计体系。
 > 其设计令牌直接取自该站公开的 `kinpaku-tokens.css`，并映射到本项目 shadcn/Tailwind v4 的变量结构（`frontend/src/styles.css`）。
->
-> 视觉预览：`design-preview/herald-kinpaku-preview.svg`（浏览器直接打开）。
 
 ---
 

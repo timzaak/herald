@@ -6,9 +6,9 @@
 [![CD Pipeline](https://github.com/timzaak/herald/actions/workflows/cd.yml/badge.svg)](https://github.com/timzaak/herald/actions/workflows/cd.yml)
 [![Release](https://img.shields.io/github/v/release/timzaak/herald)](https://github.com/timzaak/herald/releases/latest)
 
-**给用 AI 编程工具做产品的你：一套更安全、对 AI 友好的账户体系，计费、积分和管理后台已接线。**
+**给用 AI 编程工具做产品的你：一套更安全、对 AI 友好的账户体系，计费、积分和管理后台一应俱全、彼此打通。**
 
-自己部署：Realm 隔离、RBAC、Passkey、TOTP 双因素开箱即用，所有用户数据都在你自己的 Postgres 里，安全相关的代码你能直接读。把仓库交给 AI 编程工具，它从一个接线完毕、能跑的产品开始改，而不是对着空工程现编一套账户系统。许可证是 Apache-2.0，不按用户数收费。
+自己部署：Realm 隔离、RBAC、Passkey、TOTP 双因素开箱即用，所有用户数据都在你自己的 Postgres 里，安全相关的代码你能直接读。把仓库交给 AI 编程工具，它从一个各模块已打通、能跑的产品开始改，而不是对着空工程现编一套账户系统。许可证是 Apache-2.0，不按用户数收费。
 
 [官网](https://www.fornetcode.com/zh) · [在线演示](https://auth.fornetcode.com) · [快速开始](https://www.fornetcode.com/zh/docs/getting-started) · [Star on GitHub](https://github.com/timzaak/herald)
 

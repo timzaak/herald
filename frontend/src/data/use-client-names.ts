@@ -21,3 +21,17 @@ export function useClientNames(realmId: string, enabled = true) {
   )
   return clientNames
 }
+
+/**
+ * Raw client app items for `realmId`, empty while loading or on failure
+ * (same failure semantics and query options as useClientNames, so both
+ * resolve to one cache entry). Consumers degrade on failure — e.g. hide
+ * a picker and fall back — instead of erroring.
+ */
+export function useClientApps(realmId: string, enabled = true) {
+  const { data } = useQuery({
+    ...clientAppsQueryOptions(realmId, { page: 0, pageSize: 100 }),
+    enabled: enabled && !!realmId,
+  })
+  return data?.items ?? []
+}

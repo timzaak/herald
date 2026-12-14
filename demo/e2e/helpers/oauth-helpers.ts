@@ -208,12 +208,14 @@ export async function seedOAuthClientApp(
   options?: {
     appName?: string
     redirectUris?: string[]
+    /** Fixed OAuth client_id; defaults to a generated `oauth-test-*` id. */
+    clientId?: string
   },
   baseUrl: string = BASE_URL,
 ): Promise<SeedOAuthClientAppResult> {
   const appName = options?.appName ?? 'OAuth PKCE Test App'
   const redirectUris = options?.redirectUris ?? ['https://example.com/oauth/callback']
-  const clientId = `oauth-test-${Date.now()}`
+  const clientId = options?.clientId ?? `oauth-test-${Date.now()}`
 
   const response = await request.post(`${baseUrl}/api/client`, {
     data: {

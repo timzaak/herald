@@ -268,7 +268,7 @@
 - `manage` 是唯一具有向下隐含能力的 action，简化权限授予策略
 - 不使用 `admin` action，不引入 `realm.admin:{realm_id}` 等特殊策略
 - 用户修改 profile 和 password 不走权限检查，在业务逻辑层直接处理
-- 角色定义与角色分配记录中的 `client_id` 是管理命名空间/溯源字段，**不构成授权边界**：权限判定按 (realm, principal → role → resource.action) 扁平进行，不读取 client_id，角色一经授予在 Realm 全域生效；角色列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图。Client App 作用域隔离由 API Key 绑定（`docs/prd/integration/api-key-roles.md`）与组织层（`docs/prd/auth/org-authorization.md`）承载
+- 角色定义与角色分配记录中的 `client_id` 是管理命名空间/溯源字段，**不构成授权边界**：权限判定按 (realm, principal → role → resource.action) 扁平进行，不读取 client_id，角色一经授予在 Realm 全域生效；角色列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图。管理控制台创建角色时可在「所属应用」中选择 Client App 命名空间（默认管理控制台；需 `clients.view` 拉取候选列表，缺失时回落控制台命名空间），仅影响管理分组归属，判定语义不变。Client App 作用域隔离由 API Key 绑定（`docs/prd/integration/api-key-roles.md`）与组织层（`docs/prd/auth/org-authorization.md`）承载
 - **自定义权限授予豁免自持**（28a334e6 引入，2026-12-13 产品确认为有意决策）：`resource` 不属于内置平台资源清单的自定义权限在授予时豁免授予方自持，改以 `permissions.manage` 门控；全部授予路径（角色权限挂载 `/api/roles/define`、角色策略挂载 `/api/permission/roles/{roleId}/policies`、用户直接权限分配 `/api/users/{userId}/permissions`、用户角色分配（permission 端点与用户管理服务）、API Key 角色分配）语义一致，单一实现来源为 `policy_semantics::is_builtin_platform_resource` 谓词与共享卫兵 `require_grantor_self_hold`。理由：自定义权限首次授予前无人自持，严格自持使其永远无法授予；内置平台资源永不豁免，防 delegated-admin 借自定义定义绕过自持提权。重开条件：出现经自定义权限授予路径的实际提权滥用
 
 ---
