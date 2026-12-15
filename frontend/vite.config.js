@@ -9,14 +9,16 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
     paraglideVitePlugin({
       project: './project.inlang',
       outdir: './src/paraglide',
       strategy: ['localStorage', 'baseLocale'],
       localStorageKey: 'herald-locale',
-      emitTsDeclarations: true,
+      // Only emit .d.ts during production builds; `vite dev` doesn't read them
+      // and `npm run type-check` runs `scripts/compile-paraglide.mjs` explicitly.
+      emitTsDeclarations: command !== 'serve',
     }),
     tailwindcss(),
     tanstackRouter({
@@ -55,4 +57,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

@@ -9,6 +9,7 @@
 import { Page, Locator, expect } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { BasePage } from './base-page'
+import { escapeRegex, splitPermissionName, openAccessControlTab } from '../helpers/access-control-nav'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
 /**
@@ -96,34 +97,9 @@ export class PermissionsPage extends BasePage {
    * @param realmId Realm ID (defaults to 'admin' for backward compatibility)
    */
   async goto(realmId: string = 'admin'): Promise<void> {
-    // 等待权限加载完成（/api/user/roles 请求）
-    // 这确保侧边栏菜单在权限加载后才显示子菜单项
-    await this.page.waitForResponse(
-      response => response.url().includes('/api/user/roles') && response.status() === 200,
-      { timeout: 10000 }
-    ).catch(() => {
-      // 如果请求已经完成，忽略错误
-      this.logger?.testCode.log('User roles request already completed or timeout, continuing...')
-    })
-
-    // 通过点击侧边栏菜单来导航，模拟真实用户操作
-    // Permissions 是 Authorization 的子菜单，需要先展开
-    // 等待 Authorization 菜单可见
-    const authMenuLink = this.page.locator(SELECTORS.sidebar.menuAuthorization)
-    await authMenuLink.waitFor({ state: 'visible', timeout: 10000 })
-
-    // 点击 Authorization 菜单以展开子菜单
-    // 由于菜单初始状态可能是关闭的，我们需要检查并确保它已展开
-    // 双击以确保菜单展开（第一次点击关闭，第二次点击打开）
-    await authMenuLink.click()
-    await this.page.waitForTimeout(300)
-    await authMenuLink.click()
-    await this.page.waitForTimeout(500)
-
-    // 等待 Permissions 菜单项可见（权限加载完成后才显示）
-    const permissionsMenuLink = this.page.locator(SELECTORS.sidebar.menuPermissions)
-    await permissionsMenuLink.waitFor({ state: 'visible', timeout: 10000 })
-    await this.smartClick(permissionsMenuLink)
+    // 侧边栏入口默认落在 Roles Tab，导航并切换到 Permissions Tab
+    const permissionsTab = this.page.locator(SELECTORS.accessControl.tabPermissions)
+    await openAccessControlTab(this, this.logger, permissionsTab)
 
     // 等待页面加载完成
     await this.waitForReady()
@@ -228,13 +204,27 @@ export class PermissionsPage extends BasePage {
   }
 
   /**
-   * Find permission row in table by name
+   * Find permission chip in resource-grouped table by full name ("resource.action")
    *
    * @param name Permission name to search for
-   * @returns Row locator
+   * @returns Chip locator (or row fallback for non-dotted names)
    */
   findPermissionRow(name: string): Locator {
-    return this.table.locator(`tr:has-text("${name}")`).first()
+    const parsed = splitPermissionName(name)
+    if (!parsed) {
+      return this.table.locator(`tr:has-text("${name}")`).first()
+    }
+    const resourceRow = this.table.locator(
+      `[data-testid="permission-resource-row-${parsed.resource}"]`
+    )
+    return resourceRow
+      .locator('[data-testid^="permission-chip-"]')
+      .filter({
+        has: this.page.locator('span.font-mono', {
+          hasText: new RegExp(`^${escapeRegex(parsed.action)}$`),
+        }),
+      })
+      .first()
   }
 
   /**
@@ -430,23 +420,50 @@ export class PermissionsPage extends BasePage {
   /**
    * Check if built-in badge is visible for a permission
    *
+   * In the resource-grouped layout, a Built-in badge renders in the resource cell
+   * when all permissions under that resource are built-in, and inside each chip's
+   * tooltip for mixed (built-in + custom) resources.
+   *
    * @param name Permission name
    */
   async hasBuiltInBadge(name: string): Promise<boolean> {
-    const row = this.findPermissionRow(name)
-    const badge = row.locator('[data-testid="builtin-badge"], [data-testid="built-in-badge"]')
-    return await this.isVisible(badge)
+    const chip = this.findPermissionRow(name)
+    if (!(await this.isVisible(chip))) return false
+
+    const parsed = splitPermissionName(name)
+    if (parsed) {
+      const resourceRow = this.table.locator(
+        `[data-testid="permission-resource-row-${parsed.resource}"]`
+      )
+      const rowBadge = resourceRow.locator(
+        '[data-testid="builtin-badge"], [data-testid="built-in-badge"]'
+      )
+      if (await this.isVisible(rowBadge)) return true
+    }
+
+    // Fallback for mixed resources: hover the chip to reveal its tooltip badge
+    await chip.hover()
+    const tooltipBadge = this.page
+      .locator('[data-slot="tooltip-content"], [role="tooltip"]')
+      .locator('[data-testid="builtin-badge"], [data-testid="built-in-badge"]')
+      .first()
+    try {
+      await tooltipBadge.waitFor({ state: 'visible', timeout: 2000 })
+      return true
+    } catch {
+      return false
+    }
   }
 
   /**
    * Get permission count from table
    *
-   * @returns Number of permission rows
+   * @returns Number of permission chips
    */
   async getPermissionCount(): Promise<number> {
     await expect(this.table).toBeVisible()
-    const rows = this.table.getByRole('row')
-    return await rows.count()
+    const chips = this.table.locator('[data-testid^="permission-chip-"]')
+    return await chips.count()
   }
 
   /**

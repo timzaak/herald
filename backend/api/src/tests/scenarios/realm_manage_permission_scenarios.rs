@@ -1,7 +1,3 @@
-// =============================================================================
-// Realm Manage Permission Scenario Tests
-// =============================================================================
-//
 // Verifies that the refactored permission model enforces realm.manage as the
 // sole permission governing realm CRUD operations in the admin realm, that
 // realm.view alone cannot create or update realms, and that legacy permissions
@@ -20,8 +16,6 @@
 //   POST /api/realms                       — requires realm.manage
 //   PUT  /api/realms/{realmId}             — self-realm only, requires settings.manage
 //   GET  /api/realms                       — requires realm.view (admin realm only)
-//
-// =============================================================================
 
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -33,10 +27,6 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
-
-// =============================================================================
-// Helper: grant a single permission to a user via a dedicated role
-// =============================================================================
 
 /// Creates a role with a single permission and assigns it to the user.
 ///
@@ -95,10 +85,6 @@ async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &st
         .await;
 }
 
-// =============================================================================
-// Scenario 1: realm.manage grants realm creation in admin realm (US-AR-001, US-AR-004)
-// =============================================================================
-
 /// User Story: docs/user-stories/core/admin-realm.md — Story 1 (US-AR-001)
 /// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
 /// Covers: User with realm.manage permission can create a new realm
@@ -154,10 +140,6 @@ async fn test_scenario_realm_manage_grants_create_in_admin_realm(ctx: &mut TestC
     );
 }
 
-// =============================================================================
-// Scenario 2: realm.view alone cannot create realms (US-AR-004)
-// =============================================================================
-
 /// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
 /// Covers: User with ONLY realm.view permission cannot create realms
 ///
@@ -211,10 +193,6 @@ async fn test_scenario_realm_view_cannot_create(ctx: &mut TestContext) {
         "User with only realm.view should get 403 Forbidden when creating realm"
     );
 }
-
-// =============================================================================
-// Scenario 3: cross-realm update is NOT allowed even with realm.manage (US-AR-001)
-// =============================================================================
 
 /// User Story: docs/user-stories/core/admin-realm.md — Story 1 (US-AR-001)
 /// Covers: Even Super Admin (realm.manage) cannot update another realm's metadata
@@ -298,10 +276,6 @@ async fn test_scenario_realm_manage_cannot_update_other_realm(ctx: &mut TestCont
         "Cross-realm editing should be forbidden even with realm.manage — only self-realm editing with settings.manage is allowed"
     );
 }
-
-// =============================================================================
-// Scenario 4: realm.view alone cannot update another realm (US-AR-001, US-AR-004)
-// =============================================================================
 
 /// User Story: docs/user-stories/core/admin-realm.md — Story 1 (US-AR-001)
 /// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
@@ -389,10 +363,6 @@ async fn test_scenario_realm_view_cannot_update_other_realm(ctx: &mut TestContex
     );
 }
 
-// =============================================================================
-// Scenario 5: no legacy realm.admin permission in RBAC init (US-BP-001)
-// =============================================================================
-
 /// User Story: docs/user-stories/core/builtin-protection.md (US-BP-001)
 /// Covers: Legacy permissions (realm.admin, realm.admin:{realm_id}) are not
 ///   present in role_policies after RBAC initialization
@@ -435,10 +405,6 @@ async fn test_scenario_no_realm_admin_in_rbac_init(ctx: &mut TestContext) {
         "No policy with resource matching 'realm.admin:*' should exist — legacy pattern has been removed"
     );
 }
-
-// =============================================================================
-// Scenario 6: no legacy realm.create action in RBAC init (US-AR-004)
-// =============================================================================
 
 /// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
 /// Covers: Legacy permission 'realm.create' is absent from RBAC init;
@@ -483,4 +449,65 @@ async fn test_scenario_no_realm_create_in_rbac_init(ctx: &mut TestContext) {
             "Policy with action='manage' on resource='realm' MUST exist in admin realm — this is the new permission that replaces legacy realm.create"
         );
     }
+}
+
+/// Regression: builtin `user` role must NOT receive `points.view` during RBAC init.
+///
+/// WHY: `points.view` is an admin realm-wide read authority (cross-user wallets,
+/// transactions, buckets, stats, and MCP admin tools). Regular users read their
+/// own points via `/api/user/*` (token scope + caller identity pinning).
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_scenario_user_role_has_no_points_view_in_rbac_init(ctx: &mut TestContext) {
+    let user_role_perm_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM role_permissions rp
+         JOIN roles r ON r.id = rp.role_id
+         WHERE r.realm_id = $1 AND r.name = 'user' AND r.is_builtin = true",
+    )
+    .bind(&ctx._realm_id)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("Failed to query user role permissions");
+
+    assert_eq!(
+        user_role_perm_count, 0,
+        "Builtin `user` role must not have any default role_permissions (points.view is admin-only)"
+    );
+
+    let user_role_policy_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM role_policies rp
+         JOIN roles r ON r.id = rp.role_id
+         WHERE r.realm_id = $1 AND r.name = 'user' AND r.is_builtin = true",
+    )
+    .bind(&ctx._realm_id)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("Failed to query user role policies");
+
+    assert_eq!(
+        user_role_policy_count, 0,
+        "Builtin `user` role must not have any default role_policies (points.view is admin-only)"
+    );
+
+    let admin_points_view_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM role_policies rp
+         JOIN roles r ON r.id = rp.role_id
+         WHERE r.realm_id = $1
+           AND r.name = 'realm-admin'
+           AND r.is_builtin = true
+           AND rp.resource = 'points'
+           AND rp.action = 'view'",
+    )
+    .bind(&ctx._realm_id)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("Failed to query realm-admin points.view policy");
+
+    assert_eq!(
+        admin_points_view_count, 1,
+        "Builtin `realm-admin` role must still carry points.view"
+    );
 }

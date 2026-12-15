@@ -9,6 +9,7 @@
 import { Page, Locator, expect, type Response } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { BasePage } from './base-page'
+import { escapeRegex, splitPermissionName, openAccessControlTab } from '../helpers/access-control-nav'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
 /**
@@ -37,7 +38,11 @@ export class RolesPage extends BasePage {
   // Selectors
   readonly container: Locator
   readonly heading: Locator
-  readonly table: Locator
+  readonly workspace: Locator
+  readonly roleList: Locator
+  readonly detailPanel: Locator
+  readonly permissionMatrix: Locator
+  readonly saveBar: Locator
   readonly addButton: Locator
   readonly dialog: Locator
   readonly dialogTitle: Locator
@@ -50,7 +55,6 @@ export class RolesPage extends BasePage {
   readonly dialogSubmitButton: Locator // Generic submit button for delete confirmation
   readonly dialogCancelButton: Locator
   readonly descriptionInput: Locator // Alias for edit mode
-  readonly permissionsDialog: Locator // Role permissions dialog (stays open on save errors)
 
   private createdRoles: string[] = [] // Track created roles for cleanup
   private realmId = 'admin'
@@ -60,7 +64,11 @@ export class RolesPage extends BasePage {
     this.logger = logger
     this.container = page.locator(SELECTORS.roles.container)
     this.heading = page.locator(SELECTORS.roles.heading)
-    this.table = page.locator(SELECTORS.roles.table)
+    this.workspace = page.locator(SELECTORS.roles.workspace)
+    this.roleList = page.locator(SELECTORS.roles.list)
+    this.detailPanel = page.locator(SELECTORS.roles.detailPanel)
+    this.permissionMatrix = page.locator(SELECTORS.roles.permissionMatrix)
+    this.saveBar = page.locator(SELECTORS.roles.saveBar)
     this.addButton = page.locator(SELECTORS.roles.addButton)
 
     // Create dialog selectors
@@ -77,8 +85,9 @@ export class RolesPage extends BasePage {
     this.editSubmitButton = page.locator('[data-testid="role-edit-submit-button"]')
 
     // Generic dialog submit button (for delete confirmation, etc.)
-    // Use multiple fallback selectors to handle different naming conventions
-    this.dialogSubmitButton = page.locator([
+    // Scope to the open dialog so text fallbacks (e.g. "Delete") don't collide
+    // with the Delete button in the background RolesWorkspace detail panel.
+    this.dialogSubmitButton = this.dialog.locator([
       '[data-testid="dialog-submit-button"]',              // Generic naming
       '[data-testid="confirm-delete-button"]',              // Old naming
       '[data-testid="role-delete-confirm-button"]',         // ✅ Actual frontend selector
@@ -89,7 +98,7 @@ export class RolesPage extends BasePage {
 
     // Common dialog selectors
     // Try multiple possible selectors for cancel button (fallbacks for different dialog implementations)
-    this.dialogCancelButton = page.locator([
+    this.dialogCancelButton = this.dialog.locator([
       '[data-testid="dialog-cancel-button"]',
       '[data-testid="role-edit-cancel-button"]',
       'button:has-text("Cancel")',
@@ -98,9 +107,6 @@ export class RolesPage extends BasePage {
 
     // Aliases for convenience
     this.descriptionInput = this.editDescriptionInput // Alias for edit mode
-
-    // Role permissions dialog
-    this.permissionsDialog = page.locator('[data-testid="role-permissions-dialog"]')
   }
 
   /**
@@ -110,34 +116,8 @@ export class RolesPage extends BasePage {
    */
   async goto(realmId: string = 'admin'): Promise<void> {
     this.realmId = realmId
-    // 等待权限加载完成（/api/user/roles 请求）
-    // 这确保侧边栏菜单在权限加载后才显示子菜单项
-    await this.page.waitForResponse(
-      response => response.url().includes('/api/user/roles') && response.status() === 200,
-      { timeout: 10000 }
-    ).catch(() => {
-      // 如果请求已经完成，忽略错误
-      this.logger?.testCode.log('User roles request already completed or timeout, continuing...')
-    })
-
-    // 通过点击侧边栏菜单来导航，模拟真实用户操作
-    // Roles 是 Authorization 的子菜单，需要先展开
-    // 等待 Authorization 菜单可见
-    const authMenuLink = this.page.locator(SELECTORS.sidebar.menuAuthorization)
-    await authMenuLink.waitFor({ state: 'visible', timeout: 10000 })
-
-    // 点击 Authorization 菜单以展开子菜单
-    // 由于菜单初始状态可能是关闭的，我们需要检查并确保它已展开
-    // 双击以确保菜单展开（第一次点击关闭，第二次点击打开）
-    await authMenuLink.click()
-    await this.page.waitForTimeout(300)
-    await authMenuLink.click()
-    await this.page.waitForTimeout(500)
-
-    // 等待 Roles 菜单项可见（权限加载完成后才显示）
-    const rolesMenuLink = this.page.locator(SELECTORS.sidebar.menuRoles)
-    await rolesMenuLink.waitFor({ state: 'visible', timeout: 10000 })
-    await this.smartClick(rolesMenuLink)
+    const rolesTab = this.page.locator(SELECTORS.accessControl.tabRoles)
+    await openAccessControlTab(this, this.logger, rolesTab)
 
     // 等待页面加载完成
     await this.waitForReady()
@@ -149,7 +129,7 @@ export class RolesPage extends BasePage {
   async waitForReady(): Promise<void> {
     await expect(this.container).toBeVisible()
     await expect(this.heading).toBeVisible()
-    await expect(this.table).toBeVisible()
+    await expect(this.workspace).toBeVisible()
   }
 
   /**
@@ -209,9 +189,9 @@ export class RolesPage extends BasePage {
       this.smartClick(this.createSubmitButton)
     ])
 
-    // Wait for data table to refresh using role-based selectors
-    const dataRows = this.table.getByRole('row').filter({ hasText: /.+/ })
-    await expect(dataRows.first()).toBeVisible({ timeout: 5000 })
+    await expect(
+      this.roleList.locator('[data-testid^="role-list-item-"]').first()
+    ).toBeVisible({ timeout: 5000 })
 
     this.logger?.testCode.log('✓ Role form submitted successfully')
   }
@@ -241,23 +221,46 @@ export class RolesPage extends BasePage {
   }
 
   /**
-   * Find role row in table by name
+   * Find role item in the left workspace list by exact name
    *
    * @param name Role name to search for
-   * @returns Row locator
+   * @returns Role list item locator
    */
   findRoleRow(name: string): Locator {
-    return this.table.locator(`tr:has-text("${name}")`).first()
+    return this.roleList
+      .locator('[data-testid^="role-list-item-"]')
+      .filter({
+        has: this.page.locator('span.font-medium', {
+          hasText: new RegExp(`^${escapeRegex(name)}$`),
+        }),
+      })
+      .first()
   }
 
   /**
-   * Check if role exists in table
+   * Select a role in the left list and wait for its detail panel to show it
+   *
+   * @param name Role name
+   */
+  async selectRole(name: string): Promise<void> {
+    const item = this.findRoleRow(name)
+    await expect(item).toBeVisible({ timeout: 10000 })
+    if ((await item.getAttribute('aria-current')) !== 'true') {
+      await this.smartClick(item)
+    }
+    await expect(
+      this.detailPanel.locator('h2', { hasText: new RegExp(`^${escapeRegex(name)}$`) })
+    ).toBeVisible({ timeout: 10000 })
+  }
+
+  /**
+   * Check if role exists in list
    *
    * @param name Role name to check
    */
   async roleExists(name: string): Promise<boolean> {
-    const row = this.findRoleRow(name)
-    return await this.isVisible(row)
+    const item = this.findRoleRow(name)
+    return await this.isVisible(item)
   }
 
   /**
@@ -266,11 +269,9 @@ export class RolesPage extends BasePage {
    * @param name Role name
    */
   async clickEditRole(name: string): Promise<void> {
-    const row = this.findRoleRow(name)
-    await expect(row).toBeVisible()
+    await this.selectRole(name)
 
-    // Use starts-with selector to match buttons with any ID suffix
-    const editButton = row.locator('[data-testid^="role-edit-button-"]').first()
+    const editButton = this.detailPanel.locator('[data-testid^="role-edit-button-"]').first()
     await this.smartClick(editButton)
 
     await expect(this.dialog).toBeVisible()
@@ -317,8 +318,9 @@ export class RolesPage extends BasePage {
       this.smartClick(this.editSubmitButton)
     ])
 
-    // Wait for data table to refresh using role-based selectors
-    await expect(this.table.getByRole('row').first()).toBeVisible({ timeout: 5000 })
+    await expect(
+      this.roleList.locator('[data-testid^="role-list-item-"]').first()
+    ).toBeVisible({ timeout: 5000 })
 
     this.logger?.testCode.log(`✓ Role edited successfully: ${name}`)
   }
@@ -329,11 +331,9 @@ export class RolesPage extends BasePage {
    * @param name Role name
    */
   async clickDeleteRole(name: string): Promise<void> {
-    const row = this.findRoleRow(name)
-    await expect(row).toBeVisible()
+    await this.selectRole(name)
 
-    // Use starts-with selector to match buttons with any ID suffix
-    const deleteButton = row.locator('[data-testid^="role-delete-button-"]').first()
+    const deleteButton = this.detailPanel.locator('[data-testid^="role-delete-button-"]').first()
     await this.smartClick(deleteButton)
 
     await expect(this.dialog).toBeVisible()
@@ -350,8 +350,9 @@ export class RolesPage extends BasePage {
       this.smartClick(this.dialogSubmitButton)
     ])
 
-    // Wait for data table to refresh using role-based selectors
-    await expect(this.table.getByRole('row').first()).toBeVisible({ timeout: 5000 })
+    await expect(
+      this.roleList.locator('[data-testid^="role-list-item-"]').first()
+    ).toBeVisible({ timeout: 5000 })
   }
 
   /**
@@ -394,14 +395,14 @@ export class RolesPage extends BasePage {
   }
 
   /**
-   * Get role count from table
+   * Get role count from list
    *
-   * @returns Number of role rows
+   * @returns Number of role items
    */
   async getRoleCount(): Promise<number> {
-    await expect(this.table).toBeVisible()
-    const rows = this.table.getByRole('row')
-    return await rows.count()
+    await expect(this.roleList).toBeVisible()
+    const items = this.roleList.locator('[data-testid^="role-list-item-"]')
+    return await items.count()
   }
 
   /**
@@ -410,13 +411,11 @@ export class RolesPage extends BasePage {
    * @param name Role name
    */
   async isDeleteButtonDisabled(name: string): Promise<boolean> {
-    const row = this.findRoleRow(name)
-    await expect(row).toBeVisible()
+    await this.selectRole(name)
 
-    // Use starts-with selector to match buttons with any ID suffix
-    const deleteButton = row.locator('[data-testid^="role-delete-button-"]').first()
+    const deleteButton = this.detailPanel.locator('[data-testid^="role-delete-button-"]').first()
 
-    // Check if button is hidden (not rendered)
+    // Check if button is hidden (not rendered for built-in roles)
     const count = await deleteButton.count()
     if (count === 0) return true
 
@@ -461,23 +460,23 @@ export class RolesPage extends BasePage {
   }
 
   /**
-   * Click "Permissions" button for a role
+   * Select a role to view and edit its inline permission matrix.
+   *
+   * Kept as `clickPermissionsButton` for backward compatibility with existing
+   * specs.
    *
    * @param name Role name
    */
   async clickPermissionsButton(name: string): Promise<void> {
-    const row = this.findRoleRow(name)
-    await expect(row).toBeVisible()
+    const item = this.findRoleRow(name)
+    await expect(item).toBeVisible({ timeout: 10000 })
 
-    // Use starts-with selector to match buttons with any ID suffix
-    const permissionsButton = row.locator('[data-testid^="role-permissions-button-"]').first()
-    const buttonTestId = await permissionsButton.getAttribute('data-testid')
-    const roleId = buttonTestId?.replace(/^role-permissions-button-/, '')
+    const itemTestId = await item.getAttribute('data-testid')
+    const roleId = itemTestId?.replace(/^role-list-item-/, '')
     if (!roleId) throw new Error(`Could not resolve role id for "${name}"`)
 
     const allPermissionsPath = `/api/permission/define`
-    const rolePermissionsPath =
-      `/api/roles/define/${roleId}/permissions`
+    const rolePermissionsPath = `/api/roles/define/${roleId}/permissions`
     const matchesGet = (response: Response, path: string) =>
       response.request().method() === 'GET' && new URL(response.url()).pathname === path
     let allPermissionsRequested = false
@@ -498,10 +497,14 @@ export class RolesPage extends BasePage {
 
     let loadedRolePermissions: Response | null = null
     try {
-      await this.smartClick(permissionsButton)
+      if ((await item.getAttribute('aria-current')) !== 'true') {
+        await this.smartClick(item)
+      }
 
-      const dialog = this.page.locator('[data-testid="role-permissions-dialog"]')
-      await expect(dialog).toBeVisible()
+      await expect(
+        this.detailPanel.locator('h2', { hasText: new RegExp(`^${escapeRegex(name)}$`) })
+      ).toBeVisible({ timeout: 10000 })
+      await expect(this.permissionMatrix).toBeVisible({ timeout: 10000 })
 
       const pendingResponses: Promise<Response | null>[] = []
       if (allPermissionsRequested) pendingResponses.push(allPermissionsResponse)
@@ -517,25 +520,19 @@ export class RolesPage extends BasePage {
         if (matchesGet(response, rolePermissionsPath)) loadedRolePermissions = response
       }
 
-      // The dialog mounts before the permissions queries resolve; both panes
-      // render only once the catalog loads, so they are the readiness signal.
       await expect(
-        dialog.locator('[data-testid="permission-available-pane"]')
-      ).toBeVisible()
-      await expect(
-        dialog.locator('[data-testid="permission-selected-pane"]')
-      ).toBeVisible()
+        this.permissionMatrix.locator('button[data-testid^="matrix-permission-"]').first()
+      ).toBeVisible({ timeout: 10000 })
+
       if (loadedRolePermissions) {
         const body = await loadedRolePermissions.json()
         const raw = Array.isArray(body) ? body : body.data ?? body.items ?? []
         const assigned: { id?: string }[] = Array.isArray(raw) ? raw : []
         for (const permission of assigned) {
           if (permission.id) {
-            // Assignment state is pane residence: assigned permissions live in
-            // the selected pane (row checkboxes are move-marks, not state).
             await expect(
-              this.getPermissionItemById(permission.id, 'selected')
-            ).toBeVisible()
+              this.permissionMatrix.locator(`[data-testid="matrix-permission-${permission.id}"]`)
+            ).toHaveAttribute('aria-checked', 'true')
           }
         }
       }
@@ -545,159 +542,98 @@ export class RolesPage extends BasePage {
   }
 
   /**
-   * Get a transfer pane locator
-   *
-   * @param pane 'available' (unassigned permissions) or 'selected' (assigned)
+   * Locate a permission toggle button inside the inline permission matrix by
+   * full permission name ("resource.action").
    */
-  getPermissionPane(pane: 'available' | 'selected'): Locator {
-    return this.page.locator(`[data-testid="permission-${pane}-pane"]`)
-  }
-
-  /**
-   * Get a permission item row by permission ID within a pane
-   * Note: Frontend uses permission.id, not permission.name
-   *
-   * @param permissionId Permission ID (UUID)
-   * @param pane Pane the item is expected in ('available' | 'selected')
-   */
-  getPermissionItemById(permissionId: string, pane: 'available' | 'selected'): Locator {
-    return this.getPermissionPane(pane).locator(
-      `[data-testid="permission-item-${permissionId}"]`
-    )
-  }
-
-  /**
-   * Get a permission item row by permission name within a pane
-   * Substring match, so `.first()` picks the first candidate row
-   *
-   * @param permissionName Permission name
-   * @param pane Pane the item is expected in ('available' | 'selected')
-   */
-  getPermissionItemByName(permissionName: string, pane: 'available' | 'selected'): Locator {
-    return this.getPermissionPane(pane)
-      .locator('[data-testid^="permission-item-"]')
-      .filter({ hasText: permissionName })
+  getMatrixPermissionButton(permissionName: string): Locator {
+    const parsed = splitPermissionName(permissionName)
+    if (!parsed) {
+      return this.permissionMatrix
+        .locator('button[data-testid^="matrix-permission-"]')
+        .filter({ hasText: permissionName })
+        .first()
+    }
+    return this.permissionMatrix
+      .locator(`[data-testid="matrix-resource-${parsed.resource}"]`)
+      .locator('button[data-testid^="matrix-permission-"]')
+      .filter({
+        has: this.page.locator('span', {
+          hasText: new RegExp(`^${escapeRegex(parsed.action)}$`),
+        }),
+      })
       .first()
   }
 
   /**
-   * Get permission checkbox locator by permission name
-   * Searches for the checkbox within a permission item containing the name
-   * Note: in the transfer dialog the row checkbox is a move-mark (selects the
-   * item for the → / ← buttons), not the assignment state itself
+   * Toggle a permission in the inline permission matrix to the desired state.
+   * Idempotent: if already in the desired state, no click is performed.
    *
-   * @param permissionName Permission name
-   */
-  getPermissionCheckboxByName(permissionName: string): Locator {
-    // Find the permission item div by name, then get the checkbox within it
-    return this.page.locator(`[data-testid^="permission-item-"]`).filter({ hasText: permissionName }).locator('[data-testid^="permission-checkbox-"]').first()
-  }
-
-  /**
-   * Assign/unassign a permission for a role via the transfer dialog.
-   *
-   * The dialog is a classic transfer (shuttle): checking a row checkbox only
-   * marks the item; the → / ← buttons perform the actual move between the
-   * Available and Selected panes. An item already in the target pane is an
-   * idempotent no-op (roles persist across demo runs in shared realms).
-   *
-   * @param permissionName Permission name
-   * @param checked true = move into Selected (assign), false = move back to Available (unassign)
+   * @param permissionName Permission name ("resource.action")
+   * @param checked true = assign, false = unassign
    */
   async setPermission(permissionName: string, checked: boolean): Promise<void> {
-    const target: 'available' | 'selected' = checked ? 'selected' : 'available'
-    const opposite: 'available' | 'selected' = checked ? 'available' : 'selected'
-    const itemInSourcePane = this.getPermissionItemByName(permissionName, opposite)
+    const button = this.getMatrixPermissionButton(permissionName)
+    await expect(button).toBeVisible({ timeout: 10000 })
 
-    if ((await itemInSourcePane.count()) === 0) {
-      // Not in the source pane: either already in the target pane (prior-run
-      // persistence — nothing to move) or genuinely absent (fail loud)
-      if ((await this.getPermissionItemByName(permissionName, target).count()) > 0) return
-      throw new Error(`Permission "${permissionName}" not found in either transfer pane`)
-    }
+    const current = (await button.getAttribute('aria-checked')) === 'true'
+    if (current === checked) return
 
-    // Scope the checkbox to the already-resolved source-pane row so a name
-    // that is a substring of another permission's name cannot match the
-    // wrong pane's row
-    const checkbox = itemInSourcePane.locator('[data-testid^="permission-checkbox-"]')
-    await this.setCheckbox(checkbox, true)
-    const moveButton = this.page.locator(
-      checked
-        ? '[data-testid="permission-move-right"]'
-        : '[data-testid="permission-move-left"]'
-    )
-    await this.smartClick(moveButton)
-
-    // The moved item must land in the target pane — pane residence is the
-    // assignment state the dialog's Save persists
-    await expect(this.getPermissionItemByName(permissionName, target)).toBeVisible()
+    await this.smartClick(button)
+    await expect(button).toHaveAttribute('aria-checked', String(checked))
   }
 
   /**
-   * Check if a permission's checkbox is disabled (built-in permission locked
-   * on a built-in role, or the whole dialog disabled while saving)
+   * Check if a permission's toggle button is disabled (built-in permission
+   * locked on a built-in role, read-only user, or saving in progress)
    *
    * @param permissionName Permission name
    */
   async isPermissionCheckboxDisabled(permissionName: string): Promise<boolean> {
-    const checkbox = this.getPermissionCheckboxByName(permissionName)
+    const button = this.getMatrixPermissionButton(permissionName)
 
-    // Check if checkbox exists
-    const count = await checkbox.count()
+    const count = await button.count()
     if (count === 0) return true
 
-    return await checkbox.isDisabled()
+    return await button.isDisabled()
   }
 
   /**
-   * Check if a permission is assigned to the role.
-   * Assignment state is pane residence: an assigned permission's item row
-   * lives in the Selected pane.
+   * Check if a permission is assigned to the currently selected role.
    *
    * @param permissionName Permission name
    */
   async isPermissionChecked(permissionName: string): Promise<boolean> {
-    // isVisible() is false for a zero-match locator, so no count() guard needed
-    return await this.getPermissionItemByName(permissionName, 'selected').isVisible()
+    const button = this.getMatrixPermissionButton(permissionName)
+    if ((await button.count()) === 0) return false
+    return (await button.getAttribute('aria-checked')) === 'true'
   }
 
   async savePermissions(): Promise<void> {
-    const saveButton = this.page.locator('[data-testid="role-permissions-save-button"]')
-    const dialog = this.page.locator('[data-testid="role-permissions-dialog"]')
-
-    // The Save button is only enabled when the permissions form has an unsaved
-    // change. When the requested permission was already bound in a prior run
-    // (the role persists across demo runs in the shared realm), toggling it on
-    // is a no-op and Save stays disabled. Treat that as idempotent success:
-    // close the dialog via Cancel and return, rather than timing out.
-    const enabled = await saveButton.isEnabled().catch(() => false)
-    if (!enabled) {
-      await this.cancelPermissions()
+    // The inline save bar only renders when there are unsaved changes.
+    // If toggling was an idempotent no-op (already persisted from a prior run),
+    // treat that as idempotent success.
+    const hasUnsavedChanges = await this.saveBar.isVisible().catch(() => false)
+    if (!hasUnsavedChanges) {
       return
     }
 
+    const saveButton = this.page.locator(SELECTORS.roles.savePermissionsButton)
     await Promise.all([
-      dialog.waitFor({ state: 'hidden', timeout: 10000 }),
+      this.saveBar.waitFor({ state: 'hidden', timeout: 10000 }),
       this.smartClick(saveButton),
     ])
-
-    await expect(this.table.getByRole('row').first()).toBeVisible({ timeout: 5000 })
   }
 
   /**
-   * Click Save on the role permissions dialog WITHOUT asserting that the
-   * dialog closes, and return the assign API response.
+   * Click Save on the inline permission matrix WITHOUT asserting that the
+   * save bar disappears, and return the assign API response.
    *
    * Negative-path counterpart of savePermissions(): when the backend rejects
-   * the grant (e.g. the 8c7b3aa8 guard on
-   * POST /api/roles/define/{roleId}/permissions returns 403 because
-   * the caller does not hold the permission being granted), the frontend only
-   * toasts the error and keeps the dialog open, so waiting for the dialog to
-   * hide would time out. Callers assert on the returned response and on the
-   * dialog remaining open.
+   * the grant (e.g. 403), the frontend toasts the error and keeps the save bar
+   * visible with unsaved changes intact.
    */
   async clickSavePermissions(): Promise<Response> {
-    const saveButton = this.page.locator('[data-testid="role-permissions-save-button"]')
+    const saveButton = this.page.locator(SELECTORS.roles.savePermissionsButton)
     await expect(saveButton).toBeEnabled()
 
     const assignResponse = this.page.waitForResponse(
@@ -714,11 +650,12 @@ export class RolesPage extends BasePage {
   }
 
   async cancelPermissions(): Promise<void> {
-    const cancelButton = this.page.locator('[data-testid="role-permissions-cancel-button"]')
-    await this.smartClick(cancelButton)
-
-    const dialog = this.page.locator('[data-testid="role-permissions-dialog"]')
-    await expect(dialog).toBeHidden()
+    // Reset any unsaved matrix edits; no-op when there are no unsaved changes.
+    if (await this.saveBar.isVisible().catch(() => false)) {
+      const resetButton = this.page.locator(SELECTORS.roles.resetPermissionsButton)
+      await this.smartClick(resetButton)
+      await expect(this.saveBar).toBeHidden()
+    }
   }
 
   /**

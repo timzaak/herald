@@ -106,6 +106,7 @@ pub use admin::admin_router_with_middleware;
         crate::admin::admin_users::types::UserPermissionsResponse,
         crate::admin::admin_users::types::DirectPermissionRequest,
         crate::admin::admin_users::types::EffectivePermission,
+        crate::admin::admin_users::types::EffectivePermissionSource,
         crate::admin::admin_users::types::EffectivePermissionsResponse,
         crate::permission::role_policies::PolicyResponse,
         crate::permission::role_policies::RolePoliciesResponse,

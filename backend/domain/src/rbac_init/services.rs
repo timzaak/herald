@@ -168,33 +168,10 @@ where
                 .await?;
         }
 
-        // 4. user 角色的基本权限（允许查看自己的积分）
-        // 用户修改自己的 profile 和 password 不需要权限检查（在业务逻辑层处理）
-        let user_permissions = vec![("points.view", "View own points balance")];
-        // Note: `points.view` 是唯一读权限点——管理端跨用户读取同样由它门控；
-        // 普通用户受 admin-console 会话类型限制，只能走 /api/user/* 自查端点。
-
-        for (name, description) in user_permissions {
-            let (resource, action) = parse_permission(name).map_err(|e| {
-                CoreError::InternalServerError(format!("Failed to parse permission: {}", e))
-            })?;
-
-            let permission = self
-                .permission_repository
-                .create_permission(CreatePermissionRequest {
-                    realm_id: request.realm_id.clone(),
-                    name: name.to_string(),
-                    resource: resource.to_string(),
-                    action: action.to_string(),
-                    description: Some(description.to_string()),
-                    is_builtin: true,
-                })
-                .await?;
-
-            self.role_permission_repository
-                .assign_permission_to_role(user_role.id, permission.id)
-                .await?;
-        }
+        // 4. user 角色不绑定任何默认权限或策略
+        // 普通用户自查本人积分走 /api/user/*（Token Scope + 身份钉定本人），
+        // 修改自己的 profile 和 password 同样在业务逻辑层处理，无需 RBAC 权限。
+        // points.view 仅作为管理端全 Realm 只读权限授予 realm-admin / 自定义只读角色。
 
         // 5. 为 realm-admin 角色添加权限策略
 
@@ -251,28 +228,6 @@ where
                 resource = %resource,
                 action = %action,
                 "Policy added successfully"
-            );
-        }
-
-        // 5. 为 user 角色添加基本策略
-        // 用户修改自己的 profile 和 password 在业务逻辑层处理，不需要权限检查
-        let user_policies: Vec<(&str, &str)> = vec![("points", "view")];
-
-        for (resource, action) in user_policies {
-            self.role_policy_repository
-                .create_policy(crate::rbac_init::CreateRolePolicyRequest {
-                    realm_id: request.realm_id.clone(),
-                    role_id: user_role.id,
-                    resource: resource.to_string(),
-                    action: action.to_string(),
-                })
-                .await?;
-
-            tracing::info!(
-                realm_id = %request.realm_id,
-                resource = %resource,
-                action = %action,
-                "User role policy added successfully"
             );
         }
 

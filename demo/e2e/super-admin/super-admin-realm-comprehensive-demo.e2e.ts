@@ -303,9 +303,6 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
 
   /**
    * Test 4: Edit Existing Realm Name (US-AR-001 extension)
-   *
-   * This test was previously skipped due to selector issues.
-   * Now using the correct selector from RealmsPage.
    */
   test('Edit Existing Realm Name', async ({ realmsPage, loginPage, testStartTime, demoLogger }) => {
     // Setup: Login and navigate
@@ -404,9 +401,6 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
 
   /**
    * Test 6: Realm List Pagination Functionality - Comprehensive Test
-   *
-   * This test was previously skipped due to performance issues.
-   * Now optimized to create fewer realms (10 instead of 25) for testing.
    */
   test('Realm List Pagination Functionality - Comprehensive Test', async ({ realmsPage, loginPage, testStartTime, demoLogger }) => {
     // Setup: Login and navigate
@@ -474,9 +468,6 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
 
   /**
    * Test 7: Realm List Search Functionality - Comprehensive Test
-   *
-   * This test was previously skipped.
-   * Now implemented to test various search scenarios.
    */
   test('Realm List Search Functionality - Comprehensive Test', async ({ realmsPage, loginPage, demoLogger }) => {
     // Setup: Login and navigate
@@ -545,9 +536,6 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
 
   /**
    * Test 8: Realm List Sorting Functionality - Comprehensive Test
-   *
-   * This test was previously skipped.
-   * Now implemented to test sorting on all columns.
    */
   test('Realm List Sorting Functionality - Comprehensive Test', async ({ realmsPage, loginPage, demoLogger }) => {
     // Setup: Login and navigate
@@ -665,13 +653,13 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
         testRealmId
       )
 
-      // Verify login succeeded. Route refactor: the admin console moved to the
-      // top-level /manage (no realm prefix), so we assert the dashboard URL and
-      // that the session is scoped to the test realm rather than matching the
-      // realm id in the URL. The `auth-storage` snapshot is no longer written;
-      // the persisted session artifact is the per-realm refresh-token slot
-      // (`herald.refreshToken:{realmId}`, frontend/src/lib/herald-client.ts),
-      // which lands asynchronously after the post-login exchange.
+      // Verify login succeeded. The admin console lives at the top-level
+      // /manage (no realm prefix), so assert the dashboard URL and that the
+      // session is scoped to the test realm rather than matching the realm id
+      // in the URL. The persisted session artifact is the per-realm
+      // refresh-token slot (`herald.refreshToken:{realmId}`,
+      // frontend/src/lib/herald-client.ts), which lands asynchronously after
+      // the post-login exchange.
       await expect(page).toHaveURL(/\/manage(\/|$)/)
       await waitForRealmSessionPersisted(page, testRealmId)
       demoLogger.testCode.log('Successfully logged in as Realm Admin')
@@ -816,10 +804,10 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
         realmId
       )
 
-      // Route refactor: the admin console moved to the top-level /manage (no
-      // realm prefix). Assert the dashboard URL and that the session is scoped
-      // to the new realm rather than matching the realm id in the URL. The
-      // persisted session artifact is the per-realm refresh-token slot
+      // The admin console lives at the top-level /manage (no realm prefix).
+      // Assert the dashboard URL and that the session is scoped to the new
+      // realm rather than matching the realm id in the URL. The persisted
+      // session artifact is the per-realm refresh-token slot
       // (`herald.refreshToken:{realmId}`, frontend/src/lib/herald-client.ts),
       // which lands asynchronously after the post-login exchange.
       await expect(page).toHaveURL(/\/manage(\/|$)/)
@@ -840,9 +828,9 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
       await expect(page.locator(SELECTORS.roles.container)).toBeVisible()
       demoLogger.testCode.log('Roles page is accessible')
 
-      // Verify default roles table is visible
-      await expect(page.locator(SELECTORS.roles.table)).toBeVisible()
-      demoLogger.testCode.log('Default roles table is visible')
+      // Verify default roles workspace is visible
+      await expect(page.locator(SELECTORS.roles.workspace)).toBeVisible()
+      demoLogger.testCode.log('Default roles workspace is visible')
     })
 
     await test.step('Logout and return to admin realm', async () => {
@@ -857,7 +845,7 @@ test.describe('Realm Management - US-AR-001 to US-AR-005', () => {
 
       // Login back to admin realm for cleanup
       await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, DEMO_ADMIN.realmId)
-      // Route refactor: admin console now lives at the top-level /manage.
+      // The admin console lives at the top-level /manage.
       await expect(page).toHaveURL(/\/manage(\/|$)/)
       demoLogger.testCode.log('Successfully returned to admin realm')
     })

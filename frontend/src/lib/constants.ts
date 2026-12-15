@@ -16,8 +16,7 @@ export const GITHUB_REPO_URL = 'https://github.com/timzaak/herald'
 
 /**
  * Default product/brand name shown as a last-resort fallback when a realm has
- * no white-label logo, title, or realm name configured. Kept in one place so a
- * rename only touches this constant.
+ * no white-label logo, title, or realm name configured.
  */
 export const BRAND_NAME = 'Herald'
 
@@ -86,6 +85,7 @@ export const QUERY_KEYS = {
   ROLE: 'role',
   ROLE_PERMISSIONS: 'role-permissions',
   ADMIN_USER_ROLES: 'admin-user-roles',
+  ADMIN_USER_EFFECTIVE_PERMISSIONS: 'admin-user-effective-permissions',
   USER_ROLES: 'user-roles',
   USER_SESSIONS: 'user-sessions',
   CLIENT_APPS: 'client-apps',

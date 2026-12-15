@@ -1,11 +1,4 @@
-// =============================================================================
-// User Roles Scenario Tests (GWT Format)
-// =============================================================================
-//
 // Tests for user role management API
-// Based on design document Section 5.7.2
-//
-// =============================================================================
 
 use crate::tests::helpers::*;
 use crate::tests::response_json;
@@ -17,10 +10,6 @@ use axum::{
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
-
-// ============================================================================
-// Scenario 1: Assign Role to User
-// ============================================================================
 
 /// **Given**: 用户 user-1 没有任何角色
 /// **When**: POST /api/admin/users/user-1/roles, body: { role_ids: ["role-a"] }
@@ -81,10 +70,6 @@ async fn test_scenario_assign_role_to_user(ctx: &mut SchemaTestContext) {
     assert_eq!(resp_json["roles"].as_array().unwrap().len(), 1);
     assert_eq!(resp_json["roles"][0]["id"], serde_json::json!(role_id));
 }
-
-// ============================================================================
-// Scenario 2: Remove Role from User
-// ============================================================================
 
 /// **Given**: 用户 user-1 有 role-a 角色
 /// **When**: DELETE /api/admin/users/user-1/roles/role-a
@@ -171,9 +156,6 @@ async fn test_scenario_assign_duplicate_role_ids_in_single_request(ctx: &mut Sch
     assert!(roles.len() == 1, "Expected 1 role, got {}", roles.len());
     assert_eq!(resp_json["roles"][0]["id"], serde_json::json!(role_id));
 }
-// ============================================================================
-// Scenario 5: Assign Multiple Roles
-// ============================================================================
 
 /// **Given**: 用户 user-1 没有任何角色
 /// **When**: POST /api/admin/users/user-1/roles, body: { role_ids: ["role-a", "role-b", "role-c"] }
@@ -235,10 +217,6 @@ async fn test_scenario_assign_multiple_roles(ctx: &mut SchemaTestContext) {
     assert!(role_ids.contains(&role_c));
 }
 
-// ============================================================================
-// Scenario 6: Role Assignment Requires Permission
-// ============================================================================
-
 /// **Given**: 普通用户没有 `roles.manage` 权限
 /// **When**: POST /api/permission/users/{userId}/roles
 /// **Then**: HTTP 403 Forbidden
@@ -272,10 +250,6 @@ async fn test_scenario_assign_role_requires_roles_manage(ctx: &mut SchemaTestCon
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
-
-// ============================================================================
-// Scenario 6: 自助角色列表过滤跨 realm 引用（仓储层 realm 谓词兜底）
-// ============================================================================
 
 /// **WHY**: `RoleRepository::find_by_ids` 曾按 ID 全表取角色（无 realm 谓词），
 /// 自助角色列表 `/api/user/roles` 的租户隔离完全依赖"user_roles 不会出现跨
@@ -383,10 +357,6 @@ async fn test_scenario_user_roles_hides_cross_realm_role_references(ctx: &mut Sc
     );
 }
 
-// ============================================================================
-// Regression (audit run-1: manual-grant client-id provenance)
-// ============================================================================
-
 /// POST /api/permission/users/{id}/roles 与 PUT /api/users/{userId}/roles
 /// 是同一逻辑"手工授予"的两个授权写入面。manual 行的唯一键不含 client_id
 /// （0001_core.sql idx_user_roles_principal_role_manual），PUT replace 的文档
@@ -483,10 +453,6 @@ async fn test_scenario_permission_post_grant_is_revocable_by_put_replace(
         "re-granting the replaced role must not collide with a surviving row"
     );
 }
-
-// ============================================================================
-// Regression: cross-realm user-role endpoints are 404
-// ============================================================================
 
 /// PRD permissions.md §4.2：管理端点路径不含 {realmId} 段，realm 由 admin
 /// 会话 token 钉定，跨 realm 资源返回 404。旧实现先全局查用户再
@@ -628,4 +594,133 @@ async fn test_scenario_cross_realm_user_role_endpoints_return_404(ctx: &mut Sche
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// **Given**: 用户同时拥有两个角色（role-alpha、role-beta）和一条直接权限，且两个角色与直接权限
+///            都授予了 `reports.view`，`role-beta` 额外授予了 `reports.export`，`permissions` 表
+///            包含这两条权限的 description。
+/// **When**: 仅持有 `users.view`（无 `roles.view`）的管理员调用 GET /api/users/{userId}/effective-permissions
+/// **Then**: HTTP 200 OK，返回去重后的有效权限，携带 description 与完整的 sources（角色列表 + direct）。
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn test_scenario_get_effective_permissions_aggregates_sources_and_descriptions(
+    ctx: &mut SchemaTestContext,
+) {
+    let (admin_token, admin_user_id) =
+        create_admin_session_with_user(ctx, "test-admin", 1800).await;
+    grant_realm_admin_role(ctx, &admin_user_id).await;
+
+    let realm_id = ctx._realm_id.clone();
+    let target_user_id = create_simple_test_user(ctx, "effective-perm-target@example.com").await;
+
+    // Seed two custom roles in the realm
+    let role_alpha_id = create_role(ctx, &realm_id, &admin_token, "role-alpha", "Alpha role").await;
+    let role_beta_id = create_role(ctx, &realm_id, &admin_token, "role-beta", "Beta role").await;
+
+    // Seed permission definitions with descriptions
+    sqlx::query(
+        "INSERT INTO permissions (id, name, resource, action, description, realm_id, is_builtin)
+         VALUES ($1, 'reports.view', 'reports', 'view', 'View analytics reports', $3, false),
+                ($2, 'reports.export', 'reports', 'export', 'Export analytics reports', $3, false)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(uuid::Uuid::now_v7())
+    .bind(&realm_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to insert permission definitions");
+
+    // Seed role_policies for both roles and a direct user policy
+    sqlx::query(
+        "INSERT INTO role_policies (id, role_id, realm_id, resource, action)
+         VALUES ($1, $4, $7, 'reports', 'view'),
+                ($2, $5, $7, 'reports', 'view'),
+                ($3, $5, $7, 'reports', 'export'),
+                ($6, $8, $7, 'reports', 'view')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(uuid::Uuid::now_v7())
+    .bind(uuid::Uuid::now_v7())
+    .bind(role_alpha_id)
+    .bind(role_beta_id)
+    .bind(uuid::Uuid::now_v7())
+    .bind(&realm_id)
+    .bind(target_user_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to insert role_policies");
+
+    // Assign both roles to the target user
+    sqlx::query(
+        "INSERT INTO user_roles (id, user_id, principal_id, role_id, realm_id)
+         VALUES ($1, $3, $3, $4, $6), ($2, $3, $3, $5, $6)",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(uuid::Uuid::now_v7())
+    .bind(target_user_id)
+    .bind(role_alpha_id)
+    .bind(role_beta_id)
+    .bind(&realm_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to assign roles to target user");
+
+    // Create a view-only admin who holds ONLY users.view (no roles.view)
+    let (viewer_token, viewer_user_id_str) =
+        create_admin_session_with_user(ctx, "view-only-admin", 1800).await;
+    let viewer_user_id = uuid::Uuid::parse_str(&viewer_user_id_str).unwrap();
+    sqlx::query(
+        "INSERT INTO role_policies (id, role_id, realm_id, resource, action)
+         VALUES ($1, $2, $3, 'users', 'view')",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(viewer_user_id)
+    .bind(&realm_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("Failed to grant users.view to viewer");
+
+    // When: view-only admin fetches effective permissions
+    let app = ctx.create_unified_test_router();
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/users/{}/effective-permissions",
+                    target_user_id
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {}", viewer_token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value = response_json(resp).await;
+    let perms = body["permissions"].as_array().expect("permissions array");
+    assert_eq!(perms.len(), 2);
+
+    // Sorted deterministically by (resource, action): reports.export then reports.view
+    assert_eq!(perms[0]["name"], "reports.export");
+    assert_eq!(perms[0]["resource"], "reports");
+    assert_eq!(perms[0]["action"], "export");
+    assert_eq!(perms[0]["description"], "Export analytics reports");
+    let export_sources = perms[0]["sources"].as_array().unwrap();
+    assert_eq!(export_sources.len(), 1);
+    assert_eq!(export_sources[0]["source"], "role");
+    assert_eq!(export_sources[0]["roleId"], role_beta_id.to_string());
+    assert_eq!(export_sources[0]["roleName"], "role-beta");
+
+    assert_eq!(perms[1]["name"], "reports.view");
+    assert_eq!(perms[1]["description"], "View analytics reports");
+    let view_sources = perms[1]["sources"].as_array().unwrap();
+    assert_eq!(view_sources.len(), 3);
+    assert_eq!(view_sources[0]["source"], "role");
+    assert_eq!(view_sources[0]["roleName"], "role-alpha");
+    assert_eq!(view_sources[1]["source"], "role");
+    assert_eq!(view_sources[1]["roleName"], "role-beta");
+    assert_eq!(view_sources[2]["source"], "direct");
+    assert!(view_sources[2]["roleId"].is_null());
 }

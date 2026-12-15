@@ -1,7 +1,3 @@
-// =============================================================================
-// Points System Test Fixtures
-// =============================================================================
-//
 // Helper functions for creating test data in the Points system.
 //
 // **Usage**:
@@ -11,8 +7,6 @@
 // let user_id = create_test_user(&pool, &realm_id, "test@example.com").await;
 // let wallet_id = create_test_points_wallet(&pool, user_id, 1000).await;
 // ```
-//
-// =============================================================================
 
 use herald_core::domain::client_api_keys::services::ClientApiKeyService;
 use sqlx::{PgPool, Row};
@@ -43,7 +37,7 @@ pub async fn create_test_user_with_auth(
     .await
     .expect("Failed to create test user");
 
-    // Assign user role to grant points.view permission
+    // Assign the baseline builtin `user` role (carries no admin permissions)
     // Get the user role
     let user_role_id: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM roles WHERE name = 'user' AND realm_id = $1 LIMIT 1")

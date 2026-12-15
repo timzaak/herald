@@ -1,8 +1,7 @@
 import type { PermissionResponse } from '@/lib/api-generated'
-import { m } from '@/paraglide/messages'
 
-// 与角色权限穿梭框一致的分组轴：resource 是权限唯一的分类维度
-// （permissions.md），名称中的资源前缀在这里作为分组表头展示。
+// resource 是权限唯一的分类维度（permissions.md），
+// 名称中的资源前缀在这里作为分组表头展示。
 export function groupPermissionsByResource(
   permissions: PermissionResponse[]
 ): Map<string, PermissionResponse[]> {
@@ -17,10 +16,15 @@ export function groupPermissionsByResource(
   return grouped
 }
 
-// 计数文案与角色权限穿梭框共用同一消息键（两种语言文本完全相同），
-// 避免同一句式维护两套键后各自漂移。
-export function permissionCountText(count: number): string {
-  return count === 1
-    ? m['roles.permission_count']({ count })
-    : m['roles.permission_count_plural']({ count })
+// 权限目录的两种视图（permissions 表格与角色权限矩阵）共用的搜索匹配：
+// 名称/资源/操作/描述不区分大小写包含即命中。
+export function permissionMatchesSearch(permission: PermissionResponse, search: string): boolean {
+  const query = search.trim().toLowerCase()
+  if (!query) return true
+  return (
+    permission.name.toLowerCase().includes(query) ||
+    permission.resource.toLowerCase().includes(query) ||
+    permission.action.toLowerCase().includes(query) ||
+    (permission.description?.toLowerCase().includes(query) ?? false)
+  )
 }

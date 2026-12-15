@@ -1155,12 +1155,53 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
         Ok(policies)
     }
 
-    async fn get_direct_user_policies(&self, _user_id: Uuid) -> UserAdminResult<Vec<PolicyEntity>> {
-        // Note: user_policies table doesn't exist in current schema
-        // This is a placeholder for future direct user permission assignment
-        // For now, return empty vector
-        tracing::warn!("get_direct_user_policies called but user_policies table doesn't exist yet");
-        Ok(Vec::new())
+    async fn get_direct_user_policies(&self, user_id: Uuid) -> UserAdminResult<Vec<PolicyEntity>> {
+        // Direct user permissions are stored in role_policies with role_id = user_id
+        // (see api-admin/src/admin/admin_users/permissions.rs).
+        let rows = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                String,
+                String,
+                String,
+                Option<String>,
+                DateTime<Utc>,
+                DateTime<Utc>,
+            ),
+        >(
+            r#"
+            SELECT rp.id, rp.realm_id, rp.resource, rp.action, NULL::text AS policy_json, rp.created_at, rp.updated_at
+            FROM role_policies rp
+            WHERE rp.role_id = $1 AND rp.effect = true
+            "#,
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to fetch direct user policies: {}", e);
+            UserAdminError::DatabaseError(format!("Failed to fetch direct user policies: {}", e))
+        })?;
+
+        let policies = rows
+            .into_iter()
+            .map(
+                |(id, realm_id, resource, action, policy_json, created_at, updated_at)| {
+                    PolicyEntity {
+                        id,
+                        realm_id,
+                        resource,
+                        action,
+                        policy_json,
+                        created_at,
+                        updated_at,
+                    }
+                },
+            )
+            .collect();
+
+        Ok(policies)
     }
 
     async fn get_roles_by_ids(&self, role_ids: &[Uuid]) -> UserAdminResult<Vec<RoleEntity>> {

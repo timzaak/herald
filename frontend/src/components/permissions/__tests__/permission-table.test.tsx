@@ -192,92 +192,93 @@ describe('PermissionTable', () => {
     ).toBeInTheDocument()
   })
 
-  it('GIVEN permission has no description WHEN rendering THEN should display dash', async () => {
-    const permissionWithoutDescription: PermissionResponse = {
-      id: '4',
-      name: 'test.view',
-      resource: 'test',
-      action: 'view',
-      description: null,
-      realmId: 'realm-1',
-      isBuiltin: false,
-    }
-
-    const screen = render(
-      <PermissionTable
-        permissions={[permissionWithoutDescription]}
-        isLoading={false}
-        error={null}
-        canManage
-      />
+  it('GIVEN table renders WHEN inspecting columns THEN no Actions column header exists', () => {
+    // INTENT: built-in permissions are read-only and dominate the catalog; a
+    // dedicated Actions column leaves an empty right-hand column and collides
+    // semantically with permission `action`.
+    render(
+      <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
     )
 
-    // Should show - for null description
-    const tableRows = document.querySelectorAll('tbody tr')
-    const hasDash = Array.from(tableRows).some((row) => row.textContent?.includes('-'))
-    expect(hasDash).toBe(true)
+    const headers = Array.from(document.querySelectorAll('thead th')).map((th) => th.textContent)
+    expect(headers).toEqual(['Resource', 'Permissions'])
   })
 
   describe('resource grouping', () => {
-    it('GIVEN permissions across resources WHEN rendering THEN rows are grouped under resource headers with counts', () => {
-      // INTENT: resource 是权限唯一的分类维度（permissions.md），平铺大表正是
-      // 本页要修的问题——同资源的权限必须聚在同一个分组表头下。
-      const screen = render(
+    it('GIVEN permissions across resources WHEN rendering THEN each resource collapses into one compact row with its action chips', () => {
+      // INTENT: compressing N permissions per resource into a single row keeps
+      // a 24+ permission catalog scannable in one screen.
+      render(
         <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
       )
 
-      const usersHeader = screen.getAllByText('users', { exact: true })[0]
-      const rolesHeader = screen.getAllByText('roles', { exact: true })[0]
-      expect(usersHeader).toBeInTheDocument()
-      expect(rolesHeader).toBeInTheDocument()
-      expect(screen.getByText('(2 permissions)')).toBeInTheDocument()
-      expect(screen.getByText('(1 permission)')).toBeInTheDocument()
+      const usersRow = screen.getByTestId('permission-resource-row-users')
+      const rolesRow = screen.getByTestId('permission-resource-row-roles')
+      expect(usersRow).toBeInTheDocument()
+      expect(rolesRow).toBeInTheDocument()
+      expect(document.querySelectorAll('tbody tr')).toHaveLength(2)
+      expect(usersRow.textContent).toContain('2')
+      expect(rolesRow.textContent).toContain('1')
     })
 
-    it('GIVEN same resource WHEN rendering THEN actions are sorted alphabetically within the group', () => {
-      const screen = render(
+    it('GIVEN same resource WHEN rendering THEN action chips are sorted alphabetically within the row', () => {
+      render(
         <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
       )
 
-      const rowTexts = Array.from(document.querySelectorAll('tbody tr')).map(
-        (row) => row.textContent
+      const usersRow = screen.getByTestId('permission-resource-row-users')
+      const chips = Array.from(usersRow.querySelectorAll('[data-testid^="permission-chip-"]')).map(
+        (el) => el.textContent
       )
-      const manageIndex = rowTexts.findIndex((t) => t?.includes('users.manage'))
-      const viewIndex = rowTexts.findIndex((t) => t?.includes('users.view'))
-      expect(manageIndex).toBeGreaterThan(-1)
-      expect(viewIndex).toBeGreaterThan(manageIndex)
+      expect(chips).toEqual(['manage', 'view'])
+    })
+  })
+
+  describe('scope filter', () => {
+    it('GIVEN custom and builtin permissions WHEN filtering by Custom or Built-in THEN only matching permissions remain', async () => {
+      render(
+        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      )
+
+      await userEvent.click(screen.getByTestId('permissions-filter-builtin'))
+      expect(screen.getByTestId('permission-chip-2')).toBeInTheDocument()
+      expect(screen.queryByTestId('permission-chip-1')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('permission-resource-row-roles')).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByTestId('permissions-filter-custom'))
+      expect(screen.getByTestId('permission-chip-1')).toBeInTheDocument()
+      expect(screen.getByTestId('permission-chip-3')).toBeInTheDocument()
+      expect(screen.queryByTestId('permission-chip-2')).not.toBeInTheDocument()
     })
   })
 
   describe('search', () => {
-    it('GIVEN a search query WHEN typing THEN non-matching groups and rows are hidden', async () => {
-      // INTENT: 搜索是跨资源定位权限的主路径，必须同时命中名称、资源、操作
-      // 与描述；不匹配的分组表头也不得残留，否则用户会以为权限丢了。
-      const screen = render(
+    it('GIVEN a search query WHEN typing THEN non-matching resource rows and chips are hidden', async () => {
+      render(
         <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
       )
 
       await userEvent.type(screen.getByTestId('permissions-search-input'), 'roles')
 
-      expect(screen.getByText('roles.view')).toBeInTheDocument()
-      expect(screen.queryByText('users.view')).not.toBeInTheDocument()
-      expect(screen.queryByText('users.manage')).not.toBeInTheDocument()
-      expect(screen.queryAllByText('users', { exact: true }).length).toBe(0)
+      expect(screen.getByTestId('permission-chip-3')).toBeInTheDocument()
+      expect(screen.queryByTestId('permission-chip-1')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('permission-chip-2')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('permission-resource-row-users')).not.toBeInTheDocument()
     })
 
-    it('GIVEN search matches description WHEN searching THEN the row stays visible', async () => {
-      const screen = render(
+    it('GIVEN search matches description WHEN searching THEN the matching chip stays visible', async () => {
+      render(
         <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
       )
 
       await userEvent.type(screen.getByTestId('permissions-search-input'), 'manage users')
 
-      expect(screen.getByText('users.manage')).toBeInTheDocument()
-      expect(screen.queryByText('users.view')).not.toBeInTheDocument()
+      expect(screen.getByTestId('permission-chip-2')).toBeInTheDocument()
+      expect(screen.queryByTestId('permission-chip-1')).not.toBeInTheDocument()
     })
 
     it('GIVEN search matches nothing WHEN searching THEN shows the no-match state', async () => {
-      const screen = render(
+      render(
         <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
       )
 

@@ -1037,9 +1037,15 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
 
       const row = usersPage.findUserRow(SESSIONS_USER_EMAIL)
       await expect(row).toBeVisible()
+      // Row actions (edit / reset password / sessions / delete) live in the
+      // portaled ⋯ dropdown menu; open it first, then assert the sessions item.
+      const actionsMenuTrigger = row.locator('[data-testid$="-actions-menu"]').first()
+      await expect(actionsMenuTrigger).toBeVisible()
+      await actionsMenuTrigger.click()
       await expect(
-        row.locator('[data-testid$="-sessions-button"]').first()
+        page.locator('[data-testid$="-sessions-button"]').first()
       ).toBeVisible()
+      await page.keyboard.press('Escape')
     })
   })
 })

@@ -40,6 +40,8 @@ interface MenuItem {
   id: string
   name: string
   path?: string
+  /** Additional paths that should also highlight this menu item as active. */
+  matchPaths?: string[]
   icon: LucideIcon
   permission: string | string[] | null
   visible?: boolean
@@ -70,6 +72,7 @@ export function Sidebar() {
       webhooks: m['nav.webhooks'],
       users: m['nav.users'],
       authorization: m['nav.authorization'],
+      'roles-permissions': m['nav.roles_permissions'],
       permissions: m['nav.permissions'],
       roles: m['nav.roles'],
       'api-keys': m['nav.api_keys'],
@@ -146,18 +149,12 @@ export function Sidebar() {
         permission: null,
         children: [
           {
-            id: 'permissions',
-            name: 'Permissions',
-            path: customDomainPath('/manage/permissions'),
-            icon: Key,
-            permission: PERMISSION.PERMISSIONS_VIEW,
-          },
-          {
-            id: 'roles',
-            name: 'Roles',
+            id: 'roles-permissions',
+            name: 'Roles & Permissions',
             path: customDomainPath('/manage/roles'),
+            matchPaths: [customDomainPath('/manage/permissions')],
             icon: Shield,
-            permission: PERMISSION.ROLES_VIEW,
+            permission: [PERMISSION.ROLES_VIEW, PERMISSION.PERMISSIONS_VIEW],
           },
           {
             id: 'api-keys',
@@ -295,7 +292,10 @@ export function Sidebar() {
         {!hasChildren && item.path ? (
           <Link
             to={item.path}
-            className={sidebarItemClassName(false, paddingLeft)}
+            className={sidebarItemClassName(
+              Boolean(item.matchPaths?.includes(location.pathname.split('?')[0])),
+              paddingLeft
+            )}
             activeProps={{ className: SIDEBAR_ITEM_ACTIVE_CLASS }}
             activeOptions={{ exact: true }}
             data-testid={`sidebar-menu-${item.name.toLowerCase().replace(/\s+/g, '-')}`}

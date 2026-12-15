@@ -53,17 +53,11 @@ test.describe('Permission Model Refactoring', () => {
   test('Permission Model Refactoring Verification', async ({ loginPage, demoLogger, testStartTime }) => {
     const page = loginPage.page
 
-    // ==========================================================================
-    // Prerequisite: Login as admin
-    // ==========================================================================
     await test.step('Login as admin', async () => {
       await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, DEMO_ADMIN.realmId)
       demoLogger.testCode.log('Logged in as admin@cas.com')
     })
 
-    // ==========================================================================
-    // Step 1: Verify new permissions exist in permissions management page (US-BP-001)
-    // ==========================================================================
     await test.step('Step 1: Verify new permissions exist in permissions management page', async () => {
       const permissionsPage = new PermissionsPage(page, demoLogger)
       await permissionsPage.goto()
@@ -137,9 +131,6 @@ test.describe('Permission Model Refactoring', () => {
       })
     })
 
-    // ==========================================================================
-    // Step 2: Verify sidebar shows all menus for admin user (US-RA-010, US-BP-001)
-    // ==========================================================================
     await test.step('Step 2: Verify sidebar shows all menus for admin user', async () => {
       const sidebar = page.locator(SELECTORS.sidebar.container)
       await expect(sidebar).toBeVisible()
@@ -169,26 +160,29 @@ test.describe('Permission Model Refactoring', () => {
         demoLogger.testCode.log('Users menu visible')
       })
 
-      await test.step('Authorization group expandable with Roles/Permissions', async () => {
+      await test.step('Authorization group expandable with Roles & Permissions', async () => {
         const authMenu = page.locator(SELECTORS.sidebar.menuAuthorization)
         await expect(authMenu).toBeVisible()
 
-        // Only click to expand if children are not already visible
-        const rolesVisible = await page.locator(SELECTORS.sidebar.menuRoles).isVisible().catch(() => false)
-        if (!rolesVisible) {
+        // Only click to expand if child is not already visible
+        const rolesPermissionsVisible = await page
+          .locator(SELECTORS.sidebar.menuRolesPermissions)
+          .isVisible()
+          .catch(() => false)
+        if (!rolesPermissionsVisible) {
           await authMenu.click()
           await page.waitForTimeout(300)
         }
 
-        await expect(page.locator(SELECTORS.sidebar.menuRoles)).toBeVisible()
-        await expect(page.locator(SELECTORS.sidebar.menuPermissions)).toBeVisible()
-        demoLogger.testCode.log('Authorization group expanded with Roles and Permissions visible')
+        await expect(page.locator(SELECTORS.sidebar.menuRolesPermissions)).toBeVisible()
+        await expect(page.locator(SELECTORS.accessControl.tabRoles)).toBeVisible()
+        await expect(page.locator(SELECTORS.accessControl.tabPermissions)).toBeVisible()
+        demoLogger.testCode.log(
+          'Authorization group expanded with Roles & Permissions menu and both tabs visible'
+        )
       })
     })
 
-    // ==========================================================================
-    // Step 3: Verify the dashboard's permission-gated cards for admin user (US-RA-012)
-    // ==========================================================================
     // The 6-card QuickNav was replaced by the recent-activity tables; each card
     // is rendered only when the admin holds its permission.
     await test.step('Step 3: Verify dashboard navigation cards for admin user', async () => {
@@ -212,9 +206,6 @@ test.describe('Permission Model Refactoring', () => {
       })
     })
 
-    // ==========================================================================
-    // Step 4: Verify dashboard stats load (US-RA-010)
-    // ==========================================================================
     await test.step('Step 4: Verify dashboard stats load', async () => {
       const dashboardPage = new DashboardPage(page, demoLogger)
       // Already on dashboard from Step 3

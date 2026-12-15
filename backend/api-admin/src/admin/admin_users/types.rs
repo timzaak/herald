@@ -139,10 +139,25 @@ pub struct DirectPermissionRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectivePermissionSource {
+    /// "role" or "direct"
+    pub source: String,
+    /// Role ID when source is "role"
+    pub role_id: Option<Uuid>,
+    /// Role name when source is "role"
+    pub role_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EffectivePermission {
     pub name: String,
+    pub resource: String,
+    pub action: String,
+    pub description: Option<String>,
     pub source: String,              // "role" or "direct"
     pub source_name: Option<String>, // role name if source is role
+    pub sources: Vec<EffectivePermissionSource>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

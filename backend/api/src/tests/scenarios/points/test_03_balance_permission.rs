@@ -8,9 +8,9 @@
 // - Scenario 1.3: a regular user's token CANNOT reach the admin wallet view
 //   at all — `/api/points/*` sits behind `require_admin_console_token`
 //   (FirstParty + admin web console client), so the 403 comes from the
-//   session-type gate, NOT from a permission check. This must stay true even
-//   though the builtin user role holds `points.view`: regular users read
-//   their own balance via the self-service `/api/user/wallets` endpoint.
+//   session-type gate (and the builtin `user` role holds no `points.view`
+//   either): regular users read their own balance via the self-service
+//   `/api/user/wallets` endpoint.
 //
 // - Scenario 1.4: a `points.view`-ONLY admin-console caller CAN read
 //   cross-user wallets/transactions and the credit-bucket catalog — `points.view`
@@ -113,11 +113,8 @@ async fn test_scenario_user_cannot_view_other_user_balance(ctx: &mut TestContext
 
     // The 403 comes from the admin-console session-type gate
     // (`require_admin_console_token`: FirstParty + admin web console client),
-    // NOT from a permission check — User A holds the builtin user role's
-    // `points.view`, and under "view = read" semantics that permission alone
-    // would authorize cross-user reads IF the session type allowed it. The
-    // session gate is the boundary that keeps regular-user tokens on the
-    // self-service `/api/user/*` endpoints.
+    // and the builtin `user` role no longer holds `points.view` either.
+    // Regular users read their own balance via `/api/user/*`.
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,

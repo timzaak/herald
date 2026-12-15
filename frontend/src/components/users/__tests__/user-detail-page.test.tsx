@@ -23,7 +23,7 @@ import { renderWithProviders } from '@/test/utils/render'
 import { server } from '@/test/mocks/server'
 import { UserDetailPage } from '../user-detail-page'
 import type {
-  PermissionResponse,
+  EffectivePermission,
   UserResponse,
   UserRoleDetail,
   UserSessionResponse,
@@ -59,14 +59,27 @@ const role: UserRoleDetail = {
   source: 'manual',
 }
 
-const rolePermissions: PermissionResponse[] = [
+const effectivePermissions: EffectivePermission[] = [
   {
-    id: 'p1',
     name: 'users.view',
     resource: 'users',
     action: 'view',
-    isBuiltin: true,
-    realmId: 'r1',
+    description: 'View user list and details',
+    source: 'role',
+    source_name: 'Editor',
+    sources: [
+      { source: 'role', roleId: 'role-1', roleName: 'Editor' },
+      { source: 'direct', roleId: null, roleName: null },
+    ],
+  },
+  {
+    name: 'billing.view',
+    resource: 'billing',
+    action: 'view',
+    description: 'Inspect invoices and subscriptions',
+    source: 'role',
+    source_name: 'Billing Auditor',
+    sources: [{ source: 'role', roleId: 'role-2', roleName: 'Billing Auditor' }],
   },
 ]
 
@@ -83,52 +96,76 @@ const sessions: UserSessionResponse[] = [
   },
 ]
 
-let permissionFetchCount = 0
+let effectivePermissionsFetchCount = 0
 
 beforeEach(() => {
   // Realm-prefixed (real-tree) URL: the prefix-less mirror form relies on
   // custom-domain host resolution, which does not run under jsdom.
   window.history.replaceState({}, '', '/r1/manage/users/u1')
-  permissionFetchCount = 0
+  effectivePermissionsFetchCount = 0
   server.use(
     http.get(`${API_BASE_URL}/api/users/u1`, () => HttpResponse.json(user)),
     http.get(`${API_BASE_URL}/api/users/u1/roles`, () => HttpResponse.json({ roles: [role] })),
     http.get(`${API_BASE_URL}/api/users/u1/sessions`, () => HttpResponse.json(sessions)),
-    http.get(`${API_BASE_URL}/api/roles/define/role-1/permissions`, () => {
-      permissionFetchCount += 1
-      return HttpResponse.json(rolePermissions)
+    http.get(`${API_BASE_URL}/api/users/u1/effective-permissions`, () => {
+      effectivePermissionsFetchCount += 1
+      return HttpResponse.json({ permissions: effectivePermissions })
     })
   )
 })
 
 describe('UserDetailPage — read-only aggregation', () => {
-  it('renders the basic identity info and the active sessions table', async () => {
+  it('renders basic info, keeps effective permissions collapsed by default with max-height scroll on expand, and shows active sessions', async () => {
     renderWithProviders(<UserDetailPage />)
 
     // Basic info block resolved (suspense query settled).
     expect(await screen.findByTestId('user-detail-email')).toHaveTextContent('alice@example.com')
     expect(screen.getByTestId('user-detail-nickname')).toHaveTextContent('Alice')
 
+    // Effective permissions shows count badge but is collapsed by default.
+    expect(await screen.findByTestId('user-detail-effective-permissions-count')).toHaveTextContent(
+      '2'
+    )
+    expect(screen.queryByTestId('user-detail-effective-permissions-table')).not.toBeInTheDocument()
+
+    // Expand Effective Permissions to inspect permissions, descriptions, and granting sources.
+    const userAct = userEvent.setup()
+    await userAct.click(screen.getByTestId('user-detail-effective-permissions-trigger'))
+
+    const scrollContainer = await screen.findByTestId('user-detail-effective-permissions-scroll')
+    expect(scrollContainer.className).toContain('max-h-96')
+    expect(scrollContainer.className).toContain('overflow-y-auto')
+
+    const usersViewRow = screen.getByTestId('effective-permission-row-users-view')
+    expect(usersViewRow).toHaveTextContent('users.view')
+    expect(usersViewRow).toHaveTextContent('View user list and details')
+    expect(usersViewRow).toHaveTextContent('Editor')
+    // Permission identifier uses neutral code styling rather than destructive/primary badges.
+    expect(usersViewRow.querySelector('code')).toHaveTextContent('users.view')
+
+    const billingViewRow = screen.getByTestId('effective-permission-row-billing-view')
+    expect(billingViewRow).toHaveTextContent('Inspect invoices and subscriptions')
+    expect(billingViewRow).toHaveTextContent('Billing Auditor')
+
+    // Filtering narrows by description or role name.
+    await userAct.type(screen.getByTestId('user-detail-effective-permissions-search'), 'invoices')
+    expect(screen.queryByTestId('effective-permission-row-users-view')).not.toBeInTheDocument()
+    expect(screen.getByTestId('effective-permission-row-billing-view')).toBeInTheDocument()
+
     // Sessions render read-only — one row per active session.
     expect(await screen.findByTestId('user-detail-sessions-table')).toBeInTheDocument()
     expect(screen.getByText('Web App')).toBeInTheDocument()
   })
 
-  it('expanding a role reveals its description and granted permissions, fetched lazily', async () => {
+  it('expanding a role reveals only its description without duplicating permissions', async () => {
     renderWithProviders(<UserDetailPage />)
 
     const trigger = await screen.findByTestId('user-detail-role-role-1-trigger')
-
-    // Collapsed: the permissions block is unmounted — no eager fetch for a
-    // role the admin has not opened.
-    expect(screen.queryByTestId('user-detail-role-role-1-permissions')).not.toBeInTheDocument()
-    expect(permissionFetchCount).toBe(0)
-
     await userEvent.setup().click(trigger)
 
-    // The drill-in this page exists for: description + the role's permissions.
-    expect(await screen.findByText('Can edit content')).toBeInTheDocument()
-    expect(await screen.findByTestId('permission-tag-users-view')).toBeInTheDocument()
-    expect(permissionFetchCount).toBe(1)
+    const roleContent = await screen.findByTestId('user-detail-role-role-1-content')
+    expect(roleContent).toHaveTextContent('Can edit content')
+    expect(roleContent).not.toHaveTextContent('users.view')
+    expect(effectivePermissionsFetchCount).toBe(1)
   })
 })

@@ -1,12 +1,13 @@
-import { Suspense, type ReactNode } from 'react'
+import { Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { ArrowLeft, ChevronDown } from 'lucide-react'
-import { AccessDenied, PermissionTag, SpinnerFallback } from '@/components/shared'
+import { ArrowLeft, ChevronDown, Search } from 'lucide-react'
+import { AccessDenied, SpinnerFallback } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Input } from '@/components/ui/input'
 import {
   Table,
   TableBody,
@@ -16,9 +17,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  adminUserEffectivePermissionsQueryOptions,
   adminUserQueryOptions,
   adminUserRolesQueryOptions,
-  rolePermissionsQueryOptions,
   userSessionsQueryOptions,
 } from '@/data/query-options'
 import { usePermission } from '@/hooks/use-permission'
@@ -32,12 +33,13 @@ import {
   useResolvedRealmId,
 } from '@/lib/realm-routing'
 import { m } from '@/paraglide/messages'
-import type { UserRoleDetail } from '@/lib/api-generated'
+import type { EffectivePermission, UserRoleDetail } from '@/lib/api-generated'
 
 /**
  * Read-only user detail page: basic info, the user's roles (each expandable
- * to its description + permissions), and active sessions. Mutating actions
- * stay on the list page's edit dialog and row actions menu.
+ * to its description), effective permissions (collapsed by default), and
+ * active sessions. Mutating actions stay on the list page's edit dialog and
+ * row actions menu.
  */
 export function UserDetailPage() {
   const realmId = useResolvedRealmId()
@@ -67,12 +69,19 @@ function UserDetailContent({ realmId, userId }: { realmId: string; userId: strin
   const { data: userRolesResponse, isLoading: isLoadingRoles } = useQuery(
     adminUserRolesQueryOptions(realmId, userId)
   )
+  const { data: effectivePermissionsResponse, isLoading: isLoadingEffectivePermissions } = useQuery(
+    adminUserEffectivePermissionsQueryOptions(realmId, userId)
+  )
   const roles = userRolesResponse?.data?.roles ?? []
+  const effectivePermissions = useMemo(
+    () => effectivePermissionsResponse?.permissions ?? [],
+    [effectivePermissionsResponse?.permissions]
+  )
 
   // The sessions endpoint requires users.manage — a view-only admin would
   // only get a 403, which must not render as a false "empty" state. Hide
   // what the caller cannot read (same gating as the old list-page sessions
-  // entry). RolePermissions checks roles.view itself.
+  // entry).
   const canViewSessions = hasPermission(PERMISSION.USERS_MANAGE)
 
   return (
@@ -152,6 +161,11 @@ function UserDetailContent({ realmId, userId }: { realmId: string; userId: strin
         </CardContent>
       </Card>
 
+      <EffectivePermissionsCard
+        permissions={effectivePermissions}
+        isLoading={isLoadingEffectivePermissions}
+      />
+
       {canViewSessions && <SessionsCard realmId={realmId} userId={userId} />}
     </div>
   )
@@ -229,7 +243,13 @@ function DetailField({
   )
 }
 
-/** One role row: expand to see the role's description and its permissions. */
+function formatRoleSource(source: string): string {
+  if (source === 'manual') return m['users.detail_role_source_manual']()
+  if (source === 'payment') return m['users.detail_role_source_payment']()
+  return source
+}
+
+/** One role row: expand to see the role's description. */
 function RoleDetailItem({ role }: { role: UserRoleDetail }) {
   return (
     <Collapsible data-testid={`user-detail-role-${role.id}`}>
@@ -238,56 +258,165 @@ function RoleDetailItem({ role }: { role: UserRoleDetail }) {
         data-testid={`user-detail-role-${role.id}-trigger`}
       >
         <Badge variant="secondary">{role.name}</Badge>
+        <Badge variant="outline" className="text-xs font-normal">
+          {formatRoleSource(role.source)}
+        </Badge>
         <span className="flex-1" />
         <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
       </CollapsibleTrigger>
       <CollapsibleContent
-        className="space-y-3 rounded-b-md border-x border-b px-3 py-3"
+        className="rounded-b-md border-x border-b px-3 py-3"
         data-testid={`user-detail-role-${role.id}-content`}
       >
-        <div>
-          <p className="text-xs font-medium text-muted-foreground">
-            {m['users.detail_role_description']()}
-          </p>
-          <p className="text-sm">{role.description || '-'}</p>
-        </div>
-        <RolePermissions roleId={role.id} />
+        <p className="text-xs font-medium text-muted-foreground">
+          {m['users.detail_role_description']()}
+        </p>
+        <p className="text-sm">{role.description || '-'}</p>
       </CollapsibleContent>
     </Collapsible>
   )
 }
 
 /**
- * Mounted only inside an expanded role, so the permissions query runs lazily
- * on first expand and is cached by realmId+roleId afterwards. The endpoint
- * requires roles.view — hide the section rather than render a false
- * "no permissions" state for admins who cannot read it.
+ * Aggregated effective permissions across all assigned roles and direct grants,
+ * with descriptions and source attribution (which role(s) or direct grant
+ * conferred each permission). Collapsed by default to keep the detail page compact.
  */
-function RolePermissions({ roleId }: { roleId: string }) {
-  const realmId = useResolvedRealmId()
-  const { hasPermission } = usePermission()
-  const { data: permissions, isLoading } = useQuery(rolePermissionsQueryOptions(realmId, roleId))
+function EffectivePermissionsCard({
+  permissions,
+  isLoading,
+}: {
+  permissions: EffectivePermission[]
+  isLoading: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
 
-  if (!hasPermission(PERMISSION.ROLES_VIEW)) {
-    return null
-  }
+  const filtered = useMemo(() => {
+    if (!query) return permissions
+    return permissions.filter((perm) => {
+      if (perm.name.toLowerCase().includes(query)) return true
+      if (perm.description?.toLowerCase().includes(query)) return true
+      return perm.sources.some((src) => {
+        if (src.source === 'direct') {
+          return (
+            'direct'.includes(query) ||
+            m['users.detail_permission_source_direct']().toLowerCase().includes(query)
+          )
+        }
+        return src.roleName?.toLowerCase().includes(query) ?? false
+      })
+    })
+  }, [permissions, query])
 
   return (
-    <div data-testid={`user-detail-role-${roleId}-permissions`}>
-      <p className="text-xs font-medium text-muted-foreground">
-        {m['users.detail_role_permissions']()}
-      </p>
-      {isLoading ? (
-        <p className="text-sm text-muted-foreground">{m['common.loading']()}</p>
-      ) : !permissions || permissions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{m['users.detail_role_no_permissions']()}</p>
-      ) : (
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {permissions.map((permission) => (
-            <PermissionTag key={permission.id} permission={permission.name} />
-          ))}
-        </div>
-      )}
-    </div>
+    <Card data-testid="user-detail-effective-permissions">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CardHeader className="p-0">
+          <CollapsibleTrigger
+            type="button"
+            className="flex w-full items-center justify-between gap-2 rounded-lg p-6 text-left hover:bg-accent/50"
+            data-testid="user-detail-effective-permissions-trigger"
+          >
+            <div className="flex items-center gap-2">
+              <CardTitle>{m['users.detail_effective_permissions']()}</CardTitle>
+              {!isLoading && (
+                <Badge variant="secondary" data-testid="user-detail-effective-permissions-count">
+                  {permissions.length}
+                </Badge>
+              )}
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`}
+            />
+          </CollapsibleTrigger>
+        </CardHeader>
+        <CollapsibleContent>
+          <CardContent className="space-y-3 pt-0">
+            {isLoading ? (
+              <p className="text-sm text-muted-foreground">{m['common.loading']()}</p>
+            ) : permissions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {m['users.detail_effective_permissions_empty']()}
+              </p>
+            ) : (
+              <>
+                <div className="relative w-full sm:w-72">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={m['users.detail_effective_permissions_search']()}
+                    className="h-9 pl-8 text-sm"
+                    data-testid="user-detail-effective-permissions-search"
+                  />
+                </div>
+                {filtered.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {m['users.detail_effective_permissions_no_match']()}
+                  </p>
+                ) : (
+                  <div
+                    className="max-h-96 overflow-y-auto rounded-md border"
+                    data-testid="user-detail-effective-permissions-scroll"
+                  >
+                    <Table data-testid="user-detail-effective-permissions-table">
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{m['users.detail_permission_column']()}</TableHead>
+                          <TableHead>{m['users.detail_permission_description_column']()}</TableHead>
+                          <TableHead>{m['users.detail_permission_granted_by_column']()}</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filtered.map((perm) => (
+                          <TableRow
+                            key={perm.name}
+                            data-testid={`effective-permission-row-${perm.name.replace('.', '-')}`}
+                          >
+                            <TableCell className="whitespace-nowrap">
+                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                                {perm.name}
+                              </code>
+                            </TableCell>
+                            <TableCell className="whitespace-normal text-sm text-muted-foreground">
+                              {perm.description || '-'}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap gap-1">
+                                {perm.sources.map((src, idx) =>
+                                  src.source === 'direct' ? (
+                                    <Badge
+                                      key={`direct-${idx}`}
+                                      variant="outline"
+                                      className="text-xs"
+                                    >
+                                      {m['users.detail_permission_source_direct']()}
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      key={src.roleId ?? `role-${idx}`}
+                                      variant="secondary"
+                                      className="text-xs"
+                                    >
+                                      {src.roleName ?? src.roleId}
+                                    </Badge>
+                                  )
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </>
+            )}
+          </CardContent>
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
   )
 }

@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { Route as RealUsersRoute } from '../$realmId/manage/users'
+import { Route as RealUsersRoute } from '../$realmId/manage/users.index'
 import { Route as RealUserDetailRoute } from '../$realmId/manage/users.$userId'
 import { Route as RealRealmsRoute } from '../$realmId/manage/realms'
 import { Route as RealRolesRoute } from '../$realmId/manage/roles'
@@ -35,7 +35,7 @@ import { Route as RealUserInvoicesRoute } from '../$realmId/user/invoices'
 import { Route as RealChangeEmailConfirmRoute } from '../$realmId/user/change-email/confirm'
 import { Route as RealMySubscriptionsRoute } from '../$realmId/user/my-subscriptions'
 
-import { Route as MirrorUsersRoute } from '../manage/users'
+import { Route as MirrorUsersRoute } from '../manage/users.index'
 import { Route as MirrorUserDetailRoute } from '../manage/users.$userId'
 import { Route as MirrorRealmsRoute } from '../manage/realms'
 import { Route as MirrorRolesRoute } from '../manage/roles'

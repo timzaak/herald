@@ -18,7 +18,7 @@ Realm Admin (realm-admin 角色)
 
 Regular User (user 角色)
     ├── 基本登录权限
-    └── 仅拥有 points.view
+    └── 无默认 RBAC 权限（本人资料、密码与积分自查走 /api/user/* 业务层鉴权）
 
 Third-party App (Principal Type: client)
     ├── 客户端凭证认证
@@ -91,7 +91,7 @@ Herald 系统（System Actor，非角色）
 **技术标识**：`user`
 **认证方式**：邮箱密码 / OAuth/OIDC
 
-**权限清单**：仅 `points.view`（查看自己的积分余额）；权威清单见 `docs/prd/auth/permissions.md` §4.1「user 权限清单」。
+**权限清单**：无默认 RBAC 权限（本人资料、密码与积分自查走 `/api/user/*` 与业务层鉴权）；权威说明见 `docs/prd/auth/permissions.md` §4.1「user 权限清单」。
 
 **能力清单**（业务逻辑层处理，无需权限检查）：
 
@@ -250,7 +250,7 @@ Realm-2 Admin (realm-admin 角色，具体 resource.action 检查 + Identity::ha
     └── 仅能访问 realm-2
 
 User (user 角色)
-    └── 仅拥有 points.view 权限
+    └── 无默认 RBAC 权限（仅访问本人自查/自助能力）
 
 Third-party App / API Key (Principal Type: client / api_key)
     └── 权限通过角色分配和策略配置实现

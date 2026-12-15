@@ -122,9 +122,7 @@
 
 **user 权限清单**:
 
-| 权限项 | 资源 | 动作 | 说明 |
-|--------|------|------|------|
-| points.view | points | view | 积分读取（与 realm-admin 持有的为同一权限定义）。普通用户实际只能经 `/api/user/*` 自查端点读本人数据（admin-console 会话门拦截 `/api/points/*`）；种子授予的意义在于把权限定义落入每个 Realm 并保持自查能力可撤销 |
+内置 `user` 角色默认**不绑定任何 RBAC 权限**。普通用户的本人自查/自助能力（修改自己的 profile 与 password、通过 `/api/user/wallets` 与 `/api/user/transactions` 查看本人积分）均在业务逻辑层通过 Token Scope 与身份钉定本人处理，无需 RBAC 权限。`points.view` 仅作为管理端全 Realm 积分只读权限授予 `realm-admin` 或自定义只读角色。
 
 **扩展权限（不在内置角色清单内，需显式授予）**:
 

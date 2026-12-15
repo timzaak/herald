@@ -208,7 +208,7 @@ def check_backend_process(status: HealthStatus) -> bool:
         return False
 
     # 检查健康端点
-    if not wait_for_http_ok(f"http://localhost:{BACKEND_PORT}/health", 2):
+    if not wait_for_http_ok(f"http://127.0.0.1:{BACKEND_PORT}/health", 2):
         status.add_error("Backend health check failed")
         status.add_service("backend", "health check failed")
         return False
@@ -220,7 +220,7 @@ def check_backend_process(status: HealthStatus) -> bool:
 def check_frontend_process(status: HealthStatus) -> bool:
     """检查前端进程状态（可选，不阻塞）。"""
     # Skip state file check - check port directly
-    if not wait_for_http_ok(f"http://localhost:{FRONTEND_PORT}", 2):
+    if not wait_for_http_ok(f"http://127.0.0.1:{FRONTEND_PORT}", 5):
         status.add_error("Frontend not ready")
         status.add_service("frontend", "not ready")
         return False
@@ -532,7 +532,7 @@ def start_environment(
 
         # Wait for backend to be fully healthy
         time.sleep(5)
-        if not wait_for_http_ok(f"http://localhost:{BACKEND_PORT}/health", 30, logger=logger):
+        if not wait_for_http_ok(f"http://127.0.0.1:{BACKEND_PORT}/health", 30, logger=logger):
             logger.error(f"Backend health check failed. Check {backend_out}")
             return False
 
@@ -546,7 +546,7 @@ def start_environment(
             stderr_path=frontend_err,
         )
 
-        if not wait_for_http_ok(f"http://localhost:{FRONTEND_PORT}", timeout, logger=logger):
+        if not wait_for_http_ok(f"http://127.0.0.1:{FRONTEND_PORT}", timeout, logger=logger):
             logger.warning(f"Frontend not ready within {timeout} seconds")
             logger.verbose_info(f"Check logs: {frontend_out}, {frontend_err}")
 

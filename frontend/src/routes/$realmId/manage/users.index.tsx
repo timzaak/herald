@@ -24,7 +24,7 @@ import { getErrorMessage } from '@/lib/error-utils'
 import { usePermission } from '@/hooks/use-permission'
 import { PERMISSION } from '@/lib/constants/auth-constants'
 
-export const Route = createFileRoute('/$realmId/manage/users')({
+export const Route = createFileRoute('/$realmId/manage/users/')({
   component: UsersPage,
   validateSearch: (search) => usersSearchSchema.parse(search),
   loader: ({ params }) => {

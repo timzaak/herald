@@ -77,8 +77,10 @@ def wait_for_http_ok(url: str, timeout_seconds: int, interval_seconds: float = 1
 
     while time.time() < deadline:
         try:
+            remaining = max(0.5, deadline - time.time())
+            req_timeout = min(3.0, remaining)
             request = urllib.request.Request(url)
-            response = opener.open(request, timeout=1) if opener else urllib.request.urlopen(request, timeout=1)
+            response = opener.open(request, timeout=req_timeout) if opener else urllib.request.urlopen(request, timeout=req_timeout)
             with response as resp:
                 if 200 <= resp.status < 400:
                     elapsed = time.time() - start_time

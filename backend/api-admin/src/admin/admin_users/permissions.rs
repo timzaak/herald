@@ -1,6 +1,6 @@
 use crate::admin::admin_users::types::{
-    DirectPermissionRequest, EffectivePermission, EffectivePermissionsResponse, ErrorResponse,
-    UserPermissionsResponse,
+    DirectPermissionRequest, EffectivePermission, EffectivePermissionSource,
+    EffectivePermissionsResponse, ErrorResponse, UserPermissionsResponse,
 };
 use axum::{
     Extension, Json,
@@ -16,6 +16,7 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::user::UserPermissionService;
 use herald_core::domain::user::admin_errors::UserAdminError;
 use sqlx::Row;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 /// Get user's directly assigned permissions
@@ -414,24 +415,92 @@ pub async fn get_effective_permissions(
             }
         })?;
 
-    // Convert PermissionDetail to EffectivePermission
-    let effective_permissions: Vec<EffectivePermission> = permissions
-        .into_iter()
-        .map(|p| {
-            let (source, source_name) = match p.source {
-                herald_core::domain::user::admin_dtos::PermissionSource::Role {
-                    role_id: _,
-                    role_name,
-                } => ("role".to_string(), Some(role_name)),
-                herald_core::domain::user::admin_dtos::PermissionSource::Direct => {
-                    ("direct".to_string(), None)
+    // Group PermissionDetail entries by (resource, action) so each effective
+    // permission appears once with all granting sources (roles + direct).
+    let mut grouped: BTreeMap<(String, String), Vec<EffectivePermissionSource>> = BTreeMap::new();
+    for p in permissions {
+        let entry = match p.source {
+            herald_core::domain::user::admin_dtos::PermissionSource::Role {
+                role_id,
+                role_name,
+            } => EffectivePermissionSource {
+                source: "role".to_string(),
+                role_id: Some(role_id),
+                role_name: Some(role_name),
+            },
+            herald_core::domain::user::admin_dtos::PermissionSource::Direct => {
+                EffectivePermissionSource {
+                    source: "direct".to_string(),
+                    role_id: None,
+                    role_name: None,
                 }
-            };
+            }
+        };
+        grouped
+            .entry((p.resource, p.action))
+            .or_default()
+            .push(entry);
+    }
+
+    // Look up permission descriptions in the realm in one query (no N+1).
+    let description_map: HashMap<(String, String), Option<String>> = if grouped.is_empty() {
+        HashMap::new()
+    } else {
+        sqlx::query("SELECT resource, action, description FROM permissions WHERE realm_id = $1")
+            .bind(&realm_id)
+            .fetch_all(&state.pool)
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    realm_id = %realm_id,
+                    user_id = %target_user_id,
+                    error = %e,
+                    "Failed to fetch permission descriptions"
+                );
+                ApiError::internal("Failed to fetch permission descriptions")
+            })?
+            .into_iter()
+            .map(|row| {
+                (
+                    (
+                        row.get::<String, _>("resource"),
+                        row.get::<String, _>("action"),
+                    ),
+                    row.get::<Option<String>, _>("description"),
+                )
+            })
+            .collect()
+    };
+
+    let effective_permissions: Vec<EffectivePermission> = grouped
+        .into_iter()
+        .map(|((resource, action), mut sources)| {
+            sources.sort_by(|a, b| {
+                let a_is_direct = a.source == "direct";
+                let b_is_direct = b.source == "direct";
+                a_is_direct
+                    .cmp(&b_is_direct)
+                    .then_with(|| a.role_name.cmp(&b.role_name))
+                    .then_with(|| a.role_id.cmp(&b.role_id))
+            });
+
+            let (source, source_name) = sources
+                .first()
+                .map(|s| (s.source.clone(), s.role_name.clone()))
+                .unwrap_or_else(|| ("direct".to_string(), None));
+
+            let description = description_map
+                .get(&(resource.clone(), action.clone()))
+                .and_then(|d| d.clone());
 
             EffectivePermission {
-                name: format!("{}.{}", p.resource, p.action),
+                name: format!("{}.{}", resource, action),
+                resource,
+                action,
+                description,
                 source,
                 source_name,
+                sources,
             }
         })
         .collect();

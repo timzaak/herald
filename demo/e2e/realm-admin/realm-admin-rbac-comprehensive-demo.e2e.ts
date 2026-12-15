@@ -171,14 +171,15 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
           if (isVisible) {
             // 如果显示，验证 XSS payload 被转义（作为文本显示，而非执行）
-            const cellText = await row.locator('td').first().textContent()
-            expect(cellText).toBeTruthy()
-            demoLogger.testCode.log(`Permission displayed as text: "${cellText}"`)
+            // findPermissionRow 在资源分组表格中返回 permission chip（非 <tr>）
+            const chipText = await row.textContent()
+            expect(chipText).toBeTruthy()
+            demoLogger.testCode.log(`Permission displayed as text: "${chipText}"`)
 
-            // 验证页面中没有可执行的 XSS script 标签（仅检查 table 内部）
-            const scriptInTable = await row.locator('script').count()
-            expect(scriptInTable).toBe(0)
-            demoLogger.testCode.log('No executable script tags in table row')
+            // 验证页面中没有可执行的 XSS script 标签（仅检查 chip 内部）
+            const scriptInChip = await row.locator('script').count()
+            expect(scriptInChip).toBe(0)
+            demoLogger.testCode.log('No executable script tags in permission chip')
           } else {
             // 如果不显示，说明被过滤（也是正确的安全行为）
             demoLogger.testCode.log('XSS payload filtered (not displayed in table)')
@@ -216,7 +217,7 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           await rolesPage.createRole(testRole)
 
           // 验证角色创建成功
-          await expect(rolesPage.table).toBeVisible()
+          await expect(rolesPage.workspace).toBeVisible()
           const exists = await rolesPage.roleExists(testRole.name)
           expect(exists).toBeTruthy()
           demoLogger.testCode.log(`Role "${testRole.name}" created successfully`)
@@ -472,10 +473,10 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         expect(response.status()).toBe(200)
         console.log(`✓ Grant accepted (custom permission exempt from self-hold): ${response.status()}`)
 
-        // 保存成功前端关闭对话框；若守卫重新拒绝（403），对话框保持打开，
+        // 保存成功前端隐藏未保存变更栏；若守卫重新拒绝（403），保存栏保持可见，
         // 此断言失败，保证测试在契约回退时变红
-        await expect(rolesPage.permissionsDialog).toBeHidden()
-        console.log('✓ Dialog closed after successful save')
+        await expect(rolesPage.saveBar).toBeHidden()
+        console.log('✓ Save bar dismissed after successful save')
       })
 
       await test.step('Then: 验证内置角色的权限保护机制', async () => {
@@ -767,8 +768,8 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           expect(response.status()).toBe(200)
           console.log(`✓ Grant accepted (custom permission exempt from self-hold): ${response.status()}`)
 
-          // 保存成功前端关闭对话框；若守卫重新拒绝（403），对话框保持打开
-          await expect(rolesPage.permissionsDialog).toBeHidden()
+          // 保存成功前端隐藏未保存变更栏；若守卫重新拒绝（403），保存栏保持可见
+          await expect(rolesPage.saveBar).toBeHidden()
 
           // 验证授予生效：自定义权限位于已选面板（复选框启用）
           await rolesPage.clickPermissionsButton('realm-admin')

@@ -109,6 +109,7 @@ const ADMIN_PERMISSIONS: &[&str] = &[
     "api_keys.manage",
     "billing.view",
     "billing.manage",
+    "points.view",
     "points.manage",
 ];
 

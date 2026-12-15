@@ -56,11 +56,11 @@ test.describe('[i18n] US-I18N-001: Language Switching', () => {
     )
     expect(usersText).toBe('用户')
 
-    const rolesText = await getSidebarMenuText(
+    const rolesPermissionsText = await getSidebarMenuText(
       authenticatedPage,
-      SELECTORS.sidebar.menuRoles,
+      SELECTORS.sidebar.menuRolesPermissions,
     )
-    expect(rolesText).toBe('角色')
+    expect(rolesPermissionsText).toBe('角色与权限')
 
     const auditLogText = await getSidebarMenuText(
       authenticatedPage,

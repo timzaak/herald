@@ -1755,14 +1755,19 @@ where
             });
         }
 
-        // 4. Deduplicate (direct permissions take precedence over role permissions)
+        // 4. Deduplicate exact (resource, action, source) pairs while preserving
+        // multi-source attribution when several roles (or a role + direct grant)
+        // confer the same permission.
         let mut seen = std::collections::HashSet::new();
         let mut unique_permissions = Vec::new();
 
         for perm in permissions {
-            let key = (perm.resource.clone(), perm.action.clone());
-            if !seen.contains(&key) {
-                seen.insert(key);
+            let source_key = match &perm.source {
+                PermissionSource::Role { role_id, .. } => Some(*role_id),
+                PermissionSource::Direct => None,
+            };
+            let key = (perm.resource.clone(), perm.action.clone(), source_key);
+            if seen.insert(key) {
                 unique_permissions.push(perm);
             }
         }

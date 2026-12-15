@@ -2,8 +2,6 @@
  * Authentication Constants
  *
  * Centralized constants and utility functions for authentication and authorization.
- * This file contains the admin permissions list and related helper functions
- * that were previously duplicated across multiple files.
  */
 
 // Permission string constants - single source of truth matching backend rbac_init/services.rs
@@ -35,7 +33,6 @@ export const PERMISSION = {
 } as const
 
 // Admin permissions - used by hasAdminPermission to determine admin vs regular user
-// Note: POINTS_VIEW excluded because it's also assigned to the `user` role
 export const ADMIN_PERMISSIONS = [
   PERMISSION.REALM_VIEW,
   PERMISSION.DASHBOARD_VIEW,
@@ -57,6 +54,7 @@ export const ADMIN_PERMISSIONS = [
   PERMISSION.API_KEYS_MANAGE,
   PERMISSION.BILLING_VIEW,
   PERMISSION.BILLING_MANAGE,
+  PERMISSION.POINTS_VIEW,
   PERMISSION.POINTS_MANAGE,
   PERMISSION.WEBHOOKS_VIEW,
   PERMISSION.WEBHOOKS_MANAGE,

@@ -12,6 +12,7 @@ import {
   getCurrentUserPermissions,
   getUserRoles,
   adminGetUserRoles,
+  getEffectivePermissions,
   listRealmsPaginated,
   getRealm2,
   listClientApps,
@@ -175,6 +176,8 @@ export const queryKeys = {
     [QUERY_KEYS.ROLE_PERMISSIONS, realmId, roleId] as const,
   adminUserRoles: (realmId: string, userId: string) =>
     [QUERY_KEYS.ADMIN_USER_ROLES, realmId, userId] as const,
+  adminUserEffectivePermissions: (realmId: string, userId: string) =>
+    [QUERY_KEYS.ADMIN_USER_EFFECTIVE_PERMISSIONS, realmId, userId] as const,
   userSessions: (realmId: string, userId: string) =>
     [QUERY_KEYS.USER_SESSIONS, realmId, userId] as const,
   clientApps: (realmId: string, filters: Record<string, unknown>) =>
@@ -538,6 +541,14 @@ export const adminUserRolesQueryOptions = (realmId: string, userId: string) =>
       adminGetUserRoles({
         path: { userId },
       }),
+    retry: RETRY_COUNT,
+    staleTime: STALE_TIME_2_MIN,
+  })
+
+export const adminUserEffectivePermissionsQueryOptions = (realmId: string, userId: string) =>
+  queryOptions({
+    queryKey: queryKeys.adminUserEffectivePermissions(realmId, userId),
+    queryFn: async () => handleApiResponse(await getEffectivePermissions({ path: { userId } })),
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_2_MIN,
   })

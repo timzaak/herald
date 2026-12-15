@@ -21,7 +21,9 @@ export default defineConfig({
       outdir: './src/paraglide',
       strategy: ['localStorage', 'baseLocale'],
       localStorageKey: 'herald-locale',
-      emitTsDeclarations: true,
+      // Vitest runs JS directly and doesn't type-check; skipping .d.ts emit
+      // avoids invoking the TS compiler on ~2.4k i18n keys every test run.
+      emitTsDeclarations: false,
     }),
     tailwindcss(),
     tanstackRouter({

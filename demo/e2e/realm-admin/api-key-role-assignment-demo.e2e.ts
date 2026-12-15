@@ -24,10 +24,9 @@ import { callExtApiWithApiKey } from "../helpers/ext-api-helper";
 const REALM_ID = "admin";
 
 /**
- * Extract role ID from the roles table by role name.
+ * Extract role ID from the roles workspace list by role name.
  *
- * The edit/delete buttons use data-testid="role-edit-button-{roleId}" pattern.
- * We find the row by name, then parse the roleId from the edit button's data-testid.
+ * Role list items use data-testid="role-list-item-{roleId}" pattern.
  */
 async function getRoleIdFromTable(
   rolesPage: RolesPage,
@@ -36,19 +35,16 @@ async function getRoleIdFromTable(
   const row = rolesPage.findRoleRow(roleName);
   await expect(row).toBeVisible({ timeout: 5000 });
 
-  const editButton = row.locator('[data-testid^="role-edit-button-"]').first();
-  await expect(editButton).toBeVisible({ timeout: 5000 });
-
-  const testId = await editButton.getAttribute("data-testid");
+  const testId = await row.getAttribute("data-testid");
   if (!testId) {
     throw new Error(
-      `Could not get data-testid from edit button for role "${roleName}"`,
+      `Could not get data-testid from role list item for role "${roleName}"`,
     );
   }
 
-  // testId format: "role-edit-button-{roleId}"
-  const roleId = testId.replace("role-edit-button-", "");
-  if (!roleId) {
+  // testId format: "role-list-item-{roleId}"
+  const roleId = testId.replace("role-list-item-", "");
+  if (!roleId || roleId === testId) {
     throw new Error(`Could not parse roleId from data-testid "${testId}"`);
   }
 
@@ -105,17 +101,11 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
     let revealedApiKey = "";
     let testRoleId = "";
 
-    // -----------------------------------------------------------------------
-    // Step 1: Login as Realm Admin
     // The apiKeyPage fixture already logs in as admin and navigates to API Keys page.
-    // -----------------------------------------------------------------------
     await test.step("Given: Admin is logged in and on API Keys page", async () => {
       await expect(apiKeyPage.heading).toBeVisible();
     });
 
-    // -----------------------------------------------------------------------
-    // Step 2: Create API Key without roles
-    // -----------------------------------------------------------------------
     await test.step("When: Create API Key without roles", async () => {
       await apiKeyPage.gotoCreatePage();
       await expect(apiKeyPage.pageTitle).toHaveText("Create API Key");
@@ -133,9 +123,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       await apiKeyPage.waitForApiKeyByName(TEST_API_KEY_NAME);
     });
 
-    // -----------------------------------------------------------------------
-    // Step 3: Verify no role badge shows em-dash
-    // -----------------------------------------------------------------------
     await test.step("Then: Verify em-dash badge for API Key without roles", async () => {
       const badges = await apiKeyPage.getRoleBadgeTexts(TEST_API_KEY_NAME);
       expect(badges).toEqual([]);
@@ -145,9 +132,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       expect(clientAppText).toContain("API Key Client");
     });
 
-    // -----------------------------------------------------------------------
-    // Step 4: Open Roles dialog for the API Key
-    // -----------------------------------------------------------------------
     await test.step("When: Open Roles dialog for the API Key", async () => {
       await apiKeyPage.openRolesDialog(TEST_API_KEY_NAME);
 
@@ -156,9 +140,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       );
     });
 
-    // -----------------------------------------------------------------------
-    // Step 5: Create test role with realm.view, then assign it to the API Key
-    // -----------------------------------------------------------------------
     await test.step("When: Create test role with realm.view and assign to API Key", async () => {
       // Close roles dialog to navigate away
       await apiKeyPage.closeRolesDialog();
@@ -196,9 +177,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       );
     });
 
-    // -----------------------------------------------------------------------
-    // Step 6: Close dialog and verify badge update
-    // -----------------------------------------------------------------------
     await test.step("Then: Verify role badge updates in table", async () => {
       await apiKeyPage.closeRolesDialog();
 
@@ -209,17 +187,11 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       expect(hasEmDash).toBe(false);
     });
 
-    // -----------------------------------------------------------------------
-    // Step 7: Verify API Key can access ext API endpoint
-    // -----------------------------------------------------------------------
     await test.step("Then: Verify API Key can access ext API with role permission", async () => {
       const status = await callExtApiWithApiKey(revealedApiKey, "/realms");
       expect(status).toBe(200);
     });
 
-    // -----------------------------------------------------------------------
-    // Step 8: Clear roles and verify badge reverts to em-dash
-    // -----------------------------------------------------------------------
     await test.step("When: Remove role from API Key", async () => {
       await apiKeyPage.openRolesDialog(TEST_API_KEY_NAME);
       await apiKeyPage.deselectRoleInDialog(TEST_ROLE_NAME, testRoleId);
@@ -232,9 +204,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       expect(badges).toEqual([]);
     });
 
-    // -----------------------------------------------------------------------
-    // Step 9: Verify ext API returns 403 after role removal
-    // -----------------------------------------------------------------------
     await test.step("Then: Verify ext API returns 403 after role removal", async () => {
       // Wait for backend cache invalidation to propagate and retry
       let status = 200;

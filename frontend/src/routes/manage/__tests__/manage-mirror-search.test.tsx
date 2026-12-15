@@ -203,6 +203,35 @@ describe('users page URL search on mirror vs realm route forms', () => {
     },
     TEST_BUDGET_MS
   )
+
+  // Regression: users.tsx without <Outlet /> acted as a parent layout for
+  // users.$userId.tsx, swallowing the detail page and rendering the user list
+  // instead. Keeping the list at users.index.tsx makes detail a sibling route
+  // in both the realm-prefixed and mirror trees.
+  it.each([
+    ['realm form /admin/manage/users/$userId', `/admin/manage/users/${adminUser.id}`],
+    ['mirror form /manage/users/$userId', `/manage/users/${adminUser.id}`],
+  ])(
+    '%s renders the user detail page instead of the user list',
+    async (_label, initialUrl) => {
+      server.use(
+        http.get(`*/api/users/${adminUser.id}`, () => HttpResponse.json(adminUser)),
+        http.get(`*/api/users/${adminUser.id}/roles`, () => HttpResponse.json({ roles: [] })),
+        http.get(`*/api/users/${adminUser.id}/effective-permissions`, () =>
+          HttpResponse.json({ permissions: [] })
+        ),
+        http.get(`*/api/users/${adminUser.id}/sessions`, () => HttpResponse.json({ sessions: [] }))
+      )
+      renderAt(initialUrl)
+      await screen.findByTestId('user-detail-page', {}, { timeout: FIND_COMPONENT_MS })
+      await waitFor(
+        () => expect(screen.getByTestId('user-detail-email')).toHaveTextContent(adminUser.email),
+        { timeout: WAIT_ASSERTION_MS }
+      )
+      expect(screen.queryByTestId('users-page')).not.toBeInTheDocument()
+    },
+    TEST_BUDGET_MS
+  )
 })
 
 describe('realms page URL search on the mirror route form', () => {
@@ -253,13 +282,11 @@ describe('statistics page URL view params on mirror vs realm route forms', () =>
 
   beforeEach(() => {
     statsRequests.length = 0
-    // ADMIN_PERMISSIONS excludes points.view by design; both statistics
-    // tabs must be reachable for the URL contract under test.
     useAuthStore.setState({
       isAuthenticated: true,
       isLoading: false,
       realmId: 'admin',
-      permissions: [...ADMIN_PERMISSIONS, PERMISSION.POINTS_VIEW],
+      permissions: [...ADMIN_PERMISSIONS],
       roles: [],
       refreshClientId: ADMIN_WEB_CONSOLE_CLIENT_ID,
     })

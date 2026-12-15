@@ -173,4 +173,26 @@ describe('Sidebar navigation', () => {
     expect(githubLink).toHaveAttribute('target', '_blank')
     expect(githubLink).toHaveAttribute('rel', 'noopener noreferrer')
   })
+
+  it('highlights the merged Roles & Permissions entry on both /manage/roles and /manage/permissions', () => {
+    useAuthStore.setState({
+      isAuthenticated: true,
+      isLoading: false,
+      realmId: 'admin',
+      user: null,
+      permissions: ['permissions.view'],
+      roles: [],
+    })
+    currentPath = '/manage/permissions'
+
+    render(
+      <LocaleProvider>
+        <Sidebar />
+      </LocaleProvider>
+    )
+
+    const link = screen.getByTestId('sidebar-menu-roles-&-permissions')
+    expect(link).toHaveClass('font-semibold')
+    expect(link).toHaveAttribute('href', '/manage/roles')
+  })
 })
