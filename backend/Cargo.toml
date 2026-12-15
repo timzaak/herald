@@ -119,7 +119,10 @@ oauth2 = "5"
 # ⚠️ DO NOT RE-ADD async-trait: We use native async fn in traits instead (Rust 1.75+)
 # async-trait = "0.1"
 base64 = "0.22"
-jsonwebtoken = "9.3"
+# 10.x made the crypto backend an explicit choice; `rust_crypto` keeps the
+# tree on RustCrypto crates (rsa/p256/ed25519-dalek — already present via
+# app-store-server-library) instead of pulling aws-lc-rs.
+jsonwebtoken = { version = "10.4", features = ["rust_crypto"] }
 
 # Networking
 ipnetwork = "0.21"

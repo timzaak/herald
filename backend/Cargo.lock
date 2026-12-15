@@ -182,7 +182,7 @@ dependencies = [
  "const-oid",
  "der",
  "http",
- "jsonwebtoken 10.4.0",
+ "jsonwebtoken",
  "p256",
  "p384",
  "pem-rfc7468 1.0.0",
@@ -2060,7 +2060,7 @@ dependencies = [
  "hex",
  "hmac",
  "hyper",
- "jsonwebtoken 9.3.1",
+ "jsonwebtoken",
  "log",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2253,7 +2253,7 @@ dependencies = [
  "herald-api-auth",
  "herald-api-base",
  "herald-core",
- "jsonwebtoken 9.3.1",
+ "jsonwebtoken",
  "redis",
  "serde",
  "serde_json",
@@ -2395,7 +2395,7 @@ dependencies = [
  "herald-infra-wechatpay",
  "herald-test-db",
  "ironpress",
- "jsonwebtoken 9.3.1",
+ "jsonwebtoken",
  "ldap3",
  "oauth2",
  "rand 0.8.5",
@@ -2439,7 +2439,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "http",
- "jsonwebtoken 9.3.1",
+ "jsonwebtoken",
  "rand 0.8.5",
  "reqwest 0.12.28",
  "rsa",
@@ -3040,21 +3040,6 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "jsonwebtoken"
-version = "9.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a87cc7a48537badeae96744432de36f4be2b4a34a05a5ef32e9dd8a1c169dde"
-dependencies = [
- "base64 0.22.1",
- "js-sys",
- "pem",
- "ring",
- "serde",
- "serde_json",
- "simple_asn1",
 ]
 
 [[package]]
