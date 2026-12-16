@@ -232,7 +232,15 @@ def _login(realm_id: str, email: str, password: str) -> urllib.request.OpenerDir
       4. `POST /api/oauth/{realm}/token` (code + verifier) → FirstParty
          `{access_token, refresh_token, ...}`.
     """
+    class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    no_redirect_opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirectHandler(),
+    )
 
     # 1. PKCE pair + state (RFC 7636).
     code_verifier = secrets.token_urlsafe(64)
@@ -242,7 +250,8 @@ def _login(realm_id: str, email: str, password: str) -> urllib.request.OpenerDir
     state = secrets.token_hex(16)
 
     # 2. Seed backend OAuth state (Redis). A 302 is the success path; we must
-    # not follow the redirect — we are not a browser.
+    # not follow the redirect — we are not a browser (and backend has no
+    # frontend/dist fallback on a fresh checkout, which would 404).
     authorize_qs = urllib.parse.urlencode({
         "client_id": ADMIN_CLIENT_ID,
         "redirect_uri": FIRST_PARTY_REDIRECT_URI,
@@ -256,12 +265,18 @@ def _login(realm_id: str, email: str, password: str) -> urllib.request.OpenerDir
         method="GET",
     )
     try:
-        opener.open(authorize_request, timeout=15).close()
+        with no_redirect_opener.open(authorize_request, timeout=15) as resp:
+            if resp.status != 302:
+                raise SeedError(
+                    f"Unexpected HTTP {resp.status} for /api/oauth/{realm_id}/authorize"
+                )
     except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8", errors="replace")
-        raise SeedError(
-            f"HTTP {exc.code} for /api/oauth/{realm_id}/authorize: {error_body}"
-        ) from exc
+        if exc.code != 302:
+            error_body = exc.read().decode("utf-8", errors="replace")
+            raise SeedError(
+                f"HTTP {exc.code} for /api/oauth/{realm_id}/authorize: {error_body}"
+            ) from exc
+        exc.close()
     except urllib.error.URLError as exc:
         raise SeedError(f"authorize request failed for {realm_id}: {exc}") from exc
 
