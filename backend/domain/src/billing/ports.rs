@@ -85,9 +85,10 @@ pub trait BillingRepository: Send + Sync {
         id: Uuid,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Find subscription by client app ID
+    /// Find subscription by client app ID scoped to a realm
     fn find_subscription_by_client_app_id(
         &self,
+        realm_id: &str,
         client_app_id: Uuid,
     ) -> impl Future<Output = Result<Option<Subscription>, CoreError>> + Send;
 
@@ -140,7 +141,6 @@ pub trait BillingRepository: Send + Sync {
         page_size: u64,
     ) -> impl Future<Output = Result<(Vec<Subscription>, u64, bool), CoreError>> + Send;
 
-    // ===== Subscription History =====
     /// Save a subscription history event
     fn save_history_event(
         &self,
@@ -161,8 +161,6 @@ pub trait BillingRepository: Send + Sync {
         realm_id: &str,
         query: SubscriptionHistoryQuery,
     ) -> impl Future<Output = Result<(Vec<SubscriptionHistoryEvent>, u64), CoreError>> + Send;
-
-    // ===== Entitlement Mapping CRUD =====
 
     /// Create an entitlement mapping
     fn create_entitlement_mapping(
@@ -302,8 +300,6 @@ pub trait BillingRepository: Send + Sync {
         &self,
         input: BatchUpdateMappingsInput,
     ) -> impl Future<Output = Result<BatchUpdateResult, BatchMappingError>> + Send;
-
-    // ===== Distribution Rules (multi-wallet grant rules) =====
 
     /// Create a mapping and its initial rule set in a single transaction.
     ///

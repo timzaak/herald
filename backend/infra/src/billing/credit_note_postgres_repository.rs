@@ -24,10 +24,6 @@ impl PostgresCreditNoteRepository {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Row type for sqlx query_as
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, sqlx::FromRow)]
 struct CreditNoteRow {
     id: Uuid,
@@ -104,10 +100,6 @@ const CREDIT_NOTE_COLUMNS: &str = r#"
     id, invoice_id, realm_id, amount, currency, source, status,
     external_credit_note_id, memo, created_by_user_id, created_at
 "#;
-
-// ---------------------------------------------------------------------------
-// CreditNoteRepository implementation
-// ---------------------------------------------------------------------------
 
 impl CreditNoteRepository for PostgresCreditNoteRepository {
     async fn update_external_memo(
@@ -186,10 +178,9 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
 
         // Lock the invoice row first. Serializes concurrent credit_note writes for the
         // same invoice, so by the time Tx2 acquires the lock, Tx1 has committed and the
-        // idempotency SELECT below will observe the new row. (Previously the idempotency
-        // SELECT ran before the lock, racing on INSERT.)
-        let invoice_lock: Option<(i64, i64, String)> = sqlx::query_as(
-            "SELECT amount_refunded, amount_remaining, currency FROM invoice \
+        // idempotency SELECT below will observe the new row.
+        let invoice_lock: Option<(i64, i64, String, String)> = sqlx::query_as(
+            "SELECT amount_refunded, amount_remaining, currency, status FROM invoice \
              WHERE id = $1 AND realm_id = $2 FOR UPDATE",
         )
         .bind(input.invoice_id)
@@ -200,8 +191,22 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             CoreError::DatabaseError(format!("Failed to lock invoice for credit note: {}", e))
         })?;
 
-        let (_current_refunded, amount_remaining, invoice_currency) =
+        let (_current_refunded, amount_remaining, invoice_currency, invoice_status) =
             invoice_lock.ok_or(CoreError::NotFound)?;
+
+        // Re-verify invoice status under the FOR UPDATE lock so a concurrent
+        // void cannot commit a voided invoice with an active credit note.
+        if invoice_status == "void" {
+            return Err(CoreError::Conflict(
+                "Cannot create a credit note for a voided invoice".to_string(),
+            ));
+        }
+        if input.source == CreditNoteSource::Manual && invoice_status != "paid" {
+            return Err(CoreError::BadRequest(format!(
+                "Credit notes can only be issued for paid invoices (current status: {})",
+                invoice_status
+            )));
+        }
 
         // Currency must match the invoice's currency. Defense-in-depth: the manual
         // handler copies invoice.currency today, but a future caller must not be

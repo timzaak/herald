@@ -29,10 +29,6 @@ impl PostgresInvoiceRepository {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Row types for sqlx query_as
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, sqlx::FromRow)]
 struct InvoiceRow {
     id: Uuid,
@@ -346,10 +342,6 @@ struct CountRow {
     count: i64,
 }
 
-// ---------------------------------------------------------------------------
-// SQL helpers
-// ---------------------------------------------------------------------------
-
 const INVOICE_COLUMNS: &str = r#"
     id, realm_id, invoice_number, source, account_id, applicant_user_id,
     subscription_id, payment_attempt_id, status, currency,
@@ -388,10 +380,6 @@ const SUMMARY_COLUMNS: &str = r#"
     total, amount_refunded, billing_name, due_date, created_at,
     provider, payment_provider, external_invoice_id, external_hosted_url, external_pdf_url
 "#;
-
-// ---------------------------------------------------------------------------
-// InvoiceRepository implementation
-// ---------------------------------------------------------------------------
 
 impl InvoiceRepository for PostgresInvoiceRepository {
     async fn create_invoice(&self, input: NewInvoice) -> Result<Invoice, CoreError> {
@@ -879,6 +867,27 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             )));
         }
 
+        // Enforce active-credit-note exclusion atomically under the invoice
+        // FOR UPDATE lock so a concurrent credit-note creation cannot slip in
+        // between the handler's pre-check and this status commit.
+        if input.target_status == InvoiceStatus::Void {
+            let has_active_credit_note: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM credit_note WHERE invoice_id = $1 AND realm_id = $2 AND status = 'active')",
+            )
+            .bind(input.invoice_id)
+            .bind(&input.realm_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| {
+                CoreError::DatabaseError(format!("Failed to check active credit notes: {}", e))
+            })?;
+            if has_active_credit_note {
+                return Err(CoreError::Conflict(
+                    "Invoice cannot be voided while it has active refund credit notes".to_string(),
+                ));
+            }
+        }
+
         let (
             status_str,
             issued_at_set,
@@ -1316,10 +1325,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         row.map(row_to_invoice).transpose()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Shared helper for invoice number counter
-// ---------------------------------------------------------------------------
 
 /// Attribution lock keys for the invoice coverage advisory lock (realm + one
 /// key per PRESENT attribution id), shared by the manual `create_invoice` path

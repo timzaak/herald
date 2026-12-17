@@ -48,10 +48,15 @@ Examples:
         help="Show detailed timing summary"
     )
     parser.add_argument(
+        "--ngrok",
+        action="store_true",
+        help="Start the public ngrok webhook tunnel (opt-in; exposes local demo "
+             "when NGROK_AUTHTOKEN is set in demo/.env.demo)",
+    )
+    parser.add_argument(
         "--no-ngrok",
         action="store_true",
-        help="Do not start the ngrok webhook tunnel "
-             "(auto-started when NGROK_AUTHTOKEN is set in demo/.env.demo)",
+        help=argparse.SUPPRESS,
     )
 
     args = parser.parse_args()
@@ -76,9 +81,9 @@ Examples:
         timeout=args.timeout,
     )
 
-    # Start the ngrok tunnel for live third-party (Stripe) webhook callbacks.
-    # Managed here so it isn't forgotten; skips silently if not configured.
-    if success and not args.no_ngrok:
+    # Start the ngrok tunnel only when explicitly requested via --ngrok so the
+    # local demo (with fixed dev credentials) is never exposed publicly by default.
+    if success and args.ngrok and not args.no_ngrok:
         ngrok.start(logger=logger)
 
     # Print timing summary if profiling

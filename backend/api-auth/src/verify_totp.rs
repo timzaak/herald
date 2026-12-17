@@ -125,6 +125,8 @@ struct TempSessionData {
     redirect_uri: Option<String>,
     #[serde(default)]
     state: Option<String>,
+    #[serde(default)]
+    pending_ldap_link: Option<crate::ldap_login::PendingLdapLink>,
 }
 
 async fn record_totp_login_audit(
@@ -469,6 +471,11 @@ pub async fn handle_verify_totp(
     let mut updated_config = totp_config.clone();
     updated_config.update_last_used();
     totp_repo.update_config(updated_config).await?;
+
+    if let Some(ref link) = temp_session.pending_ldap_link {
+        crate::ldap_login::persist_pending_ldap_link(&state, &temp_session.realm_id, link, user_id)
+            .await?;
+    }
 
     let user = state.user_repository.get_user_by_id(user_id).await?;
     if let Some(summaries) = crate::consent_gate::evaluate_login_consent_gate(

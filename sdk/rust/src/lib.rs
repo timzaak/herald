@@ -722,6 +722,28 @@ where
     }
 }
 
+const TOKEN_EXPIRY_THRESHOLD: Duration = Duration::from_secs(300);
+const MAX_PERMISSION_CACHE_ENTRIES: u64 = 10_000;
+const MAX_TOKEN_CACHE_ENTRIES: u64 = 10_000;
+
+/// Percent-encode a single URL path segment (RFC 3986 unreserved characters
+/// pass through unchanged; `/`, `?`, `#`, `%`, spaces, and non-ASCII bytes are
+/// percent-encoded) so caller-supplied IDs cannot alter the request path.
+fn encode_path_segment(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for &byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0F) as usize] as char);
+        }
+    }
+    encoded
+}
+
 #[derive(Clone)]
 pub struct Client {
     http_client: ReqwestClient,
@@ -729,7 +751,7 @@ pub struct Client {
     cache: Cache<PermissionCheckRequest, PermissionCheckResponse>,
     token_index: TokenIndex,
     api_key: String,
-    token_cache: Arc<DashMap<String, (PermissionCheckResponse, Instant)>>,
+    token_cache: Cache<String, Instant>,
 }
 
 impl Client {
@@ -739,13 +761,24 @@ impl Client {
 
         let index_for_eviction = Arc::clone(&token_index);
         let cache = Cache::builder()
+            .max_capacity(MAX_PERMISSION_CACHE_ENTRIES)
             .time_to_live(duration)
             .eviction_listener(move |key: Arc<PermissionCheckRequest>, _value, _cause| {
                 let index = Arc::clone(&index_for_eviction);
+                let mut is_empty = false;
                 if let Some(mut keys) = index.get_mut(&key.access_token) {
                     keys.retain(|k| k != key.as_ref());
+                    is_empty = keys.is_empty();
+                }
+                if is_empty {
+                    index.remove_if(&key.access_token, |_, keys| keys.is_empty());
                 }
             })
+            .build();
+
+        let token_cache = Cache::builder()
+            .max_capacity(MAX_TOKEN_CACHE_ENTRIES)
+            .time_to_live(duration.max(TOKEN_EXPIRY_THRESHOLD))
             .build();
 
         Self {
@@ -754,7 +787,7 @@ impl Client {
             cache,
             token_index,
             api_key,
-            token_cache: Arc::new(DashMap::new()),
+            token_cache,
         }
     }
 
@@ -805,7 +838,7 @@ impl Client {
         req: PermissionCheckRequest,
     ) -> Result<PermissionCheckResponse, Error> {
         // Check if token is expired
-        if self.is_token_expired(&req.access_token) {
+        if self.is_token_expired(&req.access_token).await {
             self.invalidate_cache(&req.access_token).await;
         }
 
@@ -824,7 +857,8 @@ impl Client {
 
         // Update token cache timestamp
         self.token_cache
-            .insert(req.access_token.clone(), (resp.clone(), Instant::now()));
+            .insert(req.access_token.clone(), Instant::now())
+            .await;
 
         self.token_index
             .entry(req.access_token.clone())
@@ -835,15 +869,15 @@ impl Client {
         Ok(resp)
     }
 
-    fn is_token_expired(&self, token: &str) -> bool {
-        if let Some(entry) = self.token_cache.get(token) {
-            let (_, timestamp) = &*entry;
-            return timestamp.elapsed() > Duration::from_secs(300); // 5分钟阈值
+    async fn is_token_expired(&self, token: &str) -> bool {
+        if let Some(timestamp) = self.token_cache.get(token).await {
+            return timestamp.elapsed() > TOKEN_EXPIRY_THRESHOLD; // 5分钟阈值
         }
         false
     }
 
     pub async fn invalidate_cache(&self, token: &str) {
+        self.token_cache.invalidate(token).await;
         // ATOMIC: Remove and get keys in one operation
         if let Some((_, keys)) = self.token_index.remove(token) {
             // Batch invalidate all cache entries for this token
@@ -875,7 +909,9 @@ impl Client {
     ) -> Result<SubscriptionDetail, Error> {
         let url = format!(
             "{}/api/ext/bill/{}/client/{}/subscription",
-            self.base_url, realm_id, client_app_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(client_app_id)
         );
 
         let response = self.build_request(Method::GET, &url).send().await?;
@@ -907,7 +943,11 @@ impl Client {
         realm_id: &str,
         user_id: &str,
     ) -> Result<PointsBalanceResponse, Error> {
-        let url = format!("{}/api/ext/points/{}/balance", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/points/{}/balance",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
 
         let response = self
             .http_client
@@ -954,7 +994,11 @@ impl Client {
         description: Option<String>,
         idempotency_key: Option<String>,
     ) -> Result<ConsumePointsResponse, Error> {
-        let url = format!("{}/api/ext/points/{}/consume", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/points/{}/consume",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
 
         let request = ConsumePointsRequest {
             user_id: user_id.to_string(),
@@ -1006,7 +1050,11 @@ impl Client {
         reason: &str,
         validity_days: Option<i64>,
     ) -> Result<GrantPointsResponse, Error> {
-        let url = format!("{}/api/ext/points/{}/grant", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/points/{}/grant",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
 
         let request = GrantPointsRequest {
             user_id: user_id.to_string(),
@@ -1052,7 +1100,9 @@ impl Client {
     ) -> Result<TransactionDetail, Error> {
         let url = format!(
             "{}/api/ext/points/{}/transactions/{}",
-            self.base_url, realm_id, transaction_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(transaction_id)
         );
 
         let response = self.build_request(Method::GET, &url).send().await?;
@@ -1093,7 +1143,11 @@ impl Client {
 
     /// Get a single realm by ID
     pub async fn get_realm(&self, realm_id: &str) -> Result<RealmInfo, Error> {
-        let url = format!("{}/api/ext/realms/{}", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let response = self.build_request(Method::GET, &url).send().await?;
 
         let status = response.status();
@@ -1110,7 +1164,11 @@ impl Client {
         realm_id: &str,
         request: CreateUserSdkRequest,
     ) -> Result<UserInfo, Error> {
-        let url = format!("{}/api/ext/realms/{}/users", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}/users",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let response = self
             .build_request(Method::POST, &url)
             .json(&request)
@@ -1139,7 +1197,11 @@ impl Client {
         page: Option<u64>,
         page_size: Option<u64>,
     ) -> Result<UserPage, Error> {
-        let url = format!("{}/api/ext/realms/{}/users", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}/users",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let mut query: Vec<(&str, u64)> = Vec::new();
         if let Some(page) = page {
             query.push(("page", page));
@@ -1163,7 +1225,9 @@ impl Client {
     pub async fn get_user(&self, realm_id: &str, user_id: &str) -> Result<UserInfo, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/users/{}",
-            self.base_url, realm_id, user_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(user_id)
         );
         let response = self.build_request(Method::GET, &url).send().await?;
 
@@ -1184,7 +1248,9 @@ impl Client {
     ) -> Result<UserAttributes, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/users/{}/attributes",
-            self.base_url, realm_id, user_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(user_id)
         );
         let response = self.build_request(Method::GET, &url).send().await?;
 
@@ -1211,7 +1277,9 @@ impl Client {
     ) -> Result<UserAttributes, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/users/{}/attributes",
-            self.base_url, realm_id, user_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(user_id)
         );
         let response = self
             .build_request(Method::PUT, &url)
@@ -1233,7 +1301,11 @@ impl Client {
         realm_id: &str,
         request: CreateClientAppSdkRequest,
     ) -> Result<ClientAppInfo, Error> {
-        let url = format!("{}/api/ext/realms/{}/client-apps", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}/client-apps",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let response = self
             .build_request(Method::POST, &url)
             .json(&request)
@@ -1248,7 +1320,11 @@ impl Client {
 
     /// List all client apps in a realm
     pub async fn list_client_apps(&self, realm_id: &str) -> Result<Vec<ClientAppItem>, Error> {
-        let url = format!("{}/api/ext/realms/{}/client-apps", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}/client-apps",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let response = self.build_request(Method::GET, &url).send().await?;
 
         let status = response.status();
@@ -1265,7 +1341,9 @@ impl Client {
     ) -> Result<ClientAppInfo, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/client-apps/{}",
-            self.base_url, realm_id, client_app_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(client_app_id)
         );
         let response = self.build_request(Method::GET, &url).send().await?;
 
@@ -1284,7 +1362,11 @@ impl Client {
         realm_id: &str,
         request: CreateOrgSdkRequest,
     ) -> Result<OrgInfo, Error> {
-        let url = format!("{}/api/ext/realms/{}/orgs", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}/orgs",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let response = self
             .build_request(Method::POST, &url)
             .json(&request)
@@ -1301,7 +1383,9 @@ impl Client {
     pub async fn delete_org(&self, realm_id: &str, org_id: &str) -> Result<(), Error> {
         let url = format!(
             "{}/api/ext/realms/{}/orgs/{}",
-            self.base_url, realm_id, org_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(org_id)
         );
         let response = self.build_request(Method::DELETE, &url).send().await?;
         // 204 carries an empty body — nothing to deserialize into ().
@@ -1322,7 +1406,9 @@ impl Client {
     ) -> Result<OrgMemberInfo, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/orgs/{}/members",
-            self.base_url, realm_id, org_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(org_id)
         );
         let response = self
             .build_request(Method::POST, &url)
@@ -1346,7 +1432,10 @@ impl Client {
     ) -> Result<(), Error> {
         let url = format!(
             "{}/api/ext/realms/{}/orgs/{}/members/{}",
-            self.base_url, realm_id, org_id, user_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(org_id),
+            encode_path_segment(user_id)
         );
         let mut request = self.build_request(Method::DELETE, &url);
         if let Some(actor_user_id) = actor_user_id {
@@ -1381,7 +1470,9 @@ impl Client {
     ) -> Result<OrgMemberPage, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/orgs/{}/members",
-            self.base_url, realm_id, org_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(org_id)
         );
         let mut query: Vec<(&str, u64)> = Vec::new();
         if let Some(page) = page {
@@ -1412,7 +1503,10 @@ impl Client {
     ) -> Result<OrgMemberLookup, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/orgs/{}/members/{}",
-            self.base_url, realm_id, org_id, user_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(org_id),
+            encode_path_segment(user_id)
         );
         let response = self.build_request(Method::GET, &url).send().await?;
 
@@ -1432,7 +1526,9 @@ impl Client {
     ) -> Result<OrgPermissionCheckResult, Error> {
         let url = format!(
             "{}/api/ext/realms/{}/orgs/{}/permission-check",
-            self.base_url, realm_id, org_id
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(org_id)
         );
         let response = self
             .build_request(Method::POST, &url)
@@ -1466,7 +1562,11 @@ impl Client {
         page: Option<u64>,
         page_size: Option<u64>,
     ) -> Result<UserOrgPage, Error> {
-        let url = format!("{}/api/ext/realms/{}/orgs", self.base_url, realm_id);
+        let url = format!(
+            "{}/api/ext/realms/{}/orgs",
+            self.base_url,
+            encode_path_segment(realm_id)
+        );
         let mut query: Vec<(&str, String)> = vec![("userId", user_id.to_string())];
         if let Some(page) = page {
             query.push(("page", page.to_string()));
@@ -1697,11 +1797,47 @@ mod tests {
 
         // Invalidate cache for token1
         client.invalidate_cache("token1").await;
+        assert!(
+            client.token_cache.get("token1").await.is_none(),
+            "invalidate_cache must also drop token_cache bookkeeping"
+        );
 
         // Call again, req1 should hit the server, req2 should be cached
         let _ = client.check_permission(req1.clone()).await.unwrap();
         let _ = client.check_permission(req2.clone()).await.unwrap();
 
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn test_path_segments_are_percent_encoded() {
+        assert_eq!(
+            encode_path_segment("a/b?c=1#frag%20"),
+            "a%2Fb%3Fc%3D1%23frag%2520"
+        );
+        assert_eq!(encode_path_segment("realm_1-a.b~c"), "realm_1-a.b~c");
+
+        let server = MockServer::start().await;
+        let client = Client::new(server.uri(), "test-api-key".to_string(), None);
+
+        Mock::given(method("GET"))
+            .and(path("/api/ext/realms/my-realm/users/..%2Fadmin%3Fx%3D1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "u-1",
+                "email": "alice@example.com",
+                "nickname": "alice",
+                "status": "normal",
+                "createdAt": "2025-01-01T00:00:00Z"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let user = client
+            .get_user("my-realm", "../admin?x=1")
+            .await
+            .expect("encoded path segment should match single user route");
+        assert_eq!(user.id, "u-1");
         server.verify().await;
     }
 

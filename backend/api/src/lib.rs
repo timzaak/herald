@@ -147,6 +147,7 @@ pub async fn build_app_state_with_migrations(
     migrations: sqlx::migrate::Migrator,
 ) -> Result<Arc<AppState>> {
     config.validate_security()?;
+    herald_core::domain::client_api_keys::set_api_key_salt(config.api_key.salt.clone());
     // Fail-fast config validation that must hold before any service is wired.
     //
     // Custom-domain ask shared key: startup validation must reject an empty

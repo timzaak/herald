@@ -135,7 +135,7 @@ pub async fn get_subscription(
     // 3. Query subscription
     let subscription = match state
         .billing_repository
-        .find_subscription_by_client_app_id(client_app_uuid)
+        .find_subscription_by_client_app_id(&realm_id, client_app_uuid)
         .await
     {
         Ok(Some(sub)) => sub,

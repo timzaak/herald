@@ -101,16 +101,25 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Extract version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
+      - name: Extract and validate version
+        run: |
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: Create manifest list and push
         working-directory: ${{ runner.temp }}/digests
         run: |
+          sources=()
+          for f in *; do
+            sources+=("${REGISTRY}/${IMAGE_NAME}@sha256:${f}")
+          done
           docker buildx imagetools create \
-            -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }} \
-            -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
-            $(printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%s ' *)
+            -t "${REGISTRY}/${IMAGE_NAME}:${VERSION}" \
+            -t "${REGISTRY}/${IMAGE_NAME}:latest" \
+            "${sources[@]}"
 
       # Untagged intermediate digests only — the build cache lives in the
       # separate herald-buildcache package and is pruned by

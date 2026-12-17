@@ -7,9 +7,10 @@
 #
 # BEFORE first boot:
 #   1. Generate jwt secret:        openssl rand -base64 48
-#   2. Generate custom_domain key: openssl rand -hex 32
-#   3. Put both below (never commit real secrets).
-#   4. Set [frontend] url to your real public origin (used for CORS allowlist).
+#   2. Generate api_key salt:      openssl rand -base64 32
+#   3. Generate custom_domain key: openssl rand -hex 32
+#   4. Put them below (never commit real secrets).
+#   5. Set [frontend] url to your real public origin (used for CORS allowlist).
 
 [database]
 # Matches the `db` service in docker-compose.yml.
@@ -54,6 +55,11 @@ static_dir = "/app/frontend/dist"
 [jwt]
 # REQUIRED. Generate with: openssl rand -base64 48
 secret = "change-me-to-a-secure-random-base64-string"
+
+[api_key]
+# REQUIRED in production. Deployment-unique pepper for API key SHA-256 hashes (>=16 chars).
+# Generate with: openssl rand -base64 32
+salt = "change-me-in-production"
 
 # REQUIRED (startup guard at backend/api/src/lib.rs:164 rejects placeholder).
 # The image bundles "change-me-in-production" here; overwrite with a high-entropy

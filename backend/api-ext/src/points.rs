@@ -580,7 +580,29 @@ pub async fn consume_points_ext(
         return resp;
     }
 
-    // 2. Check idempotency if key is provided
+    // 2. Validate request fields before touching Redis idempotency storage so
+    // malformed payloads (invalid amount/userId or oversized description) never
+    // leave 24h records behind.
+    if request.amount <= 0 || request.amount > 1_000_000 {
+        return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidAmount);
+    }
+
+    let user_id = match request.user_id.parse::<Uuid>() {
+        Ok(uuid) => uuid,
+        Err(_) => {
+            tracing::warn!("Invalid user ID format: {}", request.user_id);
+            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
+        }
+    };
+
+    const DESCRIPTION_MAX_CHARS: usize = 500;
+    if let Some(ref desc) = request.description
+        && desc.chars().count() > DESCRIPTION_MAX_CHARS
+    {
+        return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
+    }
+
+    // 3. Check idempotency if key is provided
     if let Some(ref idempotency_key) = request.idempotency_key {
         // The caller-chosen key is embedded verbatim into three Redis key
         // names and the stored request value with 24h+ TTLs and no failure-path
@@ -604,6 +626,10 @@ pub async fn consume_points_ext(
             );
             String::new()
         });
+        let request_digest = {
+            use sha2::{Digest, Sha256};
+            hex::encode(Sha256::digest(request_data.as_bytes()))
+        };
 
         // Request-fingerprint guard: an idempotency key must answer only
         // replays of the SAME request. Without this, a key reused with a
@@ -624,7 +650,7 @@ pub async fn consume_points_ext(
         }
 
         match idempotency_service
-            .check_or_create(&idempotency_scope, idempotency_key, &request_data)
+            .check_or_create(&idempotency_scope, idempotency_key, &request_digest)
             .await
         {
             Ok(herald_core::domain::points::IdempotencyResult::Cached { transaction }) => {
@@ -737,21 +763,7 @@ pub async fn consume_points_ext(
         }
     }
 
-    // 3. Validate amount range (1 point to 1,000,000 points)
-    if request.amount <= 0 || request.amount > 1_000_000 {
-        return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidAmount);
-    }
-
-    // 3. Parse user_id
-    let user_id = match request.user_id.parse::<Uuid>() {
-        Ok(uuid) => uuid,
-        Err(_) => {
-            tracing::warn!("Invalid user ID format: {}", request.user_id);
-            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
-        }
-    };
-
-    // 5. Create input DTO
+    // 4. Create input DTO
     let input = ConsumePointsInput {
         user_id: user_id.to_string(),
         client_app_id: client_app_id.to_string(),

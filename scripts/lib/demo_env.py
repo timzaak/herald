@@ -146,9 +146,9 @@ def _start_ldap(logger: "Logger") -> bool:
             "-e",
             "OPENLDAP_BOOTSTRAP_DATA_ROOT_PASSWORD_HASHED={SSHA}/oGEfntBnpHAZEkLsEDHKBZGVD65KQQv",
             "-p",
-            f"{LDAP_STARTTLS_PORT}:3890",
+            f"127.0.0.1:{LDAP_STARTTLS_PORT}:3890",
             "-p",
-            f"{LDAP_LDAPS_PORT}:6360",
+            f"127.0.0.1:{LDAP_LDAPS_PORT}:6360",
             "-v",
             f"{certs_dir.as_posix()}:/container/services/openldap/assets/certs:ro",
             "-v",
@@ -450,7 +450,7 @@ def start_environment(
                 "-e",
                 "POSTGRES_DB=herald_demo",
                 "-p",
-                "5432:5432",
+                "127.0.0.1:5432:5432",
                 "postgres:18-alpine",
             ]
         ):
@@ -474,7 +474,7 @@ def start_environment(
                 "--log-opt",
                 "max-file=3",
                 "-p",
-                "6379:6379",
+                "127.0.0.1:6379:6379",
                 "redis:8.4-alpine",
             ]
         ):

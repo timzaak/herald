@@ -12,7 +12,7 @@
 | 用户生命周期与合规 | 注册/登录 → 资料维护 → 协议确认 → 账户注销 | [普通用户](core/regular-user.md)、[用户属性](core/user-attributes.md)、[合规适配](core/legal-consent-account-deletion.md) |
 | 登录体验与品牌 | 第三方登录 → 品牌页面 → 自定义域名 → 多语言 | [OAuth 应用](auth/third-party-app.md)、[OpenID Connect](auth/openid-connect.md)、[OAuth 扩展](auth/oauth-extension.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/white-label.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md) |
 | 强认证 | 管理员配置 → 用户绑定 → 登录/恢复 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
-| 授权与应用接入 | RBAC 配置 → Client App/API Key → 组织级成员托管 → SDK 调用 → 自建用户 UI → Webhook 事件推送 | [Realm Admin](core/realm-admin.md)、[Client App 设置](auth/client-app-settings.md)、[组织授权](auth/org-authorization.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[MCP Server](integration/mcp-server.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
+| 授权与应用接入 | RBAC 配置 → Client App/API Key → 组织级成员托管 → SDK 调用 → 自建用户 UI → 线上对接本地联调 → Webhook 事件推送 | [Realm Admin](core/realm-admin.md)、[Client App 设置](auth/client-app-settings.md)、[组织授权](auth/org-authorization.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[线上对接本地开发测试](integration/local-dev-against-online-herald.md)、[MCP Server](integration/mcp-server.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
 | 商品、支付与权益履约 | Provider 配置/同步 → 下单 → 支付 → 订阅或权益生效 → 补偿 | [支付平台](billing/payment-provider.md)、[Entitlement Mapping](billing/entitlement-mapping.md)、[支付尝试](billing/payment-attempt.md)、[订阅](billing/subscription.md)、[履约模型扩展（买断/非续期订阅）](billing/pay_model.md)、[Paywall](billing/support-paywall.md)、[Webhook 补偿](billing/webhook-compensation.md)、[IAP](billing/support-iap.md)、[WeChat Pay](billing/wechat-support.md)、[多货币](billing/multiple-currency.md)、[计费统计](billing/billing-statistics.md) |
 | 积分与余额 | 策略配置 → 免费/付费发放 → 分账户持有和消费 → 查询历史 | [积分管理](billing/points-admin.md)、[免费积分](billing/points-free-user.md)、[积分包购买](billing/points-package-purchase.md)、[用户积分](billing/points-user.md)、[异步支付积分](billing/async-payment-points.md)、[积分账户](billing/credit-bucket.md)、[多钱包分发规则](billing/multi-wallet-grant-rules.md) |
 | 发票与退款凭证 | 支付归属 → 发票同步/开具 → 退款和 Credit Note | [发票与 Provider Fallback](billing/invoice.md)、[支付-发票归属](billing/payment-invoice-mapping.md)、[退款回收](billing/refund-clawback.md) |
@@ -343,6 +343,10 @@
 | US-WEP-002 | 状态变更生成并投递签名事件 | Herald 系统 | P0 | [integration/webhook-event-push](integration/webhook-event-push.md#故事-2状态变更生成并投递签名事件-us-wep-002) |
 | US-WEP-003 | 投递失败重试与持续失败自动暂停 | Herald 系统 | P0 | [integration/webhook-event-push](integration/webhook-event-push.md#故事-3投递失败重试与持续失败自动暂停-us-wep-003) |
 | US-WEP-004 | 接入方验签后幂等消费事件 | 第三方应用开发者 | P0 | [integration/webhook-event-push](integration/webhook-event-push.md#故事-4接入方验签后幂等消费事件-us-wep-004) |
+| US-LDI-001 | 在生产 Herald 中配置本地回调地址并完成 OAuth 登录联调 | 第三方应用开发者 | P0 | [integration/local-dev-against-online-herald](integration/local-dev-against-online-herald.md#故事-1在生产-herald-中配置本地回调地址并完成-oauth-登录联调-us-ldi-001) |
+| US-LDI-002 | 本地浏览器应用跨域对接线上 Herald（自建 UI / JS SDK） | 第三方应用开发者 | P0 | [integration/local-dev-against-online-herald](integration/local-dev-against-online-herald.md#故事-2本地浏览器应用跨域对接线上-herald自建-ui--js-sdk-us-ldi-002) |
+| US-LDI-003 | 本地后端应用通过 API Key 与 Server SDK 调用线上 Herald | 第三方应用开发者 | P0 | [integration/local-dev-against-online-herald](integration/local-dev-against-online-herald.md#故事-3本地后端应用通过-api-key-与-server-sdk-调用线上-herald-us-ldi-003) |
+| US-LDI-004 | 明确线上 Herald 对接本地环境的能力边界与受限提示 | 第三方应用开发者 | P1 | [integration/local-dev-against-online-herald](integration/local-dev-against-online-herald.md#故事-4明确线上-herald-对接本地环境的能力边界与受限提示-us-ldi-004) |
 
 ---
 
@@ -418,6 +422,7 @@
 | 自建用户 UI | [integration/custom-user-ui.md](integration/custom-user-ui.md) | [自建用户 UI PRD](/docs/prd/integration/custom-user-ui.md) |
 | MCP Server | [integration/mcp-server.md](integration/mcp-server.md) | [MCP Server PRD](/docs/prd/integration/mcp-server.md) |
 | Webhook 事件推送 | [integration/webhook-event-push.md](integration/webhook-event-push.md) | [Webhook 事件推送 PRD](/docs/prd/integration/webhook-event-push.md) |
+| 线上对接本地开发测试 | [integration/local-dev-against-online-herald.md](integration/local-dev-against-online-herald.md) | [线上 Herald 对接本地开发/测试环境 PRD](/docs/prd/integration/local-dev-against-online-herald.md) |
 
 ## 特殊文档
 

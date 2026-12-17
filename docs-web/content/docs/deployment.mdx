@@ -45,6 +45,7 @@ The app config (`config.toml`) and runtime env (`.env`) each need a few secrets.
 
 ```bash
 openssl rand -base64 48   # config.toml [jwt] secret
+openssl rand -base64 32   # config.toml [api_key] salt (at least 16 chars)
 openssl rand -hex 32      # config.toml [custom_domain] ask_key
 openssl rand -base64 24   # .env ADMIN_PASSWORD
 openssl rand -hex 24      # .env INTERNAL_API_KEY
@@ -66,6 +67,11 @@ url = "https://your-domain.com"
 # Required. Use the value from `openssl rand -base64 48` above.
 secret = "replace-with-your-jwt-secret"
 
+[api_key]
+# Required. Deployment-unique pepper for API key SHA-256 hashes (>=16 chars).
+# Use the value from `openssl rand -base64 32` above.
+salt = "replace-with-your-api-key-salt"
+
 [custom_domain]
 # Required — a startup guard rejects the placeholder (backend/api/src/lib.rs:169).
 # Use the value from `openssl rand -hex 32` above.
@@ -77,7 +83,7 @@ Leave the database and Redis addresses at their defaults (`db:5432`, `redis:6379
 
 ### Runtime env: .env
 
-`.env` injects env vars into the herald container. In production these are all required — the service will not start if any is missing:
+`.env` injects env vars into the herald container. In production `ADMIN_PASSWORD` and `TOTP_SECRET_KEY` are required (placeholders are rejected at startup); `INTERNAL_API_KEY` should stay unset unless you explicitly need `/api/internal/*`:
 
 ```bash
 # Image to run. Pin a version for reproducible deploys, e.g. ghcr.io/timzaak/herald:0.6.8
@@ -88,8 +94,10 @@ ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD=replace-with-your-admin-password
 ADMIN_REALM_ID=admin
 
-# Internal API key for service-to-service calls (/api/internal/* X-Internal-Api-Key).
-INTERNAL_API_KEY=replace-with-your-internal-api-key
+# Optional: Internal API key for /api/internal/* demo/test simulation endpoints
+# (X-Internal-Api-Key). Leave UNSET in production — the routes stay fail-closed.
+# If set in production, it must be a non-placeholder secret of at least 32 chars.
+# INTERNAL_API_KEY=
 
 # TOTP HMAC key, at least 32 bytes (backend/domain/src/user_totp/service.rs:182).
 TOTP_SECRET_KEY=replace-with-your-totp-key
@@ -108,6 +116,8 @@ your-domain.com {
 ```
 
 `herald` is the compose service name — Caddy reaches it over the compose network. Replace `your-domain.com` with your domain. Caddy fetches and renews the Let's Encrypt certificate automatically; no manual cert config.
+
+> **Security note (plain-HTTP port & SNI binding):** `docker-compose.yml` binds port `3000` to `127.0.0.1:3000` by default so plain HTTP is not exposed directly to the internet. When serving custom domains, always terminate TLS at Caddy or nginx and enforce SNI-to-`Host` matching (Caddy's default TLS virtual-hosting or nginx checking `$ssl_server_name = $host`) so clients cannot send arbitrary forged `Host` headers to `/api/public-config/custom-domain/resolve`.
 
 ## Start
 

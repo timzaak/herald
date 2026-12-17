@@ -54,6 +54,11 @@ const KNOWN_CREEM_SUBSCRIPTION_STATUSES: &[&str] = &[
 /// permanent event loss when worker downtime exceeds the interval.
 const LOOKBACK_OVERLAP_FACTOR: u64 = 2;
 
+/// Safety cap on pages fetched per (Stripe/Creem) compensation sweep so a
+/// runaway upstream cursor can never turn compensation into an unbounded
+/// loop. Shared by the Stripe events sweep and both Creem sweeps.
+const MAX_COMPENSATION_PAGES: usize = 50;
+
 /// Result of a compensation run.
 #[derive(Debug, Default)]
 pub struct CompensationResult {
@@ -241,8 +246,10 @@ impl WebhookCompensationJob {
             }
         };
         let mut starting_after: Option<String> = None;
+        let mut pages_fetched: usize = 0;
 
         loop {
+            pages_fetched += 1;
             let params = herald_core::infrastructure::stripe::ListEventsParams {
                 created_gte,
                 created_lte,
@@ -282,6 +289,14 @@ impl WebhookCompensationJob {
             }
 
             if event_list.has_more {
+                if pages_fetched >= MAX_COMPENSATION_PAGES {
+                    warn!(
+                        realm_id = %realm_id,
+                        pages_fetched,
+                        "Stripe compensation reached MAX_COMPENSATION_PAGES cap; stopping sweep"
+                    );
+                    break;
+                }
                 if let Some(last) = event_list.data.last() {
                     starting_after = Some(last.id.clone());
                 } else {
@@ -329,8 +344,10 @@ impl WebhookCompensationJob {
 
         let mut page_number = 1;
         let page_size = 100;
+        let mut tx_pages_fetched: usize = 0;
 
         loop {
+            tx_pages_fetched += 1;
             let params = herald_core::infrastructure::creem::SearchTransactionsParams {
                 page_number,
                 page_size,
@@ -414,6 +431,14 @@ impl WebhookCompensationJob {
             }
 
             if let Some(next) = tx_list.pagination.next_page {
+                if tx_pages_fetched >= MAX_COMPENSATION_PAGES {
+                    warn!(
+                        realm_id = %realm_id,
+                        tx_pages_fetched,
+                        "Creem transaction compensation reached MAX_COMPENSATION_PAGES cap; stopping sweep"
+                    );
+                    break;
+                }
                 page_number = next;
             } else {
                 break;
@@ -421,7 +446,9 @@ impl WebhookCompensationJob {
         }
 
         let mut page_number = 1;
+        let mut sub_pages_fetched: usize = 0;
         loop {
+            sub_pages_fetched += 1;
             let params = herald_core::infrastructure::creem::SearchSubscriptionsParams {
                 page_number,
                 page_size,
@@ -490,6 +517,14 @@ impl WebhookCompensationJob {
             }
 
             if let Some(next) = sub_list.pagination.next_page {
+                if sub_pages_fetched >= MAX_COMPENSATION_PAGES {
+                    warn!(
+                        realm_id = %realm_id,
+                        sub_pages_fetched,
+                        "Creem subscription compensation reached MAX_COMPENSATION_PAGES cap; stopping sweep"
+                    );
+                    break;
+                }
                 page_number = next;
             } else {
                 break;

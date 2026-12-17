@@ -306,9 +306,11 @@ impl PostgresBillingRepository {
 
     pub async fn find_subscription_by_client_app_id_conn<C: ConnectionTrait>(
         db: &C,
+        realm_id: &str,
         client_app_id: Uuid,
     ) -> Result<Option<Subscription>, CoreError> {
         let result = subscription::Entity::find()
+            .filter(subscription::Column::RealmId.eq(realm_id))
             .filter(subscription::Column::ClientAppId.eq(client_app_id))
             .one(db)
             .await
@@ -1551,9 +1553,10 @@ impl BillingRepository for PostgresBillingRepository {
 
     async fn find_subscription_by_client_app_id(
         &self,
+        realm_id: &str,
         client_app_id: Uuid,
     ) -> Result<Option<Subscription>, CoreError> {
-        Self::find_subscription_by_client_app_id_conn(&self.db, client_app_id).await
+        Self::find_subscription_by_client_app_id_conn(&self.db, realm_id, client_app_id).await
     }
 
     async fn cancel_subscription(
@@ -2565,8 +2568,6 @@ impl BillingRepository for PostgresBillingRepository {
             .await?;
         Ok(BatchUpdateResult { saved, prices })
     }
-
-    // ===== Distribution Rules =====
 
     async fn create_entitlement_mapping_with_rules(
         &self,

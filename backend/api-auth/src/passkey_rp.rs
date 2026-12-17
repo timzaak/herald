@@ -161,23 +161,21 @@ pub async fn resolve_passkey_rp(
 }
 
 /// Does the user hold a passkey that must be satisfied before a session is
-/// issued? Shared by the password, LDAP and email-OTP login entrances.
+/// issued? Shared by the password, LDAP and email/SMS-OTP login entrances.
 ///
-/// RP resolution normally scopes the credential lookup to the request's
-/// relying party. Its failures split into two classes with different
-/// obligations:
-///
-/// * configuration/infrastructure failures (5xx: `RP_ID`/`RP_ORIGIN` unset,
-///   malformed configured origin, origin-lookup DB error) stay tolerated as
-///   "no passkey offered" — the passkey ceremony could not run under that
-///   configuration either, and a password-only login must never hard-fail on
+/// * If Passkey is disabled for the realm (`passkey/settings.enabled = false`),
+///   returns `Ok(false)` so disabling the realm toggle cleanly turns off
+///   passkey 2FA without locking out users who still have stored credentials.
+/// * Global RP configuration/infrastructure failures (5xx: `RP_ID`/`RP_ORIGIN`
+///   unset, malformed configured origin, origin-lookup DB error) stay tolerated
+///   as "no passkey offered" — a password-only login must never hard-fail on
 ///   global passkey env config.
-/// * request-input failures (400: the caller-controlled `Origin` header names
-///   an origin that is not configured for this realm) fall back to a
-///   realm-wide credential check. The second-factor decision must never
-///   follow an attacker-chosen header: when the user holds any passkey in
-///   the realm the ceremony is required, and the ceremony itself rejects the
-///   unconfigured origin — fail closed.
+/// * Otherwise (both when `resolve_passkey_rp` succeeds and when it returns
+///   400 for an unconfigured `Origin`), checks realm-wide credential presence
+///   (`has_any_for_user`). The second-factor decision must never follow a
+///   caller-chosen `Origin` or `client_id` — even among origins configured for
+///   the same realm, switching to a sibling origin where the user has no
+///   passkey must not skip the passkey ceremony.
 pub async fn login_second_factor_has_passkey(
     state: &AppState,
     realm_id: &str,
@@ -185,34 +183,37 @@ pub async fn login_second_factor_has_passkey(
     headers: &HeaderMap,
     client_app_id: Option<Uuid>,
 ) -> Result<bool, ApiError> {
+    if !is_passkey_enabled(state, realm_id).await? {
+        return Ok(false);
+    }
+
     let repo = PostgresUserPasskeyRepository::new(state.db.clone());
-    match resolve_passkey_rp(state, realm_id, headers, client_app_id).await {
-        Ok(relying_party) => Ok(!repo
-            .list_by_user_and_rp(realm_id, user_id, &relying_party.id)
-            .await?
-            .is_empty()),
-        Err(error) if error.status() == StatusCode::BAD_REQUEST => repo
-            .has_any_for_user(realm_id, user_id)
-            .await
-            .map_err(|db_error| {
-                tracing::error!(
-                    user_id = %user_id,
-                    realm_id = realm_id,
-                    error = %db_error,
-                    "Failed to check realm-wide passkey credential presence"
-                );
-                ApiError::internal("Failed to resolve Passkey origin")
-            }),
-        Err(error) => {
-            tracing::debug!(
+    // A resolved RP and a 400 for an unconfigured `Origin` both fall through
+    // to the same realm-wide credential check below; any other RP failure
+    // stays tolerated as "no passkey offered".
+    if let Err(error) = resolve_passkey_rp(state, realm_id, headers, client_app_id).await
+        && error.status() != StatusCode::BAD_REQUEST
+    {
+        tracing::debug!(
+            user_id = %user_id,
+            realm_id = realm_id,
+            error = %error,
+            "Passkey RP resolution failed during login second-factor probe; passkey will not be offered"
+        );
+        return Ok(false);
+    }
+
+    repo.has_any_for_user(realm_id, user_id)
+        .await
+        .map_err(|db_error| {
+            tracing::error!(
                 user_id = %user_id,
                 realm_id = realm_id,
-                error = %error,
-                "Passkey RP resolution failed during login second-factor probe; passkey will not be offered"
+                error = %db_error,
+                "Failed to check realm-wide passkey credential presence"
             );
-            Ok(false)
-        }
-    }
+            ApiError::internal("Failed to resolve Passkey origin")
+        })
 }
 
 fn select_client_app_rp(

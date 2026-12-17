@@ -51,6 +51,8 @@ import type {
 
 /** Rust `is_token_expired` threshold: 5 minutes, independent of the cache TTL. */
 const TOKEN_EXPIRY_THRESHOLD_MS = 300_000
+/** Upper bound on cached permission checks and per-token bookkeeping entries. */
+const MAX_CACHE_ENTRIES = 10_000
 
 interface CacheEntry {
   response: PermissionCheckResponse
@@ -208,6 +210,8 @@ export class HeraldClient {
     })
 
     const now = Date.now()
+    this.pruneCachesIfNeeded(now)
+    this.tokenLastSeen.delete(req.accessToken)
     this.tokenLastSeen.set(req.accessToken, now)
     const key = permissionCacheKey(req)
     let keys = this.tokenIndex.get(req.accessToken)
@@ -216,8 +220,50 @@ export class HeraldClient {
       this.tokenIndex.set(req.accessToken, keys)
     }
     keys.add(key)
+    this.permissionCache.delete(key)
     this.permissionCache.set(key, { response, expiresAtMs: now + this.cacheTtlMs })
     return response
+  }
+
+  /**
+   * Sweep expired entries and enforce upper bounds on `permissionCache` and
+   * `tokenLastSeen` so arbitrary attacker-chosen tokens cannot grow memory
+   * without bound.
+   */
+  private pruneCachesIfNeeded(now: number): void {
+    const tokenTtlMs = Math.max(this.cacheTtlMs, TOKEN_EXPIRY_THRESHOLD_MS)
+    if (this.permissionCache.size >= MAX_CACHE_ENTRIES) {
+      for (const [key, entry] of this.permissionCache) {
+        if (now > entry.expiresAtMs) {
+          this.permissionCache.delete(key)
+        }
+      }
+      while (this.permissionCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = this.permissionCache.keys().next().value
+        if (oldestKey === undefined) break
+        this.permissionCache.delete(oldestKey)
+      }
+      // Rebuild tokenIndex membership for any removed keys.
+      for (const [token, keys] of this.tokenIndex) {
+        for (const key of keys) {
+          if (!this.permissionCache.has(key)) keys.delete(key)
+        }
+        if (keys.size === 0) this.tokenIndex.delete(token)
+      }
+    }
+
+    if (this.tokenLastSeen.size >= MAX_CACHE_ENTRIES) {
+      for (const [token, seenAt] of this.tokenLastSeen) {
+        if (now - seenAt > tokenTtlMs && !this.tokenIndex.has(token)) {
+          this.tokenLastSeen.delete(token)
+        }
+      }
+      while (this.tokenLastSeen.size >= MAX_CACHE_ENTRIES) {
+        const oldestToken = this.tokenLastSeen.keys().next().value
+        if (oldestToken === undefined) break
+        this.invalidateCache(oldestToken)
+      }
+    }
   }
 
   /** Rust `is_token_expired`: seen before, and more than 5 minutes ago. */
@@ -251,6 +297,7 @@ export class HeraldClient {
    * user's permissions changed). Unlike the Rust crate this is synchronous —
    * `await` it if you prefer; the return value is `void` either way. */
   invalidateCache(token: string): void {
+    this.tokenLastSeen.delete(token)
     const keys = this.tokenIndex.get(token)
     if (!keys) return
     for (const key of keys) this.permissionCache.delete(key)

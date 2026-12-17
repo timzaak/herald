@@ -38,7 +38,7 @@ use herald_core::infrastructure::user_passkey::{
 use crate::browser_token::BrowserTokenResponse;
 use crate::consent_gate::AuthConsentAgreement;
 use crate::mailflow;
-use crate::passkey_rp::{read_realm_passkey_config, resolve_passkey_rp};
+use crate::passkey_rp::{ensure_passkey_enabled, read_realm_passkey_config, resolve_passkey_rp};
 
 const PASSKEY_VERIFY_FAILED: &str = "Passkey 验证失败";
 
@@ -162,6 +162,8 @@ struct TempSessionData {
     redirect_uri: Option<String>,
     #[serde(default)]
     state: Option<String>,
+    #[serde(default)]
+    pending_ldap_link: Option<crate::ldap_login::PendingLdapLink>,
 }
 
 /// Start a first-factor passkey login and get an assertion challenge
@@ -176,9 +178,7 @@ struct TempSessionData {
     responses(
         (status = 200, description = "Passkey login challenge created", body = PasskeyOptionsResponse),
         (status = 400, description = "Bad request", body = ErrorResponse),
-        // No 404-disabled branch here: the login path does not gate on the
-        // realm's passkey config (registration/management paths do), and
-        // PasskeyError::Disabled has no constructor on this route.
+        (status = 404, description = "Passkey is not enabled for this realm", body = ErrorResponse),
         (status = 429, description = "Too many requests", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse),
     )
@@ -190,6 +190,7 @@ pub async fn handle_passkey_options(
     ClientIp(client_ip): ClientIp,
     Valid(Json(req)): Valid<Json<PasskeyOptionsRequest>>,
 ) -> Result<impl IntoResponse, ApiError> {
+    ensure_passkey_enabled(&state, &realm_id).await?;
     // Resolve the Client App (validates realm/enabled) before Turnstile so the
     // human-verification check can read its Turnstile config (D-PROTECT-01).
     let client_app = mailflow::require_enabled_client(&state, &realm_id, &req.client_id).await?;
@@ -251,6 +252,7 @@ pub async fn handle_passkey_verify(
     headers: HeaderMap,
     Valid(Json(req)): Valid<Json<PasskeyVerifyRequest>>,
 ) -> Result<impl IntoResponse, ApiError> {
+    ensure_passkey_enabled(&state, &realm_id).await?;
     let user_agent = user_agent_from_headers(&headers);
     rate_limit_hit(
         &state,
@@ -339,6 +341,7 @@ pub async fn handle_passkey_2fa_options(
     ClientIp(client_ip): ClientIp,
     Valid(Json(req)): Valid<Json<Passkey2faOptionsRequest>>,
 ) -> Result<impl IntoResponse, ApiError> {
+    ensure_passkey_enabled(&state, &realm_id).await?;
     let temp_session = load_temp_session(
         &state,
         &req.temp_token,
@@ -397,6 +400,7 @@ pub async fn handle_passkey_2fa_verify(
     headers: HeaderMap,
     Valid(Json(req)): Valid<Json<Passkey2faVerifyRequest>>,
 ) -> Result<impl IntoResponse, ApiError> {
+    ensure_passkey_enabled(&state, &realm_id).await?;
     let user_agent = user_agent_from_headers(&headers);
     let temp_session = load_temp_session(&state, &req.temp_token, PASSKEY_VERIFY_FAILED).await?;
     if temp_session.realm_id != realm_id {
@@ -430,6 +434,11 @@ pub async fn handle_passkey_2fa_verify(
 
     delete_temp_session(&state, &req.temp_token).await?;
     clear_fail_count(&state, user_id).await?;
+
+    if let Some(ref link) = temp_session.pending_ldap_link {
+        crate::ldap_login::persist_pending_ldap_link(&state, &temp_session.realm_id, link, user_id)
+            .await?;
+    }
 
     finish_login(
         &state,

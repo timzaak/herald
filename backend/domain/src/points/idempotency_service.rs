@@ -204,11 +204,9 @@ impl<S: IdempotencyStore> IdempotencyService<S> {
                     realm_id = %realm_id,
                     idempotency_key = %idempotency_key,
                     error = %e,
-                    "Failed to check idempotency key"
+                    "Failed to check idempotency key — failing closed to prevent unguarded double-execution"
                 );
-                // On store failure, allow the request to proceed but log the error
-                // This is a graceful degradation to avoid blocking requests
-                Ok(IdempotencyResult::New)
+                Err(e)
             }
         }
     }
@@ -270,4 +268,57 @@ impl<S: IdempotencyStore> IdempotencyService<S> {
 /// definition instead of re-spelling the format.
 pub fn idempotency_record_key(scope: &str, idempotency_key: &str) -> String {
     format!("idempotency:{}:{}", scope, idempotency_key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingLockStore;
+
+    impl IdempotencyStore for FailingLockStore {
+        async fn get_from_cache(&self, _cache_key: &str) -> Option<PointsTransaction> {
+            None
+        }
+
+        async fn get_status_from_cache(&self, _cache_key: &str) -> Option<IdempotencyStatus> {
+            None
+        }
+
+        async fn try_create_lock(
+            &self,
+            _cache_key: &str,
+            _request_data: &str,
+        ) -> Result<bool, CoreError> {
+            Err(CoreError::DatabaseError("redis unavailable".to_string()))
+        }
+
+        async fn claim_failed_for_retry(&self, _cache_key: &str) -> Result<bool, CoreError> {
+            Ok(false)
+        }
+
+        async fn save_to_cache(
+            &self,
+            _cache_key: &str,
+            _transaction: &PointsTransaction,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+
+        async fn mark_failed(&self, _cache_key: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_check_or_create_fails_closed_on_store_error() {
+        let svc = IdempotencyService::new(Arc::new(FailingLockStore));
+        let res = svc
+            .check_or_create("realm-1:app-1", "key-1", r#"{"amount":10}"#)
+            .await;
+        assert!(
+            res.is_err(),
+            "store error at try_create_lock must fail closed rather than proceed as New"
+        );
+    }
 }

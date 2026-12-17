@@ -269,7 +269,7 @@ pub async fn get_subscription_for_client_app(
 
     let subscription = state
         .billing_repository
-        .find_subscription_by_client_app_id(client_app_id)
+        .find_subscription_by_client_app_id(&realm_id, client_app_id)
         .await?
         .ok_or_else(|| CoreError::SubscriptionNotFound(client_app_id.to_string()))?;
 
@@ -336,7 +336,7 @@ pub async fn cancel_subscription_for_client_app(
 
     let subscription = state
         .billing_repository
-        .find_subscription_by_client_app_id(client_app_id)
+        .find_subscription_by_client_app_id(&realm_id, client_app_id)
         .await?
         .ok_or_else(|| CoreError::SubscriptionNotFound(client_app_id.to_string()))?;
 

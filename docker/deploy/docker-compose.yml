@@ -51,7 +51,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      # --- Required env (read at runtime, NOT from config.toml) ---
+      # Required env (read at runtime, NOT from config.toml)
       # Production refuses to start without ADMIN_PASSWORD (backend/core/src/admin/user.rs:62).
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required in production}
@@ -66,7 +66,11 @@ services:
       # Config is TOML, not env (ApiConfig::load reads only from file).
       - ./config.toml:/app/config.toml:ro
     ports:
-      - "3000:3000"
+      # Loopback-only by default so plain-HTTP port 3000 is not exposed directly
+      # to the internet (prevents forged Host-header probing on custom-domain
+      # resolution). Front Herald with an SNI-binding HTTPS ingress (Caddy/nginx)
+      # or explicitly set HERALD_BIND_HOST=0.0.0.0 only on a private/firewalled network.
+      - "${HERALD_BIND_HOST:-127.0.0.1}:3000:3000"
     # The image has its own HEALTHCHECK; Compose reports it on `docker ps`.
 
 volumes:

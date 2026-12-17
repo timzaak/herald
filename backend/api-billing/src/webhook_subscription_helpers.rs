@@ -510,7 +510,7 @@ pub(crate) async fn sync_subscription(
             } else if let Some(client_app_id) = client_app_id {
                 app_state
                     .billing_repository
-                    .find_subscription_by_client_app_id(client_app_id)
+                    .find_subscription_by_client_app_id(&realm_id, client_app_id)
                     .await?
             } else {
                 None
@@ -659,6 +659,7 @@ pub(crate) async fn sync_subscription_in_txn(
             } else if let Some(client_app_id) = client_app_id {
                 PostgresBillingRepository::find_subscription_by_client_app_id_conn(
                     txn,
+                    &realm_id,
                     client_app_id,
                 )
                 .await?

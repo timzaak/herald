@@ -17,6 +17,7 @@ use crate::types::{
     PointDistributionRuleWrite, ProviderProductInfo, SyncProviderRequest, SyncProviderResponse,
     UpdateEntitlementMappingRequest,
 };
+use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{
     ApiError, DistributionRuleErrorResponse, distribution_rule_validation_error,
 };
@@ -35,6 +36,67 @@ use herald_core::domain::points::{
     DistributionPolicy, DistributionRuleOwner, DistributionTrigger, PointsDistributionRule,
     RuleUpsert, validate_rule_for_owner,
 };
+use herald_core::domain::user::{UserAdminError, require_role_grant_hierarchy};
+
+/// Gate writes that touch `granted_role_ids` on `roles.manage`.
+///
+/// Mirrors `require_points_manage_permission` for the role-grant dimension:
+/// payment fulfillment inserts these roles as System Actor, so configuring
+/// `granted_role_ids` is role-assignment-equivalent and must obey the same
+/// authorization boundary as admin role assignment (permissions.md §4.1).
+async fn require_roles_manage_permission(
+    state: &AppState,
+    identity: &Identity,
+    realm_id: &str,
+) -> Result<AdminIdentity, ApiError> {
+    let admin = AdminIdentity::require_in_realm(
+        identity.clone(),
+        realm_id,
+        "entitlement mapping role grant",
+    )?;
+    admin.require_permission(state, "roles", "manage").await?;
+    Ok(admin)
+}
+
+/// Enforce the grantor self-hold anti-escalation invariant on every role ID
+/// configured in `granted_role_ids` (permissions.md §4.1 rules 2/3).
+///
+/// Delegates to the domain user-admin service's `require_role_grant_hierarchy`
+/// — the same guard admin role assignment uses — so the invariant stays
+/// single-sourced. `AdminIdentity::require_in_realm` guarantees a user
+/// principal, matching the domain check's principal semantics. Must be called
+/// after `validate_granted_role_ids` so unknown/cross-realm IDs still surface
+/// 400 `role_not_in_realm`.
+async fn require_granted_roles_self_hold(
+    state: &AppState,
+    admin: &AdminIdentity,
+    realm_id: &str,
+    role_ids: &[Uuid],
+) -> Result<(), ApiError> {
+    if role_ids.is_empty() {
+        return Ok(());
+    }
+
+    require_role_grant_hierarchy(
+        state.role_policy_repository.as_ref(),
+        state.permission_checker.as_ref(),
+        admin.identity(),
+        realm_id,
+        role_ids,
+    )
+    .await
+    .map_err(|e| match e {
+        UserAdminError::PermissionDenied(msg) => ApiError::forbidden(msg),
+        UserAdminError::DatabaseError(msg) => {
+            tracing::error!(realm_id = %realm_id, error = %msg, "Failed to load granted roles for hierarchy check");
+            ApiError::internal("Failed to validate granted roles".to_string())
+        }
+        other => {
+            tracing::error!(realm_id = %realm_id, error = %other, "Failed to check grantor self-hold permission");
+            ApiError::internal("Failed to verify permissions".to_string())
+        }
+    })
+}
 
 /// 409 `mapping_in_use` body for a batch save blocked by the active-subscription
 /// lock. The whole batch transaction is rolled back.
@@ -481,11 +543,18 @@ pub async fn create_entitlement_mapping(
         require_points_manage_permission(&state, &identity, &realm_id).await?;
     }
 
+    // 3. roles.manage if the request configures role grants.
+    let role_grant_admin = if !request.granted_role_ids.is_empty() {
+        Some(require_roles_manage_permission(&state, &identity, &realm_id).await?)
+    } else {
+        None
+    };
+
     request
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Invalid request: {}", e)))?;
 
-    if !request.granted_role_ids.is_empty() {
+    if let Some(ref admin) = role_grant_admin {
         validate_granted_role_ids(
             &realm_id,
             &request.granted_role_ids,
@@ -493,6 +562,8 @@ pub async fn create_entitlement_mapping(
         )
         .await
         .map_err(map_batch_error)?;
+        require_granted_roles_self_hold(&state, admin, &realm_id, &request.granted_role_ids)
+            .await?;
     }
 
     let billing_type = request.billing_type;
@@ -986,6 +1057,14 @@ pub async fn batch_update_entitlement_mappings(
         require_points_manage_permission(&state, &identity, &realm_id).await?;
     }
 
+    // 3. roles.manage if any row writes `granted_role_ids` (set or clear).
+    let touches_role_fields = request.updates.iter().any(|u| u.granted_role_ids.is_some());
+    let role_grant_admin = if touches_role_fields {
+        Some(require_roles_manage_permission(&state, &identity, &realm_id).await?)
+    } else {
+        None
+    };
+
     // Re-check the provider billing_type whitelist here, or the bulk UPDATE
     // bypasses `validate_provider_billing_type` (WeChat → recurring has no
     // renewal event source).
@@ -1002,32 +1081,80 @@ pub async fn batch_update_entitlement_mappings(
         }
     }
 
+    // Rows that carry point_rules without an explicit billing_type resolve
+    // their effective type against the stored mapping. Every updated mapping
+    // belongs to the same (realm, provider, product) group, so load that group
+    // once instead of one round trip per row; the repository's batch update
+    // re-reads and locks these same rows under FOR UPDATE moments later.
+    let mut mappings_by_id: std::collections::HashMap<Uuid, EntitlementMapping> =
+        std::collections::HashMap::new();
+    if request
+        .updates
+        .iter()
+        .any(|u| u.billing_type.is_none() && u.point_rules.as_ref().is_some_and(|w| !w.is_empty()))
+    {
+        let group = state
+            .billing_repository
+            .list_entitlement_mappings_by_provider_product(
+                &realm_id,
+                &request.payment_provider,
+                &request.external_product_id,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(
+                    realm_id = %realm_id,
+                    error = %e,
+                    "Failed to load entitlement mappings for rule validation"
+                );
+                ApiError::internal("Failed to validate distribution rules".to_string())
+            })?;
+        mappings_by_id = group.into_iter().map(|m| (m.id, m)).collect();
+    }
+
+    let mut updates = Vec::with_capacity(request.updates.len());
+    for u in request.updates {
+        let point_rules = match u.point_rules {
+            Some(writes) => {
+                let upserts = writes
+                    .into_iter()
+                    .map(rule_write_to_upsert)
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !upserts.is_empty() {
+                    let effective_billing_type = match u.billing_type {
+                        Some(bt) => Some(bt),
+                        None => mappings_by_id
+                            .get(&u.mapping_id)
+                            .filter(|m| m.realm_id == realm_id)
+                            .and_then(|m| m.billing_type),
+                    };
+                    for rule in &upserts {
+                        let resolved = rule.clone().into_rule_for_owner(
+                            &realm_id,
+                            DistributionRuleOwner::EntitlementMapping(u.mapping_id),
+                        );
+                        validate_rule_for_owner(&resolved, effective_billing_type)
+                            .map_err(|error| distribution_rule_validation_error(error, rule.id))?;
+                    }
+                }
+                Some(upserts)
+            }
+            None => None,
+        };
+        updates.push(herald_core::domain::billing::PriceMappingUpdateInput {
+            mapping_id: u.mapping_id,
+            billing_type: u.billing_type.map(|t| t.as_str().to_string()),
+            enabled: u.enabled,
+            point_rules,
+            granted_role_ids: u.granted_role_ids,
+        });
+    }
+
     let input = herald_core::domain::billing::BatchUpdateMappingsInput {
         realm_id: realm_id.clone(),
         payment_provider: request.payment_provider.clone(),
         external_product_id: request.external_product_id.clone(),
-        updates: request
-            .updates
-            .into_iter()
-            .map(|u| {
-                let point_rules = match u.point_rules {
-                    Some(writes) => Some(
-                        writes
-                            .into_iter()
-                            .map(rule_write_to_upsert)
-                            .collect::<Result<Vec<_>, _>>()?,
-                    ),
-                    None => None,
-                };
-                Ok(herald_core::domain::billing::PriceMappingUpdateInput {
-                    mapping_id: u.mapping_id,
-                    billing_type: u.billing_type.map(|t| t.as_str().to_string()),
-                    enabled: u.enabled,
-                    point_rules,
-                    granted_role_ids: u.granted_role_ids,
-                })
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?,
+        updates,
     };
 
     // any row carrying a non-empty `granted_role_ids` must reference roles that
@@ -1051,6 +1178,9 @@ pub async fn batch_update_entitlement_mappings(
         )
         .await
         .map_err(map_batch_error)?;
+        if let Some(ref admin) = role_grant_admin {
+            require_granted_roles_self_hold(&state, admin, &realm_id, &all_role_ids).await?;
+        }
     }
 
     let result = state

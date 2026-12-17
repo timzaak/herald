@@ -90,7 +90,7 @@ def start(port: int = DEFAULT_PORT, logger: "Logger | None" = None) -> bool:
 
     args = [
         "--name", CONTAINER_NAME,
-        "-p", f"{INSPECTOR_PORT}:{INSPECTOR_PORT}",
+        "-p", f"127.0.0.1:{INSPECTOR_PORT}:{INSPECTOR_PORT}",
         "-e", f"NGROK_AUTHTOKEN={authtoken}",
         "--add-host=host.docker.internal:host-gateway",
         IMAGE,

@@ -31,6 +31,10 @@ static_dir = "/app/frontend/dist"
 # MUST be overridden at deploy time. Use: openssl rand -base64 48
 secret = "change-me-in-production"
 
+[api_key]
+# MUST be overridden at deploy time (>=16 chars). Use: openssl rand -base64 32
+salt = "change-me-in-production"
+
 # [custom_domain] — required for the Caddy On-Demand TLS ask gate.
 # ask_key MUST be overridden at deploy time with a high-entropy shared
 # secret (it gates /api/internal/custom-domain/authorize via X-Herald-Ask-Key).

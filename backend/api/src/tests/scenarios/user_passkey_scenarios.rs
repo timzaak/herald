@@ -1,7 +1,3 @@
-// =============================================================================
-// User Passkey API Scenarios
-// =============================================================================
-
 use crate::tests::helpers::auth_helpers::{
     enable_totp_for_session, generate_totp_code, obtain_reauth_token,
 };
@@ -536,7 +532,6 @@ async fn test_passkey_second_factor_login_success(ctx: &mut TestContext) {
 }
 
 /// User Story: US-PK-007
-/// Covers: passkey design §4.1 list/rename/delete, §4.2.3 precise success statuses, §6.1.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_list_rename_and_delete(ctx: &mut TestContext) {
@@ -1233,4 +1228,163 @@ async fn test_reauth_begin_still_offers_passkey_factor_when_configured(ctx: &mut
         "passkey reauth must pre-arm a challenge ceremony when configured"
     );
     assert!(body["challenge"]["options"].is_object());
+}
+
+/// 回归（审计 run-3：passkey-second-factor-probe-fails-open-on-rp-resolution Ok 分支）：
+/// 当 realm 配置了多个合法 origin（如主域 + 同 realm 下客户端的另一个 allowed_origin），
+/// 攻击者在密码登录时带入用户未注册 passkey 的兄弟合法 origin，不能跳过 passkey 2FA。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_password_login_sibling_configured_origin_cannot_drop_passkey_second_factor(
+    ctx: &mut TestContext,
+) {
+    setup_passkey_env();
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
+    let email = "passkey-sibling-origin@test.com";
+    let user_id = create_test_user(ctx, email, PASSWORD).await;
+    let session = create_session(ctx, email, PASSWORD).await;
+    let mut authenticator = softtoken();
+    register_one_passkey(
+        ctx,
+        &session,
+        &user_id,
+        PASSWORD,
+        Some("Primary RP Key"),
+        &mut authenticator,
+    )
+    .await;
+
+    // Add a second configured origin on the realm's client app whose RP has no passkey for this user.
+    let sibling_origin = "https://sibling.herald-test.example";
+    sqlx::query(
+        "UPDATE client_app SET allowed_origins = $1 WHERE realm_id = $2 AND client_id = $3",
+    )
+    .bind(json!([RP_ORIGIN, sibling_origin]))
+    .bind(&ctx._realm_id)
+    .bind(&ctx._client_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("update client_app allowed_origins");
+
+    let payload = json!({
+        "clientId": ctx._client_id,
+        "email": email,
+        "password": PASSWORD,
+        "turnstileToken": "dummy"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{}/login", ctx._realm_id))
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", "14.14.14.14")
+        .header("origin", sibling_origin)
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+
+    let resp = ctx.create_unified_test_router().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(
+        body["requiresTwoFactor"],
+        json!(true),
+        "switching to a sibling configured origin must NOT skip passkey 2FA: {body}"
+    );
+    assert!(
+        body["accessToken"].is_null(),
+        "password login must not mint a session when passkey 2FA is bypassed via sibling origin"
+    );
+}
+
+/// 回归（审计 run-3：herald.passkey.login-face-toggle-not-enforced）：
+/// 当 realm 关闭 passkey 开关时，4 个 passkey 登录/2FA 端点必须统一返回 404，
+/// 且密码登录探测返回 false（不会因关闭开关把已注册 passkey 的用户锁死）。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_passkey_login_and_2fa_rejected_when_realm_toggle_disabled(ctx: &mut TestContext) {
+    setup_passkey_env();
+    // First enable to register a passkey, then disable the realm toggle.
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
+    let email = "passkey-toggle-disabled@test.com";
+    let user_id = create_test_user(ctx, email, PASSWORD).await;
+    let session = create_session(ctx, email, PASSWORD).await;
+    let mut authenticator = softtoken();
+    register_one_passkey(
+        ctx,
+        &session,
+        &user_id,
+        PASSWORD,
+        Some("Toggle Key"),
+        &mut authenticator,
+    )
+    .await;
+
+    setup_realm_passkey_config(ctx, &ctx._realm_id, false).await;
+
+    let cases = [
+        (
+            format!("/api/auth/{}/login/passkey/options", ctx._realm_id),
+            json!({"clientId": ctx._client_id, "turnstileToken": "dummy"}),
+        ),
+        (
+            format!("/api/auth/{}/login/passkey/verify", ctx._realm_id),
+            json!({"authToken": "tok-1", "assertion": {}}),
+        ),
+        (
+            format!("/api/auth/{}/login/passkey/2fa/options", ctx._realm_id),
+            json!({"tempToken": "tmp-1"}),
+        ),
+        (
+            format!("/api/auth/{}/login/passkey/2fa/verify", ctx._realm_id),
+            json!({"tempToken": "tmp-1", "authToken": "tok-1", "assertion": {}}),
+        ),
+    ];
+
+    for (uri, payload) in cases {
+        let req = Request::builder()
+            .method("POST")
+            .uri(&uri)
+            .header("content-type", "application/json")
+            .header("origin", RP_ORIGIN)
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let resp = ctx.create_unified_test_router().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_FOUND,
+            "disabled realm passkey toggle must reject {uri} with 404"
+        );
+    }
+
+    // Password login must succeed without demanding a disabled passkey 2FA.
+    let login_payload = json!({
+        "clientId": ctx._client_id,
+        "email": email,
+        "password": PASSWORD,
+        "turnstileToken": "dummy"
+    });
+    let login_req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{}/login", ctx._realm_id))
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", "15.15.15.15")
+        .header("origin", RP_ORIGIN)
+        .body(Body::from(login_payload.to_string()))
+        .unwrap();
+    let login_resp = ctx
+        .create_unified_test_router()
+        .oneshot(login_req)
+        .await
+        .unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let login_bytes = axum::body::to_bytes(login_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let login_body: serde_json::Value = serde_json::from_slice(&login_bytes).unwrap();
+    assert!(
+        login_body["accessToken"].is_string(),
+        "password login should succeed when realm passkey is disabled: {login_body}"
+    );
 }

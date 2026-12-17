@@ -14,7 +14,9 @@ use crate::application::http::realm_config::public_helper::{
 pub use crate::application::http::server::api_entities::ErrorResponse;
 use crate::application::http::server::api_entities::{ApiError, ApiResult};
 use crate::application::http::state::AppState;
-use herald_api_base::application::http::auth::util::is_email_configured;
+use herald_api_base::application::http::auth::util::{
+    ClientIp, is_email_configured, rate_limit_hit,
+};
 use herald_core::domain::custom_domain::CustomDomainMappingRepository;
 use herald_core::domain::realm::{RealmService, RealmSummary};
 
@@ -182,6 +184,7 @@ pub async fn get_public_config(
 )]
 pub async fn resolve_custom_domain(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     // The trusted-proxy config and socket peer are read from the request
     // extensions (the same way the `ClientIp` extractor does) so the handler
     // also mounts on scenario-test routers that lack the connect-info layer;
@@ -189,6 +192,18 @@ pub async fn resolve_custom_domain(
     // below (no status write).
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ApiError> {
+    // Throttle unauthenticated host probing (60 req/min per client IP in
+    // production; bypassed in dev/test via standard `rate_limit_hit` semantics).
+    // Deployments serving custom domains must still front Herald with a
+    // TLS/SNI-binding reverse proxy and keep plain-HTTP port 3000 non-public.
+    rate_limit_hit(
+        &state,
+        format!("rl:custom_domain_resolve:ip:{client_ip}"),
+        60,
+        60,
+    )
+    .await?;
+
     let real_ip = request
         .extensions()
         .get::<herald_api_base::application::http::real_ip::RealIpConfig>();

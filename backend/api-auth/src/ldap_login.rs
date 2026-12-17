@@ -305,20 +305,12 @@ pub async fn ldap_login(
         return Err(ApiError::forbidden("Account is disabled".to_string()));
     }
 
-    // 7. Link the directory identity only after account-state enforcement.
-    // A successful directory bind must not mutate a disabled local account.
-    ensure_ldap_provider_linked(
-        &state,
-        &realm_id,
-        &ldap_user.dn,
-        ldap_user.email.as_deref(),
-        user.id,
-        known_link,
-    )
-    .await?;
-
-    // 8. Second-factor probe (mirror login.rs; a JIT account has no factors
+    // 7. Second-factor probe (mirror login.rs; a JIT account has no factors
     //    yet, so the probe is naturally empty for first logins).
+    //
+    //    NOTE: Do NOT persist the (realm, "ldap", DN) -> user link before 2FA
+    //    succeeds — otherwise a directory login that fails a victim's second
+    //    factor would still mutate the local account with a durable DN link.
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let totp_config = totp_repo.get_config_by_user_id(user.id).await?;
     let has_totp = totp_config
@@ -367,6 +359,12 @@ pub async fn ldap_login(
         }
         if let Some(ref oauth_state) = payload.state {
             temp_session_data["state"] = serde_json::json!(oauth_state);
+        }
+        if known_link.as_ref().and_then(|l| l.user_id) != Some(user.id) {
+            temp_session_data["pending_ldap_link"] = serde_json::json!(PendingLdapLink {
+                dn: ldap_user.dn.clone(),
+                email: ldap_user.email.clone(),
+            });
         }
 
         let mut conn = state
@@ -430,6 +428,19 @@ pub async fn ldap_login(
         })
         .into_response());
     }
+
+    // 8. Link the directory identity after account-state enforcement and
+    //    confirming no second factor is pending (when 2FA is required,
+    //    verify_totp / verify_passkey persists `pending_ldap_link` after 2FA).
+    ensure_ldap_provider_linked(
+        &state,
+        &realm_id,
+        &ldap_user.dn,
+        ldap_user.email.as_deref(),
+        user.id,
+        known_link,
+    )
+    .await?;
 
     // 9. Login-as-consent gate for existing users (mirror login.rs order:
     //    credentials → 2FA → consent → session).
@@ -663,10 +674,6 @@ pub async fn ldap_status(
         herald_api_base::application::http::auth::util::is_ldap_enabled(&state, &realm_id).await?;
     Ok(Json(LdapStatusResponse { enabled }))
 }
-
-// ---------------------------------------------------------------------------
-// matching chain + JIT helpers
-// ---------------------------------------------------------------------------
 
 /// DN → email → JIT provisioning. All lookups are realm-scoped. Also returns
 /// the (realm, "ldap", DN) link row when the level-1 lookup loaded it, so the
@@ -902,13 +909,22 @@ async fn resolve_by_email_or_provision(
     ))
 }
 
+/// Directory identity carried in a 2FA temp session so the durable
+/// `(realm, "ldap", DN) -> user_id` link is only persisted after the second
+/// factor succeeds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PendingLdapLink {
+    pub dn: String,
+    pub email: Option<String>,
+}
+
 /// Idempotently bind the directory identity to the account: create the
 /// (realm, "ldap", DN) link row when absent, or re-point a dangling/wrong
 /// link at the resolved user. `known_link` is the link row the matching
 /// chain's level-1 lookup already loaded (hit or dangling), sparing a second
 /// identical query; `None` means that lookup was NotFound, so this function
 /// re-fetches — a concurrent login may have created the row in between.
-async fn ensure_ldap_provider_linked(
+pub(crate) async fn ensure_ldap_provider_linked(
     state: &AppState,
     realm_id: &str,
     dn: &str,
@@ -966,6 +982,27 @@ async fn ensure_ldap_provider_linked(
                 ApiError::internal("Internal server error".to_string())
             })
     }
+}
+
+/// Persist the pending LDAP identity link once the second factor has
+/// succeeded — the durable DN→user link must never be written before 2FA
+/// passes. Shared by the TOTP and Passkey verify endpoints, which both carry
+/// the pending link through their temp session.
+pub(crate) async fn persist_pending_ldap_link(
+    state: &AppState,
+    realm_id: &str,
+    pending: &PendingLdapLink,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    ensure_ldap_provider_linked(
+        state,
+        realm_id,
+        &pending.dn,
+        pending.email.as_deref(),
+        user_id,
+        None,
+    )
+    .await
 }
 
 fn ldap_dn_digest(dn: &str) -> String {

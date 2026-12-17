@@ -1,13 +1,3 @@
-// =============================================================================
-// Redis Permission Checker - Infrastructure Layer
-// =============================================================================
-//
-// Implements permission checking logic with Redis caching
-/// Concrete implementation of PermissionService trait using:
-// - Database for persistent storage
-// - Redis for caching layer
-//
-// =============================================================================
 use herald_domain::authorization::permission_service::{PermissionService, Policy};
 use herald_domain::authorization::policy_semantics::{MANAGE_IMPLIES, action_matches_hierarchy};
 use herald_domain::authorization::principal_types;
@@ -200,6 +190,7 @@ impl PermissionService for RedisPermissionChecker {
     ) -> Result<(), CoreError> {
         let patterns = vec![
             CacheKey::user_roles_pattern(realm_id),
+            CacheKey::role_policies(realm_id, user_id),
             CacheKey::permission_pattern(realm_id, Some(user_id)),
             CacheKey::principal_role_bindings_pattern(realm_id),
             CacheKey::principal_permission_pattern(

@@ -21,8 +21,8 @@ use crate::{
 
 use super::super::{
     AdminUser, AdminUserEntity, AdminUserRepository, AdminUserService, CreateUserWithRolesRequest,
-    PermissionDetail, PermissionSource, RoleAssignmentService, RoleDetail, RoleEntity,
-    RolePolicyRepository, UpdateUserAdminRequest, UserAdminError, UserAdminResult,
+    PermissionDetail, PermissionSource, PolicyEntity, RoleAssignmentService, RoleDetail,
+    RoleEntity, RolePolicyRepository, UpdateUserAdminRequest, UserAdminError, UserAdminResult,
     UserPermissionService, UserRoleRepository,
 };
 
@@ -50,6 +50,58 @@ async fn require_permission<P: PermissionService>(
         CoreError::Forbidden(msg) => UserAdminError::PermissionDenied(msg),
         _ => UserAdminError::InternalError(format!("Policy check error: {:?}", e)),
     })
+}
+
+/// Grantor self-hold over already-loaded policies (permissions.md §4.1):
+/// every policy on a non-builtin-platform resource requires the caller to
+/// either hold `permissions.manage` (custom-resource carve-out, probed once
+/// and cached across the caller's batches via `cached_can_manage_custom`) or
+/// hold the policy itself. Shared by the role-grant hierarchy guard and the
+/// target-privilege parity guard so the carve-out stays single-sourced.
+async fn require_policies_self_hold<P>(
+    permission_checker: &P,
+    identity: &Identity,
+    realm_id: &str,
+    policies: &[(Uuid, PolicyEntity)],
+    denied_message: &str,
+    cached_can_manage_custom: &mut Option<bool>,
+) -> UserAdminResult<()>
+where
+    P: PermissionService,
+{
+    for (_, policy) in policies {
+        if !is_builtin_platform_resource(&policy.resource) {
+            let can_manage = match *cached_can_manage_custom {
+                Some(v) => v,
+                None => {
+                    let v = permission_checker
+                        .check_permission(
+                            realm_id,
+                            &identity.user_id().to_string(),
+                            "permissions",
+                            "manage",
+                        )
+                        .await
+                        .unwrap_or(false);
+                    *cached_can_manage_custom = Some(v);
+                    v
+                }
+            };
+            if can_manage {
+                continue;
+            }
+        }
+        require_permission(
+            permission_checker,
+            identity,
+            realm_id,
+            &policy.resource,
+            &policy.action,
+            denied_message,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Load the target user of a path-scoped admin operation and enforce the
@@ -182,7 +234,7 @@ async fn require_roles_in_realm(
 /// only roles.manage/policies.manage could reach beyond their own level by
 /// assigning e.g. the builtin realm-admin, or another administrator's custom
 /// role, to themselves or their own API Key.
-async fn require_role_grant_hierarchy<RP, P>(
+pub async fn require_role_grant_hierarchy<RP, P>(
     role_policy_repository: &RP,
     permission_checker: &P,
     identity: &Identity,
@@ -207,7 +259,7 @@ where
 /// Same grantor self-hold check for roles the caller already loaded and
 /// validated — `replace_api_key_roles` fetches them moments earlier, so
 /// re-fetching by id would be a duplicate round trip.
-async fn require_role_grant_hierarchy_for_roles<RP, P>(
+pub async fn require_role_grant_hierarchy_for_roles<RP, P>(
     role_policy_repository: &RP,
     permission_checker: &P,
     identity: &Identity,
@@ -223,39 +275,79 @@ where
         let policies = role_policy_repository
             .get_role_policies_for_user(realm_id, &[role.id])
             .await?;
-        for (_, policy) in &policies {
-            if !is_builtin_platform_resource(&policy.resource) {
-                let can_manage = match cached_can_manage_custom {
-                    Some(v) => v,
-                    None => {
-                        let v = permission_checker
-                            .check_permission(
-                                realm_id,
-                                &identity.user_id().to_string(),
-                                "permissions",
-                                "manage",
-                            )
-                            .await
-                            .unwrap_or(false);
-                        cached_can_manage_custom = Some(v);
-                        v
-                    }
-                };
-                if can_manage {
-                    continue;
-                }
-            }
-            require_permission(
-                permission_checker,
-                identity,
-                realm_id,
-                &policy.resource,
-                &policy.action,
-                "Cannot assign a role granting a permission you do not hold",
-            )
-            .await?;
-        }
+        require_policies_self_hold(
+            permission_checker,
+            identity,
+            realm_id,
+            &policies,
+            "Cannot assign a role granting a permission you do not hold",
+            &mut cached_can_manage_custom,
+        )
+        .await?;
     }
+    Ok(())
+}
+
+/// Target-privilege parity guard for credential-takeover operations (e.g.
+/// `reset_user_password`, which returns the new plaintext password to the
+/// caller): the caller must hold every permission granted to the target user
+/// through either assigned roles or direct user permissions. Prevents a
+/// delegated admin holding only `users.manage` from taking over a higher-
+/// privileged account (such as a realm admin).
+async fn require_target_privilege_parity<UR, RP, P>(
+    user_role_repository: &UR,
+    role_policy_repository: &RP,
+    permission_checker: &P,
+    identity: &Identity,
+    realm_id: &str,
+    target_user_id: Uuid,
+) -> UserAdminResult<()>
+where
+    UR: UserRoleRepository,
+    RP: RolePolicyRepository,
+    P: PermissionService,
+{
+    if identity.user_id() == target_user_id.to_string() {
+        return Ok(());
+    }
+
+    let role_ids = user_role_repository
+        .get_user_role_ids(target_user_id)
+        .await?;
+    if !role_ids.is_empty() {
+        require_role_grant_hierarchy(
+            role_policy_repository,
+            permission_checker,
+            identity,
+            realm_id,
+            &role_ids,
+        )
+        .await
+        .map_err(|err| match err {
+            UserAdminError::PermissionDenied(_) => UserAdminError::PermissionDenied(
+                "Cannot reset password for a user holding permissions you do not hold".to_string(),
+            ),
+            other => other,
+        })?;
+    }
+
+    // Direct permissions are stored in `role_policies` keyed by `target_user_id`.
+    let direct_policies = role_policy_repository
+        .get_role_policies_for_user(realm_id, &[target_user_id])
+        .await?;
+    if !direct_policies.is_empty() {
+        let mut cached_can_manage_custom: Option<bool> = None;
+        require_policies_self_hold(
+            permission_checker,
+            identity,
+            realm_id,
+            &direct_policies,
+            "Cannot reset password for a user holding permissions you do not hold",
+            &mut cached_can_manage_custom,
+        )
+        .await?;
+    }
+
     Ok(())
 }
 
@@ -1079,6 +1171,32 @@ where
                     UserAdminError::UserDeleted(_) => "user_deleted",
                     _ => "fetch_target_user_failed",
                 }),
+            )
+            .await;
+            return Err(e);
+        }
+
+        // Privilege parity guard: a delegated admin holding only `users.manage`
+        // must not take over a higher-privileged account via plaintext password
+        // reset.
+        if let Err(e) = require_target_privilege_parity(
+            &*self.user_role_repository,
+            &*self.role_policy_repository,
+            &*self.permission_checker,
+            &identity,
+            realm_id,
+            user_id,
+        )
+        .await
+        {
+            self.record_user_audit(
+                &ctx,
+                realm_id,
+                AuditAction::UserUpdate,
+                user_id.to_string(),
+                None,
+                AuditResult::Failure,
+                Some("privilege_parity"),
             )
             .await;
             return Err(e);

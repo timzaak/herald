@@ -11,31 +11,68 @@
 
 use crate::common::entities::app_errors::CoreError;
 
+const ALLOWED_PROVIDER_HOSTS: &[&str] = &[
+    "api.stripe.com",
+    "api.creem.io",
+    "test-api.creem.io",
+    "api.mch.weixin.qq.com",
+    "api2.mch.weixin.qq.com",
+    "api.storekit.itunes.apple.com",
+    "api.storekit-sandbox.itunes.apple.com",
+    "androidpublisher.googleapis.com",
+    "oauth2.googleapis.com",
+];
+
+fn is_loopback_host(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+        || host
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn is_allowed_https_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    if ALLOWED_PROVIDER_HOSTS.contains(&lower.as_str()) || is_loopback_host(&lower) {
+        return true;
+    }
+    if let Ok(extra) = std::env::var("HERALD_ALLOWED_PROVIDER_HOSTS") {
+        return extra
+            .split(',')
+            .map(|h| h.trim().to_ascii_lowercase())
+            .any(|h| !h.is_empty() && h == lower);
+    }
+    false
+}
+
 /// Validate a provider base URL before a client will transmit credentials to
-/// it. Accepts `https://…` anywhere, and `http://…` only for loopback hosts
-/// (`localhost`, `127.0.0.0/8`, `[::1]`) used by local test fixtures.
+/// it. Accepts `https://…` only for known official payment-provider hosts,
+/// loopback hosts, or hosts explicitly listed in `HERALD_ALLOWED_PROVIDER_HOSTS`;
+/// accepts `http://…` only for loopback hosts (`localhost`, `127.0.0.0/8`,
+/// `[::1]`) used by local test fixtures.
 pub fn validate_provider_base_url(raw: &str) -> Result<(), CoreError> {
     let parsed = url::Url::parse(raw).map_err(|_| invalid(raw))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| invalid(raw))?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
     match parsed.scheme() {
-        "https" => Ok(()),
+        "https" => {
+            if is_allowed_https_host(host) {
+                Ok(())
+            } else {
+                Err(invalid(raw))
+            }
+        }
         "http" => {
-            let host = parsed
-                .host_str()
-                .ok_or_else(|| invalid(raw))?
-                .trim_start_matches('[')
-                .trim_end_matches(']');
             // The loopback class is decided by parsing, not by a "127."
             // prefix: a DNS name like 127.0.0.1.attacker.example would
             // otherwise ride the prefix past this guard and receive the
             // transmitted credentials.
-            let is_loopback = host == "localhost"
-                || host
-                    .parse::<std::net::Ipv4Addr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-                || host
-                    .parse::<std::net::Ipv6Addr>()
-                    .is_ok_and(|ip| ip.is_loopback());
-            if is_loopback {
+            if is_loopback_host(host) {
                 Ok(())
             } else {
                 Err(invalid(raw))
@@ -47,7 +84,7 @@ pub fn validate_provider_base_url(raw: &str) -> Result<(), CoreError> {
 
 fn invalid(raw: &str) -> CoreError {
     CoreError::BadRequest(format!(
-        "provider base_url must be an https endpoint (http only on loopback): {raw}"
+        "provider base_url must be an allowed https provider endpoint (or loopback for local tests): {raw}"
     ))
 }
 
@@ -56,9 +93,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn https_is_accepted_anywhere() {
+    fn https_is_accepted_only_for_allowed_hosts() {
         assert!(validate_provider_base_url("https://api.creem.io").is_ok());
-        assert!(validate_provider_base_url("https://internal.example:8443/base").is_ok());
+        assert!(validate_provider_base_url("https://api.stripe.com/v1").is_ok());
+        assert!(validate_provider_base_url("https://127.0.0.1:8443/base").is_ok());
+        // Arbitrary third-party HTTPS hosts must be rejected to prevent
+        // credential exfiltration even outside production labels.
+        assert!(validate_provider_base_url("https://attacker.example/v1").is_err());
     }
 
     #[test]

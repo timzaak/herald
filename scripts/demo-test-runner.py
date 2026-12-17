@@ -137,9 +137,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not auto-manage environment (assume it's already running)",
     )
     parser.add_argument(
+        "--ngrok",
+        action="store_true",
+        help="Start the public ngrok tunnel (opt-in; needed for live webhook tests)",
+    )
+    parser.add_argument(
         "--no-ngrok",
         action="store_true",
-        help="Do not start the ngrok public tunnel (needed for live webhook tests)",
+        help=argparse.SUPPRESS,
     )
     return parser
 
@@ -436,9 +441,8 @@ def main() -> int:
             print("ERROR: Failed to start/verify environment")
             return 1
 
-        # 启动 ngrok 公网隧道，供 live 支付测试接收第三方 webhook 回调
-        # （与 demo-start 一致；隧道指向前端 :3000，由 vite /api 代理转发到后端 :8080）
-        if not args.no_ngrok:
+        # 仅在显式传入 --ngrok 时启动公网隧道，避免默认将本地固定凭据 demo 暴露到公网
+        if args.ngrok and not args.no_ngrok:
             ngrok_logger = Logger(LogLevel.NORMAL)
             ngrok.start(logger=ngrok_logger)
 

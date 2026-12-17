@@ -123,6 +123,26 @@ describe('checkPermission cache', () => {
 
     expect(requests).toHaveLength(2)
   })
+
+  it('drops tokenLastSeen on invalidateCache so invalidated tokens do not leak', async () => {
+    const { handler } = permissionHandler('user-1')
+    server.use(handler)
+    const client = makeClient()
+
+    await client.checkPermission({ accessToken: 'ephemeral-tok', rules: [] })
+    const internal = client as unknown as {
+      tokenLastSeen: Map<string, number>
+      tokenIndex: Map<string, Set<string>>
+      permissionCache: Map<string, unknown>
+    }
+    expect(internal.tokenLastSeen.has('ephemeral-tok')).toBe(true)
+
+    client.invalidateCache('ephemeral-tok')
+
+    expect(internal.tokenLastSeen.has('ephemeral-tok')).toBe(false)
+    expect(internal.tokenIndex.has('ephemeral-tok')).toBe(false)
+    expect(internal.permissionCache.size).toBe(0)
+  })
 })
 
 // WHY: the backend answers every refusal with HTTP 200 and `allowed: false`,

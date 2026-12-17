@@ -92,7 +92,11 @@ export function validateRedirectPath(redirectPath: string | undefined): boolean 
 
   if (redirectPath.startsWith('http://') || redirectPath.startsWith('https://')) {
     try {
-      return new URL(redirectPath).hostname === window.location.hostname
+      // Require exact same origin (scheme + hostname + port) so an HTTPS page
+      // cannot be downgraded to same-host http://. Third-party OAuth callbacks
+      // (including http://localhost during local dev against online Herald) use
+      // server-validated `response.redirectTo` and do not go through this check.
+      return new URL(redirectPath).origin === window.location.origin
     } catch {
       return false
     }

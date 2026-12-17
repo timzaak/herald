@@ -9,6 +9,8 @@ pub struct ApiConfig {
     #[serde(default)]
     pub jwt: Option<JwtConfig>,
     #[serde(default)]
+    pub api_key: ApiKeyConfig,
+    #[serde(default)]
     _email: Option<EmailConfig>,
     /// Custom-domain global configuration.
     ///
@@ -102,6 +104,15 @@ pub struct FrontendConfig {
 #[derive(serde::Deserialize, Clone)]
 pub struct JwtConfig {
     pub secret: String,
+}
+
+/// API key hashing settings parsed from the `[api_key]` config section.
+#[derive(serde::Deserialize, Clone, Default)]
+pub struct ApiKeyConfig {
+    /// Deployment-unique pepper mixed into API key SHA-256 digests.
+    /// Required in production (non-placeholder, >= 16 chars).
+    #[serde(default)]
+    pub salt: String,
 }
 
 #[derive(serde::Deserialize, Clone)]
@@ -262,13 +273,49 @@ impl ApiConfig {
         Ok(())
     }
 
+    fn is_placeholder_secret(value: &str) -> bool {
+        let lower = value.trim().to_ascii_lowercase();
+        lower.starts_with("change-me")
+            || lower.starts_with("replace-with-")
+            || matches!(lower.as_str(), "password" | "admin" | "secret")
+    }
+
+    /// Reject a weak optional secret env var: unset or empty stays allowed
+    /// (the feature keeps its own fail-closed/bootstrap default), but an
+    /// explicitly armed value must be at least `min_len` characters and not a
+    /// placeholder. `unset_ok` phrases the "unset (fail-closed)" alternative
+    /// into the error message for vars whose unset state is a documented mode.
+    fn reject_weak_optional_env(
+        name: &str,
+        min_len: usize,
+        kind: &str,
+        unset_ok: bool,
+    ) -> anyhow::Result<()> {
+        let Ok(value) = std::env::var(name) else {
+            return Ok(());
+        };
+        let trimmed = value.trim();
+        if trimmed.is_empty() || (trimmed.len() >= min_len && !Self::is_placeholder_secret(trimmed))
+        {
+            return Ok(());
+        }
+        anyhow::bail!(
+            "Configuration error: production {name} must be {}a non-placeholder {kind} of at least {min_len} characters",
+            if unset_ok {
+                "unset (fail-closed) or "
+            } else {
+                ""
+            }
+        );
+    }
+
     pub fn validate_security(&self) -> anyhow::Result<()> {
         if !herald_core::config::is_production(&self.server.app_env) {
             return Ok(());
         }
 
         let ask_key = self.custom_domain.ask_key.trim();
-        if ask_key.len() < 32 || ask_key == "change-me-in-production" {
+        if ask_key.len() < 32 || Self::is_placeholder_secret(ask_key) {
             anyhow::bail!(
                 "Configuration error: production [custom_domain].ask_key must be a non-placeholder secret of at least 32 characters"
             );
@@ -279,16 +326,32 @@ impl ApiConfig {
             .as_ref()
             .map(|jwt| jwt.secret.trim())
             .unwrap_or_default();
-        if jwt_secret.len() < 32
-            || matches!(
-                jwt_secret,
-                "change-me-in-production" | "change-me-to-a-secure-random-base64-string"
-            )
-        {
+        if jwt_secret.len() < 32 || Self::is_placeholder_secret(jwt_secret) {
             anyhow::bail!(
                 "Configuration error: production [jwt].secret must be a non-placeholder secret of at least 32 characters"
             );
         }
+
+        // INTERNAL_API_KEY is optional (unset/empty = fail-closed on /api/internal/*).
+        // When explicitly armed in production, enforce non-placeholder + >=32 chars.
+        Self::reject_weak_optional_env("INTERNAL_API_KEY", 32, "secret", true)?;
+
+        Self::reject_weak_optional_env("ADMIN_PASSWORD", 12, "password", false)?;
+
+        Self::reject_weak_optional_env("TOTP_SECRET_KEY", 32, "secret", false)?;
+
+        // [api_key].salt is required in production so API key hashes never
+        // fall back to the source-published default v1 salt.
+        let api_key_salt = self.api_key.salt.trim();
+        if api_key_salt.len() < 16
+            || Self::is_placeholder_secret(api_key_salt)
+            || api_key_salt == herald_core::domain::client_api_keys::constants::API_KEY_SALT_V1
+        {
+            anyhow::bail!(
+                "Configuration error: production [api_key].salt must be set to a unique non-placeholder secret of at least 16 characters"
+            );
+        }
+
         Ok(())
     }
 }

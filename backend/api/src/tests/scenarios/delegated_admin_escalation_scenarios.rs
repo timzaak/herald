@@ -681,4 +681,210 @@ mod tests {
             "a permissions.manage holder must be able to assign a role granting custom permissions"
         );
     }
+
+    /// 回归（审计 run-3：api-billing/entitlement-mapping.granted-role-ids.no-grantor-self-hold）：
+    /// 计费权益映射配置 `grantedRoleIds` 等价于角色授予（履约时由 System Actor 直接落库），
+    /// 必须要求 `roles.manage` + grantor self-hold，禁止仅持 `billing.manage` 或未持目标角色
+    /// 全部权限的管理员把高权角色（如内置 realm-admin）绑到商品上。
+    #[test_context(DelegatedAdminTestContext)]
+    #[tokio::test]
+    async fn test_scenario_billing_mapping_granted_role_ids_blocks_escalation(
+        ctx: &mut DelegatedAdminTestContext,
+    ) {
+        let (billing_only_token, _) =
+            create_sub_admin_session(ctx, "sub-billing-only@test.com", &[("billing", "manage")])
+                .await;
+        let (billing_and_roles_token, _) = create_sub_admin_session(
+            ctx,
+            "sub-billing-roles@test.com",
+            &[("billing", "manage"), ("roles", "manage")],
+        )
+        .await;
+
+        let realm_admin_role_id: uuid::Uuid = sqlx::query_scalar(
+            "SELECT id FROM roles WHERE realm_id = $1 AND name = 'admin' AND is_builtin = true",
+        )
+        .bind(&ctx._realm_id)
+        .fetch_one(&ctx._app_state.pool)
+        .await
+        .expect("builtin admin role must exist");
+
+        let realm_id = ctx._realm_id.clone();
+        let mapping_id =
+            setup_test_entitlement_mapping(ctx, &realm_id, "stripe", "prod_esc_test", "pro-plan")
+                .await;
+
+        let app = ctx.create_unified_test_router();
+
+        // 1. billing.manage-only admin cannot set grantedRoleIds via create
+        let create_payload = json!({
+            "paymentProvider": "stripe",
+            "externalProductId": "prod_esc_create",
+            "externalPriceId": "price_esc_create",
+            "entitlementKey": "esc-plan",
+            "billingType": "one_time",
+            "grantedRoleIds": [realm_admin_role_id],
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/bill/entitlement-mappings")
+            .header("content-type", "application/json")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", billing_only_token),
+            )
+            .body(Body::from(create_payload.to_string()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "billing.manage alone must not be able to configure grantedRoleIds on create"
+        );
+
+        // 2. billing.manage + roles.manage admin still cannot grant builtin admin role they don't hold
+        let batch_payload = json!({
+            "paymentProvider": "stripe",
+            "externalProductId": "prod_esc_test",
+            "updates": [{
+                "mappingId": mapping_id,
+                "grantedRoleIds": [realm_admin_role_id]
+            }]
+        });
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/api/bill/entitlement-mappings/batch")
+            .header("content-type", "application/json")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", billing_and_roles_token),
+            )
+            .body(Body::from(batch_payload.to_string()))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "grantor self-hold must block configuring a role granting permissions the caller does not hold"
+        );
+    }
+
+    /// 回归（审计 run-3：reset_user_password/no-privilege-parity-guard-on-target-takeover）：
+    /// 仅持 `users.manage` 的次管理员不能重置高权账号（如 realm-admin）的密码以套取明文接管账号，
+    /// 但仍可重置普通用户的密码。
+    #[test_context(DelegatedAdminTestContext)]
+    #[tokio::test]
+    async fn test_scenario_reset_user_password_blocks_privilege_escalation(
+        ctx: &mut DelegatedAdminTestContext,
+    ) {
+        let (users_only_token, _) =
+            create_sub_admin_session(ctx, "sub-users-only@test.com", &[("users", "manage")]).await;
+        let (_admin_token, admin_user_id) =
+            create_admin_session_with_user(ctx, "target-realm-admin@test.com", 1800).await;
+        grant_realm_admin_role(ctx, &admin_user_id).await;
+        let regular_user_id = create_simple_test_user(ctx, "target-regular-user@test.com").await;
+
+        let app = ctx.create_unified_test_router();
+
+        // Delegated admin must be blocked from resetting realm-admin password
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/users/{}/reset-password", admin_user_id))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", users_only_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "users.manage-only admin must not reset a higher-privileged account's password"
+        );
+
+        // Delegated admin can still reset a regular user's password
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/users/{}/reset-password", regular_user_id))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", users_only_token),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "users.manage admin should still be able to reset a regular user's password"
+        );
+    }
+
+    /// 回归（审计 run-3：invalidate-user-role-cache-misses-user-role-policies-cache-key）：
+    /// 撤销用户的直接权限后，必须立即失效 Redis 中以 user_id 为 key 的 `role_policies` 缓存，
+    /// 不能在 600s TTL 内继续放行已撤销权限。
+    #[test_context(DelegatedAdminTestContext)]
+    #[tokio::test]
+    async fn test_scenario_revoke_direct_permission_invalidates_role_policies_cache(
+        ctx: &mut DelegatedAdminTestContext,
+    ) {
+        let (admin_token, admin_user_id) =
+            create_admin_session_with_user(ctx, "cache-inv-admin@test.com", 1800).await;
+        grant_realm_admin_role(ctx, &admin_user_id).await;
+        let target_user_id = create_simple_test_user(ctx, "cache-inv-target@test.com").await;
+
+        let app = ctx.create_unified_test_router();
+
+        // 1. Assign direct permission `billing.view` to target user
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/users/{}/permissions", target_user_id))
+            .header("content-type", "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {}", admin_token))
+            .body(Body::from(
+                json!({"resource": "billing", "action": "view"}).to_string(),
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+
+        // 2. Warm the Redis `role_policies:{realm}:{user_id}` and `perm:` caches
+        let target_user_id_str = target_user_id.to_string();
+        let allowed_before = ctx
+            ._app_state
+            .permission_checker
+            .check_permission(&ctx._realm_id, &target_user_id_str, "billing", "view")
+            .await
+            .expect("check_permission before revoke");
+        assert!(
+            allowed_before,
+            "direct permission must authorize before revoke"
+        );
+
+        // 3. Revoke the direct permission
+        let req = Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/users/{}/permissions", target_user_id))
+            .header("content-type", "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {}", admin_token))
+            .body(Body::from(
+                json!({"resource": "billing", "action": "view"}).to_string(),
+            ))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 4. Immediately re-check: must be denied (no stale 600s role_policies cache hit)
+        let allowed_after = ctx
+            ._app_state
+            .permission_checker
+            .check_permission(&ctx._realm_id, &target_user_id_str, "billing", "view")
+            .await
+            .expect("check_permission after revoke");
+        assert!(
+            !allowed_after,
+            "revoked direct permission must immediately deny instead of hitting stale role_policies cache"
+        );
+    }
 }
