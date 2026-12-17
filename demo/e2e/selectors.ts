@@ -560,6 +560,27 @@ export const SELECTORS = {
   },
 
   /**
+   * Payment Orders admin page (read-only reconciliation, /manage/billing/orders)
+   */
+  paymentOrders: {
+    page: '[data-testid="payment-orders"]',
+    searchInput: '[data-testid="orders-search-input"]',
+    providerSelect: '[data-testid="orders-provider-select"]',
+    statusSelect: '[data-testid="orders-status-select"]',
+    refundedCheckbox: '[data-testid="orders-refunded-checkbox"]',
+    searchButton: '[data-testid="orders-search-button"]',
+    resetButton: '[data-testid="orders-reset-button"]',
+    table: '[data-testid="orders-table"]',
+    empty: '[data-testid="orders-empty"]',
+    orderRow: (orderId: string) => `[data-testid="orders-row-${orderId}"]`,
+    detailsButton: (orderId: string) => `[data-testid="orders-details-${orderId}"]`,
+    detailDialog: '[data-testid="orders-detail-dialog"]',
+    section: (key: 'refunds' | 'grants' | 'roles' | 'subscriptions' | 'invoices') =>
+      `[data-testid="orders-section-${key}"]`,
+    sidebarMenu: '[data-testid="sidebar-menu-payment-orders"]',
+  },
+
+  /**
    * Points Management Page Selectors (Admin)
    */
   pointsAdmin: {
@@ -814,6 +835,10 @@ export const SELECTORS = {
     stepConfirming: '[data-testid="purchase-confirming"]',
     stepProcessing: '[data-testid="purchase-step-processing"]',
     stepComplete: '[data-testid="purchase-step-complete"]',
+    // Terminal state for Failed/Cancelled/Expired attempts — no silent return
+    // to the payment step. The repurchase entry is backToPlans, not Next.
+    stepUnsuccessful: '[data-testid="purchase-unsuccessful"]',
+    backToPlans: '[data-testid="purchase-back-to-plans"]',
   },
 
   paymentMethodSelector: {
@@ -1179,7 +1204,9 @@ export const SELECTORS = {
     readonlyPermBanner: '[data-testid="readonly-perm-banner"]',
     webhookPriceUnresolvedBanner: '[data-testid="webhook-price-unresolved-banner"]',
     emptyState: '[data-testid="entitlement-mappings-empty-state"]',
-    emptySyncButton: '[data-testid="empty-sync-button"]',
+    // Per-price catalog status line: leading span is the formatted amount
+    // (read via EntitlementMappingsPage.getPriceDisplayValue).
+    catalogStatus: () => '[data-testid^="catalog-status-"]',
     mappingProductList: '[data-testid="mapping-product-list"]',
     mappingProductRow: (productId: string) =>
       `[data-testid="mapping-product-row-${productId}"]`,

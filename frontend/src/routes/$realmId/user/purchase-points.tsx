@@ -8,13 +8,16 @@ import { createPaymentAttempt, cancelPaymentAttempt } from '@/lib/api-generated'
 import type { PaymentAttemptStatusResponse } from '@/lib/api-generated'
 import {
   purchaseOptionsQueryOptions,
+  userFeatureAvailabilityQueryOptions,
   paymentProvidersQueryOptions,
   paymentAttemptStatusQueryOptions,
+  invalidatePurchaseCaches,
   queryKeys,
   requireUserFeature,
 } from '@/data/query-options'
-import { CurrencyPurchaseGroup } from '@/components/billing/currency-purchase-group'
-import { groupByEntitlement } from '@/components/billing/currency-utils'
+import { formatProviderName } from '@/components/billing/format-provider-name'
+import { CurrencyPurchaseGroup, disabledReason } from '@/components/billing/currency-purchase-group'
+import { billingTerms, groupByEntitlement } from '@/components/billing/currency-utils'
 import { PaymentMethodSelector } from '@/components/purchase/payment-method-selector'
 import { PaymentAttemptStatus } from '@/components/purchase/payment-attempt-status'
 import { usePurchaseFlowActions, usePaymentAttempt } from '@/stores/purchase-flow-store'
@@ -25,9 +28,11 @@ import { useLocale } from '@/components/shared/locale-provider'
 import { initializeAuth } from '@/lib/auth-utils'
 import { USER_ACCOUNT_CENTER_CLIENT_ID } from '@/lib/constants/auth-constants'
 import { PAYMENT_PROVIDERS } from '@/lib/billing-constants'
+import { RetryAlert } from '@/components/shared'
 import { resolveWechatScene } from '@/lib/wechat-pay-utils'
-import { formatInvoiceAmount } from '@/lib/invoice-utils'
+import { formatInvoiceAmount, formatOptionalPrice } from '@/lib/invoice-utils'
 import { toast } from 'sonner'
+import { canBrowseProducts } from '@/lib/points-entry'
 import { purchasePointsSearchSchema } from '@/lib/schemas/search-params'
 import { useCurrentSearch, useResolvedRealmId } from '@/lib/realm-routing'
 import { getErrorMessage } from '@/lib/error-utils'
@@ -43,9 +48,7 @@ export const Route = createFileRoute('/$realmId/user/purchase-points')({
     // Bearer token (401 → route error boundary). Idempotent: short-circuits
     // once the realm/client is initialized.
     await initializeAuth(params.realmId, USER_ACCOUNT_CENTER_CLIENT_ID)
-    // The purchase page requires an actual purchasable pack — independent of
-    // wallet existence (cold start: first purchase creates the wallet).
-    await requireUserFeature(context.queryClient, (f) => f.user.purchaseVisible, {
+    await requireUserFeature(context.queryClient, (f) => canBrowseProducts(f.user), {
       to: '/$realmId/user/points',
       params: { realmId: params.realmId },
     })
@@ -54,7 +57,13 @@ export const Route = createFileRoute('/$realmId/user/purchase-points')({
   component: PurchasePointsRoute,
 })
 
-type PurchaseStep = 'packages' | 'payment' | 'processing' | 'complete' | 'cancelled'
+type PurchaseStep =
+  | 'packages'
+  | 'payment'
+  | 'processing'
+  | 'complete'
+  | 'cancelled'
+  | 'unsuccessful'
 
 export function PurchasePointsRoute() {
   const realmId = useResolvedRealmId()
@@ -74,6 +83,8 @@ export function PurchasePointsRoute() {
 
   const clientAppId = useAuthStore((state) => state.clientAppId) ?? ''
 
+  const { data: features } = useQuery(userFeatureAvailabilityQueryOptions)
+
   if (!clientAppId) {
     return (
       <div className="container" data-testid="purchase-points-page">
@@ -88,6 +99,7 @@ export function PurchasePointsRoute() {
     <PurchasePointsPage
       realmId={realmId}
       clientAppId={clientAppId}
+      hasPointPacks={features?.user.purchaseVisible}
       queryAttemptId={queryAttemptId}
       queryStatus={queryStatus}
       wechatOpenid={wechatOpenid}
@@ -98,12 +110,14 @@ export function PurchasePointsRoute() {
 export function PurchasePointsPage({
   realmId,
   clientAppId,
+  hasPointPacks,
   queryAttemptId,
   queryStatus,
   wechatOpenid,
 }: {
   realmId: string
   clientAppId: string
+  hasPointPacks?: boolean
   // Carried from the route's validated search params on a provider redirect
   // bounce. `queryAttemptId` resumes polling; `queryStatus: 'cancel'` steps
   // back to payment. Undefined on normal navigation. `wechatOpenid` is the
@@ -133,12 +147,15 @@ export function PurchasePointsPage({
   // lost on the provider's full-page bounce, so re-entering the payment step
   // (retry after failure) re-seeds the selection from here.
   const [lastAttemptTargetId, setLastAttemptTargetId] = useState<string | null>(null)
-  // Amount line for the complete step, captured from the succeeded status
-  // before the flow store is cleared.
-  const [paidAmount, setPaidAmount] = useState<{
-    amount: number
-    currency: string
-  } | null>(null)
+  const [result, setResult] = useState<PaymentAttemptStatusResponse | null>(null)
+  const [reference, setReference] = useState<string>()
+  const [slowConfirmation, setSlowConfirmation] = useState(false)
+
+  useEffect(() => {
+    if (!confirmingCheckout) return
+    const timer = window.setTimeout(() => setSlowConfirmation(true), 15000)
+    return () => window.clearTimeout(timer)
+  }, [confirmingCheckout])
 
   // Store actions
   const { setPurchaseState, setPaymentAttempt, clearPurchaseState, canRecover } =
@@ -158,9 +175,12 @@ export function PurchasePointsPage({
 
   // Fetch purchase options (price-granularity flat list, replaces the former
   // entitlement-key-grouped one-time-mappings source).
-  const { data: optionsData, isLoading: optionsLoading } = useQuery(
-    purchaseOptionsQueryOptions(realmId, clientAppId)
-  )
+  const {
+    data: optionsData,
+    isLoading: optionsLoading,
+    isError: optionsFailed,
+    refetch: retryOptions,
+  } = useQuery(purchaseOptionsQueryOptions(realmId, clientAppId))
   const options = useMemo(() => optionsData?.items ?? [], [optionsData])
   // Providers are still fetched so the payment step can render provider context;
   // the selected option's own provider is the one used at submit.
@@ -230,17 +250,24 @@ export function PurchasePointsPage({
   useEffect(() => {
     const checkRecovery = () => {
       if (canRecover() && attemptId) {
+        if (
+          paymentAttempt.paymentContext &&
+          Object.keys(paymentAttempt.paymentContext).length === 0
+        ) {
+          setConfirmingCheckout(true)
+        }
         setCurrentStep('processing')
       }
     }
     checkRecovery()
-  }, [attemptId, canRecover])
+  }, [attemptId, canRecover, paymentAttempt.paymentContext])
 
   // Resume from a provider redirect bounce. When the user returns with
   // `?attemptId=...`, this is a UX bounce only — payment status is confirmed
   // via webhook + the polling below, never by the URL params.
   useEffect(() => {
     if (!queryAttemptId) return
+    setReference(queryAttemptId)
     if (queryStatus === 'cancel') {
       // The user abandoned checkout at the provider. The bounced attempt is
       // deliberately NOT cancelled server-side: the provider session stays
@@ -301,29 +328,23 @@ export function PurchasePointsPage({
   useEffect(() => {
     if (paymentStatus) {
       if (paymentStatus.status === 'Succeeded') {
-        setPaidAmount(
-          paymentStatus.amount != null && paymentStatus.currency
-            ? { amount: paymentStatus.amount, currency: paymentStatus.currency }
-            : null
-        )
+        setResult(paymentStatus)
+        setReference(paymentStatus.id || attemptId || undefined)
         setConfirmingCheckout(false)
         setCurrentStep('complete')
         clearPurchaseState()
-        if (user?.id) {
-          queryClient.invalidateQueries({ queryKey: queryKeys.walletsByBucket(realmId) })
-        }
-        queryClient.invalidateQueries({ queryKey: queryKeys.purchaseHistory(realmId, {}) })
+        invalidatePurchaseCaches(queryClient, realmId)
       } else if (
         paymentStatus.status === 'Failed' ||
         paymentStatus.status === 'Cancelled' ||
         paymentStatus.status === 'Expired'
       ) {
         setConfirmingCheckout(false)
-        // After a full-page bounce the React selection is gone, so re-seed it
-        // from the tracked purchase target.
-        const restorable = usePurchaseFlowStore.getState().targetId ?? lastAttemptTargetId
+        setResult(paymentStatus)
+        setReference(paymentStatus.id || attemptId || undefined)
+        setSelectedMappingId(paymentStatus.targetId || lastAttemptTargetId)
         clearPurchaseState()
-        reenterPaymentStep(restorable)
+        setCurrentStep('unsuccessful')
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -361,6 +382,7 @@ export function PurchasePointsPage({
     },
     onSuccess: (data) => {
       if (data && data.id) {
+        setReference(data.id)
         setPurchaseState({
           realmId,
           userId: user?.id || null,
@@ -412,13 +434,13 @@ export function PurchasePointsPage({
       if (response.error) throw response.error
       return response.data
     },
-    onSuccess: () => {
-      // Capture the target before clearing: the payment step needs a selected
-      // price to render its provider cards.
-      const targetId = usePurchaseFlowStore.getState().targetId
-      clearPurchaseState()
-      reenterPaymentStep(targetId)
-      toast.info(m['points.purchase_cancelled']())
+    onSuccess: (cancelled) => {
+      // Route cancellation through the same authoritative status handling as polling.
+      if (cancelled) {
+        queryClient.setQueryData(queryKeys.paymentAttemptStatus(realmId, cancelled.id), cancelled)
+      } else {
+        void paymentStatusQuery.refetch()
+      }
     },
     onError: (error: unknown) => {
       toast.error(m['points.purchase_cancel_failed']({ message: getErrorMessage(error) }))
@@ -429,6 +451,8 @@ export function PurchasePointsPage({
   // browser without a caller-provided openid must not order at all: a Native
   // QR cannot be scanned by the same device and JSAPI cannot be created.
   const initiatePayment = (mappingId: string, provider: string) => {
+    if (!selectedOption || disabledReason(selectedOption) || createPaymentMutation.isPending) return
+    setSlowConfirmation(false)
     // A new attempt replaces any bounce-driven "confirming" wait.
     setConfirmingCheckout(false)
     if (
@@ -470,24 +494,35 @@ export function PurchasePointsPage({
   // captured attempt target.
   const handleRetry = () => reenterPaymentStep(lastAttemptTargetId)
   const handleCancel = () => cancelPaymentMutation.mutate()
-  const handleComplete = () =>
-    navigate({ to: realmPath({ ...realmContext, realmId }, '/user/points') })
-  const handleBackToHub = () => navigate({ to: realmPath({ ...realmContext, realmId }, '/user') })
-
-  const isNextDisabled = () => {
-    if (currentStep === 'packages') return !selectedMappingId
-    if (currentStep === 'payment')
-      return (
-        !selectedMappingId || !selectedOption?.paymentProvider || createPaymentMutation.isPending
-      )
-    return true
+  const viewPurchases = () => {
+    const id = reference || attemptId
+    navigate({
+      to: realmPath({ ...realmContext, realmId }, '/user/subscription-history'),
+      ...(id ? { search: { attemptId: id } } : {}),
+    })
   }
+  const purchased = options.find((o) => o.mappingId === result?.targetId)
+  const isSubscription =
+    purchased?.billingType === 'recurring' || purchased?.billingType === 'non_renewing'
+  const canSubmit =
+    selectedOption && !disabledReason(selectedOption) && !createPaymentMutation.isPending
+  const hasPrice = selectedOption?.amount != null && !!selectedOption.currency
+  const amount = formatOptionalPrice(selectedOption?.amount, selectedOption?.currency)
+  const trackButton = (
+    <Button variant="outline" onClick={viewPurchases}>
+      {m['purchase.track']()}
+    </Button>
+  )
 
   const renderStepContent = () => {
     switch (currentStep) {
       case 'packages':
         return (
-          <div className="space-y-8" data-testid="purchase-step-packages">
+          <div
+            className="space-y-8"
+            inert={createPaymentMutation.isPending}
+            data-testid="purchase-step-packages"
+          >
             <div>
               <h2 className="text-base font-semibold">{m['purchase.choose_plan']()}</h2>
             </div>
@@ -496,6 +531,11 @@ export function PurchasePointsPage({
               <div className="flex items-center justify-center py-12">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
+            ) : optionsFailed && !optionsData ? (
+              <RetryAlert
+                message={m['billing.products_load_failed']()}
+                onRetry={() => retryOptions()}
+              />
             ) : !hasAnyOptions ? (
               <div
                 className="rounded-lg border border-dashed p-8 text-center text-muted-foreground"
@@ -527,6 +567,7 @@ export function PurchasePointsPage({
                           group={group}
                           selectedMappingId={selectedMappingId}
                           onSelect={setSelectedMappingId}
+                          onClearSelection={() => setSelectedMappingId(null)}
                         />
                       ))}
                     </div>
@@ -551,6 +592,7 @@ export function PurchasePointsPage({
                           group={group}
                           selectedMappingId={selectedMappingId}
                           onSelect={setSelectedMappingId}
+                          onClearSelection={() => setSelectedMappingId(null)}
                         />
                       ))}
                     </div>
@@ -566,20 +608,6 @@ export function PurchasePointsPage({
           <div className="space-y-6" data-testid="purchase-step-payment">
             <div>
               <h2 className="text-base font-semibold">{m['points.purchase_payment_title']()}</h2>
-              <p className="text-muted-foreground">
-                {m['points.purchase_payment_grants_description']({
-                  grants: selectedOption
-                    ? m['points.purchase_account_grants']({
-                        count: selectedOption.pointRules.length,
-                      })
-                    : '',
-                  price: selectedOption
-                    ? selectedOption.amount != null && selectedOption.currency
-                      ? formatInvoiceAmount(selectedOption.amount, selectedOption.currency)
-                      : m['points.purchase_price_at_checkout']()
-                    : '',
-                })}
-              </p>
             </div>
             <PaymentMethodSelector
               availableProviders={
@@ -616,15 +644,26 @@ export function PurchasePointsPage({
                   {m['points.purchase_confirming_description']()}
                 </p>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {m['points.purchase_confirming_slow_hint']()}
-              </p>
+              {slowConfirmation && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {m['points.purchase_confirming_slow_hint']()}
+                </p>
+              )}
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button
+                  disabled={paymentStatusQuery.isFetching}
+                  onClick={() => paymentStatusQuery.refetch()}
+                >
+                  {m['purchase.refresh']()}
+                </Button>
+                {trackButton}
+              </div>
             </div>
           )
         }
         return (
           <div className="space-y-6" data-testid="purchase-step-processing">
-            {paymentStatus && attemptId ? (
+            {paymentStatus && attemptId && !paymentStatusQuery.isError ? (
               <PaymentAttemptStatus
                 status={paymentStatus}
                 paymentProvider={paymentProvider}
@@ -651,9 +690,7 @@ export function PurchasePointsPage({
                   <Button onClick={() => paymentStatusQuery.refetch()}>
                     {m['common.retry']()}
                   </Button>
-                  <Button variant="outline" onClick={handleRetry}>
-                    {m['points.purchase_processing_back_payment']()}
-                  </Button>
+                  {trackButton}
                 </div>
               </div>
             ) : (
@@ -674,6 +711,36 @@ export function PurchasePointsPage({
         )
       }
 
+      case 'unsuccessful': {
+        const expired = result?.status === 'Expired'
+        const cancelled = result?.status === 'Cancelled'
+        return (
+          <div role="alert" className="space-y-4 text-center" data-testid="purchase-unsuccessful">
+            <XCircle className="mx-auto h-12 w-12 text-muted-foreground" />
+            <h2 className="text-lg font-semibold">
+              {expired
+                ? m['points.payment_expired_title']()
+                : cancelled
+                  ? m['points.payment_cancelled_title']()
+                  : m['points.payment_failed_title']()}
+            </h2>
+            <p>
+              {expired
+                ? m['points.payment_expired_description']()
+                : cancelled
+                  ? m['points.payment_cancelled_description']()
+                  : m['points.payment_failed_description']()}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button data-testid="purchase-back-to-plans" onClick={() => setCurrentStep('packages')}>
+                {m['purchase.back_to_plans']()}
+              </Button>
+              {trackButton}
+            </div>
+          </div>
+        )
+      }
+
       case 'cancelled':
         return (
           <div className="space-y-6 text-center" data-testid="purchase-step-cancelled">
@@ -681,7 +748,7 @@ export function PurchasePointsPage({
               <XCircle className="h-16 w-16 text-muted-foreground" />
             </div>
             <div className="space-y-1">
-              <h2 className="text-base font-semibold">{m['points.purchase_cancelled']()}</h2>
+              <h2 className="text-base font-semibold">{m['points.purchase_checkout_left']()}</h2>
               <p className="text-sm text-muted-foreground">
                 {m['points.purchase_cancel_bounce_description']()}
               </p>
@@ -692,8 +759,16 @@ export function PurchasePointsPage({
               </p>
             ) : null}
             <div className="flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:items-center">
-              {selectedOption?.paymentProvider ? (
+              <Button
+                onClick={viewPurchases}
+                disabled={createPaymentMutation.isPending}
+                data-testid="purchase-cancel-view-history"
+              >
+                {m['purchase.track']()}
+              </Button>
+              {selectedOption?.paymentProvider && !disabledReason(selectedOption) ? (
                 <Button
+                  variant="outline"
                   onClick={() =>
                     initiatePayment(selectedOption.mappingId, selectedOption.paymentProvider!)
                   }
@@ -708,19 +783,12 @@ export function PurchasePointsPage({
               ) : null}
               <Button
                 variant={selectedOption?.paymentProvider ? 'outline' : 'default'}
+                disabled={createPaymentMutation.isPending}
                 onClick={() => setCurrentStep('packages')}
                 className="h-11 w-full sm:h-9 sm:w-auto"
                 data-testid="purchase-cancel-repick"
               >
                 {m['points.purchase_cancel_bounce_repick']()}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={handleComplete}
-                className="h-11 w-full sm:h-9 sm:w-auto"
-                data-testid="purchase-cancel-view-points"
-              >
-                {m['points.purchase_view_points']()}
               </Button>
             </div>
           </div>
@@ -738,27 +806,50 @@ export function PurchasePointsPage({
                 {m['points.purchase_complete_description']()}
               </p>
             </div>
-            {paidAmount ? (
-              <p className="text-sm text-muted-foreground" data-testid="purchase-complete-amount">
+            {purchased && (
+              <p className="font-medium">
+                {purchased.displayName || purchased.entitlementKey} · {billingTerms(purchased)}
+              </p>
+            )}
+            {result?.amount != null && result.currency && (
+              <p
+                className="text-lg font-semibold tabular-nums"
+                data-testid="purchase-complete-amount"
+              >
                 {m['points.purchase_paid_amount']({
-                  amount: formatInvoiceAmount(paidAmount.amount, paidAmount.currency),
+                  amount: formatInvoiceAmount(result.amount, result.currency),
                 })}
               </p>
-            ) : null}
-            <div className="flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:items-center">
-              <Button
-                onClick={handleComplete}
-                className="h-11 w-full sm:h-9 sm:w-auto"
-                data-testid="purchase-complete-view-points"
-              >
-                {m['points.purchase_view_points']()}
-              </Button>
+            )}
+            {reference && (
+              <p className="break-all text-sm text-muted-foreground">
+                {m['purchase.reference']()} · {reference}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-center gap-2">
+              {isSubscription && (
+                <Button
+                  onClick={() =>
+                    navigate({ to: realmPath(realmContext, '/user/my-subscriptions') })
+                  }
+                >
+                  {m['purchase.subscriptions']()}
+                </Button>
+              )}
+              {hasPointPacks && purchased?.pointRules.length ? (
+                <Button
+                  data-testid="purchase-complete-view-points"
+                  onClick={() => navigate({ to: realmPath(realmContext, '/user/points') })}
+                >
+                  {m['points.purchase_view_points']()}
+                </Button>
+              ) : null}
               <Button
                 variant="outline"
-                onClick={handleBackToHub}
-                className="h-11 w-full sm:h-9 sm:w-auto"
+                onClick={viewPurchases}
+                data-testid="purchase-complete-view-history"
               >
-                {m['profile_hub.back']()}
+                {m['purchase.history']()}
               </Button>
             </div>
           </div>
@@ -824,36 +915,56 @@ export function PurchasePointsPage({
         <div className="space-y-6">{renderStepContent()}</div>
 
         {currentStep === 'packages' || currentStep === 'payment' ? (
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
-            <Button
-              variant="outline"
-              onClick={handlePreviousStep}
-              disabled={currentStep === 'packages'}
-              data-testid="purchase-back-button"
-            >
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              {m['points.purchase_back']()}
-            </Button>
-            <Button
-              onClick={handleNextStep}
-              disabled={isNextDisabled()}
-              className="h-11 md:h-9"
-              data-testid="purchase-next-button"
-            >
-              {currentStep === 'payment' ? (
+          <div className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-t bg-background py-4">
+            <div aria-live="polite" className="min-w-0 space-y-1">
+              {selectedOption ? (
                 <>
-                  {createPaymentMutation.isPending
-                    ? m['points.purchase_processing_button']()
-                    : m['purchase.continue_to_checkout']()}
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <p className="text-xs text-muted-foreground">{m['purchase.review']()}</p>
+                  <p className="break-words font-semibold" data-testid="purchase-summary">
+                    {selectedOption.displayName || selectedOption.entitlementKey} · {amount}{' '}
+                    {selectedOption.currency?.toUpperCase()}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {billingTerms(selectedOption)} · {m['purchase.provider']()} ·{' '}
+                    {formatProviderName(selectedOption.paymentProvider)}
+                  </p>
                 </>
               ) : (
-                <>
-                  {m['points.purchase_next']()}
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </>
+                <p className="text-sm text-muted-foreground">
+                  {selectedMappingId
+                    ? m['purchase.unavailable_selection']()
+                    : m['purchase.choose_plan']()}
+                </p>
               )}
-            </Button>
+            </div>
+            <div className="flex w-full gap-2 sm:w-auto">
+              {currentStep === 'payment' && (
+                <Button
+                  variant="outline"
+                  onClick={handlePreviousStep}
+                  disabled={createPaymentMutation.isPending}
+                  data-testid="purchase-back-button"
+                >
+                  <ArrowLeft className="mr-2 h-4 w-4" />
+                  {m['points.purchase_back']()}
+                </Button>
+              )}
+              <Button
+                onClick={handleNextStep}
+                disabled={!canSubmit}
+                className="h-11 flex-1 md:h-9"
+                data-testid="purchase-next-button"
+              >
+                {createPaymentMutation.isPending
+                  ? m['points.purchase_processing_button']()
+                  : currentStep === 'packages' && !paymentStepSkipped
+                    ? m['points.purchase_next']()
+                    : hasPrice
+                      ? m['purchase.pay_amount']({ amount })
+                      : m['purchase.continue_to_checkout']()}
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            </div>
           </div>
         ) : null}
       </div>

@@ -127,6 +127,20 @@ describe('entitlement mapping query options - constructs correct request via cli
     }
   })
 
+  it('includes later prices so a product spanning two pages is not silently truncated', async () => {
+    vi.mocked(client.get)
+      .mockResolvedValueOnce({
+        data: { items: Array.from({ length: 100 }, (_, i) => ({ id: String(i) })), total: 101 },
+        error: undefined,
+      })
+      .mockResolvedValueOnce({ data: { items: [{ id: 'last' }], total: 101 }, error: undefined })
+    const { queryFn } = entitlementMappingsQueryOptions('realm-1')
+    const result = await queryFn()
+    expect(result.items).toHaveLength(101)
+    expect(result.items[100].id).toBe('last')
+    expect(vi.mocked(client.get).mock.calls[1][0].query).toEqual({ page: 2, pageSize: 100 })
+  })
+
   it('omits undefined filter params', async () => {
     const options = entitlementMappingsQueryOptions('realm-1', {
       enabled: false,

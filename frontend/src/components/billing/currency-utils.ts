@@ -1,5 +1,7 @@
 import type { PurchaseOptionView } from '@/lib/api-generated'
+import { m } from '@/paraglide/messages'
 import { normalizeCurrencyCode } from '@/lib/currency-utils'
+import { isNonRenewingMapping, normalizeBillingPeriod } from './provider-product-info'
 
 /**
  * Currency selection helpers for the purchase page.
@@ -7,9 +9,22 @@ import { normalizeCurrencyCode } from '@/lib/currency-utils'
  * Catalog rows synced from Stripe carry lowercase currency codes in
  * `provider_product_info` ("usd"). Every grouping key below is
  * case-insensitive and normalized to uppercase.
- *
- * The code validation/normalization primitives live in `@/lib/currency-utils`.
  */
+
+export function billingTerms(
+  option: Pick<PurchaseOptionView, 'billingType' | 'billingPeriod'>
+): string {
+  if (isNonRenewingMapping(option.billingType)) return m['purchase.non_renewing']()
+  if (option.billingType !== 'recurring') return m['purchase.once']()
+  switch (normalizeBillingPeriod(option.billingPeriod)) {
+    case 'month':
+      return m['purchase.monthly']()
+    case 'year':
+      return m['purchase.yearly']()
+    default:
+      return m['purchase.recurring']()
+  }
+}
 
 /** A single currency slice of one entitlement's price rows. */
 export interface CurrencyOptionGroup {

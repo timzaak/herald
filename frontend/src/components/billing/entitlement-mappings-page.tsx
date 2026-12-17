@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { format } from 'date-fns'
@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { PageHeader } from '@/components/shared'
+import { PageHeader, RetryAlert } from '@/components/shared'
 import { ProviderSyncButton } from '@/components/billing/provider-sync-button'
 import { formatProviderName } from '@/components/billing/format-provider-name'
 import {
@@ -20,9 +20,12 @@ import {
   mapBillingPeriodLabel,
   isOneTimeMapping,
   isNonRenewingMapping,
+  pointRuleTriggerLabel,
   pointRuleTriggersForBillingType,
 } from '@/components/billing/provider-product-info'
-import { formatInvoiceAmount } from '@/lib/invoice-utils'
+import { billingTerms } from './currency-utils'
+import { productIssues } from './product-readiness'
+import { formatInvoiceAmount, formatOptionalPrice } from '@/lib/invoice-utils'
 import { ProtectedPriceConfirmDialog } from '@/components/billing/entitlement-mapping-detail-dialog'
 import { SyncNextStepDialog } from '@/components/billing/sync-next-step-dialog'
 import { PointDistributionRuleEditor } from '@/components/billing/point-distribution-rule-editor'
@@ -39,6 +42,7 @@ import {
   adminRolesQueryOptions,
   creditBucketsListQueryOptions,
   entitlementMappingsQueryOptions,
+  paymentProvidersQueryOptions,
   queryKeys,
 } from '@/data/query-options'
 import {
@@ -68,16 +72,30 @@ import type {
 } from '@/lib/api-generated'
 
 interface EntitlementMappingsPageProps {
+  initialMappingId?: string
   realmId: string
 }
 
-export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProps) {
+export function EntitlementMappingsPage({
+  realmId,
+  initialMappingId,
+}: EntitlementMappingsPageProps) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const realmContext = useResolvedRealmContext()
   const { hasPermission } = usePermission()
   const canManage = hasPermission('billing.manage')
   const canManagePoints = hasPermission('points.manage')
+  const canManageRoles = hasPermission('roles.manage')
+  const [search, setSearch] = useState('')
+  const directory = useQuery(paymentProvidersQueryOptions(realmId))
+  const providers = useMemo(
+    () =>
+      directory.data && !directory.isError
+        ? new Set(directory.data.map((provider) => provider.platform))
+        : undefined,
+    [directory.data, directory.isError]
+  )
 
   const [selectedProductKey, setSelectedProductKey] = useState<string | null>(null)
 
@@ -95,14 +113,43 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
   // comply with the no-setState-in-effect rule.
   const [nextStepOpen, setNextStepOpen] = useState(false)
 
-  const { data, isLoading } = useQuery({
-    ...entitlementMappingsQueryOptions(realmId, {}),
-    select: (rawData) => rawData as EntitlementMappingListResponse | undefined,
-  })
+  const { data, isLoading, isError, refetch } = useQuery(entitlementMappingsQueryOptions(realmId))
 
   const allMappings: EntitlementMappingResponse[] = useMemo(() => data?.items ?? [], [data])
 
   const productGroups = useMemo(() => groupByProduct(allMappings), [allMappings])
+
+  const term = search.trim().toLowerCase()
+  const visibleProducts = productGroups.filter(
+    (g) =>
+      !term ||
+      [
+        g.productName,
+        g.externalProductId,
+        formatProviderName(g.paymentProvider),
+        ...g.prices.flatMap((price) => [price.entitlementKey, price.externalPriceId]),
+      ].some((value) => value?.toLowerCase().includes(term))
+  )
+  // Product-groups readiness over the (unbounded) catalog — memoized so
+  // search-box typing and unrelated re-renders don't re-run productIssues
+  // for every mapping on each keystroke.
+  const checks = useMemo(
+    () => new Map(allMappings.map((price) => [price.id, productIssues(price, providers)])),
+    [allMappings, providers]
+  )
+  const configured = useMemo(
+    () => allMappings.filter((price) => providers && !checks.get(price.id)?.length),
+    [allMappings, providers, checks]
+  )
+  const steps = useMemo(
+    () => [
+      { label: m['billing.catalog_providers'](), done: !!providers?.size },
+      { label: m['billing.catalog_add'](), done: allMappings.length > 0 },
+      { label: m['billing.catalog_check'](), done: configured.length > 0 },
+      { label: m['billing.catalog_enable'](), done: configured.some((price) => price.enabled) },
+    ],
+    [providers, allMappings, configured]
+  )
 
   // Derive the EFFECTIVE selected product key without a setState effect:
   // if the user's selection still exists in the list, keep it; otherwise
@@ -111,15 +158,18 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
   const effectiveSelectedProductKey: string | null = useMemo(() => {
     if (productGroups.length === 0) return null
     const exists = productGroups.some((g) => productKeyOf(g) === selectedProductKey)
-    return exists ? selectedProductKey : productKeyOf(productGroups[0])
-  }, [productGroups, selectedProductKey])
+    if (exists) return selectedProductKey
+    const created =
+      initialMappingId && productGroups.find((g) => g.prices.some((p) => p.id === initialMappingId))
+    return productKeyOf(created || productGroups[0])
+  }, [productGroups, selectedProductKey, initialMappingId])
 
   const selectedGroup = useMemo(
     () => productGroups.find((g) => productKeyOf(g) === effectiveSelectedProductKey) ?? null,
     [productGroups, effectiveSelectedProductKey]
   )
 
-  const handleSyncComplete = useCallback(async () => {
+  const handleSyncComplete = async () => {
     // Refetch the mappings, then decide synchronously whether to surface the
     // "next step" guidance: if every mapping is still disabled (the default
     // draft state for freshly synced products), tell the admin what to do.
@@ -133,7 +183,7 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
     const items = fresh?.items ?? []
     const allDisabled = items.length > 0 && items.every((mp) => !mp.enabled)
     if (allDisabled) setNextStepOpen(true)
-  }, [queryClient, realmId])
+  }
 
   const showWebhookBanner = hasWebhookUnresolvedPrice(allMappings)
 
@@ -171,7 +221,44 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
         </div>
       )}
 
-      <div className="flex justify-end gap-2">
+      {data && (
+        <section
+          className="space-y-3 rounded-lg border bg-muted/20 p-4"
+          data-testid="catalog-setup"
+        >
+          <h2 className="font-semibold">{m['billing.catalog_setup']()}</h2>
+          <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {steps.map(({ label, done }, index) => (
+              <li key={label} className="flex items-center gap-2 text-sm">
+                <span className={done ? 'text-success' : 'text-muted-foreground'}>
+                  {done ? '✓' : index + 1}
+                </span>
+                {label}
+              </li>
+            ))}
+          </ol>
+          {!steps[3].done && canManage && <p className="text-sm">{m['billing.catalog_guide']()}</p>}
+          <p className="text-xs text-muted-foreground">{m['billing.catalog_scope']()}</p>
+          {directory.isError && (
+            <div role="alert" className="text-sm">
+              {m['billing.catalog_provider_error']()}{' '}
+              <Button variant="link" onClick={() => directory.refetch()}>
+                {m['common.retry']()}
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          variant="outline"
+          onClick={() =>
+            navigate({ to: realmPath(realmContext, '/manage/billing/payment-providers') })
+          }
+          data-testid="catalog-providers"
+        >
+          {m['billing.payment_providers_title']()}
+        </Button>
         {canManage && (
           <Button
             variant="default"
@@ -183,37 +270,53 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
             {m['billing.create_mapping_button']()}
           </Button>
         )}
-        <ProviderSyncButton realmId={realmId} onSyncComplete={handleSyncComplete} />
+        {canManage && canManagePoints && (
+          <ProviderSyncButton realmId={realmId} onSyncComplete={handleSyncComplete} />
+        )}
       </div>
 
       {isLoading ? (
         <LoadingSkeleton />
+      ) : isError && !data ? (
+        <RetryAlert message={m['billing.products_load_failed']()} onRetry={() => refetch()} />
       ) : allMappings.length === 0 ? (
-        <EmptyState onSync={() => undefined} canTriggerSync={canManage} />
+        <EmptyState />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_1fr]">
           <Card>
             <CardHeader>
-              <CardTitle>Products</CardTitle>
+              <CardTitle>{m['billing.catalog_products']()}</CardTitle>
+              <Input
+                type="search"
+                aria-label={m['billing.catalog_search']()}
+                placeholder={m['billing.catalog_search']()}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
             </CardHeader>
             <CardContent className="p-0">
               <ul className="divide-y" data-testid="mapping-product-list">
-                {productGroups.map((g) => {
+                {!visibleProducts.length && (
+                  <li className="p-4 text-sm text-muted-foreground">{m['common.no_results']()}</li>
+                )}
+                {visibleProducts.map((g) => {
                   const key = productKeyOf(g)
                   const isSelected = key === effectiveSelectedProductKey
+                  const enabled = g.prices.filter((price) => price.enabled).length
+                  const needsReview = g.prices.some((price) => checks.get(price.id)?.length)
                   const primaryColor = deriveSharedKeyColor(g.prices[0]?.entitlementKey ?? '')
                   return (
                     <li key={key}>
                       <button
                         type="button"
                         onClick={() => setSelectedProductKey(key)}
-                        className={`flex w-full items-center justify-between gap-2 px-4 py-3 text-left hover:bg-accent ${
+                        className={`flex w-full flex-col gap-2 px-4 py-3 text-left hover:bg-accent ${
                           isSelected ? 'bg-accent' : ''
                         }`}
                         data-testid={`mapping-product-row-${g.externalProductId}`}
                         aria-current={isSelected ? 'true' : undefined}
                       >
-                        <span className="flex items-center gap-2 truncate">
+                        <span className="flex w-full items-center gap-2 truncate">
                           {primaryColor.hue !== 0 && (
                             <span
                               className="inline-block h-2 w-2 shrink-0 rounded-full"
@@ -229,7 +332,14 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
                             {formatProviderName(g.paymentProvider)}
                           </Badge>
                         </span>
-                        <Badge variant="outline">{g.prices.length}</Badge>
+                        <span className="flex w-full flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+                          {m['billing.catalog_count']({ enabled, total: g.prices.length })}
+                          {needsReview && (
+                            <Badge variant="outline" className="text-warning">
+                              {m['billing.catalog_issues']()}
+                            </Badge>
+                          )}
+                        </span>
                       </button>
                     </li>
                   )
@@ -238,15 +348,14 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
             </CardContent>
           </Card>
 
-          {/* Detail: same-screen multi-price editor.
-              The `key` resets the panel's local edit state when the selected
-              product changes (React-recommended alternative to a sync-seed
-              effect, avoids cascading renders). */}
+          {/* Keep per-price edits while browsing other products. */}
           {selectedGroup && (
             <DetailPanel
-              key={productKeyOf(selectedGroup)}
               realmId={realmId}
               group={selectedGroup}
+              checks={checks}
+              verified={!!providers}
+              canManageRoles={canManageRoles}
               canManage={canManage}
               canManagePoints={canManagePoints}
               onProtectedPriceError={(activeSubscriptions) =>
@@ -271,6 +380,9 @@ export function EntitlementMappingsPage({ realmId }: EntitlementMappingsPageProp
 }
 
 interface DetailPanelProps {
+  checks: Map<string, string[]>
+  verified: boolean
+  canManageRoles: boolean
   realmId: string
   group: {
     paymentProvider: string
@@ -286,6 +398,9 @@ interface DetailPanelProps {
 function DetailPanel({
   realmId,
   group,
+  checks,
+  verified,
+  canManageRoles,
   canManage,
   canManagePoints,
   onProtectedPriceError,
@@ -296,22 +411,34 @@ function DetailPanel({
   // detail panel mounts a single observer instead of one per price row.
   const { data: buckets = [] } = useQuery(creditBucketsListQueryOptions(realmId))
 
-  // Controlled field-array state: one entry per price row, seeded from the
-  // loaded group. The parent remounts this panel via `key` when the selected
-  // product changes, so the lazy initializer re-runs fresh (no sync effect).
-  const [rows, setRows] = useState<PriceMappingUpdateFormData[]>(() => seedRows(group.prices))
-
+  // Re-seed saved fields after sync. Only the selected product participates in a save.
+  const [edits, setEdits] = useState<Record<string, Partial<PriceMappingUpdateFormData>>>({})
+  // Rebuild rows only when the stored prices or the edit patches change, so
+  // unrelated parent re-renders (e.g. sidebar search typing) don't re-seed
+  // and re-clone every row of the selected product.
+  const rows = useMemo(
+    () => seedRows(group.prices).map((row) => ({ ...row, ...edits[row.mappingId] })),
+    [group.prices, edits]
+  )
   const keyGroups = useMemo(() => groupByEntitlementKey(group.prices), [group.prices])
-
-  const updateRow = useCallback((mappingId: string, patch: Partial<PriceMappingUpdateFormData>) => {
-    setRows((prev) => prev.map((r) => (r.mappingId === mappingId ? { ...r, ...patch } : r)))
-  }, [])
+  const updateRow = (id: string, patch: Partial<PriceMappingUpdateFormData>) => {
+    setEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
+  }
+  const updates = rows.flatMap((row) => {
+    const patch = edits[row.mappingId]
+    if (!patch) return []
+    const update: PriceMappingUpdate = { mappingId: row.mappingId }
+    if (patch.enabled != null) update.enabled = patch.enabled
+    if (canManagePoints && patch.pointRules) update.pointRules = patch.pointRules
+    if (canManageRoles && patch.grantedRoleIds) update.grantedRoleIds = patch.grantedRoleIds
+    return Object.keys(update).length > 1 ? [update] : []
+  })
 
   const handleSave = () => {
     const request: BatchUpdateEntitlementMappingsRequest = {
       paymentProvider: group.paymentProvider,
       externalProductId: group.externalProductId,
-      updates: rows.map(toPriceMappingUpdate),
+      updates,
     }
     const parsed = batchEntitlementMappingsSchema.safeParse(request)
     if (!parsed.success) {
@@ -323,6 +450,13 @@ function DetailPanel({
       return
     }
     batchMutation.mutate(request, {
+      onSuccess: () => {
+        const saved = new Set(updates.map((update) => update.mappingId))
+        setEdits((prev) =>
+          Object.fromEntries(Object.entries(prev).filter(([id]) => !saved.has(id)))
+        )
+        toast.success(m['billing.catalog_saved']())
+      },
       onError: (error) => {
         if (isProtectedPriceError(error)) {
           const count = extractActiveSubscriptions(error)
@@ -391,9 +525,12 @@ function DetailPanel({
                       key={price.id}
                       realmId={realmId}
                       price={price}
+                      issues={checks.get(price.id) ?? []}
+                      verified={verified}
+                      canManageRoles={canManageRoles}
                       row={row}
                       buckets={buckets}
-                      canManage={canManage}
+                      canManage={canManage && !batchMutation.isPending}
                       canManagePoints={canManagePoints}
                       isUnresolved={isWebhookUnresolvedPrice(price)}
                       onChange={(patch) => updateRow(price.id, patch)}
@@ -406,13 +543,18 @@ function DetailPanel({
         })}
 
         {canManage && (
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {updates.length > 0 && (
+              <span className="text-sm text-muted-foreground">
+                {m['billing.catalog_unsaved']()}
+              </span>
+            )}
             <Button
               onClick={handleSave}
-              disabled={batchMutation.isPending}
+              disabled={!updates.length || batchMutation.isPending}
               data-testid="save-mapping-button"
             >
-              {batchMutation.isPending ? 'Saving...' : m['shared.save_changes']()}
+              {batchMutation.isPending ? m['billing.catalog_saving']() : m['shared.save_changes']()}
             </Button>
           </div>
         )}
@@ -422,6 +564,9 @@ function DetailPanel({
 }
 
 interface PriceEditRowProps {
+  issues: string[]
+  verified: boolean
+  canManageRoles: boolean
   realmId: string
   price: EntitlementMappingResponse
   row: PriceMappingUpdateFormData
@@ -435,6 +580,9 @@ interface PriceEditRowProps {
 function PriceEditRow({
   realmId,
   price,
+  issues,
+  verified,
+  canManageRoles,
   row,
   buckets,
   canManage,
@@ -485,6 +633,14 @@ function PriceEditRow({
   const { data: rolesData } = useQuery(adminRolesQueryOptions(realmId))
   const assignableRoles = (rolesData ?? []).filter((r) => !r.isBuiltin)
   const triggers = pointRuleTriggersForBillingType(row.billingType)
+  const activeRules = (row.pointRules ?? []).filter((rule) => rule.enabled !== false)
+  const roleNames = (row.grantedRoleIds ?? []).map(
+    (id) => rolesData?.find((role) => role.id === id)?.name ?? id
+  )
+  const amount = isWechat ? majorUnitsToMinor(wechatPriceText) : info.price
+  const currency = isWechat ? wechatCurrency : info.currency
+  const name = info.name || price.entitlementKey
+  const priceLabel = formatOptionalPrice(amount, currency)
 
   return (
     <div
@@ -493,12 +649,84 @@ function PriceEditRow({
       }`}
       data-testid={`price-edit-row-${price.externalPriceId ?? price.id}`}
     >
+      <div
+        className="mb-3 flex flex-wrap items-center gap-2"
+        data-testid={'catalog-status-' + price.id}
+      >
+        <span className="font-semibold tabular-nums">{priceLabel}</span>
+        {row.billingType && (
+          <span className="text-sm text-muted-foreground">{billingTerms(row)}</span>
+        )}
+        <Badge variant={issues.length ? 'destructive' : 'outline'}>
+          {issues.length
+            ? m['billing.catalog_issues']()
+            : !verified
+              ? m['billing.catalog_unverified']()
+              : price.enabled
+                ? m['billing.catalog_ready']()
+                : m['billing.price_disabled']()}
+        </Badge>
+      </div>
+      {issues.length > 0 && (
+        <ul className="mb-3 list-disc space-y-1 pl-5 text-sm text-destructive">
+          {issues.map((issue) => (
+            <li key={issue}>{issue}</li>
+          ))}
+        </ul>
+      )}
+      <details
+        className="mb-4 rounded-md border bg-muted/20 p-3 text-sm"
+        data-testid={'catalog-preview-' + price.id}
+      >
+        <summary className="cursor-pointer font-medium">{m['billing.catalog_preview']()}</summary>
+        <div className="mt-3 space-y-2 break-words">
+          <p className="text-xs text-muted-foreground">{m['billing.catalog_preview_note']()}</p>
+          <p className="font-semibold">
+            {name} · {priceLabel} {currency?.toUpperCase()} ·{' '}
+            {formatProviderName(price.paymentProvider)}
+          </p>
+          {isNonRenewing && !!row.serviceDurationDays && (
+            <p>
+              {m['billing.field_service_duration_days']()} ·{' '}
+              {m['billing.catalog_days']({ days: row.serviceDurationDays })}
+            </p>
+          )}
+          {roleNames.length > 0 && (
+            <p>
+              {m['billing.label_granted_roles']()} · {roleNames.join(', ')}
+            </p>
+          )}
+          {!roleNames.length && !activeRules.length && <p>{m['billing.catalog_no_grant']()}</p>}
+          {activeRules.map((rule, index) => (
+            <div key={rule.id ?? index} className="border-t pt-2">
+              <p className="font-medium">
+                {buckets.find((bucket) => bucket.id === rule.bucketId)?.name || rule.bucketId} ·{' '}
+                {rule.triggerSources.map(pointRuleTriggerLabel).join(', ')}
+              </p>
+              {rule.grantMode === 'fixed' ? (
+                <p>
+                  {m['purchase.points_count']({ count: rule.pointsAmount.toLocaleString() })} ·{' '}
+                  {rule.validityDays
+                    ? m['billing.catalog_days']({ days: rule.validityDays })
+                    : m['billing.catalog_permanent']()}
+                </p>
+              ) : (
+                rule.quotaWindows.map((window, i) => (
+                  <p key={i}>
+                    {window.limit.toLocaleString()} / {window.windowSeconds}s
+                  </p>
+                ))
+              )}
+            </div>
+          ))}
+        </div>
+      </details>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label={m['billing.field_price_id']()}>
           <Input value={price.externalPriceId ?? price.id} readOnly className="font-mono text-sm" />
         </Field>
 
-        <Field label="Entitlement Key">
+        <Field label={m['billing.catalog_key']()}>
           <Input
             value={price.entitlementKey}
             readOnly
@@ -634,19 +862,23 @@ function PriceEditRow({
         >
           <Field
             label={m['billing.label_granted_roles']()}
-            hint={m['billing.help_granted_roles_hint']()}
+            hint={
+              canManage && !canManageRoles
+                ? m['billing.catalog_role_access']()
+                : m['billing.help_granted_roles_hint']()
+            }
           >
             <RoleSelector
               roles={assignableRoles}
               selectedRoleIds={row.grantedRoleIds ?? []}
               onChange={(ids) => onChange({ grantedRoleIds: ids })}
-              disabled={editDisabled}
+              disabled={editDisabled || !canManageRoles}
               placeholder={m['billing.help_granted_roles']()}
             />
           </Field>
         </div>
 
-        <Field label="Enabled">
+        <Field label={m['billing.catalog_sales']()}>
           <div className="flex items-center gap-2">
             <Switch
               checked={row.enabled ?? false}
@@ -668,7 +900,10 @@ function PriceEditRow({
       </div>
 
       <div className="mt-4 space-y-2">
-        <Label>Points distribution rules</Label>
+        <Label>{m['billing.catalog_points']()}</Label>
+        {canManage && !canManagePoints && (
+          <p className="text-xs text-muted-foreground">{m['billing.catalog_rule_access']()}</p>
+        )}
         <PointDistributionRuleEditor
           value={row.pointRules ?? []}
           onChange={(pointRules) => onChange({ pointRules })}
@@ -736,7 +971,7 @@ function Field({
   )
 }
 
-function EmptyState({ onSync, canTriggerSync }: { onSync: () => void; canTriggerSync: boolean }) {
+function EmptyState() {
   return (
     <Card className="border-dashed" data-testid="entitlement-mappings-empty-state">
       <CardContent className="flex flex-col items-center justify-center py-12">
@@ -747,11 +982,6 @@ function EmptyState({ onSync, canTriggerSync }: { onSync: () => void; canTrigger
         <p className="mt-1 text-center text-sm text-muted-foreground">
           {m['billing.empty_state_body']()}
         </p>
-        {canTriggerSync && (
-          <Button onClick={onSync} className="mt-4" data-testid="empty-sync-button">
-            {m['billing.empty_sync_button']()}
-          </Button>
-        )}
       </CardContent>
     </Card>
   )
@@ -818,7 +1048,7 @@ function seedRows(prices: EntitlementMappingResponse[]): PriceMappingUpdateFormD
     billingType: p.billingType ?? null,
     billingPeriod: p.billingPeriod ?? null,
     enabled: p.enabled,
-    // state only; persisted via a separate single-row PUT onBlur, never enters
+    // Local state only; persisted via a separate single-row PUT onBlur, never enters
     // batch DTO `PriceMappingUpdate` has no such field).
     serviceDurationDays: p.serviceDurationDays ?? null,
     pointRules: p.pointRules.map(toPointDistributionRuleFormData),
@@ -827,16 +1057,6 @@ function seedRows(prices: EntitlementMappingResponse[]): PriceMappingUpdateFormD
     // it directly; the save path forwards the array verbatim ([] ⟺ clear).
     grantedRoleIds: p.grantedRoleIds ?? [],
   }))
-}
-
-function toPriceMappingUpdate(row: PriceMappingUpdateFormData): PriceMappingUpdate {
-  return {
-    mappingId: row.mappingId,
-    billingType: row.billingType ?? undefined,
-    enabled: row.enabled ?? undefined,
-    pointRules: row.pointRules ?? undefined,
-    grantedRoleIds: row.grantedRoleIds ?? undefined,
-  }
 }
 
 function latestSyncedAt(prices: EntitlementMappingResponse[]): string | null {

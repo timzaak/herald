@@ -183,27 +183,40 @@ export function pointRuleTriggersForBillingType(
   return values.map((value) => ({ value, label: pointRuleTriggerLabel(value) }))
 }
 
+// Providers emit aliases for the same period (Stripe 'month', Creem
+// 'monthly', webhooks 'every-month'); these sets are the single alias
+// table, consumed via {@link normalizeBillingPeriod}.
+const MONTHLY_PERIODS = new Set(['month', 'monthly', 'every-month'])
+const YEARLY_PERIODS = new Set(['year', 'yearly', 'every-year'])
+
+/**
+ * Normalize a provider `billing_period` raw string to its canonical bucket.
+ * Returns `null` when the period is missing or not a known alias; callers
+ * decide their own fallback for that case.
+ */
+export function normalizeBillingPeriod(period: string | null | undefined): 'month' | 'year' | null {
+  if (!period) return null
+  if (MONTHLY_PERIODS.has(period)) return 'month'
+  if (YEARLY_PERIODS.has(period)) return 'year'
+  return null
+}
+
 /**
  * Map a provider `billing_period` (Creem/Stripe raw string) to its localized
- * display label. Known variants:
- *   - 'every-month' | 'month'  → localized "Month"
- *   - 'every-year'  | 'year'   → localized "Year"
- * Any other non-empty string is returned verbatim (graceful fallback for
+ * display label. Alias buckets come from {@link normalizeBillingPeriod}; any
+ * other non-empty string is returned verbatim (graceful fallback for
  * provider-specific variants). Empty/null/undefined → `''` (caller renders
  * the `—` placeholder).
  *
  * Pure + unit-testable.
  */
 export function mapBillingPeriodLabel(period: string | null | undefined): string {
-  if (!period) return ''
-  switch (period) {
-    case 'every-month':
+  switch (normalizeBillingPeriod(period)) {
     case 'month':
       return m['billing.billing_period_month']()
-    case 'every-year':
     case 'year':
       return m['billing.billing_period_year']()
     default:
-      return period
+      return period ?? ''
   }
 }

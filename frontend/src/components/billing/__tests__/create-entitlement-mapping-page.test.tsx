@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 
-// --- Mocks ----------------------------------------------------------------
 //
 // Mirrors entitlement-mappings-page.test.tsx: the whole mutations module is
 // mocked so individual tests drive `mockCreateMutate` to decide
@@ -127,8 +126,6 @@ vi.mock('@/components/shared/role-selector', () => ({
 import { CreateEntitlementMappingPage } from '../create-entitlement-mapping-page'
 import { m } from '@/paraglide/messages'
 
-// --- Fixtures --------------------------------------------------------------
-
 const BUCKETS = [
   {
     id: 'bucket-1',
@@ -183,11 +180,15 @@ async function fillCreateForm(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('option', { name: 'Default Bucket' }))
 }
 
-function renderPage() {
+function renderPage(canManageRoles = true) {
   const client = makeQueryClient()
   const view = render(
     <Wrapper client={client}>
-      <CreateEntitlementMappingPage realmId="realm-1" canManagePoints={true} />
+      <CreateEntitlementMappingPage
+        realmId="realm-1"
+        canManagePoints={true}
+        canManageRoles={canManageRoles}
+      />
     </Wrapper>
   )
   return { client, ...view }
@@ -229,9 +230,22 @@ beforeEach(() => {
   bucketsHolder.current = BUCKETS
 })
 
-// --- Tests -----------------------------------------------------------------
-
 describe('CreateEntitlementMappingPage — submit success', () => {
+  it('lets a billing operator save a disabled product and return to its own row', async () => {
+    mockCreateMutate.mockImplementation((_req, opts) => opts.onSuccess({ id: 'created-1' }))
+    const user = userEvent.setup()
+    renderPage(false)
+    expect(screen.queryByTestId('create-mapping-granted-roles')).toBeNull()
+    await fillCreateForm(user)
+    await user.click(screen.getByTestId('create-mapping-enabled'))
+    await user.click(screen.getByTestId('create-mapping-submit-button'))
+    expect(mockCreateMutate.mock.calls[0][0]).toMatchObject({ enabled: false, grantedRoleIds: [] })
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: '/manage/billing/entitlement-mappings',
+      search: { mappingId: 'created-1' },
+    })
+  })
+
   it('submits a valid form, toasts success, and returns to the mappings list', async () => {
     mockCreateMutate.mockImplementation(
       (_req: unknown, opts: { onSuccess?: () => void; onError?: (error: unknown) => void }) => {

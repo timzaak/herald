@@ -109,6 +109,27 @@ describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
     expect(screen.queryByTestId('subscription-change-plan-sub-cancelled')).not.toBeInTheDocument()
   })
 
+  it('keeps successful subscriptions visible when another app fails', async () => {
+    stubClientApps([clientApp, { ...clientApp, id: 'app-2' }])
+    stubSubscriptionsByApp({ 'app-1': baseSubscription({}) })
+    server.use(
+      http.get('/api/bill/client/app-2/subscription', () => new HttpResponse(null, { status: 503 }))
+    )
+    renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByTestId('subscription-change-plan-sub-1')).toBeInTheDocument()
+  })
+
+  it('does not suggest buying again when the subscription lookup fails', async () => {
+    stubClientApps([clientApp])
+    server.use(
+      http.get('/api/bill/client/app-1/subscription', () => new HttpResponse(null, { status: 503 }))
+    )
+    renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByTestId('my-subscriptions-browse-plans')).not.toBeInTheDocument()
+  })
+
   it('renders a Browse plans CTA in the empty state (links to purchase-points)', async () => {
     // One client app, but no subscription for it → subscriptions list is empty.
     stubClientApps([clientApp])

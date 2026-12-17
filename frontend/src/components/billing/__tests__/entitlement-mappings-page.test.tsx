@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { EntitlementMappingResponse } from '@/lib/api-generated'
 
+const { hasPermission } = vi.hoisted(() => ({
+  hasPermission: vi.fn((_permission: string) => true),
+}))
 vi.mock('@/hooks/use-permission', () => ({
-  usePermission: () => ({ hasPermission: () => true }),
+  usePermission: () => ({ hasPermission }),
 }))
 
 // The page's Create Mapping button navigates via TanStack Router. Mock
@@ -34,9 +37,13 @@ vi.mock('@/data/query-options', () => ({
     queryFn: async () => ({ items: [], total: 0 }),
     staleTime: Number.POSITIVE_INFINITY,
   }),
+  paymentProvidersQueryOptions: (realmId: string) => ({
+    queryKey: ['payment-providers', realmId],
+    queryFn: async () => [{ platform: 'stripe' }, { platform: 'wechat' }],
+  }),
   adminRolesQueryOptions: (realmId: string) => ({
     queryKey: ['roles', realmId],
-    queryFn: async () => [],
+    queryFn: async () => [{ id: 'role-1', name: 'Member' }],
   }),
   creditBucketsListQueryOptions: (realmId: string) => ({
     queryKey: ['credit-buckets', realmId],
@@ -84,6 +91,7 @@ vi.mock('@/components/shared/role-selector', () => ({
   RoleSelector: () => <div data-testid="role-selector" />,
 }))
 
+import { productIssues } from '../product-readiness'
 import { EntitlementMappingsPage } from '../entitlement-mappings-page'
 
 const mapping: EntitlementMappingResponse = {
@@ -121,15 +129,18 @@ const mapping: EntitlementMappingResponse = {
   ],
 }
 
-function renderPage(mappingOverride?: EntitlementMappingResponse) {
+function renderPage(
+  mappingOverride?: EntitlementMappingResponse | null,
+  other?: EntitlementMappingResponse
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['entitlement-mappings', 'realm-1', {}], {
-    items: [mappingOverride ?? mapping],
+    items: mappingOverride === null ? [] : [mappingOverride ?? mapping, ...(other ? [other] : [])],
     total: 1,
   })
   return render(
     <QueryClientProvider client={client}>
-      <EntitlementMappingsPage realmId="realm-1" />
+      <EntitlementMappingsPage realmId="realm-1" initialMappingId={other?.id} />
     </QueryClientProvider>
   )
 }
@@ -153,6 +164,91 @@ const wechatMapping: EntitlementMappingResponse = {
 describe('EntitlementMappingsPage distribution rules', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    hasPermission.mockReturnValue(true)
+  })
+
+  it.each(['points.manage', 'billing.manage'])(
+    'hides sync without %s even on first setup',
+    async (missing) => {
+      hasPermission.mockImplementation((permission) => permission !== missing)
+      renderPage(null)
+      expect(await screen.findByTestId('entitlement-mappings-empty-state')).toBeInTheDocument()
+      expect(screen.queryByTestId('provider-sync-button')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('empty-sync-button')).not.toBeInTheDocument()
+    }
+  )
+
+  it('offers only the real provider sync control on first setup', async () => {
+    renderPage(null)
+    expect(await screen.findByTestId('provider-sync-button')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-sync-button')).not.toBeInTheDocument()
+  })
+
+  it('opens the newly created product and keeps edits isolated when switching products', async () => {
+    const user = userEvent.setup()
+    renderPage(mapping, wechatMapping)
+    await user.click(await screen.findByTestId('price-enabled-toggle-mapping-wechat'))
+    const search = screen.getByRole('searchbox')
+    await user.type(search, 'stripe')
+    expect(screen.queryByTestId('mapping-product-row-wx_prod_1')).toBeNull()
+    await user.click(screen.getByTestId('mapping-product-row-prod-1'))
+    expect(screen.getByTestId('save-mapping-button')).toBeDisabled()
+    await user.clear(search)
+    await user.click(screen.getByTestId('mapping-product-row-wx_prod_1'))
+    expect(screen.getByTestId('price-enabled-toggle-mapping-wechat')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    await user.click(screen.getByTestId('save-mapping-button'))
+    expect(batchMutate.mock.calls[0][0].updates).toEqual([
+      { mappingId: 'mapping-wechat', enabled: false },
+    ])
+  })
+
+  it('previews grants by account and trigger and drops disabled grants before saving', async () => {
+    const user = userEvent.setup()
+    renderPage({ ...mapping, grantedRoleIds: ['role-1'] })
+    const preview = await screen.findByTestId('catalog-preview-mapping-1')
+    await user.click(screen.getByText('Preview price and benefits'))
+    await waitFor(() => expect(preview).toHaveTextContent('General'))
+    expect(preview).toHaveTextContent('Member')
+    expect(preview).toHaveTextContent('100 points')
+    expect(preview).toHaveTextContent('20 / 3600s')
+    await user.click(screen.getByTestId('point-rule-remove-rule-1'))
+    expect(preview).not.toHaveTextContent('100 points')
+    expect(preview).toHaveTextContent('20 / 3600s')
+    expect(batchMutate).not.toHaveBeenCalled()
+  })
+
+  it('allows a billing-only admin to change availability without rewriting grants', async () => {
+    hasPermission.mockImplementation((permission) => permission === 'billing.manage')
+    renderPage({ ...mapping, grantedRoleIds: ['role-1'] })
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('price-enabled-toggle-price-1'))
+    await user.click(screen.getByTestId('save-mapping-button'))
+    expect(batchMutate.mock.calls[0][0].updates).toEqual([
+      { mappingId: 'mapping-1', enabled: false },
+    ])
+  })
+
+  it('flags a missing Stripe price but accepts a free price without automatic grants', async () => {
+    expect(productIssues(mapping)).toHaveLength(1)
+    renderPage({ ...mapping, pointRules: [], providerProductInfo: { price: 0, currency: 'usd' } })
+    expect(await screen.findByText('Setup complete')).toBeInTheDocument()
+    expect(screen.getByTestId('catalog-preview-mapping-1')).toHaveTextContent('No automatic role')
+  })
+
+  it('checks the specific provider and only requires a stored price for the relevant channels', () => {
+    const apple = { ...mapping, paymentProvider: 'apple' }
+    expect(productIssues(apple, new Set(['stripe']))).toHaveLength(1)
+    expect(productIssues(apple, new Set(['apple']))).toEqual([])
+    expect(productIssues({ ...wechatMapping, serviceDurationDays: 0 })).toHaveLength(1)
+    expect(
+      productIssues({ ...wechatMapping, providerProductInfo: { price: 0, currency: 'CNY' } })
+    ).toHaveLength(1)
+    expect(
+      productIssues({ ...wechatMapping, billingType: 'recurring', billingPeriod: 'month' })
+    ).toHaveLength(1)
   })
 
   it('renders each fixed and quota rule without collapsing them into one amount', async () => {
@@ -183,6 +279,7 @@ describe('EntitlementMappingsPage distribution rules', () => {
 describe('EntitlementMappingsPage header tooltip', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    hasPermission.mockReturnValue(true)
   })
 
   // "Entitlement" is billing-domain jargon; the header must let an admin who
@@ -201,6 +298,7 @@ describe('EntitlementMappingsPage header tooltip', () => {
 describe('EntitlementMappingsPage WeChat manual price', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    hasPermission.mockReturnValue(true)
   })
 
   it('edits the stored price in major units and PUTs integer minor units on blur', async () => {

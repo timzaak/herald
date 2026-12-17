@@ -229,7 +229,13 @@ export class EntitlementMappingsPage extends BasePage {
   }
 
   async getPriceDisplayValue(priceKey: string): Promise<string> {
-    return this.getReadonlyFieldValue(priceKey, 'Price')
+    // The labeled 'Price' readonly input is gone from the detail panel; the
+    // formatted amount now leads the per-price catalog status line.
+    const status = this.getPriceEditRow(priceKey).locator(
+      SELECTORS.multiPriceMapping.catalogStatus(),
+    )
+    await expect(status).toBeVisible()
+    return ((await status.locator('span').first().textContent()) ?? '').trim()
   }
 
   async getBillingPeriodValue(priceKey: string): Promise<string> {
@@ -237,7 +243,7 @@ export class EntitlementMappingsPage extends BasePage {
   }
 
   async getEntitlementKeyValue(priceKey: string): Promise<string> {
-    return this.getReadonlyFieldValue(priceKey, 'Entitlement Key')
+    return this.getReadonlyFieldValue(priceKey, 'Entitlement key')
   }
 
   /**
@@ -510,9 +516,11 @@ export class EntitlementMappingsPage extends BasePage {
   }
 
   private getReadonlyFieldInput(priceKey: string, label: string): Locator {
+    // The price row's first div is the catalog status line; the labeled
+    // readonly fields live in a later grid — search the whole row, not div[1].
     const row = this.getPriceEditRow(priceKey)
     const field = row
-      .locator(`xpath=./div[1]//label[normalize-space()='${label}']`)
+      .locator(`xpath=.//label[normalize-space()='${label}']`)
       .locator('xpath=ancestor::div[starts-with(@class,"space-y-1")][1]')
     return field.locator('input').first()
   }

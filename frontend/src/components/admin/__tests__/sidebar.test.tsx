@@ -110,6 +110,10 @@ describe('Sidebar navigation', () => {
 
     await user.click(screen.getByTestId('sidebar-menu-transactions'))
 
+    expect(screen.getByTestId('sidebar-menu-payment-orders')).toHaveAttribute(
+      'href',
+      '/manage/billing/orders'
+    )
     const invoicesLink = screen.getByTestId('sidebar-menu-invoices')
     const subscriptionHistoryLink = screen.getByTestId('sidebar-menu-subscription-history')
 

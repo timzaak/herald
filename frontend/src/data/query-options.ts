@@ -51,6 +51,8 @@ import {
   getPaymentAttemptStatus,
   listPaymentProviders,
   listPurchaseOptions,
+  listOrders,
+  orderDetail,
   getPurchaseHistory,
   listAuditEvents,
   getAuditEvent,
@@ -97,7 +99,7 @@ import type {
   OAuthConfigResponse,
   PaymentAttemptStatusResponse,
   PointsWalletResponse,
-  EntitlementMappingListResponse,
+  ListEntitlementMappingsResponses,
   EntitlementMappingResponse,
   SubscriptionListResponse,
   SubscriptionDetailResponse,
@@ -242,6 +244,10 @@ export const queryKeys = {
     [QUERY_KEYS.PURCHASE_HISTORY, realmId, filters] as const,
   paymentAttemptStatus: (realmId: string, attemptId: string) =>
     [QUERY_KEYS.PAYMENT_ATTEMPT_STATUS, realmId, attemptId] as const,
+  paymentOrders: (realmId: string, filters: Record<string, unknown>) =>
+    [QUERY_KEYS.PAYMENT_ORDERS, realmId, filters] as const,
+  paymentOrder: (realmId: string, orderId: string) =>
+    [QUERY_KEYS.PAYMENT_ORDER, realmId, orderId] as const,
   paymentProviders: (realmId: string) => [QUERY_KEYS.PAYMENT_PROVIDERS, realmId] as const,
   audit: (realmId: string, filters?: Record<string, unknown>) =>
     [QUERY_KEYS.AUDIT_EVENTS, realmId, filters ?? {}] as const,
@@ -1108,6 +1114,15 @@ export const updateRegistrationRulesMutation = async (
   }
 }
 
+// A payment can settle on the checkout page or while tracking it in purchase history.
+export function invalidatePurchaseCaches(queryClient: QueryClient, realmId: string) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseHistory(realmId, {}) })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.walletsByBucket(realmId) })
+  void queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.USER_SUBSCRIPTIONS, realmId] })
+  void queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.PURCHASE_OPTIONS, realmId] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.userFeatureAvailability() })
+}
+
 export const purchaseOptionsQueryOptions = (realmId: string, clientAppId: string) =>
   queryOptions({
     queryKey: queryKeys.purchaseOptions(realmId, clientAppId),
@@ -1164,7 +1179,19 @@ export const purchaseHistoryQueryOptions = (
     staleTime: STALE_TIME_2_MIN,
   })
 
-export const paymentAttemptStatusQueryOptions = (realmId: string, attemptId: string) =>
+export interface PaymentAttemptStatusOptions {
+  /**
+   * Poll interval while the attempt is Pending / RequiresAction. Pages that
+   * show a live "check your first deduction" state pass a tighter interval.
+   */
+  pollIntervalMs?: number
+}
+
+export const paymentAttemptStatusQueryOptions = (
+  realmId: string,
+  attemptId: string,
+  { pollIntervalMs = TIME_CONSTANTS.ONE_MINUTE }: PaymentAttemptStatusOptions = {}
+) =>
   queryOptions({
     queryKey: queryKeys.paymentAttemptStatus(realmId, attemptId),
     queryFn: async () => {
@@ -1184,10 +1211,15 @@ export const paymentAttemptStatusQueryOptions = (realmId: string, attemptId: str
       if (!query || !query.state) {
         return false
       }
+      // Stop once the last fetch errored (e.g. attempt deleted server-side);
+      // there is nothing to poll towards until a manual refetch succeeds.
+      if (query.state.error) {
+        return false
+      }
       // Poll more frequently for pending payments
       const status = query.state.data as PaymentAttemptStatusResponse | undefined
       if (status && (status.status === 'Pending' || status.status === 'RequiresAction')) {
-        return TIME_CONSTANTS.ONE_MINUTE
+        return pollIntervalMs
       }
       return false
     },
@@ -1203,6 +1235,29 @@ export const paymentProvidersQueryOptions = (realmId: string) =>
     },
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_5_MIN,
+  })
+
+export interface PaymentOrderFilters {
+  page?: number
+  search?: string
+  provider?: string
+  status?: string
+  refunded?: boolean
+}
+
+export const paymentOrdersQueryOptions = (realmId: string, filters: PaymentOrderFilters = {}) =>
+  queryOptions({
+    queryKey: queryKeys.paymentOrders(realmId, filters as Record<string, unknown>),
+    queryFn: async () => handleApiResponse(await listOrders({ query: filters })),
+    retry: false,
+  })
+
+export const paymentOrderDetailQueryOptions = (realmId: string, orderId: string) =>
+  queryOptions({
+    queryKey: queryKeys.paymentOrder(realmId, orderId),
+    queryFn: async () => handleApiResponse(await orderDetail({ path: { orderId } })),
+    gcTime: 0,
+    retry: false,
   })
 
 export const auditListQueryOptions = (
@@ -1407,12 +1462,29 @@ export const entitlementMappingsQueryOptions = (
       if (filters.page !== undefined) query.page = filters.page
       if (filters.pageSize !== undefined) query.pageSize = filters.pageSize
 
-      const response = await client.get<EntitlementMappingListResponse>({
-        url: `/api/bill/entitlement-mappings`,
-        query,
-      })
-      if (response.error) throw response.error
-      return response.data
+      // Product groups can straddle pages. Load the whole unfiltered catalog for the editor.
+      const loadPage = async (params: Record<string, unknown>) => {
+        const response = await client.get<ListEntitlementMappingsResponses>({
+          url: '/api/bill/entitlement-mappings',
+          query: params,
+        })
+        if (response.error) throw response.error
+        if (!response.data) throw new Error('Missing product catalog response')
+        return response.data
+      }
+      if (Object.keys(query).length) return loadPage(query)
+      const pageSize = 100
+      const first = await loadPage({ page: 1, pageSize })
+      if (first.items.length >= first.total) return first
+      const pageCount = Math.ceil(first.total / pageSize)
+      // Pages 2..N are independent reads; fetch them concurrently and keep
+      // the deterministic page order when stitching.
+      const rest = await Promise.all(
+        Array.from({ length: pageCount - 1 }, (_, i) => loadPage({ page: i + 2, pageSize }))
+      )
+      const items = [...first.items]
+      for (const page of rest) items.push(...page.items)
+      return { ...first, items }
     },
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_2_MIN,

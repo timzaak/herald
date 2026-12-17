@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageHeader } from '@/components/shared/page-header'
-import { ConfirmDialog } from '@/components/shared'
+import { ConfirmDialog, RetryAlert } from '@/components/shared'
 import { formatDate } from '@/lib/date-utils'
 import { clientAppsQueryOptions, userSubscriptionsQueryOptions } from '@/data/query-options'
 import {
@@ -131,9 +131,12 @@ function SubscriptionCancelAction({
 }
 
 export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
-  const { data: clientAppsResponse, isLoading: isLoadingApps } = useQuery(
-    clientAppsQueryOptions(realmId, { page: 0, pageSize: 100 })
-  )
+  const {
+    data: clientAppsResponse,
+    isLoading: isLoadingApps,
+    isError: appsFailed,
+    refetch: retryApps,
+  } = useQuery(clientAppsQueryOptions(realmId, { page: 0, pageSize: 100 }))
 
   const clientApps = useMemo(() => clientAppsResponse?.items ?? [], [clientAppsResponse?.items])
 
@@ -147,8 +150,12 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
   )
 
   // Query for subscriptions
-  const { data: subscriptions = [], isLoading: isLoadingSubscriptions } = useQuery({
-    ...userSubscriptionsQueryOptions<SubscriptionWithClientApp[]>(
+  const {
+    data: results = [],
+    isLoading: isLoadingSubscriptions,
+    refetch: retrySubscriptions,
+  } = useQuery({
+    ...userSubscriptionsQueryOptions<(SubscriptionWithClientApp | null | undefined)[]>(
       realmId,
       clientAppIds,
       async () => {
@@ -156,33 +163,35 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
           return []
         }
 
-        const results = await Promise.all(
+        return Promise.all(
           clientApps.map(async (clientApp) => {
             try {
               const response = await getSubscriptionForClientApp({
                 path: { clientAppId: clientApp.id },
               })
 
-              if (response.error || !response.data) {
-                return null
-              }
+              // Only a 404 confirms absence. Keep failures separate from missing subscriptions.
+              if (response.response?.status === 404) return null
+              if (response.error || !response.data) return undefined
 
               return {
                 clientApp,
                 subscription: response.data,
               }
             } catch {
-              return null
+              return undefined
             }
           })
         )
-
-        return results.filter((result): result is SubscriptionWithClientApp => result !== null)
       }
     ),
     enabled: clientApps.length > 0,
   })
 
+  const subscriptions = results.filter(
+    (result): result is SubscriptionWithClientApp => result != null
+  )
+  const failed = appsFailed || results.includes(undefined)
   const isLoading = isLoadingApps || isLoadingSubscriptions
 
   const getStatusBadge = (status: string) => {
@@ -224,7 +233,17 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
     <div className="space-y-6" data-testid="my-subscriptions-page">
       <PageHeader title={m['billing.my_subscriptions_title']()} />
 
-      {subscriptions.length === 0 ? (
+      {failed && (
+        <RetryAlert
+          message={
+            subscriptions.length
+              ? m['billing.subscriptions_partial']()
+              : m['billing.subscriptions_load_failed']()
+          }
+          onRetry={() => (appsFailed ? retryApps() : retrySubscriptions())}
+        />
+      )}
+      {failed && !subscriptions.length ? null : subscriptions.length === 0 ? (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-12">
             <div className="text-4xl mb-4">📦</div>

@@ -10,7 +10,12 @@ import { format } from 'date-fns'
 import { CreditCard, Package } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import type { PurchaseHistoryItem } from '@/lib/api-generated'
-import { formatInvoiceAmount, getPaymentStatusBadgeVariant } from '@/lib/invoice-utils'
+import { formatProviderName } from '@/components/billing/format-provider-name'
+import {
+  formatInvoiceAmount,
+  getPaymentStatusBadgeVariant,
+  getPaymentStatusLabel,
+} from '@/lib/invoice-utils'
 
 interface PurchaseDetailsDialogProps {
   purchase: PurchaseHistoryItem | null
@@ -27,7 +32,10 @@ export function PurchaseDetailsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="purchase-details-dialog" className="max-w-2xl">
+      <DialogContent
+        data-testid="purchase-details-dialog"
+        className="max-h-[85dvh] max-w-2xl overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>{m['points.purchase_details_title']()}</DialogTitle>
           <DialogDescription>{m['points.purchase_details_description']()}</DialogDescription>
@@ -47,7 +55,7 @@ export function PurchaseDetailsDialog({
                     {m['points.purchase_details_product_name']()}
                   </span>
                   <span className="min-w-0 break-all text-right font-medium">
-                    {purchase.productName ?? 'N/A'}
+                    {purchase.productName ?? m['points.purchase_history_unknown_product']()}
                   </span>
                 </div>
                 <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5">
@@ -88,7 +96,9 @@ export function PurchaseDetailsDialog({
                   <span className="text-muted-foreground">
                     {m['points.purchase_details_provider']()}
                   </span>
-                  <span className="font-medium">{purchase.paymentProvider}</span>
+                  <span className="font-medium">
+                    {formatProviderName(purchase.paymentProvider)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">
@@ -98,13 +108,11 @@ export function PurchaseDetailsDialog({
                     variant={getPaymentStatusBadgeVariant(purchase.status)}
                     className="text-xs"
                   >
-                    {purchase.status}
+                    {getPaymentStatusLabel(purchase.status)}
                   </Badge>
                 </div>
                 <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5">
-                  <span className="text-muted-foreground">
-                    {m['points.purchase_details_attempt_id']()}
-                  </span>
+                  <span className="text-muted-foreground">{m['purchase.reference']()}</span>
                   <span className="min-w-0 break-all text-right font-mono text-xs">
                     {purchase.attemptId}
                   </span>

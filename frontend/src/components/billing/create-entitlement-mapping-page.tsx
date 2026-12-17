@@ -6,6 +6,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -45,6 +46,7 @@ interface CreateEntitlementMappingPageProps {
   realmId: string
   /** Whether the caller may edit credit-strategy fields (points.manage). */
   canManagePoints: boolean
+  canManageRoles: boolean
 }
 
 /**
@@ -99,6 +101,7 @@ function Field({
 export function CreateEntitlementMappingPage({
   realmId,
   canManagePoints,
+  canManageRoles,
 }: CreateEntitlementMappingPageProps) {
   const navigate = useNavigate()
   const realmContext = useResolvedRealmContext()
@@ -116,7 +119,7 @@ export function CreateEntitlementMappingPage({
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const { data: buckets } = useQuery(creditBucketsListQueryOptions(realmId))
-  const { data: roles } = useQuery(adminRolesQueryOptions(realmId))
+  const { data: roles } = useQuery({ ...adminRolesQueryOptions(realmId), enabled: canManageRoles })
   const assignableRoles = useMemo(() => (roles ?? []).filter((r) => !r.isBuiltin), [roles])
 
   const isRecurring = values.billingType === 'recurring'
@@ -188,14 +191,17 @@ export function CreateEntitlementMappingPage({
       // a wrong price.
       ...(isWechat ? { price: majorUnitsToMinor(v.priceYuan)!, currency: v.currency! } : {}),
       ...(canManagePoints ? { pointRules: v.pointRules } : {}),
-      grantedRoleIds: v.grantedRoleIds,
+      grantedRoleIds: canManageRoles ? v.grantedRoleIds : [],
       enabled: v.enabled,
     }
 
     createMutation.mutate(body, {
-      onSuccess: () => {
+      onSuccess: (created) => {
         toast.success(m['billing.create_mapping_success']())
-        navigate({ to: mappingsPath })
+        navigate({
+          to: mappingsPath,
+          ...(created?.id ? { search: { mappingId: created.id } } : {}),
+        })
       },
       onError: (error) => {
         // 409 duplicate: the only fix is editing the inputs (provider/product/
@@ -449,19 +455,21 @@ export function CreateEntitlementMappingPage({
               </Field>
             )}
 
-            <div className="space-y-1.5 sm:col-span-2" data-testid="create-mapping-granted-roles">
-              <Label>{m['billing.create_mapping_granted_roles']()}</Label>
-              <RoleSelector
-                roles={assignableRoles}
-                selectedRoleIds={values.grantedRoleIds ?? []}
-                onChange={(ids) => update('grantedRoleIds', ids)}
-                placeholder={m['billing.help_granted_roles']()}
-              />
-            </div>
+            {canManageRoles && (
+              <div className="space-y-1.5 sm:col-span-2" data-testid="create-mapping-granted-roles">
+                <Label>{m['billing.create_mapping_granted_roles']()}</Label>
+                <RoleSelector
+                  roles={assignableRoles}
+                  selectedRoleIds={values.grantedRoleIds ?? []}
+                  onChange={(ids) => update('grantedRoleIds', ids)}
+                  placeholder={m['billing.help_granted_roles']()}
+                />
+              </div>
+            )}
 
             {canManagePoints && values.billingType && (
               <div className="space-y-2 sm:col-span-2">
-                <Label>Points distribution rules</Label>
+                <Label>{m['billing.catalog_points']()}</Label>
                 <PointDistributionRuleEditor
                   value={values.pointRules}
                   onChange={(pointRules) => update('pointRules', pointRules)}
@@ -481,6 +489,19 @@ export function CreateEntitlementMappingPage({
               {m['billing.create_mapping_wechat_notice']()}
             </div>
           )}
+
+          <div className="flex items-center justify-between gap-3 rounded-md border p-3">
+            <Label htmlFor="create-mapping-enabled">
+              {m['billing.catalog_enable_on_create']()}
+            </Label>
+            <Switch
+              id="create-mapping-enabled"
+              data-testid="create-mapping-enabled"
+              checked={values.enabled ?? false}
+              onCheckedChange={(enabled) => update('enabled', enabled)}
+              disabled={createMutation.isPending}
+            />
+          </div>
 
           {submitError && (
             <p

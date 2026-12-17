@@ -6,8 +6,6 @@ import type { ReactNode } from 'react'
 import type { PurchaseOptionView } from '@/lib/api-generated'
 import { m } from '@/paraglide/messages'
 
-// --- Mocks ----------------------------------------------------------------
-
 // The purchase-flow store is a persisted zustand store. The mock backs both
 // the hook usages and the direct getState() reads the bounce logic performs,
 // so tests can stage a tracked purchase (attemptId/targetId) per scenario.
@@ -134,8 +132,6 @@ import { disabledReason } from '@/components/billing/currency-purchase-group'
 import { makePurchaseOption } from '@/test/fixtures/purchase-option'
 import { formatInvoiceAmount } from '@/lib/invoice-utils'
 
-// --- Fixtures --------------------------------------------------------------
-
 // This suite's baseline row differs from the shared factory: a "prod_pro"
 // product with the monthly price and one active point rule, matching the
 // page-level fixtures the assertions below target.
@@ -216,8 +212,6 @@ beforeEach(() => {
   mockGetPaymentAttemptStatus.mockResolvedValue({ data: undefined })
 })
 
-// --- Pure helper tests (pinned contract) ----------------------------------
-
 describe('disabledReason', () => {
   it('returns null for an enabled option with a provider', () => {
     expect(disabledReason(makeOption({ enabled: true, paymentProvider: 'stripe' }))).toBeNull()
@@ -275,8 +269,6 @@ describe('disabledReason', () => {
     })
   })
 })
-
-// --- Component tests -------------------------------------------------------
 
 describe('PurchasePointsPage', () => {
   it('shows fixed and quota grants per bucket without combining their values', () => {
@@ -373,6 +365,37 @@ describe('PurchasePointsPage', () => {
       m['purchase.already_owned_reason']()
     )
     expect(screen.getByTestId('purchase-next-button')).toBeDisabled()
+  })
+
+  it('clears a hidden price when the buyer changes currency', async () => {
+    const user = userEvent.setup()
+    renderPage([
+      makeOption({ mappingId: 'a', externalPriceId: 'usd', currency: 'usd' }),
+      makeOption({ mappingId: 'b', externalPriceId: 'eur', currency: 'eur' }),
+    ])
+    await user.click(screen.getByTestId('purchase-currency-option-pro-plan-usd'))
+    const card = screen.getByTestId('purchase-price-card-usd')
+    card.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('purchase-summary')).toHaveTextContent('USD')
+    expect(screen.getByTestId('purchase-next-button')).toHaveTextContent(
+      formatInvoiceAmount(1000, 'USD')
+    )
+    await user.click(screen.getByTestId('purchase-currency-option-pro-plan-eur'))
+    expect(screen.queryByTestId('purchase-summary')).toBeNull()
+    expect(screen.getByTestId('purchase-next-button')).toBeDisabled()
+    expect(mockCreatePaymentAttempt).not.toHaveBeenCalled()
+  })
+
+  it('locks direct checkout while a slow provider is creating the attempt', async () => {
+    const user = userEvent.setup()
+    mockCreatePaymentAttempt.mockReturnValueOnce(new Promise(() => {}))
+    renderPage([makeOption({ mappingId: 'm-1', externalPriceId: 'price_m' })])
+    await user.click(screen.getByTestId('purchase-price-card-price_m'))
+    const submit = screen.getByTestId('purchase-next-button')
+    await user.dblClick(submit)
+    expect(submit).toBeDisabled()
+    expect(mockCreatePaymentAttempt).toHaveBeenCalledTimes(1)
   })
 
   it('selects a card and submits the mappingId as the purchase target (single provider skips payment step)', async () => {
@@ -493,10 +516,33 @@ describe('PurchasePointsPage', () => {
       expect(screen.queryByTestId('payment-cancel-button')).toBeNull()
     })
 
+    it.each([
+      ['Expired', m['points.payment_expired_title']()],
+      ['Failed', m['points.payment_failed_title']()],
+      ['Cancelled', m['points.payment_cancelled_title']()],
+    ])(
+      'shows the authoritative %s result without automatically starting another payment',
+      async (status, title) => {
+        mockGetPaymentAttemptStatus.mockResolvedValue({
+          data: { id: 'att-9', targetId: 'm-1', status },
+        })
+        renderPage([makeOption({ mappingId: 'm-1' })], undefined, {
+          queryAttemptId: 'att-9',
+          queryStatus: 'success',
+        })
+        expect(await screen.findByTestId('purchase-unsuccessful')).toHaveTextContent(title)
+        await userEvent.click(screen.getByText(m['purchase.back_to_plans']()))
+        expect(screen.getByTestId('purchase-summary')).toBeInTheDocument()
+        expect(mockCreatePaymentAttempt).not.toHaveBeenCalled()
+      }
+    )
+
     it('a success bounce completes with the paid amount once the webhook-confirmed status lands', async () => {
       mockGetPaymentAttemptStatus.mockResolvedValue({
         data: {
           status: 'Succeeded',
+          id: 'att-9',
+          targetId: 'm-1',
           amount: 10,
           currency: 'USD',
           expiresAt: '2099-01-01T00:00:00Z',
@@ -508,6 +554,12 @@ describe('PurchasePointsPage', () => {
       })
 
       expect(await screen.findByTestId('purchase-step-complete')).toBeInTheDocument()
+      expect(screen.getByText(m['purchase.subscriptions']())).toBeInTheDocument()
+      await userEvent.click(screen.getByTestId('purchase-complete-view-history'))
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: expect.stringContaining('/user/subscription-history'),
+        search: { attemptId: 'att-9' },
+      })
       expect(screen.getByTestId('purchase-complete-amount').textContent).toBe(
         m['points.purchase_paid_amount']({ amount: formatInvoiceAmount(10, 'USD') })
       )

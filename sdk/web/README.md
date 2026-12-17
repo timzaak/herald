@@ -14,10 +14,8 @@ token refresh, logout, and status.
 npm install herald-auth-web
 ```
 
-The package is **ESM-only** (`import`/`export`). Modern bundlers (Vite, webpack 5+,
-Next.js, esbuild, Rollup) and ESM CDNs (esm.sh) consume it directly. It targets
-the browser — there is no CommonJS build (Node/server use is a separate
-server SDK's job).
+The package is **ESM-only** and browser-only (no CommonJS build; Node/server
+use is the server SDK's job). Modern bundlers and ESM CDNs consume it directly.
 
 ### CDN / `<script>` (no build step)
 
@@ -37,9 +35,6 @@ pages that integrate via a script tag:
 
 The `unpkg`/`jsdelivr` package fields resolve to `dist/index.global.js`, so the
 bare URL above works; `https://cdn.jsdelivr.net/npm/herald-auth-web` works too.
-
-> Building from source requires regenerating the typed client from the Herald
-> backend: `npm run generate-api` (needs `cargo` + the backend), then `npm run build`.
 
 
 ## Quick start

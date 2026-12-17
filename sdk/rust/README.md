@@ -65,11 +65,9 @@ async fn main() {
     println!("correlationId: {}", result.correlation_id);
     println!("remaining balance: {}", primary.balance_after);
 
-    // User attributes: reads return every DECLARED attribute of the realm
-    // with the user's values (visibility flags never filter this
-    // permission-granted surface — your API Key's users.view/user.manage
-    // is the gate). Writes are merge semantics: provided keys replace,
-    // omitted keys stay untouched, and the call is all-or-nothing.
+    // User attributes: reads return every declared attribute of the realm
+    // with the user's values; writes are merge semantics (provided keys
+    // replace, omitted keys stay) and all-or-nothing.
     let attrs = client.get_user_attributes("realm-id", "user-id").await.unwrap();
     for entry in &attrs.attributes {
         println!("{}: {:?}", entry.name, entry.values);
@@ -88,12 +86,9 @@ async fn main() {
         .await
         .unwrap();
     println!("plan now: {:?}", written.attributes[0].values);
-    // A rejected write fails with `Error::ApiError { status: 400, .. }` whose
-    // message is the RAW response body — it names the attribute and carries
-    // the error code (`attribute_undeclared` for an undeclared name,
-    // `attribute_validation_failed` with per-field details for an invalid
-    // value). The SDK performs no client-side allow-list: the server is the
-    // single gate, and the rejection is loud, never silently dropped.
+    // A rejected write fails with `Error::ApiError { status: 400, .. }`; the
+    // raw body names the attribute and the error code (`attribute_undeclared`,
+    // `attribute_validation_failed` with per-field details).
 }
 ```
 

@@ -332,23 +332,25 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
       await demoLogger.testCode.log('Cancel clicked on QR page')
     })
 
-    await test.step('Then the terminal (payment) step returns and no fulfilment happened', async () => {
-      // Cancel transitions the page back to the payment step and clears the
-      // purchase state (the cancelled branch never renders the processing
-      // status region on this page).
-      await expect(page.locator(SELECTORS.purchasePoints.stepPayment)).toBeVisible({
+    await test.step('Then the payment lands on the unsuccessful terminal state and no fulfilment happened', async () => {
+      // Cancel no longer silently returns to the payment step: the cancelled
+      // attempt flows through the unified status handling into the terminal
+      // unsuccessful step (Failed/Cancelled/Expired attempts share it).
+      await expect(page.locator(SELECTORS.purchasePoints.stepUnsuccessful)).toBeVisible({
         timeout: 15000,
       })
+      await expect(page.locator(SELECTORS.purchasePoints.stepPayment)).toHaveCount(0)
       await expect(page.locator(SELECTORS.purchasePoints.stepProcessing)).toHaveCount(0)
       await expect(page.locator(SELECTORS.purchasePoints.stepComplete)).toHaveCount(0)
-      await demoLogger.testCode.log('Cancelled; back on payment step; not fulfilled')
+      await demoLogger.testCode.log('Cancelled; terminal unsuccessful state; not fulfilled')
     })
 
     await test.step('And the user can start a new purchase (repurchase entry)', async () => {
-      // The payment step carries the Next button that re-initiates the order —
-      // the repurchase entry point after an abandoned payment.
-      await expect(page.locator(SELECTORS.purchasePoints.nextButton)).toBeVisible()
-      await demoLogger.testCode.log('Repurchase entry available')
+      // "Back to plans" is the repurchase entry from the terminal state — it
+      // returns the user to the packages step to pick a plan again.
+      await page.locator(SELECTORS.purchasePoints.backToPlans).click()
+      await expect(page.locator(SELECTORS.purchasePoints.stepPackages)).toBeVisible()
+      await demoLogger.testCode.log('Repurchase entry available (back to plans)')
     })
   })
 })

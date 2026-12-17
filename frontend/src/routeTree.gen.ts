@@ -74,6 +74,7 @@ import { Route as ManageClientAppsNewRouteImport } from './routes/manage/client-
 import { Route as ManageBillingSubscriptionsRouteImport } from './routes/manage/billing/subscriptions'
 import { Route as ManageBillingStatisticsRouteImport } from './routes/manage/billing/statistics'
 import { Route as ManageBillingPaymentProvidersRouteImport } from './routes/manage/billing/payment-providers'
+import { Route as ManageBillingOrdersRouteImport } from './routes/manage/billing/orders'
 import { Route as ManageBillingInvoicesRouteImport } from './routes/manage/billing/invoices'
 import { Route as ManageBillingEntitlementMappingsRouteImport } from './routes/manage/billing/entitlement-mappings'
 import { Route as ManageBillingCreditBucketsRouteImport } from './routes/manage/billing/credit-buckets'
@@ -141,6 +142,7 @@ import { Route as RealmIdManageClientAppsNewRouteImport } from './routes/$realmI
 import { Route as RealmIdManageBillingSubscriptionsRouteImport } from './routes/$realmId/manage/billing/subscriptions'
 import { Route as RealmIdManageBillingStatisticsRouteImport } from './routes/$realmId/manage/billing/statistics'
 import { Route as RealmIdManageBillingPaymentProvidersRouteImport } from './routes/$realmId/manage/billing/payment-providers'
+import { Route as RealmIdManageBillingOrdersRouteImport } from './routes/$realmId/manage/billing/orders'
 import { Route as RealmIdManageBillingInvoicesRouteImport } from './routes/$realmId/manage/billing/invoices'
 import { Route as RealmIdManageBillingEntitlementMappingsRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings'
 import { Route as RealmIdManageBillingCreditBucketsRouteImport } from './routes/$realmId/manage/billing/credit-buckets'
@@ -496,6 +498,11 @@ const ManageBillingPaymentProvidersRoute =
     path: '/payment-providers',
     getParentRoute: () => ManageBillingRoute,
   } as any)
+const ManageBillingOrdersRoute = ManageBillingOrdersRouteImport.update({
+  id: '/orders',
+  path: '/orders',
+  getParentRoute: () => ManageBillingRoute,
+} as any)
 const ManageBillingInvoicesRoute = ManageBillingInvoicesRouteImport.update({
   id: '/invoices',
   path: '/invoices',
@@ -875,6 +882,12 @@ const RealmIdManageBillingPaymentProvidersRoute =
     path: '/payment-providers',
     getParentRoute: () => RealmIdManageBillingRoute,
   } as any)
+const RealmIdManageBillingOrdersRoute =
+  RealmIdManageBillingOrdersRouteImport.update({
+    id: '/orders',
+    path: '/orders',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
 const RealmIdManageBillingInvoicesRoute =
   RealmIdManageBillingInvoicesRouteImport.update({
     id: '/invoices',
@@ -1086,6 +1099,7 @@ export interface FileRoutesByFullPath {
   '/manage/billing/credit-buckets': typeof ManageBillingCreditBucketsRouteWithChildren
   '/manage/billing/entitlement-mappings': typeof ManageBillingEntitlementMappingsRouteWithChildren
   '/manage/billing/invoices': typeof ManageBillingInvoicesRouteWithChildren
+  '/manage/billing/orders': typeof ManageBillingOrdersRoute
   '/manage/billing/payment-providers': typeof ManageBillingPaymentProvidersRouteWithChildren
   '/manage/billing/statistics': typeof ManageBillingStatisticsRoute
   '/manage/billing/subscriptions': typeof ManageBillingSubscriptionsRoute
@@ -1115,6 +1129,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/billing/credit-buckets': typeof RealmIdManageBillingCreditBucketsRouteWithChildren
   '/$realmId/manage/billing/entitlement-mappings': typeof RealmIdManageBillingEntitlementMappingsRouteWithChildren
   '/$realmId/manage/billing/invoices': typeof RealmIdManageBillingInvoicesRouteWithChildren
+  '/$realmId/manage/billing/orders': typeof RealmIdManageBillingOrdersRoute
   '/$realmId/manage/billing/payment-providers': typeof RealmIdManageBillingPaymentProvidersRouteWithChildren
   '/$realmId/manage/billing/statistics': typeof RealmIdManageBillingStatisticsRoute
   '/$realmId/manage/billing/subscriptions': typeof RealmIdManageBillingSubscriptionsRoute
@@ -1224,6 +1239,7 @@ export interface FileRoutesByTo {
   '/$realmId/user/subscription-history': typeof RealmIdUserSubscriptionHistoryRoute
   '/manage/api-keys/new': typeof ManageApiKeysNewRoute
   '/manage/api-keys/reveal': typeof ManageApiKeysRevealRoute
+  '/manage/billing/orders': typeof ManageBillingOrdersRoute
   '/manage/billing/statistics': typeof ManageBillingStatisticsRoute
   '/manage/billing/subscriptions': typeof ManageBillingSubscriptionsRoute
   '/manage/client-apps/new': typeof ManageClientAppsNewRoute
@@ -1249,6 +1265,7 @@ export interface FileRoutesByTo {
   '/user/security': typeof UserSecurityIndexRoute
   '/$realmId/manage/api-keys/new': typeof RealmIdManageApiKeysNewRoute
   '/$realmId/manage/api-keys/reveal': typeof RealmIdManageApiKeysRevealRoute
+  '/$realmId/manage/billing/orders': typeof RealmIdManageBillingOrdersRoute
   '/$realmId/manage/billing/statistics': typeof RealmIdManageBillingStatisticsRoute
   '/$realmId/manage/billing/subscriptions': typeof RealmIdManageBillingSubscriptionsRoute
   '/$realmId/manage/client-apps/new': typeof RealmIdManageClientAppsNewRoute
@@ -1377,6 +1394,7 @@ export interface FileRoutesById {
   '/manage/billing/credit-buckets': typeof ManageBillingCreditBucketsRouteWithChildren
   '/manage/billing/entitlement-mappings': typeof ManageBillingEntitlementMappingsRouteWithChildren
   '/manage/billing/invoices': typeof ManageBillingInvoicesRouteWithChildren
+  '/manage/billing/orders': typeof ManageBillingOrdersRoute
   '/manage/billing/payment-providers': typeof ManageBillingPaymentProvidersRouteWithChildren
   '/manage/billing/statistics': typeof ManageBillingStatisticsRoute
   '/manage/billing/subscriptions': typeof ManageBillingSubscriptionsRoute
@@ -1406,6 +1424,7 @@ export interface FileRoutesById {
   '/$realmId/manage/billing/credit-buckets': typeof RealmIdManageBillingCreditBucketsRouteWithChildren
   '/$realmId/manage/billing/entitlement-mappings': typeof RealmIdManageBillingEntitlementMappingsRouteWithChildren
   '/$realmId/manage/billing/invoices': typeof RealmIdManageBillingInvoicesRouteWithChildren
+  '/$realmId/manage/billing/orders': typeof RealmIdManageBillingOrdersRoute
   '/$realmId/manage/billing/payment-providers': typeof RealmIdManageBillingPaymentProvidersRouteWithChildren
   '/$realmId/manage/billing/statistics': typeof RealmIdManageBillingStatisticsRoute
   '/$realmId/manage/billing/subscriptions': typeof RealmIdManageBillingSubscriptionsRoute
@@ -1536,6 +1555,7 @@ export interface FileRouteTypes {
     | '/manage/billing/credit-buckets'
     | '/manage/billing/entitlement-mappings'
     | '/manage/billing/invoices'
+    | '/manage/billing/orders'
     | '/manage/billing/payment-providers'
     | '/manage/billing/statistics'
     | '/manage/billing/subscriptions'
@@ -1565,6 +1585,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/billing/credit-buckets'
     | '/$realmId/manage/billing/entitlement-mappings'
     | '/$realmId/manage/billing/invoices'
+    | '/$realmId/manage/billing/orders'
     | '/$realmId/manage/billing/payment-providers'
     | '/$realmId/manage/billing/statistics'
     | '/$realmId/manage/billing/subscriptions'
@@ -1674,6 +1695,7 @@ export interface FileRouteTypes {
     | '/$realmId/user/subscription-history'
     | '/manage/api-keys/new'
     | '/manage/api-keys/reveal'
+    | '/manage/billing/orders'
     | '/manage/billing/statistics'
     | '/manage/billing/subscriptions'
     | '/manage/client-apps/new'
@@ -1699,6 +1721,7 @@ export interface FileRouteTypes {
     | '/user/security'
     | '/$realmId/manage/api-keys/new'
     | '/$realmId/manage/api-keys/reveal'
+    | '/$realmId/manage/billing/orders'
     | '/$realmId/manage/billing/statistics'
     | '/$realmId/manage/billing/subscriptions'
     | '/$realmId/manage/client-apps/new'
@@ -1826,6 +1849,7 @@ export interface FileRouteTypes {
     | '/manage/billing/credit-buckets'
     | '/manage/billing/entitlement-mappings'
     | '/manage/billing/invoices'
+    | '/manage/billing/orders'
     | '/manage/billing/payment-providers'
     | '/manage/billing/statistics'
     | '/manage/billing/subscriptions'
@@ -1855,6 +1879,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/billing/credit-buckets'
     | '/$realmId/manage/billing/entitlement-mappings'
     | '/$realmId/manage/billing/invoices'
+    | '/$realmId/manage/billing/orders'
     | '/$realmId/manage/billing/payment-providers'
     | '/$realmId/manage/billing/statistics'
     | '/$realmId/manage/billing/subscriptions'
@@ -2378,6 +2403,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageBillingPaymentProvidersRouteImport
       parentRoute: typeof ManageBillingRoute
     }
+    '/manage/billing/orders': {
+      id: '/manage/billing/orders'
+      path: '/orders'
+      fullPath: '/manage/billing/orders'
+      preLoaderRoute: typeof ManageBillingOrdersRouteImport
+      parentRoute: typeof ManageBillingRoute
+    }
     '/manage/billing/invoices': {
       id: '/manage/billing/invoices'
       path: '/invoices'
@@ -2847,6 +2879,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersRouteImport
       parentRoute: typeof RealmIdManageBillingRoute
     }
+    '/$realmId/manage/billing/orders': {
+      id: '/$realmId/manage/billing/orders'
+      path: '/orders'
+      fullPath: '/$realmId/manage/billing/orders'
+      preLoaderRoute: typeof RealmIdManageBillingOrdersRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
     '/$realmId/manage/billing/invoices': {
       id: '/$realmId/manage/billing/invoices'
       path: '/invoices'
@@ -3152,6 +3191,7 @@ interface RealmIdManageBillingRouteChildren {
   RealmIdManageBillingCreditBucketsRoute: typeof RealmIdManageBillingCreditBucketsRouteWithChildren
   RealmIdManageBillingEntitlementMappingsRoute: typeof RealmIdManageBillingEntitlementMappingsRouteWithChildren
   RealmIdManageBillingInvoicesRoute: typeof RealmIdManageBillingInvoicesRouteWithChildren
+  RealmIdManageBillingOrdersRoute: typeof RealmIdManageBillingOrdersRoute
   RealmIdManageBillingPaymentProvidersRoute: typeof RealmIdManageBillingPaymentProvidersRouteWithChildren
   RealmIdManageBillingStatisticsRoute: typeof RealmIdManageBillingStatisticsRoute
   RealmIdManageBillingSubscriptionsRoute: typeof RealmIdManageBillingSubscriptionsRoute
@@ -3164,6 +3204,7 @@ const RealmIdManageBillingRouteChildren: RealmIdManageBillingRouteChildren = {
     RealmIdManageBillingEntitlementMappingsRouteWithChildren,
   RealmIdManageBillingInvoicesRoute:
     RealmIdManageBillingInvoicesRouteWithChildren,
+  RealmIdManageBillingOrdersRoute: RealmIdManageBillingOrdersRoute,
   RealmIdManageBillingPaymentProvidersRoute:
     RealmIdManageBillingPaymentProvidersRouteWithChildren,
   RealmIdManageBillingStatisticsRoute: RealmIdManageBillingStatisticsRoute,
@@ -3500,6 +3541,7 @@ interface ManageBillingRouteChildren {
   ManageBillingCreditBucketsRoute: typeof ManageBillingCreditBucketsRouteWithChildren
   ManageBillingEntitlementMappingsRoute: typeof ManageBillingEntitlementMappingsRouteWithChildren
   ManageBillingInvoicesRoute: typeof ManageBillingInvoicesRouteWithChildren
+  ManageBillingOrdersRoute: typeof ManageBillingOrdersRoute
   ManageBillingPaymentProvidersRoute: typeof ManageBillingPaymentProvidersRouteWithChildren
   ManageBillingStatisticsRoute: typeof ManageBillingStatisticsRoute
   ManageBillingSubscriptionsRoute: typeof ManageBillingSubscriptionsRoute
@@ -3510,6 +3552,7 @@ const ManageBillingRouteChildren: ManageBillingRouteChildren = {
   ManageBillingEntitlementMappingsRoute:
     ManageBillingEntitlementMappingsRouteWithChildren,
   ManageBillingInvoicesRoute: ManageBillingInvoicesRouteWithChildren,
+  ManageBillingOrdersRoute: ManageBillingOrdersRoute,
   ManageBillingPaymentProvidersRoute:
     ManageBillingPaymentProvidersRouteWithChildren,
   ManageBillingStatisticsRoute: ManageBillingStatisticsRoute,

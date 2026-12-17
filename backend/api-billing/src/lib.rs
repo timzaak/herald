@@ -12,6 +12,7 @@ pub mod iap_handlers;
 pub mod invoice_eligibility;
 pub mod invoice_handlers;
 pub mod invoice_types;
+pub mod orders;
 mod payment_email;
 pub mod provider_common_types;
 pub mod provider_handlers;
@@ -65,6 +66,8 @@ pub mod wechat_webhook_handlers;
         crate::purchase_handlers::fulfill_payment,
         crate::purchase_handlers::get_purchase_history,
         crate::purchase_handlers::get_realm_purchase_history,
+        crate::orders::list_orders,
+        crate::orders::order_detail,
         crate::stats_handlers::get_payment_stats,
         crate::invoice_handlers::get_seller_config,
         crate::invoice_handlers::upsert_seller_config,
@@ -85,6 +88,13 @@ pub mod wechat_webhook_handlers;
         crate::invoice_handlers::download_my_invoice_pdf,
     ),
     components(schemas(
+        crate::orders::OrderPage,
+        crate::orders::PaymentOrder,
+        crate::orders::OrderDetail,
+        crate::orders::OrderGrant,
+        crate::orders::OrderInvoice,
+        crate::orders::OrderSubscription,
+        crate::orders::OrderRefund,
         crate::credit_bucket_handlers::BucketResponse,
         crate::credit_bucket_handlers::BucketDetailResponse,
         crate::credit_bucket_handlers::ClientAppRef,

@@ -98,6 +98,27 @@ describe('explicit currency selection', () => {
 })
 
 describe('card selection', () => {
+  it('does not advertise disabled grants or lose the renewal period of a manually created plan', () => {
+    renderGroup([
+      makeOption({
+        billingPeriod: 'monthly',
+        pointRules: [
+          {
+            id: 'disabled',
+            bucketId: 'retired',
+            displayOrder: 0,
+            enabled: false,
+            grantMode: 'fixed',
+            triggerSources: ['subscription_initial'],
+            pointsAmount: 500,
+          },
+        ],
+      }),
+    ])
+    expect(screen.queryByTestId('purchase-point-rule-disabled')).not.toBeInTheDocument()
+    expect(screen.getByText('Renews monthly')).toBeInTheDocument()
+  })
+
   it('propagates the clicked row mapping id as the purchase target', async () => {
     const user = userEvent.setup()
     const { onSelect } = renderGroup([

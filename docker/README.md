@@ -40,27 +40,4 @@ The image bundles a default production config at `/app/config.toml`. Override it
 
 ## Health check
 
-Built-in health check on `/health`:
-- Interval: 30s, timeout: 3s, startup grace: 10s, retries: 3
-
-```bash
-docker ps                    # check "healthy" status
-docker inspect <id> | grep -A 10 Health
-```
-
-## Verify image
-
-```bash
-docker images | grep herald-app
-docker run --rm herald-app:latest ls -la /app
-docker run --rm herald-app:latest cat /app/config.toml
-```
-
-## Troubleshoot
-
-```bash
-docker build --no-cache -f docker/Dockerfile -t herald-app:latest .
-docker build --progress=plain -f docker/Dockerfile -t herald-app:latest .
-docker logs <container_id>
-docker exec -it <container_id> sh
-```
+Built-in health check on `/health`: interval 30s, timeout 3s, startup grace 10s, retries 3.

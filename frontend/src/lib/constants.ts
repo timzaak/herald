@@ -120,6 +120,8 @@ export const QUERY_KEYS = {
   PURCHASE_HISTORY: 'purchase-history',
   PAYMENT_ATTEMPT_STATUS: 'payment-attempt-status',
   PAYMENT_PROVIDERS: 'payment-providers',
+  PAYMENT_ORDERS: 'payment-orders',
+  PAYMENT_ORDER: 'payment-order',
   REGISTRATION_RULES: 'registration-rules',
   REALM_CONFIGS: 'realm-configs',
   EMAIL_STATUS: 'email-status',

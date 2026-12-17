@@ -7,7 +7,7 @@ import { userFeatureAvailabilityQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
 import type { ResolvedRealmContext } from '@/lib/realm-routing'
-import { isPointsEntryVisible } from '@/lib/points-entry'
+import { canViewPurchases, isPointsEntryVisible } from '@/lib/points-entry'
 
 /** Menu sections of the account center. `account` always exists; `billing`
  * entries follow the realm's feature availability. */
@@ -89,7 +89,7 @@ export function buildProfileMenuItems(
       path: to('/user/subscription-history'),
       icon: History,
       label: m['nav_profile.purchase_records'],
-      visible: isPointsEntryVisible(userFeatures),
+      visible: canViewPurchases(userFeatures),
     },
     {
       name: 'Invoices',

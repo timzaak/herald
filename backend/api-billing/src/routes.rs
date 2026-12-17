@@ -43,7 +43,6 @@ use herald_api_base::application::http::state::AppState;
 
 pub fn billing_public_routes() -> Router<AppState> {
     Router::new()
-        // ===== Webhooks =====
         .route(
             "/api/third/pay/{realmId}/creem/webhooks",
             post(handle_creem_webhook),
@@ -64,7 +63,6 @@ pub fn billing_public_routes() -> Router<AppState> {
             "/api/third/pay/{realmId}/wechat/webhooks",
             post(handle_wechat_webhook),
         )
-        // ===== Internal Fulfillment Webhook =====
         .route(
             "/api/internal/bill/purchase/payment-attempts/{attemptId}/fulfill",
             post(fulfill_payment).layer(from_fn(internal_api_key_middleware)),
@@ -79,13 +77,16 @@ pub fn billing_routes() -> Router<AppState> {
             "/api/bill/purchase/history",
             get(get_realm_purchase_history),
         )
+        .route("/api/bill/orders", get(crate::orders::list_orders))
+        .route(
+            "/api/bill/orders/{orderId}",
+            get(crate::orders::order_detail),
+        )
         .route("/api/bill/stats/payments", get(get_payment_stats))
-        // ===== Feature Availability =====
         .route(
             "/api/bill/feature-availability",
             get(get_feature_availability),
         )
-        // ===== Credit Bucket Directory =====
         // NOTE: `/overview` is registered BEFORE `/{bucketId}` so the static
         // segment is matched unambiguously (Axum matchit prefers static over
         // dynamic, but explicit ordering keeps the intent legible).
@@ -103,7 +104,6 @@ pub fn billing_routes() -> Router<AppState> {
                 .put(update_credit_bucket_handler)
                 .delete(delete_credit_bucket_handler),
         )
-        // ===== Entitlement Mapping =====
         .route(
             "/api/bill/entitlement-mappings",
             get(list_entitlement_mappings).post(create_entitlement_mapping),
@@ -123,13 +123,11 @@ pub fn billing_routes() -> Router<AppState> {
             "/api/bill/entitlement-mappings/{mappingId}",
             get(get_entitlement_mapping).patch(update_entitlement_mapping),
         )
-        // ===== Subscription List/Detail =====
         .route("/api/bill/subscriptions", get(list_subscriptions))
         .route(
             "/api/bill/subscriptions/{subscriptionId}",
             get(get_subscription),
         )
-        // ===== Subscription History =====
         .route(
             "/api/bill/subscriptions/{subscriptionId}/history",
             get(get_subscription_history),
@@ -138,7 +136,6 @@ pub fn billing_routes() -> Router<AppState> {
             "/api/bill/subscriptions/history",
             get(list_subscription_history),
         )
-        // ===== Invoice Management =====
         .route(
             "/api/bill/invoice-seller-config",
             get(get_seller_config).put(upsert_seller_config),

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { PAYMENT_PROVIDERS } from '@/lib/billing-constants'
+import type { PaymentAttemptStatus } from '@/lib/api-generated'
 
 export const paginationSchema = z.object({
   page: z.number().int().min(0).optional(),
@@ -93,6 +95,39 @@ export const purchasePointsSearchSchema = z.object({
   status: z.enum(['success', 'cancel']).optional(),
   wechatOpenid: z.string().min(1).optional(),
 })
+
+export const purchaseHistorySearchSchema = z.object({
+  attemptId: z.string().uuid().optional(),
+})
+
+/**
+ * Payment-attempt statuses the admin orders page can filter on. Typed against
+ * the generated `PaymentAttemptStatus` union so a backend status change fails
+ * compilation here instead of silently dropping from the filter dropdown.
+ */
+export const orderStatuses = [
+  'Pending',
+  'RequiresAction',
+  'Succeeded',
+  'Failed',
+  'Cancelled',
+  'Expired',
+] as const satisfies readonly PaymentAttemptStatus[]
+
+/**
+ * Search params for the admin orders page. The provider filter derives from
+ * `PAYMENT_PROVIDERS` (the same source the filter dropdown renders from), so
+ * route validation can never reject the dropdown's own values.
+ */
+export const orderSearchSchema = z.object({
+  search: z.string().trim().optional(),
+  provider: z.enum(Object.values(PAYMENT_PROVIDERS)).optional(),
+  status: z.enum(orderStatuses).optional(),
+  refunded: z.boolean().optional(),
+  page: z.number().int().positive().optional(),
+  orderId: z.string().uuid().optional(),
+})
+export type OrderSearch = z.infer<typeof orderSearchSchema>
 
 export type ResetPasswordSearchParams = z.infer<typeof resetPasswordSearchSchema>
 export type ChangeEmailSearchParams = z.infer<typeof changeEmailSearchSchema>

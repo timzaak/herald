@@ -1,4 +1,3 @@
-// Covers design `.ai/design/credit-bucket.md`:
 //   - (grant/fulfillment Bucket routing)
 //   - (subscription lifecycle reclamation)
 //   - 履约 / 订阅生命周期
@@ -938,9 +937,8 @@ async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut Tes
 /// Covers:
 ///   - Refund (revoke by credit type) routed to the subscription's routing
 ///     bucket only ("退款同上"); the bucket is passed explicitly to
-///     `revoke_points_by_credit_type` (it was previously derived from the
-///     removed `subscription.bucket_id`; under the refactor the caller resolves
-///     it from the grant's bucket).
+///     `revoke_points_by_credit_type` (the caller resolves it from the
+///     grant's bucket).
 ///   - An unrelated Bucket's balance is NOT touched (no cross-pool leak).
 #[test_context(TestContext)]
 #[tokio::test]
@@ -1181,14 +1179,11 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
 
 /// User Story: US-CB-008 — fail-loud contract for an unresolvable renewal.
 ///
-/// RUNTIME GAP: the fail-loud boundary for an unmapped entitlement
-/// MOVED. Previously `handle_subscription_paid` resolved the mapping by
-/// `entitlement_key` and raised `EntitlementMappingNotFound` itself. The
-/// price-level mapping refactor pushed the strategy source to the **price-level mapping supplied by the
-/// caller** (webhook resolution layer): `resolve_entitlement_mapping` now
-/// fails loud (`NoMapping`/`AmbiguousPrice` → HTTP 400) BEFORE the domain
-/// method is reached, and `handle_subscription_paid` takes a `&EntitlementMapping`
-/// it trusts. So "missing mapping → EntitlementMappingNotFound" can no longer be
+/// RUNTIME GAP: the fail-loud boundary for an unmapped entitlement lives in
+/// the webhook resolution layer: `resolve_entitlement_mapping` fails loud
+/// (`NoMapping`/`AmbiguousPrice` → HTTP 400) BEFORE the domain method is
+/// reached, and `handle_subscription_paid` takes a `&EntitlementMapping` it
+/// trusts. So "missing mapping → EntitlementMappingNotFound" cannot be
 /// expressed at the `handle_subscription_paid` boundary — it must be tested at
 /// the webhook resolution layer (`points_strategy_is_price_specific_under_shared_key`).
 ///
@@ -1413,4 +1408,118 @@ async fn dream_check_realm_history_lists_all_users_but_self_history_stays_scoped
     // Cross-realm READ isolation is enforced by construction: the realm
     // comes from the session token, so a caller cannot ask for another
     // realm's purchase history at all (no realm segment left in the path).
+}
+
+#[test_context(TestContext)]
+#[tokio::test]
+async fn payment_orders_reconcile_only_the_requested_payment(ctx: &mut TestContext) {
+    use crate::tests::helpers::credit_bucket_helpers::auth_admin_request_via_api;
+    use axum::http::StatusCode;
+    let realm = ctx._realm_id.clone();
+    let (token, user) =
+        crate::tests::helpers::billing_helpers::setup_billing_admin_session_with_user(
+            ctx,
+            "orders@test.com",
+        )
+        .await;
+    let (unprivileged, _) =
+        crate::tests::helpers::create_admin_session_with_user(ctx, "orders-viewer@test.com", 1800)
+            .await;
+    let pool = &ctx.app_state.pool;
+    let bucket = create_test_credit_bucket(pool, &realm, CreditBucketOpts::default()).await;
+    let mapping = create_subscription_mapping_in_bucket(pool, &realm, "orders", bucket, 10).await;
+    let paid = insert_attempt_with_bucket_snapshot(pool, &realm, user, mapping, Some(bucket)).await;
+    let pending =
+        insert_attempt_with_bucket_snapshot(pool, &realm, user, mapping, Some(bucket)).await;
+    sqlx::query("UPDATE payment_attempts SET status='Pending' WHERE id=$1")
+        .bind(pending)
+        .execute(pool)
+        .await
+        .unwrap();
+    let attempt = load_attempt(ctx, paid).await;
+    let subscription = ctx
+        .app_state
+        .fulfillment_service
+        .fulfill_subscription_purchase(&attempt, format!("sub_orders_{paid}"))
+        .await
+        .unwrap()
+        .subscription_id
+        .unwrap();
+    sqlx::query(
+        "UPDATE points_credit_ledger SET revoked_amount=3 WHERE user_id=$1 AND bucket_id=$2",
+    )
+    .bind(user)
+    .bind(bucket)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO payment_refunds (realm_id,payment_provider,payment_attempt_id,refund_id,amount,original_payment_amount,cumulative_refunded_after)
+        VALUES ($1,'stripe',$2,'re_a',200,999,200),($1,'stripe',$2,'re_b',100,999,300)")
+        .bind(&realm).bind(paid).execute(pool).await.unwrap();
+    let detail = format!("/api/bill/orders/{paid}");
+    for path in ["/api/bill/orders", detail.as_str()] {
+        let (code, _) = auth_admin_request_via_api(ctx, "GET", path, &unprivileged, None).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+    }
+    let (code, body) =
+        auth_admin_request_via_api(ctx, "GET", "/api/bill/orders?status=Pending", &token, None)
+            .await;
+    assert_eq!(code, StatusCode::OK, "{body:?}");
+    assert_eq!(body.unwrap()["items"][0]["id"], pending.to_string());
+    let (code, body) = auth_admin_request_via_api(
+        ctx,
+        "GET",
+        "/api/bill/orders?refunded=true&search=re_b",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["refunded"], 300);
+    let (code, body) = auth_admin_request_via_api(ctx, "GET", &detail, &token, None).await;
+    assert_eq!(code, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["refunds"].as_array().unwrap().len(), 2);
+    assert_eq!(body["grants"][0]["granted"], 10, "{body}");
+    assert_eq!(body["grants"][0]["revoked"], 3);
+    assert_eq!(body["subscriptions"][0]["id"], subscription.to_string());
+    assert_eq!(body["roles"], serde_json::json!([]));
+    let (viewer, viewer_id) =
+        crate::tests::helpers::create_admin_session_with_user(ctx, "billing-only@test.com", 1800)
+            .await;
+    crate::tests::helpers::grant_single_permission(ctx, &viewer_id, "billing", "view").await;
+    let (code, body) = auth_admin_request_via_api(ctx, "GET", &detail, &viewer, None).await;
+    assert_eq!(code, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["order"]["refunded"], 300);
+    assert!(body["grants"].is_null() && body["roles"].is_null());
+    let (code, body) = auth_admin_request_via_api(
+        ctx,
+        "GET",
+        &format!("/api/bill/orders/{pending}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["subscriptions"], serde_json::json!([]));
+    assert_eq!(body["refunds"], serde_json::json!([]));
+    assert_eq!(body["grants"], serde_json::json!([]));
+    sqlx::query("UPDATE payment_attempts SET realm_id='different-realm' WHERE id=$1")
+        .bind(pending)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (code, _) = auth_admin_request_via_api(
+        ctx,
+        "GET",
+        &format!("/api/bill/orders/{pending}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
 }

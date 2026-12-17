@@ -83,6 +83,7 @@ export function Sidebar() {
       'points-registration-rules': m['nav.points_registration_rules'],
       'credit-buckets': m['nav.credit_buckets'],
       transactions: m['nav.transactions'],
+      orders: m['orders.title'],
       invoices: m['nav.invoices'],
       'subscription-history': m['nav.subscription_history'],
       'points-wallets': m['nav.points_wallets'],
@@ -211,6 +212,14 @@ export function Sidebar() {
         icon: FileText,
         permission: null,
         children: [
+          {
+            id: 'orders',
+            name: 'Payment Orders',
+            path: customDomainPath('/manage/billing/orders'),
+            icon: CreditCard,
+            permission: PERMISSION.BILLING_VIEW,
+            visible: adminFeatures?.billingVisible ?? true,
+          },
           {
             id: 'invoices',
             name: 'Invoices',

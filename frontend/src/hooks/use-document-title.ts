@@ -36,6 +36,7 @@ const SEGMENT_LABELS: Record<string, () => string> = {
   'entitlement-mappings': m['nav.entitlement_mappings'],
   'registration-rules': m['nav.points_registration_rules'],
   'credit-buckets': m['nav.credit_buckets'],
+  orders: m['orders.title'],
   invoices: m['nav.invoices'],
   'subscription-history': m['nav.subscription_history'],
   wallets: m['nav.points_wallets'],

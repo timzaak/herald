@@ -14,7 +14,12 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { PurchaseHistoryItem } from '@/lib/api-generated'
-import { formatInvoiceAmount, getPaymentStatusBadgeVariant } from '@/lib/invoice-utils'
+import { formatProviderName } from '@/components/billing/format-provider-name'
+import {
+  formatInvoiceAmount,
+  getPaymentStatusBadgeVariant,
+  getPaymentStatusLabel,
+} from '@/lib/invoice-utils'
 import { InvoiceApplyRowButton } from '@/components/billing/invoices/invoice-apply-row-button'
 import { getErrorMessage } from '@/lib/error-utils'
 
@@ -53,7 +58,9 @@ const HistoryTableRow = memo(
 
     return (
       <TableRow data-testid={`purchase-history-item-${purchase.attemptId}`}>
-        <TableCell className="whitespace-nowrap font-medium">{timestamp}</TableCell>
+        <TableCell className="hidden whitespace-nowrap font-medium md:table-cell">
+          {timestamp}
+        </TableCell>
         <TableCell>
           <div className="max-w-[140px] truncate md:max-w-none md:whitespace-normal">
             {purchase.productName ?? (
@@ -62,8 +69,10 @@ const HistoryTableRow = memo(
               </span>
             )}
           </div>
+          <div className="text-xs text-muted-foreground md:hidden">{timestamp}</div>
+          <div className="text-xs md:hidden">{getPaymentStatusLabel(purchase.status)}</div>
         </TableCell>
-        <TableCell>
+        <TableCell className="hidden md:table-cell">
           {purchase.points != null ? (
             <div className="flex items-center gap-2">
               <Coins className="h-4 w-4 text-primary" />
@@ -73,18 +82,18 @@ const HistoryTableRow = memo(
             <span className="text-sm text-muted-foreground">--</span>
           )}
         </TableCell>
-        <TableCell className="hidden md:table-cell">
+        <TableCell className="font-medium tabular-nums">
           <div className="text-sm">{formatInvoiceAmount(purchase.amount, purchase.currency)}</div>
         </TableCell>
         <TableCell className="hidden md:table-cell">
           <div className="flex items-center gap-2">
             <CreditCard className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm">{purchase.paymentProvider}</span>
+            <span className="text-sm">{formatProviderName(purchase.paymentProvider)}</span>
           </div>
         </TableCell>
         <TableCell className="hidden md:table-cell">
           <Badge variant={getPaymentStatusBadgeVariant(purchase.status)} className="text-xs">
-            {purchase.status}
+            {getPaymentStatusLabel(purchase.status)}
           </Badge>
         </TableCell>
         <TableCell className="whitespace-nowrap text-right">
@@ -171,12 +180,14 @@ export function PurchaseHistoryList({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{m['points.purchase_history_date']()}</TableHead>
-            <TableHead>{m['points.purchase_history_product']()}</TableHead>
-            <TableHead>{m['points.purchase_history_points']()}</TableHead>
             <TableHead className="hidden md:table-cell">
-              {m['points.purchase_history_amount']()}
+              {m['points.purchase_history_date']()}
             </TableHead>
+            <TableHead>{m['points.purchase_history_product']()}</TableHead>
+            <TableHead className="hidden md:table-cell">
+              {m['points.purchase_history_points']()}
+            </TableHead>
+            <TableHead>{m['points.purchase_history_amount']()}</TableHead>
             <TableHead className="hidden md:table-cell">
               {m['points.purchase_history_provider']()}
             </TableHead>

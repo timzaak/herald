@@ -16,6 +16,8 @@ import { Route as RealWebhooksNewRoute } from '../$realmId/manage/webhooks.new'
 import { Route as RealWebhooksRevealRoute } from '../$realmId/manage/webhooks.reveal'
 import { Route as RealWebhooksEditRoute } from '../$realmId/manage/webhooks.$webhookId.edit'
 import { Route as RealClientAppsIndexRoute } from '../$realmId/manage/client-apps/index'
+import { Route as RealOrders } from '../$realmId/manage/billing/orders'
+import { Route as MirrorOrders } from '../manage/billing/orders'
 import { Route as RealStatisticsRoute } from '../$realmId/manage/billing/statistics'
 import { Route as RealSubscriptionsRoute } from '../$realmId/manage/billing/subscriptions'
 import { Route as RealCreditBucketsRoute } from '../$realmId/manage/billing/credit-buckets'
@@ -102,6 +104,7 @@ const MIRROR_PAIRS = [
     real: RealClientAppsIndexRoute,
     mirror: MirrorClientAppsIndexRoute,
   },
+  { path: 'manage/billing/orders', real: RealOrders, mirror: MirrorOrders },
   { path: 'manage/billing/statistics', real: RealStatisticsRoute, mirror: MirrorStatisticsRoute },
   {
     path: 'manage/billing/subscriptions',

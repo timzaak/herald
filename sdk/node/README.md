@@ -104,10 +104,8 @@ console.log('org allowed:', orgCheck.member && orgCheck.allowed)
 
 ### User Attributes
 
-Reads return every **declared** attribute of the realm together with the
-target user's values — visibility flags never filter this
-permission-granted surface; your API Key's `users.view` / `users.manage`
-is the gate. Writes are merge semantics: provided keys replace their
+Reads return every **declared** attribute of the realm with the user's
+values. Writes are merge semantics: provided keys replace their
 attribute's values, omitted keys stay untouched, and the whole call is
 all-or-nothing:
 
@@ -128,10 +126,8 @@ await client.setUserAttributes('realm-id', 'user-id', {
 
 A rejected write throws a `HeraldSdkError` with `code: 'api-error'` and
 `status: 400`; its `body` is the raw response text and names the attribute
-and the error code (`attribute_undeclared` for an undeclared name,
-`attribute_validation_failed` with per-field details for an invalid value).
-The SDK performs no client-side allow-list — the server is the single
-gate, and the rejection is loud, never silently dropped.
+and the error code (`attribute_undeclared`, `attribute_validation_failed`
+with per-field details).
 
 ### Outbound Webhooks
 
@@ -151,10 +147,8 @@ app.post('/webhooks/herald', express.raw({ type: 'application/json' }), async (r
     })
 
     if (event.type === 'role.granted') {
-      // Paywall unlock in seconds
       console.log('unlock', event.data.userId, event.data.roleName)
     } else if (event.type === 'user.disabled') {
-      // Instant session takedown
       console.log('disable', event.data.userId)
     }
 

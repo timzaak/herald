@@ -50,12 +50,36 @@ export function formatInvoiceAmount(amount: number, currency: string): string {
   }
 }
 
+/**
+ * Format a possibly-absent price: the formatted amount when both parts are
+ * present, otherwise the shared "price set at checkout" fallback (unpriced
+ * rows — store-priced products, unresolved syncs). Single decision point for
+ * that fallback; do not re-test `amount != null && currency` inline elsewhere.
+ */
+export function formatOptionalPrice(amount?: number | null, currency?: string | null): string {
+  return amount != null && currency
+    ? formatInvoiceAmount(amount, currency)
+    : m['points.purchase_price_at_checkout']()
+}
+
 export function displayPriceToCents(value: string): number {
   return Math.round(parseFloat(value) * 100)
 }
 
 export function centsToDisplayPrice(cents: number): string {
   return (cents / 100).toFixed(2)
+}
+
+export function getPaymentStatusLabel(status: PaymentAttemptStatus): string {
+  const labels = {
+    Pending: m['purchase.awaiting'],
+    RequiresAction: m['points.payment_action_required'],
+    Succeeded: m['purchase.paid'],
+    Failed: m['points.payment_failed_title'],
+    Cancelled: m['points.payment_cancelled_title'],
+    Expired: m['points.payment_expired_title'],
+  }
+  return labels[status]()
 }
 
 export function getPaymentStatusBadgeVariant(

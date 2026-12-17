@@ -31,7 +31,11 @@ export function NewEntitlementMappingRoute() {
           </div>
         }
       >
-        <CreateEntitlementMappingPage realmId={realmId} canManagePoints={canManagePoints} />
+        <CreateEntitlementMappingPage
+          realmId={realmId}
+          canManagePoints={canManagePoints}
+          canManageRoles={hasPermission('roles.manage')}
+        />
       </Suspense>
     </div>
   )

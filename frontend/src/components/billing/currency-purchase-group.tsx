@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { formatProviderName } from './format-provider-name'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Check } from 'lucide-react'
@@ -7,6 +8,7 @@ import { m } from '@/paraglide/messages'
 import { formatInvoiceAmount } from '@/lib/invoice-utils'
 import { deriveSharedKeyColor } from '@/components/billing/shared-key-color'
 import {
+  billingTerms,
   isCurrencySwitchable,
   type EntitlementOptionGroup,
 } from '@/components/billing/currency-utils'
@@ -47,21 +49,12 @@ export function PriceCard({
   onSelect: () => void
 }) {
   const reason = disabledReason(option)
+  const activeRules = option.pointRules.filter((rule) => rule.enabled !== false)
   const isDisabled = reason !== null
   const color = deriveSharedKeyColor(option.entitlementKey)
   // priceId falls back to mappingId for price-less providers (Creem) so the
   // testid is always stable and non-empty.
   const priceId = option.externalPriceId ?? option.mappingId
-
-  // Billing-type badge + period suffix. one_time renders an "One-time" badge +
-  // `once` suffix; recurring renders "Subscription" + a period suffix derived
-  // from billingPeriod.
-  const isOneTime = option.billingType !== 'recurring'
-  const periodSuffixKey = isOneTime
-    ? 'purchase.period_suffix_once'
-    : option.billingPeriod === 'year'
-      ? 'purchase.period_suffix_year'
-      : 'purchase.period_suffix_month'
 
   return (
     <Card
@@ -70,6 +63,16 @@ export function PriceCard({
           ? 'border-primary ring-2 ring-primary'
           : 'border-muted-foreground/25 hover:border-muted-foreground/50'
       } ${isDisabled ? 'opacity-60' : ''}`}
+      role="button"
+      aria-pressed={isSelected}
+      aria-disabled={isDisabled}
+      tabIndex={isDisabled ? -1 : 0}
+      onKeyDown={(event) => {
+        if (!isDisabled && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault()
+          onSelect()
+        }
+      }}
       onClick={isDisabled ? undefined : onSelect}
       data-testid={`purchase-price-card-${priceId}`}
     >
@@ -87,13 +90,11 @@ export function PriceCard({
               <div className="font-medium">{option.displayName || option.entitlementKey}</div>
             </div>
             <Badge variant="secondary" data-testid={`price-card-billing-type-${priceId}`}>
-              {isOneTime
-                ? m['purchase.billing_type_one_time']()
-                : m['purchase.billing_type_subscription']()}
+              {billingTerms(option)}
             </Badge>
-            {option.pointRules.length > 0 && (
+            {activeRules.length > 0 && (
               <div className="space-y-1 text-sm text-muted-foreground">
-                {option.pointRules.map((rule) => (
+                {activeRules.map((rule) => (
                   <div
                     key={rule.id}
                     data-testid={`purchase-point-rule-${rule.id}`}
@@ -101,7 +102,13 @@ export function PriceCard({
                   >
                     <span className="font-mono text-xs">{rule.bucketId}</span>
                     {rule.grantMode === 'fixed' ? (
-                      <span> · {rule.pointsAmount?.toLocaleString() ?? 0} points</span>
+                      <span>
+                        {' '}
+                        ·{' '}
+                        {m['purchase.points_count']({
+                          count: rule.pointsAmount?.toLocaleString() ?? '0',
+                        })}
+                      </span>
                     ) : (
                       <span>
                         {' '}
@@ -121,10 +128,17 @@ export function PriceCard({
             {option.amount != null && option.currency ? (
               <div className="text-sm font-medium">
                 {formatInvoiceAmount(option.amount, option.currency)}{' '}
-                <span className="text-muted-foreground">{m[periodSuffixKey]()}</span>
+                <span className="text-muted-foreground">{option.currency.toUpperCase()}</span>
               </div>
             ) : (
-              <div className="text-sm text-muted-foreground">{m['purchase.unavailable']()}</div>
+              <div className="text-sm text-muted-foreground">
+                {m['points.purchase_price_at_checkout']()}
+              </div>
+            )}
+            {option.paymentProvider && (
+              <div className="text-xs text-muted-foreground">
+                {formatProviderName(option.paymentProvider)}
+              </div>
             )}
             {isDisabled && reason && (
               <div
@@ -164,10 +178,12 @@ export function CurrencyPurchaseGroup({
   group,
   selectedMappingId,
   onSelect,
+  onClearSelection,
 }: {
   group: EntitlementOptionGroup
   selectedMappingId: string | null
   onSelect: (mappingId: string) => void
+  onClearSelection?: () => void
 }) {
   const slug = entitlementSlug(group.entitlementKey)
   const switchable = isCurrencySwitchable(group)
@@ -200,7 +216,15 @@ export function CurrencyPurchaseGroup({
             <button
               key={currency}
               type="button"
-              onClick={() => setManualCurrency(currency)}
+              aria-pressed={currency === activeCurrency}
+              onClick={() => {
+                if (
+                  currency !== activeCurrency &&
+                  visibleOptions.some((o) => o.mappingId === selectedMappingId)
+                )
+                  onClearSelection?.()
+                setManualCurrency(currency)
+              }}
               data-testid={`purchase-currency-option-${slug}-${currency.toLowerCase()}`}
               className={`rounded-md border px-3 py-1 text-sm font-medium transition-colors ${
                 currency === activeCurrency

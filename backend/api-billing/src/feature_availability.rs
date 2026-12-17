@@ -247,7 +247,7 @@ pub async fn get_user_feature_availability(
     }))
 }
 
-async fn has_permission(
+pub(crate) async fn has_permission(
     state: &AppState,
     realm_id: &str,
     user_id: &Uuid,

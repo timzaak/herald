@@ -97,10 +97,6 @@ describe('ProfileSidebar', () => {
   })
 
   it('shows points and purchase records together when points area is available', () => {
-    // After the gate merge, wallet existence (`hasWallet`, with
-    // `purchaseVisible` as the wallet-independent cold-start entry) drives
-    // both the Points and the PurchaseRecords entries — they belong to the
-    // same points area and no longer gate independently.
     featureData = {
       user: {
         pointsVisible: true,
@@ -167,7 +163,7 @@ describe('ProfileSidebar', () => {
     expect(screen.getByTestId('profile-menu-invoices')).toBeInTheDocument()
   })
 
-  it('does not show points/purchase records when points area is hidden (e.g. subscription-only realm with no enabled mappings on the points axis)', () => {
+  it('shows purchase records without points in a subscription-only realm', () => {
     featureData = {
       user: {
         pointsVisible: false,
@@ -182,7 +178,7 @@ describe('ProfileSidebar', () => {
       </LocaleProvider>
     )
 
-    expect(screen.queryByTestId('profile-menu-purchaserecords')).not.toBeInTheDocument()
+    expect(screen.getByTestId('profile-menu-purchaserecords')).toBeInTheDocument()
     expect(screen.queryByTestId('profile-menu-points')).not.toBeInTheDocument()
     // The subscription area stays reachable in a subscription-only realm.
     expect(screen.getByTestId('profile-menu-subscription')).toBeInTheDocument()

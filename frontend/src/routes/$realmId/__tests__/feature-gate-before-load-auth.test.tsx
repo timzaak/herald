@@ -174,6 +174,26 @@ describe('feature-gated $realmId routes await auth restore before querying', () 
     installFeatureHandlers()
   })
 
+  it('lets subscription-only buyers reach checkout and receipts without a points wallet', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/api/user/feature-availability`, () =>
+        HttpResponse.json({
+          user: { hasWallet: false, purchaseVisible: false, subscriptionVisible: true },
+        })
+      )
+    )
+    const args = { context: { queryClient: new QueryClient() }, params: { realmId: 'admin' } }
+    const pending = beforeLoadOf(PurchasePointsRoute)(args)
+    authGate.releaseAuth()
+    await pending
+    const history = beforeLoadOf(UserSubscriptionHistoryRoute)(args)
+    authGate.releaseAuth()
+    await history
+    const points = beforeLoadOf(UserPointsRoute)(args)
+    authGate.releaseAuth()
+    await expect(points).rejects.toBeDefined()
+  })
+
   it.each(FEATURE_GATED_ROUTES)(
     '$name gates the feature query on initializeAuth',
     async (route) => {

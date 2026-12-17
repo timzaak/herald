@@ -305,11 +305,14 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await expect(
         page.locator(SELECTORS.purchaseHistory.page),
       ).toBeVisible();
-      await expect(page.getByText("Purchase History")).toBeVisible();
+      // The page title key (billing.purchase_records_history_title) reads
+      // "Completed purchases" — only successful payments are listed here.
+      await expect(page.getByText("Completed purchases")).toBeVisible();
 
       // Demo seed contains completed purchases — verify the list is populated.
       await expect(page.locator(SELECTORS.purchaseHistory.list)).toBeVisible();
-      await expect(page.getByText("Succeeded").first()).toBeVisible();
+      // Status badges are localized via getPaymentStatusLabel: Succeeded → "Paid".
+      await expect(page.getByText("Paid").first()).toBeVisible();
 
       console.log(
         "[P1] ✓ Purchase history page displayed with seeded completed purchases",
@@ -333,7 +336,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await expect(
         page.locator(SELECTORS.purchaseHistory.page),
       ).toBeVisible();
-      await expect(page.getByText("Purchase History")).toBeVisible();
+      await expect(page.getByText("Completed purchases")).toBeVisible();
 
       console.log(
         "[P1] ✓ Purchase history page reachable (filter UI not yet implemented in frontend)",
