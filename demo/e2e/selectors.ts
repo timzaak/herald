@@ -572,11 +572,17 @@ export const SELECTORS = {
     resetButton: '[data-testid="orders-reset-button"]',
     table: '[data-testid="orders-table"]',
     empty: '[data-testid="orders-empty"]',
+    // Any rendered order row (the row testid embeds the order id, so a prefix
+    // match is the only id-free handle for "the table has rows").
+    anyRow: '[data-testid^="orders-row-"]',
     orderRow: (orderId: string) => `[data-testid="orders-row-${orderId}"]`,
     detailsButton: (orderId: string) => `[data-testid="orders-details-${orderId}"]`,
     detailDialog: '[data-testid="orders-detail-dialog"]',
     section: (key: 'refunds' | 'grants' | 'roles' | 'subscriptions' | 'invoices') =>
       `[data-testid="orders-section-${key}"]`,
+    // The orders entry lives in the Transactions sidebar group (collapsed by
+    // default — expand the group trigger before clicking the entry).
+    sidebarGroupTrigger: '[data-testid="sidebar-menu-transactions"]',
     sidebarMenu: '[data-testid="sidebar-menu-payment-orders"]',
   },
 

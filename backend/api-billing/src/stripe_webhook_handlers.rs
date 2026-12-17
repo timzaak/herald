@@ -4271,6 +4271,67 @@ pub(crate) async fn reprocess_stripe_event(
             Ok(())
         }
         Err(e) => {
+            // Compensation payloads built from the REST sweep lack webhook
+            // metadata; events that never came from a Herald webhook (e.g. a
+            // non-Herald checkout on a shared account) fail strict parsing
+            // with "Missing or invalid <field>" BadRequest. Retrying can
+            // never succeed, so tombstone like the missing-record case below
+            // (same skip contract as the Creem reprocess side).
+            if let CoreError::BadRequest(ref msg) = e
+                && msg.contains("Missing or invalid")
+            {
+                tracing::warn!(
+                    realm_id = %realm_id,
+                    event_id = %event_id,
+                    event_type = %event_type,
+                    error = %msg,
+                    "Stripe compensation: skipping event due to missing metadata (expected for REST API compensation)"
+                );
+                if let Err(mark_err) = app_state
+                    .billing_repository
+                    .mark_payment_event_processed(saved_event.id)
+                    .await
+                {
+                    error!(
+                        realm_id = %realm_id,
+                        event_id = %event_id,
+                        event_type = %event_type,
+                        error = %mark_err,
+                        "Stripe compensation: failed to tombstone skipped event — it will be reprocessed on next run"
+                    );
+                }
+                return Ok(());
+            }
+            // Permanent-for-this-realm rejections: with multiple realms sharing
+            // one Stripe account, every realm's sweep fetches the other realms'
+            // events. NotFound = the referenced attempt/mapping exists in no
+            // realm (deleted by data cleanup); Forbidden = a realm-ownership
+            // guard (the attempt exists but belongs to another realm). Neither
+            // can ever succeed on retry, so tombstone the payment_event row
+            // instead of failing it on every sweep forever. Same
+            // graceful-tombstone contract as the Creem reprocess side.
+            if matches!(e, CoreError::NotFound | CoreError::Forbidden(_)) {
+                info!(
+                    realm_id = %realm_id,
+                    event_id = %event_id,
+                    event_type = %event_type,
+                    "Stripe compensation: event references no local record in this realm — skipping (foreign realm sharing the account, or cleaned-up attempt)"
+                );
+                if let Err(mark_err) = app_state
+                    .billing_repository
+                    .mark_payment_event_processed(saved_event.id)
+                    .await
+                {
+                    error!(
+                        realm_id = %realm_id,
+                        event_id = %event_id,
+                        event_type = %event_type,
+                        error = %mark_err,
+                        "Stripe compensation: failed to tombstone skipped event — it will be reprocessed on next run"
+                    );
+                }
+                return Ok(());
+            }
             error!(
                 realm_id = %realm_id,
                 event_id = %event_id,

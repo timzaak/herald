@@ -115,7 +115,9 @@ def main() -> int:
         print("Stopping containers...")
     containers_to_stop = ["cas-demo-redis", "cas-demo-postgres", "cas-demo-ldap"]
     for container in containers_to_stop:
-        if docker.container_exists(container):
+        # docker stop on a container that never ran (Created state) can hang
+        # indefinitely on Docker Desktop; only stop containers that are running.
+        if docker.container_running(container):
             log_verbose(f"Stopping container: {container}")
             docker.stop_container(container)
         else:

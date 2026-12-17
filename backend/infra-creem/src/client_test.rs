@@ -1,11 +1,3 @@
-// =============================================================================
-// CreemClient Unit Tests
-// =============================================================================
-//
-// Unit tests for Creem API client using wiremock for HTTP mocking
-//
-// =============================================================================
-
 use super::*;
 use herald_domain::common::entities::app_errors::CoreError;
 use wiremock::{
@@ -216,10 +208,6 @@ async fn test_unit_create_checkout_session_invalid_json() {
     }
 }
 
-// =============================================================================
-// search_transactions tests
-// =============================================================================
-
 // User Story: As a billing system, I need to search Creem transactions so that
 // I can reconcile payment states and detect missing webhook events.
 // Covers: correct HTTP method, path, query params, and API key header.
@@ -255,6 +243,61 @@ async fn test_search_transactions_sends_correct_params() {
     let result = client.search_transactions(&params).await;
 
     assert!(result.is_ok());
+}
+
+// Regression: Creem rejects raw unix timestamps with 400 ("created_after must
+// be a date (YYYY-MM-DD) or a date-time with a UTC offset"). The mock only
+// matches the RFC3339 trailing-Z form — a raw timestamp (or a `+00:00` offset
+// that the URL would decode as a space) fails the request with 404.
+#[tokio::test]
+async fn test_search_transactions_formats_created_after_as_rfc3339_z() {
+    let mock_server = MockServer::start().await;
+    let client = create_test_client(&mock_server);
+
+    Mock::given(method("GET"))
+        .and(path("/v1/transactions/search"))
+        .and(query_param("created_after", "2026-12-17T13:19:08Z"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [],
+            "pagination": {
+                "total_records": 0, "total_pages": 0,
+                "current_page": 1, "next_page": null, "prev_page": null
+            }
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let ts = chrono::DateTime::parse_from_rfc3339("2026-12-17T13:19:08Z")
+        .unwrap()
+        .timestamp();
+    let params = SearchTransactionsParams {
+        page_number: 1,
+        page_size: 20,
+        created_after: Some(ts),
+    };
+    let result = client.search_transactions(&params).await;
+
+    assert!(
+        result.is_ok(),
+        "created_after must be sent as RFC3339 Z, got: {result:?}"
+    );
+}
+
+// An out-of-range timestamp must omit the filter (None), not degrade to an
+// epoch fallback: "since 1970" would silently turn the compensation sweep's
+// windowed query into a full-history scan.
+#[test]
+fn test_created_after_param_omits_out_of_range_timestamps() {
+    assert_eq!(client::created_after_param(None), None);
+    assert_eq!(client::created_after_param(Some(i64::MAX)), None);
+    assert_eq!(client::created_after_param(Some(i64::MIN)), None);
+
+    // In-range values keep the RFC3339 trailing-Z formatting (ts=0 is the
+    // caller's literal input, not the fallback path).
+    assert_eq!(
+        client::created_after_param(Some(0)),
+        Some("1970-01-01T00:00:00Z".to_string())
+    );
 }
 
 // User Story: As a billing system, I need to correctly parse Creem transaction
@@ -385,10 +428,6 @@ async fn test_search_transactions_handles_pagination() {
     assert!(result.pagination.prev_page.is_none());
 }
 
-// =============================================================================
-// search_subscriptions tests
-// =============================================================================
-
 // User Story: As a billing system, I need to search Creem subscriptions so that
 // I can detect status changes (active, canceled) that may not have arrived via webhook.
 // Covers: correct HTTP method, path, query params, and API key header.
@@ -424,6 +463,42 @@ async fn test_search_subscriptions_sends_correct_params() {
     let result = client.search_subscriptions(&params).await;
 
     assert!(result.is_ok());
+}
+
+// Regression: same wire-format contract as the transactions search — Creem's
+// 400 on raw unix timestamps applies to both search endpoints.
+#[tokio::test]
+async fn test_search_subscriptions_formats_created_after_as_rfc3339_z() {
+    let mock_server = MockServer::start().await;
+    let client = create_test_client(&mock_server);
+
+    Mock::given(method("GET"))
+        .and(path("/v1/subscriptions/search"))
+        .and(query_param("created_after", "2026-12-17T13:19:08Z"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [],
+            "pagination": {
+                "total_records": 0, "total_pages": 0,
+                "current_page": 1, "next_page": null, "prev_page": null
+            }
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let ts = chrono::DateTime::parse_from_rfc3339("2026-12-17T13:19:08Z")
+        .unwrap()
+        .timestamp();
+    let params = SearchSubscriptionsParams {
+        page_number: 1,
+        page_size: 20,
+        created_after: Some(ts),
+    };
+    let result = client.search_subscriptions(&params).await;
+
+    assert!(
+        result.is_ok(),
+        "created_after must be sent as RFC3339 Z, got: {result:?}"
+    );
 }
 
 // User Story: As a billing system, I need to correctly parse active subscription
@@ -551,10 +626,6 @@ async fn test_search_subscriptions_handles_canceled_subscription() {
     assert_eq!(sub.canceled_at.as_deref(), Some("2026-06-05T10:00:00Z"));
 }
 
-// =============================================================================
-// cancel_subscription tests
-// =============================================================================
-//
 // User Story: As a billing system, I need to cancel a Creem subscription on
 // behalf of a user so that provider-side cancellation propagates back via the
 // Creem webhook. Covers: correct method/path/api-key, immediate vs scheduled

@@ -33,15 +33,20 @@ import { loginWithCredentials } from '../../../helpers/auth'
 import { SELECTORS } from '../../../selectors'
 import {
   initiatePurchaseFlow,
+  gotoAppPageWithInterruptRetry,
   selectFirstMappingAndProceed,
-  selectPaymentMethodAndProceed,
   extractPaymentAttemptId,
-  verifyRedirectPromptOrDegraded,
   TEST_DATA,
 } from '../../../helpers/billing/unified-purchase-helpers'
+import { waitForStripePaymentIframe } from '../../../helpers/billing/stripe-checkout-helpers'
+import { applyHostedCheckoutBrowserProxy } from '../../../helpers/billing/hosted-checkout-proxy'
 
 const REALM_ID = TEST_DATA.REALMS.REALM_001
 const USER_EMAIL = TEST_DATA.USERS.USER_REALM_001
+
+// This file drives checkout.stripe.com — honor DEMO_BROWSER_PROXY like the
+// Creem live files do (no-op when the env var is unset).
+applyHostedCheckoutBrowserProxy(test)
 
 test.describe('[Live][Billing One-Time Mapping] US-PU-006: One-Time Mapping Purchase Flow', () => {
   test.beforeEach(async ({ page, demoLogger }) => {
@@ -72,6 +77,13 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: One-Time Mapping Purc
     page,
     demoLogger,
   }) => {
+    // Frontend contract (purchase-points.tsx createPaymentAttempt onSuccess):
+    // with a checkout URL the page redirects the SAME TAB to the provider
+    // host — no in-app payment/processing step renders for hosted checkout.
+    // The load-bearing assertions are therefore (a) the browser actually
+    // lands on Stripe's hosted checkout and (b) the URL carries a real
+    // session id (cs_test_...), proving a REAL checkout session was issued
+    // for the selected mapping.
     await test.step('Clear previous purchase state', async () => {
       await page.evaluate(() => localStorage.removeItem('cas-purchase-flow'))
     })
@@ -81,89 +93,79 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: One-Time Mapping Purc
       await expect(page.locator(SELECTORS.purchasePoints.page)).toBeVisible()
     })
 
-    await test.step('Select first mapping card and proceed to payment', async () => {
+    await test.step('Select first mapping card and submit (provider auto-derived)', async () => {
       await selectFirstMappingAndProceed(page)
-      await expect(page.locator(SELECTORS.purchasePoints.stepPayment)).toBeVisible()
     })
 
-    await test.step('Select Stripe payment method', async () => {
-      await selectPaymentMethodAndProceed(page, TEST_DATA.PAYMENT_PROVIDERS.STRIPE)
-    })
-
-    await test.step('Verify processing step is visible', async () => {
-      await expect(page.locator(SELECTORS.purchasePoints.stepProcessing)).toBeVisible({
-        timeout: TEST_DATA.TIMEOUTS.ELEMENT_VISIBLE,
-      })
-    })
-
-    await test.step('Verify redirect prompt or degraded UI', async () => {
-      // Stripe may show redirect prompt (with checkout URL) or degraded UI (without)
-      await verifyRedirectPromptOrDegraded(page, 'Stripe')
-    })
-
-    await test.step('Verify payment attempt ID persisted in localStorage', async () => {
-      const attemptId = await extractPaymentAttemptId(page)
-      expect(attemptId).toBeTruthy()
-      demoLogger.testCode.log(`[Live] ✓ Stripe redirect attempt persisted: ${attemptId}`)
+    await test.step('Verify same-tab redirect to real Stripe hosted checkout', async () => {
+      // /c/pay/ (classic) and /g/pay/ (guacamole) are both valid hosted
+      // checkout URL shapes. The URL is POLLED, never waitForURL'd: the
+      // same-tab redirect races the page lifecycle — when the navigation's
+      // domcontentloaded fires between a url() check and waitForURL's
+      // subscription, waitForURL waits for a second lifecycle event that
+      // never comes (observed: page already at /g/pay/, waitForURL timing
+      // out). The form actually rendering is gated by
+      // waitForStripePaymentIframe below, which is the real "page is usable"
+      // signal.
+      await expect
+        .poll(async () => /checkout\.stripe\.com\/[cg]\/pay\//.test(page.url()), {
+          timeout: 30000,
+        })
+        .toBe(true)
+      const sessionId = /(cs_(?:live|test)_[A-Za-z0-9]+)/.exec(page.url())?.[1] ?? ''
+      expect(sessionId, 'hosted checkout URL must carry a real session id').toMatch(
+        /^cs_(test|live)_/,
+      )
+      // The hosted payment form must actually render (Stripe moved the form
+      // into the elements-inner-habanero iframe).
+      await waitForStripePaymentIframe(page)
+      demoLogger.testCode.log(`[Live] ✓ redirected to Stripe hosted checkout: ${sessionId}`)
     })
   })
 
-  test('should initiate Creem redirect payment when selecting mapping and Creem provider (US-PU-006 S2, US-PA-001)', async ({
-    page,
-    demoLogger,
-  }) => {
-    await test.step('Clear previous purchase state', async () => {
-      await page.evaluate(() => localStorage.removeItem('cas-purchase-flow'))
-    })
-
-    await test.step('Navigate to purchase page', async () => {
-      await page.goto(`/${REALM_ID}/user/purchase-points`)
-      await expect(page.locator(SELECTORS.purchasePoints.page)).toBeVisible()
-    })
-
-    await test.step('Select first mapping card and proceed to payment', async () => {
-      await selectFirstMappingAndProceed(page)
-      await expect(page.locator(SELECTORS.purchasePoints.stepPayment)).toBeVisible()
-    })
-
-    await test.step('Select Creem payment method', async () => {
-      await selectPaymentMethodAndProceed(page, TEST_DATA.PAYMENT_PROVIDERS.CREEM)
-    })
-
-    await test.step('Verify processing step is visible', async () => {
-      await expect(page.locator(SELECTORS.purchasePoints.stepProcessing)).toBeVisible({
-        timeout: TEST_DATA.TIMEOUTS.ELEMENT_VISIBLE,
-      })
-    })
-
-    await test.step('Verify redirect prompt or degraded UI', async () => {
-      await verifyRedirectPromptOrDegraded(page, 'Creem')
-    })
-
-    await test.step('Verify payment attempt ID persisted in localStorage', async () => {
-      const attemptId = await extractPaymentAttemptId(page)
-      expect(attemptId).toBeTruthy()
-      demoLogger.testCode.log(`[Live] ✓ Creem redirect attempt persisted: ${attemptId}`)
-    })
-  })
+  // US-PU-006 S2 (Creem UI entry) is NOT drivable under the current frontend:
+  // the provider is derived from the selected price card (the provider-select
+  // step was removed), and realm-001 carries no Creem-backed price card (only
+  // stripe + wechat mappings are seeded), so no UI path selects Creem here.
+  // A permanently-skipped test shell would be an untestable no-op, so no test
+  // body is kept — the scenario's real Creem checkout + webhook chain lives in
+  // the API-driven live tests: payment-attempt/us-pa-001-creem-checkout-live
+  // .e2e.ts and us-pu-006-creem-one-time-invoice-live.e2e.ts.
 
   test('should recover payment state after page refresh (US-PU-006)', async ({
     page,
     demoLogger,
   }) => {
-    let attemptIdBeforeRefresh: string
+    let attemptIdBeforeRefresh = ''
 
-    await test.step('Initiate Stripe purchase flow via helper', async () => {
+    await test.step('Initiate Stripe purchase flow via helper (redirect aborted node-side)', async () => {
       attemptIdBeforeRefresh = await initiatePurchaseFlow(
         page,
         TEST_DATA.PAYMENT_PROVIDERS.STRIPE,
-        REALM_ID
+        REALM_ID,
       )
       expect(attemptIdBeforeRefresh).toBeTruthy()
     })
 
-    await test.step('Verify processing step visible before refresh', async () => {
-      await expect(page.locator(SELECTORS.purchasePoints.stepProcessing)).toBeVisible()
+    await test.step('Enter via the provider bounce-back URL (?attemptId=...)', async () => {
+      // The provider redirects back to this route with ?attemptId= after a
+      // hosted checkout. Driving that entry directly exercises the bounce
+      // effect: seed the processing state, then strip the params. The strip
+      // navigate must defer until the router is idle — navigating during the
+      // initial full-page-load commit used to abort the match (AbortError:
+      // Navigation changed in MatchInnerImpl) and the error boundary remount
+      // discarded the step state.
+      await gotoAppPageWithInterruptRetry(
+        page,
+        `/${REALM_ID}/user/purchase-points?attemptId=${attemptIdBeforeRefresh}`,
+      )
+    })
+
+    await test.step('Verify bounce consumed and confirming step visible', async () => {
+      // Bounce re-entry renders the "confirming your payment" panel (empty
+      // paymentContext) — not the generic processing step.
+      await expect(page.locator(SELECTORS.purchasePoints.stepConfirming)).toBeVisible()
+      await expect(page).not.toHaveURL(/attemptId=/)
     })
 
     await test.step('Reload page', async () => {
@@ -171,22 +173,16 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: One-Time Mapping Purc
       await page.waitForLoadState('domcontentloaded')
     })
 
-    await test.step('Verify processing step is still visible after refresh', async () => {
-      await expect(page.locator(SELECTORS.purchasePoints.stepProcessing)).toBeVisible({
+    await test.step('Verify confirming step is still visible after refresh', async () => {
+      // Store-persisted recovery (canRecover) re-enters the same
+      // confirming panel after the full reload.
+      await expect(page.locator(SELECTORS.purchasePoints.stepConfirming)).toBeVisible({
         timeout: TEST_DATA.TIMEOUTS.ELEMENT_VISIBLE,
       })
     })
 
     await test.step('Verify attempt ID is preserved after refresh', async () => {
-      const attemptIdAfterRefresh = await page.evaluate(() => {
-        const state = localStorage.getItem('cas-purchase-flow')
-        if (state) {
-          const parsed = JSON.parse(state)
-          return parsed?.state?.attemptId
-        }
-        return null
-      })
-
+      const attemptIdAfterRefresh = await extractPaymentAttemptId(page)
       expect(attemptIdAfterRefresh).toBe(attemptIdBeforeRefresh)
       demoLogger.testCode.log(`[Live] ✓ attempt id preserved across refresh: ${attemptIdAfterRefresh}`)
     })

@@ -2422,6 +2422,7 @@ dependencies = [
 name = "herald-infra-creem"
 version = "0.7.10"
 dependencies = [
+ "chrono",
  "herald-domain",
  "reqwest 0.12.28",
  "serde",

@@ -35,7 +35,12 @@ use herald_core::domain::webhook_outbound::OutboundEventPublisher;
 
 struct CreemCheckoutCompletedPayload {
     event_id: String,
-    client_app_id: Uuid,
+    // Optional like every sibling Creem payload: the unified
+    // `POST /api/bill/purchase/payment-attempts` entry does not carry a
+    // client app, so sessions it creates legitimately have no
+    // `herald_client_app_id` metadata. The placeholder rows written with this
+    // id are synthetic no-ops, so absence must not fail the webhook.
+    client_app_id: Option<Uuid>,
     entitlement_key: String,
     is_trial: bool,
     creem_product_id: String,
@@ -395,10 +400,7 @@ fn parse_checkout_completed_payload(
 
     Ok(CreemCheckoutCompletedPayload {
         event_id: parse_event_id(event)?,
-        client_app_id: parse_uuid_field(
-            metadata_value(metadata, "herald_client_app_id", "clientAppId"),
-            "clientAppId",
-        )?,
+        client_app_id: parse_creem_client_app_id(&event["object"]),
         entitlement_key,
         is_trial: metadata["herald_trial_days"]
             .as_u64()
@@ -807,7 +809,7 @@ async fn handle_checkout_completed(
 
     info!(
         realm_id = %realm_id,
-        client_app_id = %payload.client_app_id,
+        client_app_id = ?payload.client_app_id,
         entitlement_key = %entitlement_key,
         is_trial = payload.is_trial,
         creem_product_id = %payload.creem_product_id,
@@ -943,6 +945,11 @@ async fn handle_checkout_completed(
         }
     }
 
+    // Placeholder transactions are synthetic no-ops (see the payload docs):
+    // sessions from the unified purchase entry carry no client app, so fall
+    // back to the nil-UUID sentinel shared with the other placeholder rows.
+    let client_app_id = payload.client_app_id.unwrap_or_else(Uuid::nil);
+
     match billing_type {
         BillingType::OneTime => {
             if let Some(attempt_id) = payload.attempt_id {
@@ -992,7 +999,7 @@ async fn handle_checkout_completed(
                 );
 
                 Ok(create_placeholder_transaction(
-                    payload.client_app_id,
+                    client_app_id,
                     realm_id,
                     TransactionType::Recharge,
                 ))
@@ -1006,7 +1013,7 @@ async fn handle_checkout_completed(
             );
 
             Ok(create_placeholder_transaction(
-                payload.client_app_id,
+                client_app_id,
                 realm_id,
                 TransactionType::SubscriptionGrant,
             ))
@@ -1021,7 +1028,7 @@ async fn handle_checkout_completed(
             );
 
             Ok(create_placeholder_transaction(
-                payload.client_app_id,
+                client_app_id,
                 realm_id,
                 TransactionType::SubscriptionGrant,
             ))
@@ -2650,6 +2657,36 @@ pub(crate) async fn reprocess_creem_event(
                 .billing_repository
                 .mark_payment_event_processed(saved_event.id)
                 .await;
+            return Ok(());
+        }
+        Err(CoreError::NotFound | CoreError::Forbidden(_)) => {
+            // Permanent-for-this-realm rejections: with multiple realms sharing
+            // one Creem account, every realm's sweep fetches the other realms'
+            // events. NotFound = the referenced attempt/mapping exists in no
+            // realm (deleted by data cleanup); Forbidden = a realm-ownership
+            // guard (the attempt/subscription exists but belongs to another
+            // realm). Neither can ever succeed on retry, so tombstone the row
+            // like the missing-metadata case above instead of failing it on
+            // every sweep forever.
+            info!(
+                realm_id = %realm_id,
+                event_id = %event_id,
+                event_type = %event_type,
+                "Creem compensation: event is not processable in this realm — skipping (foreign realm sharing the account, or cleaned-up record)"
+            );
+            if let Err(mark_err) = app_state
+                .billing_repository
+                .mark_payment_event_processed(saved_event.id)
+                .await
+            {
+                tracing::error!(
+                    realm_id = %realm_id,
+                    event_id = %event_id,
+                    event_type = %event_type,
+                    error = %mark_err,
+                    "Creem compensation: failed to tombstone skipped event — it will be reprocessed on next run"
+                );
+            }
             return Ok(());
         }
         other => other,

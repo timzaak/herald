@@ -44,6 +44,7 @@ import { SELECTORS } from "../selectors";
 import { initiatePurchaseFlow } from "../helpers/billing/unified-purchase-helpers";
 import { fulfillPayment } from "../helpers/billing/payment-simulation";
 import type { LoginPage } from "../pages/login-page";
+import type { UnifiedLogger } from "playwright-unified-logger";
 
 const REALM_ID = "realm-001";
 const USER_EMAIL = "user@realm-001.com";
@@ -60,6 +61,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
     page,
     request,
     loginPage,
+    demoLogger,
   }) => {
     // P0 Scenarios: Critical Happy Paths
     // Note: Using Demo Seed data (realm-001 with pre-configured one-time entitlement mappings)
@@ -83,7 +85,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         "stripe payment attempt must be created",
       ).toBeTruthy();
 
-      console.log("[P0] ✓ Stripe purchase initiated");
+      await demoLogger.testCode.log("[P0] ✓ Stripe purchase initiated");
     });
 
     await test.step("[P0] User: Stripe Payment Status", async () => {
@@ -109,7 +111,9 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepComplete),
       ).toBeVisible({ timeout: 20000 });
 
-      console.log("[P0] ✓ Stripe purchase completed via bounce recovery");
+      await demoLogger.testCode.log(
+        "[P0] ✓ Stripe purchase completed via bounce recovery",
+      );
     });
 
     await test.step("[P0] User: Page Refresh During Payment", async () => {
@@ -117,6 +121,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/purchase-points`,
         SELECTORS.purchasePoints.page,
       );
@@ -150,8 +155,10 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       const attemptIdAfterRefresh = await readPersistedAttemptId(page);
       expect(attemptIdAfterRefresh).toBe(attemptId);
 
-      console.log("[P0] ✓ Payment state recovered after page refresh");
-      console.log(
+      await demoLogger.testCode.log(
+        "[P0] ✓ Payment state recovered after page refresh",
+      );
+      await demoLogger.testCode.log(
         "[P0] ℹ️  Note: Payment attempt ID preserved, pending webhook completion",
       );
     });
@@ -161,6 +168,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/purchase-points`,
         SELECTORS.purchasePoints.page,
       );
@@ -186,22 +194,12 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       // attempt (no duplicate payment from repeated submission).
       expect(await readPersistedAttemptId(page)).toBe(attemptId);
 
-      console.log(
+      await demoLogger.testCode.log(
         "[P0] ✓ Rapid click prevention verified - single payment created",
       );
     });
 
     await test.step("[P0] User: Cross-User State Isolation", async () => {
-      // Store current user state
-      const selectedTarget = await page.evaluate(() => {
-        const state = localStorage.getItem("cas-purchase-flow");
-        if (state) {
-          const parsed = JSON.parse(state);
-          return parsed?.state?.targetId;
-        }
-        return null;
-      });
-
       await page.goto(`/${REALM_ID}/auth/logout`);
 
       await page.evaluate(() => {
@@ -218,6 +216,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/purchase-points`,
         SELECTORS.purchasePoints.page,
       );
@@ -233,7 +232,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
 
       expect(previousState).toBeNull();
 
-      console.log(
+      await demoLogger.testCode.log(
         "[P0] ✓ User starts with clean state after logout, no leakage detected",
       );
     });
@@ -247,6 +246,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/purchase-points`,
         SELECTORS.purchasePoints.page,
       );
@@ -280,12 +280,12 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       // (carrying expiresAt) lands after the first render, so timeRemaining
       // stays 0 forever. Backend data is correct (the status response carries
       // expiresAt); fixing it needs a product-side change (out of demo scope).
-      console.log(
+      await demoLogger.testCode.log(
         "[P1] ℹ️  Countdown timer not rendered on the bounce-recovery path (FE one-shot timer init, see payment-attempt-status.tsx)",
       );
 
-      console.log("[P1] ✓ Payment countdown timer verified");
-      console.log(
+      await demoLogger.testCode.log("[P1] ✓ Payment countdown timer verified");
+      await demoLogger.testCode.log(
         "[P1] ℹ️  Note: Full expiration test requires waiting for countdown (skipped for performance)",
       );
     });
@@ -297,6 +297,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/subscription-history`,
         SELECTORS.purchaseHistory.page,
       );
@@ -314,7 +315,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       // Status badges are localized via getPaymentStatusLabel: Succeeded → "Paid".
       await expect(page.getByText("Paid").first()).toBeVisible();
 
-      console.log(
+      await demoLogger.testCode.log(
         "[P1] ✓ Purchase history page displayed with seeded completed purchases",
       );
     });
@@ -325,6 +326,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/subscription-history`,
         SELECTORS.purchaseHistory.page,
       );
@@ -338,10 +340,10 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       ).toBeVisible();
       await expect(page.getByText("Completed purchases")).toBeVisible();
 
-      console.log(
+      await demoLogger.testCode.log(
         "[P1] ✓ Purchase history page reachable (filter UI not yet implemented in frontend)",
       );
-      console.log(
+      await demoLogger.testCode.log(
         "[P1] ℹ️  Note: Filter functionality requires completed purchases after webhook simulation",
       );
     });
@@ -351,6 +353,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/purchase-points`,
         SELECTORS.purchasePoints.page,
       );
@@ -367,10 +370,17 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
+      // The confirming panel polls the attempt every 2s while Pending, so
+      // offline kills the in-flight/next poll. Wait for that concrete
+      // failure (registered BEFORE going offline so it cannot be missed)
+      // instead of a fixed delay, then restore and require recovery.
+      const pollFailure = page.waitForEvent("requestfailed", {
+        predicate: (req) =>
+          /\/api\/bill\/purchase\/payment-attempts\//.test(req.url()),
+        timeout: 15000,
+      });
       await page.context().setOffline(true);
-
-      // Wait a bit for offline mode to take effect
-      await page.waitForTimeout(2000);
+      await pollFailure;
 
       await page.context().setOffline(false);
 
@@ -380,7 +390,9 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
-      console.log("[P1] ✓ Network error handling verified (polling recovers)");
+      await demoLogger.testCode.log(
+        "[P1] ✓ Network error handling verified (polling recovers)",
+      );
     });
 
     await test.step("[P1] User: Corrupted localStorage State", async () => {
@@ -393,6 +405,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
           `/${REALM_ID}/user/points`,
           SELECTORS.pointsUser.page,
       );
@@ -405,6 +418,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await ensureAppPageSession(
         page,
         loginPage,
+        demoLogger,
         `/${REALM_ID}/user/purchase-points`,
         SELECTORS.purchasePoints.page,
       );
@@ -415,14 +429,14 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.page),
       ).toBeVisible();
 
-      const storageState = await page.evaluate(() => {
-        return localStorage.getItem("cas-purchase-flow");
-      });
-
-      console.log("[P1] ✓ Corrupted localStorage handled gracefully");
+      await demoLogger.testCode.log(
+        "[P1] ✓ Corrupted localStorage handled gracefully",
+      );
     });
 
-    console.log("All comprehensive scenarios completed successfully!");
+    await demoLogger.testCode.log(
+      "All comprehensive scenarios completed successfully!",
+    );
   });
 });
 
@@ -462,6 +476,7 @@ async function readPersistedAttemptId(page: Page): Promise<string | null> {
 async function ensureAppPageSession(
   page: Page,
   loginPage: LoginPage,
+  demoLogger: UnifiedLogger,
   url: string,
   settledSelector: string,
 ): Promise<void> {
@@ -490,7 +505,7 @@ async function ensureAppPageSession(
     );
   }
 
-  console.log(
+  await demoLogger.testCode.log(
     `[Session] Browser session lost mid-test (redirected to login); re-authenticating ${USER_EMAIL}`,
   );
   await loginPage.loginAsUser(USER_EMAIL, "password", REALM_ID);
@@ -517,7 +532,8 @@ async function gotoPurchaseBounce(page: Page, url: string): Promise<void> {
         /interrupted by another navigation/i.test(message) ||
         /ERR_ABORTED|chrome-error/i.test(message);
       if (attempt < 3 && isNavigationRace) {
-        await page.waitForTimeout(200);
+        // Node-side settle (page.waitForTimeout is a P0 lint violation here).
+        await new Promise((resolve) => setTimeout(resolve, 200));
         continue;
       }
       throw error;

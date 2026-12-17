@@ -99,6 +99,11 @@ pub mod creem_unprocessed_retry_scenarios;
 // User Story: US-WC-001, US-WC-002
 pub mod webhook_compensation_scenarios;
 
+// Webhook compensation tombstone scenario tests
+// Covers: cross-realm / cleaned-up events must tombstone (processed=true +
+//         Ok) instead of retrying forever on every sweep
+pub mod webhook_compensation_tombstone_scenarios;
+
 // Async payment points strategy scenario tests
 // User Story: US-AP-001, US-AP-002
 pub mod async_payment_points_strategy_scenarios;

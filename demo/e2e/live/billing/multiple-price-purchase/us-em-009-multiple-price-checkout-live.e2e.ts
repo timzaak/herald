@@ -70,10 +70,12 @@
  *     disambiguation is the WHY this test exists.
  */
 
+import { type APIRequestContext } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, requireStripePayment } from '../../../secrets/env'
 import { seedStripeConfig } from '../../../secrets/realm-seed'
 import { loginAsAdmin } from '../../../helpers/auth'
+import { createAdminBearerContext } from '../../../helpers/billing/bucket-helpers'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
 import { SELECTORS } from '../../../selectors'
 import {
@@ -105,6 +107,17 @@ let annualMappingId: string | null = null
 let monthlyMappingId: string | null = null
 
 test.describe('[Live][Billing Multiple-Price] US-EM-009 / US-EM-008 multi-price purchase + price-level grant', () => {
+  // Real Stripe checkout + webhook-driven grant assertions exceed the default
+  // 120s per-test budget.
+  test.describe.configure({ timeout: 300_000 })
+  // Bearer context is built inside the test body (after UI login); tracked
+  // here so afterEach can dispose it on any failure path — createAdminBearerContext
+  // MUST be disposed by its caller (helper contract).
+  let activeAdminRequest: APIRequestContext | null = null
+  test.afterEach(async () => {
+    await activeAdminRequest?.dispose().catch(() => {})
+    activeAdminRequest = null
+  })
   test.beforeAll(async () => {
     // Fail loud if Stripe creds are absent (live dependency).
     requireStripePayment()
@@ -149,8 +162,14 @@ test.describe('[Live][Billing Multiple-Price] US-EM-009 / US-EM-008 multi-price 
       await loginAsAdmin(page, { realmId: REALM_ID })
     })
 
+    // Admin/billing APIs read only the Authorization: Bearer header (cookie
+    // sessions were removed), so build a bearer-authenticated request context
+    // for every API call in this test.
+    activeAdminRequest = await createAdminBearerContext(page, REALM_ID)
+    const apiRequest = activeAdminRequest
+
     await test.step('And Stripe credentials are seeded for realm-001', async () => {
-      await seedStripeConfig(page.request, REALM_ID, {
+      await seedStripeConfig(apiRequest, REALM_ID, {
         publishableKey: secrets.stripe.publishableKey!,
         secretKey: secrets.stripe.secretKey!,
         // webhookSecret may be absent — grant step is conditional on it.
@@ -159,15 +178,15 @@ test.describe('[Live][Billing Multiple-Price] US-EM-009 / US-EM-008 multi-price 
     })
 
     await test.step('And the multi-price product is synced into Herald (two price-level mapping rows)', async () => {
-      const syncResp = await page.request.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+      const syncResp = await apiRequest.post(
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: MULTI_PRICE_PAYMENT_PROVIDER } },
       )
       expect(syncResp.ok(), `sync failed: ${await syncResp.text().catch(() => '')}`).toBeTruthy()
 
       // Locate the two price-level mapping rows that carry our real price ids.
-      const mappingsResp = await page.request.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=${MULTI_PRICE_PAYMENT_PROVIDER}`,
+      const mappingsResp = await apiRequest.get(
+        `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=${MULTI_PRICE_PAYMENT_PROVIDER}`,
       )
       expect(mappingsResp.ok()).toBeTruthy()
       const body = await mappingsResp.json()
@@ -204,8 +223,8 @@ test.describe('[Live][Billing Multiple-Price] US-EM-009 / US-EM-008 multi-price 
       // to the allowed charset.
       const keySuffix = createdProductId!.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(-12)
       const liveSharedKey = `pro-plan-${keySuffix}`
-      const batchResp = await page.request.put(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/batch`,
+      const batchResp = await apiRequest.put(
+        `${BASE_URL}/api/bill/entitlement-mappings/batch`,
         {
           data: {
             paymentProvider: MULTI_PRICE_PAYMENT_PROVIDER,
@@ -241,12 +260,12 @@ test.describe('[Live][Billing Multiple-Price] US-EM-009 / US-EM-008 multi-price 
     })
 
     await test.step('And a client app exists for the realm (clients.view path)', async () => {
-      const listResp = await page.request.get(`${BASE_URL}/api/client/${REALM_ID}`)
+      const listResp = await apiRequest.get(`${BASE_URL}/api/client`)
       expect(listResp.ok(), `client list failed: ${await listResp.text().catch(() => '')}`).toBeTruthy()
       const body = await listResp.json()
       const apps = body.items ?? body
       if (!Array.isArray(apps) || apps.length === 0) {
-        const createResp = await page.request.post(`${BASE_URL}/api/client/${REALM_ID}`, {
+        const createResp = await apiRequest.post(`${BASE_URL}/api/client`, {
           data: {
             clientId: `live-multi-price-${Date.now()}`,
             name: 'Live Multi-Price Test App',
@@ -280,23 +299,35 @@ test.describe('[Live][Billing Multiple-Price] US-EM-009 / US-EM-008 multi-price 
       })
       expect(
         checkoutResponse.ok(),
-        `create-payment-attempt/checkout failed: ${await checkoutResponse.text().catch(() => '')}`,
+        `create-payment-attempt/checkout failed (status ${checkoutResponse.status()})`,
       ).toBeTruthy()
+      // The response BODY is unreadable in this flow: the frontend starts the
+      // hosted-checkout redirect while the body is still streaming, so Chromium
+      // evicts it — every .json()/.text() throws "No resource with given
+      // identifier found", even when read in the response-arrival microtask.
+      // The UI-created session is instead proven by the browser landing on the
+      // hosted checkout page; the checkout URL is captured from the page.
+      // Stripe hosted checkout URLs come in two shapes: /c/pay/ (classic) and
+      // /g/pay/ (guacamole) — accept both. The URL is POLLED, never
+      // waitForURL'd: the same-tab redirect races the page lifecycle — when
+      // the navigation's domcontentloaded fires between a url() check and
+      // waitForURL's subscription, waitForURL waits for a second lifecycle
+      // event that never comes (observed in us-pu-006: page already at
+      // /g/pay/, waitForURL timing out).
+      await expect
+        .poll(async () => /checkout\.stripe\.com\/[cg]\/pay\//.test(page.url()), {
+          timeout: 30000,
+        })
+        .toBe(true)
     })
 
     let checkoutUrl: string | null = null
     let checkoutSessionId: string | null = null
     await test.step('Then the checkout response references a real Stripe session', async () => {
-      const checkoutBody = await checkoutResponse!.json()
-      // The create-payment-attempt response (CreatePaymentAttemptResponse)
-      // carries the redirect URL nested under `paymentContext.stripeCheckoutUrl`
-      // (Stripe) / `paymentContext.creemCheckoutUrl` (Creem), not at the top
-      // level. The top-level `checkoutUrl` shape belongs to a different
-      // backend type (CreateCheckoutResponse) not used by this flow.
-      checkoutUrl =
-        checkoutBody?.paymentContext?.stripeCheckoutUrl ??
-        checkoutBody?.paymentContext?.creemCheckoutUrl ??
-        null
+      // The page's final URL IS the hosted checkout URL the backend issued
+      // (paymentContext.stripeCheckoutUrl, returned verbatim from Stripe's
+      // session `url` — infra-stripe/src/client.rs).
+      checkoutUrl = page.url()
       expect(checkoutUrl, 'expected a checkout URL in the response').toBeTruthy()
       // Extract the Stripe session id (cs_live_... or cs_test_...) from the
       // checkout URL. The backend returns Stripe's session `url` verbatim

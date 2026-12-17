@@ -49,11 +49,13 @@
  * Fails loud when credentials are absent.
  */
 
-import { type APIRequestContext, type Frame, type Locator, type Page } from '@playwright/test'
+import { type APIRequestContext, type Page } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, requireStripePayment } from '../../../secrets/env'
 import { seedStripeConfig } from '../../../secrets/realm-seed'
 import { createAdminBearerContext } from '../../../helpers/billing/bucket-helpers'
+import { fillStripeCardAndSubmit, waitForStripePaymentIframe } from '../../../helpers/billing/stripe-checkout-helpers'
+import { applyHostedCheckoutBrowserProxy } from '../../../helpers/billing/hosted-checkout-proxy'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
 import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
 
@@ -61,36 +63,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
 const ENTITLEMENT_KEY = 'herald-live-stripe-entitlement'
 
-type SearchRoot = Page | Frame
-
-async function findVisibleCheckoutControl(
-  page: Page,
-  label: string,
-  selectors: Array<(root: SearchRoot) => Locator>,
-): Promise<Locator> {
-  const roots: SearchRoot[] = [page, ...page.frames()]
-
-  for (const root of roots) {
-    for (const selector of selectors) {
-      const locator = selector(root).first()
-      if (await locator.isVisible({ timeout: 1000 }).catch(() => false)) {
-        return locator
-      }
-    }
-  }
-
-  const frames = page.frames()
-    .map((frame) => `- name="${frame.name()}" url="${frame.url()}"`)
-    .join('\n')
-  const title = await page.title().catch(() => '<unavailable>')
-
-  throw new Error(
-    `Stripe checkout ${label} control not found.\n` +
-      `Current URL: ${page.url()}\n` +
-      `Page title: ${title}\n` +
-      `Frames:\n${frames || '- <none>'}`,
-  )
-}
+// This file drives checkout.stripe.com — honor DEMO_BROWSER_PROXY like the
+// Creem live files do (no-op when the env var is unset).
+applyHostedCheckoutBrowserProxy(test)
 
 /**
  * Get the admin user's wallet from the points API.
@@ -115,7 +90,7 @@ async function getAdminWallet(
 
   // Use single-user endpoint which auto-creates the wallet if missing
   const walletResp = await request.get(
-    `${BASE_URL}/api/points/${REALM_ID}/wallets/${userId}`,
+    `${BASE_URL}/api/points/wallets/${userId}`,
   )
   expect(walletResp.ok(), `Failed to get wallet: ${await walletResp.text().catch(() => '')}`).toBeTruthy()
   return await walletResp.json()
@@ -174,7 +149,7 @@ async function pollForBalanceStable(page: Page, request: APIRequestContext, time
 
 /** Find or create a client app and return its UUID. */
 async function ensureClientApp(request: import('@playwright/test').APIRequestContext): Promise<string> {
-  const listResp = await request.get(`${BASE_URL}/api/client/${REALM_ID}`)
+  const listResp = await request.get(`${BASE_URL}/api/client`)
   if (listResp.ok()) {
     const body = await listResp.json()
     const apps = body.items ?? body
@@ -183,7 +158,7 @@ async function ensureClientApp(request: import('@playwright/test').APIRequestCon
     }
   }
 
-  const createResp = await request.post(`${BASE_URL}/api/client/${REALM_ID}`, {
+  const createResp = await request.post(`${BASE_URL}/api/client`, {
     data: {
       clientId: `live-test-stripe-${Date.now()}`,
       name: 'Live Stripe Test App',
@@ -209,7 +184,7 @@ async function createPaymentAttemptAndGetCheckoutUrl(
   mappingId: string,
 ): Promise<{ attemptId: string; checkoutUrl: string }> {
   const resp = await request.post(
-    `${BASE_URL}/api/bill/${REALM_ID}/purchase/payment-attempts`,
+    `${BASE_URL}/api/bill/purchase/payment-attempts`,
     {
       headers: { 'Content-Type': 'application/json' },
       data: {
@@ -245,7 +220,7 @@ async function waitForStripeInvoice(
 
   while (Date.now() - startTime < timeout) {
     const resp = await request.get(
-      `${BASE_URL}/api/bill/${REALM_ID}/invoices?provider=stripe`,
+      `${BASE_URL}/api/bill/invoices?provider=stripe`,
     )
     if (resp.ok()) {
       const body = await resp.json()
@@ -276,7 +251,7 @@ async function waitForStripeInvoice(
  */
 async function getExistingStripeInvoiceExternalIds(request: APIRequestContext): Promise<Set<string>> {
   const ids = new Set<string>()
-  const resp = await request.get(`${BASE_URL}/api/bill/${REALM_ID}/invoices?provider=stripe`)
+  const resp = await request.get(`${BASE_URL}/api/bill/invoices?provider=stripe`)
   if (resp.ok()) {
     const body = await resp.json()
     const items = body.data ?? body.items ?? body
@@ -305,7 +280,7 @@ async function waitForNewStripeInvoice(
   const maxDelay = 3000
 
   while (Date.now() - startTime < timeout) {
-    const resp = await request.get(`${BASE_URL}/api/bill/${REALM_ID}/invoices?provider=stripe`)
+    const resp = await request.get(`${BASE_URL}/api/bill/invoices?provider=stripe`)
     if (resp.ok()) {
       const body = await resp.json()
       const items = body.data ?? body.items ?? body
@@ -329,6 +304,10 @@ async function waitForNewStripeInvoice(
 }
 
 test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout payment attempt', () => {
+  // Real hosted checkout: iframe hydration (45s) + digit-by-digit fills +
+  // payment processing + redirect + webhook-driven polls exceed the default
+  // 120s per-test budget.
+  test.describe.configure({ timeout: 300_000 })
 
   test.beforeEach(async ({ page, demoLogger }) => {
     requireStripePayment()
@@ -354,7 +333,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     // Cleanup stale entitlement mappings from previous runs
     try {
       const mappingsResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings`,
+        `${BASE_URL}/api/bill/entitlement-mappings`,
       )
       if (mappingsResp.ok()) {
         const body = await mappingsResp.json()
@@ -363,7 +342,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
           for (const m of items) {
             if (m.entitlementKey === ENTITLEMENT_KEY) {
               await apiRequest.patch(
-                `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/${m.id}`,
+                `${BASE_URL}/api/bill/entitlement-mappings/${m.id}`,
                 { data: { entitlementKey: `stale-${ENTITLEMENT_KEY}-${Date.now()}`, enabled: false } },
               )
               console.log(`[cleanup] Reset stale mapping ${m.id}`)
@@ -383,7 +362,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       const apiRequest = await createAdminBearerContext(page, REALM_ID)
       for (const key of ['publishable_key', 'api_key', 'webhook_secret']) {
         const resp = await apiRequest.delete(
-          `${BASE_URL}/api/configs/${REALM_ID}/stripe/${key}`,
+          `${BASE_URL}/api/configs/stripe/${key}`,
         )
         demoLogger.testCode.log(`[Live] ✓ Stripe ${key} cleanup delete: ${resp.status()}`)
       }
@@ -398,7 +377,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('Given Stripe config is seeded', async () => {
       const providersResponse = await apiRequest.get(
-        `${BASE_URL}/api/third/pay/${REALM_ID}/providers`,
+        `${BASE_URL}/api/bill/providers`,
       )
       expect(providersResponse.ok()).toBeTruthy()
       const providers = await providersResponse.json()
@@ -407,7 +386,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('When syncing Stripe provider products', async () => {
       const syncResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
@@ -417,7 +396,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('Then find the Stripe product mapping and configure entitlement key', async () => {
       const mappingsResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=stripe`,
+        `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
       expect(mappingsResp.ok()).toBeTruthy()
       const body = await mappingsResp.json()
@@ -431,7 +410,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       console.log(`[live] Found mapping: ${JSON.stringify(targetMapping)}`)
 
       const patchResp = await apiRequest.patch(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/${targetMapping.id}`,
+        `${BASE_URL}/api/bill/entitlement-mappings/${targetMapping.id}`,
         {
           data: {
             entitlementKey: ENTITLEMENT_KEY,
@@ -450,7 +429,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('And verify Stripe API key is accepted by listing providers', async () => {
       const providersResponse = await apiRequest.get(
-        `${BASE_URL}/api/third/pay/${REALM_ID}/providers`,
+        `${BASE_URL}/api/bill/providers`,
       )
       expect(providersResponse.ok()).toBeTruthy()
       const providersBody = await providersResponse.json()
@@ -468,14 +447,14 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Given an entitlement mapping is configured', async () => {
       // Sync provider products
       const syncResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
       // Find and configure the mapping
       const mappingsResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=stripe`,
+        `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
       expect(mappingsResp.ok()).toBeTruthy()
       const body = await mappingsResp.json()
@@ -488,7 +467,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
       if (targetMapping.entitlementKey !== ENTITLEMENT_KEY || !targetMapping.enabled) {
         const patchResp = await apiRequest.patch(
-          `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/${targetMapping.id}`,
+          `${BASE_URL}/api/bill/entitlement-mappings/${targetMapping.id}`,
           {
             data: {
               entitlementKey: ENTITLEMENT_KEY,
@@ -513,6 +492,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       console.log(`[live] Stripe checkout URL: ${checkoutUrl}`)
 
       await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await waitForStripePaymentIframe(page)
       console.log(`[live] Navigated to Stripe checkout page: ${page.url()}`)
 
       await page.screenshot({ path: 'test-results/stripe-checkout-page.png' })
@@ -521,44 +501,9 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Then fill test card and submit payment', async () => {
       await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      const cardInput = await findVisibleCheckoutControl(page, 'card number', [
-        (root) => root.locator('input[name="cardNumber"]'),
-        (root) => root.locator('input[autocomplete*="cc-number"]'),
-        (root) => root.getByLabel(/card number/i),
-        (root) => root.getByPlaceholder(/4242|card|number/i),
-      ])
-      await cardInput.fill('4242424242424242')
-
-      const expiryInput = await findVisibleCheckoutControl(page, 'expiry', [
-        (root) => root.locator('input[name="cardExpiry"]'),
-        (root) => root.locator('input[autocomplete*="cc-exp"]'),
-        (root) => root.getByLabel(/expiry|expiration/i),
-        (root) => root.getByPlaceholder(/MM|YY|expiry/i),
-      ])
-      await expiryInput.fill('1234')
-
-      const cvcInput = await findVisibleCheckoutControl(page, 'CVC', [
-        (root) => root.locator('input[name="cardCvc"]'),
-        (root) => root.locator('input[autocomplete*="cc-csc"]'),
-        (root) => root.getByLabel(/cvc|cvv|security/i),
-        (root) => root.getByPlaceholder(/CVC|CVV|security/i),
-      ])
-      await cvcInput.fill('123')
-
-      const nameInput = await findVisibleCheckoutControl(page, 'cardholder name', [
-        (root) => root.getByLabel(/cardholder name/i),
-        (root) => root.getByPlaceholder(/full name on card/i),
-      ])
-      await nameInput.fill('Test User')
-      await nameInput.blur()
-      await page.waitForTimeout(1000)
+      await fillStripeCardAndSubmit(page)
 
       await page.screenshot({ path: 'test-results/stripe-checkout-filled.png' })
-
-      const submitButton = page.getByRole('button', { name: /pay|subscribe/i }).last()
-      await expect(submitButton).toBeVisible({ timeout: 5000 })
-      await submitButton.scrollIntoViewIfNeeded()
-      await submitButton.click()
       await page.waitForTimeout(5000)
 
       console.log('[live] Payment submitted, waiting for result...')
@@ -611,14 +556,14 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Given an entitlement mapping is configured with a points grant rule', async () => {
       // Sync provider products
       const syncResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
       // Find and configure the mapping
       const mappingsResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=stripe`,
+        `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
       expect(mappingsResp.ok()).toBeTruthy()
       const body = await mappingsResp.json()
@@ -633,7 +578,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       // ships with enabled buckets (e.g. `primary-pool`); pick the first
       // enabled one's id dynamically — never hardcode a UUID.
       const bucketsResp = await apiRequest.get(
-        `${BASE_URL}/api/realms/${REALM_ID}/billing/credit-buckets`,
+        `${BASE_URL}/api/bill/credit-buckets`,
       )
       expect(
         bucketsResp.ok(),
@@ -663,7 +608,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       // mapping left without a rule by a previous run that only set the
       // entitlementKey + enabled).
       const patchResp = await apiRequest.patch(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/${targetMapping.id}`,
+        `${BASE_URL}/api/bill/entitlement-mappings/${targetMapping.id}`,
         {
           data: {
             entitlementKey: ENTITLEMENT_KEY,
@@ -701,6 +646,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       console.log(`[live-s6] Stripe checkout URL: ${checkoutUrl}`)
 
       await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await waitForStripePaymentIframe(page)
       console.log(`[live-s6] Navigated to Stripe checkout page: ${page.url()}`)
 
       await page.screenshot({ path: 'test-results/stripe-s6-checkout-page.png' })
@@ -709,46 +655,9 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('And filling test card and submitting payment', async () => {
       await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      const cardInput = await findVisibleCheckoutControl(page, 'card number', [
-        (root) => root.locator('input[name="cardNumber"]'),
-        (root) => root.locator('input[autocomplete*="cc-number"]'),
-        (root) => root.getByLabel(/card number/i),
-        (root) => root.getByPlaceholder(/4242|card|number/i),
-      ])
-      await cardInput.fill('4242424242424242')
-
-      const expiryInput = await findVisibleCheckoutControl(page, 'expiry', [
-        (root) => root.locator('input[name="cardExpiry"]'),
-        (root) => root.locator('input[autocomplete*="cc-exp"]'),
-        (root) => root.getByLabel(/expiry|expiration/i),
-        (root) => root.getByPlaceholder(/MM|YY|expiry/i),
-      ])
-      await expiryInput.fill('1234')
-
-      const cvcInput = await findVisibleCheckoutControl(page, 'CVC', [
-        (root) => root.locator('input[name="cardCvc"]'),
-        (root) => root.locator('input[autocomplete*="cc-csc"]'),
-        (root) => root.getByLabel(/cvc|cvv|security/i),
-        (root) => root.getByPlaceholder(/CVC|CVV|security/i),
-      ])
-      await cvcInput.fill('123')
-
-      const nameInput = await findVisibleCheckoutControl(page, 'cardholder name', [
-        (root) => root.getByLabel(/cardholder name/i),
-        (root) => root.getByPlaceholder(/full name on card/i),
-      ])
-      await nameInput.fill('Test User')
-      await nameInput.blur()
-
-      // Wait for Stripe to validate the field
-      await page.waitForTimeout(1000)
+      await fillStripeCardAndSubmit(page)
 
       await page.screenshot({ path: 'test-results/stripe-s6-checkout-filled.png' })
-
-      const submitButton = page.getByRole('button', { name: /pay|subscribe/i }).last()
-      await expect(submitButton).toBeVisible({ timeout: 5000 })
-      await submitButton.scrollIntoViewIfNeeded()
-      await submitButton.click()
       await page.waitForTimeout(5000)
 
       console.log('[live-s6] Payment submitted, waiting for result...')
@@ -806,21 +715,20 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       // and the local status is updated by the subsequent Stripe webhook
       // (customer.subscription.deleted), NOT by this call.
       //
-      // KNOWN BLOCKER: subscriptions created via the internal fulfill path
-      // (fulfillment_service.rs) carry client_app_id = None, and the Stripe
-      // checkout metadata writes the mapping id into herald_client_app_id
-      // (purchase_service.rs passes target_id as client_app_id). Both leave
-      // find_subscription_by_client_app_id unable to resolve the subscription,
-      // so this route returns 404. The cancel route itself is correct; the gap
-      // is in the client_app_id data lineage, tracked separately.
-      //
-      // This step verifies the route is wired and reachable (not 404-route).
-      // A 404 here means the data blocker above still applies.
+      // Expected rejections for this admin-console token on a user self-service
+      // route (both prove the route is wired and its authorization works):
+      //   - 403 "token is bound to a different Client App": the admin console
+      //     session token belongs to the console's own client app, not the
+      //     purchased app. Only a browser token for THAT client app may cancel.
+      //   - 404: subscriptions created via the internal fulfill path carry
+      //     client_app_id = None, so find_subscription_by_client_app_id cannot
+      //     resolve them (legacy data-lineage blocker, tracked separately).
+      // Any other status (401/500) indicates a real route defect.
       clientAppId = await ensureClientApp(apiRequest)
       console.log(`[live-s6] Client App ID: ${clientAppId}`)
 
       const cancelResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/client/${clientAppId}/subscription/cancel`,
+        `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
         {
           data: {
             cancelAtPeriodEnd: false,
@@ -838,21 +746,19 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
         await page.screenshot({ path: 'test-results/stripe-s6-after-cancel.png' })
         console.log(`[live-s6] Cancel submitted to provider: ${cancelBody.message}`)
       } else {
-        // 404 is the expected outcome until the client_app_id data lineage is
-        // fixed. Any other status (401/403/500) indicates a real route defect.
         expect(
-          cancelResp.status(),
-          `expected 404 (known client_app_id blocker) but got ${cancelResp.status()}: ${await cancelResp.text().catch(() => '')}`,
-        ).toBe(404)
-        console.log('[live-s6] Cancel returned 404 (known client_app_id blocker) — route is wired, data lineage pending')
+          [403, 404],
+          `expected 403 (token bound to another client app) or 404 (client_app_id lineage blocker) but got ${cancelResp.status()}: ${await cancelResp.text().catch(() => '')}`,
+        ).toContain(cancelResp.status())
+        console.log('[live-s6] Cancel rejected as expected — route wired, self-service authorization enforced')
       }
     })
 
     await test.step('Then verify credits changed after cancellation', async () => {
       if (!cancelSucceeded) {
-        // Cancel returned 404 (known client_app_id blocker) — no webhook
+        // Cancel did not reach the provider (403/404 above) — no webhook
         // revoke will arrive, so the post-cancel balance assertion is N/A.
-        console.log('[live-s6] Skipping credit-revoke verification: cancel did not reach the provider (known client_app_id blocker)')
+        console.log('[live-s6] Skipping credit-revoke verification: cancel did not reach the provider (self-service authorization / data lineage)')
         return
       }
 
@@ -893,13 +799,13 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('Given an entitlement mapping is configured', async () => {
       const syncResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
       const mappingsResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=stripe`,
+        `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
       expect(mappingsResp.ok()).toBeTruthy()
       const body = await mappingsResp.json()
@@ -912,7 +818,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
       if (targetMapping.entitlementKey !== ENTITLEMENT_KEY || !targetMapping.enabled) {
         const patchResp = await apiRequest.patch(
-          `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/${targetMapping.id}`,
+          `${BASE_URL}/api/bill/entitlement-mappings/${targetMapping.id}`,
           {
             data: {
               entitlementKey: ENTITLEMENT_KEY,
@@ -940,45 +846,11 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       console.log(`[live-s7] Stripe checkout URL: ${checkoutUrl}`)
 
       await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await waitForStripePaymentIframe(page)
 
       await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      const cardInput = await findVisibleCheckoutControl(page, 'card number', [
-        (root) => root.locator('input[name="cardNumber"]'),
-        (root) => root.locator('input[autocomplete*="cc-number"]'),
-        (root) => root.getByLabel(/card number/i),
-        (root) => root.getByPlaceholder(/4242|card|number/i),
-      ])
-      await cardInput.fill('4242424242424242')
-
-      const expiryInput = await findVisibleCheckoutControl(page, 'expiry', [
-        (root) => root.locator('input[name="cardExpiry"]'),
-        (root) => root.locator('input[autocomplete*="cc-exp"]'),
-        (root) => root.getByLabel(/expiry|expiration/i),
-        (root) => root.getByPlaceholder(/MM|YY|expiry/i),
-      ])
-      await expiryInput.fill('1234')
-
-      const cvcInput = await findVisibleCheckoutControl(page, 'CVC', [
-        (root) => root.locator('input[name="cardCvc"]'),
-        (root) => root.locator('input[autocomplete*="cc-csc"]'),
-        (root) => root.getByLabel(/cvc|cvv|security/i),
-        (root) => root.getByPlaceholder(/CVC|CVV|security/i),
-      ])
-      await cvcInput.fill('123')
-
-      const nameInput = await findVisibleCheckoutControl(page, 'cardholder name', [
-        (root) => root.getByLabel(/cardholder name/i),
-        (root) => root.getByPlaceholder(/full name on card/i),
-      ])
-      await nameInput.fill('Test User')
-      await nameInput.blur()
-      await page.waitForTimeout(1000)
-
-      const submitButton = page.getByRole('button', { name: /pay|subscribe/i }).last()
-      await expect(submitButton).toBeVisible({ timeout: 5000 })
-      await submitButton.scrollIntoViewIfNeeded()
-      await submitButton.click()
+      await fillStripeCardAndSubmit(page)
       await page.waitForTimeout(5000)
 
       console.log('[live-s7] Payment submitted')
@@ -1028,7 +900,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('And invoice detail endpoint returns full response', async () => {
       const invoice = await waitForStripeInvoice(apiRequest, 10000)
       const detailResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/invoices/${invoice.id}`,
+        `${BASE_URL}/api/bill/invoices/${invoice.id}`,
       )
       expect(detailResp.ok(), `Detail fetch failed: ${await detailResp.text().catch(() => '')}`).toBeTruthy()
 
@@ -1053,7 +925,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       const invoice = await waitForStripeInvoice(apiRequest, 10000)
 
       const stripeOnly = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/invoices?provider=stripe`,
+        `${BASE_URL}/api/bill/invoices?provider=stripe`,
       )
       expect(stripeOnly.ok(), `provider=stripe filter failed: ${await stripeOnly.text().catch(() => '')}`).toBeTruthy()
       const stripeBody = await stripeOnly.json()
@@ -1069,7 +941,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
       // Negative isolation: provider=manual must NOT include the stripe invoice.
       const manualOnly = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/invoices?provider=manual`,
+        `${BASE_URL}/api/bill/invoices?provider=manual`,
       )
       if (manualOnly.ok()) {
         const manualBody = await manualOnly.json()
@@ -1087,7 +959,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Cleanup: cancel subscription if created', async () => {
       try {
         const cancelResp = await apiRequest.post(
-          `${BASE_URL}/api/bill/${REALM_ID}/client/${clientAppId}/subscription/cancel`,
+          `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
           { data: { cancelAtPeriodEnd: false } },
         )
         console.log(`[live-s7] Cleanup cancel: ${cancelResp.status()}`)
@@ -1115,13 +987,13 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('Given a paid Stripe subscription invoice exists', async () => {
       const syncResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
       const mappingsResp = await apiRequest.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=stripe`,
+        `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
       expect(mappingsResp.ok()).toBeTruthy()
       const body = await mappingsResp.json()
@@ -1132,7 +1004,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
       if (targetMapping.entitlementKey !== ENTITLEMENT_KEY || !targetMapping.enabled) {
         const patchResp = await apiRequest.patch(
-          `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/${targetMapping.id}`,
+          `${BASE_URL}/api/bill/entitlement-mappings/${targetMapping.id}`,
           {
             data: {
               entitlementKey: ENTITLEMENT_KEY,
@@ -1159,44 +1031,10 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       checkoutUrl = url
 
       await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await waitForStripePaymentIframe(page)
       await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      const cardInput = await findVisibleCheckoutControl(page, 'card number', [
-        (root) => root.locator('input[name="cardNumber"]'),
-        (root) => root.locator('input[autocomplete*="cc-number"]'),
-        (root) => root.getByLabel(/card number/i),
-        (root) => root.getByPlaceholder(/4242|card|number/i),
-      ])
-      await cardInput.fill('4242424242424242')
-
-      const expiryInput = await findVisibleCheckoutControl(page, 'expiry', [
-        (root) => root.locator('input[name="cardExpiry"]'),
-        (root) => root.locator('input[autocomplete*="cc-exp"]'),
-        (root) => root.getByLabel(/expiry|expiration/i),
-        (root) => root.getByPlaceholder(/MM|YY|expiry/i),
-      ])
-      await expiryInput.fill('1234')
-
-      const cvcInput = await findVisibleCheckoutControl(page, 'CVC', [
-        (root) => root.locator('input[name="cardCvc"]'),
-        (root) => root.locator('input[autocomplete*="cc-csc"]'),
-        (root) => root.getByLabel(/cvc|cvv|security/i),
-        (root) => root.getByPlaceholder(/CVC|CVV|security/i),
-      ])
-      await cvcInput.fill('123')
-
-      const nameInput = await findVisibleCheckoutControl(page, 'cardholder name', [
-        (root) => root.getByLabel(/cardholder name/i),
-        (root) => root.getByPlaceholder(/full name on card/i),
-      ])
-      await nameInput.fill('Test User')
-      await nameInput.blur()
-      await page.waitForTimeout(1000)
-
-      const submitButton = page.getByRole('button', { name: /pay|subscribe/i }).last()
-      await expect(submitButton).toBeVisible({ timeout: 5000 })
-      await submitButton.scrollIntoViewIfNeeded()
-      await submitButton.click()
+      await fillStripeCardAndSubmit(page)
       await page.waitForTimeout(5000)
 
       await page.waitForURL(/\/billing\/success/, { timeout: 30000 }).catch(() => {})
@@ -1243,7 +1081,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       const startTime = Date.now()
       let detail: any
       while (Date.now() - startTime < 60000) {
-        const r = await apiRequest.get(`${BASE_URL}/api/bill/${REALM_ID}/invoices/${invoice.id}`)
+        const r = await apiRequest.get(`${BASE_URL}/api/bill/invoices/${invoice.id}`)
         if (r.ok()) {
           detail = await r.json()
           if (detail && detail.amountRefunded > 0) break
@@ -1272,7 +1110,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Cleanup: cancel subscription if created', async () => {
       try {
         const cancelResp = await apiRequest.post(
-          `${BASE_URL}/api/bill/${REALM_ID}/client/${clientAppId}/subscription/cancel`,
+          `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
           { data: { cancelAtPeriodEnd: false } },
         )
         console.log(`[live-s8] Cleanup cancel: ${cancelResp.status()}`)

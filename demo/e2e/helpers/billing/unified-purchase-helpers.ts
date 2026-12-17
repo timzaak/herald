@@ -352,7 +352,7 @@ async function initiateInAppProcessingPurchaseFlow(
  * attempts. Same pattern as support-paywall-purchase-grant-demo.e2e.ts's
  * gotoWithInterruptRetry.
  */
-async function gotoAppPageWithInterruptRetry(page: Page, url: string): Promise<void> {
+export async function gotoAppPageWithInterruptRetry(page: Page, url: string): Promise<void> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       await page.goto(url)

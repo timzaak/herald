@@ -40,7 +40,7 @@
  *
  * Purchase entry point (resolved from backend source, NOT the deprecated
  * /client/{id}/checkout path used by the older US-PU-006 live tests):
- *   POST /api/bill/{realmId}/purchase/payment-attempts
+ *   POST /api/bill/purchase/payment-attempts
  *     body: { targetType:'entitlement_mapping', targetId, paymentProvider:'stripe' }
  *     resp: { id, paymentContext: { stripeCheckoutUrl } }
  *   (backend/api-billing/src/purchase_handlers.rs:33-69; frontend consumes the
@@ -49,15 +49,19 @@
  * Role-grant config dimension (design §5.2):
  *   The single-mapping PATCH (UpdateEntitlementMappingRequest) does NOT accept
  *   `grantedRoleIds`; only the BATCH PUT (PriceMappingUpdate) does. So we
- *   configure the grant via PUT /api/bill/{realmId}/entitlement-mappings/batch.
+ *   configure the grant via PUT /api/bill/entitlement-mappings/batch.
  *   (backend/api-billing/src/types.rs:314 PriceMappingUpdate.granted_role_ids.)
  */
 
-import { type Frame, type Locator, type Page } from '@playwright/test'
+import { type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, requireStripeOneTimePayment } from '../../../secrets/env'
 import { seedStripeConfig } from '../../../secrets/realm-seed'
-import { loginAsAdmin } from '../../../helpers/auth'
+import { createBearerApiContext, loginAsAdmin, loginWithCredentials } from '../../../helpers/auth'
+import { createAdminBearerContext } from '../../../helpers/billing/bucket-helpers'
+import { fillStripeCardAndSubmit, waitForStripePaymentIframe } from '../../../helpers/billing/stripe-checkout-helpers'
+import { gotoAppPageWithInterruptRetry } from '../../../helpers/billing/unified-purchase-helpers'
+import { hostedCheckoutProxyContextOptions } from '../../../helpers/billing/hosted-checkout-proxy'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
 import { makeExtApiRequest } from '../../../helpers/ext-api-helper'
 import {
@@ -85,49 +89,13 @@ const CHECK_RULE = { resource: 'billing', action: 'view' }
 // key bound to it avoids the cross-client-app scope guard in /permission/check.
 const ADMIN_API_CLIENT_ID = 'admin-api-client'
 
-type SearchRoot = Page | Frame
-
-/**
- * Resolve a Stripe checkout input field across the page and any iframe
- * (Stripe Elements render in nested frames). Mirrors the US-PU-006 live helper.
- */
-async function findVisibleCheckoutControl(
-  page: Page,
-  label: string,
-  selectors: Array<(root: SearchRoot) => Locator>,
-): Promise<Locator> {
-  const roots: SearchRoot[] = [page, ...page.frames()]
-
-  for (const root of roots) {
-    for (const selector of selectors) {
-      const locator = selector(root).first()
-      if (await locator.isVisible({ timeout: 1000 }).catch(() => false)) {
-        return locator
-      }
-    }
-  }
-
-  const frames = page
-    .frames()
-    .map((frame) => `- name="${frame.name()}" url="${frame.url()}"`)
-    .join('\n')
-  const title = await page.title().catch(() => '<unavailable>')
-
-  throw new Error(
-    `Stripe checkout ${label} control not found.\n` +
-      `Current URL: ${page.url()}\n` +
-      `Page title: ${title}\n` +
-      `Frames:\n${frames || '- <none>'}`,
-  )
-}
-
 /**
  * Create (idempotent) a non-builtin role in the realm and return its id.
  * Built-in roles are excluded from the grant selector / cannot carry arbitrary
  * permission bindings reliably, so the live test provisions its own.
  */
 async function ensureRoleAndGetId(request: import('@playwright/test').APIRequestContext): Promise<string> {
-  const listResp = await request.get(`${API_BASE_URL}/api/roles/${REALM_ID}/define`)
+  const listResp = await request.get(`${API_BASE_URL}/api/roles/define`)
   expect(listResp.ok(), `list roles failed: ${listResp.status()}`).toBeTruthy()
   const listBody = await listResp.json()
   const roles: { id: string; name: string }[] = Array.isArray(listBody)
@@ -136,7 +104,7 @@ async function ensureRoleAndGetId(request: import('@playwright/test').APIRequest
   const existing = roles.find((r) => r.name === GRANTED_ROLE_NAME)
   if (existing) return existing.id
 
-  const createResp = await request.post(`${API_BASE_URL}/api/roles/${REALM_ID}/define`, {
+  const createResp = await request.post(`${API_BASE_URL}/api/roles/define`, {
     data: {
       name: GRANTED_ROLE_NAME,
       description: 'Granted-on-purchase role for US-PW-003 live test',
@@ -158,7 +126,7 @@ async function bindPermissionToRole(
   roleId: string,
 ): Promise<void> {
   // Resolve the permission id.
-  const permResp = await request.get(`${API_BASE_URL}/api/permission/${REALM_ID}/define`)
+  const permResp = await request.get(`${API_BASE_URL}/api/permission/define`)
   expect(permResp.ok(), `list permissions failed: ${permResp.status()}`).toBeTruthy()
   const permBody = await permResp.json()
   const perms: { id: string; name: string }[] = Array.isArray(permBody)
@@ -174,7 +142,7 @@ async function bindPermissionToRole(
 
   // Assign (idempotent) — a duplicate bind returns 409, which we tolerate.
   const assignResp = await request.post(
-    `${API_BASE_URL}/api/roles/${REALM_ID}/define/${roleId}/permissions`,
+    `${API_BASE_URL}/api/roles/define/${roleId}/permissions`,
     { data: { permissionId: target.id } },
   )
   if (!assignResp.ok() && assignResp.status() !== 409) {
@@ -222,7 +190,7 @@ async function findOneTimeMapping(
   request: import('@playwright/test').APIRequestContext,
 ): Promise<{ id: string; billingType: string }> {
   const resp = await request.get(
-    `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings?paymentProvider=stripe`,
+    `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
   )
   expect(resp.ok(), `list mappings failed: ${resp.status()}`).toBeTruthy()
   const body = await resp.json()
@@ -253,7 +221,7 @@ async function configureGrantOnMapping(
   mappingId: string,
   roleId: string,
 ): Promise<void> {
-  const resp = await request.put(`${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/batch`, {
+  const resp = await request.put(`${BASE_URL}/api/bill/entitlement-mappings/batch`, {
     data: {
       paymentProvider: 'stripe',
       externalProductId: secrets.stripe.onetimeProductId,
@@ -274,16 +242,52 @@ async function configureGrantOnMapping(
 }
 
 /**
- * Read the current logged-in user's session token from the X-Auth cookie. The
- * /permission/check `sessionToken` field takes this value.
+ * Capture the logged-in user's CURRENT access token from the wire: listen for
+ * the page's own authenticated API calls (Bearer header) while opening a
+ * data-heavy console page, then let the post-login token dance settle — the
+ * LAST observed token wins.
+ *
+ * Why not a cookie: since f3b8d48a there is no X-Auth cookie; the token family
+ * lives in the frontend SDK's memory. Why not loginPage.getAccessToken(): the
+ * main-page login goes through helpers/auth.ts (no stored token), and the
+ * token can rotate after login — a token observed on the wire after the dance
+ * settles is valid by construction. Mirrors `captureLiveUserToken` in
+ * regular-user/support-paywall-purchase-grant-demo.e2e.ts.
  */
-async function readSessionToken(page: Page): Promise<string> {
-  const cookies = await page.context().cookies()
-  const auth = cookies.find((c) => c.name === 'X-Auth')
-  if (!auth || !auth.value) {
-    throw new Error('[US-PW-003 live] X-Auth session cookie missing — user not logged in')
+async function captureLiveUserToken(page: Page, url: string): Promise<string> {
+  let liveToken = ''
+  let lastTokenAt = 0
+  const onRequest = (req: import('@playwright/test').Request) => {
+    const auth = req.headers()['authorization'] ?? ''
+    if (auth.startsWith('Bearer ')) {
+      liveToken = auth.slice('Bearer '.length)
+      lastTokenAt = Date.now()
+    }
   }
-  return auth.value
+  page.on('request', onRequest)
+  try {
+    // The caller's waitForURL timeout is swallowed, so the post-payment
+    // redirect chain may still be in flight — use the interrupt-retry goto.
+    // A bare goto here loses the race with "interrupted by another
+    // navigation" (observed on this exact page; that's why the shared helper
+    // exists).
+    await gotoAppPageWithInterruptRetry(page, url)
+    await expect
+      .poll(() => liveToken !== '', { timeout: 10_000 })
+      .toBe(true)
+    // Settle window: the post-login switch/refresh dance may rotate the token
+    // once more shortly after landing — keep overwriting so the LAST wins.
+    // Wait for ~1.5s of wire quiet instead of a fixed sleep (fixed sleeps are
+    // a P0 lint hit); the settle is best-effort — the last token is valid by
+    // construction regardless of whether the quiet window is reached.
+    const settleDeadline = Date.now() + 10_000
+    while (Date.now() - lastTokenAt < 1500 && Date.now() < settleDeadline) {
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  } finally {
+    page.off('request', onRequest)
+  }
+  return liveToken
 }
 
 /**
@@ -291,11 +295,11 @@ async function readSessionToken(page: Page): Promise<string> {
  * This is the REAL purchase entry point (the frontend uses the same call).
  */
 async function createPaymentAttemptAndGetCheckoutUrl(
-  page: Page,
+  request: APIRequestContext,
   mappingId: string,
 ): Promise<{ attemptId: string; checkoutUrl: string }> {
-  const resp = await page.request.post(
-    `${BASE_URL}/api/bill/${REALM_ID}/purchase/payment-attempts`,
+  const resp = await request.post(
+    `${BASE_URL}/api/bill/purchase/payment-attempts`,
     {
       headers: { 'Content-Type': 'application/json' },
       data: {
@@ -316,6 +320,21 @@ async function createPaymentAttemptAndGetCheckoutUrl(
 }
 
 test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants role + RBAC gate', () => {
+  // Real hosted checkout + webhook-driven role grant + RBAC polls exceed the
+  // default 120s per-test budget.
+  test.describe.configure({ timeout: 300_000 })
+  // Buyer browser context, owned per-test and closed in afterEach (see the
+  // Given step for why the buyer is a fresh user in a separate context).
+  let buyerBrowserContext: BrowserContext | null = null
+  // The per-run buyer is deleted in afterEach so live runs don't accumulate
+  // users in the admin realm (created fresh per test below — anti-repeat
+  // gating + clean RBAC baseline; see the Given step).
+  let buyerUserIdForCleanup: string | null = null
+  // One admin bearer context per test: built in beforeEach, reused by the
+  // test body and afterEach cleanup (token lifetime far exceeds one test),
+  // disposed in afterEach. createAdminBearerContext performs a full UI login
+  // per call — building it three times per test wasted seconds on every run.
+  let adminRequest: APIRequestContext | null = null
   test.beforeEach(async ({ page, demoLogger }) => {
     requireStripeOneTimePayment()
 
@@ -326,7 +345,9 @@ test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants
 
     await loginAsAdmin(page, { realmId: REALM_ID })
 
-    await seedStripeConfig(page.request, REALM_ID, {
+    adminRequest = await createAdminBearerContext(page, REALM_ID)
+    const seedRequest = adminRequest
+    await seedStripeConfig(seedRequest, REALM_ID, {
       publishableKey: secrets.stripe.publishableKey!,
       secretKey: secrets.stripe.secretKey!,
       webhookSecret: secrets.stripe.webhookSecret!,
@@ -334,16 +355,37 @@ test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants
     demoLogger.testCode.log('[Live] ✓ Stripe config seeded + admin login')
   })
 
-  test.afterEach(async ({ page, demoLogger }) => {
+  test.afterEach(async ({ demoLogger }) => {
+    // Close the buyer's browser context (its token family stays valid
+    // server-side; only the browser side is released).
+    await buyerBrowserContext?.close().catch(() => {})
+    buyerBrowserContext = null
+
     // Best-effort credential cleanup; non-fatal.
     try {
+      const apiRequest = adminRequest
+      if (!apiRequest) {
+        // beforeEach failed before building the admin context — nothing to clean.
+        demoLogger.testCode.log('[Live] afterEach: no admin context (beforeEach failed early) — config cleanup skipped')
+        return
+      }
       for (const key of ['publishable_key', 'api_key', 'webhook_secret']) {
-        await page.request.delete(`${BASE_URL}/api/configs/${REALM_ID}/stripe/${key}`)
+        await apiRequest.delete(`${BASE_URL}/api/configs/stripe/${key}`)
       }
       demoLogger.testCode.log('[Live] ✓ Stripe config cleanup complete')
+      // Delete the per-run buyer so live runs don't accumulate users in the
+      // admin realm (setup/teardown symmetry with the fresh-buyer creation).
+      if (buyerUserIdForCleanup) {
+        const delResp = await apiRequest.delete(`${BASE_URL}/api/users/${buyerUserIdForCleanup}`)
+        demoLogger.testCode.log(`[Live] ✓ buyer user cleanup delete: ${delResp.status()}`)
+        buyerUserIdForCleanup = null
+      }
     } catch (error) {
       demoLogger.testCode.log(`[Live] ✗ Stripe config cleanup error: ${error}`)
       console.error('[cleanup] Stripe config cleanup error (non-fatal):', error)
+    } finally {
+      await adminRequest?.dispose()
+      adminRequest = null
     }
   })
 
@@ -356,13 +398,19 @@ test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants
     let apiKey: ApiKeyWithPermission
     let sessionToken = ''
     let allowedBefore = false
+    let buyerPage: Page | null = null
+
+    // Admin/billing APIs read only the Authorization: Bearer header (cookie
+    // sessions were removed); reuse the bearer context built in beforeEach
+    // (see the adminRequest note above).
+    const apiRequest = adminRequest!
 
     await test.step('Given: 配置 one_time+role 授予映射并铸造第三方 RBAC key', async () => {
-      const request = page.request
+      const request = apiRequest
 
       // Sync real Stripe products so the one-time product mapping exists.
       const syncResp = await request.post(
-        `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
+        `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok(), `sync failed: ${syncResp.status()}`).toBeTruthy()
@@ -388,9 +436,45 @@ test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants
         Date.now(),
         REALM_ID,
         adminApiAppId,
+        request,
       )
 
-      sessionToken = await readSessionToken(page)
+      // Fresh buyer per run. Two reasons a shared fixture user cannot work:
+      // (1) one_time purchases are anti-repeat gated — a prior Succeeded
+      // attempt for this mapping by the same user yields a 409 already_owned
+      // (earlier live runs of us-pu-006 bought this exact product as the
+      // realm admin); (2) the RBAC before/after contrast requires a user
+      // with NO pre-existing roles — the realm admin already passes
+      // {billing,view} via builtin admin roles, so allowedBefore would be
+      // true and the gate assertion would be hollow.
+      const buyerEmail = `pw003-buyer-${Date.now()}@demo.com`
+      const buyerPassword = 'Passw0rd!live'
+      const buyerResp = await request.post(`${BASE_URL}/api/users`, {
+        data: { email: buyerEmail, password: buyerPassword, roleIds: [] },
+      })
+      expect(
+        buyerResp.ok(),
+        `create buyer failed: ${buyerResp.status()} ${await buyerResp.text().catch(() => '')}`,
+      ).toBeTruthy()
+      buyerUserIdForCleanup = ((await buyerResp.json()) as { id?: string }).id ?? null
+
+      // Buyer session in a separate browser context: UI login, then capture
+      // the live Bearer token from the wire on the purchase page.
+      const browser = page.context().browser()
+      if (!browser) {
+        throw new Error('no Browser on the test context — cannot spawn buyer context')
+      }
+      // The buyer checkout happens on this hand-rolled context, so the
+      // DEMO_BROWSER_PROXY must be threaded in explicitly — the test.use route
+      // (applyHostedCheckoutBrowserProxy) only covers fixture-provided contexts.
+      buyerBrowserContext = await browser.newContext(hostedCheckoutProxyContextOptions())
+      buyerPage = await buyerBrowserContext.newPage()
+      await loginWithCredentials(buyerPage, {
+        realmId: REALM_ID,
+        email: buyerEmail,
+        password: buyerPassword,
+      })
+      sessionToken = await captureLiveUserToken(buyerPage, `/${REALM_ID}/user/purchase-points`)
     })
 
     await test.step('When: 购买前用户未通过该 role 的 RBAC 检查（基线）', async () => {
@@ -398,94 +482,87 @@ test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants
         apiKey: apiKey.apiKey,
         method: 'POST',
         path: '/permission/check',
-        body: { sessionToken, rules: [CHECK_RULE] },
+        body: { accessToken: sessionToken, rules: [CHECK_RULE] },
       })
       expect(status, 'permission/check baseline must respond 200').toBe(200)
       allowedBefore = (body as { allowed?: boolean }).allowed === true
       console.log(`[US-PW-003 live] RBAC allowed BEFORE purchase: ${allowedBefore}`)
+      // Load-bearing premise: the fresh buyer holds NO roles, so the gate
+      // must reject BEFORE the purchase (otherwise the post-purchase flip
+      // below proves nothing about the grant).
+      expect(allowedBefore, 'fresh buyer must fail the RBAC gate before purchase').toBe(false)
     })
 
     await test.step('And: 发起真实 Stripe 一次性支付并填卡付款', async () => {
-      const { attemptId: id, checkoutUrl } = await createPaymentAttemptAndGetCheckoutUrl(
-        page,
-        mappingId,
-      )
-      attemptId = id
-      console.log(`[US-PW-003 live] Stripe checkout URL: ${checkoutUrl}`)
+      // The BUYER creates their own payment attempt (self-service purchase
+      // entry) — the attempt's user is who the webhook-driven grant targets.
+      const buyerRequest = await createBearerApiContext(sessionToken)
+      try {
+        const { attemptId: id, checkoutUrl } = await createPaymentAttemptAndGetCheckoutUrl(
+          buyerRequest,
+          mappingId,
+        )
+        attemptId = id
+        console.log(`[US-PW-003 live] Stripe checkout URL: ${checkoutUrl}`)
 
-      await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
-      await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
+        await buyerPage!.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+        await waitForStripePaymentIframe(buyerPage!)
+        await buyerPage!.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      // Fill the Stripe test card (4242).
-      const cardInput = await findVisibleCheckoutControl(page, 'card number', [
-        (root) => root.locator('input[name="cardNumber"]'),
-        (root) => root.locator('input[autocomplete*="cc-number"]'),
-        (root) => root.getByLabel(/card number/i),
-        (root) => root.getByPlaceholder(/4242|card|number/i),
-      ])
-      await cardInput.fill('4242424242424242')
+        // Fill the Stripe test card (4242) and submit inside the hosted iframe.
+        await fillStripeCardAndSubmit(buyerPage!)
 
-      const expiryInput = await findVisibleCheckoutControl(page, 'expiry', [
-        (root) => root.locator('input[name="cardExpiry"]'),
-        (root) => root.locator('input[autocomplete*="cc-exp"]'),
-        (root) => root.getByLabel(/expiry|expiration/i),
-        (root) => root.getByPlaceholder(/MM|YY|expiry/i),
-      ])
-      await expiryInput.fill('1234')
-
-      const cvcInput = await findVisibleCheckoutControl(page, 'CVC', [
-        (root) => root.locator('input[name="cardCvc"]'),
-        (root) => root.locator('input[autocomplete*="cc-csc"]'),
-        (root) => root.getByLabel(/cvc|cvv|security/i),
-        (root) => root.getByPlaceholder(/CVC|CVV|security/i),
-      ])
-      await cvcInput.fill('123')
-
-      const nameInput = await findVisibleCheckoutControl(page, 'cardholder name', [
-        (root) => root.getByLabel(/cardholder name/i),
-        (root) => root.getByPlaceholder(/full name on card/i),
-      ])
-      await nameInput.fill('Test User')
-      await nameInput.blur()
-      await page.waitForTimeout(1000)
-
-      await page.screenshot({ path: 'test-results/paywall-stripe-checkout-filled.png' })
-
-      const submitButton = page.getByRole('button', { name: /pay/i }).last()
-      await expect(submitButton).toBeVisible({ timeout: 5000 })
-      await submitButton.scrollIntoViewIfNeeded()
-      await submitButton.click()
-      await page.waitForTimeout(5000)
-      demoLogger.testCode.log('[Live] ✓ one-time payment submitted')
+        await buyerPage!.screenshot({ path: 'test-results/paywall-stripe-checkout-filled.png' })
+        await buyerPage!.waitForTimeout(5000)
+        demoLogger.testCode.log('[Live] ✓ one-time payment submitted')
+      } finally {
+        await buyerRequest.dispose()
+      }
     })
 
     await test.step('Then: 等待支付成功（webhook 驱动履约，授 role）', async () => {
-      // Wait for the browser to land on the success URL (frontend redirects on
-      // webhook completion). Tolerate a redirect to a non-success URL — the
-      // authoritative check is the attempt status below.
-      await page.waitForURL(/\/billing\/success/, { timeout: 30000 }).catch(() => {
-        console.log(`[US-PW-003 live] browser landed at ${page.url()} (not /billing/success)`)
+      // Wait for the BUYER's browser to land on the success URL (frontend
+      // redirects on webhook completion). Tolerate a redirect to a non-success
+      // URL — the authoritative check is the attempt status below.
+      await buyerPage!.waitForURL(/\/billing\/success/, { timeout: 30000 }).catch(() => {
+        console.log(`[US-PW-003 live] browser landed at ${buyerPage!.url()} (not /billing/success)`)
       })
+
+      // Re-capture the buyer's token from the wire: the checkout redirect +
+      // token dance may have rotated the family since the pre-purchase
+      // capture, and both the attempt poll and the post-purchase RBAC check
+      // below must run on a token that is valid NOW.
+      sessionToken = await captureLiveUserToken(buyerPage!, `/${REALM_ID}/user/purchase-points`)
 
       // Poll the payment attempt until it reaches a terminal state. The role
       // grant fires as part of fulfillment, which is driven by the REAL Stripe
-      // webhook (or, if the webhook is slow, this asserts the attempt completed).
+      // webhook (or, if the webhook is slow, this asserts the attempt
+      // completed). GET /payment-attempts/{id} is SELF-SERVICE scoped ("You
+      // can only view your own payment attempts" — 403 for anyone else,
+      // including the realm admin), so the poll must run as the BUYER.
+      const buyerPollRequest = await createBearerApiContext(sessionToken)
       const deadline = Date.now() + 60000
       let status = 'Pending'
-      while (Date.now() < deadline) {
-        const resp = await page.request.get(
-          `${BASE_URL}/api/bill/${REALM_ID}/purchase/payment-attempts/${attemptId}`,
-        )
-        if (resp.ok()) {
-          const data = await resp.json()
-          status = data.status
-          console.log(`[US-PW-003 live] attempt status: ${status}`)
-          if (status === 'Succeeded') break
-          if (status === 'Failed' || status === 'Expired') {
-            throw new Error(`payment attempt reached terminal ${status}; role grant cannot proceed`)
+      try {
+        while (Date.now() < deadline) {
+          const resp = await buyerPollRequest.get(
+            `${BASE_URL}/api/bill/purchase/payment-attempts/${attemptId}`,
+          )
+          if (resp.ok()) {
+            const data = await resp.json()
+            status = data.status
+            console.log(`[US-PW-003 live] attempt status: ${status}`)
+            if (status === 'Succeeded') break
+            if (status === 'Failed' || status === 'Expired') {
+              throw new Error(`payment attempt reached terminal ${status}; role grant cannot proceed`)
+            }
+          } else {
+            console.log(`[US-PW-003 live] attempt poll non-ok: ${resp.status()}`)
           }
+          await new Promise((r) => setTimeout(r, 2000))
         }
-        await new Promise((r) => setTimeout(r, 2000))
+      } finally {
+        await buyerPollRequest.dispose().catch(() => {})
       }
       expect(status, `payment attempt must reach Succeeded (got ${status})`).toBe('Succeeded')
       demoLogger.testCode.log('[Live] ✓ payment attempt reached Succeeded (role fulfillment done)')
@@ -503,7 +580,7 @@ test.describe('[Live][Paywall] US-PW-002/003/006: Stripe one-time payment grants
           apiKey: apiKey.apiKey,
           method: 'POST',
           path: '/permission/check',
-          body: { sessionToken, rules: [CHECK_RULE] },
+          body: { accessToken: sessionToken, rules: [CHECK_RULE] },
         })
         expect(status, 'permission/check post-purchase must respond 200').toBe(200)
         allowed = (body as { allowed?: boolean }).allowed === true

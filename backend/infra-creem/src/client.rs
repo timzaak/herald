@@ -21,6 +21,22 @@ fn creem_checkout_language(app_locale: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// Format the `created_after` unix-seconds filter for Creem's query string.
+///
+/// Creem rejects raw unix timestamps with 400 ("created_after must be a date
+/// (YYYY-MM-DD) or a date-time with a UTC offset"); `to_rfc3339_opts(..., true)`
+/// emits the trailing-`Z` form so the offset needs no `+`-as-space URL encoding.
+///
+/// Out-of-range timestamps yield `None` so the filter is omitted — falling
+/// back to the epoch would silently turn a windowed sweep into a
+/// full-history scan.
+pub(crate) fn created_after_param(created_after: Option<i64>) -> Option<String> {
+    created_after.and_then(|ts| {
+        chrono::DateTime::from_timestamp(ts, 0)
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    })
+}
+
 #[derive(Clone)]
 pub struct CreemClient {
     pub(crate) http: reqwest::Client,
@@ -143,8 +159,8 @@ impl CreemClient {
             "{}/v1/transactions/search?page_number={}&page_size={}",
             self.base_url, params.page_number, params.page_size
         );
-        let url = match params.created_after {
-            Some(ts) => format!("{url}&created_after={ts}"),
+        let url = match created_after_param(params.created_after) {
+            Some(dt) => format!("{url}&created_after={dt}"),
             None => url,
         };
 
@@ -185,8 +201,8 @@ impl CreemClient {
             "{}/v1/subscriptions/search?page_number={}&page_size={}",
             self.base_url, params.page_number, params.page_size
         );
-        let url = match params.created_after {
-            Some(ts) => format!("{url}&created_after={ts}"),
+        let url = match created_after_param(params.created_after) {
+            Some(dt) => format!("{url}&created_after={dt}"),
             None => url,
         };
 

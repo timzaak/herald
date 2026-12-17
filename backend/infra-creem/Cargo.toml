@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono = { workspace = true }
 herald-domain = { path = "../domain" }
 reqwest = { workspace = true, features = ["json"] }
 serde = { workspace = true }

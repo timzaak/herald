@@ -1,6 +1,6 @@
 import { m } from '@/paraglide/messages'
 import { useState, useEffect, useMemo } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { AlertCircle, ArrowLeft, ArrowRight, Loader2, CheckCircle2, XCircle } from 'lucide-react'
@@ -127,6 +127,7 @@ export function PurchasePointsPage({
   wechatOpenid?: string
 }) {
   const navigate = useNavigate()
+  const router = useRouter()
   const realmContext = useResolvedRealmContext()
   const queryClient = useQueryClient()
   const user = useAuthStore((state) => state.user)
@@ -302,16 +303,28 @@ export function PurchasePointsPage({
     }
     // The bounce params are consumed — strip them so a refresh or a shared
     // link does not replay the bounce. wechatOpenid must survive: it unlocks
-    // JSAPI ordering for a subsequent retry.
-    navigate({
-      to: '.',
-      search: (prev: Record<string, unknown>) => ({
-        ...prev,
-        attemptId: undefined,
-        status: undefined,
-      }),
-      replace: true,
-    })
+    // JSAPI ordering for a subsequent retry. NEVER navigate while the router
+    // is still committing the initial load: the provider's redirect is a full
+    // page load, so this effect can run before the route's async beforeLoad
+    // resolves — navigating at that point aborts the in-flight match commit
+    // (AbortError: Navigation changed in MatchInnerImpl), trips the route
+    // error boundary and discards the step state set above. Defer until the
+    // router is idle.
+    const stripBounceParams = () =>
+      navigate({
+        to: '.',
+        search: (prev: Record<string, unknown>) => ({
+          ...prev,
+          attemptId: undefined,
+          status: undefined,
+        }),
+        replace: true,
+      })
+    if (router.state.status === 'idle') {
+      stripBounceParams()
+      return
+    }
+    return router.subscribe('onResolved', stripBounceParams)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryAttemptId, queryStatus])
 
@@ -732,7 +745,10 @@ export function PurchasePointsPage({
                   : m['points.payment_failed_description']()}
             </p>
             <div className="flex flex-wrap justify-center gap-2">
-              <Button data-testid="purchase-back-to-plans" onClick={() => setCurrentStep('packages')}>
+              <Button
+                data-testid="purchase-back-to-plans"
+                onClick={() => setCurrentStep('packages')}
+              >
                 {m['purchase.back_to_plans']()}
               </Button>
               {trackButton}
