@@ -9,7 +9,6 @@
  * - US-BP-001: Built-in Role and Permission Protection
  *
  * Test Phases:
- * - Phase 1: Infrastructure Setup
  * - Phase 2: Permission Definition Management (US-RA-003)
  * - Phase 3: Role Definition Management (US-RA-002)
  * - Phase 4: Role Permission Assignment (US-RA-004/005)
@@ -696,17 +695,17 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
           for (const permissionName of builtInPermissions) {
             const exists = await permissionsPage.permissionExists(permissionName)
-            if (exists) {
-              const hasBadge = await permissionsPage.hasBuiltInBadge(permissionName)
-              const editDisabled = await permissionsPage.isEditButtonDisabled(permissionName)
-              const deleteDisabled = await permissionsPage.isDeleteButtonDisabled(permissionName)
+            expect(exists).toBeTruthy()
 
-              expect(hasBadge).toBeTruthy()
-              expect(editDisabled).toBeTruthy()
-              expect(deleteDisabled).toBeTruthy()
+            const hasBadge = await permissionsPage.hasBuiltInBadge(permissionName)
+            const editDisabled = await permissionsPage.isEditButtonDisabled(permissionName)
+            const deleteDisabled = await permissionsPage.isDeleteButtonDisabled(permissionName)
 
-              console.log(`✓ Built-in permission "${permissionName}" is protected`)
-            }
+            expect(hasBadge).toBeTruthy()
+            expect(editDisabled).toBeTruthy()
+            expect(deleteDisabled).toBeTruthy()
+
+            console.log(`✓ Built-in permission "${permissionName}" is protected`)
           }
         })
 
@@ -735,9 +734,8 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
           for (const permissionName of builtInPermissions) {
             const isDisabled = await rolesPage.isPermissionCheckboxDisabled(permissionName)
-            if (isDisabled) {
-              console.log(`✓ Built-in permission "${permissionName}" checkbox is disabled for built-in role`)
-            }
+            expect(isDisabled).toBeTruthy()
+            console.log(`✓ Built-in permission "${permissionName}" checkbox is disabled for built-in role`)
           }
 
           // 关闭对话框
@@ -802,9 +800,10 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         const permission1Name = `reports_${testStartTime}.view`
         const permission2Name = `reports_${testStartTime}.manage`
         // Step 3/7 授予并验证的权限：调用者（realm-admin）已持有的内置权限。
-        // 8c7b3aa8 契约（backend/api-admin/src/role_definitions/permissions.rs:79）
-        // 要求授予者本人持有被授予权限，刚创建的自定义权限无人持有、不可授予
-        // （见 Step 1/Step 3 注释），故闭环授予改走 Scenario 1 已验证的内置权限路径。
+        // 现行契约（permissions.md §4.1 规则 5，共享守卫 require_grantor_self_hold）：
+        // 自定义权限授予豁免授予方自持（permissions.manage 门控），内置平台资源
+        // 权限则要求授予者本人持有。闭环授予走内置权限路径与 US-RA-004 场景
+        // 的授予对象一致，两种权限在任一契约下均合法。
         const grantedPermission1Name = 'users.view'
         const grantedPermission2Name = 'users.manage'
         const roleName = `content-admin-${testStartTime}`
@@ -812,10 +811,10 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
         await test.step('Step 1: 创建自定义权限', async () => {
           // 独立演示：权限定义页可创建自定义权限。
-          // 8c7b3aa8 契约（backend/api-admin/src/role_definitions/permissions.rs:79）：
-          // 授予者必须本人持有被授予的权限，而刚创建的自定义权限无人持有，
-          // 因此它们不能在 Step 3 被授予任何角色（授予会按设计被 403 拒绝，
-          // 见 Phase 6 的守卫验证步骤）。这两个自定义权限仅验证可创建，由 Cleanup 删除。
+          // 现行契约（permissions.md §4.1 规则 5）：自定义权限授予豁免授予方自持，
+          // 由 permissions.manage 门控——这两个权限本可在 Step 3 授予（Phase 6
+          // 已演示该豁免授予成功）。闭环仍授予内置权限，与 US-RA-004 场景的
+          // 授予对象保持一致。这两个自定义权限仅验证可创建，由 Cleanup 删除。
           await permissionsPage.goto()
 
           const permission1: PermissionData = {
@@ -850,11 +849,10 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
 
         await test.step('Step 3: 为角色分配权限', async () => {
-          // 8c7b3aa8 契约（backend/api-admin/src/role_definitions/permissions.rs:79）：
-          // 授予者必须本人持有被授予的权限。Step 1 新建的自定义权限无人持有，
-          // 授予必被 403 拒绝且对话框不会关闭，因此闭环演示授予调用者
-          // （realm-admin）已持有的内置权限（与通过的 Scenario 1 相同路径），
-          // 保存正常关框。
+          // 现行契约（permissions.md §4.1 规则 5，共享守卫 require_grantor_self_hold）：
+          // 自定义权限授予豁免自持（permissions.manage 门控），内置平台资源权限
+          // 仍要求授予者本人持有。闭环演示授予调用者（realm-admin）已持有的
+          // 内置权限（与通过的 Scenario 1 相同路径），保存正常关框。
           await rolesPage.clickPermissionsButton(roleName)
 
           await rolesPage.setPermission(grantedPermission1Name, true)

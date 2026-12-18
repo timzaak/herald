@@ -40,10 +40,10 @@
 ### 2.3 依赖项
 
 - Client App 管理与白名单校验（[Client App PRD](client-app.md)）
-- OAuth 2.0 / OIDC 授权码 + PKCE 流程（[OAuth PRD](../auth/oauth.md)、[OpenID Connect PRD](../auth/openid-connect.md)）
+- OAuth 2.0 / OIDC 授权码 + PKCE 流程（[OAuth PRD](/docs/prd/auth/oauth.md)、[OpenID Connect PRD](/docs/prd/auth/openid-connect.md)）
 - 跨域 Bearer token 模型与动态 CORS（[自建用户 UI PRD](custom-user-ui.md)、[JS 浏览器 SDK PRD](js-sdk.md)）
 - API Key 角色与 Client App 作用域（[API Key 角色 PRD](api-key-roles.md)、[SDK PRD](sdk.md)）
-- Outbound Webhook SSRF 防护（[Webhook 事件推送 PRD](webhook-event-push.md)）与自定义域名保留主机保护（[自定义域名 PRD](../core/realm-custom-domain.md)）
+- Outbound Webhook SSRF 防护（[Webhook 事件推送 PRD](webhook-event-push.md)）与自定义域名保留主机保护（[自定义域名 PRD](/docs/prd/core/realm-custom-domain.md)）
 
 ---
 
@@ -52,7 +52,7 @@
 ### 4.1 业务规则
 
 **1. 回调地址与站内重定向分层规则（不混淆两条路径）**
-- **第三方 Client App OAuth 回调（`redirect_uri`）**：遵循 [OAuth PRD](../auth/oauth.md) §4.1/§7 既定决策——应用层校验不区分部署环境，线上生产环境同样允许在白名单中登记 `http://` 与 `https://` 回调（含 `http://localhost:<port>`、`http://127.0.0.1:<port>`、`http://[::1]:<port>`）；安全边界由**白名单精确匹配（协议 + 主机 + 端口 + 路径）+ 一次性 `state`/`code` + PKCE S256** 保障，并拒绝 `javascript:` 与协议相对 URL。
+- **第三方 Client App OAuth 回调（`redirect_uri`）**：遵循 [OAuth PRD](/docs/prd/auth/oauth.md) §4.1/§7 既定决策——应用层校验不区分部署环境，线上生产环境同样允许在白名单中登记 `http://` 与 `https://` 回调（含 `http://localhost:<port>`、`http://127.0.0.1:<port>`、`http://[::1]:<port>`）；安全边界由**白名单精确匹配（协议 + 主机 + 端口 + 路径）+ 一次性 `state`/`code` + PKCE S256** 保障，并拒绝 `javascript:` 与协议相对 URL。
 - **Herald 自有前端站内重定向**：Herald 登录页处理站内回跳参数时，对绝对 URL 必须要求与当前页面**完全同源（scheme + hostname + port 一致）**，阻止 `https://` 线上页面被降级重定向到同域 `http://`。该限制仅作用于 Herald 自有页面站内跳转，**不作用于**第三方 Client App 的服务端授权回调跳转。
 
 **2. 浏览器允许来源（Allowed Origins）回环例外规则**
@@ -67,7 +67,7 @@
 **4. 显式不支持直连本地 HTTP 的能力（安全底线不退让）**
 - **Outbound Webhook 投递目标**：线上 Herald 作为服务端主动外发请求，仍严格禁止指向回环地址、私有网段与链路本地地址（SSRF 防护，见 [Webhook 事件推送 PRD](webhook-event-push.md) §4.1）；本地联调 Webhook 须使用指向本地的 HTTPS 公网隧道。
 - **Passkey（WebAuthn）凭证隔离**：按注册来源 RP 严格隔离（见 [自建用户 UI PRD](custom-user-ui.md) §4.1）；本地 `localhost` 上注册的凭证不可迁移或复用到线上生产域名。
-- **自定义域名认领**：`localhost` 等平台保留主机禁止被认领为 Realm 自定义域名（见 [自定义域名 PRD](../core/realm-custom-domain.md) §4.1）。
+- **自定义域名认领**：`localhost` 等平台保留主机禁止被认领为 Realm 自定义域名（见 [自定义域名 PRD](/docs/prd/core/realm-custom-domain.md) §4.1）。
 
 ### 4.2 关键状态与异常
 
@@ -112,5 +112,5 @@
 
 ## 8. 参考资料
 
-- 相关 PRD：[Client App 管理](client-app.md)、[OAuth 与第三方集成](../auth/oauth.md)、[OpenID Connect](../auth/openid-connect.md)、[自建用户 UI](custom-user-ui.md)、[JS 浏览器 SDK](js-sdk.md)、[API Key 角色](api-key-roles.md)、[Webhook 事件推送](webhook-event-push.md)、[自定义域名](../core/realm-custom-domain.md)
+- 相关 PRD：[Client App 管理](client-app.md)、[OAuth 与第三方集成](/docs/prd/auth/oauth.md)、[OpenID Connect](/docs/prd/auth/openid-connect.md)、[自建用户 UI](custom-user-ui.md)、[JS 浏览器 SDK](js-sdk.md)、[API Key 角色](api-key-roles.md)、[Webhook 事件推送](webhook-event-push.md)、[自定义域名](/docs/prd/core/realm-custom-domain.md)
 - 用户故事：`docs/user-stories/integration/local-dev-against-online-herald.md`

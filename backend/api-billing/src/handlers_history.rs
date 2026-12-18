@@ -154,7 +154,7 @@ pub async fn get_my_subscription_history(
     path = "/api/bill/subscriptions/history",
     tag = "billing",
     params(
-        ("userId" = Option<Uuid>, Query, description = "Filter by user ID (client_app_id)"),
+        ("userId" = Option<Uuid>, Query, description = "Filter by user ID"),
         ("entitlementKey" = Option<String>, Query, description = "Filter by entitlement key"),
         ("eventType" = Option<String>, Query, description = "Filter by event type"),
         ("subscriptionStatus" = Option<String>, Query, description = "Filter by subscription status"),

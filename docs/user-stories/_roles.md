@@ -79,8 +79,7 @@ Herald 系统（System Actor，非角色）
 > **与 Admin Realm 管理员的差异**：Realm Admin 缺少 `realm.view` 和 `realm.manage` 权限（这些仅在 admin realm 中存在），其余权限相同。
 
 **边界约束**：
-- 无法创建 `resource: "All"` 策略
-- 策略必须通过 `validate_policy_for_realm_admin` 校验
+- 无法创建 `resource: "All"` 通配策略（保留字通配符由共享卫兵拒绝，规则见 `docs/prd/auth/permissions.md` §4.1 权限格式规则）
 - 无法跨 Realm 查看或操作
 - 仅能管理本 Realm 的资源和用户
 
@@ -196,18 +195,7 @@ API Key 还携带 Client App 作用域：
 
 ## 权限层级
 
-运行时权限检查实现了 action 层级匹配：
-
-```
-manage > create, view
-```
-
-- 拥有 `manage` action 自动包含 `create` 和 `view`
-- 拥有 `create` action 仅匹配自身，不隐含 `view`
-- 拥有 `view` action 仅匹配自身
-- 所有层级规则仅在**同一 resource 内**生效
-- 不使用 `admin` action，不引入特殊 `resource:action` 组合
-- 不引入隐式全局权限
+运行时 action 层级匹配（`manage` 向下隐含 `create`/`view` 等）的唯一权威定义见 `docs/prd/auth/permissions.md` §4.1「权限层级规则」，本文档不复述。
 
 示例：`realm-admin` 同时拥有 `users.view` 和 `users.manage`，即使层级规则使 `users.manage` 隐含 `users.view`，两者在 RBAC 元数据层都会被创建和存储。
 

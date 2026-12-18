@@ -84,6 +84,8 @@
 
 **realm-admin 权限清单（所有 Realm）**:
 
+<!-- t-anchor: id=builtin-permissions-seed | backend/domain/src/rbac_init/services.rs:110-147 | sha256=246982e34725ab11dc021497a2fc81f9fadc3e0013315a5c25e0912be58795d4 -->
+
 | 权限项 | 资源 | 动作 | 说明 |
 |--------|------|------|------|
 | dashboard.view | dashboard | view | 查看 Dashboard 统计 |
@@ -152,6 +154,7 @@
 3. 该规则防止仅持部分管理权限的 delegated-admin 通过授权操作自我提权（例如把高权限内置角色或自身不具备的权限授予自己）；权限不满足时返回权限不足错误
 4. 例外一：向内置组织档位挂载策略词表时豁免授予方自持——规则定义与理由见 `docs/prd/auth/org-authorization.md` §4.1（组织角色，该处为唯一权威定义点）
 5. 例外二（自定义权限豁免）：被授予权限的 `resource` 不属于**内置平台资源**（即本节各清单中出现的 resource 集合，单一实现来源为 `backend/domain/src/authorization/policy_semantics.rs` 的 `is_builtin_platform_resource`，与 `rbac_init` 种子清单保持同步）时，豁免授予方自持，改以调用者持有 `permissions.manage` 为门控（未持 `permissions.manage` 时仍须自持该权限）。理由：自定义权限在首次授予前无人可能自持，严格自持将使其永远无法授予。该豁免在全部授予路径上一致生效——角色权限挂载（`/api/roles/define`）、角色策略挂载（`/api/permission/roles/{roleId}/policies`）、用户直接权限分配（`/api/users/{userId}/permissions`）、用户角色分配（`/api/permission/users/{userId}/roles` 与用户管理服务的角色更新/创建附带角色）、API Key 角色分配；内置平台资源在任何路径上均不豁免
+6. 凭证接管类操作的目标特权对等：管理端重置密码把新生成的明文密码返回给调用者，属凭证接管面——调用者必须持有目标用户经角色分配与直接权限授予的**全部**权限（目标为自身时豁免），仅持 `users.manage` 不足以重置更高权限账号（如 realm-admin）的密码。单一实现来源为 `backend/domain/src/user/services/admin.rs` 的 `require_target_privilege_parity`（目标角色走授予层级校验、直接权限逐一自持，自定义权限按规则 5 豁免）；展示细节见 `docs/prd/core/users.md` §4.1 重置密码规则
 
 **Realm 操作权限**:
 
@@ -211,14 +214,14 @@
 - 必须遵守 realm 隔离、权限边界、凭证脱敏和幂等要求
 
 **前端 / 交互边界:**
-- 管理端侧边栏菜单根据用户权限动态显示/隐藏，每个菜单项对应明确的 `resource.view` 权限
-- Dashboard 快捷导航根据权限过滤，避免导向无权限页面
+- 管理端侧边栏菜单根据用户权限动态显示/隐藏，每个菜单项对应明确的 `resource.view` 权限；合并菜单项（如 Roles & Permissions）为所列权限**任一**命中即显示
+- Dashboard 最近动态分区根据权限过滤（`users.view` / `audit.view` / `points.view`），避免暴露无权限数据
 - 按钮级权限控制新增、编辑、删除操作；仅有 `view` 权限时管理按钮不可用
 - Settings 页面：无 `settings.view` 时不可访问；有 `settings.view` 但无 `settings.manage` 时表单只读
 - API Keys 页面：有 `api_keys.view` 但无 `api_keys.manage` 时能查看列表，管理按钮不可用
 - 前端不做 `*` 或其他前端特例判断，权限检查结果以后端为准
 
-**菜单权限映射**（与 `frontend/src/components/admin/sidebar.tsx` 的分组一致；billing/points 子菜单除权限外还受 feature 可用性门控，任一门不通过即不显示）:
+**菜单权限映射**（与 `frontend/src/components/admin/sidebar.tsx` 的分组与条目一致；billing/points 子菜单除权限外还受 feature 可用性门控，任一门不通过即不显示）:
 
 | 菜单 | 权限 |
 |-------|------|
@@ -227,13 +230,13 @@
 | Clients | `clients.view` |
 | Webhooks | `webhooks.view` |
 | Users | `users.view` |
-| Authorization › Permissions | `permissions.view` |
-| Authorization › Roles | `roles.view` |
+| Authorization › Roles & Permissions | `roles.view` / `permissions.view` 任一（`/manage/roles` 与 `/manage/permissions` 双路由渲染同一 Tab 化页面） |
 | Authorization › API Keys | `api_keys.view` |
 | Products & Payments › Payment Providers | `billing.view` ＋ feature `billingConfigVisible` |
 | Products & Payments › Entitlement Mappings | `billing.view` ＋ feature `entitlementMappingsVisible` |
 | Products & Payments › Registration Rules | `points.view` ＋ feature `pointsVisible` |
 | Products & Payments › Credit Buckets | `points.view` ＋ feature `pointsVisible` |
+| Transactions › Payment Orders | `billing.view` ＋ feature `billingVisible`（管理端支付订单对账页，见 `docs/prd/billing/subscription.md` §6） |
 | Transactions › Invoices | `billing.view` ＋ feature `invoicesVisible` |
 | Transactions › Subscription History | `billing.view` ＋ feature `subscriptionHistoryVisible` |
 | Transactions › Points Wallets | `points.view` ＋ feature `pointsVisible` |
@@ -266,8 +269,8 @@
 - `manage` 是唯一具有向下隐含能力的 action，简化权限授予策略
 - 不使用 `admin` action，不引入 `realm.admin:{realm_id}` 等特殊策略
 - 用户修改 profile 和 password 不走权限检查，在业务逻辑层直接处理
-- 角色定义与角色分配记录中的 `client_id` 是管理命名空间/溯源字段，**不构成授权边界**：权限判定按 (realm, principal → role → resource.action) 扁平进行，不读取 client_id，角色一经授予在 Realm 全域生效；角色列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图。管理控制台创建角色时可在「所属应用」中选择 Client App 命名空间（默认管理控制台；需 `clients.view` 拉取候选列表，缺失时回落控制台命名空间），仅影响管理分组归属，判定语义不变。Client App 作用域隔离由 API Key 绑定（`docs/prd/integration/api-key-roles.md`）与组织层（`docs/prd/auth/org-authorization.md`）承载
-- **自定义权限授予豁免自持**（28a334e6 引入，2026-12-13 产品确认为有意决策）：`resource` 不属于内置平台资源清单的自定义权限在授予时豁免授予方自持，改以 `permissions.manage` 门控；全部授予路径（角色权限挂载 `/api/roles/define`、角色策略挂载 `/api/permission/roles/{roleId}/policies`、用户直接权限分配 `/api/users/{userId}/permissions`、用户角色分配（permission 端点与用户管理服务）、API Key 角色分配）语义一致，单一实现来源为 `policy_semantics::is_builtin_platform_resource` 谓词与共享卫兵 `require_grantor_self_hold`。理由：自定义权限首次授予前无人自持，严格自持使其永远无法授予；内置平台资源永不豁免，防 delegated-admin 借自定义定义绕过自持提权。重开条件：出现经自定义权限授予路径的实际提权滥用
+- **DEC-permissions-001 · client_id 为管理命名空间而非授权边界**（user，2026-12 安全加固确认）：角色定义与角色分配记录中的 `client_id` 是管理命名空间/溯源字段，**不构成授权边界**：权限判定按 (realm, principal → role → resource.action) 扁平进行，不读取 client_id，角色一经授予在 Realm 全域生效；角色列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图。管理控制台创建角色时可在「所属应用」中选择 Client App 命名空间（默认管理控制台；需 `clients.view` 拉取候选列表，缺失时回落控制台命名空间），仅影响管理分组归属，判定语义不变。Client App 作用域隔离由 API Key 绑定（`docs/prd/integration/api-key-roles.md`）与组织层（`docs/prd/auth/org-authorization.md`）承载。落点：§4.2、§6。重开条件：出现必须按 Client App 切分角色生效范围的授权场景
+- **DEC-permissions-002 · 自定义权限授予豁免自持**（user，2026-12-13 产品确认为有意决策，28a334e6 引入）：`resource` 不属于内置平台资源清单的自定义权限在授予时豁免授予方自持，改以 `permissions.manage` 门控；全部授予路径（角色权限挂载 `/api/roles/define`、角色策略挂载 `/api/permission/roles/{roleId}/policies`、用户直接权限分配 `/api/users/{userId}/permissions`、用户角色分配（permission 端点与用户管理服务）、API Key 角色分配）语义一致，单一实现来源为 `policy_semantics::is_builtin_platform_resource` 谓词与共享卫兵 `require_grantor_self_hold`。理由：自定义权限首次授予前无人自持，严格自持使其永远无法授予；内置平台资源永不豁免，防 delegated-admin 借自定义定义绕过自持提权。落点：§4.1 规则 5、§4.2。重开条件：出现经自定义权限授予路径的实际提权滥用
 
 ---
 

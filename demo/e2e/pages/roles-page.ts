@@ -25,7 +25,8 @@ export interface RoleData {
 /**
  * Roles Page Object
  *
- * Represents the role management page at /{realmId}/roles
+ * Represents the Roles tab of the merged access-control page
+ * at /{realmId}/manage/roles (tabbed with Permissions at /{realmId}/manage/permissions)
  *
  * @example
  * ```typescript

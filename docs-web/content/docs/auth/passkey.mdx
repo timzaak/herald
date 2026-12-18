@@ -34,7 +34,7 @@ Realm Admins control Passkey under *Settings → Security*. The configuration re
 | `user_verification` | `preferred` or `required`. Applies to both registration and authentication ceremonies under this Realm |
 | `cross_platform_authenticator` | Whether roaming authenticators (YubiKey, a phone as a cross-device credential) are accepted. Defaults to allowed to stay compatible with common synced-passkey ecosystems (iCloud Keychain, Google Password Manager) |
 
-Disabling Passkey after users have registered is a graceful degradation: new registrations are blocked, but existing credentials keep working and those users can still fall back to password / TOTP. No one is forced off their existing Passkeys.
+Disabling Passkey is a hard, realm-wide off switch: new registrations are blocked and existing credentials immediately stop working for both first-factor login and second-factor verification. Stored credentials are not deleted — they become usable again once the Realm re-enables Passkey. Until then, everyone falls back to password / TOTP.
 
 ## User device management
 

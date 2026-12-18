@@ -3,12 +3,12 @@
 Node.js SDK for [Herald](https://github.com/timzaak/herald) — a multi-tenant
 authentication, authorization, billing & points system. This is the
 server-side TypeScript counterpart of the Rust
-[`herald-sdk`](../rust) crate, with the same client API surface and caching
+[`herald-sdk`](/sdk/rust) crate, with the same client API surface and caching
 behaviour, plus a Node-only webhook signature-verification helper. Zero
 runtime dependencies (native `fetch`, Node 18+).
 
 For browser end-user authentication (login flows, token refresh, WebAuthn)
-use [`herald-auth-web`](../web) instead.
+use [`herald-auth-web`](/sdk/web) instead.
 
 ## Features
 

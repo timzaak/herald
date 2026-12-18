@@ -19,4 +19,9 @@ Playwright demo 测试按「操作角色 / 外部依赖」分目录组织，新 
 
 `<role>/helpers/`（如 `billing-admin/helpers/`）只服务该角色目录；跨角色共享的放 `helpers/<领域>/`。
 
+## 内部直写端点（demo/test-only）
+
+- `POST /api/internal/points/{realmId}/quota-entitlement/{grant,revoke}` 绕过用户认证与 `points_distribution_rules`，直接构造/撤销 `PointsQuotaEntitlement`（复刻 webhook 路径产物），供快速 demo/E2E 使用。
+- 该端点仅由 `X-Internal-API-Key`（环境变量 `INTERNAL_API_KEY`）防护、fail-closed，不进入 OpenAPI/SDK；生产部署不得配置该密钥，否则构成绕过分发规则的发放入口（安全边界声明见 `docs/prd/billing/points.md` §6）。
+
 运行命令见仓库根 [scripts/index.md](/scripts/index.md)（`uv run scripts/demo-test-runner.py ...`）。

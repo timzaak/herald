@@ -17,6 +17,7 @@
 | US-WC-001 | 定时检测并补偿缺失的 Webhook 事件 | P0 | `docs/user-stories/billing/webhook-compensation.md` |
 | US-WC-002 | 补偿处理保持幂等性 | P0 | `docs/user-stories/billing/webhook-compensation.md` |
 | US-PA-005 | 用户自助取消支付尝试 | P1 | `docs/user-stories/billing/payment-attempt.md` |
+| US-PA-006 | 管理员查看支付订单对账页 | P1 | `docs/user-stories/billing/payment-attempt.md` |
 | US-BI-006 | 查看订阅列表 | P0 | `docs/user-stories/billing/subscription.md` |
 | US-BI-007 | 第三方应用查询套餐状态 | P0 | `docs/user-stories/billing/subscription.md` |
 | US-BI-008 | 查看订阅变更历史 | P1 | `docs/user-stories/billing/subscription.md` |
@@ -41,6 +42,7 @@
 - 前端历史记录页面（全局查询和单订阅详情）
 - 权限控制（Realm Admin 可查看所有历史，Regular User 只能查看自己的）
 - 支付平台 Webhook 集成与事件处理
+- 管理端支付订单对账页（Payment Orders）：按支付尝试逐笔查看其触发的履约结果（见 §4 管理端支付订单对账规则）
 - 积分充值与订阅事件联动
 - Product→Price 多价格同步、映射、购买与 webhook 解析
 - Provider 产品名、价格单位、计费周期与 Stripe metadata 的同步展示
@@ -116,9 +118,17 @@
 - 定时按 Realm 对已配置支付平台执行对账；Stripe 拉取近期 Events，Creem 通过交易与订阅查询推导缺失事件。
 - 以外部事件 ID 对比 provider 与本地支付事件记录；缺失事件重放与 webhook 相同的领域处理，已处理事件直接跳过。
 - 补偿跳过 HTTP 签名与缓存层检查，复用数据库支付事件记录的幂等约束，不能重复改变订阅或积分。
-- 单个 Realm、事件或 provider API 失败不阻塞其他对象；记录拉取数、成功数、失败数及带 Realm/事件上下文的错误；已处理事件的跳过计入成功数，当前不维护独立的笼统「缺失数」计数
+- 单个 Realm、事件或 provider API 失败不阻塞其他对象；记录拉取数、成功数、失败数及带 Realm/事件上下文的错误；已处理事件与墓碑化事件（见下条）的跳过均计入成功数，当前不维护独立的笼统「缺失数」计数
+- **不可处理事件墓碑化**：补偿重放中确定永远无法在本 Realm 成功的事件——缺 herald metadata（REST API 对账拉取的事件天然不带 webhook 上下文）、目标对象 NotFound（已被数据清理）或 Forbidden（多 Realm 共享同一 Provider 账号时属于其他 realm 的事件）——标记为已处理后按成功返回，不在每次清扫中永久失败重试；墓碑化失败（写入出错）时该事件保留未处理状态，下次清扫重试
 - 状态不一致但不存在缺失事件时只记录诊断，不自动改写数据；不提供手动触发、管理页面或报警通知。
 - 对账间隔必须小于 provider 的事件保留窗口；Stripe 拉取支持分页和限流控制。
+
+**管理端支付订单对账规则（US-PA-006）**：
+
+- Payment Order 是支付尝试（payment attempt）的管理端**只读对账投影**：一笔尝试一行，产品名取自映射的 provider 产品信息（缺失回退 entitlement_key），已退款额为该尝试全部退款之和
+- 对账只汇聚**直接归属**于该尝试的记录，绝不从当前产品配置或同一用户的其他购买推断履约状态：退款与发票按尝试直接关联；订阅按「同一用户同一 provider 下，存在以该尝试为来源的订阅发放事件，或发票把该尝试与订阅关联」回连；积分发放（Credit 台账与配额）按以该尝试为来源的分发事件回连；角色按以支付为来源（该尝试或其归属订阅）的用户角色授予回连
+- 访问控制：列表与详情要求 `billing.view`；详情的积分发放区块附加 `points.view`、角色区块附加 `roles.view`＋`users.view`，缺权限的分区不返回（分区门控而非整页拒绝）；跨 Realm 或不存在的订单按 404 处理
+- 列表按创建时间倒序分页，支持按支付参考号/用户/尝试或用户 ID/退款号精确搜索，按支付平台、状态、是否发生过退款筛选
 
 **Provider Metadata 契约**：
 - Stripe Checkout 原生上下文使用 `herald_realm_id`、`herald_user_id` 和 `herald_mapping_id`；Mapping UUID 与 entitlement_key 不可互换
@@ -287,7 +297,8 @@
 - 与支付平台、积分账本、订阅系统的详细契约应下沉到技术设计或接口文档
 
 **前端 / 交互边界:**
-- 管理后台入口按权限控制：拥有 `billing.view` 的用户可看到 Billing 相关管理入口（Payment Providers、Entitlement Mappings、Invoices、Subscription History），不因当前 Realm 尚未配置产品或套餐而隐藏入口
+- 管理后台入口按权限控制：拥有 `billing.view` 的用户可看到 Billing 相关管理入口（Payment Providers、Entitlement Mappings、Payment Orders、Invoices、Subscription History），不因当前 Realm 尚未配置产品或套餐而隐藏入口
+- Payment Orders 对账页（Transactions › Payment Orders，`billing.view` 门控）：列表展示产品名、支付平台、金额币种、状态、已退款额与完成时间；详情分区展示退款、发票、归属订阅、积分发放与支付授予角色，积分/角色分区按查看者权限裁剪（见 §4 管理端支付订单对账规则）
 - 个人中心的 Subscription 入口按 Realm 能力开通状态显示：当 Realm 下存在已启用的订阅 Plan 时显示；仅存在历史订阅记录但没有已启用 Plan 时不单独作为显示入口依据
 - 订阅购买按钮或 checkout 流程的可用性独立于 Subscription 入口：只有当 Plan 已配置启用的支付平台映射，且对应支付平台已在 Realm 中启用时，才允许用户发起购买；否则显示不可购买状态或禁用购买操作
 - 用户选择套餐后，展示该套餐支持的支付平台选项；用户选择具体的支付平台后发起 checkout 请求；如果套餐没有可用的支付平台，禁用订阅按钮并显示提示
@@ -303,7 +314,7 @@
 - **简化模型**：Herald 不管理权益的功能（features）和配额（quotas），由第三方应用自行管理
 - **Entitlement 映射**：采用 provider 商品到 `entitlement_key` 的映射模型，不维护本地 Plan
 - **Webhook 隔离**：每个 realm 使用独立的 webhook URL，realm_id 从 URL 路径提取实现多租户隔离
-- **Webhook 补偿复用领域处理**：补偿只重放缺失事件，依赖数据库事件记录保证幂等；状态差异不做自动修复
+- **Webhook 补偿复用领域处理**：补偿只重放缺失事件，依赖数据库事件记录保证幂等；状态差异不做自动修复；确定不可处理的事件（缺 metadata、目标不存在或属其他 realm）墓碑化为已处理并计入成功数，不做永久失败重试
 - **积分策略归属**：Herald 本地 mapping/entitlement policy 是积分策略 source of truth；provider metadata 只作为可选导入来源
 - **Entitlement 映射表保留**：保留 provider-to-entitlement 映射作为 allowlist 和积分策略同步缓存，不纯粹依赖 provider metadata 运行时解析
 - **Metadata 统一契约**：使用 `herald_*` 前缀统一 metadata key

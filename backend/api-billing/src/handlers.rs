@@ -342,8 +342,8 @@ pub async fn get_my_subscription(
         (status = 200, description = "Cancel request submitted to provider; local status will update via webhook", body = CancelSubscriptionResponse),
         (status = 400, description = "Provider does not support developer-initiated cancel (Apple/Google)", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden - token scope denied or not the subscription owner", body = ErrorResponse),
-        (status = 404, description = "Subscription not found", body = ErrorResponse),
+        (status = 403, description = "Forbidden - token scope denied", body = ErrorResponse),
+        (status = 404, description = "Subscription not found (unknown, other realm, or not owned by the caller)", body = ErrorResponse),
         (status = 502, description = "Provider cancel API failed; local state unchanged", body = ErrorResponse)
     ),
     security(("bearer_auth" = []))

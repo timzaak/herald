@@ -31,7 +31,7 @@ test.describe('[i18n] US-I18N-001: Language Switching', () => {
    * Expected Chinese values (from zh-CN.json nav keys):
    * - Dashboard -> 仪表盘
    * - Users -> 用户
-   * - Roles -> 角色
+   * - Roles & Permissions -> 角色与权限
    * - Audit Log -> 审计日志
    */
   test('US-I18N-001 Scenario 1a: Switch from English to Chinese, sidebar text updates', async ({

@@ -238,7 +238,15 @@ Given 我是 realm-1 的管理员 A，持有 users.manage 但不持有 billing.m
 And 已存在角色 "finance"
 When 我尝试为 "finance" 角色分配 billing.manage 权限
 Then 系统拒绝该操作并提示权限不足
-And 我无法通过授权操作获得自身不持有的权限
+And 我无法通过授权操作获得自身不持有的内置平台资源权限（如 billing.manage；自定义权限豁免见场景 8）
+```
+
+**场景 8：自定义权限豁免授予方自持**
+```gherkin
+Given 我是 realm-1 的管理员 A，持有 permissions.manage 但不持有自定义权限 "reports.export"
+And "reports.export" 的资源不属于内置平台资源清单
+When 我为 "finance" 角色分配 "reports.export" 权限
+Then 系统允许该操作——自定义权限在首次授予前无人可能自持，授予以 permissions.manage 为门控豁免自持（规则见 Permissions PRD §4.1 规则 5）
 ```
 
 ---
@@ -533,33 +541,41 @@ Then 趋势图区域显示"暂无数据"提示
 
 ---
 
-### 故事 12：通过 Dashboard 快捷导航跳转 [US-RA-012]
+### 故事 12：查看 Dashboard 最近动态 [US-RA-012]
 
 **优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
-**我希望**：在 Dashboard 下方保留管理功能导航入口
-**从而**：从 Dashboard 快速跳转到用户管理、角色管理等子页面
+**我希望**：在 Dashboard 底部直接看到本 Realm 最近的用户、审计事件与积分动态
+**从而**：不逐页跳转即可掌握需要关注的近期变化
 
 **【验收标准】**
 
 > 验收标准只描述用户动作与可见结果，不写 API 路径、数据表、字段变更、技术实现步骤。
 
-**场景 1：快捷导航正常跳转**
+**场景 1：最近动态分区正常展示**
 ```gherkin
-Given 我是 realm-1 的管理员
+Given 我是 realm-1 的管理员，持有 users.view、audit.view 与 points.view
+And 本 Realm 已启用积分功能
 When 我访问 realm-1 的管理后台首页
-Then 页面下方显示快捷导航入口（Users、Roles、Permissions、Client Apps、Realms、Settings）
-And 点击任一导航项可跳转到对应管理页面
+Then 页面下方显示最近用户表、最近审计事件表与最近积分动态表
 ```
 
-**场景 2：导航入口不丢失**
+**场景 2：分区按权限过滤**
 ```gherkin
-Given Dashboard 页面底部包含快捷导航区域
-When 管理员查看快捷导航
-Then 可看到 Users、Roles、Permissions、Client Apps、Realms、Settings 6 个导航入口
-And 每个导航入口的跳转目标正确
+Given 我是 realm-1 的管理员，仅持有 users.view（不持有 audit.view 与 points.view）
+When 我访问管理后台首页
+Then 我看到最近用户表
+And 最近审计事件表与最近积分动态表不向我展示
+```
+
+**场景 3：积分分区跟随功能开关**
+```gherkin
+Given 我是 realm-1 的管理员，持有 points.view
+And 本 Realm 未启用积分功能
+When 我访问管理后台首页
+Then 最近积分动态表不展示
 ```
 
 ---

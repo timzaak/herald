@@ -13,7 +13,7 @@
 |-------|------|--------|------|
 | US-RA-010 | 查看 Dashboard 用户活跃概览 | P1 | `docs/user-stories/core/realm-admin.md` |
 | US-RA-011 | 查看 Dashboard 认证趋势图 | P1 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-012 | 通过 Dashboard 快捷导航跳转 | P1 | `docs/user-stories/core/realm-admin.md` |
+| US-RA-012 | 查看 Dashboard 最近动态 | P1 | `docs/user-stories/core/realm-admin.md` |
 
 ---
 
@@ -23,7 +23,7 @@
 
 - Admin Dashboard 首屏展示 3 张用户指标卡片：总用户数、最近 7 天新增用户数、最近 7 天活跃用户数
 - 认证趋势图：最近 30 天按天聚合的登录成功/失败次数
-- 保留原有 6 张导航卡片的快捷入口（收缩为紧凑网格）：Users、Roles、Permissions、Client Apps、Realms、Settings
+- Dashboard 底部最近动态分区：最近用户、最近审计事件与最近积分动态三张表，按查看者权限分区显示（积分表另受积分功能开关门控），管理导航统一由侧边栏承载
 - 新手任务清单卡片（Onboarding Guidance，卖点导向）：realm 管理员的核心能力入口与功能漫游重看入口，常驻呈现、清单链接可见性与侧边栏一致（权限与功能开关）；清单条目与引导触发、完成态规则由 `docs/prd/core/realm-onboarding-guidance.md` 定义
 
 ### 2.2 不包含功能 (Out of Scope)
@@ -67,7 +67,7 @@
 
 - Realm Admin 登录后进入 Dashboard，首屏可见 3 张指标卡片和趋势图
 - 所有指标严格按当前 Realm 隔离
-- 原有 6 个导航入口全部保留且可正常跳转
+- 最近动态分区按权限正确显示：持对应权限（`users.view` / `audit.view` / `points.view`）可见，缺失则该分区隐藏
 - 新 Realm 的 Dashboard 不报错，显示合理的空态
 
 ---
@@ -81,7 +81,7 @@
 
 **前端 / 交互边界:**
 - 页面入口：管理后台路由（内容变化，路由不变）
-- 页面结构：顶部 3 张指标卡片 → 认证趋势图（全宽）→ 底部快捷导航网格
+- 页面结构：顶部 3 张指标卡片 → 认证趋势图（全宽）→ 底部最近动态分区（最近用户、最近审计事件、最近积分动态）
 - 关键交互：页面加载自动拉取数据；"Total Users" 卡片可点击跳转用户管理页
 
 ---

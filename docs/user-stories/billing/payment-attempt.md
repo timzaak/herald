@@ -2,7 +2,7 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则按接入渠道分属以下 PRD 的 §4：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)、[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)、[docs/prd/billing/support-googlepay-applepay.md](/docs/prd/billing/support-googlepay-applepay.md)（US-PA-001～004），[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)（US-PA-005）。
+> 业务规则按接入渠道分属以下 PRD 的 §4：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)、[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)、[docs/prd/billing/support-googlepay-applepay.md](/docs/prd/billing/support-googlepay-applepay.md)（US-PA-001～004），[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)（US-PA-005、US-PA-006）。
 
 ## 用户故事
 
@@ -316,12 +316,68 @@ And 尝试状态保持不变
 
 ---
 
+### 故事 6：管理员查看支付订单对账页 [US-PA-006]
+
+**优先级**: P1
+
+**【用户故事】**
+**作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
+**我希望**：在管理端按支付尝试逐笔查看其触发的全部履约结果
+**从而**：不用跨订阅、积分与发票页面拼凑，即可核对一笔支付是否正确履约
+
+**【验收标准】**
+
+> 验收标准只描述用户动作与可见结果，不写 API 路径、数据表、字段变更、技术实现步骤。
+
+**场景 1：浏览订单列表并筛选**
+```gherkin
+Given 我是 realm-1 的管理员，持有 billing.view
+When 我打开 Transactions › Payment Orders 页面
+Then 我看到按创建时间倒序的支付订单列表（产品名、支付平台、金额币种、状态、已退款额、完成时间）
+And 我可按支付参考号 / 用户 / 尝试或用户 ID / 退款号精确搜索
+And 我可按支付平台、状态、是否发生过退款筛选
+```
+
+**场景 2：查看订单详情的各对账分区**
+```gherkin
+Given 列表中存在一笔已履约的订单
+When 我打开该订单的详情
+Then 我看到订单摘要与退款、发票、归属订阅三个分区
+And 我看到该笔支付直接触发的积分发放（含发放/回收额与状态）
+And 我看到以该笔支付（或其归属订阅）为来源授予的角色
+```
+
+**场景 3：对账只呈现直接归属的记录**
+```gherkin
+Given 用户先前用另一笔支付购买过同一权益
+When 我查看本次支付的订单详情
+Then 详情只包含由本次支付尝试直接触发的订阅、积分与角色
+And 不出现从当前产品配置或该用户其他购买推断出的记录
+```
+
+**场景 4：详情分区按查看者权限裁剪**
+```gherkin
+Given 我是只持有 billing.view 与 users.view 的管理员（无 points.view / roles.view）
+When 我打开订单详情
+Then 退款、发票、订阅分区正常展示
+And 积分发放与支付授予角色分区不向我展示
+```
+
+**场景 5：无权限不可见**
+```gherkin
+Given 我是仅持有 users.view 的管理员
+Then 侧边栏不显示 Payment Orders 入口
+And 直接访问订单页面被拒绝
+```
+
+---
+
 ## 用户故事优先级汇总
 
 | 优先级 | 用户故事数量 | 关键故事 |
 |--------|------------|---------|
 | P0 | 3 | 创建支付尝试、查询支付尝试状态、处理支付成功后的履约 |
-| P1 | 2 | 关闭过期的支付尝试、用户自助取消支付尝试 |
+| P1 | 3 | 关闭过期的支付尝试、用户自助取消支付尝试、管理员查看支付订单对账页 |
 | P2 | 0 | - |
 
 ---

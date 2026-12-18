@@ -91,25 +91,21 @@ And 页面显示：
 
 **场景 1：查询用户活跃订阅**
 ```gherkin
-Given 我是第三方应用开发者
-And 用户已登录我的应用
-When 我通过 SDK 查询用户订阅状态
+Given 我是第三方应用开发者，使用同 Realm 的管理密钥（billing.view）
+And 用户已登录我的应用，名下有 "pro-plan" 订阅
+When 我通过 SDK 按用户查询订阅列表，再按本地订阅 ID 查看详情
 Then 我收到订阅详情，包括：
-  | Has Subscription | Yes         |
-  | Status           | Active      |
-  | Has Access       | Yes         |
-  | Entitlement Key  | pro-plan    |
-  | Payment Provider | Stripe      |
+  | Status           | Active   |
+  | Entitlement Key  | pro-plan |
+  | Payment Provider | Stripe   |
 ```
 
 **场景 2：用户无订阅**
 ```gherkin
-Given 我是第三方应用开发者
-And 用户 user-2 没有订阅
-When 我通过 SDK 查询 user-2 的订阅状态
-Then 返回结果显示：
-  | Has Subscription | No  |
-  | Has Access       | No  |
+Given 我是第三方应用开发者，使用同 Realm 的管理密钥（billing.view）
+And 用户 user-2 名下没有任何订阅
+When 我通过 SDK 查询 user-2 的订阅列表
+Then 返回结果为空列表
 ```
 
 **场景 3：查询性能不依赖 Provider API**
@@ -130,6 +126,13 @@ When 用户访问高级功能
 Then 我允许用户访问
 When 订阅状态为 "canceled" 或 "past_due"
 Then 我拒绝访问并提示续费
+```
+
+**场景 5：普通应用绑定密钥不可查询**
+```gherkin
+Given 我是第三方应用开发者，使用普通应用绑定密钥（非管理密钥）
+When 我通过 SDK 查询订阅
+Then 系统拒绝（403），普通应用绑定密钥不可读取计费数据
 ```
 
 
@@ -288,9 +291,9 @@ Then 我看到提示信息："No history available for this subscription"
 **场景 6：权限隔离**
 ```gherkin
 Given 我是 regular-user-1
-And 我通过 Client App "app-a" 关联了订阅
+And 我名下有订阅（订阅归属于我的用户账号，与购买的来源应用无关）
 When 我访问订阅历史
-Then 我只能查看自己通过 Client App 关联的订阅历史
+Then 我只能查看自己的订阅历史
 And 我无法查看其他用户的订阅历史记录
 ```
 

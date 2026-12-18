@@ -200,7 +200,7 @@ test.describe('Permission Model Refactoring', () => {
         demoLogger.testCode.log('Recent audit events card visible')
       })
 
-      await test.step('Recent points card visible (admin realm user has points.manage)', async () => {
+      await test.step('Recent points card visible (admin realm user has points.view)', async () => {
         await expect(page.locator(SELECTORS.dashboard.recentPointsCard)).toBeVisible()
         demoLogger.testCode.log('Recent points card visible')
       })

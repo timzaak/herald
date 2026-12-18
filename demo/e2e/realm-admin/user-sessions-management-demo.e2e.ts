@@ -1,8 +1,11 @@
 /**
- * User Sessions Management Demo Tests — US-RA-020 (scenarios 1–5)
+ * User Sessions Management Demo Tests — US-RA-020 (scenarios 1–4 + S5 positive branch)
  *
  * User Story:
- *   docs/user-stories/core/realm-admin.md — US-RA-020 (故事 19), scenarios 1–5.
+ *   docs/user-stories/core/realm-admin.md — US-RA-020 (故事 19), scenarios 1–4
+ *   fully; scenario 5 covers the positive branch only (entry visible with
+ *   users.manage). The S5 negative branch (view-only admin → entry hidden) is
+ *   deferred to backend 403 scenario tests — see the GAP note at the S5 test.
  *
  * Selector calibration sources (all verified against current frontend):
  *   - frontend/src/components/users/user-table.tsx:131

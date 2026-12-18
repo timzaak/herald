@@ -25,7 +25,8 @@ export interface PermissionData {
 /**
  * Permissions Page Object
  *
- * Represents the permission management page at /{realmId}/permissions
+ * Represents the Permissions tab of the merged access-control page
+ * at /{realmId}/manage/permissions (tabbed with Roles at /{realmId}/manage/roles)
  *
  * @example
  * ```typescript

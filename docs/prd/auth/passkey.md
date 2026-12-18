@@ -69,7 +69,9 @@
 
 ### 4.1 业务规则
 
-- **Realm 开关规则**：Realm 管理员可启用/禁用 Passkey 功能。禁用后新用户无法注册 Passkey，已注册用户仍可继续使用已注册凭证登录或回退到密码/TOTP。
+<!-- t-anchor: id=passkey-disabled-gate | backend/api-auth/src/passkey_rp.rs:63-74 | sha256=96c6608c9dda14eb556cf04dc2b1e840457ded60a49678a6b089281aaaa688ac -->
+
+- **Realm 开关规则**：Realm 管理员可启用/禁用 Passkey 功能。禁用是全域硬关停：注册、第一因素登录、第二因素仪式与已注册凭证的自服务管理（列表/重命名/删除）一律拒绝（API 统一 404），已注册凭证即刻不可用于登录与 2FA，用户回退密码/TOTP；credential 数据不因禁用被清除，重新启用后既有凭证恢复可用。登录二因素探测在 realm 禁用时直接判定「无 passkey 第二因素」，密码/LDAP/验证码登录不受影响。
 - **强制 Passkey 模式规则**：Realm 管理员可开启强制模式。强制模式下，未注册 Passkey 的用户下次登录时被引导注册，但系统必须保留密码/TOTP 回退入口，防止用户因设备或浏览器限制被锁定。该强制引导为**前端读取 realm config 后的 UI 行为**，后端不阻断登录（登录成功响应可携带引导信号供前端消费）。
 - **多设备规则**：一个用户可以拥有多个 Passkey credential。同一 credential ID 在 `(realm, user, rp_id, credential_id)` 组合内唯一——多 RP 模型下同一用户可在不同 RP 各持有独立的 credential，同 ID 可在不同 RP 下重复注册。
 - **设备命名规则**：注册成功后系统显示默认设备名（如"iCloud Keychain"、"YubiKey"或浏览器提示的 authenticator 名称），用户可在管理页修改。
@@ -86,7 +88,7 @@
 
 ### 4.2 关键状态与异常
 
-- **Realm Passkey 未启用**：用户看不到 Passkey 注册入口和登录选项。
+- **Realm Passkey 未启用**：用户看不到 Passkey 注册入口和登录选项（前端按公开状态端点预判）；API 侧所有 Passkey 端点（含已注册凭证的登录与管理）一律 404。
 - **Realm Passkey 已启用，用户未注册**：登录页显示 Passkey 选项，用户选择后系统提示未找到可用 Passkey，并引导注册或切换密码登录。
 - **Realm Passkey 已启用，用户已注册**：登录页支持 conditional UI，用户可直接选择 Passkey 登录。
 - **Realm 强制 Passkey 模式，用户未注册**：登录成功后或登录流程中提示用户注册 Passkey，但允许跳过并使用密码/TOTP。
@@ -102,7 +104,7 @@
 - 用户可在支持的浏览器中完成 Passkey 注册、直接登录、作为第二因素登录的全流程。
 - 同一用户可在多个设备上注册 Passkey，并能在 Security 页面管理这些设备。
 - 当 Passkey 不可用时，用户可顺利回退到密码/TOTP 登录。
-- Realm 禁用 Passkey 后，新用户无法注册，已启用用户不受影响并可回退。
+- Realm 禁用 Passkey 后，注册与登录入口全部关闭，已注册用户的既有凭证同时停用（第一因素与第二因素），所有用户回退密码/TOTP 登录；重新启用后既有凭证恢复可用。
 - 强制模式下，未注册 Passkey 的用户被引导注册，但不会因无 Passkey 而被锁定。
 - 浏览器不支持 WebAuthn 时，登录页不显示 Passkey 选项且密码登录正常可用。
 - Passkey 验证失败时，系统提示统一且不暴露具体原因，同时提供重试和回退入口。

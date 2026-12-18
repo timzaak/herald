@@ -57,7 +57,7 @@ Then 保存被拒绝，提示存在不满足新校验的存量值及其数量
 
 **场景 1：按声明渲染表单并成功保存**
 ```gherkin
-Given 本 Realm 已声明属性 plan（枚举 free/pro）和 tags（多值）
+Given 本 Realm 已声明属性 plan（显示名「套餐」，枚举 free/pro）和 tags（显示名「标签」，多值）
 When 拥有用户管理权限的管理员打开某用户的编辑界面
 Then 界面出现「套餐」单选控件与「标签」多值输入控件，保存合法值后用户详情展示这些属性值
 ```
@@ -98,6 +98,7 @@ Then 返回结果包含全部已声明属性及其值（无论是否标记第三
 **场景 2：写入合法属性值**
 ```gherkin
 Given 本 Realm 已声明属性 plan（枚举 free/pro）
+And 调用方持有本 Realm 的用户管理权限（SDK 写入复用用户管理权限面）
 When 第三方后端通过 SDK 将该用户的 plan 更新为 pro
 Then 更新成功，后续读取返回 plan=pro
 ```
@@ -105,6 +106,7 @@ Then 更新成功，后续读取返回 plan=pro
 **场景 3：写入未声明属性被拒绝**
 ```gherkin
 Given 本 Realm 未声明属性 internal_score
+And 调用方持有本 Realm 的用户管理权限
 When 第三方后端通过 SDK 写入 internal_score=99
 Then 写入被拒绝，错误信息指明属性名 internal_score 未声明；系统不静默丢弃、不返回假成功
 ```

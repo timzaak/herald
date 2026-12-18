@@ -2,7 +2,7 @@
 
 > 角色定义参考 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)。
 >
-> 本组故事表达「开发者不自建本地 Herald 实例，直接使用线上（HTTPS）Herald 联调本地开发/测试应用」的端到端接入体验与安全边界。各基础能力本身的详细验收仍归属对应主题故事（如 [OAuth 应用](../auth/third-party-app.md)、[Client App 设置](../auth/client-app-settings.md)、[自建用户 UI](custom-user-ui.md)、[JS 浏览器 SDK](js-sdk.md)、[Webhook 事件推送](webhook-event-push.md)），本组聚焦跨「线上 HTTPS Herald ↔ 本地 HTTP 开发环境」这一联调场景的契约与边界。
+> 本组故事表达「开发者不自建本地 Herald 实例，直接使用线上（HTTPS）Herald 联调本地开发/测试应用」的端到端接入体验与安全边界。各基础能力本身的详细验收仍归属对应主题故事（如 [OAuth 应用](/docs/user-stories/auth/third-party-app.md)、[Client App 设置](/docs/user-stories/auth/client-app-settings.md)、[自建用户 UI](custom-user-ui.md)、[JS 浏览器 SDK](js-sdk.md)、[Webhook 事件推送](webhook-event-push.md)），本组聚焦跨「线上 HTTPS Herald ↔ 本地 HTTP 开发环境」这一联调场景的契约与边界。
 
 ## 用户故事
 

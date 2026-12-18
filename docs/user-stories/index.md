@@ -60,7 +60,7 @@
 | US-BP-001 | 内置角色和权限保护 | Realm Admin | P0 | [core/builtin-protection](core/builtin-protection.md#故事-1内置角色和权限保护-us-bp-001) |
 | US-RA-010 | 查看 Dashboard 用户活跃概览 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-10查看-dashboard-用户活跃概览-us-ra-010) |
 | US-RA-011 | 查看 Dashboard 认证趋势图 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-11查看-dashboard-认证趋势图-us-ra-011) |
-| US-RA-012 | 通过 Dashboard 快捷导航跳转 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-12通过-dashboard-快捷导航跳转-us-ra-012) |
+| US-RA-012 | 查看 Dashboard 最近动态 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-12查看-dashboard-最近动态-us-ra-012) |
 | US-RA-013 | 配置 Realm 邮件服务 | Realm Admin | P0 | [core/realm-admin](core/realm-admin.md#故事-13配置-realm-邮件服务-us-ra-013) |
 | US-RA-014 | 发送测试邮件 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-14发送测试邮件-us-ra-014) |
 | US-RA-015 | 邮件依赖的功能开关前置验证 | Realm Admin | P0 | [core/realm-admin](core/realm-admin.md#故事-15邮件依赖的功能开关前置验证-us-ra-015) |
@@ -190,6 +190,7 @@
 | US-PA-003 | 处理支付成功后的履约 | System | P0 | [billing/payment-attempt](billing/payment-attempt.md#故事-3处理支付成功后的履约-us-pa-003) |
 | US-PA-004 | 关闭过期的支付尝试 | System | P1 | [billing/payment-attempt](billing/payment-attempt.md#故事-4关闭过期的支付尝试-us-pa-004) |
 | US-PA-005 | 用户自助取消支付尝试 | Regular User | P1 | [billing/payment-attempt.md](billing/payment-attempt.md#故事-5用户自助取消支付尝试-us-pa-005) |
+| US-PA-006 | 管理员查看支付订单对账页 | Realm Admin | P1 | [billing/payment-attempt.md](billing/payment-attempt.md#故事-6管理员查看支付订单对账页-us-pa-006) |
 | US-AP-001 | 配置异步支付积分发放策略 | Realm Admin | P0 | [billing/async-payment-points.md](billing/async-payment-points.md#故事-1配置异步支付积分发放策略-us-ap-001) |
 | US-AP-002 | 积极策略下异步支付立即发放积分 | Herald 系统 | P0 | [billing/async-payment-points.md](billing/async-payment-points.md#故事-2积极策略下异步支付立即发放积分-us-ap-002) |
 | US-AP-003 | 异步支付失败后回收积分 | Herald 系统 | P0 | [billing/async-payment-points.md](billing/async-payment-points.md#故事-3异步支付失败后回收积分-us-ap-003) |

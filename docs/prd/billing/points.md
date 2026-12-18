@@ -26,6 +26,7 @@
 | US-PO-009 | 配置多时间窗滚动配额 | P0 | `docs/user-stories/billing/points-admin.md` |
 | US-PU-001 | 查看我的积分余额 | P0 | `docs/user-stories/billing/points-user.md` |
 | US-PU-002 | 查看我的交易历史 | P1 | `docs/user-stories/billing/points-user.md` |
+| US-PU-004 | 查看分类积分余额 | P0 | `docs/user-stories/billing/points-user.md` |
 | US-PU-005 | 积分过期通知 | P1 | `docs/user-stories/billing/points-user.md` |
 | US-PU-003 | 筛选交易记录 | P2 | `docs/user-stories/billing/points-user.md` |
 | US-PU-010 | 滚动窗口额度与充值余额的可用性体验 | P0 | `docs/user-stories/billing/points-user.md` |
@@ -285,12 +286,12 @@
 
 **API / 集成边界:**
 - 接口能力范围包括：积分账户查询与管理员钱包状态更新（含窗口剩余 + 充值余额双维度）、积分消费类（SDK，含混合消费协调）、积分充值/发放类、交易历史查询类、Entitlement Mapping 积分策略配置类（随 mapping 管理的 `points_distribution_rules`）、Realm 注册积分分发规则管理类（`registration-rules`，`owner_type=realm_registration`）、Webhook 回调处理类
-- 内部直写端点（demo/test-only）：`POST /api/internal/points/{realmId}/quota-entitlement/{grant,revoke}` 绕过用户认证与 `points_distribution_rules`，直接构造/撤销 `PointsQuotaEntitlement`（复刻 webhook 路径产物，供快速 demo/E2E 使用）。该端点仅由 `X-Internal-API-Key`（`INTERNAL_API_KEY` 密钥）防护、fail-closed，不进入 OpenAPI/SDK；生产部署不得配置该密钥，否则构成绕过分发规则的发放入口
+- 内部直写端点（demo/test-only）：存在绕过用户认证与积分分发规则的 quota 直写端点，仅供快速 demo/E2E 使用；仅由内部密钥防护（fail-closed）、不进入 OpenAPI/SDK，生产部署不得配置该密钥，否则构成绕过分发规则的发放入口。端点路径与使用方式见 `demo/e2e/README.md`
 - 访问控制：SDK 消耗接口需 API Key 授权（ThirdParty 身份）；管理类接口需 Realm Admin 权限；用户查询类接口仅允许查询本人数据
 - SDK 消耗积分时校验 API Key 对 client_app 的作用域（client_app_scope），确保 API Key 只能操作其授权范围内的 client_app 积分
 - API Key 鉴权实时校验其绑定 Client App 的启用状态（包括缓存命中路径）：Client App 被禁用后，其 API Key 立即失效并返回 401，不依赖缓存 TTL 过期
 - 限流策略（生效范围：SDK ext 消费与发放两点）：realm 级别与 user 级别双层限流，阈值为后端运行常量；api-points 管理端点当前不设独立限流
-- SDK ext 消费幂等（`idempotencyKey`）：键上限 255 字节（超限 400，防共享 Redis 的持久键名膨胀）；同键同负载重放返回首次结果；同键异负载 409 `idempotency_conflict`；状态标记丢失（在途 TTL 到期/写入失败/完成前崩溃）时失败关闭为 409（先前排键重放会二次扣减）；缓存记录比请求指纹存活更久（完成滞后超出在途时域）同样 409——ext consume 路由（仅该路由，非 ext 整体）有请求时长上限，正常路径不可能进入该状态
+- SDK ext 消费幂等（`idempotencyKey`）：键上限 255 字节（超限 400，防共享 Redis 的持久键名膨胀）；同键同负载重放返回首次结果；同键异负载 409 `idempotency_conflict`；状态标记丢失（在途 TTL 到期/写入失败/完成前崩溃）时失败关闭为 409（先前排键重放会二次扣减）；缓存记录比请求指纹存活更久（完成滞后超出在途时域）同样 409——ext consume 路由（仅该路由，非 ext 整体）有请求时长上限，正常路径不可能进入该状态；幂等存储本身故障（如 Redis 不可用）失败关闭为 500，不放行失去幂等保护的重复执行
 - 管理接口权限：所有管理端点经灵活认证中间件认证后，再经 admin-console 凭据闸门（仅第一方 admin-web-console Bearer token 可通过，API Key 与第三方 Bearer 一律 403；第三方 API Key 走 `/api/ext/points/*`），最后在 handler 内以 `require_authenticated_user_in_realm`（Realm 归属校验）+ 权限校验进行控制：
   - **读权限统一为 `points.view`（view=读，manage=纯写）**：积分数据查询（跨用户 wallets/transactions、按用户钱包）、Credit Bucket 目录读（列表/详情/总览）、积分统计、注册规则读均只要 `points.view`；`points.manage` 只管写操作（发放/消耗、钱包状态、规则写入、Bucket 写入），其持有者经 manage⇒view 隐含保持读能力。普通用户不会因此获得跨用户读取——`/api/points/*` 的 admin-console 会话门在权限检查之前就拦截非管理台会话，用户自查走 `/api/user/*`（token scope 门控，身份钉定本人）
   - Entitlement Mapping 的积分分发规则（随 mapping 的 `point_rules`）：随 mapping CRUD，`billing.manage`（带 `point_rules` 时额外要 `points.manage`）
