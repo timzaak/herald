@@ -64,7 +64,7 @@
 ### 2.3 依赖项
 
 - **Realm 系统** — Billing 功能属于 Realm 级别
-- **Client App 系统** — 套餐分配到 Client App
+- **Client App 系统** — 提供调用身份与权益访问范围，商品目录属于 Realm
 - **权限管理系统** — Realm Admin 权限检查
 - **支付平台集成** — 当前已集成 Creem（真实支付渠道）、Stripe（`docs/prd/billing/stripe-payment.md`）、WeChat Pay（`docs/prd/billing/wechat-support.md`）与 Apple / Google 内购（`docs/prd/billing/support-iap.md`）
 
@@ -94,7 +94,7 @@
 
 **订阅投影规则**：
 - Subscription 记录是支付方订阅状态的本地投影，不是 Herald 拥有的订阅，订阅生命周期由 Provider 事件驱动
-- 投影保留 realm_id、client_app_id、user_id、entitlement_key、status、period 信息与 provider metadata
+- 投影保留 realm_id、user_id、entitlement_key、status、period 信息与 provider metadata
 - 投影不维护 plan_id、本地 tier、本地自定义 billing_period（计费周期以 provider 同步值为唯一来源，见 Provider 同步规则）
 
 **订阅升降级与取消规则**：
@@ -121,10 +121,10 @@
 - 对账间隔必须小于 provider 的事件保留窗口；Stripe 拉取支持分页和限流控制。
 
 **Provider Metadata 契约**：
-- Stripe Checkout 原生上下文使用 `herald_realm_id`、`herald_client_app_id`、`herald_user_id` 和 `herald_mapping_id`；Mapping UUID 与 entitlement_key 不可互换
+- Stripe Checkout 原生上下文使用 `herald_realm_id`、`herald_user_id` 和 `herald_mapping_id`；Mapping UUID 与 entitlement_key 不可互换
 - Payment Attempt 通道使用 `heraldRealmId`、`heraldUserId`、`targetType`、`targetId`、`attemptId`，作为额外 metadata 传递；这套既有键名与 Stripe 前缀键并存
 - `herald_billing_kind` 是 webhook 可接受的计费类型提示（`subscription` / `one_time`），当前 Checkout 不保证写入；缺省时从事件和本地 Mapping 推导
-- Stripe 分层策略：稳定映射放 Product/Price metadata，请求特定信息（user、client app）放 Checkout Session/Subscription metadata
+- Stripe 分层策略：稳定映射放 Product/Price metadata，请求特定信息（user、attempt）放 Checkout Session/Subscription metadata
 - Creem：metadata 写入 checkout 请求，后续 webhook 返回该 metadata
 - Checkout 创建从已验证的 Realm、用户和购买目标构造 metadata，不要求调用方手填上述整套键值
 
@@ -133,7 +133,7 @@
 - 解析 fallback 链：webhook metadata 中的 herald_entitlement_key → 本地 mapping（按 provider + external_product_id 查询）→ fail loud
 - Webhook 优先按 `herald_entitlement_key` 解析权益，再以实际的 provider + product + price 匹配价格策略；metadata 缺失时直接按该三元组匹配
 - 一产品多价格但事件无法唯一确定价格时 fail loud，不使用默认价格或默认积分策略
-- 用户绑定优先使用 Subscription metadata，fallback 到本地 mapping
+- 用户绑定由已验证的购买尝试或支付事件中的用户标识确定。商品映射不能确定用户。已有订阅的租户、用户、渠道和外部订阅 ID 不可由普通 webhook 改写，冲突时拒绝履约
 - Metadata 缺失 entitlement_key 时尝试本地 Mapping 解析；所有解析路径均失败时 fail loud，记录诊断
 
 **Provider 同步规则**：
@@ -276,7 +276,10 @@
 **API / 集成边界:**
 - Entitlement mapping 查询、更新、禁用和 provider 产品同步由 Billing Admin API 提供；映射不提供删除，下线以禁用承载
 - 订阅查询：订阅状态、`entitlement_key`、支付平台、周期和订阅变更历史
-- SDK 查询：第三方应用查询 client app 当前订阅状态，返回 `entitlement_key`
+- 订阅归属由 Realm 和用户共同确定。同一用户可以持有多个相同权益的订阅。支付渠道与外部订阅 ID 全局唯一，跨 Realm 复用时拒绝写入。应用覆盖集只影响积分可见性与消费。
+- 用户使用 `GET /api/bill/my/subscriptions` 分页查询本人订阅，使用 `GET /api/bill/my/subscriptions/{subscriptionId}` 查看详情，使用 `POST /api/bill/my/subscriptions/{subscriptionId}/cancel` 取消指定订阅。读与取消分别要求对应 token scope，其他用户的订阅返回 404。
+- SDK 使用 `GET /api/ext/bill/{realmId}/users/{userId}/subscriptions` 分页查询，再按本地 ID 调用 `GET /api/ext/bill/{realmId}/subscriptions/{subscriptionId}`。要求同 Realm 的管理密钥及 `billing.view`，普通应用绑定密钥返回 403。旧版按应用查询和取消路径下线。列表页码从 1 开始，默认每页 20 条，最多 100 条。
+- 统一购买入口在本地支付尝试的对象型 metadata 中记录 `sourceClientAppId`，值由认证上下文覆盖。该字段只用于溯源，不作为授权或订阅定位条件。历史事件中的 app 字段兼容读取，不参与匹配。
 - Checkout 发起：显式传递 `mapping_id + payment_provider`，entitlement_key 由所选价格映射解析得出
 - 所有接口遵守 realm 隔离原则；读取类操作需要 `billing.view` 权限或认证用户身份，写入类操作权限见 §4.1 权限规则
 - 金额与积分变更必须可追溯

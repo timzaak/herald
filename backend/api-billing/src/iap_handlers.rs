@@ -3453,7 +3453,6 @@ async fn reprocess_google_recurring_sync(
             user_id: None,
             external_subscription_id: purchase_token.to_string(),
             external_product_id: product_id.to_string(),
-            client_app_id: None,
             entitlement_key: mapping.entitlement_key.clone(),
             external_price_id: None,
             provider_metadata: Some(payload),

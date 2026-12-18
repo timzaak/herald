@@ -1,6 +1,4 @@
-// =============================================================================
 // Test: Subscription Upgrade Webhook
-// =============================================================================
 //
 // Tests for subscription.update webhook events (upgrades) under the quota
 // entitlement model (points_quota_entitlements).
@@ -8,7 +6,6 @@
 // User Story: docs/user-stories/points-billing-events.md
 // Covers: US-BI-009 (Subscription upgrade grants difference points)
 //
-// =============================================================================
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::helpers::subscription_test_helpers::*;
@@ -111,9 +108,7 @@ async fn seed_rule_attributed_initial_entitlement(
     .expect("seed rule-attributed basic subscription_initial entitlement");
 }
 
-// ============================================================================
 // Test 1: Upgrade Grants Difference Points
-// ============================================================================
 
 // User Story: docs/user-stories/points-billing-events.md
 // Covers: US-BI-009 场景 1 - 升级立即补发差额积分
@@ -138,10 +133,10 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
 
     // Pre-create the subscription so we know the internal subscription_id used
     // by the upgrade handler as the entitlement source_id.
-    let subscription_id = create_test_subscription_with_entitlement_key(
+    let subscription_id = create_test_subscription_for_user(
         ctx,
         &realm_id,
-        Uuid::nil(),
+        user_id,
         &basic_plan_id.to_string(),
         "",
         "creem",
@@ -282,9 +277,7 @@ async fn test_multi_wallet_grant_rule_upgrade_revokes_old_and_grants_new_account
     .await;
 }
 
-// ============================================================================
 // Test 2: Subscription Upgrade Event Idempotency
-// ============================================================================
 
 // User Story: docs/user-stories/points-billing-events.md
 // Covers: US-BI-009 场景 - subscription.upgraded 幂等性，相同 event_id 不重复发放升级差价积分
@@ -308,10 +301,10 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
     create_points_wallet(ctx, user_id, &realm_id).await;
 
     // Pre-create the subscription so the upgrade handler uses a known source_id.
-    let subscription_id = create_test_subscription_with_entitlement_key(
+    let subscription_id = create_test_subscription_for_user(
         ctx,
         &realm_id,
-        Uuid::nil(),
+        user_id,
         &basic_plan_id.to_string(),
         "",
         "creem",

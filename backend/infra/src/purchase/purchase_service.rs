@@ -1,5 +1,3 @@
-// Moved from domain/purchase/services.rs to eliminate domain -> infrastructure dependency
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -678,7 +676,6 @@ where
 
                 let session = client
                     .create_checkout_session(&StripeCreateCheckoutRequest {
-                        client_app_id: target_id,
                         mapping_id: target_id,
                         user_id: Some(user_id),
                         customer_email: Some(

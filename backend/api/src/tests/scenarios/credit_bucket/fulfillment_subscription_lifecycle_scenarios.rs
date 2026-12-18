@@ -46,9 +46,7 @@ use crate::tests::helpers::credit_bucket_helpers::{
     create_test_credit_bucket, read_wallet_total_balance, sum_ledger_granted_in_bucket,
 };
 use crate::tests::helpers::points_helpers::snapshot_attempt_rules_for_mapping;
-use crate::tests::scenarios::points::fixtures::{
-    create_test_client_app, create_test_user, create_test_user_with_auth,
-};
+use crate::tests::scenarios::points::fixtures::{create_test_user, create_test_user_with_auth};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::payment_attempt::entities::PaymentAttempt;
@@ -300,27 +298,25 @@ async fn insert_subscription_in_bucket(
     pool: &PgPool,
     realm_id: &str,
     user_id: Uuid,
-    client_app_id: Uuid,
     entitlement_key: &str,
     _bucket_id: Uuid,
 ) -> Uuid {
     let subscription_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO subscription
-            (id, realm_id, user_id, client_app_id, status, entitlement_key,
+            (id, realm_id, user_id, status, entitlement_key,
              external_subscription_id, external_product_id,
              payment_provider, billing_type,
              current_period_start, current_period_end,
              cancel_at_period_end, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'active', $5,
-                 $6, $7, 'stripe', 'recurring',
+         VALUES ($1, $2, $3, 'active', $4,
+                 $5, $6, 'stripe', 'recurring',
                  NOW(), NOW() + INTERVAL '30 days',
                  false, NOW(), NOW())",
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
-    .bind(client_app_id)
     .bind(entitlement_key)
     .bind(format!("sub_test_{}", subscription_id))
     .bind(format!("prod_{}", entitlement_key))
@@ -631,7 +627,6 @@ async fn subscription_paid_renews_to_same_bucket_pool(ctx: &mut TestContext) {
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_renew@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     let bucket = create_test_credit_bucket(
         pool,
@@ -649,15 +644,8 @@ async fn subscription_paid_renews_to_same_bucket_pool(ctx: &mut TestContext) {
     let _mapping_id =
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket, 750).await;
 
-    let subscription_id = insert_subscription_in_bucket(
-        pool,
-        &realm_id,
-        user_id,
-        client_app_id,
-        &entitlement_key,
-        bucket,
-    )
-    .await;
+    let subscription_id =
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket).await;
 
     let period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let period_start = period_end - chrono::Duration::days(30);
@@ -715,7 +703,6 @@ async fn subscription_upgrade_revokes_old_and_grants_new_within_same_bucket(ctx:
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_upgrade@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     let bucket = create_test_credit_bucket(
         pool,
@@ -741,8 +728,7 @@ async fn subscription_upgrade_revokes_old_and_grants_new_within_same_bucket(ctx:
     add_subscription_upgrade_rule(pool, &realm_id, new_mapping_id, bucket, 1_200).await;
 
     let subscription_id =
-        insert_subscription_in_bucket(pool, &realm_id, user_id, client_app_id, &old_key, bucket)
-            .await;
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &old_key, bucket).await;
 
     // Seed the user with old-plan subscription credits attributed to THIS
     // subscription (so the upgrade revoke finds something). The renewal path
@@ -818,7 +804,6 @@ async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut Tes
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_cancel@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     let bucket_sub = create_test_credit_bucket(
         pool,
@@ -846,15 +831,8 @@ async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut Tes
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket_sub, 600)
             .await;
 
-    let subscription_id = insert_subscription_in_bucket(
-        pool,
-        &realm_id,
-        user_id,
-        client_app_id,
-        &entitlement_key,
-        bucket_sub,
-    )
-    .await;
+    let subscription_id =
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket_sub).await;
 
     // Seed subscription credits in the subscription bucket (attributed to THIS
     // subscription via the renewal event key) AND unrelated granted credits in
@@ -947,7 +925,6 @@ async fn subscription_refund_revokes_only_subscription_bucket_pool(ctx: &mut Tes
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_refund@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     let bucket_sub = create_test_credit_bucket(
         pool,
@@ -975,15 +952,8 @@ async fn subscription_refund_revokes_only_subscription_bucket_pool(ctx: &mut Tes
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket_sub, 900)
             .await;
 
-    let subscription_id = insert_subscription_in_bucket(
-        pool,
-        &realm_id,
-        user_id,
-        client_app_id,
-        &entitlement_key,
-        bucket_sub,
-    )
-    .await;
+    let subscription_id =
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket_sub).await;
 
     // Seed: subscription credits in bucket_sub (renewal path) + GrantedCredit in
     // bucket_other. Both attributed to their respective buckets so the
@@ -1071,7 +1041,6 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_downgrade@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     let bucket = create_test_credit_bucket(
         pool,
@@ -1092,8 +1061,7 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
         create_subscription_mapping_in_bucket(pool, &realm_id, &new_key, bucket, 300).await;
 
     let subscription_id =
-        insert_subscription_in_bucket(pool, &realm_id, user_id, client_app_id, &old_key, bucket)
-            .await;
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &old_key, bucket).await;
 
     // Seed current-cycle credits at the old-plan amount (renewal path, attributed
     // to the subscription).
@@ -1197,7 +1165,6 @@ async fn subscription_with_unresolved_bucket_fails_loud(ctx: &mut TestContext) {
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_unresolved@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     // A real, enabled Bucket — the subscription IS bound (eager binding contract).
     let bucket = create_test_credit_bucket(
@@ -1217,15 +1184,8 @@ async fn subscription_with_unresolved_bucket_fails_loud(ctx: &mut TestContext) {
     // not by `handle_subscription_paid`.
     let entitlement_key = format!("cb-t02-unresolved-{}", Uuid::now_v7());
 
-    let subscription_id = insert_subscription_in_bucket(
-        pool,
-        &realm_id,
-        user_id,
-        client_app_id,
-        &entitlement_key,
-        bucket,
-    )
-    .await;
+    let subscription_id =
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket).await;
     let subscription_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM subscription WHERE id = $1 AND realm_id = $2)",
     )
@@ -1283,7 +1243,6 @@ async fn dream_check_disabled_mapping_does_not_grant(ctx: &mut TestContext) {
     let pool = &ctx.app_state.pool;
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_renew@example.com").await;
-    let client_app_id = create_test_client_app(pool, &realm_id).await;
 
     let bucket = create_test_credit_bucket(
         pool,
@@ -1301,15 +1260,8 @@ async fn dream_check_disabled_mapping_does_not_grant(ctx: &mut TestContext) {
     let _mapping_id =
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket, 750).await;
 
-    let subscription_id = insert_subscription_in_bucket(
-        pool,
-        &realm_id,
-        user_id,
-        client_app_id,
-        &entitlement_key,
-        bucket,
-    )
-    .await;
+    let subscription_id =
+        insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket).await;
 
     let period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let period_start = period_end - chrono::Duration::days(30);

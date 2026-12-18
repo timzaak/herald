@@ -1,6 +1,4 @@
-// =============================================================================
 // Subscription + Points + SDK Entitlement Scenario Tests
-// =============================================================================
 //
 // Tests for:
 // 1. Subscription new fields (create, update, query by entitlement_key)
@@ -13,7 +11,6 @@
 // User Story: US-EM-004 (points by entitlement), US-EM-005 (SDK query),
 //             US-EM-006 (subscription projection)
 //
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -109,9 +106,7 @@ mod tests {
         .await;
     }
 
-    // =========================================================================
     // Subscription New Fields (US-EM-006)
-    // =========================================================================
 
     /// User Story: US-EM-006
     /// Covers: Create subscription with entitlement_key, verify all new fields persisted
@@ -183,13 +178,11 @@ mod tests {
     #[tokio::test]
     async fn test_subscription_update_entitlement_key(ctx: &mut SpTestContext) {
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create subscription via SQL
         let sub_id = create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id,
             "original-plan",
             "price_original",
             "creem",
@@ -217,13 +210,11 @@ mod tests {
     #[tokio::test]
     async fn test_subscription_query_by_entitlement_key(ctx: &mut SpTestContext) {
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create multiple subscriptions with the same entitlement_key
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id,
             "shared-plan",
             "price_shared_1",
             "creem",
@@ -231,24 +222,9 @@ mod tests {
         )
         .await;
 
-        // Second subscription needs a different client_app_id
-        let client_app_id_2 = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO client_apps (id, realm_id, client_id, name, redirect_uris, enabled, created_at, updated_at)
-             VALUES ($1, $2, $3, 'test-app-shared', '[]', true, NOW(), NOW())
-             ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(client_app_id_2)
-        .bind(&realm_id)
-        .bind(format!("client-{}", client_app_id_2))
-        .execute(&ctx.app_state.pool)
-        .await
-        .ok();
-
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id_2,
             "shared-plan",
             "price_shared_2",
             "stripe",
@@ -264,9 +240,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Points Grant on Subscribe (US-EM-004)
-    // =========================================================================
 
     /// User Story: US-EM-004
     /// Covers: first subscribe, grant_on_subscribe=true and points_per_period=500 -> 500 points
@@ -520,9 +494,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Points Grant on Renewal (US-EM-004)
-    // =========================================================================
 
     /// User Story: US-EM-004
     /// Covers: Renewal with isRenewal=true, mapping has points_per_period=500 -> 500 points
@@ -716,9 +688,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Points Revoke on Cancel (US-EM-004)
-    // =========================================================================
 
     /// User Story: US-EM-004
     /// Covers: Active subscription canceled -> unused points revoked
@@ -886,9 +856,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Points Revoke on Refund (US-EM-004)
-    // =========================================================================
 
     /// User Story: US-EM-004
     /// Covers: Refund webhook for subscription -> points for refunded period revoked
@@ -980,9 +948,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // SDK Subscription Query (US-EM-005)
-    // =========================================================================
 
     /// User Story: US-EM-005
     /// Covers: SDK endpoint returns entitlement_key field
@@ -992,13 +958,11 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let (token, user_id) = setup_billing_admin_session_with_user(ctx, "sdk-ek@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create a subscription with entitlement_key bound to the session user
-        create_test_subscription_for_user(
+        let sub_id = create_test_subscription_for_user(
             ctx,
             &realm_id,
-            client_app_id,
             user_id,
             "sdk-pro-plan",
             "price_sdk_123",
@@ -1012,7 +976,7 @@ mod tests {
             .clone()
             .oneshot(auth_request(
                 "GET",
-                format!("/api/bill/client/{}/subscription", client_app_id),
+                format!("/api/bill/my/subscriptions/{}", sub_id),
                 &token,
                 None,
             ))
@@ -1038,12 +1002,10 @@ mod tests {
         let (token, user_id) =
             setup_billing_admin_session_with_user(ctx, "sdk-no-plan@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
-        create_test_subscription_for_user(
+        let sub_id = create_test_subscription_for_user(
             ctx,
             &realm_id,
-            client_app_id,
             user_id,
             "no-plan-fields-plan",
             "price_no_plan",
@@ -1056,7 +1018,7 @@ mod tests {
             .clone()
             .oneshot(auth_request(
                 "GET",
-                format!("/api/bill/client/{}/subscription", client_app_id),
+                format!("/api/bill/my/subscriptions/{}", sub_id),
                 &token,
                 None,
             ))
@@ -1092,14 +1054,12 @@ mod tests {
         let (token, user_id) =
             setup_billing_admin_session_with_user(ctx, "sdk-match-ek@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create subscription with specific entitlement_key "pro-plan" bound to
         // the session user
-        create_test_subscription_for_user(
+        let sub_id = create_test_subscription_for_user(
             ctx,
             &realm_id,
-            client_app_id,
             user_id,
             "pro-plan",
             "price_pro_match",
@@ -1112,7 +1072,7 @@ mod tests {
             .clone()
             .oneshot(auth_request(
                 "GET",
-                format!("/api/bill/client/{}/subscription", client_app_id),
+                format!("/api/bill/my/subscriptions/{}", sub_id),
                 &token,
                 None,
             ))

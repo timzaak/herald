@@ -85,13 +85,6 @@ pub trait BillingRepository: Send + Sync {
         id: Uuid,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Find subscription by client app ID scoped to a realm
-    fn find_subscription_by_client_app_id(
-        &self,
-        realm_id: &str,
-        client_app_id: Uuid,
-    ) -> impl Future<Output = Result<Option<Subscription>, CoreError>> + Send;
-
     /// Cancel subscription
     fn cancel_subscription(
         &self,

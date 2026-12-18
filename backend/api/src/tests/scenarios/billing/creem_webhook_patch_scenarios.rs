@@ -1,6 +1,4 @@
-// =============================================================================
 // Creem Webhook Patch Scenario Tests
-// =============================================================================
 //
 // Tests for Creem webhook handlers added in the billing patch:
 // - Subscription lifecycle: active, trialing, paused, past_due, scheduled_cancel, expired
@@ -8,7 +6,6 @@
 // - Idempotency: subscription.scheduled_cancel duplicate event_id
 //
 // Covers: subscription lifecycle events, dispute.created
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -24,9 +21,7 @@ mod tests {
 
     use SchemaTestContext as WebhookPatchTestContext;
 
-    // =========================================================================
     // Shared Helpers
-    // =========================================================================
 
     /// Create a test user in the test realm and return their UUID.
     async fn create_test_user(ctx: &SchemaTestContext, realm_id: &str, email: &str) -> Uuid {
@@ -241,7 +236,6 @@ mod tests {
         ctx: &SchemaTestContext,
         realm_id: &str,
         user_id: Uuid,
-        client_app_id: Uuid,
         external_subscription_id: &str,
         external_product_id: &str,
         payment_provider: &str,
@@ -254,12 +248,12 @@ mod tests {
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                 cancel_at_period_end, cancel_at, created_at, updated_at,
                  billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      $6, $7, $8, NULL,
                      NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                     false, $9, NULL, NOW(), NOW(), 'recurring')",
+                     false, NULL, NOW(), NOW(), 'recurring')",
         )
         .bind(subscription_id)
         .bind(realm_id)
@@ -269,7 +263,6 @@ mod tests {
         .bind(payment_provider)
         .bind(status)
         .bind(entitlement_key)
-        .bind(client_app_id)
         .execute(&ctx.app_state.pool)
         .await
         .expect("Failed to pre-create subscription");
@@ -419,9 +412,7 @@ mod tests {
             .expect("Subscription not found")
     }
 
-    // =========================================================================
     // Creem Payload Builders
-    // =========================================================================
 
     fn build_creem_subscription_lifecycle(
         event_id: &str,
@@ -549,9 +540,7 @@ mod tests {
         })
     }
 
-    // =========================================================================
     // Test 11: Creem subscription.active syncs status
-    // =========================================================================
 
     /// Covers: subscription.active -> reactivate from paused
     ///
@@ -564,7 +553,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_active";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-active";
 
         ctx.with_creem_config(
@@ -582,7 +570,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -616,9 +603,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 12: Creem subscription.trialing syncs status
-    // =========================================================================
 
     /// Covers: subscription.trialing -> status=trialing, history=created
     ///
@@ -631,7 +616,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_trial";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-trial";
 
         ctx.with_creem_config(
@@ -649,7 +633,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -688,9 +671,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 13: Creem subscription.paused syncs status
-    // =========================================================================
 
     /// Covers: subscription.paused -> status=paused, history=paused
     ///
@@ -703,7 +684,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_paused";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-paused";
 
         ctx.with_creem_config(
@@ -721,7 +701,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -755,9 +734,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 14: Creem subscription.past_due syncs status (no credit revoke)
-    // =========================================================================
 
     /// Covers: subscription.past_due -> status=past_due, no credit revoke
     ///
@@ -771,7 +748,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_past_due";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-past-due";
 
         ctx.with_creem_config(
@@ -789,7 +765,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -826,9 +801,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 15: Creem subscription.scheduled_cancel syncs status
-    // =========================================================================
 
     /// Covers: subscription.scheduled_cancel -> status=scheduled_cancel + cancel_at_period_end=true
     ///
@@ -844,7 +817,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_sched";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-sched";
 
         ctx.with_creem_config(
@@ -862,7 +834,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -905,9 +876,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 16: Creem subscription.expired revokes credits
-    // =========================================================================
 
     /// Covers: subscription.expired -> status=expired, subscription_balance=0 (credits revoked)
     ///
@@ -922,7 +891,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_expired";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-expired";
 
         ctx.with_creem_config(
@@ -941,7 +909,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -990,9 +957,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 17: Creem dispute.created sets dispute status
-    // =========================================================================
 
     /// Covers: Creem dispute.created -> status=dispute
     ///
@@ -1005,7 +970,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_dispute";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-dispute";
 
         ctx.with_creem_config(
@@ -1024,7 +988,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &ext_product_id,
             "creem",
@@ -1048,9 +1011,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 19: Creem subscription.scheduled_cancel idempotent
-    // =========================================================================
 
     /// Covers: Duplicate subscription.scheduled_cancel with same event_id -> no double history
     ///
@@ -1065,7 +1026,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_idemp";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-idemp";
 
         ctx.with_creem_config(
@@ -1083,7 +1043,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -1130,9 +1089,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test B4: Creem subscription.canceled immediate revokes credits
-    // =========================================================================
 
     /// Covers: subscription.canceled with cancelAtPeriodEnd=false -> immediate cancel,
     ///         credits revoked, status=canceled
@@ -1150,7 +1107,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_imm_cancel";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-cancel";
 
         ctx.with_creem_config(
@@ -1169,7 +1125,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",
@@ -1219,9 +1174,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test B5: Creem subscription.update changes entitlement key
-    // =========================================================================
 
     /// Covers: subscription.update -> entitlement_key change from key-A to key-B,
     ///         upgrade detected (500 -> 1000 points), history has "upgraded" event
@@ -1238,7 +1191,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_update";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key_a = "patch-creem-key-a";
         let entitlement_key_b = "patch-creem-key-b";
 
@@ -1259,7 +1211,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key_a),
             "creem",
@@ -1294,9 +1245,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test C4: Creem subscription paused then active reactivation sequence
-    // =========================================================================
 
     /// Sequence test: Active -> Paused -> Active (reactivation via lifecycle events)
     ///
@@ -1317,7 +1266,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_creem_seq_pause";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-creem-seq-pause";
 
         ctx.with_creem_config(
@@ -1336,7 +1284,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_creem_{}", entitlement_key),
             "creem",

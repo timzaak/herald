@@ -1,6 +1,4 @@
-// =============================================================================
 // Entitlement Subscription Endpoint Scenario Tests
-// =============================================================================
 //
 // Tests for subscription list and detail endpoints with the new schema
 // (entitlement_key, external_price_id, provider_metadata, synced_at).
@@ -9,7 +7,6 @@
 // Covers: GET subscriptions list with entitlement_key filter, status filter;
 //         GET subscription detail with new fields, not found
 //
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -47,9 +44,7 @@ mod tests {
         }
     }
 
-    // =========================================================================
     // GET /api/bill/subscriptions (US-EM-006)
-    // =========================================================================
 
     /// User Story: US-EM-006
     /// Covers: List returns entitlement_key, no planId/tier/billingPeriod
@@ -59,13 +54,11 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let token = setup_billing_admin_session(ctx, "sub-list-ek@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create a subscription with entitlement_key
         let sub_id = create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id,
             "pro-plan",
             "price_abc123",
             "stripe",
@@ -123,13 +116,11 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let token = setup_billing_admin_session(ctx, "sub-filter-ek@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create subscriptions with different entitlement_keys
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id,
             "basic-plan",
             "price_basic",
             "creem",
@@ -137,25 +128,9 @@ mod tests {
         )
         .await;
 
-        // Use a different client_app_id for the second subscription to avoid UNIQUE conflict
-        let client_app_id_2 = Uuid::now_v7();
-        // Ensure a user row exists for the second client app
-        sqlx::query(
-            "INSERT INTO client_apps (id, realm_id, client_id, name, redirect_uris, enabled, created_at, updated_at)
-             VALUES ($1, $2, $3, 'test-app-2', '[]', true, NOW(), NOW())
-             ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(client_app_id_2)
-        .bind(&realm_id)
-        .bind(format!("client-{}", client_app_id_2))
-        .execute(&ctx.app_state.pool)
-        .await
-        .ok(); // Ignore error if already exists
-
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id_2,
             "premium-plan",
             "price_premium",
             "stripe",
@@ -193,13 +168,11 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let token = setup_billing_admin_session(ctx, "sub-filter-status@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create an active subscription
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id,
             "active-plan",
             "price_active",
             "creem",
@@ -207,24 +180,9 @@ mod tests {
         )
         .await;
 
-        // Create a canceled subscription with a different client_app_id
-        let client_app_id_2 = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO client_apps (id, realm_id, client_id, name, redirect_uris, enabled, created_at, updated_at)
-             VALUES ($1, $2, $3, 'test-app-canceled', '[]', true, NOW(), NOW())
-             ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(client_app_id_2)
-        .bind(&realm_id)
-        .bind(format!("client-{}", client_app_id_2))
-        .execute(&ctx.app_state.pool)
-        .await
-        .ok();
-
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
-            client_app_id_2,
             "canceled-plan",
             "price_canceled",
             "creem",
@@ -256,9 +214,7 @@ mod tests {
         }
     }
 
-    // =========================================================================
     // GET /api/bill/subscriptions/{subscriptionId} (US-EM-006)
-    // =========================================================================
 
     /// User Story: US-EM-006
     /// Covers: Subscription detail includes entitlement_key, external_price_id,
@@ -269,7 +225,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let token = setup_billing_admin_session(ctx, "sub-detail-new@test.com").await;
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         let metadata = json!({
             "stripe_product_name": "Pro Plan",
@@ -279,7 +234,6 @@ mod tests {
         let sub_id = create_test_subscription_full(
             ctx,
             &realm_id,
-            client_app_id,
             "detail-plan",
             "price_detail_123",
             "stripe",
@@ -355,9 +309,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
-    // =========================================================================
-    // POST /api/bill/client/{clientAppId}/subscription/cancel
-    // =========================================================================
+    // POST /api/bill/my/subscriptions/{subscriptionId}/cancel
     //
     // User self-service cancel. The route calls the provider cancel API and
     // deliberately does NOT mutate the local subscription row — local status is
@@ -366,8 +318,7 @@ mod tests {
     // leaves the local row untouched.
 
     /// Mint a FirstParty browser-token family for `user_id` bound to the test
-    /// client app. FirstParty tokens bypass scope checks but are still subject
-    /// to `require_bound_client_app`, so they exercise the new browser route.
+    /// client app. Ownership still applies to first-party browser tokens.
     async fn create_user_browser_token(ctx: &SubTestContext, user_id: Uuid) -> String {
         let user = ctx
             .app_state
@@ -398,23 +349,21 @@ mod tests {
     ) -> Uuid {
         let subscription_id = Uuid::now_v7();
         let external_subscription_id = format!("sub_test_{}", subscription_id);
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         sqlx::query(
             "INSERT INTO subscription
-                (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id,
+                (id, realm_id, user_id, status, entitlement_key, external_price_id,
                  external_subscription_id, external_product_id, payment_provider,
                  current_period_start, current_period_end,
                  provider_metadata, synced_at,
                  cancel_at_period_end, created_at, updated_at, billing_type)
-             VALUES ($1, $2, $3, $4, 'active', $5, $6,
-                     $7, $8, $9, NOW(), NOW() + INTERVAL '30 days',
+             VALUES ($1, $2, $3, 'active', $4, $5,
+                     $6, $7, $8, NOW(), NOW() + INTERVAL '30 days',
                      NULL, NOW(),
                      false, NOW(), NOW(), 'recurring')",
         )
         .bind(subscription_id)
         .bind(&ctx._realm_id)
         .bind(user_id)
-        .bind(client_app_id)
         .bind(format!("cancel-plan-{}", subscription_id))
         .bind(format!("price_{}", subscription_id))
         .bind(&external_subscription_id)
@@ -434,7 +383,6 @@ mod tests {
     async fn test_cancel_subscription_apple_rejects_with_400(ctx: &mut SubTestContext) {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Create the owning user + a FirstParty browser token bound to the client app.
         let user_id = Uuid::now_v7();
@@ -451,11 +399,44 @@ mod tests {
         let token = create_user_browser_token(ctx, user_id).await;
         let sub_id = create_subscription_for_user(ctx, user_id, "apple").await;
 
+        // A second owner in the same realm must neither see nor cancel this purchase.
+        let other = Uuid::now_v7();
+        sqlx::query("INSERT INTO account (id, realm_id, email, password, status) VALUES ($1,$2,$3,'dummy',1)")
+            .bind(other).bind(&realm_id).bind(format!("{other}@test.com")).execute(&ctx.app_state.pool).await.unwrap();
+        let other_sub = create_subscription_for_user(ctx, other, "apple").await;
+        let response = app
+            .clone()
+            .oneshot(auth_request(
+                "GET",
+                "/api/bill/my/subscriptions".into(),
+                &token,
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let page: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["id"], sub_id.to_string());
+        let denied = app
+            .clone()
+            .oneshot(auth_request(
+                "POST",
+                format!("/api/bill/my/subscriptions/{other_sub}/cancel"),
+                &token,
+                Some(Body::from(r#"{"cancelAtPeriodEnd":false}"#)),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+
         let response = app
             .clone()
             .oneshot(auth_request(
                 "POST",
-                format!("/api/bill/client/{}/subscription/cancel", client_app_id),
+                format!("/api/bill/my/subscriptions/{}/cancel", sub_id),
                 &token,
                 Some(Body::from(
                     serde_json::to_vec(&json!({"cancelAtPeriodEnd": false})).unwrap(),
@@ -487,7 +468,6 @@ mod tests {
     ) {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         let user_id = Uuid::now_v7();
         sqlx::query(
@@ -507,7 +487,7 @@ mod tests {
             .clone()
             .oneshot(auth_request(
                 "POST",
-                format!("/api/bill/client/{}/subscription/cancel", client_app_id),
+                format!("/api/bill/my/subscriptions/{}/cancel", sub_id),
                 &token,
                 Some(Body::from(
                     serde_json::to_vec(&json!({"cancelAtPeriodEnd": false})).unwrap(),

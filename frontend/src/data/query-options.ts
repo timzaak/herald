@@ -40,7 +40,7 @@ import {
   handleGetRealmEmailOtpConfig,
   handleGetWhiteLabelConfig,
   handleGetCustomDomainConfig,
-  getSubscriptionForClientApp,
+  listMySubscriptions,
   listWallets,
   getWallet,
   listTransactions,
@@ -133,7 +133,7 @@ import type {
   SingleSubscriptionHistoryResponse,
   GlobalSubscriptionHistoryResponse,
 } from '@/types/billing'
-import { TIME_CONSTANTS, QUERY_KEYS, QUERY_TIMING } from '@/lib/constants'
+import { TIME_CONSTANTS, QUERY_KEYS, QUERY_TIMING, DEFAULT_PAGE_SIZE } from '@/lib/constants'
 import { client } from '@/lib/api-generated/client.gen'
 
 function handleApiErrorWithStatus(error: unknown): never {
@@ -211,8 +211,6 @@ export const queryKeys = {
   ldapStatus: (realmId: string) => [QUERY_KEYS.LDAP_STATUS, realmId] as const,
   ldapRealmConfig: (realmId: string) => [QUERY_KEYS.LDAP_REALM_CONFIG, realmId] as const,
   signupStatus: (realmId: string) => [QUERY_KEYS.SIGNUP_STATUS, realmId] as const,
-  subscription: (realmId: string, clientAppId: string) =>
-    [QUERY_KEYS.SUBSCRIPTION, realmId, clientAppId] as const,
   subscriptionDetails: (realmId: string, subscriptionId: string) =>
     [QUERY_KEYS.SUBSCRIPTION_DETAILS, realmId, subscriptionId] as const,
   subscriptionHistory: (realmId: string, subscriptionId: string) =>
@@ -223,8 +221,8 @@ export const queryKeys = {
     page: number,
     pageSize: number
   ) => [QUERY_KEYS.GLOBAL_SUBSCRIPTION_HISTORY, realmId, filters, page, pageSize] as const,
-  userSubscriptions: (realmId: string, clientAppIds: string) =>
-    [QUERY_KEYS.USER_SUBSCRIPTIONS, realmId, clientAppIds] as const,
+  userSubscriptions: (realmId: string, page: number) =>
+    [QUERY_KEYS.USER_SUBSCRIPTIONS, realmId, page] as const,
   pointsWallets: (realmId: string, filters: Record<string, unknown>) =>
     [QUERY_KEYS.POINTS_WALLETS, realmId, filters] as const,
   pointsWallet: (realmId: string, userId: string) =>
@@ -908,21 +906,6 @@ export const customDomainRealmConfigQueryOptions = (realmId: string) =>
     gcTime: GC_TIME_5_MIN,
   })
 
-export const subscriptionQueryOptions = (realmId: string, clientAppId: string) =>
-  queryOptions({
-    queryKey: queryKeys.subscription(realmId, clientAppId),
-    queryFn: async () => {
-      const response = await getSubscriptionForClientApp({ path: { clientAppId } })
-      if (response.error) {
-        if (response.error.status === 404) return null
-        throw response.error
-      }
-      return response.data
-    },
-    retry: RETRY_COUNT,
-    staleTime: STALE_TIME_5_MIN,
-  })
-
 export const subscriptionDetailsQueryOptions = <TData>(
   realmId: string,
   subscriptionId: string,
@@ -934,17 +917,17 @@ export const subscriptionDetailsQueryOptions = <TData>(
     staleTime: STALE_TIME_2_MIN,
   })
 
-export const userSubscriptionsQueryOptions = <TData>(
-  realmId: string,
-  clientAppIds: string,
-  queryFn: () => Promise<TData>
-) =>
+export const userSubscriptionsQueryOptions = (realmId: string, page: number) =>
   queryOptions({
-    queryKey: queryKeys.userSubscriptions(realmId, clientAppIds),
-    queryFn,
+    queryKey: queryKeys.userSubscriptions(realmId, page),
+    queryFn: async () => {
+      const response = await listMySubscriptions({
+        query: { page: page + 1, pageSize: DEFAULT_PAGE_SIZE },
+      })
+      if (response.error) throw response.error
+      return response.data
+    },
     retry: RETRY_COUNT,
-    staleTime: STALE_TIME_2_MIN,
-    gcTime: GC_TIME_5_MIN,
   })
 
 export async function getSubscriptionHistory(

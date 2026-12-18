@@ -15,12 +15,19 @@ import { API_KEY, BASE_URL } from './helpers'
 const client = () => new HeraldClient(BASE_URL, API_KEY)
 
 describe('billing', () => {
+  it('lists only the requested user and page', async () => {
+    server.use(http.get(`${BASE_URL}/api/ext/bill/realm1/users/user1/subscriptions`, ({request}) => {
+      expect(new URL(request.url).searchParams.get('page')).toBe('2')
+      return HttpResponse.json({items: [], total: 1})
+    }))
+    expect((await client().listUserSubscriptions('realm1', 'user1', 2)).total).toBe(1)
+  })
+
   it('getSubscription hits the ext billing path and parses the detail', async () => {
     server.use(
-      http.get(`${BASE_URL}/api/ext/bill/realm1/client/client1/subscription`, () =>
+      http.get(`${BASE_URL}/api/ext/bill/realm1/subscriptions/sub-123`, () =>
         HttpResponse.json({
           id: 'sub-123',
-          clientAppId: 'client1',
           status: 'active',
           entitlementKey: 'basic-plan',
           paymentProvider: 'stripe',
@@ -34,7 +41,7 @@ describe('billing', () => {
       ),
     )
 
-    const sub = await client().getSubscription('realm1', 'client1')
+    const sub = await client().getSubscription('realm1', 'sub-123')
 
     expect(sub.status).toBe('active')
     expect(sub.entitlementKey).toBe('basic-plan')

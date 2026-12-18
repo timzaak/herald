@@ -247,7 +247,6 @@ mod tests {
             current_period_start: Some(Utc::now()),
             current_period_end: Some(Utc::now() + chrono::Duration::days(30)),
             cancel_at_period_end: false,
-            client_app_id: Some(Uuid::now_v7()),
             cancel_at: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

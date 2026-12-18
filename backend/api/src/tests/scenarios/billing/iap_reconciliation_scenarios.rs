@@ -1,6 +1,4 @@
-// =============================================================================
 // IAP Reconciliation Job Scenario Tests
-// =============================================================================
 //
 // constructing the job with a `MockProcessor` and calling `run()` directly
 // (no worker process). Mirrors the `webhook_compensation_scenarios.rs`
@@ -30,7 +28,6 @@
 //     aborting (the production endpoint is unreachable from the test
 //     sandbox, which is exactly the "single token failure" scenario).
 //
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -50,9 +47,7 @@ mod tests {
 
     use SchemaTestContext as IapReconContext;
 
-    // =========================================================================
     // Mock processor (mirrors webhook_compensation_scenarios.rs)
-    // =========================================================================
 
     #[derive(Debug, Clone)]
     #[allow(dead_code)]
@@ -138,9 +133,7 @@ mod tests {
         log.lock().unwrap().len()
     }
 
-    // =========================================================================
     // Tests
-    // =========================================================================
 
     /// User Story: US-IAP-006 (no-op sweep for unconfigured realm)
     ///
@@ -366,7 +359,6 @@ mod tests {
     async fn test_iap_reconciliation_apple_status_drift_targeted_replay(ctx: &mut IapReconContext) {
         let realm_id = ctx._realm_id.clone();
         let pool: &PgPool = &ctx.app_state.pool;
-        let client_app_id = uuid::Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // wiremock standing in for the App Store Server API (per-realm
         // apple.base_url override).
@@ -456,7 +448,7 @@ mod tests {
         .expect("insert apple base_url override");
 
         // A subscription Herald still believes is active.
-        seed_apple_subscription(pool, &realm_id, client_app_id, "apple-orig-1", "prod.recon").await;
+        seed_apple_subscription(pool, &realm_id, "apple-orig-1", "prod.recon").await;
 
         let processor = MockProcessor::new();
         let log = processor.call_log();
@@ -501,9 +493,7 @@ mod tests {
         assert_eq!(apple_replays[0].realm_id, realm_id);
     }
 
-    // =========================================================================
     // pay_model — non-renewing / recurring / voided reconciliation
-    // =========================================================================
 
     /// User Story: US-PM-009 (scenario 1 — Google poll EXPIRED → non-renewing
     ///             subscription transitioned to Expired).
@@ -525,13 +515,11 @@ mod tests {
     ) {
         let realm_id = ctx._realm_id.clone();
         let pool: &PgPool = &ctx.app_state.pool;
-        let client_app_id = uuid::Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         // Seed an active non-renewing Google subscription (in the poll set).
         seed_google_subscription(
             pool,
             &realm_id,
-            client_app_id,
             "gplay_nr_recon_1",
             "nr_recon_pass",
             "active",
@@ -589,35 +577,19 @@ mod tests {
     async fn test_pay_model_recon_recurring_state_mapping_not_regressed(ctx: &mut IapReconContext) {
         let realm_id = ctx._realm_id.clone();
         let pool: &PgPool = &ctx.app_state.pool;
-        let client_app_id = uuid::Uuid::parse_str(&ctx._client_app_id).unwrap();
 
         seed_google_subscription(
             pool,
             &realm_id,
-            client_app_id,
             "gplay_rec_recon_1",
             "rec_recon_plan",
             "active",
             "recurring",
         )
         .await;
-        // `subscription.client_app_id` is UNIQUE (`uq_subscription_client_app`,
-        // migration 0002), so the second row needs its own client_app.
-        let second_app_id = uuid::Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO client_app (id, realm_id, client_id, name, enabled)
-             VALUES ($1, $2, $3, 'recon-sub-app', true)",
-        )
-        .bind(second_app_id)
-        .bind(&realm_id)
-        .bind(format!("recon-app-{second_app_id}"))
-        .execute(pool)
-        .await
-        .expect("seed client_app for second recon subscription");
         seed_google_subscription(
             pool,
             &realm_id,
-            second_app_id,
             "gplay_nr_recon_2",
             "nr_recon_pass_2",
             "active",
@@ -777,9 +749,7 @@ mod tests {
         assert_eq!(manual_count, 1, "manual role always preserved");
     }
 
-    // =========================================================================
     // Helpers
-    // =========================================================================
 
     /// Seed a Google subscription row (mirrors the production
     /// `pre_create_subscription` shape but with `billing_type` and
@@ -787,7 +757,6 @@ mod tests {
     async fn seed_google_subscription(
         pool: &PgPool,
         realm_id: &str,
-        client_app_id: uuid::Uuid,
         external_subscription_id: &str,
         external_product_id: &str,
         status: &str,
@@ -798,20 +767,26 @@ mod tests {
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                 cancel_at_period_end, cancel_at, created_at, updated_at,
                  billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      'google', $6, 'recon', NULL,
                      NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                     false, $7, NULL, NOW(), NOW(), $8)",
+                     false, NULL, NOW(), NOW(), $7)",
         )
         .bind(uuid::Uuid::now_v7())
         .bind(realm_id)
-        .bind(uuid::Uuid::now_v7())
+        .bind(
+            crate::tests::scenarios::points::fixtures::create_test_user(
+                pool,
+                realm_id,
+                &format!("{external_subscription_id}@test.com"),
+            )
+            .await,
+        )
         .bind(external_subscription_id)
         .bind(external_product_id)
         .bind(status)
-        .bind(client_app_id)
         .bind(billing_type)
         .execute(pool)
         .await
@@ -825,7 +800,6 @@ mod tests {
     async fn seed_apple_subscription(
         pool: &PgPool,
         realm_id: &str,
-        client_app_id: uuid::Uuid,
         external_subscription_id: &str,
         external_product_id: &str,
     ) {
@@ -834,19 +808,25 @@ mod tests {
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                 cancel_at_period_end, cancel_at, created_at, updated_at,
                  billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      'apple', 'active', 'recon', NULL,
                      NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                     false, $6, NULL, NOW(), NOW(), 'recurring')",
+                     false, NULL, NOW(), NOW(), 'recurring')",
         )
         .bind(uuid::Uuid::now_v7())
         .bind(realm_id)
-        .bind(uuid::Uuid::now_v7())
+        .bind(
+            crate::tests::scenarios::points::fixtures::create_test_user(
+                pool,
+                realm_id,
+                &format!("{external_subscription_id}@test.com"),
+            )
+            .await,
+        )
         .bind(external_subscription_id)
         .bind(external_product_id)
-        .bind(client_app_id)
         .execute(pool)
         .await
         .expect("seed apple subscription");

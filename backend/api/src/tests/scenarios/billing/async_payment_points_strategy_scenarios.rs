@@ -1,6 +1,4 @@
-// =============================================================================
 // Async Payment Points Strategy Scenario Tests
-// =============================================================================
 //
 // Tests for the async payment points distribution strategy toggle:
 // - US-AP-001: Strategy config reading (conservative default, eager, invalid fallback)
@@ -11,7 +9,6 @@
 //
 // User Story: US-AP-001, US-AP-002
 // Covers: Design sections 4.1, 5.1
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -32,9 +29,7 @@ mod tests {
 
     use SchemaTestContext as StrategyTestContext;
 
-    // =========================================================================
     // Payload Builders
-    // =========================================================================
 
     /// Build a checkout.session.completed payload with payment_status=unpaid, mode=payment.
     fn build_stripe_checkout_completed_unpaid(
@@ -160,9 +155,7 @@ mod tests {
         })
     }
 
-    // =========================================================================
     // Test 1: No config -> Conservative behavior (no fulfillment on unpaid)
-    // =========================================================================
 
     /// User Story: US-AP-001
     /// Covers: Design 4.1 "default Conservative when no config exists"
@@ -220,9 +213,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 2: Explicit eager config -> fulfillment on unpaid
-    // =========================================================================
 
     /// User Story: US-AP-001, US-AP-002
     /// Covers: Design 4.1 "eager strategy", 5.1 "eager fulfillment on unpaid"
@@ -281,9 +272,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 3: Invalid strategy value -> Conservative (no fulfillment)
-    // =========================================================================
 
     /// User Story: US-AP-001
     /// Covers: Design 4.1 "invalid values treated as Conservative"
@@ -342,9 +331,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 4: Eager + one-time + unpaid -> topup_balance granted
-    // =========================================================================
 
     /// User Story: US-AP-002
     /// Covers: Design 5.1 "eager + one-time + unpaid -> fulfill with topup_balance"
@@ -403,9 +390,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 5: Eager + paid -> normal fulfillment (regression)
-    // =========================================================================
 
     /// User Story: US-AP-002
     /// Covers: Design 5.1 "eager does not interfere with paid path"
@@ -464,9 +449,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 6: Eager + subscription + unpaid -> subscription_balance granted
-    // =========================================================================
 
     /// User Story: US-AP-002
     /// Covers: Design 5.1 "eager + subscription + unpaid -> fulfill with subscription_balance"
@@ -527,5 +510,63 @@ mod tests {
             sub_balance, 500,
             "subscription_balance should be 500 for subscription eager fulfillment"
         );
+    }
+    /// US-EM-003: a product may have many owners. Stripe can deliver either
+    /// event first and its period start differs from our provisional timestamp.
+    #[test_context(StrategyTestContext)]
+    #[tokio::test]
+    async fn stripe_subscription_order_preserves_each_buyer_and_grants_once(
+        ctx: &mut StrategyTestContext,
+    ) {
+        let app = ctx.create_unified_test_router();
+        let realm = ctx._realm_id.clone();
+        let secret = "whsec_order";
+        setup_stripe_config(ctx, &realm, "sk_test_order", secret).await;
+        let mapping = create_recurring_mapping(ctx, &realm, "order", 500).await;
+        let mut owners = Vec::new();
+        for checkout_first in [true, false] {
+            let user =
+                create_test_user(ctx, &realm, &format!("order-{checkout_first}@test.com")).await;
+            create_points_wallet(ctx, user, &realm).await;
+            let attempt = create_pending_payment_attempt(ctx, &realm, user, mapping).await;
+            let external = format!("sub_order_{user}");
+            let mut checkout = build_stripe_checkout_completed_unpaid_subscription(
+                &generate_test_event_id(),
+                &realm,
+                user,
+                mapping,
+                attempt,
+                "order",
+                &external,
+            );
+            checkout["data"]["object"]["payment_status"] = json!("paid");
+            let start = chrono::Utc::now().timestamp() - 60;
+            let created = json!({
+                "id": generate_test_event_id(), "type": "customer.subscription.created", "created": start,
+                "data": {"object": {
+                    "id": external, "object":"subscription", "status":"active",
+                    "current_period_start": start, "current_period_end": start + 2592000,
+                    "metadata": checkout["data"]["object"]["metadata"],
+                    "items":{"data":[{"price":{"product":"prod_stripe_order"}}]}
+                }}
+            });
+            let events = if checkout_first {
+                [checkout, created]
+            } else {
+                [created, checkout]
+            };
+            for event in events {
+                let response =
+                    send_stripe_webhook_with_signature(&app, &realm, event, secret).await;
+                assert_eq!(response.status(), StatusCode::OK);
+            }
+            owners.push((external, user));
+        }
+        for (external, user) in owners {
+            let stored: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM subscription WHERE payment_provider='stripe' AND external_subscription_id=$1")
+                .bind(external).fetch_all(&ctx.app_state.pool).await.unwrap();
+            assert_eq!(stored, vec![user]);
+            assert_eq!(get_subscription_balance(ctx, user, &realm).await, 500);
+        }
     }
 }

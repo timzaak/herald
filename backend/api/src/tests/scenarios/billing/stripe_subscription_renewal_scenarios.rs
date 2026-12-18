@@ -1,6 +1,4 @@
-// =============================================================================
 // Stripe Subscription Renewal Scenario Tests (payment-invoice-mapping)
-// =============================================================================
 //
 // Tests for Stripe `invoice.payment_succeeded` **subscription renewal** branch
 // `payment_attempt` (idempotent by `provider_reference =
@@ -23,7 +21,6 @@
 // now only allows `'entitlement_mapping'`. These tests query renewal attempts
 // BY `provider_reference` and assert `status='Succeeded'`; they do NOT assert
 // `target_type='subscription_entitlement'`.
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -41,9 +38,7 @@ mod tests {
 
     use SchemaTestContext as RenewalTestContext;
 
-    // =========================================================================
     // Shared Setup Helpers
-    // =========================================================================
 
     /// Create a test user in the test realm and return their UUID.
     async fn create_test_user(ctx: &RenewalTestContext, realm_id: &str, email: &str) -> Uuid {
@@ -132,24 +127,20 @@ mod tests {
         stripe_subscription_id: &str,
     ) {
         let subscription_id = Uuid::now_v7();
-        // `subscription.client_app_id` is UNIQUE; use a fresh id per seed so
-        // multiple renewal scenarios in the same realm do not collide.
-        let client_app_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO subscription
-                (id, realm_id, user_id, client_app_id, status, entitlement_key,
+                (id, realm_id, user_id, status, entitlement_key,
                  external_price_id, external_subscription_id, external_product_id,
                  payment_provider, current_period_start, current_period_end,
                  cancel_at_period_end, created_at, updated_at, billing_type)
-             VALUES ($1, $2, $3, $4, 'active', $5,
-                     $6, $7, $8,
+             VALUES ($1, $2, $3, 'active', $4,
+                     $5, $6, $7,
                      'stripe', NOW(), NOW() + INTERVAL '30 days',
                      false, NOW(), NOW(), 'recurring')",
         )
         .bind(subscription_id)
         .bind(realm_id)
         .bind(user_id)
-        .bind(client_app_id)
         .bind(entitlement_key)
         .bind(external_price_id)
         .bind(stripe_subscription_id)
@@ -159,9 +150,7 @@ mod tests {
         .expect("Failed to seed Stripe subscription row for renewal scenario");
     }
 
-    // =========================================================================
     // Query Helpers (private, file-local)
-    // =========================================================================
 
     /// Find the renewal payment_attempt by its exact `provider_reference`.
     /// Returns (id, status, provider_reference).
@@ -293,9 +282,7 @@ mod tests {
         })
     }
 
-    // =========================================================================
     // Test 1: renewal creates 1 Succeeded attempt + 1 attributed Paid invoice
-    // =========================================================================
 
     /// User Story: US-PM-001, US-PM-003
     ///         §6.1 case 1 (renewal -> attempt + attributed invoice)
@@ -369,7 +356,7 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // --- Attempt assertions (GAP1) ---
+        // Attempt assertions (GAP1)
         let expected_reference = format!(
             "stripe_renewal:{}:{}",
             stripe_subscription_id, stripe_invoice_id
@@ -391,7 +378,7 @@ mod tests {
             "exactly one renewal attempt per renewal invoice"
         );
 
-        // --- Invoice assertions (GAP2 + attribution) ---
+        // Invoice assertions (GAP2 + attribution)
         let invoice = find_invoice_with_attribution_and_urls(ctx, &realm_id, &stripe_invoice_id)
             .await
             .expect("renewal invoice should exist with external_invoice_id=in_R1");
@@ -416,9 +403,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 2: duplicate same-invoice delivery is idempotent
-    // =========================================================================
 
     /// User Story: US-PM-001, US-PM-003
     ///
@@ -559,10 +544,8 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 3 (§6.3 regression): invoice.finalized THEN invoice.payment_succeeded
     //   same in_ -> one row, attribution filled, hosted_url/pdf_url preserved
-    // =========================================================================
 
     /// User Story: US-PM-003
     ///         §6.1 case 3 (coexistence -> one row + attribution filled),
@@ -666,7 +649,7 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // --- One row for in_R1 (coexistence -> single row) ---
+        // One row for in_R1 (coexistence -> single row)
         assert_eq!(
             count_invoices_by_external_id(ctx, &realm_id, &stripe_invoice_id).await,
             1,
@@ -678,7 +661,7 @@ mod tests {
                 .await
                 .expect("invoice row must still exist after renewal re-upsert");
 
-        // --- Attribution backfilled (GAP2/G3) ---
+        // Attribution backfilled (GAP2/G3)
         assert!(
             invoice_after_renewal.3.is_some(),
             "renewal re-upsert must fill subscription_id on the coexisting row"
@@ -688,7 +671,7 @@ mod tests {
             "renewal re-upsert must fill payment_attempt_id on the coexisting row"
         );
 
-        // --- §6.3 regression core assertion: urls UNCHANGED (per-field) ---
+        // §6.3 regression core assertion: urls UNCHANGED (per-field)
         assert_eq!(
             invoice_after_renewal.5, hosted_after_finalized,
             "§6.3 REGRESSION: external_hosted_url must NOT regress after renewal re-upsert"
@@ -711,9 +694,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 4: payment_succeeded without prior invoice.* still creates the row
-    // =========================================================================
 
     /// User Story: US-PM-001, US-PM-003
     ///         §6.3 (re-upsert uses full field construction on INSERT too)
@@ -808,9 +789,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 5: zero-yuan cycle skips renewal attempt + invoice attribution
-    // =========================================================================
 
     /// User Story: US-PM-001, US-PM-003
     ///

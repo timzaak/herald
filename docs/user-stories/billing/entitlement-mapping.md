@@ -119,7 +119,6 @@ Then 系统提示："No payment providers configured. Please configure a payment
 Given Stripe 发送 subscription.active webhook
 And webhook metadata 包含：
   | herald_realm_id       | realm-1      |
-  | herald_client_app_id  | app-1        |
   | herald_user_id        | user-1       |
   | herald_entitlement_key | pro-plan    |
   | herald_billing_kind   | subscription |
@@ -207,48 +206,33 @@ And 积分回收记录与 entitlement_key "pro-plan" 关联
 
 ---
 
-### 故事 5：SDK 通过 Entitlement 查询订阅状态 [US-EM-005]
+### 故事 5：SDK 查询用户订阅 [US-EM-005]
 
 **优先级**: P0
 
-**【用户故事】**
-**作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
-**我希望**：通过 entitlement_key 查询用户订阅状态
-**从而**：在不依赖本地 Plan 的情况下做出访问控制决策
+**作为** Realm 管理员，我希望通过获授权的服务端集成查询指定用户的订阅，以便核对权益与账单。
 
-**【验收标准】**
-
-> 验收标准只描述用户动作与可见结果，不写 API 路径、数据表、字段变更、技术实现步骤。
-
-**场景 1：查询用户活跃订阅**
+**场景 1：同一商品有多个购买者**
 ```gherkin
-Given 用户 user-1 在 realm-1 有一个活跃订阅
-And 订阅的 entitlement_key 为 "pro-plan"
-When 第三方应用通过 SDK 查询 user-1 的订阅状态
-Then 返回结果显示：
-  | Has Subscription | Yes         |
-  | Status           | Active      |
-  | Has Access       | Yes         |
-  | Entitlement Key  | pro-plan    |
-  | Payment Provider | Stripe      |
+Given 同一 Realm 的两位用户购买相同商品，第一位用户又购买了一次
+When 具备 billing.view 的管理密钥查询第一位用户
+Then 返回第一位用户的两条独立订阅，分别展示订阅 ID、状态、权益键及支付渠道
+And 查询详情时只能读取当前 Realm 的订阅
+And 普通应用密钥即使知道用户 ID 或订阅 ID 也无法读取账单
 ```
 
-**场景 2：用户无订阅**
+**场景 2：没有订阅**
 ```gherkin
-Given 用户 user-2 在 realm-1 没有订阅
-When 第三方应用通过 SDK 查询 user-2 的订阅状态
-Then 返回结果显示：
-  | Has Subscription | No  |
-  | Has Access       | No  |
+Given 用户没有购买订阅
+When 获授权的管理服务查询该用户
+Then 返回空列表且总数为零
 ```
 
-**场景 3：查询性能不依赖 Provider API**
+**场景 3：支付平台不可用**
 ```gherkin
-Given 第三方应用查询用户订阅状态
-And 当前 Stripe API 响应缓慢或不可用
-When SDK 返回订阅查询结果
-Then 结果来自 Herald 本地订阅投影
-And 查询速度不受 Stripe API 影响
+Given Stripe API 暂时不可用
+When 获授权的管理服务查询订阅
+Then Herald 从本地投影返回结果，无需调用 Stripe
 ```
 
 ---

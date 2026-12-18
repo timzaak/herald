@@ -1,6 +1,4 @@
-// =============================================================================
 // Client API 测试辅助函数
-// =============================================================================
 //
 // 提供客户端 API 密钥管理相关的测试辅助函数，包括：
 // - 创建测试 API Key
@@ -8,7 +6,6 @@
 // - 清理缓存
 // - 查询 API Key 统计
 //
-// =============================================================================
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use chrono::{Duration, Utc};
@@ -18,9 +15,7 @@ use herald_core::domain::client_api_keys::entities::ClientApiKey;
 use herald_core::domain::client_api_keys::services::ClientApiKeyService;
 use uuid::Uuid;
 
-/// ============================================================================
 // Client API Key 辅助函数
-/// ============================================================================
 ///
 /// 创建测试用 API Key
 ///
@@ -199,7 +194,6 @@ pub async fn create_test_user_with_permissions(
 ///
 /// # Arguments
 /// * `ctx` - 测试上下文
-/// * `client_app_id` - 客户端应用 ID
 /// * `status` - 订阅状态 ("active", "canceled", "expired", "trialing")
 /// * `entitlement_key` - 权益标识 (e.g. "professional", "starter")
 /// * `plan_name` - 方案名称（未使用，保留签名兼容）
@@ -215,7 +209,6 @@ pub async fn create_test_user_with_permissions(
 /// ```rust,no_run
 /// let subscription_id = create_third_party_test_subscription(
 ///     ctx,
-///     &client_app_id,
 ///     "active",
 ///     "professional",
 ///     None
@@ -223,7 +216,6 @@ pub async fn create_test_user_with_permissions(
 /// ```
 pub async fn create_third_party_test_subscription(
     ctx: &TestContext,
-    client_app_id: &uuid::Uuid,
     status: &str,
     entitlement_key: &str,
     _plan_name: Option<&str>,
@@ -248,9 +240,9 @@ pub async fn create_third_party_test_subscription(
         r#"
         INSERT INTO subscription
             (id, realm_id, user_id, external_subscription_id, external_product_id, payment_provider,
-             client_app_id, status, entitlement_key, current_period_start, current_period_end,
+             status, entitlement_key, current_period_start, current_period_end,
              created_at, updated_at, billing_type)
-        VALUES ($1, $2, $3, $4, $5, 'creem', $6, $7, $8, $9, $10, $11, $11, 'recurring')
+        VALUES ($1, $2, $3, $4, $5, 'creem', $6, $7, $8, $9, $10, $10, 'recurring')
         "#,
     )
     .bind(subscription_id)
@@ -258,7 +250,6 @@ pub async fn create_third_party_test_subscription(
     .bind(user_id)
     .bind(format!("ext-sub-thirdparty-{}", subscription_id))
     .bind("test_product_dummy")
-    .bind(*client_app_id)
     .bind(status)
     .bind(entitlement_key)
     .bind(Utc::now())

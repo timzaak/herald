@@ -61,7 +61,7 @@ You are implementing the Herald integration in the user's Python project. This s
 2. Send the API key only in the `X-API-Key` header of `/api/ext/*` requests. The three calls in [Login from a backend](#login-from-a-backend) carry no API key.
 3. When the service protects its own routes with permission checks, answer as the table in [Permission check](#permission-check) shows. A valid token with a denied rule gets 403. An expired or invalid token gets 401.
 4. When Herald cannot answer, answer 503. That covers a network failure, a 5xx status, and an answer with `error` set to `internal_error`. A request never passes because its check failed.
-5. `clientAppId` is the client app's UUID `id` in points consume and in the client app lookup. Only the subscription lookup also accepts the `clientId`. Take the value from the `id` field of the client app.
+5. `clientAppId` is the client app's UUID `id` in points consume and in the client app lookup. Take the value from the `id` field of the client app.
 6. Encode every path value as one segment. Keep JSON keys exactly as written: camelCase for `/api/ext/*`, snake_case for the OAuth token exchange.
 7. Accept response fields that this page does not show. The examples list the fields an integration reads, and responses carry more.
 8. Set a timeout on every call.
@@ -90,14 +90,13 @@ Write these tests, run them, and report the command with its result. Report anyt
 
 ## 2. HTTP contract
 
-The contract covers the 23 operations of `/api/ext` that the Rust and Node SDKs wrap, the webhook signature scheme, and the three calls a backend makes for a browser user. It was read from the backend handlers in the Herald repository (`backend/api-ext`, `backend/api-auth`, `backend/api-oauth`).
+The contract covers the 24 operations of `/api/ext` that the Rust and Node SDKs wrap, the webhook signature scheme, and the three calls a backend makes for a browser user. It was read from the backend handlers in the Herald repository (`backend/api-ext`, `backend/api-auth`, `backend/api-oauth`).
 
-Five more `/api/ext` operations exist. The SDKs do not wrap them and this page does not give their request and response fields, so read them in the [OpenAPI reference](/docs/openapi) before calling:
+Four more `/api/ext` operations exist. The SDKs do not wrap them and this page does not give their request and response fields, so read them in the [OpenAPI reference](/docs/openapi) before calling:
 
 | Operation | Returns |
 |-----------|---------|
 | `GET /api/ext/points/{realmId}/transactions/by-external-ref/{externalRefId}` | The points transaction that carries the given `externalRefId` |
-| `GET /api/ext/subscription/{clientAppId}` | Whether a client app has a subscription: `hasSubscription` and, if so, `status` |
 | `GET /api/ext/{realmId}/one-time-mappings` | The enabled one-time purchase mappings |
 | `GET /api/ext/{realmId}/entitlements/{entitlementKey}/currencies` | The currencies an entitlement is priced in |
 | `GET /api/ext/{realmId}/entitlements/{entitlementKey}/default-price` | The one price of an entitlement for a `currency`, with optional `billingType` and `billingPeriod` filters |
@@ -110,7 +109,7 @@ Five more `/api/ext` operations exist. The SDKs do not wrap them and this page d
 - Each path value is one URL-encoded segment. Query values use form encoding.
 - Dates and times are RFC 3339 strings. A realm id is a short name. User, client app, organization, transaction, and bucket ids are UUIDs.
 - The API key belongs to one realm. A `{realmId}` other than the key's realm answers 403 `cross_realm_access_forbidden`.
-- A key bound to one client app reaches only that app's data: its client app record, its subscription, its points, and tokens issued to it. A key bound to the built-in `admin-api-client` acts across the realm. Organizations are the exception and need a key bound to an ordinary client app.
+- A key bound to one client app reaches only that app's data: its client app record, its points, and tokens issued to it. A key bound to the built-in `admin-api-client` acts across the realm. Organizations are the exception and need a key bound to an ordinary client app.
 - API keys are principals in Herald's RBAC. Each operation below names the permission the key must hold. Without it the answer is 403 `permission_denied`.
 - Lists are paged. `page` starts at 1. `pageSize` defaults to 20 and is capped at 100. A page answers:
 
@@ -189,7 +188,8 @@ The last column names the subsection that gives the request and response fields.
 | Operation | Method and path | Key needs | Input | Success |
 |-----------|-----------------|-----------|-------|---------|
 | Permission check | `POST /api/ext/permission/check` | A valid key | Body | 200, [Permission check](#permission-check) |
-| Subscription | `GET /api/ext/bill/{realmId}/client/{clientAppId}/subscription` | `billing:view` | None | 200, [Subscription](#subscription) |
+| A user's subscriptions | `GET /api/ext/bill/{realmId}/users/{userId}/subscriptions` | `billing:view` + admin key | Query `page`, `pageSize` | 200, [Subscription](#subscription) |
+| Subscription detail | `GET /api/ext/bill/{realmId}/subscriptions/{subscriptionId}` | `billing:view` + admin key | None | 200, [Subscription](#subscription) |
 | Points balance | `GET /api/ext/points/{realmId}/balance` | `points:view` | Query `userId` | 200, [Points](#points) |
 | Points consume | `POST /api/ext/points/{realmId}/consume` | `points:manage` | Body | 200, [Points](#points) |
 | Points grant | `POST /api/ext/points/{realmId}/grant` | `points:manage` | Body | 200, [Points](#points) |
@@ -400,16 +400,35 @@ GET /api/ext/points/my-realm/transactions/0193d0ee-0000-7000-8000-000000000778
 
 ### Subscription
 
-The subscription of one client app. This is the only call where `clientAppId` in the path accepts the `clientId` or the UUID `id`.
+A realm billing administrator reads subscriptions by user or by local id. Both calls need a key bound to the built-in `admin-api-client` that also holds `billing:view`; a key bound to an ordinary client app answers 403.
 
 ```http
-GET /api/ext/bill/my-realm/client/my-web-app/subscription
+GET /api/ext/bill/my-realm/users/0193d0c1-0000-7000-8000-000000000101/subscriptions?page=1&pageSize=20
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "0193d0c4-0000-7000-8000-000000000401",
+      "entitlementKey": "pro",
+      "status": "active",
+      "paymentProvider": "stripe"
+    }
+  ],
+  "total": 1
+}
+```
+
+Out-of-range paging values are corrected by Herald instead of rejected: `page` below 1 becomes 1, and `pageSize` is kept between 1 and 100. Each item carries the local subscription `id`, which addresses the detail call:
+
+```http
+GET /api/ext/bill/my-realm/subscriptions/0193d0c4-0000-7000-8000-000000000401
 ```
 
 ```json
 {
   "id": "0193d0c4-0000-7000-8000-000000000401",
-  "clientAppId": "my-web-app",
   "status": "active",
   "entitlementKey": "pro",
   "paymentProvider": "stripe",
@@ -425,7 +444,7 @@ GET /api/ext/bill/my-realm/client/my-web-app/subscription
 }
 ```
 
-`clientAppId` repeats the value from the path. `externalPriceId` and `currency` are absent when Herald has no price for the subscription. `status` is one of `active`, `canceled`, `expired`, `incomplete`, `paused`, `trialing`, `past_due`, `scheduled_cancel`, `dispute`, `pending`. `billingType` is `recurring` or `non_renewing`. A client app without a subscription answers 404 `subscription_not_found`.
+`externalPriceId` and `currency` are absent when Herald has no price for the subscription. `status` is one of `active`, `canceled`, `expired`, `incomplete`, `paused`, `trialing`, `past_due`, `scheduled_cancel`, `dispute`, `pending`. `billingType` is `recurring` or `non_renewing`. A subscription outside the key's realm, or none at the id, answers 404 `subscription_not_found`.
 
 ### Realms, users, client apps
 
@@ -890,10 +909,14 @@ class HeraldClient:
 
     # ---- subscription and points
 
-    def get_subscription(self, realm_id, client_app_id):
-        """Subscription state of a client app. `client_app_id` accepts the
-        client app's `clientId` or its `id`."""
-        return self._json("GET", _ext("bill", realm_id, "client", client_app_id, "subscription"))
+    def list_user_subscriptions(self, realm_id, user_id, page=1, page_size=20):
+        """One page of a user's subscriptions (`page` starts at 1)."""
+        return self._json("GET", _ext("bill", realm_id, "users", user_id, "subscriptions"),
+                          query={"page": page, "pageSize": page_size})
+
+    def get_subscription(self, realm_id, subscription_id):
+        """One subscription by its local id."""
+        return self._json("GET", _ext("bill", realm_id, "subscriptions", subscription_id))
 
     def get_balance(self, realm_id, user_id):
         return self._json("GET", _ext("points", realm_id, "balance"), query={"userId": user_id})

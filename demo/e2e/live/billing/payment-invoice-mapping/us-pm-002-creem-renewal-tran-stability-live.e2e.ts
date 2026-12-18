@@ -106,9 +106,7 @@ const ENTITLEMENT_KEY = 'herald-live-creem-renewal-entitlement'
  */
 const RENEWAL_POLL_TIMEOUT_MS = Number(process.env.CREEM_RENEWAL_POLL_MS ?? 180_000)
 
-// ---------------------------------------------------------------------------
 // Invoice / attempt typing (camelCase as serialized by the backend)
-// ---------------------------------------------------------------------------
 
 interface CreemInvoice {
   id: string
@@ -134,9 +132,7 @@ interface PaymentAttempt {
   [key: string]: unknown
 }
 
-// ---------------------------------------------------------------------------
 // Setup helpers (mirror us-pa-001-creem-checkout-live.e2e.ts conventions)
-// ---------------------------------------------------------------------------
 
 /** Find or create a client app and return its UUID. */
 async function ensureClientApp(
@@ -284,9 +280,7 @@ async function findRenewalAttemptForInvoice(
   })
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal tran_ stability', () => {
 
@@ -418,23 +412,21 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
       //   1. The hosted checkout flow is already smoke-covered by
       //      us-pa-001-creem-checkout-live.e2e.ts.
       //   2. This test's purpose is the RENEWAL tran_, not checkout.
-      // Instead we confirm a subscription exists for the client app; if none
-      // exists yet, the operator must create one (via the hosted checkout
-      // referenced above) before this test can observe a renewal.
-      const subResp = await page.request.get(
-        `${BASE_URL}/api/bill/${REALM_ID}/client/${clientAppId}/subscription`,
+      const subResp = await page.request.get(`${BASE_URL}/api/bill/my/subscriptions?pageSize=100`)
+      expect(subResp.ok()).toBeTruthy()
+      const sub = (await subResp.json()).items.find(
+        (item: {paymentProvider: string; status: string}) => item.paymentProvider === 'creem' && item.status === 'active'
       )
-      if (subResp.ok()) {
-        const sub = await subResp.json()
+      if (sub) {
         console.log(
           `[subscription] existing sub id=${sub.id} status=${sub.status} ` +
-            `extSubId=${sub.externalSubscriptionId ?? sub.external_subscription_id ?? '<none>'}`,
+            `key=${sub.entitlementKey ?? '<none>'}`,
         )
       } else {
         // No active subscription. Surface clearly — without an active sub,
-        // Creem will never fire a renewal event for this client app.
+        // Creem will never fire a renewal event for this user.
         console.warn(
-          '[live] No active subscription found for client app. ' +
+          '[live] No active subscription found for this user. ' +
             'Create one first (run us-pa-001-creem-checkout-live.e2e.ts), then ' +
             're-run this test once the subscription is due for renewal.',
         )

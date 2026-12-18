@@ -40,6 +40,7 @@ import type {
   RealmInfo,
   RealmItem,
   SubscriptionDetail,
+  UserSubscriptionPage,
   TransactionDetail,
   UpsertOrgMemberSdkRequest,
   UserInfo,
@@ -304,9 +305,16 @@ export class HeraldClient {
     this.tokenIndex.delete(token)
   }
 
-  /** Subscription detail for a client app. */
-  getSubscription(realmId: string, clientAppId: string): Promise<SubscriptionDetail> {
-    return this.requestJson('GET', `/api/ext/bill/${encodeURIComponent(realmId)}/client/${encodeURIComponent(clientAppId)}/subscription`)
+  /** Realm billing administrators only. Pages start at 1. */
+  listUserSubscriptions(realmId: string, userId: string, page = 1, pageSize = 20): Promise<UserSubscriptionPage> {
+    return this.requestJson('GET', `/api/ext/bill/${encodeURIComponent(realmId)}/users/${encodeURIComponent(userId)}/subscriptions`, {
+      query: { page: String(page), pageSize: String(pageSize) },
+    })
+  }
+
+  /** Subscription detail by local subscription ID. Requires realm billing administration. */
+  getSubscription(realmId: string, subscriptionId: string): Promise<SubscriptionDetail> {
+    return this.requestJson('GET', `/api/ext/bill/${encodeURIComponent(realmId)}/subscriptions/${encodeURIComponent(subscriptionId)}`)
   }
 
   /** User points balance. */

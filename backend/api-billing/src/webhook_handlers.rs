@@ -35,7 +35,7 @@ use herald_core::domain::webhook_outbound::OutboundEventPublisher;
 
 struct CreemCheckoutCompletedPayload {
     event_id: String,
-    // Optional like every sibling Creem payload: the unified
+    // Optional for old sessions. The unified
     // `POST /api/bill/purchase/payment-attempts` entry does not carry a
     // client app, so sessions it creates legitimately have no
     // `herald_client_app_id` metadata. The placeholder rows written with this
@@ -92,7 +92,6 @@ struct CreemSubscriptionPaidPayload {
     event_id: String,
     user_id: Option<Uuid>,
     entitlement_key: String,
-    client_app_id: Option<Uuid>,
     external_subscription_id: String,
     external_product_id: String,
     is_renewal: bool,
@@ -115,7 +114,6 @@ struct CreemSubscriptionUpdatedPayload {
     user_id: Option<Uuid>,
     previous_entitlement_key: String,
     current_entitlement_key: String,
-    client_app_id: Option<Uuid>,
     external_subscription_id: String,
     external_product_id: String,
     cancel_at_period_end: bool,
@@ -128,7 +126,6 @@ struct CreemSubscriptionCanceledPayload {
     event_id: String,
     user_id: Option<Uuid>,
     entitlement_key: Option<String>,
-    client_app_id: Option<Uuid>,
     external_subscription_id: String,
     external_product_id: String,
     cancel_at_period_end: bool,
@@ -152,7 +149,6 @@ struct CreemSubscriptionLifecyclePayload {
     event_id: String,
     user_id: Option<Uuid>,
     entitlement_key: Option<String>,
-    client_app_id: Option<Uuid>,
     external_subscription_id: String,
     external_product_id: String,
     current_period_start: Option<DateTime<Utc>>,
@@ -440,18 +436,6 @@ fn parse_subscription_paid_payload(
         event_id: parse_event_id(event)?,
         user_id,
         entitlement_key,
-        client_app_id: parse_optional_uuid_field(metadata_value(
-            object,
-            "herald_client_app_id",
-            "clientAppId",
-        ))
-        .or_else(|| {
-            parse_optional_uuid_field(metadata_value(
-                &object["metadata"],
-                "herald_client_app_id",
-                "clientAppId",
-            ))
-        }),
         external_subscription_id: object["subscriptionId"]
             .as_str()
             .or_else(|| object["id"].as_str())
@@ -523,18 +507,6 @@ fn parse_subscription_updated_payload(
         user_id,
         previous_entitlement_key,
         current_entitlement_key,
-        client_app_id: parse_optional_uuid_field(metadata_value(
-            object,
-            "herald_client_app_id",
-            "clientAppId",
-        ))
-        .or_else(|| {
-            parse_optional_uuid_field(metadata_value(
-                &object["metadata"],
-                "herald_client_app_id",
-                "clientAppId",
-            ))
-        }),
         external_subscription_id: object["subscriptionId"]
             .as_str()
             .or_else(|| object["id"].as_str())
@@ -586,18 +558,6 @@ fn parse_subscription_canceled_payload(
         event_id: parse_event_id(event)?,
         user_id,
         entitlement_key,
-        client_app_id: parse_optional_uuid_field(metadata_value(
-            object,
-            "herald_client_app_id",
-            "clientAppId",
-        ))
-        .or_else(|| {
-            parse_optional_uuid_field(metadata_value(
-                &object["metadata"],
-                "herald_client_app_id",
-                "clientAppId",
-            ))
-        }),
         external_subscription_id: object["subscriptionId"]
             .as_str()
             .or_else(|| object["id"].as_str())
@@ -656,7 +616,6 @@ fn parse_subscription_lifecycle_payload(
         event_id: parse_event_id(event)?,
         user_id: parse_creem_user_id(object),
         entitlement_key: parse_creem_entitlement_key(object),
-        client_app_id: parse_creem_client_app_id(object),
         external_subscription_id: object["subscriptionId"]
             .as_str()
             .or_else(|| object["id"].as_str())
@@ -711,7 +670,6 @@ async fn sync_creem_subscription(
     realm_id: &str,
     user_id: Uuid,
     creem_subscription_id: &str,
-    client_app_id: Option<Uuid>,
     entitlement_key: String,
     creem_product_id: String,
     status: SubscriptionStatus,
@@ -729,7 +687,6 @@ async fn sync_creem_subscription(
             user_id: Some(user_id),
             external_subscription_id: creem_subscription_id.to_string(),
             external_product_id: creem_product_id,
-            client_app_id,
             entitlement_key,
             external_price_id: None,
             provider_metadata: None,
@@ -1128,7 +1085,6 @@ async fn handle_subscription_paid(
         realm_id,
         user_id,
         payload.external_subscription_id.as_str(),
-        payload.client_app_id,
         entitlement_key.clone(),
         payload.external_product_id,
         payload.status,
@@ -1488,7 +1444,6 @@ async fn handle_subscription_updated(
         realm_id,
         user_id,
         payload.external_subscription_id.as_str(),
-        payload.client_app_id,
         current_entitlement_key.clone(),
         payload.external_product_id,
         payload.status,
@@ -1654,7 +1609,6 @@ async fn handle_subscription_canceled(
         realm_id,
         user_id,
         payload.external_subscription_id.as_str(),
-        payload.client_app_id,
         entitlement_key.clone(),
         payload.external_product_id,
         payload.status,
@@ -2047,7 +2001,6 @@ async fn handle_subscription_lifecycle_status(
         realm_id,
         user_id,
         &payload.external_subscription_id,
-        payload.client_app_id,
         entitlement_key.clone(),
         external_product_id,
         status,
@@ -2166,7 +2119,6 @@ async fn handle_dispute_created(
             } else {
                 payload.external_product_id
             },
-            client_app_id: existing.client_app_id,
             entitlement_key: existing.entitlement_key.clone(),
             external_price_id: existing.external_price_id.clone(),
             provider_metadata: Some(provider_metadata),

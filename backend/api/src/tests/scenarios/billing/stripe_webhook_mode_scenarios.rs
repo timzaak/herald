@@ -1,6 +1,4 @@
-// =============================================================================
 // Stripe Webhook Mode Dispatch Scenario Tests
-// =============================================================================
 //
 // Tests that verify the Stripe checkout.session.completed webhook handler
 // correctly dispatches based on data.object.mode:
@@ -12,7 +10,6 @@
 //
 // User Story: US-PA-003, US-PU-006
 // Covers: Design section 5.1
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -30,9 +27,7 @@ mod tests {
 
     use SchemaTestContext as StripeWebhookModeTestContext;
 
-    // =========================================================================
     // Helpers
-    // =========================================================================
 
     /// Create a one-time entitlement mapping with points_per_period.
     /// Returns the mapping ID.
@@ -376,9 +371,7 @@ mod tests {
             .unwrap_or(None)
     }
 
-    // =========================================================================
     // Test 1: mode=payment + attemptId fulfills one-time
-    // =========================================================================
 
     /// User Story: US-PA-003, US-PU-006
     /// Covers: Design 5.1 "checkout.session.completed(mode=payment) + attemptId -> fulfill"
@@ -466,9 +459,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 2: mode=payment without attemptId logs only
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: Design 5.1 "no attemptId -> log only, no fulfillment"
@@ -543,9 +534,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 3: mode=subscription unchanged (existing subscription logic)
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: Design 5.1 "mode=subscription -> existing subscription logic"
@@ -626,24 +615,62 @@ mod tests {
             topup
         );
 
-        // Verify: a subscription was created with the external_subscription_id
-        let sub_exists: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM subscription WHERE external_subscription_id = $1 AND payment_provider = 'stripe'",
-        )
-        .bind(&stripe_sub_id)
-        .fetch_one(&ctx.app_state.pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            sub_exists, 1,
-            "Expected 1 subscription created for subscription mode, got {}",
-            sub_exists
+        // Old checkout metadata reused one app/mapping UUID across purchasers.
+        // A second sale must leave the first buyer's local subscription intact.
+        let second = create_test_user_and_wallet(ctx, &realm_id, "second-owner@test.com").await;
+        let second_id = format!("sub_test_{}", Uuid::now_v7());
+        let payload = build_stripe_checkout_completed_subscription_mode(
+            &generate_test_event_id(),
+            &realm_id,
+            second,
+            client_app_id,
+            entitlement_key,
+            &second_id,
         );
+        let response =
+            send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        for (external, owner) in [(&stripe_sub_id, user_id), (&second_id, second)] {
+            let owners: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT user_id FROM subscription WHERE payment_provider = 'stripe' AND external_subscription_id = $1",
+            ).bind(external).fetch_all(&ctx.app_state.pool).await.unwrap();
+            assert_eq!(owners, vec![owner]);
+        }
+
+        // Two writers for the same external identity must converge, even if
+        // Checkout and the lifecycle webhook both observed an absent row.
+        use herald_core::domain::billing::BillingRepository;
+        let repo = &ctx.app_state.billing_repository;
+        let mut first = repo
+            .find_by_external_subscription_id(&stripe_sub_id, "stripe")
+            .await
+            .unwrap()
+            .unwrap();
+        first.external_subscription_id = format!("race_{}", Uuid::now_v7());
+        first.id = Uuid::now_v7();
+        let mut competing = first.clone();
+        competing.id = Uuid::now_v7();
+        let (a, b) = tokio::join!(
+            repo.create_subscription(first.clone()),
+            repo.create_subscription(competing)
+        );
+        let winner = a.unwrap();
+        assert_eq!(winner.id, b.unwrap().id);
+        first.id = Uuid::now_v7();
+        first.user_id = second;
+        assert!(repo.create_subscription(first.clone()).await.is_err());
+        first.user_id = user_id;
+        first.realm_id = "other-realm".to_owned();
+        assert!(repo.create_subscription(first).await.is_err());
+        let stored = repo
+            .find_subscription_by_id(winner.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((stored.realm_id, stored.user_id), (realm_id, user_id));
     }
 
-    // =========================================================================
     // Test 4: duplicate checkout.session.completed -> no double fulfillment
-    // =========================================================================
 
     /// Build an invoice.payment_succeeded payload for a one-time payment invoice
     /// (no subscription field).
@@ -682,9 +709,7 @@ mod tests {
         })
     }
 
-    // =========================================================================
     // Test 6: one-time invoice.payment_succeeded creates invoice record
-    // =========================================================================
 
     /// User Story: US-PA-003, US-PU-006
     /// Covers: one-time Stripe payment produces an invoice record
@@ -762,9 +787,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 5: payment_intent.succeeded after checkout -> no double grant
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: Design 5.1 "payment_intent.succeeded after checkout.session.completed

@@ -34,7 +34,7 @@ use herald_core::domain::user::UserRoleRepository;
 fn subscription_to_response(sub: &Subscription) -> SubscriptionDetailResponse {
     SubscriptionDetailResponse {
         id: sub.id,
-        client_app_id: sub.client_app_id,
+        user_id: sub.user_id,
         entitlement_key: sub.entitlement_key.clone(),
         external_price_id: sub.external_price_id.clone(),
         payment_provider: sub.payment_provider.clone(),
@@ -160,11 +160,15 @@ pub async fn list_subscriptions(
             ApiError::internal("Failed to list subscriptions".to_string())
         })?;
 
+    Ok(Json(subscription_page(&subs, total)))
+}
+
+fn subscription_page(subs: &[Subscription], total: u64) -> SubscriptionListResponse {
     let items: Vec<SubscriptionListItemResponse> = subs
         .iter()
         .map(|sub| SubscriptionListItemResponse {
             id: sub.id,
-            client_app_id: sub.client_app_id,
+            user_id: sub.user_id,
             entitlement_key: sub.entitlement_key.clone(),
             external_price_id: sub.external_price_id.clone(),
             payment_provider: sub.payment_provider.clone(),
@@ -178,10 +182,46 @@ pub async fn list_subscriptions(
         })
         .collect();
 
-    Ok(Json(SubscriptionListResponse {
+    SubscriptionListResponse {
         items,
         total: total as i64,
-    }))
+    }
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionPage {
+    pub page: Option<u64>,
+    pub page_size: Option<u64>,
+}
+
+#[utoipa::path(get, path = "/api/bill/my/subscriptions", tag = "billing",
+    params(SubscriptionPage), responses((status = 200, body = SubscriptionListResponse)),
+    security(("bearer_auth" = [])))]
+pub async fn list_my_subscriptions(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    Extension(context): Extension<TokenCredentialContext>,
+    Query(query): Query<SubscriptionPage>,
+) -> Result<Json<SubscriptionListResponse>, ApiError> {
+    let realm_id = identity.realm_id();
+    require_token_scope(&identity, &context, CredentialScope::SubscriptionRead)?;
+    let user_id = require_authenticated_user_in_realm_with_token(
+        &identity,
+        &context,
+        &realm_id,
+        "subscription",
+    )?;
+    let (subs, total, _) = state
+        .billing_repository
+        .list_user_subscriptions(
+            &realm_id,
+            user_id,
+            query.page.unwrap_or(1).clamp(1, u32::MAX as u64),
+            query.page_size.unwrap_or(20).clamp(1, 100),
+        )
+        .await?;
+    Ok(Json(subscription_page(&subs, total)))
 }
 
 /// Get a specific subscription
@@ -228,13 +268,13 @@ pub async fn get_subscription(
     Ok(Json(subscription_to_response(&subscription)))
 }
 
-/// Get subscription for a client app
+/// Get subscription
 #[utoipa::path(
     get,
-    path = "/api/bill/client/{clientAppId}/subscription",
+    path = "/api/bill/my/subscriptions/{subscriptionId}",
     tag = "billing",
     params(
-        ("clientAppId" = Uuid, Path, description = "Client App ID")
+        ("subscriptionId" = Uuid, Path, description = "Subscription ID")
     ),
     responses(
         (status = 200, description = "Subscription found", body = SubscriptionDetailResponse),
@@ -245,16 +285,16 @@ pub async fn get_subscription(
     ),
     security(("bearer_auth" = []))
 )]
-pub async fn get_subscription_for_client_app(
+pub async fn get_my_subscription(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
     Extension(context): Extension<TokenCredentialContext>,
-    Path(client_app_id): Path<Uuid>,
+    Path(subscription_id): Path<Uuid>,
 ) -> Result<Json<SubscriptionDetailResponse>, ApiError> {
     let realm_id = identity.realm_id();
     tracing::info!(
-        "Getting subscription for client app {} in realm: {}",
-        client_app_id,
+        "Getting subscription {} in realm: {}",
+        subscription_id,
         realm_id
     );
 
@@ -265,20 +305,19 @@ pub async fn get_subscription_for_client_app(
         &realm_id,
         "subscription",
     )?;
-    require_bound_client_app(&context, client_app_id)?;
 
     let subscription = state
         .billing_repository
-        .find_subscription_by_client_app_id(&realm_id, client_app_id)
+        .find_subscription_by_id(subscription_id)
         .await?
-        .ok_or_else(|| CoreError::SubscriptionNotFound(client_app_id.to_string()))?;
+        .ok_or_else(|| CoreError::SubscriptionNotFound(subscription_id.to_string()))?;
 
     require_subscription_ownership(&subscription, &realm_id, user_id)?;
 
     Ok(Json(subscription_to_response(&subscription)))
 }
 
-/// Cancel the caller's own subscription for a client app.
+/// Cancel the caller's own subscription.
 ///
 /// Unlike the previous admin-only flip, this handler is a **user self-service**
 /// endpoint mounted on the browser-token router. It calls the **payment provider
@@ -293,10 +332,10 @@ pub async fn get_subscription_for_client_app(
 /// them with 400.
 #[utoipa::path(
     post,
-    path = "/api/bill/client/{clientAppId}/subscription/cancel",
+    path = "/api/bill/my/subscriptions/{subscriptionId}/cancel",
     tag = "billing",
     params(
-        ("clientAppId" = Uuid, Path, description = "Client App ID")
+        ("subscriptionId" = Uuid, Path, description = "Subscription ID")
     ),
     request_body = CancelSubscriptionRequest,
     responses(
@@ -309,22 +348,22 @@ pub async fn get_subscription_for_client_app(
     ),
     security(("bearer_auth" = []))
 )]
-pub async fn cancel_subscription_for_client_app(
+pub async fn cancel_my_subscription(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
     Extension(context): Extension<TokenCredentialContext>,
-    Path(client_app_id): Path<Uuid>,
+    Path(subscription_id): Path<Uuid>,
     Json(request): Json<CancelSubscriptionRequest>,
 ) -> Result<Json<CancelSubscriptionResponse>, ApiError> {
     let realm_id = identity.realm_id();
     tracing::info!(
-        "Canceling subscription for client app {} in realm: {}, cancel_at_period_end: {}",
-        client_app_id,
+        "Canceling subscription {} in realm: {}, cancel_at_period_end: {}",
+        subscription_id,
         realm_id,
         request.cancel_at_period_end
     );
 
-    // User self-service auth: scope + realm user + bound client app.
+    // User self-service auth: scope + realm user + ownership.
     require_token_scope(&identity, &context, CredentialScope::SubscriptionCancel)?;
     let user_id = require_authenticated_user_in_realm_with_token(
         &identity,
@@ -332,13 +371,12 @@ pub async fn cancel_subscription_for_client_app(
         &realm_id,
         "subscription",
     )?;
-    require_bound_client_app(&context, client_app_id)?;
 
     let subscription = state
         .billing_repository
-        .find_subscription_by_client_app_id(&realm_id, client_app_id)
+        .find_subscription_by_id(subscription_id)
         .await?
-        .ok_or_else(|| CoreError::SubscriptionNotFound(client_app_id.to_string()))?;
+        .ok_or_else(|| CoreError::SubscriptionNotFound(subscription_id.to_string()))?;
 
     require_subscription_ownership(&subscription, &realm_id, user_id)?;
 
@@ -621,7 +659,6 @@ mod browser_scope_tests {
             current_period_start: None,
             current_period_end: None,
             cancel_at_period_end: false,
-            client_app_id: None,
             cancel_at: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

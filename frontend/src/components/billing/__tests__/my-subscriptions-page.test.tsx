@@ -24,49 +24,15 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 import { MySubscriptionsPage } from '../my-subscriptions-page'
-import type { ClientAppItem, SubscriptionDetailResponse } from '@/lib/api-generated'
+import type { SubscriptionDetailResponse } from '@/lib/api-generated'
 import { server } from '@/test/mocks/server'
 import { renderWithProviders } from '@/test/utils/render'
 
 const REALM_ID = 'realm-1'
 
-const clientApp: ClientAppItem = {
-  id: 'app-1',
-  name: 'Demo App',
-  description: '',
-  clientId: 'client-1',
-  clientSecret: '',
-  redirectUris: [],
-  postLogoutRedirectUris: [],
-  scopes: ['openid'],
-  grantTypes: ['authorization_code'],
-  realmId: REALM_ID,
-  isSystemBuiltin: false,
-  createdAt: '2025-01-01T00:00:00Z',
-  updatedAt: '2025-01-01T00:00:00Z',
-}
-
-function stubClientApps(apps: ClientAppItem[]) {
+function stubSubscriptions(items: SubscriptionDetailResponse[]) {
   server.use(
-    http.get('/api/client', () =>
-      HttpResponse.json({ items: apps, total: apps.length, page: 0, pageSize: 100 })
-    )
-  )
-}
-
-/**
- * Stub the per-client-app subscription lookup consumed by
- * `userSubscriptionsQueryOptions`. The page issues one request per client app
- * via `getSubscriptionForClientApp`; we answer with the provided subscription
- * (or 404 to signal "no subscription for this app").
- */
-function stubSubscriptionsByApp(map: Record<string, SubscriptionDetailResponse | 404>) {
-  server.use(
-    http.get('/api/bill/client/:clientAppId/subscription', ({ params }) => {
-      const sub = map[params.clientAppId as string]
-      if (sub === 404) return new HttpResponse(null, { status: 404 })
-      return HttpResponse.json(sub)
-    })
+    http.get('/api/bill/my/subscriptions', () => HttpResponse.json({ items, total: items.length }))
   )
 }
 
@@ -83,8 +49,7 @@ const baseSubscription = (overrides: Partial<SubscriptionDetailResponse>) =>
 
 describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
   it('renders a Change plan entry on an ACTIVE subscription (links to purchase-points)', async () => {
-    stubClientApps([clientApp])
-    stubSubscriptionsByApp({ 'app-1': baseSubscription({ id: 'sub-active', status: 'active' }) })
+    stubSubscriptions([baseSubscription({ id: 'sub-active', status: 'active' })])
 
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
 
@@ -97,10 +62,7 @@ describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
   })
 
   it('does NOT render a Change plan entry on a non-active subscription', async () => {
-    stubClientApps([clientApp])
-    stubSubscriptionsByApp({
-      'app-1': baseSubscription({ id: 'sub-cancelled', status: 'canceled' }),
-    })
+    stubSubscriptions([baseSubscription({ id: 'sub-cancelled', status: 'canceled' })])
 
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
 
@@ -109,21 +71,16 @@ describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
     expect(screen.queryByTestId('subscription-change-plan-sub-cancelled')).not.toBeInTheDocument()
   })
 
-  it('keeps successful subscriptions visible when another app fails', async () => {
-    stubClientApps([clientApp, { ...clientApp, id: 'app-2' }])
-    stubSubscriptionsByApp({ 'app-1': baseSubscription({}) })
-    server.use(
-      http.get('/api/bill/client/app-2/subscription', () => new HttpResponse(null, { status: 503 }))
-    )
+  it('shows two purchases of the same entitlement independently', async () => {
+    stubSubscriptions([baseSubscription({}), baseSubscription({ id: 'sub-2' })])
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(screen.getByTestId('subscription-change-plan-sub-1')).toBeInTheDocument()
+    expect(await screen.findByTestId('subscription-change-plan-sub-1')).toBeInTheDocument()
+    expect(screen.getByTestId('subscription-change-plan-sub-2')).toBeInTheDocument()
   })
 
   it('does not suggest buying again when the subscription lookup fails', async () => {
-    stubClientApps([clientApp])
     server.use(
-      http.get('/api/bill/client/app-1/subscription', () => new HttpResponse(null, { status: 503 }))
+      http.get('/api/bill/my/subscriptions', () => new HttpResponse(null, { status: 503 }))
     )
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
@@ -131,9 +88,7 @@ describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
   })
 
   it('renders a Browse plans CTA in the empty state (links to purchase-points)', async () => {
-    // One client app, but no subscription for it → subscriptions list is empty.
-    stubClientApps([clientApp])
-    stubSubscriptionsByApp({ 'app-1': 404 })
+    stubSubscriptions([])
 
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
 

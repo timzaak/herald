@@ -127,7 +127,6 @@ pub(crate) struct SyncSubscriptionInput {
     pub user_id: Option<Uuid>,
     pub external_subscription_id: String,
     pub external_product_id: String,
-    pub client_app_id: Option<Uuid>,
     pub entitlement_key: String,
     pub external_price_id: Option<String>,
     pub provider_metadata: Option<Value>,
@@ -473,6 +472,31 @@ pub(crate) async fn resolve_entitlement_mapping(
     }
 }
 
+/// Realm binding: the external-id lookup is deliberately realm-free (the
+/// provider id is globally unique per provider account). An event signed for
+/// this realm must never mutate a subscription row belonging to another
+/// realm — e.g. two realms misconfigured to share one provider account, or a
+/// leaked webhook secret.
+fn ensure_subscription_identity(
+    existing: Option<&Subscription>,
+    realm_id: &str,
+    provider: &str,
+    external_subscription_id: &str,
+    user_id: Option<Uuid>,
+) -> Result<(), CoreError> {
+    if let Some(sub) = existing
+        && (sub.realm_id != realm_id
+            || sub.payment_provider != provider
+            || sub.external_subscription_id != external_subscription_id
+            || user_id.is_some_and(|id| id != sub.user_id))
+    {
+        return Err(CoreError::Forbidden(format!(
+            "subscription {external_subscription_id} identity mismatch in realm {realm_id}"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) async fn sync_subscription(
     app_state: &AppState,
     input: SyncSubscriptionInput,
@@ -483,7 +507,6 @@ pub(crate) async fn sync_subscription(
         user_id,
         external_subscription_id,
         external_product_id,
-        client_app_id,
         entitlement_key,
         external_price_id,
         provider_metadata,
@@ -500,25 +523,14 @@ pub(crate) async fn sync_subscription(
             // Use the pre-fetched subscription to avoid a redundant DB query
             Some(prefetched)
         } else {
-            let existing = app_state
+            app_state
                 .billing_repository
                 .find_by_external_subscription_id(&external_subscription_id, provider)
-                .await?;
-
-            if existing.is_some() {
-                existing
-            } else if let Some(client_app_id) = client_app_id {
-                app_state
-                    .billing_repository
-                    .find_subscription_by_client_app_id(&realm_id, client_app_id)
-                    .await?
-            } else {
-                None
-            }
+                .await?
         }
     };
 
-    if existing.is_none() && client_app_id.is_none() && external_subscription_id.is_empty() {
+    if existing.is_none() && external_subscription_id.is_empty() {
         return Ok(None);
     }
 
@@ -533,13 +545,13 @@ pub(crate) async fn sync_subscription(
     // signed for this realm must never mutate a subscription row belonging to
     // another realm — e.g. two realms misconfigured to share one provider
     // account, or a leaked webhook secret.
-    if let Some(sub) = existing.as_ref()
-        && sub.realm_id != realm_id
-    {
-        return Err(CoreError::Forbidden(format!(
-            "subscription {external_subscription_id} does not belong to realm {realm_id}"
-        )));
-    }
+    ensure_subscription_identity(
+        existing.as_ref(),
+        &realm_id,
+        provider,
+        &external_subscription_id,
+        user_id,
+    )?;
 
     let now = Utc::now();
 
@@ -554,9 +566,7 @@ pub(crate) async fn sync_subscription(
             )));
         }
 
-        subscription.external_subscription_id = external_subscription_id.clone();
         subscription.external_product_id = external_product_id.clone();
-        subscription.payment_provider = provider.to_string();
         subscription.status = status;
         subscription.entitlement_key = if entitlement_key.is_empty() {
             subscription.entitlement_key.clone()
@@ -566,16 +576,10 @@ pub(crate) async fn sync_subscription(
         subscription.external_price_id = external_price_id.or(subscription.external_price_id);
         subscription.provider_metadata = provider_metadata.or(subscription.provider_metadata);
         subscription.synced_at = Some(now);
-        if let Some(user_id) = user_id {
-            subscription.user_id = user_id;
-        }
         subscription.current_period_start = current_period_start.or(previous.current_period_start);
         subscription.current_period_end = current_period_end.or(previous.current_period_end);
         subscription.cancel_at_period_end = cancel_at_period_end;
         subscription.cancel_at = cancel_at;
-        if client_app_id.is_some() {
-            subscription.client_app_id = client_app_id;
-        }
         subscription.updated_at = now;
 
         let updated = app_state
@@ -606,7 +610,6 @@ pub(crate) async fn sync_subscription(
             current_period_start,
             current_period_end,
             cancel_at_period_end,
-            client_app_id,
             cancel_at,
             created_at: now,
             updated_at: now,
@@ -631,7 +634,6 @@ pub(crate) async fn sync_subscription_in_txn(
         user_id,
         external_subscription_id,
         external_product_id,
-        client_app_id,
         entitlement_key,
         external_price_id,
         provider_metadata,
@@ -647,29 +649,16 @@ pub(crate) async fn sync_subscription_in_txn(
         if let Some(prefetched) = existing_subscription {
             Some(prefetched)
         } else {
-            let existing = PostgresBillingRepository::find_by_external_subscription_id_conn(
+            PostgresBillingRepository::find_by_external_subscription_id_conn(
                 txn,
                 &external_subscription_id,
                 provider,
             )
-            .await?;
-
-            if existing.is_some() {
-                existing
-            } else if let Some(client_app_id) = client_app_id {
-                PostgresBillingRepository::find_subscription_by_client_app_id_conn(
-                    txn,
-                    &realm_id,
-                    client_app_id,
-                )
-                .await?
-            } else {
-                None
-            }
+            .await?
         }
     };
 
-    if existing.is_none() && client_app_id.is_none() && external_subscription_id.is_empty() {
+    if existing.is_none() && external_subscription_id.is_empty() {
         return Ok(None);
     }
 
@@ -684,13 +673,13 @@ pub(crate) async fn sync_subscription_in_txn(
     // signed for this realm must never mutate a subscription row belonging to
     // another realm — e.g. two realms misconfigured to share one provider
     // account, or a leaked webhook secret.
-    if let Some(sub) = existing.as_ref()
-        && sub.realm_id != realm_id
-    {
-        return Err(CoreError::Forbidden(format!(
-            "subscription {external_subscription_id} does not belong to realm {realm_id}"
-        )));
-    }
+    ensure_subscription_identity(
+        existing.as_ref(),
+        &realm_id,
+        provider,
+        &external_subscription_id,
+        user_id,
+    )?;
 
     let now = Utc::now();
 
@@ -705,9 +694,7 @@ pub(crate) async fn sync_subscription_in_txn(
             )));
         }
 
-        subscription.external_subscription_id = external_subscription_id.clone();
         subscription.external_product_id = external_product_id.clone();
-        subscription.payment_provider = provider.to_string();
         subscription.status = status;
         subscription.entitlement_key = if entitlement_key.is_empty() {
             subscription.entitlement_key.clone()
@@ -717,16 +704,10 @@ pub(crate) async fn sync_subscription_in_txn(
         subscription.external_price_id = external_price_id.or(subscription.external_price_id);
         subscription.provider_metadata = provider_metadata.or(subscription.provider_metadata);
         subscription.synced_at = Some(now);
-        if let Some(user_id) = user_id {
-            subscription.user_id = user_id;
-        }
         subscription.current_period_start = current_period_start.or(previous.current_period_start);
         subscription.current_period_end = current_period_end.or(previous.current_period_end);
         subscription.cancel_at_period_end = cancel_at_period_end;
         subscription.cancel_at = cancel_at;
-        if client_app_id.is_some() {
-            subscription.client_app_id = client_app_id;
-        }
         subscription.updated_at = now;
 
         let updated =
@@ -754,7 +735,6 @@ pub(crate) async fn sync_subscription_in_txn(
             current_period_start,
             current_period_end,
             cancel_at_period_end,
-            client_app_id,
             cancel_at,
             created_at: now,
             updated_at: now,

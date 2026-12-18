@@ -53,9 +53,13 @@ export interface PermissionCheckResponse {
   error?: string
 }
 
+export interface UserSubscriptionPage {
+  items: Pick<SubscriptionDetail, 'id' | 'status' | 'entitlementKey' | 'paymentProvider'>[]
+  total: number
+}
+
 export interface SubscriptionDetail {
   id: string
-  clientAppId: string | null
   status: SubscriptionStatus
   entitlementKey: string
   paymentProvider: string

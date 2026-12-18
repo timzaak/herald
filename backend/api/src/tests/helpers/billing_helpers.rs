@@ -254,7 +254,6 @@ pub async fn setup_test_entitlement_mapping_full(
 pub async fn create_test_subscription_with_entitlement(
     ctx: &mut TestContext,
     realm_id: &str,
-    client_app_id: Uuid,
     entitlement_key: &str,
     external_price_id: &str,
 ) -> Uuid {
@@ -274,18 +273,17 @@ pub async fn create_test_subscription_with_entitlement(
 
     sqlx::query(
         "INSERT INTO subscription
-            (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id,
+            (id, realm_id, user_id, status, entitlement_key, external_price_id,
              external_subscription_id, external_product_id, payment_provider,
              current_period_start, current_period_end,
              cancel_at_period_end, created_at, updated_at, billing_type)
-         VALUES ($1, $2, $3, $4, 'active', $5, $6,
-                 $7, $8, 'creem', NOW(), NOW() + INTERVAL '30 days',
+         VALUES ($1, $2, $3, 'active', $4, $5,
+                 $6, $7, 'creem', NOW(), NOW() + INTERVAL '30 days',
                  false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
-    .bind(client_app_id)
     .bind(entitlement_key)
     .bind(external_price_id)
     .bind(&external_subscription_id)

@@ -9,7 +9,6 @@ use herald_domain::payment_attempt::{PaymentAttempt, PaymentAttemptRepository};
 use herald_domain::points::{
     DistributionEvent, DistributionGrantResult, DistributionRuleOwner, DistributionRuleSelection,
     DistributionTrigger, PointsRepository, credit_pair_for_trigger, event_key_for_payment,
-    event_key_for_subscription_period,
 };
 use herald_domain::purchase::{
     FulfillmentResult, FulfillmentService, FulfillmentType, PointsGrant,
@@ -463,45 +462,8 @@ where
         provider_transaction_id: String,
         billing_type: BillingType,
     ) -> Result<FulfillmentResult, CoreError> {
-        // Idempotency: same external subscription id check for both paths.
-        // A duplicate webhook / replay returns the existing subscription
-        // without re-granting.
-        if let Some(existing_subscription) = self
-            .billing_repository
-            .find_by_external_subscription_id(&provider_transaction_id, &attempt.payment_provider)
-            .await?
-        {
-            tracing::info!(
-                payment_attempt_id = %attempt.id,
-                existing_subscription_id = %existing_subscription.id,
-                "Existing subscription found for payment attempt, returning existing fulfillment"
-            );
-
-            let period_start_token = existing_subscription
-                .current_period_start
-                .unwrap_or(existing_subscription.created_at)
-                .to_rfc3339();
-            let point_grants = self
-                .execute_captured_payment_rules(
-                    attempt,
-                    attempt.target_id,
-                    DistributionTrigger::SubscriptionInitial,
-                    event_key_for_subscription_period(
-                        existing_subscription.id,
-                        &period_start_token,
-                    ),
-                    attempt.id.to_string(),
-                )
-                .await?;
-
-            return Ok(FulfillmentResult {
-                fulfillment_type: FulfillmentType::SubscriptionCreated,
-                subscription_id: Some(existing_subscription.id),
-                point_grants,
-                granted_at: existing_subscription.created_at,
-            });
-        }
-
+        // The repository atomically inserts or returns the same owner's row.
+        // Both event orders must run the same grant and role checks.
         // Look up entitlement mapping by ID with realm isolation check.
         let mapping = self
             .billing_repository
@@ -560,7 +522,6 @@ where
             current_period_start: Some(now),
             current_period_end: Some(period_end),
             cancel_at_period_end: false,
-            client_app_id: None,
             cancel_at,
             created_at: now,
             updated_at: now,
@@ -588,9 +549,12 @@ where
         );
 
         // Execute the captured subscription_initial rule snapshot. The event
-        // key is `subscription:{subscription_id}:period:{period_start}` (shared
-        // with the renewal key so a replayed period webhook converges on the
-        // same row); `source_id` = attempt id so the executor's
+        // key anchors on the payment attempt id (mirroring the one-time
+        // purchase key): the subscription row's `current_period_start` is
+        // mutable — a racing provider sync can overwrite the provisional
+        // period before a replayed fulfillment re-runs, which would mint a
+        // second `subscription:{id}:period:{...}` key and double-grant the
+        // initial purchase. `source_id` = attempt id so the executor's
         // CapturedPaymentRules branch resolves the snapshot. The executor is
         // idempotent on the event key and freezes the first-run result set.
         //
@@ -613,16 +577,12 @@ where
             });
         }
 
-        let period_start_token = created_subscription
-            .current_period_start
-            .unwrap_or(created_subscription.created_at)
-            .to_rfc3339();
         let point_grants = self
             .execute_captured_payment_rules(
                 attempt,
                 mapping.id,
                 DistributionTrigger::SubscriptionInitial,
-                event_key_for_subscription_period(created_subscription.id, &period_start_token),
+                event_key_for_payment(attempt.id),
                 attempt.id.to_string(),
             )
             .await?;

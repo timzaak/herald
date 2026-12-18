@@ -225,8 +225,7 @@ async fn seed_audit_event(ctx: &TestContext, category: &str, action: &str, actor
     .expect("Failed to seed audit event");
 }
 
-/// Seed one subscription row for a user. Each row gets its own client app
-/// (subscription.client_app_id is UNIQUE) and a controlled created_at so
+/// Seed one subscription row for a user. Control created_at so
 /// list_my_subscriptions page ordering is deterministic.
 async fn seed_user_subscription(
     ctx: &mut TestContext,
@@ -236,23 +235,9 @@ async fn seed_user_subscription(
     status: &str,
     age_hours: i32,
 ) -> uuid::Uuid {
-    let client_app_id = uuid::Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO client_app (id, realm_id, client_id, name, enabled, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, true, NOW(), NOW())",
-    )
-    .bind(client_app_id)
-    .bind(realm_id)
-    .bind(format!("mcp-sub-app-{client_app_id}"))
-    .bind(format!("MCP subscription fixture {client_app_id}"))
-    .execute(&ctx._app_state.pool)
-    .await
-    .expect("Failed to seed subscription client app");
-
     let subscription_id = create_test_subscription_for_user(
         ctx,
         realm_id,
-        client_app_id,
         user_id,
         entitlement_key,
         &format!("price_{entitlement_key}"),

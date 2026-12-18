@@ -272,32 +272,11 @@ pub async fn configure_test_entitlement_points(
 /// Returns the subscription ID
 pub async fn create_test_subscription(
     pool: &PgPool,
-    _user_id: Uuid,
+    user_id: Uuid,
     mapping_id: Uuid,
     realm_id: &str,
 ) -> Uuid {
     let subscription_id = Uuid::now_v7();
-    let client_app_id = Uuid::now_v7();
-    let client_id = format!("client-{}", Uuid::now_v7());
-    let user_id = create_test_user(
-        pool,
-        realm_id,
-        &format!("subscription-fixture-owner-{}@test.com", subscription_id),
-    )
-    .await;
-
-    sqlx::query(
-        "INSERT INTO client_app (id, realm_id, client_id, name, enabled)
-         VALUES ($1, $2, $3, $4, true)",
-    )
-    .bind(client_app_id)
-    .bind(realm_id)
-    .bind(&client_id)
-    .bind("Test Subscription Client App")
-    .execute(pool)
-    .await
-    .expect("Failed to create client app for subscription");
-
     // `subscription.bucket_id` was removed by the distribution-rules refactor
     // (grant routing is configured via distribution rules), so no bucket is
     // bound here. `billing_type` is NOT NULL (0011_pay_model).
@@ -305,9 +284,9 @@ pub async fn create_test_subscription(
         "INSERT INTO subscription
             (id, realm_id, user_id, external_subscription_id, external_product_id, payment_provider,
              status, entitlement_key, current_period_start, current_period_end,
-             cancel_at_period_end, client_app_id, created_at, updated_at, billing_type)
+             cancel_at_period_end, created_at, updated_at, billing_type)
          VALUES ($1, $2, $3, $4, $5, 'creem', 'active', $6, NOW(), NOW() + INTERVAL '30 days',
-                 false, $7, NOW(), NOW(), 'recurring')",
+                 false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
     .bind(realm_id)
@@ -315,7 +294,6 @@ pub async fn create_test_subscription(
     .bind(format!("ext-sub-{}", subscription_id))
     .bind("test_product_id")
     .bind(mapping_id.to_string())
-    .bind(client_app_id)
     .execute(pool)
     .await
     .expect("Failed to create subscription");

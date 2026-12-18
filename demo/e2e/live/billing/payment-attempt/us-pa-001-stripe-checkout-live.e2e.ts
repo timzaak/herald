@@ -57,7 +57,7 @@ import { createAdminBearerContext } from '../../../helpers/billing/bucket-helper
 import { fillStripeCardAndSubmit, waitForStripePaymentIframe } from '../../../helpers/billing/stripe-checkout-helpers'
 import { applyHostedCheckoutBrowserProxy } from '../../../helpers/billing/hosted-checkout-proxy'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
-import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
+import { fulfillPayment, waitForPaymentStatus, purchasedSubscriptionId } from '../../../helpers/billing/payment-simulation'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
@@ -728,7 +728,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       console.log(`[live-s6] Client App ID: ${clientAppId}`)
 
       const cancelResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
+        `${BASE_URL}/api/bill/my/subscriptions/${await purchasedSubscriptionId(apiRequest, attemptId, ENTITLEMENT_KEY)}/cancel`,
         {
           data: {
             cancelAtPeriodEnd: false,
@@ -959,7 +959,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Cleanup: cancel subscription if created', async () => {
       try {
         const cancelResp = await apiRequest.post(
-          `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
+          `${BASE_URL}/api/bill/my/subscriptions/${await purchasedSubscriptionId(apiRequest, attemptId, ENTITLEMENT_KEY)}/cancel`,
           { data: { cancelAtPeriodEnd: false } },
         )
         console.log(`[live-s7] Cleanup cancel: ${cancelResp.status()}`)
@@ -1110,7 +1110,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Cleanup: cancel subscription if created', async () => {
       try {
         const cancelResp = await apiRequest.post(
-          `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
+          `${BASE_URL}/api/bill/my/subscriptions/${await purchasedSubscriptionId(apiRequest, attemptId, ENTITLEMENT_KEY)}/cancel`,
           { data: { cancelAtPeriodEnd: false } },
         )
         console.log(`[live-s8] Cleanup cancel: ${cancelResp.status()}`)

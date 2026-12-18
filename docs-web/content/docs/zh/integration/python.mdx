@@ -60,7 +60,7 @@ Python：3.12
 2. API Key 只放在 `/api/ext/*` 请求的 `X-API-Key` 请求头里。[后端登录调用](#后端登录调用)里的三个请求都不带 API Key。
 3. 服务用自己的路由做权限保护时，按[权限检查](#权限检查)里的表来应答。token 有效但有规则被拒是 403，token 已过期或无效是 401。
 4. Herald 答不上来时返回 503。网络失败、5xx 状态码，以及 `error` 为 `internal_error` 的应答都算。不能因为检查没跑成就放行请求。
-5. `clientAppId` 在积分扣减和 client app 查询里是 client app 的 UUID `id`。只有订阅查询同时接受 `clientId`。取值用 client app 的 `id` 字段。
+5. `clientAppId` 在积分扣减和 client app 查询里是 client app 的 UUID `id`。取值用 client app 的 `id` 字段。
 6. 路径里的每个值都编码成单独一段。JSON 键名保持原样：`/api/ext/*` 用 camelCase，OAuth 换 token 用 snake_case。
 7. 这一页没有列出的响应字段也要接受。示例列的是接入方会读的字段，实际响应带更多字段。
 8. 每次调用都设置超时。
@@ -89,14 +89,13 @@ Python：3.12
 
 ## 2. HTTP 契约
 
-这份契约覆盖 Rust 和 Node SDK 封装的 23 个 `/api/ext` 操作、webhook 签名方案，以及后端替浏览器用户发出的三个请求。内容读自 Herald 仓库里的后端处理器（`backend/api-ext`、`backend/api-auth`、`backend/api-oauth`）。
+这份契约覆盖 Rust 和 Node SDK 封装的 24 个 `/api/ext` 操作、webhook 签名方案，以及后端替浏览器用户发出的三个请求。内容读自 Herald 仓库里的后端处理器（`backend/api-ext`、`backend/api-auth`、`backend/api-oauth`）。
 
-`/api/ext` 还有另外 5 个操作。SDK 没有封装它们，这一页也不给出它们的请求和响应字段，调用前先在 [OpenAPI 参考](/docs/openapi)里查清楚：
+`/api/ext` 还有另外 4 个操作。SDK 没有封装它们，这一页也不给出它们的请求和响应字段，调用前先在 [OpenAPI 参考](/docs/openapi)里查清楚：
 
 | 操作 | 返回 |
-|------|------|
-| `GET /api/ext/points/{realmId}/transactions/by-external-ref/{externalRefId}` | 带有指定 `externalRefId` 的那条积分流水 |
-| `GET /api/ext/subscription/{clientAppId}` | 某个 client app 是否有订阅：`hasSubscription`，以及有订阅时的 `status` |
+|-----------|---------|
+| `GET /api/ext/points/{realmId}/transactions/by-external-ref/{externalRefId}` | 携带给定 `externalRefId` 的积分流水 |
 | `GET /api/ext/{realmId}/one-time-mappings` | 已启用的一次性购买映射 |
 | `GET /api/ext/{realmId}/entitlements/{entitlementKey}/currencies` | 某个权益定价所用的币种 |
 | `GET /api/ext/{realmId}/entitlements/{entitlementKey}/default-price` | 某个权益在指定 `currency` 下的唯一价格，可按 `billingType` 和 `billingPeriod` 过滤 |
@@ -109,7 +108,7 @@ Python：3.12
 - 路径里的每个值编码成单独一段。查询参数用表单编码。
 - 日期和时间是 RFC 3339 字符串。realm id 是一个简短的名字。用户、client app、组织、流水、bucket 的 id 都是 UUID。
 - API Key 属于一个 realm。`{realmId}` 与 Key 的 realm 不同时返回 403 `cross_realm_access_forbidden`。
-- 绑定到某个 client app 的 Key 只能访问这个 app 的数据：它的 client app 记录、订阅、积分，以及签发给它的 token。绑定到内置 `admin-api-client` 的 Key 在整个 realm 内有效。组织是例外，它要求 Key 绑定到普通的 client app。
+- 绑定到某个 client app 的 Key 只能访问这个 app 的数据：它的 client app 记录、积分，以及签发给它的 token。绑定到内置 `admin-api-client` 的 Key 在整个 realm 内有效。组织是例外，它要求 Key 绑定到普通的 client app。
 - API Key 是 Herald RBAC 里的主体。下面每个操作都标出了 Key 必须具备的权限。缺少时返回 403 `permission_denied`。
 - 列表分页返回。`page` 从 1 开始。`pageSize` 默认 20，上限 100。一页的应答是：
 
@@ -188,7 +187,8 @@ Python：3.12
 | 操作 | 方法和路径 | Key 需要的权限 | 输入 | 成功时 |
 |------|------------|----------------|------|--------|
 | 权限检查 | `POST /api/ext/permission/check` | 有效的 Key | 请求体 | 200，见[权限检查](#权限检查) |
-| 订阅 | `GET /api/ext/bill/{realmId}/client/{clientAppId}/subscription` | `billing:view` | 无 | 200，见[订阅](#订阅) |
+| 用户的订阅列表 | `GET /api/ext/bill/{realmId}/users/{userId}/subscriptions` | `billing:view` + 管理 Key | 查询 `page`、`pageSize` | 200，见[订阅](#订阅) |
+| 订阅详情 | `GET /api/ext/bill/{realmId}/subscriptions/{subscriptionId}` | `billing:view` + 管理 Key | 无 | 200，见[订阅](#订阅) |
 | 积分余额 | `GET /api/ext/points/{realmId}/balance` | `points:view` | 查询参数 `userId` | 200，见[积分](#积分) |
 | 积分扣减 | `POST /api/ext/points/{realmId}/consume` | `points:manage` | 请求体 | 200，见[积分](#积分) |
 | 积分发放 | `POST /api/ext/points/{realmId}/grant` | `points:manage` | 请求体 | 200，见[积分](#积分) |
@@ -399,16 +399,35 @@ GET /api/ext/points/my-realm/transactions/0193d0ee-0000-7000-8000-000000000778
 
 ### 订阅
 
-某个 client app 的订阅。这是唯一一个路径里的 `clientAppId` 同时接受 `clientId` 和 UUID `id` 的调用。
+Realm 计费管理员按用户或按本地 id 读取订阅。两个调用都要求 Key 绑定到内置的 `admin-api-client` 并持有 `billing:view`；绑定到普通 client app 的 Key 返回 403。
 
 ```http
-GET /api/ext/bill/my-realm/client/my-web-app/subscription
+GET /api/ext/bill/my-realm/users/0193d0c1-0000-7000-8000-000000000101/subscriptions?page=1&pageSize=20
+```
+
+```json
+{
+  "items": [
+    {
+      "id": "0193d0c4-0000-7000-8000-000000000401",
+      "entitlementKey": "pro",
+      "status": "active",
+      "paymentProvider": "stripe"
+    }
+  ],
+  "total": 1
+}
+```
+
+越界的分页值由 Herald 纠正而不是拒绝：`page` 小于 1 时取 1，`pageSize` 保持在 1 到 100 之间。每个条目带订阅的本地 `id`，用它访问详情：
+
+```http
+GET /api/ext/bill/my-realm/subscriptions/0193d0c4-0000-7000-8000-000000000401
 ```
 
 ```json
 {
   "id": "0193d0c4-0000-7000-8000-000000000401",
-  "clientAppId": "my-web-app",
   "status": "active",
   "entitlementKey": "pro",
   "paymentProvider": "stripe",
@@ -424,7 +443,7 @@ GET /api/ext/bill/my-realm/client/my-web-app/subscription
 }
 ```
 
-`clientAppId` 与路径里的值相同。Herald 没有这个订阅对应的价格时，`externalPriceId` 和 `currency` 不出现。`status` 是 `active`、`canceled`、`expired`、`incomplete`、`paused`、`trialing`、`past_due`、`scheduled_cancel`、`dispute`、`pending` 之一。`billingType` 是 `recurring` 或 `non_renewing`。没有订阅的 client app 返回 404 `subscription_not_found`。
+Herald 没有这个订阅对应的价格时，`externalPriceId` 和 `currency` 不出现。`status` 是 `active`、`canceled`、`expired`、`incomplete`、`paused`、`trialing`、`past_due`、`scheduled_cancel`、`dispute`、`pending` 之一。`billingType` 是 `recurring` 或 `non_renewing`。Key 所属 realm 之外的订阅，或该 id 下不存在订阅，返回 404 `subscription_not_found`。
 
 ### Realm 用户和 Client App
 
@@ -889,10 +908,14 @@ class HeraldClient:
 
     # ---- subscription and points
 
-    def get_subscription(self, realm_id, client_app_id):
-        """Subscription state of a client app. `client_app_id` accepts the
-        client app's `clientId` or its `id`."""
-        return self._json("GET", _ext("bill", realm_id, "client", client_app_id, "subscription"))
+    def list_user_subscriptions(self, realm_id, user_id, page=1, page_size=20):
+        """One page of a user's subscriptions (`page` starts at 1)."""
+        return self._json("GET", _ext("bill", realm_id, "users", user_id, "subscriptions"),
+                          query={"page": page, "pageSize": page_size})
+
+    def get_subscription(self, realm_id, subscription_id):
+        """One subscription by its local id."""
+        return self._json("GET", _ext("bill", realm_id, "subscriptions", subscription_id))
 
     def get_balance(self, realm_id, user_id):
         return self._json("GET", _ext("points", realm_id, "balance"), query={"userId": user_id})

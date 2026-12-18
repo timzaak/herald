@@ -1,6 +1,4 @@
-// =============================================================================
 // Async Payment Revocation Scenario Tests
-// =============================================================================
 //
 // Tests for async_payment_succeeded idempotency and async_payment_failed
 // revocation logic under the async payment points toggle feature:
@@ -11,7 +9,6 @@
 // - US-AP-004: Debt recording when insufficient balance
 //
 // User Story: US-AP-002, US-AP-003, US-AP-004
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -33,9 +30,7 @@ mod tests {
 
     use SchemaTestContext as RevocationTestContext;
 
-    // =========================================================================
     // Revocation-Specific Helpers
-    // =========================================================================
 
     /// Create a payment attempt that is already Succeeded (simulating eager fulfillment).
     /// Sets status to Succeeded directly via SQL, bypassing the production status machine.
@@ -197,7 +192,6 @@ mod tests {
         ctx: &RevocationTestContext,
         realm_id: &str,
         user_id: Uuid,
-        client_app_id: Uuid,
         external_subscription_id: &str,
         external_product_id: &str,
         payment_provider: &str,
@@ -214,12 +208,12 @@ mod tests {
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                 cancel_at_period_end, cancel_at, created_at, updated_at,
                  billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      $6, $7, $8, NULL,
                      NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                     false, $9, NULL, NOW(), NOW(), 'recurring')",
+                     false, NULL, NOW(), NOW(), 'recurring')",
         )
         .bind(subscription_id)
         .bind(realm_id)
@@ -229,7 +223,6 @@ mod tests {
         .bind(payment_provider)
         .bind(status)
         .bind(entitlement_key)
-        .bind(client_app_id)
         .execute(&ctx.app_state.pool)
         .await
         .expect("Failed to pre-create subscription");
@@ -286,9 +279,7 @@ mod tests {
         .unwrap_or(None)
     }
 
-    // =========================================================================
     // Payload Builders
-    // =========================================================================
 
     fn build_stripe_async_payment_succeeded(
         event_id: &str,
@@ -345,9 +336,7 @@ mod tests {
         })
     }
 
-    // =========================================================================
     // Test 1: async_succeeded skips when attempt already Succeeded (US-AP-002)
-    // =========================================================================
 
     /// User Story: US-AP-002
     ///
@@ -427,9 +416,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 2: async_succeeded fulfills when attempt Pending (regression)
-    // =========================================================================
 
     /// User Story: US-AP-002
     ///
@@ -491,9 +478,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 3: async_failed marks Pending attempt Failed, no revocation (regression)
-    // =========================================================================
 
     /// User Story: US-AP-003
     ///
@@ -554,9 +539,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 4: async_failed revokes TopupCredit for Succeeded one-time (US-AP-003)
-    // =========================================================================
 
     /// User Story: US-AP-003
     ///
@@ -625,9 +608,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 5: async_failed cancels subscription and revokes for Succeeded recurring (US-AP-003)
-    // =========================================================================
 
     /// User Story: US-AP-003
     ///
@@ -646,7 +627,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_rev_sub";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "rev-sub";
 
         // Setup: Stripe config + eager strategy
@@ -662,7 +642,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -729,9 +708,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 6: async_failed records debt when insufficient balance (US-AP-004)
-    // =========================================================================
 
     /// User Story: US-AP-004
     ///
@@ -840,9 +817,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // pay_model — Stripe one_time refund / async-failed role revocation
-    // =========================================================================
 
     /// Create a one-time entitlement mapping that grants `role_ids` (and
     /// optional `points`) under the Stripe provider. Mirrors

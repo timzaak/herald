@@ -49,7 +49,7 @@ import { secrets, requireCreemPayment } from '../../../secrets/env'
 import { seedCreemConfig } from '../../../secrets/realm-seed'
 import { createAdminBearerContext } from '../../../helpers/billing/bucket-helpers'
 import { verifyTestEnvironment } from '../../../helpers/environment-setup'
-import { fulfillPayment, waitForPaymentStatus } from '../../../helpers/billing/payment-simulation'
+import { fulfillPayment, waitForPaymentStatus, purchasedSubscriptionId } from '../../../helpers/billing/payment-simulation'
 import { applyHostedCheckoutBrowserProxy } from '../../../helpers/billing/hosted-checkout-proxy'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
@@ -845,7 +845,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Creem checkout payment
       // only when the token matches may the cancel actually reach Creem.
       // Any other status (401/500) indicates a real route defect.
       const cancelResp = await apiRequest.post(
-        `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
+        `${BASE_URL}/api/bill/my/subscriptions/${await purchasedSubscriptionId(apiRequest, attemptId, ENTITLEMENT_KEY)}/cancel`,
         {
           data: {
             cancelAtPeriodEnd: false,
@@ -1062,7 +1062,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Creem checkout payment
     await test.step('Cleanup: cancel subscription if created', async () => {
       try {
         const cancelResp = await apiRequest.post(
-          `${BASE_URL}/api/bill/client/${clientAppId}/subscription/cancel`,
+          `${BASE_URL}/api/bill/my/subscriptions/${await purchasedSubscriptionId(apiRequest, attemptId, ENTITLEMENT_KEY)}/cancel`,
           { data: { cancelAtPeriodEnd: false } },
         )
         console.log(`[live-s7] Cleanup cancel: ${cancelResp.status()}`)

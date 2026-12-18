@@ -46,7 +46,6 @@ use herald_core::domain::webhook_outbound::OutboundEventPublisher;
 struct StripeCheckoutCompletedPayload {
     event_id: String,
     user_id: Uuid,
-    client_app_id: Uuid,
     entitlement_key: String,
     is_trial: bool,
     stripe_subscription_id: Option<String>,
@@ -58,7 +57,6 @@ struct StripeSubscriptionCreatedPayload {
     stripe_subscription_id: String,
     user_id: Uuid,
     entitlement_key: String,
-    client_app_id: Option<Uuid>,
     external_product_id: String,
     cancel_at_period_end: bool,
     current_period_start: Option<DateTime<Utc>>,
@@ -482,10 +480,6 @@ fn parse_checkout_completed_payload(
     event: &Value,
 ) -> Result<StripeCheckoutCompletedPayload, CoreError> {
     let metadata = &event["data"]["object"]["metadata"];
-    let client_app_id = parse_uuid_field(
-        metadata_value(metadata, "herald_client_app_id", "clientAppId"),
-        "clientAppId",
-    )?;
     let user_id = parse_uuid_field(
         metadata_value(metadata, "herald_user_id", "userId"),
         "userId",
@@ -500,7 +494,6 @@ fn parse_checkout_completed_payload(
     Ok(StripeCheckoutCompletedPayload {
         event_id: parse_event_id(event)?,
         user_id,
-        client_app_id,
         entitlement_key,
         is_trial: metadata["herald_trial_days"]
             .as_u64()
@@ -554,11 +547,6 @@ fn parse_subscription_created_payload(
         stripe_subscription_id,
         user_id,
         entitlement_key,
-        client_app_id: parse_optional_uuid_field(metadata_value(
-            metadata,
-            "herald_client_app_id",
-            "clientAppId",
-        )),
         external_product_id,
         cancel_at_period_end,
         current_period_start: parse_optional_stripe_datetime(
@@ -896,7 +884,6 @@ async fn sync_stripe_subscription_with_history_in_txn(
     realm_id: &str,
     user_id: Uuid,
     external_subscription_id: &str,
-    client_app_id: Option<Uuid>,
     entitlement_key: String,
     external_product_id: String,
     external_price_id: Option<String>,
@@ -918,7 +905,6 @@ async fn sync_stripe_subscription_with_history_in_txn(
             user_id: Some(user_id),
             external_subscription_id: external_subscription_id.to_string(),
             external_product_id,
-            client_app_id,
             entitlement_key,
             external_price_id,
             provider_metadata: None,
@@ -967,7 +953,6 @@ async fn sync_stripe_subscription_with_detected_history_in_txn(
     realm_id: &str,
     user_id: Uuid,
     external_subscription_id: &str,
-    client_app_id: Option<Uuid>,
     entitlement_key: String,
     external_product_id: String,
     external_price_id: Option<String>,
@@ -988,7 +973,6 @@ async fn sync_stripe_subscription_with_detected_history_in_txn(
             user_id: Some(user_id),
             external_subscription_id: external_subscription_id.to_string(),
             external_product_id,
-            client_app_id,
             entitlement_key,
             external_price_id,
             provider_metadata: None,
@@ -1401,7 +1385,6 @@ async fn handle_checkout_session_completed(
             realm_id,
             payload.user_id,
             stripe_subscription_id,
-            Some(payload.client_app_id),
             entitlement_key.clone(),
             payload.stripe_product_id.clone(),
             existing.external_price_id.clone(),
@@ -1420,7 +1403,6 @@ async fn handle_checkout_session_completed(
             realm_id,
             payload.user_id,
             stripe_subscription_id,
-            Some(payload.client_app_id),
             entitlement_key.clone(),
             payload.stripe_product_id.clone(),
             checkout_price_id.clone(),
@@ -1437,7 +1419,6 @@ async fn handle_checkout_session_completed(
         info!(
             realm_id = %realm_id,
             subscription_id = %created.id,
-            client_app_id = %payload.client_app_id,
             entitlement_key = %entitlement_key,
             stripe_subscription_id = %stripe_subscription_id,
             event_id = %event_id,
@@ -1449,7 +1430,7 @@ async fn handle_checkout_session_completed(
 
     // Actual subscription points will be granted by customer.subscription.created event
     Ok(create_placeholder_transaction(
-        payload.client_app_id,
+        payload.user_id,
         realm_id,
         TransactionType::SubscriptionGrant,
     ))
@@ -2005,7 +1986,6 @@ async fn handle_subscription_created(
         realm_id,
         payload.user_id,
         &payload.stripe_subscription_id,
-        payload.client_app_id,
         entitlement_key.clone(),
         payload.external_product_id.clone(),
         external_price_id,
@@ -2018,6 +1998,17 @@ async fn handle_subscription_created(
         HistoryEventType::Created,
     )
     .await?;
+
+    // Unified Checkout owns initial fulfillment (including async payment policy).
+    // Its provisional period may differ from Stripe's, so two grant paths
+    // cannot rely on period-key deduplication here.
+    if parse_attempt_id(&event["data"]["object"]["metadata"][metadata_keys::ATTEMPT_ID]).is_some() {
+        return Ok(create_placeholder_transaction(
+            payload.user_id,
+            realm_id,
+            TransactionType::SubscriptionGrant,
+        ));
+    }
 
     // Normalize the provider billing period (P0). Stripe
     // 2025-03-31.basil moved `current_period_*` from the subscription top
@@ -2159,7 +2150,6 @@ async fn handle_subscription_updated(
                 realm_id,
                 payload.user_id,
                 &payload.stripe_subscription_id,
-                None,
                 current_entitlement_key.clone(),
                 payload.external_product_id.clone(),
                 external_price_id,
@@ -2223,7 +2213,6 @@ async fn handle_subscription_updated(
             realm_id,
             payload.user_id,
             &payload.stripe_subscription_id,
-            None,
             current_entitlement_key.clone(),
             payload.external_product_id.clone(),
             external_price_id,
@@ -2283,7 +2272,6 @@ async fn handle_subscription_updated(
             realm_id,
             payload.user_id,
             &payload.stripe_subscription_id,
-            None,
             current_entitlement_key.clone(),
             payload.external_product_id.clone(),
             external_price_id,
@@ -2404,7 +2392,6 @@ async fn handle_subscription_status_change(
         realm_id,
         user_id,
         &stripe_subscription_id,
-        None,
         entitlement_key.clone(),
         external_product_id,
         external_price_id,
@@ -2474,9 +2461,6 @@ async fn handle_subscription_deleted(
         realm_id,
         payload.user_id,
         &payload.stripe_subscription_id,
-        existing_subscription
-            .as_ref()
-            .and_then(|subscription| subscription.client_app_id),
         entitlement_key,
         external_product_id,
         external_price_id,
@@ -2854,15 +2838,17 @@ async fn handle_invoice_payment_succeeded(
     realm_id: &str,
     idempotency_key: &str,
 ) -> Result<PointsTransaction, CoreError> {
-    // One-time payment invoices have no subscription field.
-    // Delegate to the generic invoice sync handler instead of attempting
-    // subscription renewal logic which requires a subscription.
+    // One-time payment invoices have no subscription field, and initial
+    // fulfillment of a subscription belongs to Checkout / subscription
+    // creation. Delegate both to the generic invoice sync handler instead of
+    // attempting subscription renewal logic (which requires a renewal-scope
+    // invoice) or creating a second (renewal) purchase.
     let has_subscription = event["data"]["object"]["subscription"].as_str().is_some();
-    if !has_subscription {
+    if !has_subscription || event["data"]["object"]["billing_reason"] == "subscription_create" {
         info!(
             realm_id = %realm_id,
             event_id = %parse_event_id(&event).unwrap_or_default(),
-            "invoice.payment_succeeded without subscription — one-time payment invoice, delegating to sync handler"
+            "invoice.payment_succeeded without renewal scope — one-time payment or subscription_create invoice, delegating to sync handler"
         );
         return handle_stripe_invoice_event(app_state, event, realm_id, idempotency_key).await;
     }
@@ -2913,9 +2899,6 @@ async fn handle_invoice_payment_succeeded(
         realm_id,
         payload.user_id,
         &payload.stripe_subscription_id,
-        existing_subscription
-            .as_ref()
-            .and_then(|subscription| subscription.client_app_id),
         entitlement_key.clone(),
         external_product_id,
         external_price_id,
@@ -3216,6 +3199,11 @@ async fn handle_stripe_invoice_event(
             .find_by_external_subscription_id(stripe_sub_id, "stripe")
             .await
     {
+        if subscription.realm_id != realm_id {
+            return Err(CoreError::Forbidden(
+                "Invoice subscription realm mismatch".into(),
+            ));
+        }
         subscription_id = Some(subscription.id);
         account_id = Some(subscription.user_id);
     }
@@ -3369,7 +3357,6 @@ async fn handle_charge_dispute_created(
             user_id: Some(user_id),
             external_subscription_id: existing.external_subscription_id.clone(),
             external_product_id: existing.external_product_id.clone(),
-            client_app_id: existing.client_app_id,
             entitlement_key: existing.entitlement_key.clone(),
             external_price_id: existing.external_price_id.clone(),
             provider_metadata: Some(provider_metadata),
@@ -3440,7 +3427,6 @@ async fn handle_charge_dispute_closed(
             user_id: Some(user_id),
             external_subscription_id: existing.external_subscription_id.clone(),
             external_product_id: existing.external_product_id.clone(),
-            client_app_id: existing.client_app_id,
             entitlement_key: existing.entitlement_key.clone(),
             external_price_id: existing.external_price_id.clone(),
             provider_metadata: existing.provider_metadata.clone(),

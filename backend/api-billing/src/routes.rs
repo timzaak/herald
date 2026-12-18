@@ -15,7 +15,7 @@ use crate::entitlement_mapping_handlers::{
 };
 use crate::feature_availability::{get_feature_availability, get_user_feature_availability};
 use crate::handlers::{
-    cancel_subscription_for_client_app, get_subscription, get_subscription_for_client_app,
+    cancel_my_subscription, get_my_subscription, get_subscription, list_my_subscriptions,
     list_purchase_options, list_subscriptions,
 };
 use crate::handlers_history::{
@@ -172,17 +172,18 @@ pub fn billing_routes() -> Router<AppState> {
 /// token, so no `{realmId}` path parameter.
 pub fn billing_browser_routes() -> Router<AppState> {
     Router::new()
+        .route("/api/bill/my/subscriptions", get(list_my_subscriptions))
         .route(
-            "/api/bill/client/{clientAppId}/subscription",
-            get(get_subscription_for_client_app),
+            "/api/bill/my/subscriptions/{subscriptionId}",
+            get(get_my_subscription),
         )
         // User self-service cancel: calls provider cancel API (Stripe/Creem),
         // local status updated via webhook. Mounted here so a CustomUserUi
         // browser token with the SubscriptionCancel scope may cancel the user's
         // own subscription; admin console no longer cancels directly.
         .route(
-            "/api/bill/client/{clientAppId}/subscription/cancel",
-            post(cancel_subscription_for_client_app),
+            "/api/bill/my/subscriptions/{subscriptionId}/cancel",
+            post(cancel_my_subscription),
         )
         .route(
             "/api/bill/client/{clientAppId}/purchase-options",

@@ -43,6 +43,7 @@ export type {
   RealmItem,
   Rule,
   SubscriptionDetail,
+  UserSubscriptionPage,
   SubscriptionStatus,
   TransactionDetail,
   UpsertOrgMemberSdkRequest,

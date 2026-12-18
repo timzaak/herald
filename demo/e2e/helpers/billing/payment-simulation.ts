@@ -276,3 +276,23 @@ export async function getPaymentStatus(
     return null
   }
 }
+
+/** Cleanup must target exactly the subscription created by this attempt.
+ * The payment-attempt status endpoint never serializes `fulfillment`, so the
+ * subscription is derived from the buyer's own list, matched on the
+ * entitlement key the attempt purchased. */
+export async function purchasedSubscriptionId(
+  request: APIRequestContext,
+  attemptId: string,
+  entitlementKey: string,
+): Promise<string> {
+  const response = await request.get(`${BASE_URL}/api/bill/my/subscriptions?pageSize=100`)
+  if (!response.ok()) throw new Error(`Cannot list subscriptions for payment attempt ${attemptId}`)
+  const items: Array<{id: string; entitlementKey?: string; createdAt?: string}> =
+    (await response.json()).items ?? []
+  const match = items
+    .filter((item) => item.entitlementKey === entitlementKey)
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))[0]
+  if (!match) throw new Error(`No subscription for ${entitlementKey} (attempt ${attemptId})`)
+  return match.id
+}

@@ -1,6 +1,4 @@
-// =============================================================================
 // One-Time API Endpoint Scenario Tests
-// =============================================================================
 //
 // Tests for:
 // 1. Ext one-time mappings: filtering, auth, fields
@@ -12,7 +10,6 @@
 // User Story: US-EM-001, US-PU-006, US-PU-007, US-PA-001
 // Covers: Design section 4.2 "API Interface Design"
 //
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -33,9 +30,7 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    // =========================================================================
     // Helpers
-    // =========================================================================
 
     /// Create an API key for the realm with billing.view permission.
     /// Returns the plaintext API key string.
@@ -298,9 +293,7 @@ mod tests {
         (status, body_json)
     }
 
-    // =========================================================================
     // Ext One-Time Mappings Tests
-    // =========================================================================
 
     /// User Story: US-EM-001, US-PU-006
     /// Covers: Design section 4.2.2 "only returns enabled=true, billing_type=one_time,
@@ -536,9 +529,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Purchase History Tests
-    // =========================================================================
 
     /// User Story: US-PU-007
     /// Covers: Design section 4.2.2 "purchase history from payment_attempts + entitlement_mappings"
@@ -655,9 +646,7 @@ mod tests {
         assert_eq!(body["total"], 1, "total should be 1 for User A");
     }
 
-    // =========================================================================
     // Payment Attempt Creation Tests
-    // =========================================================================
 
     /// User Story: US-PA-001
     /// Covers: Design section 4.2.2 "target_type fixed as entitlement_mapping"
@@ -713,9 +702,7 @@ mod tests {
         // not about the target_type).
     }
 
-    // =========================================================================
     // Checkout flow (Google Pay / Apple Pay wallet support) Tests
-    // =========================================================================
 
     /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
     ///
@@ -977,7 +964,8 @@ mod tests {
                             "targetType": "entitlement_mapping",
                             "targetId": mapping_id.to_string(),
                             "paymentProvider": "stripe",
-                            "locale": "zh-CN"
+                            "locale": "zh-CN",
+                            "metadata": {"sourceClientAppId": "forged", "order": "abc"}
                         })
                         .to_string(),
                     ))
@@ -998,9 +986,105 @@ mod tests {
             .expect("request recording should be enabled");
         assert_eq!(requests.len(), 1);
         let form = String::from_utf8(requests[0].body.clone()).unwrap();
+        assert!(!form.contains("herald_client_app_id") && !form.contains("sourceClientAppId"));
+        let metadata: serde_json::Value =
+            sqlx::query_scalar("SELECT metadata FROM payment_attempts WHERE id=$1")
+                .bind(Uuid::parse_str(body_json["id"].as_str().unwrap()).unwrap())
+                .fetch_one(&ctx.app_state.pool)
+                .await
+                .unwrap();
+        assert_eq!(metadata["sourceClientAppId"], ctx._client_app_id);
+        assert_eq!(metadata["order"], "abc");
         assert!(
             form.split('&').any(|pair| pair == "locale=zh"),
             "app locale zh-CN must reach Stripe as locale=zh, got form: {form}"
+        );
+    }
+
+    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
+    /// Covers: metadata shape guard — `metadata` is object-shaped by contract
+    /// because the handler stamps the reserved `sourceClientAppId` provenance
+    /// marker into it. A non-object value would silently drop that marker, so
+    /// the create call must be rejected up front instead of persisting an
+    /// attempt whose origin can no longer be attributed.
+    #[test_context(TestContext)]
+    #[tokio::test]
+    async fn test_create_payment_attempt_rejects_non_object_metadata(ctx: &mut TestContext) {
+        let realm_id = ctx._realm_id.clone();
+        let token = setup_billing_admin_session(ctx, "wallet-metadata-shape@test.com").await;
+        let mapping_id =
+            create_one_time_mapping(ctx, &realm_id, "wallet-metadata-pkg", 100, true, true).await;
+
+        let stripe = MockServer::start().await;
+        setup_stripe_config(ctx, &realm_id, "sk_test_meta_shape", "whsec_meta_shape").await;
+        insert_realm_base_url(ctx, &realm_id, "stripe", &stripe.uri()).await;
+        Mock::given(method("POST"))
+            .and(path("/v1/checkout/sessions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "cs_metadata_shape",
+                "url": "https://checkout.stripe.com/c/test",
+                "customer": null,
+                "status": "open",
+                "payment_intent": null,
+                "subscription": null,
+                "metadata": {}
+            })))
+            .mount(&stripe)
+            .await;
+        let app = ctx.create_unified_test_router();
+
+        let before: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM payment_attempts WHERE realm_id=$1")
+                .bind(&realm_id)
+                .fetch_one(&ctx.app_state.pool)
+                .await
+                .unwrap();
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/bill/purchase/payment-attempts".to_string())
+                    .header(header::AUTHORIZATION, format!("Bearer {}", token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "targetType": "entitlement_mapping",
+                            "targetId": mapping_id.to_string(),
+                            "paymentProvider": "stripe",
+                            "metadata": ["order"]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body_json: serde_json::Value =
+            serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "response: {body_json}");
+
+        let requests = stripe
+            .received_requests()
+            .await
+            .expect("request recording should be enabled");
+        assert!(
+            requests.is_empty(),
+            "rejection must happen before the provider is called"
+        );
+
+        let after: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM payment_attempts WHERE realm_id=$1")
+                .bind(&realm_id)
+                .fetch_one(&ctx.app_state.pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            before, after,
+            "no attempt row may persist for rejected metadata"
         );
     }
 }

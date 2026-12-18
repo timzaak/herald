@@ -67,7 +67,6 @@ impl PostgresBillingRepository {
             current_period_start: model.current_period_start.map(chrono::DateTime::from),
             current_period_end: model.current_period_end.map(chrono::DateTime::from),
             cancel_at_period_end: model.cancel_at_period_end,
-            client_app_id: model.client_app_id,
             cancel_at: model.cancel_at.map(chrono::DateTime::from),
             created_at: chrono::DateTime::from(model.created_at),
             updated_at: chrono::DateTime::from(model.updated_at),
@@ -245,7 +244,6 @@ impl PostgresBillingRepository {
                 .current_period_end
                 .map(sea_orm::prelude::DateTimeWithTimeZone::from)),
             cancel_at_period_end: Set(sub.cancel_at_period_end),
-            client_app_id: Set(sub.client_app_id),
             cancel_at: Set(sub
                 .cancel_at
                 .map(sea_orm::prelude::DateTimeWithTimeZone::from)),
@@ -255,11 +253,7 @@ impl PostgresBillingRepository {
     }
 
     fn apply_subscription_update(active_model: &mut subscription::ActiveModel, sub: Subscription) {
-        active_model.realm_id = Set(sub.realm_id.clone());
-        active_model.user_id = Set(sub.user_id);
-        active_model.external_subscription_id = Set(sub.external_subscription_id.clone());
         active_model.external_product_id = Set(sub.external_product_id.clone());
-        active_model.payment_provider = Set(sub.payment_provider.clone());
         active_model.status = Set(sub.status.as_str().to_string());
         active_model.entitlement_key = Set(sub.entitlement_key.clone());
         active_model.billing_type = Set(sub.billing_type.as_str().to_string());
@@ -275,7 +269,6 @@ impl PostgresBillingRepository {
             .current_period_end
             .map(sea_orm::prelude::DateTimeWithTimeZone::from));
         active_model.cancel_at_period_end = Set(sub.cancel_at_period_end);
-        active_model.client_app_id = Set(sub.client_app_id);
         active_model.cancel_at = Set(sub
             .cancel_at
             .map(sea_orm::prelude::DateTimeWithTimeZone::from));
@@ -286,8 +279,33 @@ impl PostgresBillingRepository {
         db: &C,
         sub: Subscription,
     ) -> Result<Subscription, CoreError> {
-        let result = Self::subscription_to_active_model(sub).insert(db).await?;
-        Self::model_to_subscription(result)
+        // Checkout and provider lifecycle events can race for the same identity.
+        let (realm_id, user_id) = (sub.realm_id.clone(), sub.user_id);
+        // On conflict the self-assigning update keeps the existing row's values
+        // untouched while RETURNING hands back the winning row in one round
+        // trip (mirrors the invoice upsert in invoice_postgres_repository.rs).
+        let stored = subscription::Entity::insert(Self::subscription_to_active_model(sub))
+            .on_conflict(
+                sea_orm::sea_query::OnConflict::columns([
+                    subscription::Column::PaymentProvider,
+                    subscription::Column::ExternalSubscriptionId,
+                ])
+                .value(
+                    subscription::Column::UpdatedAt,
+                    sea_orm::sea_query::Expr::col((
+                        subscription::Entity,
+                        subscription::Column::UpdatedAt,
+                    )),
+                )
+                .to_owned(),
+            )
+            .exec_with_returning(db)
+            .await?;
+        let stored = Self::model_to_subscription(stored)?;
+        if stored.realm_id != realm_id || stored.user_id != user_id {
+            return Err(CoreError::Forbidden("Subscription owner mismatch".into()));
+        }
+        Ok(stored)
     }
 
     pub async fn find_by_external_subscription_id_conn<C: ConnectionTrait>(
@@ -300,21 +318,6 @@ impl PostgresBillingRepository {
             .filter(subscription::Column::PaymentProvider.eq(provider))
             .one(db)
             .await?;
-
-        result.map(Self::model_to_subscription).transpose()
-    }
-
-    pub async fn find_subscription_by_client_app_id_conn<C: ConnectionTrait>(
-        db: &C,
-        realm_id: &str,
-        client_app_id: Uuid,
-    ) -> Result<Option<Subscription>, CoreError> {
-        let result = subscription::Entity::find()
-            .filter(subscription::Column::RealmId.eq(realm_id))
-            .filter(subscription::Column::ClientAppId.eq(client_app_id))
-            .one(db)
-            .await
-            .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
         result.map(Self::model_to_subscription).transpose()
     }
@@ -1551,14 +1554,6 @@ impl BillingRepository for PostgresBillingRepository {
         Ok(())
     }
 
-    async fn find_subscription_by_client_app_id(
-        &self,
-        realm_id: &str,
-        client_app_id: Uuid,
-    ) -> Result<Option<Subscription>, CoreError> {
-        Self::find_subscription_by_client_app_id_conn(&self.db, realm_id, client_app_id).await
-    }
-
     async fn cancel_subscription(
         &self,
         subscription_id: Uuid,
@@ -2225,7 +2220,7 @@ impl BillingRepository for PostgresBillingRepository {
             "SELECT id, realm_id, user_id, external_subscription_id, external_product_id, \
              payment_provider, status, entitlement_key, billing_type, external_price_id, provider_metadata, \
              synced_at, current_period_start, current_period_end, cancel_at_period_end, \
-             client_app_id, cancel_at, created_at, updated_at \
+             cancel_at, created_at, updated_at \
              FROM subscription WHERE {} ORDER BY created_at DESC LIMIT ${} OFFSET ${}",
             where_clause,
             param_idx,
@@ -2271,7 +2266,6 @@ impl BillingRepository for PostgresBillingRepository {
                     current_period_start: row.get("current_period_start"),
                     current_period_end: row.get("current_period_end"),
                     cancel_at_period_end: row.get("cancel_at_period_end"),
-                    client_app_id: row.get("client_app_id"),
                     cancel_at: row.get("cancel_at"),
                     created_at: row.get("created_at"),
                     updated_at: row.get("updated_at"),

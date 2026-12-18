@@ -104,7 +104,7 @@ pub enum SortOrder {
 /// Query parameters for subscription history
 #[derive(Debug, Deserialize)]
 pub struct SubscriptionHistoryQuery {
-    /// Filter by user ID (client_app_id)
+    /// Filter by user ID
     pub user_id: Option<Uuid>,
     /// Filter by entitlement key
     pub entitlement_key: Option<String>,
@@ -167,7 +167,7 @@ impl SubscriptionState {
             status: sub.status.as_str().to_string(),
             entitlement_key: sub.entitlement_key.clone(),
             external_product_id: Some(sub.external_product_id.clone()),
-            client_app_id: sub.client_app_id,
+            client_app_id: None,
             current_period_start: sub.current_period_start,
             current_period_end: sub.current_period_end,
             cancel_at_period_end: sub.cancel_at_period_end,
@@ -309,7 +309,6 @@ mod tests {
             current_period_start: None,
             current_period_end: None,
             cancel_at_period_end: false,
-            client_app_id: None,
             cancel_at: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

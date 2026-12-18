@@ -991,12 +991,12 @@ BEGIN
             provider_product_info = EXCLUDED.provider_product_info,
             synced_at = NOW();
 
-    DELETE FROM subscription WHERE client_app_id = v_client_app_id;
+    DELETE FROM subscription WHERE realm_id = '{POINTS_REALM_ID}' AND user_id = v_user_id AND external_subscription_id = 'demo-subscription-202603';
 
     INSERT INTO subscription (
         id, realm_id, user_id, external_subscription_id, external_product_id,
         payment_provider, status, entitlement_key,
-        current_period_start, current_period_end, client_app_id,
+        current_period_start, current_period_end,
         billing_type
     ) VALUES (
         uuidv7(),
@@ -1009,7 +1009,6 @@ BEGIN
         'professional',
         v_test_timestamp - INTERVAL '30 days',
         v_test_timestamp + INTERVAL '30 days',
-        v_client_app_id,
         'recurring'
     )
     RETURNING id INTO v_subscription_id;
@@ -1629,12 +1628,12 @@ BEGIN
             provider_product_info = EXCLUDED.provider_product_info,
             synced_at = NOW();
 
-    DELETE FROM subscription WHERE client_app_id = v_client_app_id;
+    DELETE FROM subscription WHERE realm_id = '{ADMIN_REALM}' AND user_id = v_user_id AND external_subscription_id ^@ 'sub_demo_';
 
     INSERT INTO subscription (
         id, realm_id, user_id, external_subscription_id, external_product_id,
         payment_provider, status, entitlement_key,
-        current_period_start, current_period_end, client_app_id,
+        current_period_start, current_period_end,
         billing_type
     ) VALUES (
         uuidv7(),
@@ -1647,7 +1646,6 @@ BEGIN
         'professional',
         v_test_timestamp - INTERVAL '30 days',
         v_test_timestamp + INTERVAL '30 days',
-        v_client_app_id,
         'recurring'
     )
     RETURNING id INTO v_subscription_id;

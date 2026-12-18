@@ -23,9 +23,6 @@ pub struct CheckoutSession {
 /// Request to create a Stripe checkout session
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreateCheckoutRequest {
-    /// Client app ID
-    #[serde(rename = "clientAppId")]
-    pub client_app_id: Uuid,
     /// Herald entitlement mapping ID
     #[serde(rename = "mappingId")]
     pub mapping_id: Uuid,

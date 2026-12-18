@@ -1,6 +1,4 @@
-// =============================================================================
 // Pay Model Fulfillment Scenario Tests (pay_model — buyout / non-renewing)
-// =============================================================================
 //
 // Exercises the pay_model feature's IAP fulfillment branches (DEC-pay_model-001
 // buyout = one_time + permanent role; DEC-pay_model-002/005/007 non-renewing
@@ -33,7 +31,6 @@
 // no-local-expiry test (DEC-pay_model-003) deliberately asserts the *absence*
 // of a local expiry fallback rather than a positive lifecycle event.
 //
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -58,9 +55,7 @@ mod tests {
 
     use SchemaTestContext as PayModelContext;
 
-    // =========================================================================
     // Shared helpers
-    // =========================================================================
 
     /// Build a CustomUserUi bearer request to the IAP receipt endpoint.
     fn iap_receipt_request(_realm_id: &str, token: &str, body: Value) -> Request<Body> {
@@ -190,9 +185,7 @@ mod tests {
         .unwrap()
     }
 
-    // =========================================================================
     // 1. Buyout IAP → permanent role (DEC-pay_model-001)
-    // =========================================================================
 
     /// User Story: US-PM-004 (scenario 1 — IAP non-consumable purchase grants
     ///             a permanent role; Google does NOT consume the product).
@@ -577,9 +570,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 2. Restore purchase idempotent re-grant (US-PM-005)
-    // =========================================================================
 
     /// User Story: US-PM-005 (restore purchase — same credential idempotent
     ///             re-grant, no duplicate role / double fulfillment).
@@ -669,9 +660,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 3. Non-renewing → fixed-duration subscription (DEC-pay_model-002)
-    // =========================================================================
 
     /// User Story: US-PM-006 (scenario 1 — non-renewing purchase creates an
     ///             Active fixed-duration subscription).
@@ -906,9 +895,7 @@ mod tests {
         assert!(!cancel_at_period_end, "cancel_at_period_end must be false");
     }
 
-    // =========================================================================
     // 4. Mapping 400 contracts (US-PM-002)
-    // =========================================================================
 
     /// User Story: US-PM-002 (scenario 2 — non_renewing missing
     ///             serviceDurationDays → 400).
@@ -997,9 +984,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 5. Non-renewing repurchase not blocked (US-PM-006 scenario 3)
-    // =========================================================================
 
     /// User Story: US-PM-006 (scenario 3 — non-renewing repurchase after expiry
     ///             is NOT blocked by the M3 anti-repeat ownership guard).
@@ -1093,9 +1078,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 6. Migration 0011 regression (post-migration state, DEC-pay_model-008)
-    // =========================================================================
 
     /// User Story: n/a (DB migration regression — migration 0011).
     /// Covers: design §4.3.3 (CHECK extension + service_duration_days +
@@ -1172,41 +1155,31 @@ mod tests {
         );
 
         // (d) subscription.billing_type NOT NULL + CHECK recurring/non_renewing.
-        // `subscription.client_app_id` carries a UNIQUE constraint
-        // (`uq_subscription_client_app`, migration 0002), so each iteration
-        // mints its own client_app row rather than reusing the realm default.
+        let owner = crate::tests::scenarios::points::fixtures::create_test_user(
+            pool,
+            &realm_id,
+            "migration@test.com",
+        )
+        .await;
         for bt in ["recurring", "non_renewing"] {
-            let app_id = Uuid::now_v7();
-            sqlx::query(
-                "INSERT INTO client_app (id, realm_id, client_id, name, enabled)
-                 VALUES ($1, $2, $3, 'mig-sub-app', true)",
-            )
-            .bind(app_id)
-            .bind(&realm_id)
-            .bind(format!("mig-app-{app_id}"))
-            .execute(pool)
-            .await
-            .expect("seed client_app for migration subscription row");
-
             sqlx::query(
                 "INSERT INTO subscription
                     (id, realm_id, user_id, external_subscription_id, external_product_id,
                      payment_provider, status, entitlement_key, external_price_id,
                      provider_metadata, synced_at, current_period_start, current_period_end,
-                     cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                     cancel_at_period_end, cancel_at, created_at, updated_at,
                      billing_type)
                  VALUES ($1, $2, $3, $4, $5,
                          'google', 'active', $6, NULL,
                          NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                         false, $7, NULL, NOW(), NOW(), $8)",
+                         false, NULL, NOW(), NOW(), $7)",
             )
             .bind(Uuid::now_v7())
             .bind(&realm_id)
-            .bind(Uuid::now_v7())
+            .bind(owner)
             .bind(format!("mig_sub_{bt}"))
             .bind(format!("mig_prod_{bt}"))
             .bind(format!("mig-{bt}"))
-            .bind(app_id)
             .bind(bt)
             .execute(pool)
             .await
@@ -1214,26 +1187,24 @@ mod tests {
         }
 
         // (e) subscription.billing_type CHECK rejects one_time (subscription-shape
-        //     only) and NULL (NOT NULL). This INSERT violates the CHECK before
-        //     client_app_id is evaluated, so any UUID binds fine.
+        //     only) and NULL (NOT NULL).
         let bad_sub = sqlx::query(
             "INSERT INTO subscription
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                 cancel_at_period_end, cancel_at, created_at, updated_at,
                  billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      'google', 'active', 'mig-bad', NULL,
                      NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                     false, $6, NULL, NOW(), NOW(), 'one_time')",
+                     false, NULL, NOW(), NOW(), 'one_time')",
         )
         .bind(Uuid::now_v7())
         .bind(&realm_id)
-        .bind(Uuid::now_v7())
+        .bind(owner)
         .bind("mig_sub_bad")
         .bind("mig_prod_bad")
-        .bind(Uuid::now_v7())
         .execute(pool)
         .await;
         assert!(
@@ -1242,9 +1213,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 7. Apple non-renewing no-local-expiry fallback (DEC-pay_model-003)
-    // =========================================================================
 
     /// User Story: US-PM-009 (Apple non-renewing accepted risk — no local
     ///             expiry fallback).
@@ -1269,7 +1238,12 @@ mod tests {
     async fn test_pay_model_apple_non_renewing_no_local_expiry_fallback(ctx: &mut PayModelContext) {
         let realm_id = ctx._realm_id.clone();
         let pool = &ctx.app_state.pool;
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
+        let owner = crate::tests::scenarios::points::fixtures::create_test_user(
+            pool,
+            &realm_id,
+            "apple@test.com",
+        )
+        .await;
 
         // Seed an Apple non-renewing subscription whose current_period_end is
         // already in the past (simulating "should have expired by now"). The
@@ -1282,20 +1256,19 @@ mod tests {
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at,
+                 cancel_at_period_end, cancel_at, created_at, updated_at,
                  billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      'apple', 'active', 'apple-nr', NULL,
                      NULL, NOW(), NOW() - INTERVAL '8 days', $6,
-                     false, $7, $6, NOW(), NOW(), 'non_renewing')",
+                     false, $6, NOW(), NOW(), 'non_renewing')",
         )
         .bind(sub_id)
         .bind(&realm_id)
-        .bind(Uuid::now_v7())
+        .bind(owner)
         .bind("apple_nr_expired_txn")
         .bind("apple_nr_pass")
         .bind(past_end)
-        .bind(client_app_id)
         .execute(pool)
         .await
         .expect("seed apple non-renewing subscription with past period_end");

@@ -256,7 +256,11 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     // Step 2: 第一次调用（验证通过）
     let request1 = create_request_with_api_key(
         Method::GET,
-        &format!("/api/ext/subscription/{}", ctx._client_app_id),
+        &format!(
+            "/api/ext/bill/{}/subscriptions/{}",
+            ctx._realm_id,
+            Uuid::now_v7()
+        ),
         &api_key,
         None,
     );
@@ -295,7 +299,11 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     // Note: Depending on cache behavior, this may return cached response or check database
     let request2 = create_request_with_api_key(
         Method::GET,
-        &format!("/api/ext/subscription/{}", ctx._client_app_id),
+        &format!(
+            "/api/ext/bill/{}/subscriptions/{}",
+            ctx._realm_id,
+            Uuid::now_v7()
+        ),
         &api_key,
         None,
     );
@@ -332,7 +340,11 @@ async fn scenario_expired_api_key(ctx: &mut SchemaTestContext) {
     // Step 2: 调用订阅查询 API
     let request = create_request_with_api_key(
         Method::GET,
-        &format!("/api/ext/subscription/{}", ctx._client_app_id),
+        &format!(
+            "/api/ext/bill/{}/subscriptions/{}",
+            ctx._realm_id,
+            Uuid::now_v7()
+        ),
         &api_key,
         None,
     );
@@ -354,71 +366,15 @@ async fn scenario_expired_api_key(ctx: &mut SchemaTestContext) {
 async fn scenario_cross_realm_access(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 realm-1 和 realm-2
-    let _realm1_id = ctx._realm_id.clone();
-
-    // 创建 realm-2（通过 SQL 直接插入，使用正确的 schema）
-    let realm2_id = Uuid::now_v7();
-    sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
-        .bind(realm2_id)
-        .bind("realm-2")
-        .execute(&ctx._app_state.pool)
-        .await
-        .expect("Failed to create realm-2");
-
-    // Step 2: 创建 API Key（realm-1）
-    let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
-
-    // Step 3: 创建客户端应用（realm-2）
-    let client_app2_id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO client_app (id, client_id, realm_id, name, enabled, browser_refresh_absolute_ttl_seconds)
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(client_app2_id)
-    .bind("test-client-2")
-    .bind(realm2_id)
-    .bind("Test Client 2")
-    .bind(true)
-    .bind(86400)
-    .execute(&ctx._app_state.pool)
-    .await
-    .expect("Failed to create client app");
-
-    // Step 4: 调用订阅查询 API（API Key 属于 realm-1，但查询 realm-2 的应用）
+    let (api_key, _) = create_test_api_key(ctx, "Test Key", true, None).await;
     let request = create_request_with_api_key(
         Method::GET,
-        &format!("/api/ext/subscription/{}", client_app2_id),
-        &api_key,
-        None,
-    );
-
-    let response = app.clone().oneshot(request).await.unwrap();
-    // 他域 UUID 与未知 UUID 不可区分：都 404（旧代码 403/404 分裂构成跨租户
-    // client-app 存在性预言）。
-    assert_eq!(
-        response.status(),
-        StatusCode::NOT_FOUND,
-        "a foreign-realm client app UUID must be indistinguishable from an unknown one"
-    );
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let foreign_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-
-    // 对照：完全未知的 UUID 得到相同状态与错误体。
-    let request = create_request_with_api_key(
-        Method::GET,
-        &format!("/api/ext/subscription/{}", Uuid::now_v7()),
+        &format!("/api/ext/bill/foreign/subscriptions/{}", Uuid::now_v7()),
         &api_key,
         None,
     );
     let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let unknown_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        foreign_json, unknown_json,
-        "the error body must not distinguish foreign-realm from unknown UUIDs"
-    );
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 // 场景 8: last_used_at 节流更新（异步）
@@ -569,16 +525,12 @@ async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // 使用现有的 _client_app_id，创建订阅
-    let client_app_uuid =
-        Uuid::parse_str(&ctx._client_app_id).expect("Failed to parse client_app_id as UUID");
-    create_third_party_test_subscription(ctx, &client_app_uuid, "active", "professional", None)
-        .await;
+    let sub_id = create_third_party_test_subscription(ctx, "active", "professional", None).await;
 
     // Step 2: 调用订阅查询 API
     let request = create_request_with_api_key(
         Method::GET,
-        &format!("/api/ext/subscription/{}", ctx._client_app_id),
+        &format!("/api/ext/bill/{}/subscriptions/{}", ctx._realm_id, sub_id),
         &api_key,
         None,
     );
@@ -590,11 +542,47 @@ async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(json["clientAppId"], ctx._client_app_id);
-    assert_eq!(json["hasSubscription"], true);
+    assert_eq!(json["id"], sub_id);
     assert_eq!(json["status"], "active");
     assert_eq!(json["entitlementKey"], "professional");
     assert_eq!(json["paymentProvider"], "creem");
+
+    // A normal app key cannot enumerate billing data, even with billing.view.
+    let app_id = crate::tests::scenarios::points::fixtures::create_test_client_app(
+        &ctx._app_state.pool,
+        &ctx._realm_id,
+    )
+    .await;
+    let (bound_key, entity) = create_test_api_key(ctx, "ordinary", true, None).await;
+    sqlx::query("UPDATE client_api_keys SET client_app_id=$1 WHERE id=$2")
+        .bind(app_id)
+        .bind(&entity.id)
+        .execute(&ctx._app_state.pool)
+        .await
+        .unwrap();
+    herald_test_support::helpers::grant_api_key_permissions(
+        &ctx._app_state.pool,
+        &ctx._realm_id,
+        &ctx._client_id,
+        &entity.id,
+        &[("billing", "view")],
+    )
+    .await;
+    for path in [
+        format!("subscriptions/{sub_id}"),
+        format!("users/{}/subscriptions", Uuid::now_v7()),
+    ] {
+        let request = create_request_with_api_key(
+            Method::GET,
+            &format!("/api/ext/bill/{}/{path}", ctx._realm_id),
+            &bound_key,
+            None,
+        );
+        assert_eq!(
+            app.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
 }
 
 // 场景 11: 订阅状态查询（无订阅）
@@ -604,7 +592,6 @@ async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
 async fn scenario_subscription_none(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建客户端应用（无订阅）
     let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
     herald_test_support::helpers::grant_api_key_permissions(
         &ctx._app_state.pool,
@@ -615,65 +602,45 @@ async fn scenario_subscription_none(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // 使用现有的 _client_app_id（没有订阅）
-
     // Step 2: 调用订阅查询 API
     let request = create_request_with_api_key(
         Method::GET,
-        &format!("/api/ext/subscription/{}", ctx._client_app_id),
-        &api_key,
-        None,
-    );
-
-    let response = app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-
-    // Step 3: 验证返回 free tier 信息
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-
-    assert_eq!(json["clientAppId"], ctx._client_app_id);
-    assert_eq!(json["hasSubscription"], false);
-    // No subscription ⟺ the enum fields are absent.
-    assert!(json.get("status").is_none() || json["status"].is_null());
-    assert!(json.get("billingType").is_none() || json["billingType"].is_null());
-    assert_eq!(json["entitlementKey"], "");
-    assert_eq!(json["paymentProvider"], "");
-}
-
-// 场景 12: 订阅状态查询（客户端应用不存在）
-
-#[test_context(SchemaTestContext)]
-#[tokio::test]
-async fn scenario_client_app_not_found(ctx: &mut SchemaTestContext) {
-    let app = ctx.create_unified_test_router();
-
-    // Step 1: 创建 API Key
-    let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
-
-    // Step 2: 调用订阅查询 API（client_app_id = "non-existent"）
-    let non_existent_id = Uuid::now_v7().to_string();
-    let request = create_request_with_api_key(
-        Method::GET,
-        &format!("/api/ext/subscription/{}", non_existent_id),
+        &format!(
+            "/api/ext/bill/{}/subscriptions/{}",
+            ctx._realm_id,
+            Uuid::now_v7()
+        ),
         &api_key,
         None,
     );
 
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
 
-    // Step 3: 验证错误消息
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+// 场景 12: 缺少账单权限时拒绝订阅查询
 
-    // 验证错误消息包含 "not_found" 或 "client_app"
-    let error_str = json["message"].as_str().unwrap_or("");
-    assert!(
-        error_str.contains("not_found") || error_str.contains("client_app"),
-        "Expected error message to contain 'not_found' or 'client_app', got: {}",
-        error_str
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn scenario_subscription_denied_without_billing_permission(ctx: &mut SchemaTestContext) {
+    let app = ctx.create_unified_test_router();
+
+    // Step 1: 创建 API Key
+    let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
+
+    let non_existent_id = Uuid::now_v7().to_string();
+    let request = create_request_with_api_key(
+        Method::GET,
+        &format!(
+            "/api/ext/bill/{}/subscriptions/{}",
+            ctx._realm_id, non_existent_id
+        ),
+        &api_key,
+        None,
     );
+
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 /// 内省必须与 identity_middleware 同规则重检主体：禁用 Client App 不吊销

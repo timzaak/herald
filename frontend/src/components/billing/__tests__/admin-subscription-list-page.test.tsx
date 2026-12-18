@@ -5,8 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { SubscriptionListItemResponse } from '@/lib/api-generated'
 
-// --- Mocks ----------------------------------------------------------------
-
 // Query options: canned subscription list driven by a mutable holder so each
 // test seeds its own rows before render (same queryFn-returns-data pattern the
 // entitlement-mappings-page test uses). The list page is read-only — no
@@ -27,8 +25,6 @@ vi.mock('@/data/query-options', () => ({
 import { AdminSubscriptionListPage } from '../admin-subscription-list-page'
 import { m } from '@/paraglide/messages'
 
-// --- Fixtures --------------------------------------------------------------
-
 /**
  * Build a single subscription list row. The id is test-supplied so the
  * data-testid suffixes (`billing-type-{id}` / `service-period-end-{id}`) are
@@ -47,7 +43,7 @@ function makeSubscription(
     status: 'active',
     currentPeriodStart: null,
     currentPeriodEnd: null,
-    clientAppId: null,
+    userId: 'owner',
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
     ...overrides,
@@ -90,8 +86,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   subscriptionsHolder.current = { items: [], total: 0 }
 })
-
-// --- Tests -----------------------------------------------------------------
 
 describe('AdminSubscriptionListPage — billing type column', () => {
   // DEC-pay_model-007: the subscription list reads `billingType` from the list

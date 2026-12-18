@@ -326,6 +326,21 @@ pub async fn create_payment_attempt(
     let flow = PaymentFlow::parse(input.flow.as_deref())
         .map_err(|e| ApiError::bad_request(format!("Invalid request: {e}")))?;
 
+    // Reserved provenance is local to the attempt. Never trust a caller's
+    // value or propagate this field into provider subscription metadata.
+    let mut metadata = input.metadata.unwrap_or_else(|| serde_json::json!({}));
+    let Some(fields) = metadata.as_object_mut() else {
+        // Metadata is object-shaped by contract; a non-object value would
+        // silently drop the reserved provenance marker entirely.
+        return Err(ApiError::bad_request(
+            "Invalid request: metadata must be a JSON object".to_string(),
+        ));
+    };
+    fields.insert(
+        "sourceClientAppId".into(),
+        serde_json::json!(context.client_app_id),
+    );
+
     let created = state
         .purchase_service
         .create_payment_attempt(PreparePaymentAttemptInput {
@@ -335,7 +350,7 @@ pub async fn create_payment_attempt(
             payment_provider: input.payment_provider.clone(),
             target_type: input.target_type.clone(),
             target_id: input.target_id,
-            metadata: input.metadata,
+            metadata: Some(metadata),
             flow,
             payment_scene: input.payment_scene,
             openid: input.openid,

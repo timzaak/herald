@@ -1,10 +1,7 @@
-// =============================================================================
 // Billing Test Helpers
-// =============================================================================
 //
 // Test helpers for billing-related tests.
 //
-// =============================================================================
 
 use crate::billing::entities::BillingType;
 use crate::billing::{PaymentEvent, Subscription, SubscriptionStatus};
@@ -12,9 +9,7 @@ use chrono::Utc;
 use serde_json;
 use uuid::Uuid;
 
-// =============================================================================
 // Builders
-// =============================================================================
 
 /// Builder for creating test Subscription instances
 #[derive(Debug, Clone)]
@@ -34,7 +29,6 @@ pub struct SubscriptionBuilder {
     current_period_start: Option<chrono::DateTime<chrono::Utc>>,
     current_period_end: Option<chrono::DateTime<chrono::Utc>>,
     cancel_at_period_end: bool,
-    client_app_id: Option<Uuid>,
     cancel_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -62,7 +56,6 @@ impl SubscriptionBuilder {
             current_period_start: Some(Utc::now()),
             current_period_end: Some(Utc::now() + chrono::Duration::days(30)),
             cancel_at_period_end: false,
-            client_app_id: None,
             cancel_at: None,
         }
     }
@@ -147,16 +140,6 @@ impl SubscriptionBuilder {
         self
     }
 
-    pub fn with_client_app_id(mut self, id: Uuid) -> Self {
-        self.client_app_id = Some(id);
-        self
-    }
-
-    pub fn with_no_client_app_id(mut self) -> Self {
-        self.client_app_id = None;
-        self
-    }
-
     pub fn with_cancel_at(mut self, cancel_at: chrono::DateTime<chrono::Utc>) -> Self {
         self.cancel_at = Some(cancel_at);
         self
@@ -184,7 +167,6 @@ impl SubscriptionBuilder {
             current_period_start: self.current_period_start,
             current_period_end: self.current_period_end,
             cancel_at_period_end: self.cancel_at_period_end,
-            client_app_id: self.client_app_id,
             cancel_at: self.cancel_at,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -305,9 +287,7 @@ impl PaymentEventBuilder {
     }
 }
 
-// =============================================================================
 // Convenience Functions
-// =============================================================================
 
 /// Create a basic test subscription with the given realm_id
 pub fn test_subscription(realm_id: impl Into<String>) -> Subscription {
@@ -326,9 +306,7 @@ pub fn test_payment_event(
         .build()
 }
 
-// =============================================================================
 // Assertion Helpers
-// =============================================================================
 
 /// Assert that a subscription has the expected status
 pub fn assert_subscription_status(subscription: &Subscription, expected: SubscriptionStatus) {

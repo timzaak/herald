@@ -52,12 +52,9 @@ async fn test_scenario_sdk_get_subscription_success(ctx: &mut SchemaTestContext)
 
     // 5. Create a test subscription with entitlement_key (new schema)
     let realm_id = ctx._realm_id.clone();
-    let client_app_id = ctx._client_app_id.clone();
-    let client_app_uuid = Uuid::parse_str(&client_app_id).unwrap();
-    herald_test_support::helpers::create_test_subscription_with_entitlement(
+    let sub_id = herald_test_support::helpers::create_test_subscription_with_entitlement(
         ctx,
         &realm_id,
-        client_app_uuid,
         "test-entitlement",
         "price_test_123",
     )
@@ -66,8 +63,20 @@ async fn test_scenario_sdk_get_subscription_success(ctx: &mut SchemaTestContext)
     // 6. Create SDK client with the test API key and get subscription
     let client = Client::new(base_url, api_key, None);
 
+    let owner: Uuid = sqlx::query_scalar("SELECT user_id FROM subscription WHERE id = $1")
+        .bind(sub_id)
+        .fetch_one(&ctx.app_state.pool)
+        .await
+        .unwrap();
+    let page = client
+        .list_user_subscriptions(&realm_id, &owner.to_string(), 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].id, sub_id.to_string());
+
     let result = client
-        .get_subscription(&ctx._realm_id, "admin-web-console")
+        .get_subscription(&ctx._realm_id, &sub_id.to_string())
         .await;
 
     // 7. Verify: Subscription should be retrieved with entitlement_key

@@ -20,7 +20,7 @@ use [`herald-auth-web`](../web) instead.
 - **Outbound webhook verification** — constant-time HMAC-SHA256 verification,
   replay-window enforcement, multi-secret rotation support, and typed event
   envelope parsing (`verifyWebhookSignature` / `verifyAndParseWebhookEvent`)
-- **Subscription management** — get subscription details by `entitlementKey`
+- **Subscriptions** — realm administration keys with `billing.view` can list subscriptions by user and fetch details by local subscription ID. Ordinary app-bound keys cannot read billing data. The former client app lookup has been removed.
 - **Points system** — check balance, consume points with idempotency support,
   grant points to explicit Credit Buckets
 - **Realm / user / client-app administration** over the external API
@@ -58,7 +58,8 @@ console.log('allowed:', resp.allowed)
 client.invalidateCache('user-browser-token')
 
 // Get subscription
-const sub = await client.getSubscription('realm-id', 'client-app-id')
+const page = await client.listUserSubscriptions('realm-id', 'user-id')
+const sub = await client.getSubscription('realm-id', 'subscription-id')
 console.log('subscription status:', sub.status)
 
 // Check points balance

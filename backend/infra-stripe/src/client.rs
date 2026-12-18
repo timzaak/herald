@@ -150,10 +150,6 @@ impl StripeClient {
                 request.realm_id.clone(),
             ),
             (
-                "metadata[herald_client_app_id]".to_string(),
-                request.client_app_id.to_string(),
-            ),
-            (
                 "metadata[herald_mapping_id]".to_string(),
                 request.mapping_id.to_string(),
             ),
@@ -236,10 +232,6 @@ impl StripeClient {
                 request.realm_id.clone(),
             ));
             form_fields.push((
-                "payment_intent_data[metadata][herald_client_app_id]".to_string(),
-                request.client_app_id.to_string(),
-            ));
-            form_fields.push((
                 "payment_intent_data[metadata][herald_mapping_id]".to_string(),
                 request.mapping_id.to_string(),
             ));
@@ -269,10 +261,6 @@ impl StripeClient {
             form_fields.push((
                 "invoice_creation[invoice_data][metadata][herald_realm_id]".to_string(),
                 request.realm_id.clone(),
-            ));
-            form_fields.push((
-                "invoice_creation[invoice_data][metadata][herald_client_app_id]".to_string(),
-                request.client_app_id.to_string(),
             ));
             form_fields.push((
                 "invoice_creation[invoice_data][metadata][herald_mapping_id]".to_string(),
@@ -308,10 +296,6 @@ impl StripeClient {
             form_fields.push((
                 "subscription_data[metadata][herald_realm_id]".to_string(),
                 request.realm_id.clone(),
-            ));
-            form_fields.push((
-                "subscription_data[metadata][herald_client_app_id]".to_string(),
-                request.client_app_id.to_string(),
             ));
             form_fields.push((
                 "subscription_data[metadata][herald_mapping_id]".to_string(),
@@ -920,7 +904,6 @@ mod tests {
         let mapping_id = uuid::Uuid::now_v7();
         let result = client
             .create_checkout_session(&CreateCheckoutRequest {
-                client_app_id: uuid::Uuid::now_v7(),
                 mapping_id,
                 user_id: Some(uuid::Uuid::now_v7()),
                 customer_email: Some("buyer@example.com".to_string()),
@@ -1053,7 +1036,6 @@ mod tests {
             .await;
 
         let base_request = || CreateCheckoutRequest {
-            client_app_id: uuid::Uuid::now_v7(),
             mapping_id: uuid::Uuid::now_v7(),
             user_id: None,
             customer_email: None,
@@ -1257,7 +1239,6 @@ mod tests {
         let user_id = uuid::Uuid::now_v7();
         let result = client
             .create_checkout_session(&CreateCheckoutRequest {
-                client_app_id: uuid::Uuid::now_v7(),
                 mapping_id,
                 user_id: Some(user_id),
                 customer_email: Some("buyer@example.com".to_string()),
@@ -1394,7 +1375,6 @@ mod tests {
         let user_id = uuid::Uuid::now_v7();
         let result = client
             .create_checkout_session(&CreateCheckoutRequest {
-                client_app_id: uuid::Uuid::now_v7(),
                 mapping_id,
                 user_id: Some(user_id),
                 customer_email: Some("buyer@example.com".to_string()),
@@ -1463,7 +1443,6 @@ mod tests {
         );
     }
 
-    // --- price_id branch unit tests ---
     // Real-price semantics: `CreateCheckoutRequest.price_id` selects
     // between two mutually exclusive line-item shapes:
     //   - Some(non-empty) -> reference the real Stripe Price
@@ -1505,7 +1484,6 @@ mod tests {
             StripeClient::with_base_url("sk_test_123".to_string(), mock_server.uri(), 30).unwrap();
 
         let request = CreateCheckoutRequest {
-            client_app_id: uuid::Uuid::now_v7(),
             mapping_id: uuid::Uuid::now_v7(),
             user_id: Some(uuid::Uuid::now_v7()),
             customer_email: Some("buyer@example.com".to_string()),
@@ -1594,7 +1572,6 @@ mod tests {
             StripeClient::with_base_url("sk_test_123".to_string(), mock_server.uri(), 30).unwrap();
 
         let request = CreateCheckoutRequest {
-            client_app_id: uuid::Uuid::now_v7(),
             mapping_id: uuid::Uuid::now_v7(),
             user_id: Some(uuid::Uuid::now_v7()),
             customer_email: Some("buyer@example.com".to_string()),
@@ -1653,7 +1630,6 @@ mod tests {
         );
     }
 
-    // --- list_events wiremock tests ---
     // User Story: As a billing operator I need StripeClient to faithfully query
     // the Stripe Events API so that webhook compensation can recover missed events.
     // Covers: query parameter encoding, Bearer auth, single-page parsing,

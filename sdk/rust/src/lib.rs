@@ -66,9 +66,23 @@ pub struct PermissionCheckResponse {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct UserSubscriptionItem {
+    pub id: String,
+    pub entitlement_key: String,
+    pub payment_provider: String,
+    pub status: SubscriptionStatus,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct UserSubscriptionPage {
+    pub items: Vec<UserSubscriptionItem>,
+    pub total: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct SubscriptionDetail {
     pub id: String,
-    pub client_app_id: Option<String>,
     pub status: SubscriptionStatus,
     pub entitlement_key: String,
     pub payment_provider: String,
@@ -893,25 +907,34 @@ impl Client {
         }
     }
 
-    /// Get subscription details for a client app
-    ///
-    /// # Arguments
-    /// * `realm_id` - The realm ID
-    /// * `client_app_id` - The client app ID
-    ///
-    /// # Returns
-    /// * `Ok(SubscriptionDetail)` if the request succeeds
-    /// * `Err(Error)` if network or parsing fails
+    /// List one user's subscriptions as a realm billing administrator (1-based).
+    pub async fn list_user_subscriptions(
+        &self,
+        realm_id: &str,
+        user_id: &str,
+        page: u64,
+        page_size: u64,
+    ) -> Result<UserSubscriptionPage, Error> {
+        let url = format!(
+            "{}/api/ext/bill/{}/users/{}/subscriptions?page={page}&pageSize={page_size}",
+            self.base_url,
+            encode_path_segment(realm_id),
+            encode_path_segment(user_id)
+        );
+        handle_response(self.build_request(Method::GET, &url).send().await?).await
+    }
+
+    /// Get details by local subscription ID as a realm billing administrator.
     pub async fn get_subscription(
         &self,
         realm_id: &str,
-        client_app_id: &str,
+        subscription_id: &str,
     ) -> Result<SubscriptionDetail, Error> {
         let url = format!(
-            "{}/api/ext/bill/{}/client/{}/subscription",
+            "{}/api/ext/bill/{}/subscriptions/{}",
             self.base_url,
             encode_path_segment(realm_id),
-            encode_path_segment(client_app_id)
+            encode_path_segment(subscription_id)
         );
 
         let response = self.build_request(Method::GET, &url).send().await?;
@@ -1850,7 +1873,6 @@ mod tests {
 
         let subscription_response = json!({
             "id": "sub-123",
-            "clientAppId": "client1",
             "status": "active",
             "entitlementKey": "basic-plan",
             "paymentProvider": "stripe",
@@ -1863,7 +1885,7 @@ mod tests {
         });
 
         Mock::given(method("GET"))
-            .and(path("/api/ext/bill/realm1/client/client1/subscription"))
+            .and(path("/api/ext/bill/realm1/subscriptions/client1"))
             .respond_with(ResponseTemplate::new(200).set_body_json(&subscription_response))
             .expect(1)
             .mount(&server)
@@ -1976,7 +1998,7 @@ mod tests {
         let client = Client::new(server.uri(), "test-api-key".to_string(), None);
 
         Mock::given(method("GET"))
-            .and(path("/api/ext/bill/realm1/client/client1/subscription"))
+            .and(path("/api/ext/bill/realm1/subscriptions/client1"))
             .respond_with(ResponseTemplate::new(401))
             .expect(1)
             .mount(&server)
@@ -1996,7 +2018,7 @@ mod tests {
         // the request must fail with a reqwest timeout error (not a 404 from
         // an unmatched mock path — the request path must match the real one).
         Mock::given(method("GET"))
-            .and(path("/api/ext/bill/realm1/client/client1/subscription"))
+            .and(path("/api/ext/bill/realm1/subscriptions/client1"))
             .respond_with(
                 ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(2)), // 2 second delay
             )

@@ -295,7 +295,7 @@ pub struct OneTimeMappingListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionDetailResponse {
     pub id: Uuid,
-    pub client_app_id: Option<Uuid>,
+    pub user_id: Uuid,
     pub entitlement_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_price_id: Option<String>,
@@ -325,7 +325,7 @@ pub struct SubscriptionDetailResponse {
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionListItemResponse {
     pub id: Uuid,
-    pub client_app_id: Option<Uuid>,
+    pub user_id: Uuid,
     pub entitlement_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_price_id: Option<String>,

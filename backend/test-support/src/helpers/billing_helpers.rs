@@ -187,7 +187,6 @@ pub async fn setup_test_price_mapping(
 pub async fn create_test_subscription_with_entitlement(
     ctx: &mut TestContext,
     realm_id: &str,
-    client_app_id: Uuid,
     entitlement_key: &str,
     external_price_id: &str,
 ) -> Uuid {
@@ -207,18 +206,17 @@ pub async fn create_test_subscription_with_entitlement(
 
     sqlx::query(
         "INSERT INTO subscription
-            (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id,
+            (id, realm_id, user_id, status, entitlement_key, external_price_id,
              external_subscription_id, external_product_id, payment_provider,
              current_period_start, current_period_end,
              cancel_at_period_end, created_at, updated_at, billing_type)
-         VALUES ($1, $2, $3, $4, 'active', $5, $6,
-                 $7, $8, 'creem', NOW(), NOW() + INTERVAL '30 days',
+         VALUES ($1, $2, $3, 'active', $4, $5,
+                 $6, $7, 'creem', NOW(), NOW() + INTERVAL '30 days',
                  false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
-    .bind(client_app_id)
     .bind(entitlement_key)
     .bind(external_price_id)
     .bind(&external_subscription_id)
@@ -291,13 +289,6 @@ pub fn build_admin_identity(ctx: &TestContext, user_id: Uuid) -> Identity {
 /// Create an `active` subscription bound to a SPECIFIC price mapping's
 /// `(realm, provider, external_product_id, external_price_id)` triple.
 ///
-/// Unlike `create_test_subscription_with_entitlement` (which synthesizes its
-/// own `external_product_id` and uses `client_app_id`), this helper binds the
-/// subscription to the exact product/price the batch active-subscription lock
-/// (`batch_update_mappings` step 3 — counts by `(realm, provider, product,
-/// external_price_id)`) counts against, and uses a NULL `client_app_id` to
-/// avoid the `uq_subscription_client_app` unique constraint (so multiple
-/// protected mappings can coexist in one realm).
 ///
 /// `bucket_id` is VESTIGIAL: `subscription.bucket_id` was removed by the
 /// distribution-rules refactor (a subscription no longer carries a bucket; grant
@@ -333,15 +324,13 @@ pub async fn create_active_subscription_for_price_mapping(
     .await
     .expect("Failed to create protected subscription owner");
 
-    // NULL client_app_id avoids uq_subscription_client_app; the active-sub
-    // count query filters by (realm, provider, product, price), NOT by app.
     sqlx::query(
         "INSERT INTO subscription \
-            (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id, \
+            (id, realm_id, user_id, status, entitlement_key, external_price_id, \
              external_subscription_id, external_product_id, payment_provider, \
              current_period_start, current_period_end, cancel_at_period_end, \
              created_at, updated_at, billing_type) \
-         VALUES ($1, $2, $3, NULL, 'active', $4, $5, $6, $7, $8, \
+         VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, \
                  NOW(), NOW() + INTERVAL '30 days', false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
@@ -363,15 +352,6 @@ pub async fn create_active_subscription_for_price_mapping(
 pub async fn delete_test_subscription(ctx: &mut TestContext, subscription_id: Uuid) {
     sqlx::query("DELETE FROM subscription WHERE id = $1")
         .bind(subscription_id)
-        .execute(&ctx.app_state.pool)
-        .await
-        .unwrap();
-}
-
-/// Delete subscriptions by client app ID (for cleanup)
-pub async fn delete_subscriptions_by_client_app(ctx: &mut TestContext, client_app_id: Uuid) {
-    sqlx::query("DELETE FROM subscription WHERE client_app_id = $1")
-        .bind(client_app_id)
         .execute(&ctx.app_state.pool)
         .await
         .unwrap();

@@ -6,7 +6,7 @@ Rust SDK for [Herald](https://github.com/timzaak/herald) — a multi-tenant auth
 
 - **Permission checking** with built-in caching and token-based invalidation
 - **Organization authorization** — create/delete organizations, manage memberships, check per-organization permissions, and list user organizations
-- **Subscription management** — get subscription details with `entitlement_key`
+- **Subscriptions** — realm administration keys with `billing.view` can list subscriptions by user and fetch details by local subscription ID. Ordinary app-bound keys cannot read billing data. The former client app lookup has been removed.
 - **Points system** — check balance, consume points with idempotency support
 - **User attributes** — read every declared realm attribute with a user's values, merge-write values
 - Async/await native, built on `reqwest`, with an optional per-client HTTP timeout (`with_http_timeout`)
@@ -39,7 +39,8 @@ async fn main() {
     // `invalid_token`) from a denied rule (no `error`).
 
     // Get subscription
-    let sub = client.get_subscription("realm-id", "client-app-id").await.unwrap();
+    let page = client.list_user_subscriptions("realm-id", "user-id", 1, 20).await.unwrap();
+    let sub = client.get_subscription("realm-id", "subscription-id").await.unwrap();
     println!("subscription status: {}", sub.status);
 
     // Check points balance

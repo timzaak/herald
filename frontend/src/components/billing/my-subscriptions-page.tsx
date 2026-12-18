@@ -1,19 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageHeader } from '@/components/shared/page-header'
-import { ConfirmDialog, RetryAlert } from '@/components/shared'
+import { ConfirmDialog, RetryAlert, ListPagination } from '@/components/shared'
 import { formatDate } from '@/lib/date-utils'
-import { clientAppsQueryOptions, userSubscriptionsQueryOptions } from '@/data/query-options'
-import {
-  cancelSubscriptionForClientApp,
-  getSubscriptionForClientApp,
-  type ClientAppItem,
-  type SubscriptionDetailResponse,
-} from '@/lib/api-generated'
+import { DEFAULT_PAGE_SIZE } from '@/lib/constants'
+import { userSubscriptionsQueryOptions } from '@/data/query-options'
+import { cancelMySubscription } from '@/lib/api-generated'
 import { formatProviderName } from '@/components/billing/format-provider-name'
 import { m } from '@/paraglide/messages'
 import { toast } from 'sonner'
@@ -21,11 +17,6 @@ import { getErrorMessage } from '@/lib/error-utils'
 
 interface MySubscriptionsPageProps {
   realmId: string
-}
-
-type SubscriptionWithClientApp = {
-  clientApp: ClientAppItem
-  subscription: SubscriptionDetailResponse
 }
 
 /**
@@ -40,13 +31,11 @@ type SubscriptionWithClientApp = {
  */
 function SubscriptionCancelAction({
   realmId,
-  clientAppId,
   subscriptionId,
   paymentProvider,
   active,
 }: {
   realmId: string
-  clientAppId: string
   subscriptionId: string
   paymentProvider: string
   active: boolean
@@ -56,8 +45,8 @@ function SubscriptionCancelAction({
 
   const cancelMutation = useMutation({
     mutationFn: async () => {
-      const response = await cancelSubscriptionForClientApp({
-        path: { clientAppId },
+      const response = await cancelMySubscription({
+        path: { subscriptionId },
         body: { cancelAtPeriodEnd: false },
       })
       if (response.error) throw response.error
@@ -131,68 +120,14 @@ function SubscriptionCancelAction({
 }
 
 export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
+  const [page, setPage] = useState(0)
   const {
-    data: clientAppsResponse,
-    isLoading: isLoadingApps,
-    isError: appsFailed,
-    refetch: retryApps,
-  } = useQuery(clientAppsQueryOptions(realmId, { page: 0, pageSize: 100 }))
-
-  const clientApps = useMemo(() => clientAppsResponse?.items ?? [], [clientAppsResponse?.items])
-
-  const clientAppIds = useMemo(
-    () =>
-      clientApps
-        .map((app) => app.id)
-        .sort()
-        .join(','),
-    [clientApps]
-  )
-
-  // Query for subscriptions
-  const {
-    data: results = [],
-    isLoading: isLoadingSubscriptions,
-    refetch: retrySubscriptions,
-  } = useQuery({
-    ...userSubscriptionsQueryOptions<(SubscriptionWithClientApp | null | undefined)[]>(
-      realmId,
-      clientAppIds,
-      async () => {
-        if (clientApps.length === 0) {
-          return []
-        }
-
-        return Promise.all(
-          clientApps.map(async (clientApp) => {
-            try {
-              const response = await getSubscriptionForClientApp({
-                path: { clientAppId: clientApp.id },
-              })
-
-              // Only a 404 confirms absence. Keep failures separate from missing subscriptions.
-              if (response.response?.status === 404) return null
-              if (response.error || !response.data) return undefined
-
-              return {
-                clientApp,
-                subscription: response.data,
-              }
-            } catch {
-              return undefined
-            }
-          })
-        )
-      }
-    ),
-    enabled: clientApps.length > 0,
-  })
-
-  const subscriptions = results.filter(
-    (result): result is SubscriptionWithClientApp => result != null
-  )
-  const failed = appsFailed || results.includes(undefined)
-  const isLoading = isLoadingApps || isLoadingSubscriptions
+    data,
+    isLoading,
+    isError: failed,
+    refetch,
+  } = useQuery(userSubscriptionsQueryOptions(realmId, page))
+  const subscriptions = data?.items ?? []
 
   const getStatusBadge = (status: string) => {
     switch (status.toLowerCase()) {
@@ -234,14 +169,7 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
       <PageHeader title={m['billing.my_subscriptions_title']()} />
 
       {failed && (
-        <RetryAlert
-          message={
-            subscriptions.length
-              ? m['billing.subscriptions_partial']()
-              : m['billing.subscriptions_load_failed']()
-          }
-          onRetry={() => (appsFailed ? retryApps() : retrySubscriptions())}
-        />
+        <RetryAlert message={m['billing.subscriptions_load_failed']()} onRetry={() => refetch()} />
       )}
       {failed && !subscriptions.length ? null : subscriptions.length === 0 ? (
         <Card className="border-dashed">
@@ -262,7 +190,7 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" data-testid="subscription-list">
-          {subscriptions.map(({ clientApp, subscription }) => (
+          {subscriptions.map((subscription) => (
             <Card key={subscription.id}>
               <CardHeader>
                 <div className="flex items-start justify-between">
@@ -270,7 +198,6 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
                     <CardTitle className="text-lg">
                       {subscription.entitlementKey ?? 'Subscription'}
                     </CardTitle>
-                    <CardDescription className="mt-1">{clientApp.name}</CardDescription>
                   </div>
                   {getStatusBadge(subscription.status)}
                 </div>
@@ -312,7 +239,6 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
 
                 <SubscriptionCancelAction
                   realmId={realmId}
-                  clientAppId={clientApp.id}
                   subscriptionId={subscription.id}
                   paymentProvider={subscription.paymentProvider ?? ''}
                   active={subscription.status.toLowerCase() === 'active'}
@@ -330,6 +256,15 @@ export function MySubscriptionsPage({ realmId }: MySubscriptionsPageProps) {
             </Card>
           ))}
         </div>
+      )}
+      {data && data.total > DEFAULT_PAGE_SIZE && (
+        <ListPagination
+          page={page}
+          pageSize={DEFAULT_PAGE_SIZE}
+          total={data.total}
+          onPageChange={setPage}
+          testIdPrefix="my-subscriptions-pagination"
+        />
       )}
     </div>
   )

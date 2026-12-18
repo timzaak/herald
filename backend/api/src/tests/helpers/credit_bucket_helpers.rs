@@ -392,27 +392,12 @@ pub async fn count_ledger_outside_bucket(
 /// the delete guard (which joins subscription → grant results by `source_id`)
 /// detects the in-use bucket.
 ///
-/// `subscription.client_app_id` carries a UNIQUE constraint, so each call mints
-/// a fresh client app row. The subscription uses `status = 'active'`.
 pub async fn seed_active_subscription_on_bucket(
     pool: &PgPool,
     realm_id: &str,
     bucket_id: Uuid,
 ) -> Uuid {
     use sqlx::Row;
-
-    // Mint a unique client_app to satisfy `uq_subscription_client_app`.
-    let client_app_id = Uuid::now_v7();
-    sqlx::query(
-        r#"INSERT INTO client_app (id, realm_id, client_id, name, enabled)
-           VALUES ($1, $2, $3, 'sub-seed-app', true)"#,
-    )
-    .bind(client_app_id)
-    .bind(realm_id)
-    .bind(format!("sub-seed-{}", client_app_id))
-    .execute(pool)
-    .await
-    .expect("insert client_app for subscription seed");
 
     let user_id = Uuid::now_v7();
     sqlx::query(
@@ -430,16 +415,14 @@ pub async fn seed_active_subscription_on_bucket(
     let row = sqlx::query(
         r#"INSERT INTO subscription
              (id, realm_id, user_id, external_subscription_id, external_product_id,
-              payment_provider, status, entitlement_key, client_app_id,
-              created_at, updated_at, billing_type)
-           VALUES ($1, $2, $3, $4, 'prod-seed', 'creem', 'active', '', $5, NOW(), NOW(), 'recurring')
+              payment_provider, status, entitlement_key, created_at, updated_at, billing_type)
+           VALUES ($1, $2, $3, $4, 'prod-seed', 'creem', 'active', '', NOW(), NOW(), 'recurring')
            RETURNING id"#,
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
     .bind(format!("ext-sub-{}", subscription_id))
-    .bind(client_app_id)
     .fetch_one(pool)
     .await
     .expect("insert subscription row");

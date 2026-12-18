@@ -20,7 +20,6 @@ use uuid::Uuid;
 pub async fn create_test_subscription_for_user(
     ctx: &mut SchemaTestContext,
     realm_id: &str,
-    client_app_id: Uuid,
     user_id: Uuid,
     entitlement_key: &str,
     external_price_id: &str,
@@ -33,18 +32,17 @@ pub async fn create_test_subscription_for_user(
 
     sqlx::query(
         "INSERT INTO subscription
-            (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id,
+            (id, realm_id, user_id, status, entitlement_key, external_price_id,
              external_subscription_id, external_product_id, payment_provider,
              current_period_start, current_period_end,
              cancel_at_period_end, created_at, updated_at, billing_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7,
-                 $8, $9, $10, NOW(), NOW() + INTERVAL '30 days',
+         VALUES ($1, $2, $3, $4, $5, $6,
+                 $7, $8, $9, NOW(), NOW() + INTERVAL '30 days',
                  false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
-    .bind(client_app_id)
     .bind(status)
     .bind(entitlement_key)
     .bind(external_price_id)
@@ -65,7 +63,6 @@ pub async fn create_test_subscription_for_user(
 pub async fn create_test_subscription_with_entitlement_key(
     ctx: &mut SchemaTestContext,
     realm_id: &str,
-    client_app_id: Uuid,
     entitlement_key: &str,
     external_price_id: &str,
     payment_provider: &str,
@@ -90,18 +87,17 @@ pub async fn create_test_subscription_with_entitlement_key(
     // grant routing is configured via distribution rules.
     sqlx::query(
         "INSERT INTO subscription
-            (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id,
+            (id, realm_id, user_id, status, entitlement_key, external_price_id,
              external_subscription_id, external_product_id, payment_provider,
              current_period_start, current_period_end,
              cancel_at_period_end, created_at, updated_at, billing_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7,
-                 $8, $9, $10, NOW(), NOW() + INTERVAL '30 days',
+         VALUES ($1, $2, $3, $4, $5, $6,
+                 $7, $8, $9, NOW(), NOW() + INTERVAL '30 days',
                  false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
-    .bind(client_app_id)
     .bind(status)
     .bind(entitlement_key)
     .bind(external_price_id)
@@ -122,7 +118,6 @@ pub async fn create_test_subscription_with_entitlement_key(
 pub async fn create_test_subscription_full(
     ctx: &mut SchemaTestContext,
     realm_id: &str,
-    client_app_id: Uuid,
     entitlement_key: &str,
     external_price_id: &str,
     payment_provider: &str,
@@ -146,20 +141,19 @@ pub async fn create_test_subscription_full(
 
     sqlx::query(
         "INSERT INTO subscription
-            (id, realm_id, user_id, client_app_id, status, entitlement_key, external_price_id,
+            (id, realm_id, user_id, status, entitlement_key, external_price_id,
              external_subscription_id, external_product_id, payment_provider,
              current_period_start, current_period_end,
              provider_metadata, synced_at,
              cancel_at_period_end, created_at, updated_at, billing_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7,
-                 $8, $9, $10, NOW(), NOW() + INTERVAL '30 days',
-                 $11, NOW(),
+         VALUES ($1, $2, $3, $4, $5, $6,
+                 $7, $8, $9, NOW(), NOW() + INTERVAL '30 days',
+                 $10, NOW(),
                  false, NOW(), NOW(), 'recurring')",
     )
     .bind(subscription_id)
     .bind(realm_id)
     .bind(user_id)
-    .bind(client_app_id)
     .bind(status)
     .bind(entitlement_key)
     .bind(external_price_id)

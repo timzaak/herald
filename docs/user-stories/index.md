@@ -221,7 +221,7 @@
 | US-EM-002 | 触发 Provider 产品同步 | Realm Admin | P1 | [billing/entitlement-mapping](billing/entitlement-mapping.md#故事-2触发-provider-产品同步-us-em-002) |
 | US-EM-003 | Webhook 通过 Metadata 映射订阅 | System | P0 | [billing/entitlement-mapping](billing/entitlement-mapping.md#故事-3webhook-通过-metadata-映射订阅-us-em-003) |
 | US-EM-004 | 基于 Entitlement 应用积分策略 | System | P0 | [billing/entitlement-mapping](billing/entitlement-mapping.md#故事-4基于-entitlement-应用积分策略-us-em-004) |
-| US-EM-005 | SDK 通过 Entitlement 查询订阅状态 | Third-Party App | P0 | [billing/entitlement-mapping](billing/entitlement-mapping.md#故事-5sdk-通过-entitlement-查询订阅状态-us-em-005) |
+| US-EM-005 | SDK 查询用户订阅 | Third-Party App | P0 | [billing/entitlement-mapping](billing/entitlement-mapping.md#故事-5sdk-查询用户订阅-us-em-005) |
 | US-EM-006 | 查看订阅投影列表 | Realm Admin | P0 | [billing/entitlement-mapping](billing/entitlement-mapping.md#故事-6查看订阅投影列表-us-em-006) |
 | US-EM-007 | 同步并配置一个产品的多个价格 | Realm Admin | P0 | [billing/entitlement-mapping.md](billing/entitlement-mapping.md#故事-7同步并配置一个产品的多个价格-us-em-007) |
 | US-EM-008 | Webhook 在一产品多价格时正确解析订阅归属 | System | P0 | [billing/entitlement-mapping.md](billing/entitlement-mapping.md#故事-8webhook-在一产品多价格时正确解析订阅归属-us-em-008) |

@@ -1,6 +1,4 @@
-// =============================================================================
 // Stripe Webhook Patch Scenario Tests
-// =============================================================================
 //
 // Tests for Stripe webhook handlers added in the billing patch:
 // - Checkout lifecycle: expired, async_payment_succeeded/failed, completed(unpaid)
@@ -10,7 +8,6 @@
 //
 // Covers: checkout.session.expired/async_*, dispute.created/closed,
 //         subscription paused/resumed/updated/deleted
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -28,9 +25,7 @@ mod tests {
 
     use SchemaTestContext as WebhookPatchTestContext;
 
-    // =========================================================================
     // Shared Helpers
-    // =========================================================================
 
     /// Create a test user in the test realm and return their UUID.
     async fn create_test_user(ctx: &SchemaTestContext, realm_id: &str, email: &str) -> Uuid {
@@ -242,7 +237,6 @@ mod tests {
         ctx: &SchemaTestContext,
         realm_id: &str,
         user_id: Uuid,
-        client_app_id: Uuid,
         external_subscription_id: &str,
         external_product_id: &str,
         payment_provider: &str,
@@ -255,11 +249,11 @@ mod tests {
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
                  payment_provider, status, entitlement_key, external_price_id,
                  provider_metadata, synced_at, current_period_start, current_period_end,
-                 cancel_at_period_end, client_app_id, cancel_at, created_at, updated_at, billing_type)
+                 cancel_at_period_end, cancel_at, created_at, updated_at, billing_type)
              VALUES ($1, $2, $3, $4, $5,
                      $6, $7, $8, NULL,
                      NULL, NOW(), NOW(), NOW() + INTERVAL '30 days',
-                     false, $9, NULL, NOW(), NOW(), 'recurring')",
+                     false, NULL, NOW(), NOW(), 'recurring')",
         )
         .bind(subscription_id)
         .bind(realm_id)
@@ -269,7 +263,6 @@ mod tests {
         .bind(payment_provider)
         .bind(status)
         .bind(entitlement_key)
-        .bind(client_app_id)
         .execute(&ctx.app_state.pool)
         .await
         .expect("Failed to pre-create subscription");
@@ -420,9 +413,7 @@ mod tests {
         .unwrap_or(0)
     }
 
-    // =========================================================================
     // Stripe Payload Builders
-    // =========================================================================
 
     fn build_stripe_checkout_expired(
         event_id: &str,
@@ -751,9 +742,7 @@ mod tests {
         })
     }
 
-    // =========================================================================
     // Test 1: Stripe checkout.session.expired marks attempt failed
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: checkout.session.expired + attemptId -> fail payment attempt
@@ -792,9 +781,7 @@ mod tests {
         assert_eq!(topup, 0, "No points should be granted on expired checkout");
     }
 
-    // =========================================================================
     // Test 2: Stripe checkout.session.expired without attemptId -> OK, no crash
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: checkout.session.expired without attemptId -> graceful no-op
@@ -822,9 +809,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 3: Stripe async_payment_succeeded fulfills attempt
-    // =========================================================================
 
     /// User Story: US-PA-003, US-PU-006
     /// Covers: checkout.session.async_payment_succeeded + mode=payment -> fulfill
@@ -871,9 +856,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 4: Stripe async_payment_failed marks attempt failed
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: checkout.session.async_payment_failed + attemptId -> fail
@@ -910,9 +893,7 @@ mod tests {
         assert_eq!(attempt_status, "Failed", "Payment attempt should be Failed");
     }
 
-    // =========================================================================
     // Test 5: Stripe checkout.session.completed (unpaid) defers fulfillment
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: checkout.session.completed with payment_status=unpaid -> defer
@@ -964,9 +945,7 @@ mod tests {
         assert_eq!(topup, 0, "No points should be granted for unpaid checkout");
     }
 
-    // =========================================================================
     // Test 6: Stripe dispute.created sets dispute status
-    // =========================================================================
 
     /// User Story: US-BILL-DISPUTE
     /// Covers: charge.dispute.created + herald_subscription_id -> status=dispute
@@ -980,7 +959,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_dispute";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-dispute";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_dispute", webhook_secret).await;
@@ -992,7 +970,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1017,9 +994,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 7: Stripe dispute.closed (won) reactivates
-    // =========================================================================
 
     /// User Story: US-BILL-DISPUTE
     /// Covers: charge.dispute.closed with status=won -> reactivate subscription
@@ -1033,7 +1008,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_won";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-won";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_won", webhook_secret).await;
@@ -1045,7 +1019,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1073,9 +1046,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 8: Stripe dispute.closed (lost) cancels
-    // =========================================================================
 
     /// User Story: US-BILL-DISPUTE
     /// Covers: charge.dispute.closed with status=lost -> cancel + revoke credits
@@ -1091,7 +1062,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_lost";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-lost";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_lost", webhook_secret).await;
@@ -1104,7 +1074,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1147,9 +1116,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 9: Stripe subscription.paused syncs status
-    // =========================================================================
 
     /// User Story: US-BILL-PAUSE
     /// Covers: customer.subscription.paused -> status=paused
@@ -1163,7 +1130,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_paused";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-paused";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_paused", webhook_secret).await;
@@ -1175,7 +1141,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &stripe_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1208,9 +1173,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 10: Stripe subscription.resumed syncs status
-    // =========================================================================
 
     /// User Story: US-BILL-PAUSE
     /// Covers: customer.subscription.resumed -> status=active (reactivated)
@@ -1224,7 +1187,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_resumed";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-resumed";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_resumed", webhook_secret).await;
@@ -1236,7 +1198,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &stripe_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1272,9 +1233,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test B1: Stripe customer.subscription.updated -> scheduled_cancel
-    // =========================================================================
 
     /// User Story: US-BILL-SCHED-CANCEL
     /// Covers: customer.subscription.updated + cancel_at_period_end=true -> scheduled_cancel
@@ -1290,7 +1249,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_sched_cancel";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-sched-cancel";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_sched_cancel", webhook_secret).await;
@@ -1303,7 +1261,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &stripe_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1359,9 +1316,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test B2: Stripe customer.subscription.updated -> reactivate from scheduled_cancel
-    // =========================================================================
 
     /// User Story: US-BILL-REACTIVATE
     /// Covers: customer.subscription.updated + cancel_at_period_end=false -> reactivate
@@ -1378,7 +1333,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_reactivate";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-reactivate";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_reactivate", webhook_secret).await;
@@ -1391,7 +1345,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &stripe_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1432,9 +1385,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test B3: Stripe customer.subscription.deleted -> canceled + revoke credits
-    // =========================================================================
 
     /// User Story: US-BILL-CANCEL
     /// Covers: customer.subscription.deleted -> status=canceled, credits revoked
@@ -1449,7 +1400,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_sub_deleted";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-sub-deleted";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_sub_deleted", webhook_secret).await;
@@ -1462,7 +1412,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &stripe_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1511,9 +1460,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 18: Stripe checkout.expired idempotent (same event_id twice)
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: Duplicate checkout.session.expired with same event_id -> no double fail
@@ -1574,9 +1521,7 @@ mod tests {
         assert_eq!(attempt_status, "Failed", "Payment attempt should be Failed");
     }
 
-    // =========================================================================
     // Test C1: Sequence - checkout.unpaid -> async_payment_succeeded fulfills
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: checkout.session.completed(unpaid) -> async_payment_succeeded sequence
@@ -1664,9 +1609,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test C2: Sequence - checkout.unpaid -> async_payment_failed marks failed
-    // =========================================================================
 
     /// User Story: US-PA-003
     /// Covers: checkout.session.completed(unpaid) -> async_payment_failed sequence
@@ -1748,9 +1691,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test C3: Sequence - Active -> Dispute -> Won -> Active (credits preserved)
-    // =========================================================================
 
     /// User Story: US-BILL-DISPUTE
     /// Covers: charge.dispute.created -> charge.dispute.closed(won) sequence
@@ -1771,7 +1712,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let webhook_secret = "whsec_patch_seq_dispute";
         let realm_id = ctx._realm_id.clone();
-        let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "patch-seq-dispute";
 
         setup_stripe_config(ctx, &realm_id, "sk_test_seq_dispute", webhook_secret).await;
@@ -1784,7 +1724,6 @@ mod tests {
             ctx,
             &realm_id,
             user_id,
-            client_app_id,
             &ext_sub_id,
             &format!("prod_stripe_{}", entitlement_key),
             "stripe",
@@ -1855,9 +1794,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 审计 run-2 回归：charge.refunded 元数据订阅跨 realm 不受检
-    // =========================================================================
 
     /// 回归（审计 run-2：charge-refunded-metadata-subscription-realm-unchecked）：
     /// charge.refunded 的 Herald 元数据分支曾用无 realm 谓词的主键查找解析

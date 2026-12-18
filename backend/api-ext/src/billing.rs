@@ -4,7 +4,7 @@
 
 use axum::{
     Json,
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -14,9 +14,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::authz::require_principal_permission;
-use crate::client_app_scope::ensure_client_app_scope;
-use crate::client_helper::ClientAppLookup;
+use crate::authz::{require_principal_permission, require_realm_membership};
+use crate::client_app_scope::is_admin_api_key;
 use herald_api_base::application::http::common::error_codes::ErrorCode;
 use herald_api_base::application::http::common::error_helpers::json_error;
 use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -27,7 +26,6 @@ use herald_api_base::application::http::state::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionDetail {
     pub id: String,
-    pub client_app_id: Option<String>,
     pub status: herald_core::domain::billing::entities::SubscriptionStatus,
     pub entitlement_key: String,
     pub payment_provider: String,
@@ -52,36 +50,98 @@ pub struct SubscriptionDetail {
     pub updated_at: String,
 }
 
-/// Get subscription for a client app
-///
-/// Returns subscription details for the specified client app.
-///
-/// # Authentication
-/// Requires valid API Key via X-API-Key header
-///
-/// # Realm Isolation
-/// The API key must belong to the same realm as the client app.
-/// Cross-realm requests will return 403 Forbidden.
-///
-/// # Example
-/// ```bash
-/// curl -X GET \
-///   https://api.example.com/api/ext/bill/realm123/client/client-app-123/subscription \
-///   -H "X-API-Key: your-api-key"
-/// ```
+async fn require_subscription_admin(
+    state: &AppState,
+    identity: &Identity,
+    realm_id: &str,
+) -> Result<(), Response> {
+    require_realm_membership(identity, realm_id, "subscription query")
+        .map_err(IntoResponse::into_response)?;
+    require_principal_permission(state, identity, realm_id, "billing", "view")
+        .await
+        .map_err(IntoResponse::into_response)?;
+    if !is_admin_api_key(state, identity).await? {
+        return Err(json_error(StatusCode::FORBIDDEN, ErrorCode::Forbidden));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSubscriptionQuery {
+    pub page: Option<u64>,
+    pub page_size: Option<u64>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSubscriptionItem {
+    id: Uuid,
+    entitlement_key: String,
+    status: herald_core::domain::billing::entities::SubscriptionStatus,
+    payment_provider: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct UserSubscriptionPage {
+    items: Vec<UserSubscriptionItem>,
+    total: u64,
+}
+
+#[utoipa::path(get, path = "/api/ext/bill/{realmId}/users/{userId}/subscriptions", tag = "ext",
+    params(("realmId" = String, Path), ("userId" = Uuid, Path), UserSubscriptionQuery),
+    responses((status = 200, body = UserSubscriptionPage), (status = 403, body = ErrorResponse)),
+    security(("api_key" = [])))]
+pub async fn list_user_subscriptions(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    Path((realm_id, user_id)): Path<(String, Uuid)>,
+    Query(query): Query<UserSubscriptionQuery>,
+) -> Response {
+    if let Err(resp) = require_subscription_admin(&state, &identity, &realm_id).await {
+        return resp;
+    }
+    match state
+        .billing_repository
+        .list_user_subscriptions(
+            &realm_id,
+            user_id,
+            query.page.unwrap_or(1).clamp(1, u32::MAX as u64),
+            query.page_size.unwrap_or(20).clamp(1, 100),
+        )
+        .await
+    {
+        Ok((rows, total, _)) => Json(UserSubscriptionPage {
+            total,
+            items: rows
+                .into_iter()
+                .map(|sub| UserSubscriptionItem {
+                    id: sub.id,
+                    entitlement_key: sub.entitlement_key,
+                    status: sub.status,
+                    payment_provider: sub.payment_provider,
+                })
+                .collect(),
+        })
+        .into_response(),
+        Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError),
+    }
+}
+
+/// Realm billing administrators can inspect a subscription by its local ID.
 #[utoipa::path(
     get,
-    path = "/api/ext/bill/{realmId}/client/{clientAppId}/subscription",
+    path = "/api/ext/bill/{realmId}/subscriptions/{subscriptionId}",
     tag = "ext",
     params(
         ("realmId" = String, Path, description = "Realm ID"),
-        ("clientAppId" = String, Path, description = "Client app ID (client_id or UUID)")
+        ("subscriptionId" = Uuid, Path, description = "Subscription ID")
     ),
     responses(
         (status = 200, description = "Subscription details retrieved", body = SubscriptionDetail),
         (status = 401, description = "Unauthorized - Invalid or missing API Key", body = ErrorResponse),
         (status = 403, description = "Forbidden - Cross-realm access attempt", body = ErrorResponse),
-        (status = 404, description = "Client app not found", body = ErrorResponse),
+        (status = 404, description = "Subscription not found", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse)
     ),
     security(("api_key" = []))
@@ -89,63 +149,19 @@ pub struct SubscriptionDetail {
 pub async fn get_subscription(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
-    Path(params): Path<(String, String)>,
+    Path(params): Path<(String, Uuid)>,
 ) -> Response {
-    let api_key_realm_id = identity.realm_id();
-    let (realm_id, client_app_id) = params;
-    let client_app_id = client_app_id.clone();
-
-    tracing::info!(
-        api_key_realm_id = %api_key_realm_id,
-        request_realm_id = %realm_id,
-        client_app_id = %client_app_id,
-        "Subscription detail query requested"
-    );
-
-    // 1. Check realm isolation
-    if api_key_realm_id != realm_id {
-        tracing::warn!(
-            api_key_realm_id = %api_key_realm_id,
-            request_realm_id = %realm_id,
-            "Cross-realm access attempt blocked"
-        );
-        return json_error(StatusCode::FORBIDDEN, ErrorCode::CrossRealmAccessForbidden);
-    }
-
-    if let Err(resp) =
-        require_principal_permission(&state, &identity, &realm_id, "billing", "view").await
-    {
-        return resp.into_response();
-    }
-
-    // 2. Find client app by identifier to get the UUID
-    let client_app_lookup = ClientAppLookup::new(state.pool.clone());
-    let client_app_uuid: Uuid = match client_app_lookup
-        .find_uuid_by_identifier_required(&client_app_id, &realm_id)
-        .await
-    {
-        Ok(uuid) => uuid,
-        Err(e) => return e,
-    };
-
-    if let Err(resp) = ensure_client_app_scope(&state, &identity, client_app_uuid).await {
+    let (realm_id, subscription_id) = params;
+    if let Err(resp) = require_subscription_admin(&state, &identity, &realm_id).await {
         return resp;
     }
-
-    // 3. Query subscription
     let subscription = match state
         .billing_repository
-        .find_subscription_by_client_app_id(&realm_id, client_app_uuid)
+        .find_subscription_by_id(subscription_id)
         .await
     {
-        Ok(Some(sub)) => sub,
-        Ok(None) => {
-            tracing::info!(
-                client_app_id = %client_app_id,
-                "No subscription found for client app"
-            );
-            return json_error(StatusCode::NOT_FOUND, ErrorCode::SubscriptionNotFound);
-        }
+        Ok(Some(sub)) if sub.realm_id == realm_id => sub,
+        Ok(_) => return json_error(StatusCode::NOT_FOUND, ErrorCode::SubscriptionNotFound),
         Err(e) => {
             tracing::error!("Failed to query subscription: {}", e);
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError);
@@ -181,7 +197,6 @@ pub async fn get_subscription(
     // 5. Build response
     let response = SubscriptionDetail {
         id: subscription.id.to_string(),
-        client_app_id: Some(client_app_id.clone()),
         status: subscription.status,
         entitlement_key: subscription.entitlement_key,
         payment_provider: subscription.payment_provider,
@@ -197,7 +212,6 @@ pub async fn get_subscription(
     };
 
     tracing::info!(
-        client_app_id = %client_app_id,
         subscription_id = %subscription.id,
         status = %response.status.as_str(),
         "Subscription retrieved successfully"

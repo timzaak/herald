@@ -209,7 +209,7 @@ export function AdminSubscriptionListPage({
                     <TableHead>{m['billing.subscription_billing_type']()}</TableHead>
                     <TableHead>{m['billing.subscription_service_period_end']()}</TableHead>
                     <TableHead>{m['common.status']()}</TableHead>
-                    <TableHead>Client App</TableHead>
+                    <TableHead>{m['billing.subscription_filter_user_id']()}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -262,7 +262,7 @@ function SubscriptionRow({ subscription }: { subscription: SubscriptionListItemR
           {formatStatusLabel(subscription.status)}
         </span>
       </TableCell>
-      <TableCell className="text-sm">{subscription.clientAppId ?? '---'}</TableCell>
+      <TableCell className="text-sm">{subscription.userId}</TableCell>
     </TableRow>
   )
 }

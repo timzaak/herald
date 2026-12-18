@@ -11,7 +11,6 @@ pub mod organization;
 pub mod permission;
 pub mod points;
 pub mod realm;
-pub mod subscription;
 pub mod user;
 
 #[cfg(test)]
@@ -25,7 +24,7 @@ use herald_api_base::application::http::state::AppState;
 #[openapi(
     paths(
         crate::permission::check_permission,
-        crate::subscription::get_subscription,
+        crate::billing::list_user_subscriptions,
         crate::billing::get_subscription,
         crate::billing::get_one_time_mappings,
         crate::billing::get_entitlement_currencies,
@@ -58,7 +57,8 @@ use herald_api_base::application::http::state::AppState;
     components(schemas(
         crate::permission::ExtPermissionCheckRequest,
         crate::permission::ExtPermissionCheckResponse,
-        crate::subscription::SubscriptionResponse,
+        crate::billing::UserSubscriptionItem,
+        crate::billing::UserSubscriptionPage,
         crate::billing::SubscriptionDetail,
         crate::billing::OneTimeMappingExtResponse,
         crate::billing::ExtOneTimeMappingItem,
@@ -121,11 +121,11 @@ pub fn create_router(state: AppState) -> Router<AppState> {
             axum::routing::post(permission::check_permission),
         )
         .route(
-            "/subscription/{clientAppId}",
-            axum::routing::get(subscription::get_subscription),
+            "/bill/{realmId}/users/{userId}/subscriptions",
+            axum::routing::get(billing::list_user_subscriptions),
         )
         .route(
-            "/bill/{realmId}/client/{clientAppId}/subscription",
+            "/bill/{realmId}/subscriptions/{subscriptionId}",
             axum::routing::get(billing::get_subscription),
         )
         .route(

@@ -31,8 +31,6 @@ pub struct Model {
     #[sea_orm(default_value = "false")]
     pub cancel_at_period_end: bool,
     #[sea_orm(nullable)]
-    pub client_app_id: Option<Uuid>,
-    #[sea_orm(nullable)]
     pub cancel_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
@@ -41,23 +39,11 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
-        belongs_to = "super::client_app::Entity",
-        from = "Column::ClientAppId",
-        to = "super::client_app::Column::Id"
-    )]
-    ClientApp,
-    #[sea_orm(
         belongs_to = "super::account::Entity",
         from = "Column::UserId",
         to = "super::account::Column::Id"
     )]
     Account,
-}
-
-impl Related<super::client_app::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ClientApp.def()
-    }
 }
 
 impl Related<super::account::Entity> for Entity {
