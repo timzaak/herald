@@ -14,7 +14,8 @@ use validator::Validate;
 use herald_api_base::application::http::auth::util::{
     ClientIp, StoredOtp, claim_sms_otp_code, is_phone_login_enabled, is_sms_configured,
     load_phone_login_settings, map_sms_send_error, mask_phone, normalize_phone,
-    phone_in_use_conflict, rate_limit_hit, sms_otp_failure_error, store_sms_otp_code,
+    phone_in_use_conflict, rate_limit_hit, sms_otp_failure_error, store_otp_debug_echo,
+    store_sms_otp_code,
 };
 use herald_api_base::application::http::common::auth_utils::require_token_scope;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -272,11 +273,20 @@ pub async fn user_phone_bind_send(
             .get()
             .await
             .map_err(|_| ApiError::internal("Redis connection error"))?;
+        let key = bind_otp_key(&realm_id, user.id, &e164);
         store_sms_otp_code(
             &mut conn,
-            &bind_otp_key(&realm_id, user.id, &e164),
+            &key,
             &bind_attempts_key(&realm_id, user.id, &e164),
             &code,
+        )
+        .await?;
+        store_otp_debug_echo(
+            &mut conn,
+            &key,
+            &code,
+            SMS_OTP_CODE_TTL_SECONDS,
+            &state.app_env,
         )
         .await?;
     }

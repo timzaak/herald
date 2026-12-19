@@ -288,7 +288,7 @@ pub fn validate_rule_for_owner(
             if *amount <= 0 {
                 return Err(DistributionRuleError::InvalidFixedAmount);
             }
-            if *validity_days < 0 {
+            if *validity_days < 0 || *validity_days > crate::common::MAX_VALIDITY_DAYS {
                 return Err(DistributionRuleError::InvalidValidity);
             }
             // grant_period_type is required for free-periodic fixed rules and
@@ -330,9 +330,11 @@ pub fn validate_rule_for_owner(
             }
             if windows.is_empty()
                 || windows.len() > 8
-                || windows
-                    .iter()
-                    .any(|window| window.window_seconds <= 0 || window.limit < 0)
+                || windows.iter().any(|window| {
+                    window.window_seconds <= 0
+                        || window.window_seconds > crate::common::MAX_WINDOW_SECONDS
+                        || window.limit < 0
+                })
             {
                 return Err(DistributionRuleError::InvalidQuotaWindows);
             }
@@ -416,8 +418,6 @@ pub struct DistributionEvent {
     pub effective_until: Option<DateTime<Utc>>,
 }
 
-// ---- event-key format --------------------------------------------------
-//
 // The `(realm, user, trigger, event_key)` tuple uniquely identifies a logical
 // distribution event (the `points_distribution_events` UNIQUE constraint
 // serializes concurrent execution). The event_key suffix encodes the business
@@ -469,8 +469,6 @@ pub fn event_key_for_free_periodic(user_id: Uuid, rule_id: Uuid, period_number: 
     format!("free:{user_id}:{rule_id}:period:{period_number}")
 }
 
-// ---- trigger → credit/source-type mapping ------------------------------
-//
 // Each automatic trigger fixes the `CreditType` and `CreditSourceType` written
 // to ledger/transaction/entitlement rows so the executor never has to guess.
 // The mapping is total over the six automatic triggers.
@@ -526,8 +524,6 @@ pub fn quota_source_type_for_trigger(
     }
 }
 
-// ---- selection / stable sort / dedup -----------------------------------
-
 /// Select and stably order the rules that fire for a trigger.
 ///
 /// - Keeps only rules whose `trigger_sources` contain `trigger`.
@@ -562,8 +558,6 @@ pub fn select_and_sort_rules(
     }
     out
 }
-
-// ---- replay result folding + corruption detection ----------------------
 
 /// Error raised when a completed event's persisted result rows do not match its
 /// recorded `result_count`. This is a data-corruption signal (lost / duplicated
@@ -1240,8 +1234,6 @@ mod tests {
             "realm_registration"
         );
     }
-
-    // ---- executor pure-logic tests -------------------------------------
 
     fn rule_with(
         id: u128,

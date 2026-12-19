@@ -2246,6 +2246,42 @@ async fn process_apple_renewal(
         return Ok(());
     }
 
+    let refused_renewal_payload = |outcome: &str| {
+        serde_json::json!({
+            "notificationType": notification_type_str,
+            "productId": product_id,
+            "originalTransactionId": original_transaction_id,
+            "transactionId": transaction_id,
+            "outcome": outcome,
+        })
+    };
+
+    // Refund/revocation race close on the renewal path (mirror of the
+    // first-purchase gate): a stale/redelivered DID_RENEW must not
+    // re-activate a clawed-back subscription or re-grant its entitlements.
+    // The stale renewal is recorded as processed so the retry sweep does
+    // not replay it forever.
+    if let Some(refund_event_id) =
+        apple_refund_or_revoke_recorded(state, realm_id, original_transaction_id).await?
+    {
+        tracing::warn!(
+            realm_id = %realm_id,
+            original_transaction_id = %original_transaction_id,
+            refund_event_id = %refund_event_id,
+            "apple DID_RENEW after recorded REFUND/REVOKE -- refusing renewal fulfillment"
+        );
+        record_idempotent_payment_event(
+            state,
+            realm_id,
+            &synthetic_event_id,
+            "apple",
+            format!("apple_{notification_type_str}"),
+            refused_renewal_payload("refund_or_revoke_recorded"),
+        )
+        .await;
+        return Ok(());
+    }
+
     let Some(mut subscription) = apple_subscription_for_lifecycle(
         state,
         realm_id,
@@ -2273,6 +2309,28 @@ async fn process_apple_renewal(
     }
 
     let user_id = subscription.user_id;
+    // Canceled is the terminal state the REFUND/REVOKE handlers stamp after
+    // clawing back the subscription (ImmediateCancel revoke + points
+    // reclaim); a stale/redelivered DID_RENEW must not flip it back to
+    // Active and re-grant the refunded period.
+    if matches!(subscription.status, SubscriptionStatus::Canceled) {
+        tracing::warn!(
+            realm_id = %realm_id,
+            subscription_id = %subscription.id,
+            original_transaction_id = %original_transaction_id,
+            "apple DID_RENEW for canceled (refunded/revoked) subscription -- refusing reactivation"
+        );
+        record_idempotent_payment_event(
+            state,
+            realm_id,
+            &synthetic_event_id,
+            "apple",
+            format!("apple_{notification_type_str}"),
+            refused_renewal_payload("canceled_subscription"),
+        )
+        .await;
+        return Ok(());
+    }
     subscription.status = SubscriptionStatus::Active;
     subscription.current_period_start = Some(period_start);
     subscription.current_period_end = Some(period_end);
@@ -2310,13 +2368,7 @@ async fn process_apple_renewal(
             &synthetic_event_id,
             "apple",
             format!("apple_{notification_type_str}"),
-            serde_json::json!({
-                "notificationType": notification_type_str,
-                "productId": product_id,
-                "originalTransactionId": original_transaction_id,
-                "transactionId": transaction_id,
-                "outcome": "mapping_disabled",
-            }),
+            refused_renewal_payload("mapping_disabled"),
         )
         .await;
         return Ok(());

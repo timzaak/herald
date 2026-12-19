@@ -393,8 +393,9 @@ pub struct CancelSubscriptionResponse {
 #[derive(Debug, Clone, Deserialize, ToSchema, validator::Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowInput {
-    /// Sliding window length in seconds. Must be > 0.
-    #[validate(range(min = 1))]
+    /// Sliding window length in seconds. Must be > 0 and bounded so quota
+    /// date arithmetic can never overflow.
+    #[validate(range(min = 1, max = herald_core::domain::common::MAX_WINDOW_SECONDS))]
     pub window_seconds: i64,
     /// Quota limit. Must be >= 0 (0 = window grants nothing but is a valid
     /// config edge case).

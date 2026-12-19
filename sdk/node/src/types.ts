@@ -36,7 +36,7 @@ export interface PermissionCheckRequest {
   /** Browser access token issued by `/api/auth/{realmId}/login`. */
   accessToken: string
   /** Required by the backend: a missing/empty `rules` array is a 400
-   * `rules_required`. */
+   * `rules_required`; at most 50 rules per request (400 `rules_too_many`). */
   rules: Rule[]
 }
 

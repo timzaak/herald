@@ -14,6 +14,7 @@ use crate::points::{
     },
     errors::PointsErrorExt,
     event_key_for_free_periodic,
+    grant_schedule::checked_expiration,
     policies::PointsPolicy,
     ports::{
         PointsRepository, TopupRefundRevokeOutcome, TopupRefundRevokeRequest, TransactionFilters,
@@ -237,8 +238,7 @@ where
     /// MCP admin-tool balance read. The caller's RBAC (`points.view`) is
     /// enforced at the tool layer, so the REST identity policy — which
     /// keeps cross-user reads points.manage-only for the HTTP face — must
-    /// not re-gate this path; the tool surface is view-only by design
-    /// (design mcp-server §9.5: REST semantics unchanged).
+    /// not re-gate this path; the tool surface is view-only by design.
     pub async fn get_balance_for_admin_tool(
         &self,
         realm_id: &str,
@@ -769,10 +769,10 @@ where
         // Validate input
         input.validate()?;
 
-        // Compute expires_at from validity_days
         let expires_at = input
             .validity_days
-            .map(|days| chrono::Utc::now() + chrono::Duration::days(days));
+            .map(|days| checked_expiration(chrono::Utc::now(), days))
+            .transpose()?;
 
         // Build description including the user-provided reason
         let description = Some(format!(
@@ -1208,7 +1208,21 @@ where
                 if used_map.contains_key(&k) {
                     continue;
                 }
-                let window_start = now - chrono::Duration::seconds(w.window_seconds);
+                let window_start = chrono::Duration::try_seconds(w.window_seconds)
+                    .ok_or_else(|| {
+                        CoreError::BadRequest(format!(
+                            "quota window_seconds {} is out of range",
+                            w.window_seconds
+                        ))
+                    })
+                    .and_then(|delta| {
+                        now.checked_sub_signed(delta).ok_or_else(|| {
+                            CoreError::BadRequest(format!(
+                                "quota window_seconds {} overflows the window start",
+                                w.window_seconds
+                            ))
+                        })
+                    })?;
                 let used = self
                     .repository
                     .sum_consume_in_window(
@@ -1407,7 +1421,12 @@ fn aggregate_quota_windows(
                 used: acc.used_max,
                 remaining,
                 window_seconds: acc.window_seconds,
-                resets_at: Some(now + chrono::Duration::seconds(acc.window_seconds)),
+                // Checked arithmetic: the view path is guarded upstream
+                // (window-start subtraction fails first), so overflow here
+                // is unreachable for bounded values; degrade to None rather
+                // than panic on a pre-bound poisoned row.
+                resets_at: chrono::Duration::try_seconds(acc.window_seconds)
+                    .and_then(|delta| now.checked_add_signed(delta)),
                 is_tightest: false,
                 exhausted: remaining == 0,
                 effective_from: acc.effective_from,

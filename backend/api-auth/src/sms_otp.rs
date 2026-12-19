@@ -15,7 +15,7 @@ use validator::Validate;
 use herald_api_base::application::http::auth::util::{
     ClientIp, StoredOtp, claim_sms_otp_code, is_phone_login_enabled, is_sms_configured,
     load_phone_login_settings, map_sms_send_error, mask_phone, normalize_phone, rate_limit_hit,
-    sms_otp_failure_error, store_sms_otp_code, user_agent_from_headers,
+    sms_otp_failure_error, store_otp_debug_echo, store_sms_otp_code, user_agent_from_headers,
     verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::server::api_entities::ApiError;
@@ -27,8 +27,9 @@ use herald_core::domain::audit::{
 };
 use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::security_constants::{
-    SMS_OTP_CODE_TTL_SECONDS, SMS_OTP_SEND_IP_RATE_LIMIT, SMS_OTP_SEND_PHONE_RATE_LIMIT,
-    SMS_OTP_VERIFY_IP_RATE_LIMIT, SMS_OTP_VERIFY_PHONE_RATE_LIMIT, unified_sms_budget_key,
+    PHONE_LOGIN_STATUS_IP_RATE_LIMIT, SMS_OTP_CODE_TTL_SECONDS, SMS_OTP_SEND_IP_RATE_LIMIT,
+    SMS_OTP_SEND_PHONE_RATE_LIMIT, SMS_OTP_VERIFY_IP_RATE_LIMIT, SMS_OTP_VERIFY_PHONE_RATE_LIMIT,
+    unified_sms_budget_key,
 };
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_totp::UserTotpRepository;
@@ -257,11 +258,20 @@ pub async fn sms_otp_send(
             .get()
             .await
             .map_err(|_| ApiError::internal("Redis connection error"))?;
+        let key = login_otp_key(&realm_id, &e164);
         store_sms_otp_code(
             &mut conn,
-            &login_otp_key(&realm_id, &e164),
+            &key,
             &login_attempts_key(&realm_id, &e164),
             &code,
+        )
+        .await?;
+        store_otp_debug_echo(
+            &mut conn,
+            &key,
+            &code,
+            SMS_OTP_CODE_TTL_SECONDS,
+            &state.app_env,
         )
         .await?;
     }
@@ -554,7 +564,16 @@ pub async fn sms_otp_verify(
 pub async fn phone_login_status(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
 ) -> Result<Json<PhoneLoginStatusResponse>, ApiError> {
+    rate_limit_hit(
+        &state,
+        format!("rl:phone-login-status:ip:{ip}"),
+        PHONE_LOGIN_STATUS_IP_RATE_LIMIT.0,
+        PHONE_LOGIN_STATUS_IP_RATE_LIMIT.1,
+    )
+    .await?;
+
     let enabled = is_phone_login_enabled(&state, &realm_id).await?;
     Ok(Json(PhoneLoginStatusResponse { enabled }))
 }

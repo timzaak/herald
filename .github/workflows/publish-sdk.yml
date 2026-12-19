@@ -14,6 +14,9 @@ on:
         required: true
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   publish-sdk:
     name: Publish herald-sdk to crates.io

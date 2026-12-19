@@ -56,8 +56,10 @@ pub async fn init_admin_user(pool: &PgPool, app_env: &str) -> anyhow::Result<()>
         info!("No users found, attempting to create admin user.");
         let admin_email = env::var("ADMIN_EMAIL").unwrap_or_else(|_| "admin@cas.com".to_string());
         let admin_password = match env::var("ADMIN_PASSWORD") {
-            Ok(pw) => pw,
-            Err(_) => {
+            // An explicitly-set-but-empty value would seed a usable empty
+            // admin password, so it counts as unset (same gate as Err below).
+            Ok(pw) if !pw.trim().is_empty() => pw,
+            _ => {
                 if crate::config::is_production(app_env) {
                     anyhow::bail!(
                         "ADMIN_PASSWORD environment variable is required in production. \

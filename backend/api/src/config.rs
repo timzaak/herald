@@ -295,17 +295,23 @@ impl ApiConfig {
             return Ok(());
         };
         let trimmed = value.trim();
-        if trimmed.is_empty() || (trimmed.len() >= min_len && !Self::is_placeholder_secret(trimmed))
-        {
+        // An explicitly-set-but-empty value is only acceptable for secrets
+        // whose consumers fail closed on empty (unset_ok). For credentials
+        // that would otherwise be seeded as a usable empty secret (e.g.
+        // ADMIN_PASSWORD) it must be rejected.
+        if trimmed.is_empty() {
+            if unset_ok {
+                return Ok(());
+            }
+            anyhow::bail!(
+                "Configuration error: production {name} must be a non-empty non-placeholder {kind} of at least {min_len} characters"
+            );
+        }
+        if trimmed.len() >= min_len && !Self::is_placeholder_secret(trimmed) {
             return Ok(());
         }
         anyhow::bail!(
-            "Configuration error: production {name} must be {}a non-placeholder {kind} of at least {min_len} characters",
-            if unset_ok {
-                "unset (fail-closed) or "
-            } else {
-                ""
-            }
+            "Configuration error: production {name} must be a non-placeholder {kind} of at least {min_len} characters"
         );
     }
 

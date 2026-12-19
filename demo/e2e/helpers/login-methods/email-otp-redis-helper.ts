@@ -2,16 +2,15 @@
  * Email-OTP Redis Helper for Demo Tests
  *
  * Provides Redis-level functions to read back the one-time login code written
- * by `email_otp::send`. The backend stores the code in Redis as PLAINTEXT
- * (design email-otp-login §4.5 / §5.4 — amended: plaintext rather than hashed,
- * consistent with the password-reset code persisted in the
- * `email_verification_code` table and with the session tokens in the same
- * Redis). The demo environment does not expose a readable mailbox, so the E2E
- * flow reads the code directly from Redis to complete the OTP login UI.
+ * by `email_otp::send`. The backend stores the code ONLY as its sha256 digest
+ * (production `hash_otp_code`) so a Redis leak yields nothing redeemable; the
+ * raw code is mirrored under the non-production debug companion key
+ * (`emailotp:{realm}:{digest}:debug`) that production never writes. The demo
+ * environment does not expose a readable mailbox, so the E2E flow reads the
+ * raw code from that debug key to complete the OTP login UI.
  *
  * The key derivation (`emailotp:{realm_id}:{sha256(normalize_email(email))}`)
- * and the `StoredOtp` JSON shape (`{ code, attempts, max_attempts }`) are
- * reproduced EXACTLY from the backend — verified against
+ * is reproduced EXACTLY from the backend — verified against
  * `backend/api-auth/src/email_otp.rs` (`otp_redis_key` / `normalize_email` /
  * `StoredOtp`) and the test reference
  * `backend/api/src/tests/helpers/otp_helpers.rs`. Any drift here breaks the
@@ -71,25 +70,17 @@ export async function getLatestOtpCode(
   email: string
 ): Promise<string | null> {
   const key = otpRedisKey(realmId, email)
-  const raw = await redisClient.get(key)
+  // The stored record carries only the sha256 digest of the code; the raw
+  // code is mirrored (non-production only) under the debug companion key.
+  const raw = await redisClient.get(`${key}:debug`)
 
   if (!raw) {
     console.log(`[EmailOtp Redis Helper] No OTP code found for ${email} in realm ${realmId}`)
     return null
   }
 
-  try {
-    const stored = JSON.parse(raw) as { code: string; attempts: number; max_attempts: number }
-    console.log(
-      `[EmailOtp Redis Helper] Found OTP code for ${email} in realm ${realmId} (attempts=${stored.attempts})`
-    )
-    return stored.code
-  } catch {
-    console.log(
-      `[EmailOtp Redis Helper] Failed to parse OTP payload for ${email} in realm ${realmId}`
-    )
-    return null
-  }
+  console.log(`[EmailOtp Redis Helper] Found OTP code for ${email} in realm ${realmId}`)
+  return raw
 }
 
 /**
@@ -105,7 +96,7 @@ export async function getLatestOtpCode(
  */
 export async function clearOtpCode(realmId: string, email: string): Promise<void> {
   const key = otpRedisKey(realmId, email)
-  await redisClient.del(key)
+  await redisClient.del(key, `${key}:debug`)
   console.log(`[EmailOtp Redis Helper] Cleared OTP code for ${email} in realm ${realmId}`)
 }
 

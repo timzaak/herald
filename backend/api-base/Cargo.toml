@@ -22,6 +22,9 @@ redis = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 ipnetwork = { workspace = true }
+# OTP at-rest digests (`hash_otp_code` in auth::util)
+sha2 = { workspace = true }
+hex = { workspace = true }
 
 [build-dependencies]
 # Fetches the disposable-email blocklist at build time (see build.rs)

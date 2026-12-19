@@ -1,3 +1,4 @@
+use herald_api_base::application::http::auth::util::hash_otp_code;
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::client::entities::ClientApp;
@@ -21,8 +22,12 @@ pub(crate) struct MailflowState {
     pub flow_type: MailflowType,
 }
 
+/// The mailflow row is keyed by the sha256 digest of the code, never the raw
+/// code: the code unlocks an unauthenticated password change, so a Redis
+/// dump must not yield anything redeemable. Store and load both derive the
+/// key through here, so the two sides cannot drift.
 fn key(code: &str) -> String {
-    format!("mailflow:{code}")
+    format!("mailflow:{}", hash_otp_code(code))
 }
 
 pub(crate) async fn require_enabled_client(

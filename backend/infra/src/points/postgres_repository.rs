@@ -26,6 +26,7 @@ use herald_domain::points::{
     },
     errors::PointsErrorExt,
     expiration_service::ExpirationSummary,
+    grant_schedule::checked_expiration,
     ports::{
         AvailableBalancesWithExpiry, LedgerFilters, LedgerUpdate, PointsRepository, ReclaimLocator,
         TopupRefundRevokeOutcome, TopupRefundRevokeRequest, TransactionFilters, WalletDelta,
@@ -1196,7 +1197,21 @@ impl PostgresPointsRepository {
                     // safe (overspend invariant over correctness).
                     return Ok(0);
                 }
-                let window_start = now - chrono::Duration::seconds(window.window_seconds);
+                let window_start = chrono::Duration::try_seconds(window.window_seconds)
+                    .ok_or_else(|| {
+                        CoreError::BadRequest(format!(
+                            "quota window_seconds {} is out of range",
+                            window.window_seconds
+                        ))
+                    })
+                    .and_then(|delta| {
+                        now.checked_sub_signed(delta).ok_or_else(|| {
+                            CoreError::BadRequest(format!(
+                                "quota window_seconds {} overflows the window start",
+                                window.window_seconds
+                            ))
+                        })
+                    })?;
                 // Reuse the window-aggregation SQL text in-tx.
                 let used: i64 = sqlx::query_scalar(
                     r#"
@@ -1682,10 +1697,6 @@ impl PostgresPointsRepository {
         Ok(())
     }
 
-    // ===================================================================
-    // Multi-rule distribution executor (atomic + idempotent + replay)
-    // ===================================================================
-
     /// Validate a target bucket exists, belongs to the realm and is enabled.
     /// Disabled or cross-realm buckets fail the whole event (all-or-nothing).
     async fn bucket_enabled_in_realm_in_tx(
@@ -2146,7 +2157,7 @@ impl PostgresPointsRepository {
                         // grant record + transaction. The first ledger is folded
                         // into the Schedule result (not emitted as Fixed).
                         let schedule_id = Uuid::now_v7();
-                        let expires_at = period_type.calculate_expiration(now, *validity_days);
+                        let expires_at = period_type.calculate_expiration(now, *validity_days)?;
                         let first_ledger = Self::write_rule_ledger_in_tx(
                             tx,
                             event_id,
@@ -2215,7 +2226,7 @@ impl PostgresPointsRepository {
                     } else {
                         // Plain fixed grant: ledger + transaction. Result is a
                         // Fixed carrying the ledger id.
-                        let expires_at = Self::fixed_expires_at(*validity_days, credit_type);
+                        let expires_at = Self::fixed_expires_at(*validity_days, credit_type)?;
                         let ledger = Self::write_rule_ledger_in_tx(
                             tx,
                             event_id,
@@ -2330,7 +2341,7 @@ impl PostgresPointsRepository {
         let granted_periods: i64 = row.get("granted_periods");
         let max_periods: Option<i64> = row.get("max_periods");
         let period_number = granted_periods + 1;
-        let expires_at = period_type.calculate_expiration(event.effective_from, validity_days);
+        let expires_at = period_type.calculate_expiration(event.effective_from, validity_days)?;
 
         let ledger = Self::write_rule_ledger_in_tx(
             tx,
@@ -2395,18 +2406,20 @@ impl PostgresPointsRepository {
     /// ⟺ permanent (None). RegistrationCredit is enforced permanent at the
     /// rule-validation layer (points PRD §4.1); this guard is defense in
     /// depth so no write path can ever expire it.
+    ///
+    /// Checked arithmetic: a persisted pre-bound unbounded validity_days
+    /// fails the grant instead of panicking the shared process.
     fn fixed_expires_at(
         validity_days: i64,
         credit_type: CreditType,
-    ) -> Option<chrono::DateTime<chrono::Utc>> {
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, CoreError> {
         if credit_type == CreditType::RegistrationCredit {
-            return None;
+            return Ok(None);
         }
         if validity_days == 0 {
-            None
-        } else {
-            Some(chrono::Utc::now() + chrono::Duration::days(validity_days))
+            return Ok(None);
         }
+        checked_expiration(chrono::Utc::now(), validity_days).map(Some)
     }
 
     /// Write a rule-attributed ledger row + ensure its wallet exists + advance

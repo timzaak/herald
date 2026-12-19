@@ -12,6 +12,7 @@ license.workspace = true
 herald-sdk = { path = "../../sdk/rust" }
 herald-test-support = { path = "../test-support" }
 herald-core = { path = "../core" }
+herald-api-base = { path = "../api-base" }
 
 # Workspace dependencies
 tokio = { workspace = true, features = ["full"] }

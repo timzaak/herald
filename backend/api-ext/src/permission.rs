@@ -134,6 +134,17 @@ pub async fn check_permission(
             message: "Permission check requires a non-empty rules array",
         })
     })?;
+    // Each rule triggers a Redis-backed permission check on the checker
+    // shared by every bearer and admin route; an unbounded array converts
+    // one ~2 MB request into tens of thousands of sequential roundtrips
+    // (no TimeoutLayer/rate limit covers this route).
+    const PERMISSION_CHECK_RULES_MAX: usize = 50;
+    if rules.len() > PERMISSION_CHECK_RULES_MAX {
+        return Err(ApiError::bad_request_json(RulesRequiredBody {
+            code: "rules_too_many",
+            message: "Permission check accepts at most 50 rules per request",
+        }));
+    }
 
     tracing::info!(
         access_token_length = req.access_token.len(),

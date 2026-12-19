@@ -67,8 +67,18 @@ impl GrantPointsInput {
         if self.reason.trim().is_empty() {
             return Err(CoreError::bad_request("reason", "Reason must not be empty"));
         }
+        // Matches the sibling free-text bounds (ConsumePointsInput.description
+        // max 500, RevokePointsInput.reason max 100): the reason is formatted
+        // into the persisted points_transactions.description, and an unbounded
+        // value accumulates ledger bloat per call.
+        if self.reason.chars().count() > 500 {
+            return Err(CoreError::bad_request(
+                "reason",
+                "Reason must be at most 500 characters",
+            ));
+        }
         if let Some(days) = self.validity_days
-            && days <= 0
+            && (days <= 0 || days > crate::common::MAX_VALIDITY_DAYS)
         {
             return Err(CoreError::bad_request(
                 "validityDays",

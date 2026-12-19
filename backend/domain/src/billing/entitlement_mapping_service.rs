@@ -311,12 +311,12 @@ fn validate_non_renewing(
         return Ok(());
     }
     match service_duration_days {
-        Some(days) if days >= 1 => {}
+        Some(days) if (1..=crate::common::MAX_VALIDITY_DAYS).contains(&days) => {}
         _ => {
-            return Err(CoreError::BadRequest(
-                "service_duration_days is required and must be >= 1 for non_renewing billing_type"
-                    .to_string(),
-            ));
+            return Err(CoreError::BadRequest(format!(
+                "service_duration_days is required and must be >= 1 and <= {} for non_renewing billing_type",
+                crate::common::MAX_VALIDITY_DAYS
+            )));
         }
     }
     if !billing_period.unwrap_or("").is_empty() {

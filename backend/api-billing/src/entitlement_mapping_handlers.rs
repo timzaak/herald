@@ -30,6 +30,7 @@ use herald_core::domain::billing::{
     validate_provider_billing_type,
 };
 use herald_core::domain::common::entities::app_errors::CoreError;
+use herald_core::domain::common::limits::{MAX_VALIDITY_DAYS, MAX_WINDOW_SECONDS};
 use herald_core::domain::points::derive_window_key;
 use herald_core::domain::points::entities::QuotaWindow;
 use herald_core::domain::points::{
@@ -230,10 +231,10 @@ fn rule_write_to_upsert(write: PointDistributionRuleWrite) -> Result<RuleUpsert,
                 ));
             }
             let validity_days = write.validity_days.unwrap_or(0);
-            if validity_days < 0 {
+            if !(0..=MAX_VALIDITY_DAYS).contains(&validity_days) {
                 return Err(invalid_rule_field(
                     "invalid_distribution_policy",
-                    "validity_days must be >= 0",
+                    format!("validity_days must be >= 0 and <= {MAX_VALIDITY_DAYS}"),
                     rule_id,
                     "validityDays",
                 ));
@@ -282,10 +283,12 @@ fn rule_write_to_upsert(write: PointDistributionRuleWrite) -> Result<RuleUpsert,
             }
             let mut windows = Vec::with_capacity(windows_in.len());
             for w in windows_in {
-                if w.window_seconds <= 0 {
+                if w.window_seconds <= 0 || w.window_seconds > MAX_WINDOW_SECONDS {
                     return Err(invalid_rule_field(
                         "invalid_distribution_policy",
-                        "quota_windows.windowSeconds must be > 0",
+                        format!(
+                            "quota_windows.windowSeconds must be > 0 and <= {MAX_WINDOW_SECONDS}"
+                        ),
                         rule_id,
                         "quotaWindows",
                     ));
@@ -735,12 +738,11 @@ pub async fn update_entitlement_mapping(
         .unwrap_or(existing.service_duration_days);
     let service_duration_days = if is_non_renewing {
         match service_duration_days {
-            Some(days) if days >= 1 => Some(days),
+            Some(days) if (1..=MAX_VALIDITY_DAYS).contains(&days) => Some(days),
             _ => {
-                return Err(ApiError::bad_request(
-                    "service_duration_days is required and must be >= 1 for non_renewing billing_type"
-                        .to_string(),
-                ));
+                return Err(ApiError::bad_request(format!(
+                    "service_duration_days is required and must be >= 1 and <= {MAX_VALIDITY_DAYS} for non_renewing billing_type"
+                )));
             }
         }
     } else {

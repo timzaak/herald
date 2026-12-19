@@ -15,9 +15,10 @@ use validator::Validate;
 
 use crate::admin::admin_users::types::ErrorResponse;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, OtpRecord, SmsOtpFailure, claim_sms_otp_code, is_sms_configured,
+    ClientIp, OtpRecord, SmsOtpFailure, claim_sms_otp_code, hash_otp_code, is_sms_configured,
     load_phone_login_settings, map_sms_send_error, mask_phone, normalize_phone, now_epoch_ms,
-    phone_in_use_conflict, rate_limit_hit, store_otp_record, user_agent_from_headers,
+    phone_in_use_conflict, rate_limit_hit, store_otp_debug_echo, store_otp_record,
+    user_agent_from_headers,
 };
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
@@ -271,16 +272,25 @@ pub async fn admin_user_phone_rebind_send(
             .map_err(|_| ApiError::internal("Redis connection error"))?;
         let pending = AdminRebindPending {
             new_phone: e164.clone(),
-            code: code.clone(),
+            code: hash_otp_code(&code),
             max_attempts: SMS_OTP_MAX_ATTEMPTS,
             expires_at_ms: now_epoch_ms() + SMS_OTP_CODE_TTL_SECONDS * 1000,
         };
+        let key = pending_key(&realm_id, user_id);
         store_otp_record(
             &mut conn,
-            &pending_key(&realm_id, user_id),
+            &key,
             &pending_attempts_key(&realm_id, user_id),
             &pending,
             SMS_OTP_CODE_TTL_SECONDS,
+        )
+        .await?;
+        store_otp_debug_echo(
+            &mut conn,
+            &key,
+            &code,
+            SMS_OTP_CODE_TTL_SECONDS,
+            &state.app_env,
         )
         .await?;
     }

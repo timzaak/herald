@@ -8,6 +8,9 @@ env:
   RUSTC_WRAPPER: ""
   CARGO_BUILD_RUSTC_WRAPPER: ""
 
+permissions:
+  contents: read
+
 jobs:
   demo-e2e:
     name: Demo E2E

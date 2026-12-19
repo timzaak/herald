@@ -663,7 +663,6 @@ impl IapReconciliationJob {
             None => return Ok(stats),
         };
 
-        // --- Pass 1: subscription lifecycle refresh --------------------------
         let mut page: u64 = 1;
         loop {
             let (subs, _total) = sqlx_client_list_active_google_subscriptions(
@@ -741,7 +740,6 @@ impl IapReconciliationJob {
             page += 1;
         }
 
-        // --- Pass 2: voided purchases (refund / chargeback) ------------------
         let lookback_secs = self.google_interval_secs.max(GOOGLE_VOIDED_LOOKBACK_SECS);
         let since = Utc::now() - Duration::seconds(lookback_secs * LOOKBACK_OVERLAP_FACTOR);
 
@@ -808,10 +806,6 @@ impl IapReconciliationJob {
         Ok(stats)
     }
 }
-
-// ============================================================================
-// Per-realm client construction
-// ============================================================================
 
 /// Build the per-realm Apple Server API client. Returns `None` (skip realm)
 /// when the configured-signal row was present but individual keys are missing
@@ -952,10 +946,6 @@ fn build_google_client(
     };
     Ok(Some((client, auth, package_name.clone())))
 }
-
-// ============================================================================
-// Google subscription state-change mapping (pure helpers — unit-tested)
-// ============================================================================
 
 /// Map a polled Google subscription state to a `(event_type, payload)` pair
 /// when the state has changed relative to Herald's stored subscription. Returns
@@ -1112,10 +1102,6 @@ fn google_state_to_herald_status(state: &str) -> String {
     .to_string()
 }
 
-// ============================================================================
-// Stored-row helpers
-// ============================================================================
-
 /// A Herald subscription row projected into the minimal fields the Google poll
 /// needs to detect state changes. Kept separate from the domain `Subscription`
 /// to avoid pulling the full entity into the worker's hot loop.
@@ -1203,7 +1189,7 @@ async fn sqlx_client_list_active_google_subscriptions(
 /// + Send>`). `std::panic` payloads are typically `&'static str` or `String`;
 /// anything else falls back to a generic placeholder so the resulting
 /// `anyhow::Error` is always human-readable.
-fn panic_payload_downcast(payload: &Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn panic_payload_downcast(payload: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&'static str>() {
         return (*s).to_string();
     }
@@ -1212,10 +1198,6 @@ fn panic_payload_downcast(payload: &Box<dyn std::any::Any + Send>) -> String {
     }
     "<non-string panic payload>".to_string()
 }
-
-// ============================================================================
-// Internal structs
-// ============================================================================
 
 struct IapRealmConfig {
     realm_id: String,

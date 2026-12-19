@@ -738,8 +738,9 @@ pub async fn is_sms_configured(state: &AppState, realm_id: &str) -> Result<bool,
 // Shared by the login, bind and admin-rebind OTP families: the claim
 // protocol and constant-time comparison must exist exactly once.
 
-/// Stored SMS OTP payload (Redis JSON): plaintext code in the same trust
-/// zone as session tokens; attempts live in a separate INCR key.
+/// Stored SMS OTP payload (Redis JSON): `code` holds the sha256 digest
+/// (`hash_otp_code`) so a Redis leak yields nothing redeemable. Attempts
+/// live in a separate INCR key.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct StoredOtp {
     pub code: String,
@@ -773,6 +774,51 @@ pub fn now_epoch_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+/// One-way at-rest representation for OTP codes: the sha256 hex digest.
+/// Producers store `hash_otp_code(code)`; claim paths hash the presented
+/// code and compare digests, so a Redis read-only leak exposes nothing
+/// directly redeemable.
+pub fn hash_otp_code(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(code.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Debug companion key for an OTP record key
+/// (`emailotp:…:debug` / `smsotp:…:debug`). Non-production send paths mirror
+/// the raw code here so demo/E2E suites without a readable mailbox can
+/// complete OTP flows; production never writes it, and claim paths delete
+/// it together with the real key.
+pub fn otp_debug_key(key: &str) -> String {
+    format!("{key}:debug")
+}
+
+/// Mirror the raw OTP code under [`otp_debug_key`]. No-op in production:
+/// the raw code must never reach the production Redis keyspace, so the
+/// environment check lives here instead of at every send path.
+///
+/// The echo is a demo/E2E convenience only: by the time it is written the
+/// redeemable (digest) record is already stored, so an echo write failure
+/// must not fail the send — degrade to a warn instead.
+pub async fn store_otp_debug_echo(
+    conn: &mut redis::aio::ConnectionManager,
+    key: &str,
+    code: &str,
+    ttl_secs: u64,
+    app_env: &str,
+) -> Result<(), ApiError> {
+    if herald_core::config::is_production(app_env) {
+        return Ok(());
+    }
+    use redis::AsyncCommands;
+    let echo: Result<(), _> = conn.set_ex(otp_debug_key(key), code, ttl_secs).await;
+    if let Err(e) = echo {
+        tracing::warn!(error = %e, "Failed to store OTP debug echo in Redis");
+    }
+    Ok(())
 }
 
 /// Constant-time comparison; every SMS OTP code check must go through this,
@@ -822,12 +868,16 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
         tracing::error!(error = %e, "Redis operation error in SMS OTP claim");
         ApiError::internal("Redis operation error")
     };
-    let (stored_raw, _deleted): (Option<String>, i64) = redis::pipe()
+    let (stored_raw, _deleted, _debug_deleted): (Option<String>, i64, i64) = redis::pipe()
         .atomic()
         .cmd("GET")
         .arg(key)
         .cmd("DEL")
         .arg(key)
+        // Drop the non-production debug echo with the record so the raw code
+        // never outlives the consumable it mirrors.
+        .cmd("DEL")
+        .arg(otp_debug_key(key))
         .query_async(conn)
         .await
         .map_err(redis_err)?;
@@ -839,7 +889,7 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
         ApiError::internal("Redis operation error")
     })?;
 
-    if constant_time_eq(code, stored.code()) {
+    if constant_time_eq(&hash_otp_code(code), stored.code()) {
         let _: () = conn.del(attempts_key).await.map_err(redis_err)?;
         return Ok(Ok(stored));
     }
@@ -910,7 +960,7 @@ pub async fn store_sms_otp_code(
     code: &str,
 ) -> Result<(), ApiError> {
     let record = StoredOtp {
-        code: code.to_string(),
+        code: hash_otp_code(code),
         max_attempts: herald_core::domain::security_constants::SMS_OTP_MAX_ATTEMPTS,
         expires_at_ms: now_epoch_ms()
             + herald_core::domain::security_constants::SMS_OTP_CODE_TTL_SECONDS * 1000,
@@ -1134,10 +1184,10 @@ pub async fn require_permission(
 mod sms_otp_tests {
     use super::*;
 
-    // WHY: the stored JSON is a live wire format — a serde rename or a switch
-    // to a hashed code would invalidate every in-flight stored code.
+    // WHY: the stored JSON is a live wire format — a serde rename would
+    // invalidate every in-flight stored code.
     #[test]
-    fn stored_otp_round_trips_plaintext_code() {
+    fn stored_otp_round_trips_code_field() {
         let stored = StoredOtp {
             code: "123456".to_string(),
             max_attempts: 5,
@@ -1146,7 +1196,7 @@ mod sms_otp_tests {
         let json = serde_json::to_string(&stored).unwrap();
         assert!(
             json.contains("\"code\":\"123456\""),
-            "stored JSON must carry the plaintext code; got {json}"
+            "stored JSON must carry the code field verbatim; got {json}"
         );
         let back: StoredOtp = serde_json::from_str(&json).unwrap();
         assert_eq!(back.code, "123456");

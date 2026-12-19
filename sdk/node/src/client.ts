@@ -197,6 +197,8 @@ export class HeraldClient {
    * Check whether a user (identified by their browser access token) is allowed
    * an action. Results are cached per exact request for the client's TTL;
    * a token not checked for over 5 minutes has its cache invalidated first.
+   * At most 50 rules per request (the backend rejects more with a 400
+   * `rules_too_many`).
    */
   async checkPermission(req: PermissionCheckRequest): Promise<PermissionCheckResponse> {
     if (this.isTokenExpired(req.accessToken)) {
@@ -348,8 +350,8 @@ export class HeraldClient {
   }
 
   /** Grant points to a user. `bucketId` is REQUIRED: every grant must target
-   * an explicit Credit Bucket. `reason` must be non-empty; `validityDays`
-   * omitted means permanent. */
+   * an explicit Credit Bucket. `reason` must be non-empty and at most 500
+   * characters; `validityDays` omitted means permanent. */
   grantPoints(
     realmId: string,
     userId: string,

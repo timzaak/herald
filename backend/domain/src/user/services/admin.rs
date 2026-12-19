@@ -1008,9 +1008,11 @@ where
         }
 
         // Target realm boundary: a realm admin must not be able to delete
-        // another realm's user by id.
+        // another realm's user by id. Deleted(3) is refused too — the
+        // anonymized tombstone is the compliance record; erasing it would
+        // destroy the record (docs/prd/core/users.md §4.2).
         if let Err(e) =
-            require_target_user_in_realm(&*self.user_repository, realm_id, user_id).await
+            require_target_user_not_deleted(&*self.user_repository, realm_id, user_id).await
         {
             self.record_user_audit(
                 &ctx,
@@ -1019,10 +1021,10 @@ where
                 user_id.to_string(),
                 None,
                 AuditResult::Failure,
-                Some(if matches!(e, UserAdminError::UserNotFound(_)) {
-                    "user_not_found"
-                } else {
-                    "fetch_target_user_failed"
+                Some(match &e {
+                    UserAdminError::UserNotFound(_) => "user_not_found",
+                    UserAdminError::UserDeleted(_) => "user_deleted",
+                    _ => "fetch_target_user_failed",
                 }),
             )
             .await;
@@ -1408,6 +1410,34 @@ where
         }
 
         require_target_user_not_deleted(&*self.user_repository, realm_id, user_id).await?;
+
+        // Privilege parity guard: the bound phone is a login credential (SMS
+        // OTP resolves it to a full session), so rebinding is a
+        // credential-takeover operation of the same class as password reset —
+        // a delegated admin holding only `users.manage` must not take over a
+        // higher-privileged account via phone rebind.
+        if let Err(e) = require_target_privilege_parity(
+            &*self.user_role_repository,
+            &*self.role_policy_repository,
+            &*self.permission_checker,
+            &identity,
+            realm_id,
+            user_id,
+        )
+        .await
+        {
+            self.record_user_audit(
+                &ctx,
+                realm_id,
+                AuditAction::PhoneAdminRebind,
+                user_id.to_string(),
+                None,
+                AuditResult::Failure,
+                Some("privilege_parity"),
+            )
+            .await;
+            return Err(e);
+        }
 
         let old_phone = self
             .user_repository

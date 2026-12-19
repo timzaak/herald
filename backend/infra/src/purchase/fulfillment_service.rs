@@ -500,7 +500,19 @@ where
                 "fulfill_subscription_shape is for subscription-shape billing types only"
             ),
         };
-        let period_end = now + chrono::Duration::days(period_days);
+        // Checked arithmetic: a persisted pre-bound unbounded
+        // service_duration_days must fail the fulfillment (worker
+        // retry/tombstone) instead of panicking the shared process.
+        let delta = chrono::Duration::try_days(period_days).ok_or_else(|| {
+            CoreError::BadRequest(format!(
+                "service_duration_days {period_days} is out of range"
+            ))
+        })?;
+        let period_end = now.checked_add_signed(delta).ok_or_else(|| {
+            CoreError::BadRequest(format!(
+                "service_duration_days {period_days} overflows the period end date"
+            ))
+        })?;
         // NonRenewing stamps `cancel_at = period_end` to express "will not renew
         // because there is no auto-renewal to flip off.
         let cancel_at = matches!(billing_type, BillingType::NonRenewing).then_some(period_end);

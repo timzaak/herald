@@ -69,7 +69,8 @@ export const invoiceCreateFormSchema = z.object({
   currency: z.string().min(3).max(3).default('CNY'),
   lineItems: z
     .array(invoiceLineItemSchema)
-    .min(1, { error: () => m['billing.invoice_validation_min_line_items']() }),
+    .min(1, { error: () => m['billing.invoice_validation_min_line_items']() })
+    .max(200, { error: () => m['billing.invoice_validation_max_line_items']() }),
   discountMode: discountModeSchema,
   discountValue: numericStringSchema,
   taxMode: taxModeSchema,
@@ -118,7 +119,8 @@ export const invoiceEditFormSchema = z.object({
     .min(1, { error: () => m['billing.invoice_validation_seller_tax_id_required']() }),
   lineItems: z
     .array(invoiceLineItemSchema)
-    .min(1, { error: () => m['billing.invoice_validation_min_line_items']() }),
+    .min(1, { error: () => m['billing.invoice_validation_min_line_items']() })
+    .max(200, { error: () => m['billing.invoice_validation_max_line_items']() }),
   discountMode: discountModeSchema,
   discountValue: numericStringSchema,
   taxMode: taxModeSchema,

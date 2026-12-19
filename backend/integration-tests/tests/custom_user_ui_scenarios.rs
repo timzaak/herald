@@ -113,8 +113,8 @@ fn response_data(value: &Value) -> &Value {
 /// realm's ToS and Privacy agreements via the public agreements endpoint.
 ///
 /// Mirrors the established `consent_gate_scenarios.rs` pattern: a fresh test
-/// user has no recorded consent, so the login consent gate (design §4.1:
-/// credentials → TOTP → consent → session) would otherwise return
+/// user has no recorded consent, so the login consent gate (credentials →
+/// TOTP → consent → session) would otherwise return
 /// `consentRequired: true` with no tokens. Including these summaries in the
 /// login payload's `agreements` field lets the consent gate record re-consent
 /// after credentials pass and proceed to token issuance, so `login(...)` yields
@@ -149,7 +149,7 @@ async fn fetch_current_agreements(ctx: &SchemaTestContext) -> Vec<Value> {
 
 async fn login(ctx: &SchemaTestContext, app: &TestClientApp, email: &str) -> LoginTokens {
     // Fresh test users have no recorded consent; include the current effective
-    // agreements so the consent gate (design §4.1) records re-consent and
+    // agreements so the consent gate records re-consent and
     // proceeds to token issuance. See `consent_gate_scenarios.rs` for the
     // established pattern.
     let agreements = fetch_current_agreements(ctx).await;
@@ -305,8 +305,14 @@ async fn seed_oauth_code(
 }
 
 async fn seed_mailflow(ctx: &SchemaTestContext, code: &str, client_id: &str, flow_type: &str) {
+    // Key derivation must mirror the production `mailflow::key`: the row is
+    // stored under the sha256 digest of the code (see mailflow.rs), never the
+    // raw code.
     ctx.redis_set_ex(
-        &format!("mailflow:{code}"),
+        &format!(
+            "mailflow:{}",
+            herald_api_base::application::http::auth::util::hash_otp_code(code)
+        ),
         &json!({
             "realm_id": ctx._realm_id,
             "client_app_id": client_id,
@@ -1112,8 +1118,8 @@ async fn test_custom_user_ui_verify_email_redirect(ctx: &mut SchemaTestContext) 
     .await;
     assert_eq!(fallback.status(), StatusCode::FOUND);
     let location = fallback.headers()[header::LOCATION].to_str().unwrap();
-    // The fallback uses the existing `realm_public_url` behavior (design §5.6,
-    // backward compatible): for a realm without a custom domain it yields
+    // The fallback uses the existing `realm_public_url` behavior: for a realm
+    // without a custom domain it yields
     // `{public_base_url}/{realm_id}/`. It must never reflect a request-supplied URL.
     assert_eq!(
         location,

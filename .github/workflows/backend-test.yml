@@ -10,6 +10,9 @@ env:
   RUSTC_WRAPPER: ""
   CARGO_BUILD_RUSTC_WRAPPER: ""
 
+permissions:
+  contents: read
+
 jobs:
   check-backend-changes:
     name: Check Backend Changes

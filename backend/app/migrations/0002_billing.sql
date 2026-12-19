@@ -18,6 +18,11 @@
 --     values and the dropped points_packages family never existed)
 --   - subscription.billing_type + chk_subscription_billing_type (former 0011)
 --     are inline
+--   - subscription ownership is (realm_id, user_id) (former 0010): the
+--     client_app_id column, constraint and index never existed, and
+--     uq_subscription_provider_external (payment_provider,
+--     external_subscription_id) is globally unique, replacing
+--     idx_subscription_external_provider
 --   - payment_event.next_retry_at (former 0006) is inline
 --   - provider_entitlement_mappings.granted_role_ids (former 0006) and
 --     service_duration_days + chk_pem_service_duration_days (former 0011) are
@@ -105,7 +110,6 @@ CREATE TABLE subscription (
     current_period_start TIMESTAMPTZ,
     current_period_end TIMESTAMPTZ,
     cancel_at_period_end BOOLEAN DEFAULT false,
-    client_app_id UUID UNIQUE,
     cancel_at TIMESTAMPTZ,
     -- billing_type is the snapshot of the mapping billing type taken at
     -- fulfillment time (DEC-pay_model-007), so reconciliation/views/api-ext can
@@ -115,20 +119,18 @@ CREATE TABLE subscription (
     billing_type TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_subscription_client_app UNIQUE (client_app_id),
+    CONSTRAINT uq_subscription_provider_external
+        UNIQUE (payment_provider, external_subscription_id),
     CONSTRAINT chk_subscription_billing_type
         CHECK (billing_type IN ('recurring', 'non_renewing'))
 );
 
 CREATE INDEX idx_subscription_realm_id ON subscription(realm_id);
-CREATE INDEX idx_subscription_external_provider
-    ON subscription(external_subscription_id, payment_provider);
 CREATE INDEX idx_subscription_status ON subscription(status);
 CREATE INDEX idx_subscription_entitlement_key ON subscription(entitlement_key);
-CREATE INDEX idx_subscription_client_app_id ON subscription(client_app_id);
 CREATE INDEX idx_subscription_user_id ON subscription(user_id);
 CREATE INDEX idx_subscription_realm_user_id ON subscription(realm_id, user_id);
-COMMENT ON TABLE subscription IS 'Client app subscriptions mapped to entitlement keys';
+COMMENT ON TABLE subscription IS 'User subscriptions scoped to a realm and identified by provider';
 COMMENT ON COLUMN subscription.billing_type IS
     'Billing type snapshot from the entitlement mapping at fulfillment time (DEC-pay_model-007): recurring or non_renewing';
 

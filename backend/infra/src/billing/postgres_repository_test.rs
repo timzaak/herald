@@ -1,13 +1,3 @@
-// =============================================================================
-// PostgresBillingRepository Unit Tests
-// =============================================================================
-//
-// Unit tests for PostgreSQL billing repository operations.
-// Adapted for product_reduce schema: subscription uses entitlement_key
-// instead of plan_id/tier/billing_period; Product/Plan CRUD removed.
-//
-// =============================================================================
-
 use super::*;
 use chrono::Utc;
 use futures::FutureExt;
@@ -20,10 +10,6 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use uuid::Uuid;
-
-// =============================================================================
-// Test Database Setup
-// =============================================================================
 
 struct BillingTestDb {
     db: DatabaseConnection,
@@ -116,10 +102,6 @@ fn test_realm_ids() -> Vec<&'static str> {
         "test_status_6",
     ]
 }
-
-// =============================================================================
-// Subscription Tests
-// =============================================================================
 
 macro_rules! billing_repo_test {
     ($name:ident, |$repo:ident| $body:block) => {
@@ -298,16 +280,34 @@ billing_repo_test!(test_repository_update_nonexistent_subscription, |repo| {
 billing_repo_test!(
     test_repository_multiple_subscriptions_different_realms,
     |repo| {
+        // Unique external ids: (payment_provider, external_subscription_id) is
+        // the upsert conflict key, and a conflicted re-create returns the
+        // stored row's owner — the ownership guard rejects it.
         let sub1 = repo
-            .create_subscription(test_subscription("test_realm_1"))
+            .create_subscription(
+                SubscriptionBuilder::new()
+                    .with_realm_id("test_realm_1")
+                    .with_external_subscription_id("sub_realm_1")
+                    .build(),
+            )
             .await
             .unwrap();
         let sub2 = repo
-            .create_subscription(test_subscription("test_realm_2"))
+            .create_subscription(
+                SubscriptionBuilder::new()
+                    .with_realm_id("test_realm_2")
+                    .with_external_subscription_id("sub_realm_2")
+                    .build(),
+            )
             .await
             .unwrap();
         let sub3 = repo
-            .create_subscription(test_subscription("test_realm_3"))
+            .create_subscription(
+                SubscriptionBuilder::new()
+                    .with_realm_id("test_realm_3")
+                    .with_external_subscription_id("sub_realm_3")
+                    .build(),
+            )
             .await
             .unwrap();
 
@@ -350,8 +350,13 @@ billing_repo_test!(test_repository_subscription_all_statuses, |repo| {
 
     for (i, status) in statuses.iter().enumerate() {
         let realm_id = format!("test_status_{}", i);
+        // Unique external id per build: (payment_provider,
+        // external_subscription_id) is the upsert conflict key, and a
+        // conflicted re-create returns the stored row's owner — the
+        // ownership guard rejects it.
         let sub = SubscriptionBuilder::new()
-            .with_realm_id(realm_id)
+            .with_realm_id(&realm_id)
+            .with_external_subscription_id(format!("sub_status_{i}"))
             .with_status(*status)
             .build();
 
@@ -359,10 +364,6 @@ billing_repo_test!(test_repository_subscription_all_statuses, |repo| {
         assert_subscription_status(&created, *status);
     }
 });
-
-// =============================================================================
-// Payment Event Tests
-// =============================================================================
 
 billing_repo_test!(test_repository_create_payment_event, |repo| {
     let event = test_payment_event("test_create_event", "evt_create123");

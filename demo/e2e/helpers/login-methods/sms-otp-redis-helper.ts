@@ -88,25 +88,25 @@ async function injectCodeAtKeys(
   code: string,
   ttlSecs: number
 ): Promise<void> {
+  // Production `store_sms_otp_code` stores the sha256 DIGEST of the code
+  // (the verify handler hashes the presented code and compares digests), so
+  // the injected record must carry the digest, not the raw code. The raw
+  // code is mirrored under the non-production debug companion key
+  // (`{code_key}:debug`) for read-back assertions — the same companion key
+  // the production send handlers write in non-production environments.
   const stored: StoredSmsOtp = {
-    code,
+    code: createHash('sha256').update(code).digest('hex'),
     max_attempts: SMS_OTP_MAX_ATTEMPTS,
     expires_at_ms: Date.now() + ttlSecs * 1000,
   }
   await redisClient.set(key, JSON.stringify(stored), 'EX', ttlSecs)
+  await redisClient.set(`${key}:debug`, code, 'EX', ttlSecs)
   await redisClient.del(attemptsKey)
 }
 
-/** Parse the StoredOtp JSON at `key`, or null when absent/unparseable. */
+/** Read the raw code from the debug companion key, or null when absent. */
 async function readCodeAtKey(key: string): Promise<string | null> {
-  const raw = await redisClient.get(key)
-  if (!raw) return null
-  try {
-    const stored = JSON.parse(raw) as StoredSmsOtp
-    return stored.code
-  } catch {
-    return null
-  }
+  return redisClient.get(`${key}:debug`)
 }
 
 /**
@@ -179,20 +179,22 @@ export async function getSmsBindCode(
   return readCodeAtKey(bindOtpKey(realmId, userId, toE164(phone)))
 }
 
-/** Delete the login-family code + counter keys (test cleanup). */
+/** Delete the login-family code + counter + debug-echo keys (test cleanup). */
 export async function clearSmsLoginCode(realmId: string, phone: string): Promise<void> {
   const e164 = toE164(phone)
-  await redisClient.del(loginOtpKey(realmId, e164), loginAttemptsKey(realmId, e164))
+  const key = loginOtpKey(realmId, e164)
+  await redisClient.del(key, loginAttemptsKey(realmId, e164), `${key}:debug`)
 }
 
-/** Delete the bind-family code + counter keys (test cleanup). */
+/** Delete the bind-family code + counter + debug-echo keys (test cleanup). */
 export async function clearSmsBindCode(
   realmId: string,
   userId: string,
   phone: string
 ): Promise<void> {
   const e164 = toE164(phone)
-  await redisClient.del(bindOtpKey(realmId, userId, e164), bindAttemptsKey(realmId, userId, e164))
+  const key = bindOtpKey(realmId, userId, e164)
+  await redisClient.del(key, bindAttemptsKey(realmId, userId, e164), `${key}:debug`)
 }
 
 /**

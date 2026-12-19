@@ -4,7 +4,6 @@
 pub const DEFAULT_OAUTH_CODE_TTL_SECONDS: u64 = 600;
 pub const DEFAULT_LOGIN_CHALLENGE_TTL_SECONDS: u64 = 300;
 
-// --- TOTP ---
 pub const TOTP_MAX_FAILURES: i64 = 5;
 pub const TOTP_LOCKOUT_SECONDS: u64 = 900;
 /// One-time-code replay window for the shared `totp:last_code:{user}` Redis
@@ -12,7 +11,6 @@ pub const TOTP_LOCKOUT_SECONDS: u64 = 900;
 /// previous-step codes age out while same-step replays stay blocked.
 pub const TOTP_REPLAY_WINDOW_SECONDS: u64 = 120;
 
-// --- Email OTP (design email-otp-login §4.5) ---
 /// Maximum verification attempts before a code is invalidated and must be
 /// re-sent. Matches `StoredOtp.max_attempts` written by the send handler.
 pub const OTP_MAX_ATTEMPTS: i64 = 5;
@@ -62,7 +60,6 @@ pub fn unified_sms_budget_key(realm_id: &str, e164: &str) -> String {
     format!("rl:sms:send:realm:{realm_id}:phone:{e164}")
 }
 
-// --- Rate limits: (max_requests, window_seconds) ---
 /// Per-IP ceiling for the login entrances (password / LDAP / passkey).
 /// Matches the 30/min family of the other unauthenticated entrances
 /// (/authorize, /token, discovery) so an office NAT's morning login burst
@@ -93,7 +90,6 @@ pub const CHANGE_EMAIL_REQUEST_IP_RATE_LIMIT: (i64, usize) = (1, 120);
 pub const CHANGE_EMAIL_REQUEST_EMAIL_RATE_LIMIT: (i64, usize) = (1, 120);
 pub const CHANGE_EMAIL_CONFIRM_IP_RATE_LIMIT: (i64, usize) = (5, 60);
 
-// --- Self-service realm signup (design realm-create §4.1 / §5.1) ---
 /// Same-IP 24h cap on self-service realm provisioning. The counter is
 /// incremented after validation + human verification pass, before
 /// `create_realm`, and is not rolled back on provisioning failure.
@@ -123,11 +119,9 @@ pub const PASSKEY_USER_RATE_LIMIT: (i64, usize) = (5, 60);
 /// signature validity.
 pub const WECHAT_WEBHOOK_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 
-// --- Browser refresh token TTL ---
 pub const BROWSER_REFRESH_ABSOLUTE_TTL_MIN_SECONDS: i32 = 86_400;
 pub const BROWSER_REFRESH_ABSOLUTE_TTL_MAX_SECONDS: i32 = 7_776_000;
 
-// --- Password ---
 /// bcrypt cost factor. Kept in sync with `bcrypt::DEFAULT_COST` so the
 /// single centralized constant is the source of truth for all hashing
 /// call sites (do not call `bcrypt::DEFAULT_COST` directly).
@@ -140,13 +134,11 @@ pub const DEFAULT_BCRYPT_COST: u32 = 12;
 /// user-enumeration oracle even when the error messages are identical.
 pub const DUMMY_BCRYPT_HASH: &str = "$2b$12$B2i4fbJ4ISySJJSPyi13iu4.LRUsShzTJ1o/EQfjfk8VAgFYtv99K";
 
-// --- Email verification links (email_verification_code table) ---
 /// TTL of emailed verify-email / reset-password / change-email codes
 /// (seconds). Rows older than this are treated as invalid at lookup time —
 /// an emailed link must not stay usable forever.
 pub const EMAIL_VERIFICATION_CODE_TTL_SECONDS: u64 = 1800;
 
-// --- LDAP directory login (design support-ldap §8, D2-7) ---
 /// TCP/TLS connection establishment timeout for the LDAP directory adapter.
 /// Bounded so an unreachable directory fails fast instead of hanging the
 /// login request.
@@ -157,11 +149,9 @@ pub const LDAP_CONNECT_TIMEOUT_SECONDS: u64 = 5;
 /// workers on a slow directory.
 pub const LDAP_TIMEOUT_SECONDS: u64 = 10;
 
-// --- HTTP ---
 pub const DEFAULT_HTTP_CLIENT_TIMEOUT_SECS: u64 = 30;
 pub const DEFAULT_HTTP_CLIENT_CONNECT_TIMEOUT_SECS: u64 = 10;
 
-// --- OAuth ---
 pub const OAUTH_STATE_TTL_SECONDS: u64 = 300;
 pub const OAUTH_STATE_VALIDATION_TIMEOUT_SECONDS: i64 = 300;
 
@@ -184,17 +174,14 @@ pub const OAUTH_TOKEN_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 pub const MCP_CLIENT_REGISTRATION_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 pub const DEVICE_AUTHORIZE_IP_RATE_LIMIT: (i64, usize) = (10, 60);
 
-// --- JWT ---
 pub const DEFAULT_JWT_EXPIRATION_SECONDS: i64 = 7 * 24 * 60 * 60;
 
-// --- Device Code ---
 pub const DEVICE_CODE_TTL_SECONDS: u64 = 900;
 pub const DEVICE_CODE_DEFAULT_INTERVAL_SECONDS: i64 = 5;
 pub const DEVICE_CODE_SLOW_DOWN_INCREMENT_SECONDS: i64 = 5;
 pub const DEVICE_CODE_USER_CODE_LENGTH: usize = 8;
 pub const DEVICE_CODE_USER_CODE_ALPHABET: &str = "BCDFGHJKMNPQRSTVWXYZ";
 
-// --- OpenID Connect identity layer ---
 /// id_token lifetime. Short on purpose: the token only needs to cover the
 /// client's post-exchange validation window, and a short window bounds replay
 /// value without a revocation surface.
@@ -206,6 +193,12 @@ pub const OAUTH_DISCOVERY_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 pub const OAUTH_JWKS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 pub const TURNSTILE_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 pub const OAUTH_USERINFO_IP_RATE_LIMIT: (i64, usize) = (30, 60);
+/// Anonymous OTP-enablement status GETs answer before any authentication
+/// (one realm_config Postgres read each), so they carry the same per-IP cap
+/// as the sibling anonymous public GETs (discovery/JWKS/turnstile-status):
+/// they must not be probed at scale.
+pub const EMAIL_OTP_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
+pub const PHONE_LOGIN_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 /// Size bound for the optional authorize `scope`/`nonce` parameters. The
 /// values are stored verbatim in the Redis OAuth state, so without a bound
 /// they double as a Redis-storage write primitive.

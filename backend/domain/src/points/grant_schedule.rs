@@ -14,6 +14,25 @@ pub enum GrantPeriodType {
     Monthly,
 }
 
+/// Shared checked calendar arithmetic for `validity_days`-based expirations.
+/// `try_days` guards the TimeDelta range (a huge raw value must not panic
+/// inside the Duration constructor itself), `checked_add_signed` the date
+/// range; rule write paths bound `validity_days`, but persisted pre-bound
+/// rows must fail the operation instead of panicking the shared process.
+pub fn checked_expiration(
+    grant_time: DateTime<Utc>,
+    validity_days: i64,
+) -> Result<DateTime<Utc>, CoreError> {
+    let delta = Duration::try_days(validity_days).ok_or_else(|| {
+        CoreError::BadRequest(format!("validity_days {validity_days} is out of range"))
+    })?;
+    grant_time.checked_add_signed(delta).ok_or_else(|| {
+        CoreError::BadRequest(format!(
+            "validity_days {validity_days} overflows the expiration date"
+        ))
+    })
+}
+
 impl GrantPeriodType {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -59,17 +78,19 @@ impl GrantPeriodType {
     /// * `validity_days` - Number of days the points are valid (0 = permanent)
     ///
     /// # Returns
-    /// None if permanent, Some(expiration_time) otherwise
+    /// `Ok(None)` if permanent, `Ok(Some(expiration_time))` otherwise;
+    /// `Err` when the arithmetic overflows chrono's date range (rule write
+    /// paths bound `validity_days`, but persisted pre-bound rows must fail
+    /// the grant instead of panicking the shared process).
     pub fn calculate_expiration(
         &self,
         grant_time: DateTime<Utc>,
         validity_days: i64,
-    ) -> Option<DateTime<Utc>> {
+    ) -> Result<Option<DateTime<Utc>>, CoreError> {
         if validity_days == 0 {
-            None // Permanent
-        } else {
-            Some(grant_time + Duration::days(validity_days))
+            return Ok(None); // Permanent
         }
+        checked_expiration(grant_time, validity_days).map(Some)
     }
 
     /// Check if this grant type should stop after reaching max periods
@@ -153,7 +174,7 @@ impl PointsGrantSchedule {
     }
 
     /// Calculate expiration time for the next grant
-    pub fn calculate_next_expiration(&self) -> Option<DateTime<Utc>> {
+    pub fn calculate_next_expiration(&self) -> Result<Option<DateTime<Utc>>, CoreError> {
         let next_grant_time = self.calculate_next_grant_time();
         self.grant_period_type
             .calculate_expiration(next_grant_time, self.validity_days)
@@ -230,12 +251,24 @@ mod tests {
         assert!(
             GrantPeriodType::Daily
                 .calculate_expiration(now, 0)
+                .unwrap()
                 .is_none()
         );
 
         // 1 day validity
-        let exp = GrantPeriodType::Daily.calculate_expiration(now, 1).unwrap();
+        let exp = GrantPeriodType::Daily
+            .calculate_expiration(now, 1)
+            .unwrap()
+            .unwrap();
         assert_eq!(exp, now + Duration::days(1));
+
+        // Overflowing validity_days errors instead of panicking (poisoned
+        // pre-bound rows must fail the grant, not crash the process)
+        assert!(
+            GrantPeriodType::Daily
+                .calculate_expiration(now, i64::MAX)
+                .is_err()
+        );
     }
 
     #[test]

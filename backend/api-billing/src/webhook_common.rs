@@ -140,6 +140,7 @@ pub async fn revoke_payment_roles_for_source(
     user_id: Uuid,
     source_id: &str,
 ) -> Result<(), CoreError> {
+    use herald_core::domain::authorization::permission_service::PermissionService;
     use herald_core::domain::user::UserRoleRepository;
     let outcome = app_state
         .user_role_repository
@@ -175,6 +176,17 @@ pub async fn revoke_payment_roles_for_source(
             })
             .collect::<Vec<_>>();
         app_state.webhook_outbound.emit(events).await;
+        // The deleted rows no longer authorize, but the Redis role-bindings
+        // cache still serves the pre-revoke snapshot for its TTL — drop it so
+        // a fully refunded user loses the payment roles immediately instead
+        // of after up to cache_ttl::ROLE_BINDINGS seconds.
+        if let Err(error) = app_state
+            .permission_checker
+            .invalidate_user_role_cache(realm_id, &user_id.to_string())
+            .await
+        {
+            tracing::warn!(%realm_id, %user_id, %error, "failed to invalidate role cache after refund/revocation");
+        }
     }
     Ok(())
 }

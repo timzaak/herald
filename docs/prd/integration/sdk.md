@@ -25,7 +25,7 @@
 - SDK 提供 Realm 管理方法：创建、查询列表、查询详情
 - SDK 提供用户管理方法：创建、查询列表、查询详情
 - SDK 提供 Client App 管理方法：创建、查询列表、查询详情
-- SDK 积分发放方法：向指定用户显式发放积分，必须指定目标 Credit Bucket（`bucketId` 必填，缺失或非法返回 400 `grant_bucket_required`）；发放原因 `reason` 必填且非空（审计字段），有效期可设（缺省为永久有效）；数量为 1 ~ 1,000,000
+- SDK 积分发放方法：向指定用户显式发放积分，必须指定目标 Credit Bucket（`bucketId` 必填，缺失或非法返回 400 `grant_bucket_required`）；发放原因 `reason` 必填且非空、至多 500 字符（审计字段，超出返回 400），有效期可设（缺省为永久有效）；数量为 1 ~ 1,000,000
 - 后端 api-ext 模块提供对应的外部 API 端点
 - SDK 方法保持与现有风格一致：基于 reqwest、使用 API Key 认证、统一的错误处理
 - 资源管理端点要求 API Key Principal 具备对应 RBAC 权限
@@ -109,7 +109,7 @@
   - Client App：创建（返回 Client ID 和 Secret，client_secret 仅创建时返回）、列表（返回字段：id、client_id、name、enabled、created_at）、详情（返回字段：id、client_id、client_secret（仅创建时返回）、name、description、redirect_uris、enabled、created_at）（需对应权限，限本 Realm，无跨 Realm 例外）
   - 积分交易查询单笔（`get_transaction_ext`）：ext 端点，已注册到 OpenAPI 文档；另有按 external ref 查单笔交易的 ext 端点，能力定义归 points PRD（见 `docs/prd/billing/points.md` §4.1 查询与展示），不在此重复
   - Organization：创建、删除、成员新增或更新、移除、列表（含分页）、成员详情、组织级权限判定、用户的组织列表（含分页）（需对应权限，限本 Realm；规则见 `docs/prd/auth/org-authorization.md` §4.1）
-- **客户端行为**：SDK 客户端可配置 HTTP 超时（见 §2.1）；`check_permission` 的拒绝原因语义见 `docs/prd/auth/permissions.md` §4.1
+- **客户端行为**：SDK 客户端可配置 HTTP 超时（见 §2.1）；`check_permission` 的拒绝原因语义见 `docs/prd/auth/permissions.md` §4.1；`check_permission` 单次请求至多 50 条规则，超出返回 400 `rules_too_many`
 - **SDK 包差异**：webhook 验签辅助函数仅 Node SDK 提供，Rust SDK 无对应物
 
 **前端 / 交互边界:** 不适用——本 PRD 仅涉及 SDK 和后端 ext API，无前端页面变更。

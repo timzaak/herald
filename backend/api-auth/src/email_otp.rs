@@ -26,9 +26,10 @@ use uuid::Uuid;
 use validator::Validate;
 
 use herald_api_base::application::http::auth::util::{
-    ClientIp, is_email_otp_enabled, is_registration_disposable_email_blocked,
+    ClientIp, hash_otp_code, is_email_otp_enabled, is_registration_disposable_email_blocked,
     is_registration_email_domain_allowed, is_registration_enabled, load_email_otp_settings,
-    normalize_email, rate_limit_hit, user_agent_from_headers, verify_turnstile_for_client_app,
+    normalize_email, otp_debug_key, rate_limit_hit, store_otp_debug_echo, user_agent_from_headers,
+    verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::server::api_entities::ApiError;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -42,8 +43,9 @@ use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::legal::{AgreementType, ConsentSource};
 use herald_core::domain::security_constants::{
-    OTP_CODE_TTL_SECONDS, OTP_MAX_ATTEMPTS, OTP_SEND_EMAIL_RATE_LIMIT, OTP_SEND_IP_RATE_LIMIT,
-    OTP_VERIFY_EMAIL_RATE_LIMIT, OTP_VERIFY_IP_RATE_LIMIT,
+    EMAIL_OTP_STATUS_IP_RATE_LIMIT, OTP_CODE_TTL_SECONDS, OTP_MAX_ATTEMPTS,
+    OTP_SEND_EMAIL_RATE_LIMIT, OTP_SEND_IP_RATE_LIMIT, OTP_VERIFY_EMAIL_RATE_LIMIT,
+    OTP_VERIFY_IP_RATE_LIMIT,
 };
 use herald_core::domain::user::ports::{UserRepository, UserService};
 use herald_core::domain::user::value_objects::CreateUserRequest;
@@ -55,10 +57,6 @@ use herald_core::third::email::EmailService;
 use crate::browser_token::BrowserTokenResponse;
 use crate::consent_gate::AuthConsentAgreement;
 use crate::mailflow;
-
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -149,21 +147,12 @@ pub struct EmailOtpStatusResponse {
     pub enabled: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Redis storage
-// ---------------------------------------------------------------------------
-
-/// Stored OTP payload (JSON in Redis). The code is stored as plaintext so the
-/// Demo/E2E flow (which has no readable mailbox) can read it back to complete
-/// the login/auto-register verification — consistent with how the password-reset
-/// code is persisted in plaintext in the `email_verification_code` table. The
-/// session tokens live as plaintext in the *same* Redis, so hashing only this
-/// 300s one-time code would be inconsistent defense-in-depth. Failed
-/// attempts are counted in a SEPARATE Redis key (see
-/// [`otp_attempts_redis_key`]) incremented atomically via INCR — a GET/SET
-/// counter inside this JSON would let concurrent guesses each read the same
-/// snapshot and never reach `max_attempts`. `max_attempts` is snapshotted from
-/// constants at write time.
+/// Stored OTP payload (JSON in Redis). `code` holds the sha256 digest
+/// (`hash_otp_code`) so a Redis leak yields nothing redeemable; the raw code
+/// lives only in the non-production debug echo (`otp_debug_key`). Attempts
+/// are counted in a SEPARATE Redis key (see [`otp_attempts_redis_key`]) via
+/// atomic INCR — a GET/SET counter inside this JSON would let concurrent
+/// guesses each read the same snapshot and never reach `max_attempts`.
 #[derive(Serialize, Deserialize)]
 struct StoredOtp {
     code: String,
@@ -252,10 +241,6 @@ async fn ensure_email_eligible_for_registration(
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// send handler
-// ---------------------------------------------------------------------------
 
 /// Send an email OTP login code.
 ///
@@ -399,7 +384,7 @@ pub async fn send(
     // 6. Generate 6-digit code and store it with TTL.
     let code = generate_otp_code();
     let stored = StoredOtp {
-        code: code.clone(),
+        code: hash_otp_code(&code),
         max_attempts: OTP_MAX_ATTEMPTS,
         expires_at_ms: Some(now_epoch_ms() + OTP_CODE_TTL_SECONDS * 1000),
     };
@@ -426,6 +411,7 @@ pub async fn send(
             tracing::error!(error = %e, "Failed to reset OTP attempt counter");
             ApiError::internal("Redis operation error".to_string())
         })?;
+        store_otp_debug_echo(&mut conn, &key, &code, OTP_CODE_TTL_SECONDS, &state.app_env).await?;
     }
 
     // 7. Send the email through the template system (default English, like
@@ -455,10 +441,6 @@ pub async fn send(
         expires_in_seconds: OTP_CODE_TTL_SECONDS,
     }))
 }
-
-// ---------------------------------------------------------------------------
-// verify handler
-// ---------------------------------------------------------------------------
 
 /// Verify an email OTP login code and issue a session.
 ///
@@ -540,12 +522,16 @@ pub async fn verify(
         .get()
         .await
         .map_err(|_| ApiError::internal("Redis connection error".to_string()))?;
-    let (stored_raw, _deleted): (Option<String>, i64) = redis::pipe()
+    let (stored_raw, _deleted, _debug_deleted): (Option<String>, i64, i64) = redis::pipe()
         .atomic()
         .cmd("GET")
         .arg(&key)
         .cmd("DEL")
         .arg(&key)
+        // Drop the non-production debug echo with the record so the raw code
+        // never outlives the consumable it mirrors.
+        .cmd("DEL")
+        .arg(otp_debug_key(&key))
         .query_async(&mut conn)
         .await
         .map_err(|e| {
@@ -560,8 +546,8 @@ pub async fn verify(
         ApiError::internal("Redis operation error".to_string())
     })?;
 
-    // 6. Constant-time compare of the plaintext code.
-    let matches = constant_time_eq(&payload.code, &stored.code);
+    // 6. Constant-time compare of the code digest (see `hash_otp_code`).
+    let matches = constant_time_eq(&hash_otp_code(&payload.code), &stored.code);
 
     if !matches {
         // Atomic INCR on the dedicated counter key. A GET/SET rewrite of a
@@ -929,10 +915,6 @@ pub async fn verify(
     Ok(Json(BrowserTokenResponse::from(tokens)).into_response())
 }
 
-// ---------------------------------------------------------------------------
-// status handler
-// ---------------------------------------------------------------------------
-
 /// Public OTP-login enablement flag for a Realm.
 ///
 /// Reads the `email_otp` / `settings` config row. Returns `{ enabled: false }`
@@ -952,14 +934,19 @@ pub async fn verify(
 pub async fn status(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
 ) -> Result<Json<EmailOtpStatusResponse>, ApiError> {
+    rate_limit_hit(
+        &state,
+        format!("rl:email-otp-status:ip:{ip}"),
+        EMAIL_OTP_STATUS_IP_RATE_LIMIT.0,
+        EMAIL_OTP_STATUS_IP_RATE_LIMIT.1,
+    )
+    .await?;
+
     let enabled = is_email_otp_enabled(&state, &realm_id).await?;
     Ok(Json(EmailOtpStatusResponse { enabled }))
 }
-
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
 
 pub(crate) fn generate_otp_code() -> String {
     // 6-digit zero-padded code derived from the random tail of a UUIDv7 (the

@@ -1776,6 +1776,7 @@
     "invoice_validation_seller_address_required": "Seller address is required",
     "invoice_validation_seller_tax_id_required": "Tax ID is required",
     "invoice_validation_min_line_items": "At least one line item is required",
+    "invoice_validation_max_line_items": "At most 200 line items are allowed",
     "invoice_validation_due_date_required": "Due date is required",
     "invoice_validation_valid_number": "Must be a valid number",
     "invoice_validation_seller_config_name_required": "Seller name is required",

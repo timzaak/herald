@@ -11,8 +11,8 @@ use crate::tests::helpers::auth_helpers::{
 };
 use crate::tests::helpers::otp_helpers::{
     SMS_OTP_CODE_TTL_SECONDS, SMS_OTP_MAX_ATTEMPTS, enable_phone_login, inject_sms_bind_code,
-    read_sms_admin_rebind, seed_phone_login_config, seed_sms_channel_aliyun, start_aliyun_wiremock,
-    unique_cn_phone,
+    read_sms_admin_rebind, read_sms_admin_rebind_code, seed_phone_login_config,
+    seed_sms_channel_aliyun, start_aliyun_wiremock, unique_cn_phone,
 };
 use crate::tests::helpers::test_setup_helpers::{create_user_and_login, record_test_user_consent};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -625,18 +625,17 @@ async fn test_scenario_admin_rebind_pending_then_confirm(ctx: &mut TestContext) 
         "the detail view must surface the pending rebind"
     );
 
+    // The pending record carries a production-generated random code; read it
+    // back from the non-production debug companion key instead of injecting
+    // (the stored record itself carries only the digest). Read it BEFORE the
+    // wrong-code attempt: a claim consumes the debug echo along with the
+    // record, and a failed attempt restores the record but not the echo.
+    let code = read_sms_admin_rebind_code(ctx, &ctx._realm_id, user_id)
+        .await
+        .expect("pending rebind must mirror its code under the debug key");
+
     let resp = admin_rebind_confirm(ctx, &admin_token, user_id, "000000").await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-
-    // The pending record carries a production-generated random code; read it
-    // back from Redis instead of injecting.
-    let pending_json = read_sms_admin_rebind(ctx, &ctx._realm_id, user_id)
-        .await
-        .expect("pending record must survive the wrong-code attempt");
-    let code = serde_json::from_str::<serde_json::Value>(&pending_json).unwrap()["code"]
-        .as_str()
-        .unwrap()
-        .to_string();
 
     let resp = admin_rebind_confirm(ctx, &admin_token, user_id, &code).await;
     assert_eq!(resp.status(), StatusCode::OK);

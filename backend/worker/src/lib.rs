@@ -17,6 +17,8 @@ use herald_core::domain::points::ExpirationService;
 use herald_core::infrastructure::points::PostgresPointsRepository;
 use sqlx::PgPool;
 
+use jobs::iap_reconciliation_job::panic_payload_downcast;
+
 pub use jobs::IapReconciliationJob;
 pub use jobs::InvoiceOverdueJob;
 pub use jobs::OutboundDeliveryJob;
@@ -292,11 +294,15 @@ where
     ) {
         info!("Starting worker service");
 
-        let expiration_job = PointsExpirationJob::new(expiration_service);
-        let invoice_overdue_job = InvoiceOverdueJob::new(invoice_repo);
+        let expiration_job = Arc::new(PointsExpirationJob::new(expiration_service));
+        let invoice_overdue_job = Arc::new(InvoiceOverdueJob::new(invoice_repo));
 
         let compensation_job = event_processor.map(|processor| {
-            WebhookCompensationJob::new(pg_pool.clone(), processor, compensation_lookback_secs)
+            Arc::new(WebhookCompensationJob::new(
+                pg_pool.clone(),
+                processor,
+                compensation_lookback_secs,
+            ))
         });
 
         let mut expiration_timer = tokio::time::interval(expiration_interval);
@@ -345,156 +351,190 @@ where
                 _ = expiration_timer.tick() => {
                     info!("Running background jobs...");
 
-                    match expiration_job.run().await {
-                        Ok(summary) => {
-                            info!(
-                                expired_count = summary.expired_count,
-                                total_expired = summary.total_expired,
-                                "Points expiration completed"
-                            );
-                        }
-                        Err(e) => {
-                            tracing::error!(error = %e, "Points expiration failed");
-                        }
+                    if let Some(summary) = Self::run_job_tick(
+                        "points_expiration",
+                        {
+                            let job = expiration_job.clone();
+                            async move { job.run().await }
+                        },
+                    )
+                    .await
+                    {
+                        info!(
+                            expired_count = summary.expired_count,
+                            total_expired = summary.total_expired,
+                            "Points expiration completed"
+                        );
                     }
 
-                    match invoice_overdue_job.run().await {
-                        Ok(result) => {
-                            info!(
-                                candidates = result.candidates,
-                                marked = result.marked,
-                                errors = result.errors,
-                                "Invoice overdue marking completed"
-                            );
-                        }
-                        Err(e) => {
-                            tracing::error!(error = %e, "Invoice overdue marking failed");
-                        }
+                    if let Some(result) = Self::run_job_tick(
+                        "invoice_overdue",
+                        {
+                            let job = invoice_overdue_job.clone();
+                            async move { job.run().await }
+                        },
+                    )
+                    .await
+                    {
+                        info!(
+                            candidates = result.candidates,
+                            marked = result.marked,
+                            errors = result.errors,
+                            "Invoice overdue marking completed"
+                        );
                     }
 
                     // Close expired payment attempts ([US-PA-004]) on the same
                     // cadence; the per-attempt status guard keeps a
                     // concurrently-succeeded attempt from being flipped.
-                    if let Some(ref job) = payment_attempt_expiry {
-                        match job.run().await {
-                            Ok(expired) => {
-                                info!(expired, "Payment attempt expiry marking completed");
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "Payment attempt expiry marking failed");
-                            }
+                    if let Some(job) = payment_attempt_expiry.clone()
+                        && let Some(expired) =
+                            Self::run_job_tick("payment_attempt_expiry", async move {
+                                job.run().await
+                            })
+                            .await
+                        {
+                            info!(expired, "Payment attempt expiry marking completed");
                         }
-                    }
                 }
 
                 _ = compensation_timer.tick(), if compensation_job.is_some() => {
-                    if let Some(ref job) = compensation_job {
-                        match job.run().await {
-                            Ok(result) => {
-                                info!(
-                                    realms_scanned = result.realms_scanned,
-                                    events_fetched = result.events_fetched,
-                                    events_compensated = result.events_compensated,
-                                    events_failed = result.events_failed,
-                                    "Webhook compensation completed"
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "Webhook compensation failed");
-                            }
+                    if let Some(job) = compensation_job.clone()
+                        && let Some(result) = Self::run_job_tick(
+                            "webhook_compensation",
+                            async move { job.run().await },
+                        )
+                        .await
+                        {
+                            info!(
+                                realms_scanned = result.realms_scanned,
+                                events_fetched = result.events_fetched,
+                                events_compensated = result.events_compensated,
+                                events_failed = result.events_failed,
+                                "Webhook compensation completed"
+                            );
                         }
-                    }
                 }
 
                 // Run quota-entitlement expiry cleanup on its own schedule.
                 // Hygiene only — not a correctness boundary.
                 _ = quota_expiration_timer.tick(), if quota_expiration.is_some() => {
-                    if let Some(ref job) = quota_expiration {
-                        match job.run().await {
-                            Ok(summary) => {
-                                info!(
-                                    expired_count = summary.expired_count,
-                                    "Points quota-entitlement expiry cleanup completed"
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "Points quota-entitlement expiry cleanup failed");
-                            }
+                    if let Some(job) = quota_expiration.clone()
+                        && let Some(summary) = Self::run_job_tick(
+                            "points_quota_expiration",
+                            async move { job.run().await },
+                        )
+                        .await
+                        {
+                            info!(
+                                expired_count = summary.expired_count,
+                                "Points quota-entitlement expiry cleanup completed"
+                            );
                         }
-                    }
                 }
 
                 // Run the payment-event retry sweep on its own schedule.
                 // Correctness boundary — guarantees missed payment events are
                 // eventually re-run.
                 _ = payment_event_retry_timer.tick(), if payment_event_retry.is_some() => {
-                    if let Some(ref job) = payment_event_retry {
-                        match job.run().await {
-                            Ok(stats) => {
-                                info!(
-                                    scanned = stats.scanned,
-                                    reprocessed = stats.reprocessed,
-                                    failed = stats.failed,
-                                    "Payment event retry sweep completed"
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "Payment event retry sweep failed");
-                            }
+                    if let Some(job) = payment_event_retry.clone()
+                        && let Some(stats) = Self::run_job_tick(
+                            "payment_event_retry",
+                            async move { job.run().await },
+                        )
+                        .await
+                        {
+                            info!(
+                                scanned = stats.scanned,
+                                reprocessed = stats.reprocessed,
+                                failed = stats.failed,
+                                "Payment event retry sweep completed"
+                            );
                         }
-                    }
                 }
 
                 // Run IAP reconciliation on its own cadence. The job fans out
                 // Apple notification-history compensation + Google lifecycle polling
                 // (subscriptionsv2.get + voidedpurchases.list) per realm.
                 _ = iap_reconciliation_timer.tick(), if iap_reconciliation.is_some() => {
-                    if let Some(ref job) = iap_reconciliation {
-                        match job.run().await {
-                            Ok(stats) => {
-                                info!(
-                                    realms_scanned = stats.realms_scanned,
-                                    apple_notifications_fetched = stats.apple_notifications_fetched,
-                                    apple_replayed = stats.apple_replayed,
-                                    apple_failed = stats.apple_failed,
-                                    google_tokens_polled = stats.google_tokens_polled,
-                                    google_replayed = stats.google_replayed,
-                                    google_voided_fetched = stats.google_voided_fetched,
-                                    google_failed = stats.google_failed,
-                                    "IAP reconciliation completed"
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "IAP reconciliation failed");
-                            }
+                    if let Some(job) = iap_reconciliation.clone()
+                        && let Some(stats) = Self::run_job_tick(
+                            "iap_reconciliation",
+                            async move { job.run().await },
+                        )
+                        .await
+                        {
+                            info!(
+                                realms_scanned = stats.realms_scanned,
+                                apple_notifications_fetched = stats.apple_notifications_fetched,
+                                apple_replayed = stats.apple_replayed,
+                                apple_failed = stats.apple_failed,
+                                google_tokens_polled = stats.google_tokens_polled,
+                                google_replayed = stats.google_replayed,
+                                google_voided_fetched = stats.google_voided_fetched,
+                                google_failed = stats.google_failed,
+                                "IAP reconciliation completed"
+                            );
                         }
-                    }
                 }
 
                 _ = outbound_delivery_timer.tick(), if outbound_delivery.is_some() => {
-                    if let Some(ref job) = outbound_delivery {
-                        match job.run().await {
-                            Ok(stats) => {
-                                info!(
-                                    claimed = stats.claimed,
-                                    delivered = stats.delivered,
-                                    failed = stats.failed,
-                                    dropped = stats.dropped,
-                                    paused = stats.paused,
-                                    "Outbound webhook delivery sweep completed"
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "Outbound webhook delivery sweep failed");
-                            }
+                    if let Some(job) = outbound_delivery.clone()
+                        && let Some(stats) = Self::run_job_tick(
+                            "outbound_delivery",
+                            async move { job.run().await },
+                        )
+                        .await
+                        {
+                            info!(
+                                claimed = stats.claimed,
+                                delivered = stats.delivered,
+                                failed = stats.failed,
+                                dropped = stats.dropped,
+                                paused = stats.paused,
+                                "Outbound webhook delivery sweep completed"
+                            );
                         }
-                    }
                 }
 
                 _ = Self::shutdown_signal() => {
                     info!("Shutting down worker service");
                     return;
                 }
+            }
+        }
+    }
+
+    /// Run one job tick in its own task with panic isolation: a panicking
+    /// job is logged and skipped instead of unwinding the worker task —
+    /// whose failure exits the shared API+worker process, and whose restart
+    /// would land on the same poisoned rows and crash-loop the service for
+    /// every tenant.
+    async fn run_job_tick<F, T, E>(label: &'static str, fut: F) -> Option<T>
+    where
+        F: std::future::Future<Output = Result<T, E>> + Send + 'static,
+        T: Send + 'static,
+        E: Send + std::fmt::Display + 'static,
+    {
+        match tokio::spawn(fut).await {
+            Ok(Ok(result)) => Some(result),
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, "{label} failed");
+                None
+            }
+            Err(join_error) if join_error.is_panic() => {
+                let payload = join_error.into_panic();
+                let panic_msg = panic_payload_downcast(&payload);
+                tracing::error!(
+                    job = label,
+                    panic = %panic_msg,
+                    "{label} panicked; tick skipped (panic isolation)"
+                );
+                None
+            }
+            Err(_) => {
+                tracing::error!(job = label, "{label} task cancelled");
+                None
             }
         }
     }

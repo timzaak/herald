@@ -2,15 +2,14 @@
 //
 // Test-only utilities for the email-OTP login scenarios
 // (`email_otp_send_verify_scenarios.rs`). The production OTP code is stored in
-// Redis as plaintext (design email-otp-login §4.5 / §5.4 — amended: plaintext
-// rather than hashed, consistent with the password-reset code persisted in the
-// `email_verification_code` table and with the session tokens in the same
-// Redis; it also lets the Demo/E2E flow read the code back). These helpers
-// inject a *known* code into the exact Redis keys the production `verify`
-// handler reads, using the same key derivations
+// Redis only as its sha256 digest (see `herald_api_base` `hash_otp_code`); the
+// raw code is mirrored under the non-production debug companion key
+// (`{code_key}:debug`) that production never writes. These helpers inject a
+// *known* code into the exact Redis keys the production `verify` handler
+// reads, using the same key derivations
 // (`emailotp:{realm_id}:{sha256(normalize_email(email))}` for the code and
 // `emailotp:attempts:{realm_id}:{digest}` for the INCR attempt counter) and
-// the same `StoredOtp` JSON shape (`code` / `max_attempts` /
+// the same `StoredOtp` JSON shape (`code` = digest / `max_attempts` /
 // `expires_at_ms`).
 //
 // These helpers MUST stay mechanically in sync with
@@ -21,6 +20,7 @@
 #![allow(dead_code)]
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
+use herald_api_base::application::http::auth::util::{hash_otp_code, otp_debug_key};
 use redis::AsyncCommands;
 use sha2::{Digest, Sha256};
 
@@ -50,7 +50,8 @@ pub fn otp_attempts_redis_key(realm_id: &str, email: &str) -> String {
 
 /// Reproduce `StoredOtp` (JSON in Redis). Field names must match the
 /// production `#[derive(Serialize, Deserialize)] struct StoredOtp`. The `code`
-/// is plaintext (mirrors the production change). `expires_at_ms` is the
+/// is the sha256 hex digest of the OTP code (mirrors production
+/// `hash_otp_code` — the verify path compares digests). `expires_at_ms` is the
 /// absolute expiry the verify path needs to restore a claimed-but-mismatched
 /// code with its original remaining TTL.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -70,13 +71,13 @@ fn now_epoch_ms() -> u64 {
 /// Inject a *known* OTP code into Redis so a subsequent `verify` request can be
 /// asserted deterministically.
 ///
-/// Writes the same Redis key + JSON shape the production `send` handler writes,
-/// so the production `verify` handler will read it back and compare the
-/// plaintext code with constant-time equality. `attempts` seeds the SEPARATE
-/// INCR counter key (production keeps the count outside the code JSON) — 0
-/// leaves no counter, matching a fresh send. `ttl_secs` should be
-/// `OTP_CODE_TTL_SECONDS` in normal cases; tests that need an "expired" key
-/// pass a tiny TTL and sleep.
+/// Writes the same Redis key + JSON shape the production `send` handler writes
+/// (`code` carries the sha256 digest, mirroring production `hash_otp_code`), so
+/// the production `verify` handler will read it back and compare digests with
+/// constant-time equality. `attempts` seeds the SEPARATE INCR counter key
+/// (production keeps the count outside the code JSON) — 0 leaves no counter,
+/// matching a fresh send. `ttl_secs` should be `OTP_CODE_TTL_SECONDS` in
+/// normal cases; tests that need an "expired" key pass a tiny TTL and sleep.
 pub async fn inject_otp_code(
     ctx: &TestContext,
     realm_id: &str,
@@ -87,7 +88,7 @@ pub async fn inject_otp_code(
     ttl_secs: u64,
 ) {
     let stored = StoredOtp {
-        code: code.to_string(),
+        code: hash_otp_code(code),
         max_attempts,
         expires_at_ms: Some(now_epoch_ms() + ttl_secs * 1000),
     };
@@ -226,6 +227,27 @@ pub fn sms_admin_rebind_key(realm_id: &str, user_id: uuid::Uuid) -> String {
     format!("smsotp:adminrebind:{realm_id}:{user_id}")
 }
 
+/// Raw code mirrored by the non-production debug companion key of the admin
+/// rebind pending record (`{pending_key}:debug`, written by the rebind send
+/// handler; production never writes it). This is how tests recover the
+/// production-generated code — the stored record itself carries only the
+/// digest.
+pub async fn read_sms_admin_rebind_code(
+    ctx: &TestContext,
+    realm_id: &str,
+    user_id: uuid::Uuid,
+) -> Option<String> {
+    let mut conn = ctx
+        ._app_state
+        .redis_manager
+        .get()
+        .await
+        .expect("failed to get Redis connection");
+    conn.get(otp_debug_key(&sms_admin_rebind_key(realm_id, user_id)))
+        .await
+        .expect("failed to read admin rebind debug code")
+}
+
 /// Inject a known SMS login-OTP code (see `inject_otp_code`; attempts 0 = fresh counter).
 pub async fn inject_sms_otp_code(
     ctx: &TestContext,
@@ -288,7 +310,7 @@ async fn inject_sms_code_at_key(
         expires_at_ms: u64,
     }
     let stored = SmsStoredOtp {
-        code: code.to_string(),
+        code: hash_otp_code(code),
         max_attempts,
         expires_at_ms: now_epoch_ms() + ttl_secs * 1000,
     };

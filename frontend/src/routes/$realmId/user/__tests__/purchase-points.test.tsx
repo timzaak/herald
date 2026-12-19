@@ -81,11 +81,17 @@ vi.mock('@/stores/purchase-flow-store', () => ({
   usePurchaseFlowStore: mockUsePurchaseFlowStore,
 }))
 
-// The bounce effect strips consumed params via navigate(replace) — outside a
-// real router the hook must be stubbed.
+// The bounce effect strips consumed params via navigate(replace), deferring
+// the strip until the router reports idle — outside a real router both hooks
+// must be stubbed. The fake reports idle from the first commit, so the strip
+// runs synchronously in the mount effect as the tests below expect.
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
-  return { ...actual, useNavigate: () => mockNavigate }
+  return {
+    ...actual,
+    useNavigate: () => mockNavigate,
+    useRouter: () => ({ state: { status: 'idle' as const } }),
+  }
 })
 
 // Auth store: minimal user identity.
@@ -227,7 +233,7 @@ describe('disabledReason', () => {
     expect(reason).toEqual({ key: 'purchase.not_enabled_reason' })
   })
 
-  // Already-owned gating (design §4.2.2). `grantsRole` is true only for the
+  // Already-owned gating: `grantsRole` is true only for the
   // one_time + non-empty granted_role_ids combo, so these cases pin that
   // scoping without the frontend re-checking billing_type.
   describe('already-owned gate', () => {

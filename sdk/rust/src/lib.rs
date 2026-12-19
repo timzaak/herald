@@ -41,7 +41,8 @@ pub struct PermissionCheckRequest {
     /// is `#[serde(rename_all = "camelCase")]` on `access_token`).
     pub access_token: String,
     /// Required by the backend: a missing/empty `rules` array is a 400
-    /// `rules_required`, so the field is non-optional here. (The backend body
+    /// `rules_required`, and at most 50 rules are accepted per request (400
+    /// `rules_too_many`), so the field is non-optional here. (The backend body
     /// has no `clientId` field — the client identity travels in the
     /// `X-API-Key` header.)
     pub rules: Vec<Rule>,
@@ -191,6 +192,8 @@ pub struct GrantPointsRequest {
     pub user_id: String,
     pub bucket_id: String,
     pub amount: i64,
+    /// Audit reason. Must be non-empty and at most 500 characters (the
+    /// backend rejects longer values with a 400).
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub validity_days: Option<i64>,

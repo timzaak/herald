@@ -2355,10 +2355,9 @@ pub async fn handle_creem_webhook(
     headers: HeaderMap,
     body: String,
 ) -> Result<StatusCode, CoreError> {
-    let event: Value = serde_json::from_str(&body).map_err(|e| {
-        error!("Failed to parse webhook JSON: {}", e);
-        CoreError::BadRequest(format!("Invalid JSON: {}", e))
-    })?;
+    // Verify the signature BEFORE parsing the body (mirror of the Stripe
+    // handler): the parse must not run on attacker-controlled bytes
+    // (depth-limit bypass class, serde_json RUSTSEC-2026-0650).
 
     let signature = headers
         .get("creem-signature")
@@ -2394,6 +2393,11 @@ pub async fn handle_creem_webhook(
         })?;
 
     verify_webhook_signature(body.as_bytes(), signature, &webhook_secret)?;
+
+    let event: Value = serde_json::from_str(&body).map_err(|e| {
+        error!("Failed to parse webhook JSON: {}", e);
+        CoreError::BadRequest(format!("Invalid JSON: {}", e))
+    })?;
 
     let event_id = parse_event_id(&event)?;
     let event_type = event["eventType"]

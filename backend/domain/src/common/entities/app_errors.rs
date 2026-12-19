@@ -137,18 +137,34 @@ impl CoreError {
     }
 }
 
+/// Generic-response body for internal-detail variants: the raw message is
+/// logged server-side only, the response always carries the same generic
+/// string so sensitive detail never reaches webhook callers.
+fn redacted_internal_error(label: &'static str, msg: &str) -> (StatusCode, String) {
+    tracing::error!(detail = %msg, "{}", label);
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Internal server error".to_string(),
+    )
+}
+
 // IntoResponse for CoreError (used by webhook handlers)
 impl IntoResponse for CoreError {
     fn into_response(self) -> Response {
+        // Internal-error variants carry raw database/provider text; webhook
+        // callers must not receive it — log the detail server-side and
+        // return a generic message.
         let (status, error_message) = match self {
             CoreError::NotFound => (StatusCode::NOT_FOUND, "Resource not found".to_string()),
             CoreError::InvalidRealm(msg) => (StatusCode::BAD_REQUEST, msg),
-            CoreError::InternalServerError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+            CoreError::InternalServerError(msg) => {
+                redacted_internal_error("Internal server error", &msg)
+            }
             CoreError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
             CoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized".to_string()),
             CoreError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
             CoreError::Conflict(msg) => (StatusCode::CONFLICT, msg),
-            CoreError::DatabaseError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+            CoreError::DatabaseError(msg) => redacted_internal_error("Database error", &msg),
             CoreError::RateLimitExceeded => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "Rate limit exceeded".to_string(),
@@ -160,7 +176,7 @@ impl IntoResponse for CoreError {
             CoreError::PasswordResetFailed => {
                 (StatusCode::BAD_REQUEST, "Password reset failed".to_string())
             }
-            CoreError::BillingError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+            CoreError::BillingError(msg) => redacted_internal_error("Billing error", &msg),
             CoreError::SubscriptionNotFound(msg) => (
                 StatusCode::NOT_FOUND,
                 format!("Subscription not found: {}", msg),
@@ -170,7 +186,11 @@ impl IntoResponse for CoreError {
                 format!("Invalid subscription status: {}", msg),
             ),
             CoreError::CreemApiError(msg) => {
-                (StatusCode::BAD_GATEWAY, format!("Creem API error: {}", msg))
+                tracing::error!(detail = %msg, "Creem API error");
+                (
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream provider error".to_string(),
+                )
             }
             CoreError::InvalidWebhookSignature => (
                 StatusCode::UNAUTHORIZED,
@@ -192,10 +212,9 @@ impl IntoResponse for CoreError {
                 StatusCode::CONFLICT,
                 format!("Duplicate webhook event: {}", msg),
             ),
-            CoreError::SerializationError(msg) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Serialization error: {}", msg),
-            ),
+            CoreError::SerializationError(msg) => {
+                redacted_internal_error("Serialization error", &msg)
+            }
             CoreError::EntitlementMappingNotFound => (
                 StatusCode::NOT_FOUND,
                 "Entitlement mapping not found".to_string(),

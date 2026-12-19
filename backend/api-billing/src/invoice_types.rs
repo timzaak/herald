@@ -194,7 +194,11 @@ pub struct CreateInvoiceRequest {
     #[validate(length(min = 3, max = 3))]
     pub currency: String,
 
-    #[validate(length(min = 1))]
+    /// `nested` is required for the per-item LineItemRequest checks to run
+    /// at all (validator 0.20 does not descend into Vec<T: Validate>
+    /// without it); the max bounds the per-item INSERT loop inside the
+    /// create transaction.
+    #[validate(length(min = 1, max = 200), nested)]
     pub line_items: Vec<LineItemRequest>,
 
     // Buyer
@@ -267,6 +271,9 @@ pub struct UpdateInvoiceRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seller_tax_id: Option<String>,
 
+    /// `nested` mirrors the create-path per-item checks; the max bounds the
+    /// per-item INSERT loop inside the update transaction.
+    #[validate(length(max = 200), nested)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line_items: Option<Vec<LineItemRequest>>,
 

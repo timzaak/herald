@@ -3758,10 +3758,10 @@ pub async fn handle_stripe_webhook(
     headers: HeaderMap,
     body: String,
 ) -> Result<StatusCode, CoreError> {
-    let event: Value = serde_json::from_str(&body).map_err(|e| {
-        error!("Failed to parse webhook JSON: {}", e);
-        CoreError::BadRequest(format!("Invalid JSON: {}", e))
-    })?;
+    // Verify the signature BEFORE parsing the body: the parse must not run
+    // on attacker-controlled bytes (depth-limit bypass class, serde_json
+    // RUSTSEC-2026-0650) — an unauthenticated request only reaches the
+    // parser once the HMAC over the raw body has verified.
 
     // Note: realm_id is now extracted from URL path parameter, not from metadata
 
@@ -3803,6 +3803,11 @@ pub async fn handle_stripe_webhook(
         signature,
         &webhook_secret,
     )?;
+
+    let event: Value = serde_json::from_str(&body).map_err(|e| {
+        error!("Failed to parse webhook JSON: {}", e);
+        CoreError::BadRequest(format!("Invalid JSON: {}", e))
+    })?;
 
     let event_id = event["id"]
         .as_str()

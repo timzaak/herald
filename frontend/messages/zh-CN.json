@@ -1776,6 +1776,7 @@
     "invoice_validation_seller_address_required": "卖方地址为必填项",
     "invoice_validation_seller_tax_id_required": "税号为必填项",
     "invoice_validation_min_line_items": "至少需要一个明细项目",
+    "invoice_validation_max_line_items": "最多允许 200 个明细项目",
     "invoice_validation_due_date_required": "到期日为必填项",
     "invoice_validation_valid_number": "必须为有效数字",
     "invoice_validation_seller_config_name_required": "卖方名称为必填项",
