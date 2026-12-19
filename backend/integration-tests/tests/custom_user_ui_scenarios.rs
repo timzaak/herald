@@ -1145,14 +1145,25 @@ async fn test_custom_user_ui_reset_password_redirect(ctx: &mut SchemaTestContext
     )
     .await;
     assert_eq!(requested.status(), StatusCode::OK);
-    let code: String = sqlx::query_scalar(
-        "SELECT verification_code FROM email_verification_code
-         WHERE email = $1 AND type = 'reset_password' ORDER BY id DESC LIMIT 1",
-    )
-    .bind(&email)
-    .fetch_one(&ctx.app_state.pool)
-    .await
-    .expect("reset request must persist its code");
+    // The row stores only the digest (audit F-17) — read the issued raw code
+    // from the non-production debug echo.
+    let code: String = herald_api_base::application::http::auth::util::otp_debug_key(
+        &herald_api_base::application::http::auth::util::email_code_debug_key(
+            &ctx._realm_id,
+            "reset_password",
+            &email,
+        ),
+    );
+    let mut conn = ctx
+        .app_state
+        .redis_manager
+        .get()
+        .await
+        .expect("failed to get Redis connection");
+    let code: Option<String> = redis::AsyncCommands::get(&mut conn, code)
+        .await
+        .expect("failed to read email code debug echo");
+    let code = code.expect("reset request must mirror its code in the debug echo");
     let confirmed = send(
         ctx.create_unified_test_router(),
         "POST",

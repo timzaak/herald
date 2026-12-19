@@ -29,7 +29,6 @@ export function ProviderConfigDialog({
       realmId,
       isEditing: !!editingConfig,
       providerType: editingConfig?.providerType,
-      values,
     })
     try {
       await mutation.mutateAsync(values)

@@ -796,6 +796,21 @@ pub fn otp_debug_key(key: &str) -> String {
     format!("{key}:debug")
 }
 
+/// Base Redis debug-echo key for an email verification code
+/// (`email_verification_code` table rows). Non-production send paths mirror
+/// the raw code under [`otp_debug_key`]`(&self)` so demo/E2E suites without a
+/// readable mailbox can complete verification flows; production never writes
+/// it. Same contract as the OTP debug companion keys, keyed by the sha256
+/// digest of the normalized email (no PII in keys, mirroring the OTP
+/// family's key derivation).
+pub fn email_code_debug_key(realm_id: &str, code_type: &str, email: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(normalize_email(email).as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("emailcode:{realm_id}:{code_type}:{digest}")
+}
+
 /// Mirror the raw OTP code under [`otp_debug_key`]. No-op in production:
 /// the raw code must never reach the production Redis keyspace, so the
 /// environment check lives here instead of at every send path.

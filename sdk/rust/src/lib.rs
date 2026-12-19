@@ -1339,8 +1339,15 @@ impl Client {
             .await?;
 
         let status = response.status();
-        let resp = handle_response(response).await;
-        debug!(status = %status, "API Response for create_client_app: {:?}", resp);
+        let resp: Result<ClientAppInfo, Error> = handle_response(response).await;
+        // The response body carries client_secret — log identity only, never
+        // Debug-format the payload (audit F-04: secret hygiene).
+        let client_app_id = resp.as_ref().ok().map(|app| app.id.as_str());
+        debug!(
+            status = %status,
+            client_app_id = ?client_app_id,
+            "API Response for create_client_app"
+        );
         resp
     }
 
@@ -1374,8 +1381,15 @@ impl Client {
         let response = self.build_request(Method::GET, &url).send().await?;
 
         let status = response.status();
-        let resp = handle_response(response).await;
-        debug!(status = %status, "API Response for get_client_app: {:?}", resp);
+        let resp: Result<ClientAppInfo, Error> = handle_response(response).await;
+        // The response body carries client_secret — log identity only, never
+        // Debug-format the payload (audit F-04: secret hygiene).
+        let client_app_id = resp.as_ref().ok().map(|app| app.id.as_str());
+        debug!(
+            status = %status,
+            client_app_id = ?client_app_id,
+            "API Response for get_client_app"
+        );
         resp
     }
 

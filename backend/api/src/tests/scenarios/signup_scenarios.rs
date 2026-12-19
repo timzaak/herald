@@ -256,10 +256,10 @@ async fn latest_signup_code(pool: &sqlx::PgPool, email: &str) -> Option<(uuid::U
     .unwrap()
 }
 
-/// Drive POST email_code and read the freshly issued code back from the
-/// table — the code is stored as 6-digit plaintext (same policy as the
-/// password-reset codes), so scenarios consume the real generated value
-/// instead of seeding a second format.
+/// Drive POST email_code and read the freshly issued raw code back from the
+/// non-production debug echo — the DB row stores only the sha256 digest
+/// (audit F-17), so scenarios consume the real generated value via the echo
+/// production never writes.
 ///
 /// The response asserts as 500, not the production 200 "ok": with the
 /// unreachable loopback SMTP channel the send fails offline AFTER the code
@@ -276,10 +276,19 @@ async fn issue_signup_code_and_read(
         StatusCode::INTERNAL_SERVER_ERROR,
         "the send fails on the unreachable relay after the code row is persisted"
     );
+    // The row (digest) must be persisted before the send is attempted...
     latest_signup_code(&ctx.app_state.pool, email)
         .await
-        .expect("the code row must be persisted before the send is attempted")
-        .1
+        .expect("the code row must be persisted before the send is attempted");
+    // ...and the raw code is readable from the debug echo.
+    crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
+        &ctx.app_state,
+        ADMIN_REALM,
+        "signup",
+        email,
+    )
+    .await
+    .expect("the issued signup code must be mirrored in the non-production debug echo")
 }
 
 /// A wrong code that can never collide with the issued one. A fixed test
@@ -792,8 +801,9 @@ async fn test_signup_email_code_persists_code_newest_wins(ctx: &mut TestContext)
     );
 
     // One row, scoped to the admin realm + 'signup' type, keyed on the
-    // normalized mailbox, carrying the 6-digit plaintext the consume step
-    // matches on.
+    // normalized mailbox. Digest at rest (audit F-17): the stored value is
+    // the sha256 hex digest of the 6-digit code, never the redeemable
+    // plaintext.
     let rows: Vec<(uuid::Uuid, String, String, String)> = sqlx::query_as(
         "SELECT id, realm_id, type, verification_code FROM email_verification_code WHERE email = $1",
     )
@@ -808,8 +818,8 @@ async fn test_signup_email_code_persists_code_newest_wins(ctx: &mut TestContext)
         "the row must use the 'signup' code type"
     );
     assert!(
-        rows[0].3.chars().count() == 6 && rows[0].3.chars().all(|c| c.is_ascii_digit()),
-        "the stored code is the zero-padded 6-digit plaintext, got: {}",
+        rows[0].3.chars().count() == 64 && rows[0].3.chars().all(|c| c.is_ascii_hexdigit()),
+        "the stored value is the sha256 hex digest of the code, not the plaintext, got: {}",
         rows[0].3
     );
     let first_id = rows[0].0;

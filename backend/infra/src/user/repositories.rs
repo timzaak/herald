@@ -526,6 +526,18 @@ pub struct PostgresVerificationRepository {
     db: Arc<DatabaseConnection>,
 }
 
+/// One-way at-rest representation for email verification codes: the sha256
+/// hex digest, same invariant as the OTP family (`hash_otp_code` in api-base,
+/// established in 8db7668c): a DB read leak yields nothing directly
+/// redeemable. The codes are high-entropy (~128-bit) tokens, so digest
+/// equality lookups cost the same as plaintext ones.
+fn hash_verification_code(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(code.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
 impl PostgresVerificationRepository {
     pub fn new(db: Arc<DatabaseConnection>) -> Self {
         Self { db }
@@ -540,6 +552,7 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         code_type: &str,
         code: &str,
     ) -> Result<(), CoreError> {
+        use herald_domain::security_constants::EMAIL_VERIFICATION_CODE_TTL_SECONDS;
         use herald_entity::email_verification_code;
 
         let now = chrono::Utc::now();
@@ -555,12 +568,26 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             .exec(&*self.db)
             .await?;
 
+        // Expired-row sweep: rows for emails that never receive another code
+        // would otherwise linger past their TTL forever. The table is bounded
+        // (per-email rows are pruned by the newest-wins delete above; the
+        // population is issuance rate x TTL), so this global expired delete
+        // is a cheap seq scan piggybacked on issuance.
+        let expired_cutoff = (now
+            - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64))
+        .fixed_offset();
+        email_verification_code::Entity::delete_many()
+            .filter(email_verification_code::Column::CreatedAt.lt(expired_cutoff))
+            .exec(&*self.db)
+            .await?;
+
         let active_model = email_verification_code::ActiveModel {
             id: sea_orm::Set(id),
             realm_id: sea_orm::Set(realm_id.to_string()),
             email: sea_orm::Set(email.to_string()),
             r#type: sea_orm::Set(code_type.to_string()),
-            verification_code: sea_orm::Set(code.to_string()),
+            // Digest at rest (audit F-17): never store the redeemable code.
+            verification_code: sea_orm::Set(hash_verification_code(code)),
             created_at: sea_orm::Set(now.into()),
         };
 
@@ -581,11 +608,22 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         let cutoff = (chrono::Utc::now()
             - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64))
         .fixed_offset();
+        // Digest-first lookup; the plaintext arm only matches rows written by
+        // the pre-digest implementation — those expire within the TTL, so the
+        // arm exists solely to keep codes issued across a deploy window
+        // redeemable and can be removed one TTL after rollout.
         let result = email_verification_code::Entity::find()
             .filter(email_verification_code::Column::RealmId.eq(realm_id))
             .filter(email_verification_code::Column::Email.eq(email))
             .filter(email_verification_code::Column::Type.eq(code_type))
-            .filter(email_verification_code::Column::VerificationCode.eq(code))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(
+                        email_verification_code::Column::VerificationCode
+                            .eq(hash_verification_code(code)),
+                    )
+                    .add(email_verification_code::Column::VerificationCode.eq(code)),
+            )
             .filter(email_verification_code::Column::CreatedAt.gte(cutoff))
             .one(&*self.db)
             .await?;
@@ -598,7 +636,14 @@ impl UserVerificationRepository for PostgresVerificationRepository {
 
         email_verification_code::Entity::delete_many()
             .filter(email_verification_code::Column::RealmId.eq(realm_id))
-            .filter(email_verification_code::Column::VerificationCode.eq(code))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(
+                        email_verification_code::Column::VerificationCode
+                            .eq(hash_verification_code(code)),
+                    )
+                    .add(email_verification_code::Column::VerificationCode.eq(code)),
+            )
             .exec(&*self.db)
             .await?;
 
@@ -616,9 +661,18 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         let cutoff = (chrono::Utc::now()
             - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64))
         .fixed_offset();
+        // Digest-first lookup with the pre-digest plaintext compat arm (see
+        // verify_code); rows expire within the TTL so the arm is transient.
         let result = email_verification_code::Entity::find()
             .filter(email_verification_code::Column::RealmId.eq(realm_id))
-            .filter(email_verification_code::Column::VerificationCode.eq(code))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(
+                        email_verification_code::Column::VerificationCode
+                            .eq(hash_verification_code(code)),
+                    )
+                    .add(email_verification_code::Column::VerificationCode.eq(code)),
+            )
             .filter(email_verification_code::Column::CreatedAt.gte(cutoff))
             .one(&*self.db)
             .await?;

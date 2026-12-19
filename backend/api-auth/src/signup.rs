@@ -5,8 +5,9 @@ use axum::{
 };
 use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, is_email_configured, is_email_verification_required, is_platform_signup_enabled,
-    is_welcome_email_enabled, normalize_email, rate_limit_hit, user_agent_from_headers,
+    ClientIp, email_code_debug_key, hash_otp_code, is_email_configured,
+    is_email_verification_required, is_platform_signup_enabled, is_welcome_email_enabled,
+    normalize_email, rate_limit_hit, store_otp_debug_echo, user_agent_from_headers,
     verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::common::public_helper::realm_public_url;
@@ -451,6 +452,12 @@ pub async fn send_email_code(
 /// previous unconsumed 'signup' row for the mailbox is deleted first,
 /// mirroring the change-email request path, so only the latest issued code
 /// can be consumed within the TTL).
+///
+/// Digest at rest (audit F-17): the row stores `hash_otp_code(code)` — same
+/// invariant as the OTP family (a DB read leak yields nothing directly
+/// redeemable); the consume path hashes the presented code. The raw code is
+/// mirrored under the non-production debug echo so demo/E2E suites without a
+/// readable mailbox can complete the flow; production never writes it.
 async fn issue_signup_email_code(state: &AppState, email: &str) -> Result<String, ApiError> {
     let code = crate::email_otp::generate_otp_code();
 
@@ -472,13 +479,29 @@ async fn issue_signup_email_code(state: &AppState, email: &str) -> Result<String
     .bind(ADMIN_REALM_ID)
     .bind(email)
     .bind("signup")
-    .bind(&code)
+    .bind(hash_otp_code(&code))
     .execute(&state.pool)
     .await
     .map_err(|e| {
         tracing::error!("Failed to create signup verification code: {}", e);
         ApiError::internal("Failed to create verification code")
     })?;
+
+    match state.redis_manager.get().await {
+        Ok(mut conn) => {
+            store_otp_debug_echo(
+                &mut conn,
+                &email_code_debug_key(ADMIN_REALM_ID, "signup", email),
+                &code,
+                EMAIL_VERIFICATION_CODE_TTL_SECONDS,
+                &state.app_env,
+            )
+            .await?;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to get Redis connection for signup code debug echo");
+        }
+    }
 
     Ok(code)
 }
@@ -498,13 +521,18 @@ async fn consume_signup_email_code(
     // usable forever (shared email_verification_code TTL).
     let cutoff =
         chrono::Utc::now() - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64);
+    // Digest-first match; the plaintext arm only matches rows written by the
+    // pre-digest implementation (they expire within the TTL, so the arm is
+    // transient — see the verification repository's same contract).
     let consumed: Option<String> = sqlx::query_scalar(
         "DELETE FROM email_verification_code
-         WHERE realm_id = $1 AND type = 'signup' AND verification_code = $2
-           AND email = $3 AND created_at >= $4
+         WHERE realm_id = $1 AND type = 'signup'
+           AND (verification_code = $2 OR verification_code = $3)
+           AND email = $4 AND created_at >= $5
          RETURNING email",
     )
     .bind(ADMIN_REALM_ID)
+    .bind(hash_otp_code(code))
     .bind(code)
     .bind(email)
     .bind(cutoff)

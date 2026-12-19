@@ -89,7 +89,6 @@ export function useOauthSaveMutation({
         isEdit: !!editingConfig,
         providerType: editingConfig?.providerType,
         realmId,
-        values,
       })
 
       if (editingConfig) {
@@ -102,7 +101,6 @@ export function useOauthSaveMutation({
         }
         console.log('[OAuth Save Mutation] Sending PUT request to update provider', {
           path: { realmId, providerType: editingConfig.providerType },
-          body: updateData,
         })
         const response = await updateOauthConfig({
           path: { providerType: editingConfig.providerType },
@@ -124,7 +122,6 @@ export function useOauthSaveMutation({
         }
         console.log('[OAuth Save Mutation] Sending POST request to create provider', {
           path: { realmId },
-          body: createData,
         })
         const response = await createOauthConfig({
           body: createData,

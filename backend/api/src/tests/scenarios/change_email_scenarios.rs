@@ -130,10 +130,10 @@ async fn test_scenario_change_email_confirm_requires_same_authenticated_user(
         crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, _user_b_id).await;
 
     // 码必须来自真实的 request 路径而非硬编码格式播种：request 走到发送步骤即
-    // 500（不可达 SMTP，见上一场景），但码已先行落库——从库里取出真实生成的码，
-    // 使 ChangeEmailCode::generate → parse 的耦合始终被本场景执行。取码后删除
-    // 邮件配置，同时钉住"无通道时旧邮箱通知静默跳过、不回滚、不 5xx"的尽力
-    // 送达语义。
+    // 500（不可达 SMTP，见上一场景），但码已先行落库——从非生产 debug echo 取出
+    // 真实生成的码（库里只存摘要，audit F-17），使 ChangeEmailCode::generate →
+    // parse 的耦合始终被本场景执行。取码后删除邮件配置，同时钉住"无通道时旧邮
+    // 箱通知静默跳过、不回滚、不 5xx"的尽力送达语义。
     insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
     let reauth_token = obtain_reauth_token(ctx, &token_a, "change_email", "password123").await;
     let request_resp = post_change_email_request(
@@ -150,11 +150,17 @@ async fn test_scenario_change_email_confirm_requires_same_authenticated_user(
         "the unreachable relay makes the send fail after the code is persisted"
     );
 
-    let change_code =
-        latest_change_email_code(&ctx._app_state.pool, &realm_id, "owner-new@cas.com").await;
+    let change_code = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
+        &ctx._app_state,
+        &realm_id,
+        "change_email",
+        "owner-new@cas.com",
+    )
+    .await
+    .expect("the issued change-email code must be mirrored in the non-production debug echo");
     assert!(
         change_code.contains(&user_a_id.to_string()),
-        "the persisted code must embed the requesting user (got: {change_code})"
+        "the issued code must embed the requesting user (got: {change_code})"
     );
 
     delete_email_config_direct(&ctx._app_state.pool, &realm_id).await;
@@ -211,7 +217,8 @@ async fn get_change_email_confirm(
 }
 
 /// Read the latest change_email code row for (realm, new_email) straight from
-/// the persisted row — exactly what the emailed confirmation link carries.
+/// the persisted row — the row stores only the digest (audit F-17); callers
+/// needing the raw code read the debug echo instead.
 async fn latest_change_email_code(pool: &sqlx::PgPool, realm_id: &str, email: &str) -> String {
     sqlx::query_scalar(
         "SELECT verification_code FROM email_verification_code
@@ -227,8 +234,9 @@ async fn latest_change_email_code(pool: &sqlx::PgPool, realm_id: &str, email: &s
 
 /// Issue a change-email request through the failing relay: a fresh reauth
 /// ticket, a request that must reach the send step (500, code persisted),
-/// then the latest persisted code for (realm, new_email). Every user in this
-/// file is created with the fixture password "password123".
+/// then the issued raw code for (realm, new_email) from the non-production
+/// debug echo (the DB row stores only the digest — audit F-17). Every user in
+/// this file is created with the fixture password "password123".
 async fn issue_code_via_failing_send(
     ctx: &TestContext,
     app: &axum::Router,
@@ -243,7 +251,15 @@ async fn issue_code_via_failing_send(
         StatusCode::INTERNAL_SERVER_ERROR,
         "the unreachable relay makes the send fail after the code is persisted"
     );
-    latest_change_email_code(&ctx._app_state.pool, realm_id, new_email).await
+    latest_change_email_code(&ctx._app_state.pool, realm_id, new_email).await;
+    crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
+        &ctx._app_state,
+        realm_id,
+        "change_email",
+        new_email,
+    )
+    .await
+    .expect("the issued change-email code must be mirrored in the non-production debug echo")
 }
 
 // =============================================================================

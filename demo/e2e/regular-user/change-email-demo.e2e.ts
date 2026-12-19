@@ -112,11 +112,11 @@ test.describe('[Regular User] Change Email Demo Tests', () => {
       }
     }
 
-    // Codes reference one-off addresses; delete the rows so nothing leaks
+    // Codes reference one-off addresses; delete the echoes so nothing leaks
     // between runs (the user rows themselves are gone after the loop above).
     for (const email of createdEmails) {
       try {
-        await clearVerificationCodes(email, CHANGE_EMAIL_CODE_TYPE)
+        await clearVerificationCodes(REALM_ID, email, CHANGE_EMAIL_CODE_TYPE)
       } catch (error) {
         console.warn(`[ChangeEmail Demo] Failed to clear codes for ${email}:`, error)
       }
@@ -257,9 +257,9 @@ test.describe('[Regular User] Change Email Demo Tests', () => {
     })
 
     // No readable mailbox in the demo env: the code the confirmation link
-    // would carry was persisted BEFORE the send attempt failed — read it
-    // straight from the database.
-    const code = await getLatestVerificationCode(newEmail, CHANGE_EMAIL_CODE_TYPE)
+    // would carry was persisted (as a digest — audit F-17) BEFORE the send
+    // attempt failed — read the raw code from the non-production debug echo.
+    const code = await getLatestVerificationCode(REALM_ID, newEmail, CHANGE_EMAIL_CODE_TYPE)
     expect(code, 'change-email code must be persisted before the send attempt').not.toBeNull()
 
     await test.step('Open the confirmation link as the logged-in owner', async () => {

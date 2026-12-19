@@ -162,6 +162,42 @@ pub async fn delete_otp_code(ctx: &TestContext, realm_id: &str, email: &str) {
     let _: () = conn.del(&key).await.expect("failed to delete OTP key");
 }
 
+// Email verification-code helpers (`email_verification_code` table flows:
+// register/verify_email, signup, change_email, reset_password). Key
+// derivations MUST stay mechanically in sync with production
+// (`herald_api_base` `email_code_debug_key`). The DB row stores only the
+// sha256 digest (audit F-17), so suites that need the issued raw code read the
+// non-production debug echo instead of the table.
+
+/// Reproduce `herald_api_base::email_code_debug_key`:
+/// `emailcode:{realm_id}:{code_type}:{sha256(normalize_email(email))}`.
+pub fn email_code_debug_key(realm_id: &str, code_type: &str, email: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(normalize_email(email).as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("emailcode:{realm_id}:{code_type}:{digest}")
+}
+
+/// Read the raw verification code issued for an (realm, type, email) from the
+/// non-production debug echo (production never writes it). `None` = no code
+/// was issued / the echo expired with the code's TTL.
+pub async fn read_email_code_debug_echo(
+    app_state: &std::sync::Arc<herald_api_base::application::http::state::AppState>,
+    realm_id: &str,
+    code_type: &str,
+    email: &str,
+) -> Option<String> {
+    let key = otp_debug_key(&email_code_debug_key(realm_id, code_type, email));
+    let mut conn = app_state
+        .redis_manager
+        .get()
+        .await
+        .expect("failed to get Redis connection");
+    conn.get(&key)
+        .await
+        .expect("failed to read email code debug echo")
+}
+
 // SMS OTP test helpers (phone login). Key derivations MUST stay mechanically
 // in sync with production (`sms_otp.rs` / `user_phone.rs` / admin `phone.rs`).
 // The SMS channel fails loud when unconfigured (no email-style silent no-op),

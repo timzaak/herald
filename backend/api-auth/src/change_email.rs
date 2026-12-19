@@ -11,7 +11,8 @@ use validator::Validate;
 use crate::reauth::consume_reauth;
 use herald_api_base::application::http::auth::identity_middleware::authenticate_bearer;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, epoch_seconds, is_email_configured, normalize_email, rate_limit_hit,
+    ClientIp, email_code_debug_key, epoch_seconds, hash_otp_code, is_email_configured,
+    normalize_email, rate_limit_hit, store_otp_debug_echo,
 };
 use herald_api_base::application::http::common::auth_utils::require_token_scope;
 use herald_api_base::application::http::common::public_helper::realm_public_url;
@@ -134,6 +135,12 @@ pub async fn request(
 
 /// Internal function to create email change request
 /// This contains the business logic for generating and storing verification codes
+///
+/// Digest at rest (audit F-17): the row stores `hash_otp_code(code)` — same
+/// invariant as the OTP family; the confirm path hashes the presented code.
+/// The raw code is mirrored under the non-production debug echo so demo/E2E
+/// suites without a readable mailbox can complete the flow; production never
+/// writes it.
 async fn request_email_change_internal(
     state: &AppState,
     realm_id: &str,
@@ -163,13 +170,29 @@ async fn request_email_change_internal(
     .bind(realm_id)
     .bind(new_email)
     .bind("change_email")
-    .bind(&code)
+    .bind(hash_otp_code(&code))
     .execute(&state.pool)
     .await
     .map_err(|e| {
         tracing::error!("Failed to create email verification code: {}", e);
         ApiError::internal("Failed to create verification code")
     })?;
+
+    match state.redis_manager.get().await {
+        Ok(mut conn) => {
+            store_otp_debug_echo(
+                &mut conn,
+                &email_code_debug_key(realm_id, "change_email", new_email),
+                &code,
+                EMAIL_VERIFICATION_CODE_TTL_SECONDS,
+                &state.app_env,
+            )
+            .await?;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed to get Redis connection for change-email code debug echo");
+        }
+    }
 
     Ok(code)
 }
@@ -324,9 +347,10 @@ async fn confirm_email_change_internal(
     let code_cutoff =
         chrono::Utc::now() - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64);
     let new_email: Option<String> = sqlx::query_scalar(
-        "SELECT email FROM email_verification_code WHERE realm_id = $1 AND verification_code = $2 AND type = 'change_email' AND created_at >= $3 ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        "SELECT email FROM email_verification_code WHERE realm_id = $1 AND (verification_code = $2 OR verification_code = $3) AND type = 'change_email' AND created_at >= $4 ORDER BY id DESC LIMIT 1 FOR UPDATE",
     )
     .bind(current_realm_id)
+    .bind(hash_otp_code(code))
     .bind(code)
     .bind(code_cutoff)
     .fetch_optional(&mut *tx)
@@ -368,8 +392,9 @@ async fn confirm_email_change_internal(
     match update_result {
         Ok(_) => {
             // Delete the verification code after successful update
-            sqlx::query("DELETE FROM email_verification_code WHERE realm_id = $1 AND verification_code = $2 AND type = 'change_email'")
+            sqlx::query("DELETE FROM email_verification_code WHERE realm_id = $1 AND (verification_code = $2 OR verification_code = $3) AND type = 'change_email'")
                 .bind(current_realm_id)
+                .bind(hash_otp_code(code))
                 .bind(code)
                 .execute(&mut *tx)
                 .await

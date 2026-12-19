@@ -639,14 +639,16 @@ async fn test_scenario_verify_email_confirm_cannot_unban_forbidden_user(ctx: &mu
             .unwrap();
         assert_eq!(trigger_response.status(), StatusCode::OK);
 
-        sqlx::query_scalar::<_, String>(
-            "SELECT verification_code FROM email_verification_code
-             WHERE email = $1 ORDER BY id DESC LIMIT 1",
+        // The row stores only the digest (audit F-17) — read the issued raw
+        // code from the non-production debug echo.
+        crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
+            &ctx._app_state,
+            &ctx._realm_id,
+            "verify_email",
+            email,
         )
-        .bind(email)
-        .fetch_one(&ctx._app_state.pool)
         .await
-        .expect("a fresh verification code should exist")
+        .expect("the issued verification code should exist in the debug echo")
     };
 
     let confirm = |code: String| {

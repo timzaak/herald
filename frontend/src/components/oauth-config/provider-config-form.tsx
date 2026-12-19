@@ -72,7 +72,6 @@ export function ProviderConfigForm({
     onSubmit: async ({ value }) => {
       console.log('[ProviderConfigForm] Form onSubmit triggered', {
         isEditing,
-        value,
         formState: {
           canSubmit: form.state.canSubmit,
           isSubmitting: form.state.isSubmitting,
