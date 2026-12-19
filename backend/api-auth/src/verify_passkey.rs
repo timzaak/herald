@@ -25,8 +25,8 @@ use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::security_constants::{
     DEFAULT_OAUTH_CODE_TTL_SECONDS, LOGIN_IDENTIFIER_RATE_LIMIT, LOGIN_IP_RATE_LIMIT,
-    TOTP_LOCKOUT_SECONDS, TOTP_MAX_FAILURES, TOTP_VERIFY_IP_RATE_LIMIT,
-    TOTP_VERIFY_USER_RATE_LIMIT,
+    PASSKEY_STATUS_IP_RATE_LIMIT, TOTP_LOCKOUT_SECONDS, TOTP_MAX_FAILURES,
+    TOTP_VERIFY_IP_RATE_LIMIT, TOTP_VERIFY_USER_RATE_LIMIT,
 };
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_passkey::{PasskeyError, PasskeyLoginState, UserPasskeyService};
@@ -936,7 +936,18 @@ fn map_passkey_setup_error(err: PasskeyError) -> ApiError {
 pub async fn status(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
 ) -> Result<Json<PasskeyStatusResponse>, ApiError> {
+    // Anonymous pre-auth status GET — same per-IP cap as the sibling
+    // anonymous public GETs (audit F-07).
+    rate_limit_hit(
+        &state,
+        format!("rl:passkey-status:ip:{ip}"),
+        PASSKEY_STATUS_IP_RATE_LIMIT.0,
+        PASSKEY_STATUS_IP_RATE_LIMIT.1,
+    )
+    .await?;
+
     let (enabled, force_enabled) = read_realm_passkey_config(&state, &realm_id).await?;
     Ok(Json(PasskeyStatusResponse {
         enabled,

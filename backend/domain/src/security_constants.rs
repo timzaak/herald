@@ -199,6 +199,12 @@ pub const OAUTH_USERINFO_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 /// they must not be probed at scale.
 pub const EMAIL_OTP_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 pub const PHONE_LOGIN_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
+/// Audit F-07: registration_status / ldap_status / passkey_status are the
+/// same family (anonymous pre-auth status GETs, one DB read each) and were
+/// the only members missing the cap — added to match the siblings above.
+pub const REGISTRATION_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
+pub const LDAP_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
+pub const PASSKEY_STATUS_IP_RATE_LIMIT: (i64, usize) = (30, 60);
 /// Size bound for the optional authorize `scope`/`nonce` parameters. The
 /// values are stored verbatim in the Redis OAuth state, so without a bound
 /// they double as a Redis-storage write primitive.

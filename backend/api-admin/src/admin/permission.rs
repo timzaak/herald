@@ -150,6 +150,18 @@ pub async fn check_permission(
         }
     };
 
+    // Audit F-11: same bounded array as the api-ext sibling
+    // (api-ext/src/permission.rs PERMISSION_CHECK_RULES_MAX) — each rule
+    // triggers a Redis-backed check on the checker shared by every bearer
+    // and admin route, so an unbounded array converts one ~2 MB request
+    // into tens of thousands of sequential roundtrips.
+    const PERMISSION_CHECK_RULES_MAX: usize = 50;
+    if rules.len() > PERMISSION_CHECK_RULES_MAX {
+        return Err(ApiError::bad_request(
+            "Permission check accepts at most 50 rules per request",
+        ));
+    }
+
     let mut allowed = false;
 
     let permission_checker = &state.permission_checker;

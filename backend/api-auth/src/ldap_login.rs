@@ -45,7 +45,8 @@ use herald_core::domain::oauth::entities::{
 };
 use herald_core::domain::oauth::ports::OAuthRepository;
 use herald_core::domain::security_constants::{
-    DEFAULT_OAUTH_CODE_TTL_SECONDS, LOGIN_IDENTIFIER_RATE_LIMIT, LOGIN_IP_RATE_LIMIT,
+    DEFAULT_OAUTH_CODE_TTL_SECONDS, LDAP_STATUS_IP_RATE_LIMIT, LOGIN_IDENTIFIER_RATE_LIMIT,
+    LOGIN_IP_RATE_LIMIT,
 };
 use herald_core::domain::user::entities::User;
 use herald_core::domain::user::ports::{UserRepository, UserService};
@@ -669,7 +670,18 @@ pub async fn ldap_login(
 pub async fn ldap_status(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
 ) -> Result<Json<LdapStatusResponse>, ApiError> {
+    // Anonymous pre-auth status GET — same per-IP cap as the sibling
+    // anonymous public GETs (audit F-07).
+    rate_limit_hit(
+        &state,
+        format!("rl:ldap-status:ip:{ip}"),
+        LDAP_STATUS_IP_RATE_LIMIT.0,
+        LDAP_STATUS_IP_RATE_LIMIT.1,
+    )
+    .await?;
+
     let enabled =
         herald_api_base::application::http::auth::util::is_ldap_enabled(&state, &realm_id).await?;
     Ok(Json(LdapStatusResponse { enabled }))

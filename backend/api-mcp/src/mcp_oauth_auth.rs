@@ -15,12 +15,13 @@
 
 use axum::{
     body::Body,
-    extract::{Request, State},
+    extract::{FromRequestParts, Request, State},
     http::{StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 use herald_api_base::application::http::auth::identity_middleware::authenticate_bearer_for;
+use herald_api_base::application::http::auth::util::ClientIp;
 use herald_api_base::application::http::common::public_helper::{
     realm_exists, realm_public_url_parts,
 };
@@ -42,6 +43,21 @@ pub const MCP_RATE_LIMIT: RateLimitConfig = RateLimitConfig {
     max_requests: 60,
     window_secs: 60,
     enforce_in_dev: true,
+};
+
+/// Audit F-10: per-IP cap enforced BEFORE authentication. The transport's
+/// pre-auth path does two DB reads per request (realm lookup + canonical
+/// origin resolution) — the same cost rationale the sibling OAuth endpoints
+/// cite for their per-IP caps. 120/60s = 2× the per-user quota, so a single
+/// user behind a shared egress IP is never throttled by this layer while
+/// unsourced credential-stuffing still gets bounded. Not enforced in dev:
+/// oneshot test requests share one (empty) IP key through the common test
+/// Redis, and the per-user quota above already exercises the real limit
+/// machinery.
+pub const MCP_TRANSPORT_IP_RATE_LIMIT: RateLimitConfig = RateLimitConfig {
+    max_requests: 120,
+    window_secs: 60,
+    enforce_in_dev: false,
 };
 
 /// JSON-RPC POST body buffer ceiling, unified with rmcp's own limit.
@@ -236,6 +252,31 @@ pub async fn mcp_oauth_auth_middleware(
     req: Request,
     next: Next,
 ) -> Response {
+    // Audit F-10: per-IP cap BEFORE any DB work — the pre-auth path costs two
+    // reads (realm lookup + canonical origin) and must not be probed at
+    // scale. Extracted via the shared ClientIp resolver so trusted-proxy
+    // handling matches every other endpoint.
+    let (mut parts, body) = req.into_parts();
+    let ClientIp(ip) = ClientIp::from_request_parts(&mut parts, &state)
+        .await
+        .expect("ClientIp extraction is infallible");
+    let req = Request::from_parts(parts, body);
+
+    if let Err(e) = rate_limit(
+        &state,
+        format!("rl:mcp:ip:{ip}"),
+        MCP_TRANSPORT_IP_RATE_LIMIT,
+    )
+    .await
+    {
+        warn!(ip = %ip, error = %e, "MCP transport per-IP rate limit exceeded");
+        return plain_json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many requests. Please retry later.",
+        );
+    }
+
     let Some(realm_id) = realm_from_path(req.uri().path()) else {
         return plain_json_error(
             StatusCode::NOT_FOUND,
