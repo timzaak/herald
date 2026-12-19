@@ -1621,10 +1621,11 @@ mod tests {
 
     /// 回归（审计 run-2：creem-compensation-refund-dispute-payload-unprocessable）：
     /// 补偿任务为 refunded_amount>0 与 status=chargeback 交易派生
-    /// refund.created / dispute.created。合成的嵌套订阅对象现在同时携带
+    /// refund.created / dispute.created。合成的嵌套订阅对象同时携带
     /// `subscriptionId` 与 `id` —— dispute parser 读 `subscription.id`，修复
     /// 前该键缺失导致 dispute 行永远解析失败；refund 行的
-    /// "Missing or invalid paymentId" 解析失败落在 reprocess 的墓碑谓词内。
+    /// "Missing or invalid paymentId" 解析失败现被墓碑谓词豁免（F-02），
+    /// 行保持 pending 而不是被静默收敛。
     /// 这里在补偿任务出口断言合成 payload 的形状（parser 契约由
     /// api-billing 单元测试钉住）。
     #[test_context(CompensationTestContext)]
@@ -1728,7 +1729,7 @@ mod tests {
             .expect("a refunded transaction must derive refund.created");
         assert!(
             refund.payload["object"]["paymentId"].is_null(),
-            "REST compensation data carries no paymentId — the parse failure must tombstone (see api-billing unit tests)"
+            "REST compensation data carries no paymentId — the parse failure must keep the row pending (F-02: revocation events are exempt from tombstoning)"
         );
     }
 }

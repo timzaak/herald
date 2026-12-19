@@ -2529,6 +2529,18 @@ pub async fn handle_creem_webhook(
     Ok(StatusCode::OK)
 }
 
+/// Revocation events are exempt from the "Missing or invalid" tombstone
+/// predicate (F-02): a refund/chargeback whose payload cannot name the
+/// payment (REST compensation data carries no paymentId) must stay a pending,
+/// retryable row — tombstoning it would mark the clawback as permanently
+/// handled and the refunded buyer would keep their points/roles forever.
+/// Mirrors the Apple REFUND path (iap_handlers.rs) where a revoke racing ahead
+/// of its attempt stays live for the retry sweep; the recurring Err keeps the
+/// failure visible to the caller's logs.
+fn is_creem_revocation_event(event_type: &str) -> bool {
+    matches!(event_type, "refund.created" | "dispute.created")
+}
+
 /// Reprocess a single Creem event that Herald missed (compensation path).
 ///
 /// Unlike the normal webhook flow, this:
@@ -2599,8 +2611,12 @@ pub(crate) async fn reprocess_creem_event(
     // When the handler fails with a BadRequest indicating a missing field (e.g.
     // clientAppId, entitlementKey), treat it as a best-effort skip rather than
     // a hard failure that would inflate the failed-event counter.
+    // Revocation events are exempt (F-02): is_creem_revocation_event below
+    // keeps refund/chargeback rows pending instead of tombstoning them.
     let result = match result {
-        Err(CoreError::BadRequest(ref msg)) if msg.contains("Missing or invalid") => {
+        Err(CoreError::BadRequest(ref msg))
+            if msg.contains("Missing or invalid") && !is_creem_revocation_event(event_type) =>
+        {
             warn!(
                 realm_id = %realm_id,
                 event_id = %event_id,
@@ -2692,8 +2708,9 @@ mod tests {
     // 审计 run-2 回归（creem-compensation-refund-dispute-payload-unprocessable）：
     // 补偿任务从 REST 状态派生的合成 payload 必须能被目标 handler 的 parser
     // 接受（dispute），或以"Missing or invalid"家族消息失败（refund，REST 数据
-    // 本就缺少 paymentId/userId）——后者是 reprocess_creem_event 优雅墓碑
-    // 谓词的覆盖范围，保证行收敛而不是永远重试。
+    // 本就缺少 paymentId/userId）。F-02 修正：refund/dispute 是吊销类事件，
+    // 解析失败被墓碑谓词豁免——行保持 pending 可重试，绝不能被
+    // mark_payment_event_processed 静默收敛。
 
     #[test]
     fn parse_dispute_created_accepts_compensation_synthetic_subscription() {
@@ -2718,10 +2735,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_refund_created_synthetic_missing_payment_id_is_tombstoneable() {
-        // REST 状态数据没有 paymentId/userId —— 合成 refund payload 必然解析
-        // 失败，且失败消息要落在 reprocess_creem_event 的
-        // "Missing or invalid" 墓碑谓词内。
+    fn parse_refund_created_synthetic_missing_payment_id_stays_retryable() {
+        // F-02 回归：REST 状态数据没有 paymentId —— 合成 refund payload 必然
+        // 解析失败，但 refund.created 是吊销类事件：解析失败落在
+        // "Missing or invalid" 家族消息内的同时必须被墓碑谓词豁免（行保持
+        // pending 由 PaymentEventRetryJob 重试），不能被 tombstone 收敛。
         let event: Value = serde_json::json!({
             "id": "tx_refunded_1:refund.created",
             "eventType": "refund.created",
@@ -2744,8 +2762,24 @@ mod tests {
         };
         assert!(
             msg.contains("Missing or invalid"),
-            "the parse failure must fall inside the graceful-tombstone predicate, got: {msg}"
+            "the parse failure must stay in the graceful-skip message family, got: {msg}"
         );
+        assert!(
+            is_creem_revocation_event("refund.created"),
+            "refund.created must be exempt from the tombstone predicate (F-02: a swallowed refund lets the buyer keep points/roles)"
+        );
+    }
+
+    #[test]
+    fn tombstone_predicate_exempts_only_revocation_events() {
+        // 吊销类事件豁免、其余合成 payload 缺字段仍走优雅墓碑收敛。
+        assert!(is_creem_revocation_event("refund.created"));
+        assert!(is_creem_revocation_event("dispute.created"));
+        assert!(
+            !is_creem_revocation_event("checkout.completed"),
+            "non-revocation events keep the graceful-tombstone convergence"
+        );
+        assert!(!is_creem_revocation_event("subscription.paid"));
     }
 
     // refund-clawback.md §5.1 FR-2（两条退款路径行为一致）：Dashboard 发起的

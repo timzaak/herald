@@ -3437,7 +3437,21 @@ async fn reprocess_google_non_renewing_revoke(
         .find_by_external_subscription_id(purchase_token, "google")
         .await?;
     let subscription = match subscription {
-        Some(s) => s,
+        Some(s) if s.realm_id == realm_id => s,
+        // The external-subscription lookup is realm-free; an event verified
+        // for this realm must not expire another realm's subscription (the
+        // revoke/replay family's realm guard — mirrors the one-time revoke's
+        // attempt realm check above; audit F-03).
+        Some(s) => {
+            tracing::warn!(
+                realm_id = %realm_id,
+                subscription_id = %s.id,
+                subscription_realm_id = %s.realm_id,
+                event_type = %event_type,
+                "google non-renewing revoke: subscription belongs to a different realm — skipping"
+            );
+            return Ok(());
+        }
         None => {
             tracing::warn!(
                 realm_id = %realm_id,

@@ -749,6 +749,88 @@ mod tests {
         assert_eq!(manual_count, 1, "manual role always preserved");
     }
 
+    /// 回归（审计 F-03）：Google 非续订撤销重放路径缺 realm 归属校验 ——
+    /// productId 携带型 payload 在 realm A 解析出 NonRenewing 映射后，
+    /// reprocess_google_non_renewing_revoke 按 purchaseToken 无域查订阅：
+    /// 旧代码 `Some(s) => s` 不过滤 realm，会把 realm B 的付费订阅行翻成
+    /// Expired（下游权益终止 + 终端状态历史），且事件随后标记 processed。
+    /// 修复：订阅归属 realm 校验（照抄 one-time revoke 兄弟守卫），
+    /// mismatch 返回 Ok 并跳过 —— realm B 的订阅保持 Active。
+    #[test_context(IapReconContext)]
+    #[tokio::test]
+    async fn test_google_non_renewing_revoke_foreign_realm_subscription_rejected(
+        ctx: &mut IapReconContext,
+    ) {
+        let pool = &ctx.app_state.pool;
+        let realm_a = ctx._realm_id.clone();
+
+        // Realm B owns the subscription row for the purchase token; realm A's
+        // sweep processes the refund payload (shared Google config overlap —
+        // the scenario the code comments acknowledge as real).
+        let realm_b = format!("f03-b-{}", uuid::Uuid::now_v7().simple());
+        sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
+            .bind(&realm_b)
+            .bind("f03-realm-b")
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let token = format!("gplay_f03_{}", uuid::Uuid::now_v7().simple());
+        seed_google_subscription(
+            pool,
+            &realm_b,
+            &token,
+            "nr-prod-b",
+            "active",
+            "non_renewing",
+        )
+        .await;
+
+        // Realm A resolves the payload's productId to ITS OWN non-renewing
+        // mapping — the route into reprocess_google_non_renewing_revoke.
+        sqlx::query(
+            "INSERT INTO provider_entitlement_mappings
+                (id, realm_id, payment_provider, external_product_id, entitlement_key,
+                 billing_type, service_duration_days, enabled, created_at, updated_at)
+             VALUES ($1, $2, 'google', 'nr-prod-a', 'nr-f03', 'non_renewing', 30, true, NOW(), NOW())",
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(&realm_a)
+        .execute(pool)
+        .await
+        .expect("seed realm A google mapping");
+
+        let processor = crate::WebhookEventProcessorImpl::new((*ctx.app_state).clone());
+        let payload = serde_json::json!({
+            "purchaseToken": token,
+            "productId": "nr-prod-a",
+            "heraldStatus": "canceled"
+        });
+        let outcome = processor
+            .reprocess_event(&realm_a, "google", "subscription.refund", &payload)
+            .await;
+        assert!(
+            outcome.is_ok(),
+            "foreign-subscription revoke must skip as Ok (mirrors the one-time revoke guard): {outcome:?}"
+        );
+
+        // Realm B's subscription must be untouched — the old code flipped it
+        // to Expired and marked the event processed, terminating its
+        // entitlement with no retry.
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM subscription WHERE external_subscription_id = $1",
+        )
+        .bind(&token)
+        .fetch_one(pool)
+        .await
+        .expect("realm B subscription row must exist");
+        assert_eq!(
+            status.to_lowercase(),
+            "active",
+            "realm B's paid subscription must stay Active — the revoke must not expire another realm's subscription (F-03)"
+        );
+    }
+
     // Helpers
 
     /// Seed a Google subscription row (mirrors the production

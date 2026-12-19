@@ -208,4 +208,68 @@ mod tests {
             "second sweep must leave the tombstone in place (processed=true)"
         );
     }
+
+    /// 回归（审计 F-02）：REST 补偿数据派生的 refund.created 合成 payload 缺
+    /// paymentId，解析以 "Missing or invalid paymentId" 失败 —— 吊销类事件必须
+    /// 被墓碑谓词豁免：reprocess 返回 Err 且 payment_event 保持 processed=false
+    /// （pending，由 PaymentEventRetryJob 重试），绝不能被
+    /// mark_payment_event_processed 收敛——否则已退款买家永久保留积分/角色。
+    #[test_context(SchemaTestContext)]
+    #[tokio::test]
+    async fn test_creem_reprocess_refund_missing_payment_id_stays_pending(
+        ctx: &mut SchemaTestContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        let processor = WebhookEventProcessorImpl::new((*ctx.app_state).clone());
+
+        // The synthetic shape WebhookCompensationJob builds from REST
+        // transaction data: no paymentId, no metadata (unit tests pin the
+        // parser's failure; this scenario pins the tombstone exemption).
+        let object_id = format!("tx_f02_{}", Uuid::now_v7().simple());
+        let event = serde_json::json!({
+            "id": format!("{object_id}:refund.created"),
+            "eventType": "refund.created",
+            "object": {
+                "id": object_id,
+                "type": "payment",
+                "status": "paid",
+                "amount": 5000,
+                "currency": "USD",
+                "order": { "orderId": format!("ord_f02_{}", Uuid::now_v7().simple()) },
+                "subscription": { "subscriptionId": "sub_f02", "id": "sub_f02" },
+                "customer": { "customerId": "cust_f02" }
+            }
+        });
+
+        let outcome = processor
+            .reprocess_event(&realm_id, "creem", "refund.created", &event)
+            .await;
+        assert!(
+            outcome.is_err(),
+            "a refund without paymentId must fail loud (stay pending), not tombstone: {outcome:?}"
+        );
+        let processed = sqlx::query_as::<_, (bool,)>(
+            "SELECT processed FROM payment_event \
+             WHERE realm_id = $1 AND external_event_id = $2 AND payment_provider = 'creem'",
+        )
+        .bind(&realm_id)
+        .bind(format!("{object_id}:refund.created"))
+        .fetch_one(&ctx.app_state.pool)
+        .await
+        .expect("the refund payment_event row must exist");
+        assert!(
+            !processed.0,
+            "the refund row must stay processed=false (pending) — tombstoning it would swallow the clawback (F-02)"
+        );
+
+        // Re-sweeping the same pending event stays a loud failure — the row
+        // must not silently converge on the second attempt either.
+        let again = processor
+            .reprocess_event(&realm_id, "creem", "refund.created", &event)
+            .await;
+        assert!(
+            again.is_err(),
+            "the pending refund must keep failing loud on re-sweep: {again:?}"
+        );
+    }
 }
