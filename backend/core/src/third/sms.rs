@@ -431,11 +431,21 @@ impl SmsService {
             match key.as_str() {
                 "provider" => cfg.provider = value,
                 "aliyun_access_key_id" => cfg.aliyun_access_key_id = Some(value),
-                "aliyun_access_key_secret" => cfg.aliyun_access_key_secret = Some(value),
+                // Audit F-18: secret rows are sealed at rest — unseal on the
+                // way out; legacy plaintext rows pass through unchanged.
+                "aliyun_access_key_secret" => {
+                    cfg.aliyun_access_key_secret = Some(
+                        herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
+                    )
+                }
                 "aliyun_sign_name" => cfg.aliyun_sign_name = Some(value),
                 "aliyun_template_code" => cfg.aliyun_template_code = Some(value),
                 "twilio_account_sid" => cfg.twilio_account_sid = Some(value),
-                "twilio_auth_token" => cfg.twilio_auth_token = Some(value),
+                "twilio_auth_token" => {
+                    cfg.twilio_auth_token = Some(
+                        herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
+                    )
+                }
                 "twilio_from" => cfg.twilio_from = Some(value),
                 "twilio_content_sid" => cfg.twilio_content_sid = Some(value),
                 "base_url" => cfg.base_url = Some(value),

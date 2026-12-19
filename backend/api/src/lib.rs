@@ -482,6 +482,15 @@ pub async fn build_app_state_with_migrations(
         );
     }
 
+    // Process-global KEK for at-rest sealing of secret realm_config values
+    // (audit F-18) — same [jwt] secret that backs the OIDC signing-key KEK.
+    // Initialized before any service reads config, so every raw-SQL config
+    // reader (email/sms/wechat/pay providers, webhook secrets, OAuth client
+    // secrets, realm TOTP keys) can unseal without threading the secret
+    // through dozens of call signatures.
+    herald_core::infrastructure::secret_sealing::init_secret_sealing(&jwt_secret)
+        .map_err(|e| anyhow::anyhow!("Failed to initialize secret sealing: {e}"))?;
+
     // Platform-level OIDC signing key store; the first active key is
     // bootstrapped after the state is assembled (see ensure_active_key below).
     let oidc_signing_key_store = std::sync::Arc::new(

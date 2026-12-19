@@ -4,6 +4,7 @@ use sea_orm::DatabaseConnection;
 use std::future::Future;
 use std::sync::Arc;
 
+use crate::secret_sealing::{seal_secret, unseal_secret_or_passthrough};
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::realm_config::{RealmConfig, RealmConfigRepository, UpsertRealmConfigRequest};
 
@@ -45,6 +46,17 @@ impl PostgresRealmConfigRepository {
 
         let config_type = config_type_str.into();
 
+        // Audit F-18: secret rows are sealed at rest — unseal on the way out.
+        // Legacy plaintext rows pass through unchanged (compat read across
+        // the deploy window); unsealing degrades to passthrough when the
+        // process-global KEK is not initialized (unit tests without
+        // build_app_state).
+        let config_value = if is_secret {
+            unseal_secret_or_passthrough(&config_value)
+        } else {
+            config_value
+        };
+
         Ok(RealmConfig {
             id,
             realm_id,
@@ -73,6 +85,19 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
             let config_type_str: String = request.config_type.clone().into();
             let now = chrono::Utc::now();
 
+            // Audit F-18: secret rows are sealed at rest. Legacy plaintext
+            // values stay readable (compat read) until the next write of the
+            // same key re-seals them.
+            let stored_value = if request.is_secret.unwrap_or(false) {
+                seal_secret(&request.config_value).map_err(|e| {
+                    CoreError::InternalServerError(format!(
+                        "Failed to seal realm config secret: {e}"
+                    ))
+                })?
+            } else {
+                request.config_value.clone()
+            };
+
             let row: RealmConfigRow = sqlx::query_as(
                 "INSERT INTO realm_config (id, realm_id, config_type, config_key, config_value, is_secret, enabled, metadata, created_at, updated_at)
                  VALUES (uuidv7(), $1, $2, $3, $4, $5, $6, $7, $8, $8)
@@ -88,7 +113,7 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
             .bind(&realm_id)
             .bind(&config_type_str)
             .bind(&request.config_key)
-            .bind(&request.config_value)
+            .bind(&stored_value)
             .bind(request.is_secret.unwrap_or(false))
             .bind(request.enabled.unwrap_or(true))
             .bind(request.metadata.clone().unwrap_or(serde_json::json!({})))
@@ -139,6 +164,17 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
 
                 let enabled_value = request.enabled.unwrap_or(true);
 
+                // Audit F-18: seal secret rows (same contract as upsert).
+                let stored_value = if request.is_secret.unwrap_or(false) {
+                    seal_secret(&request.config_value).map_err(|e| {
+                        CoreError::InternalServerError(format!(
+                            "Failed to seal realm config secret: {e}"
+                        ))
+                    })?
+                } else {
+                    request.config_value.clone()
+                };
+
                 tracing::debug!(
                     index = index,
                     realm_id = %realm_id,
@@ -164,7 +200,7 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
                 .bind(&realm_id)
                 .bind(&config_type_str)
                 .bind(&request.config_key)
-                .bind(&request.config_value)
+                .bind(&stored_value)
                 .bind(request.is_secret.unwrap_or(false))
                 .bind(enabled_value)
                 .bind(request.metadata.clone().unwrap_or(serde_json::json!({})))

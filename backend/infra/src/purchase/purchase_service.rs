@@ -840,6 +840,7 @@ where
         .bind(realm_id)
         .fetch_optional(&self.pool)
         .await?
+        .map(|stored| crate::secret_sealing::unseal_secret_or_passthrough(&stored))
         .ok_or_else(|| {
             CoreError::InternalServerError(format!("Creem not configured for realm: {realm_id}"))
         })?;
@@ -874,9 +875,16 @@ where
         .await?
         .into_iter()
         .collect();
-        let api_key = config.remove("api_key").ok_or_else(|| {
-            CoreError::InternalServerError(format!("Stripe not configured for realm: {realm_id}"))
-        })?;
+        // Audit F-18: the api_key row is sealed at rest — unseal on the way
+        // out; legacy plaintext rows pass through unchanged.
+        let api_key = config
+            .remove("api_key")
+            .map(|stored| crate::secret_sealing::unseal_secret_or_passthrough(&stored))
+            .ok_or_else(|| {
+                CoreError::InternalServerError(format!(
+                    "Stripe not configured for realm: {realm_id}"
+                ))
+            })?;
 
         let timeout = config
             .remove("timeout")

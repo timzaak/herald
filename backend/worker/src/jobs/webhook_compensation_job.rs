@@ -205,9 +205,23 @@ impl WebhookCompensationJob {
             });
 
             match (config_type.as_str(), config_key.as_str()) {
-                ("stripe", "api_key") => entry.stripe_api_key = config_value,
+                // Audit F-18: api_key rows are sealed at rest — unseal on the
+                // way out; legacy plaintext rows pass through unchanged.
+                ("stripe", "api_key") => {
+                    entry.stripe_api_key = config_value.map(|value| {
+                        herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
+                            &value,
+                        )
+                    });
+                }
                 ("stripe", "base_url") => entry.stripe_base_url = config_value,
-                ("creem", "api_key") => entry.creem_api_key = config_value,
+                ("creem", "api_key") => {
+                    entry.creem_api_key = config_value.map(|value| {
+                        herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
+                            &value,
+                        )
+                    });
+                }
                 ("creem", "base_url") => entry.creem_base_url = config_value,
                 _ => {}
             }

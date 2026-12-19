@@ -291,8 +291,15 @@ impl IapReconciliationJob {
                     }
                 }
                 ("apple", "key_id") => entry.apple_creds.key_id = value_nonempty.map(Into::into),
+                // Audit F-18: private-key rows are sealed at rest — unseal on
+                // the way out; legacy plaintext rows pass through unchanged.
                 ("apple", "private_key_p8") => {
-                    entry.apple_creds.private_key_p8 = value_nonempty.map(Into::into)
+                    entry.apple_creds.private_key_p8 = value_nonempty.map(|value| {
+                        herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
+                            &value,
+                        )
+                        .into()
+                    })
                 }
                 ("apple", "environment") => {
                     entry.apple_creds.environment = value_nonempty.map(Into::into)
@@ -304,7 +311,12 @@ impl IapReconciliationJob {
                     entry.google_creds.package_name = value_nonempty.map(Into::into)
                 }
                 ("google", "service_account_json") => {
-                    entry.google_creds.service_account_json = value_nonempty.map(Into::into);
+                    entry.google_creds.service_account_json = value_nonempty.map(|value| {
+                        herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
+                            &value,
+                        )
+                        .into()
+                    });
                     if value_nonempty.is_some() {
                         entry.has_google = true;
                     }

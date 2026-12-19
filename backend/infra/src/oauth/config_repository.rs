@@ -3,6 +3,7 @@
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 
+use crate::secret_sealing::{seal_secret, unseal_secret_or_passthrough};
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::entities::{OAuthProviderConfig, UpdateOAuthProviderConfigRequest};
 use herald_domain::oauth::ports::OAuthConfigRepository;
@@ -46,6 +47,11 @@ impl PostgresOAuthConfigRepository {
         let provider = ProviderType::from_str(&provider_type).map_err(|_| {
             CoreError::BadRequest(format!("Invalid provider type: {}", provider_type))
         })?;
+
+        // Audit F-18: the client_secret column is sealed at rest — unseal on
+        // the way out. Legacy plaintext rows pass through unchanged (compat
+        // read across the deploy window).
+        let client_secret = unseal_secret_or_passthrough(&client_secret);
 
         Ok(OAuthProviderConfig {
             id,
@@ -235,7 +241,13 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
             .bind(&config.realm_id)
             .bind(config.provider_type.as_str())
             .bind(&config.client_id)
-            .bind(&config.client_secret)
+            // Audit F-18: sealed at rest. Unsealing errors here mean the
+            // process-global KEK is missing — fail the write instead of
+            // silently storing plaintext.
+            .bind(seal_secret(&config.client_secret).map_err(|e| {
+                tracing::error!("Failed to seal oauth client_secret: {e}");
+                CoreError::InternalServerError(e.to_string())
+            })?)
             .bind(&config.scopes)
             .bind(config.enabled)
             .bind(config.created_at)
@@ -272,6 +284,19 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
             herald_domain::oauth::entities::validate_scopes(&stored.provider_type, new_scopes)?;
         }
 
+        // Audit F-18: seal a newly provided client_secret at rest; None keeps
+        // the stored (already sealed) value via COALESCE.
+        let sealed_secret = request
+            .client_secret
+            .as_deref()
+            .map(|secret| {
+                seal_secret(secret).map_err(|e| {
+                    tracing::error!("Failed to seal oauth client_secret: {e}");
+                    CoreError::InternalServerError(e.to_string())
+                })
+            })
+            .transpose()?;
+
         sqlx::query(
             "UPDATE oauth_provider_config
              SET client_id = COALESCE($2, client_id),
@@ -283,7 +308,7 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
         )
         .bind(id)
         .bind(&request.client_id)
-        .bind(&request.client_secret)
+        .bind(&sealed_secret)
         .bind(&request.scopes)
         .bind(request.enabled)
         .bind(now)

@@ -50,6 +50,9 @@ impl RealmTotpKeyRepository for PostgresRealmTotpKeyRepository {
 
         match config_value {
             Some(base64_key) => {
+                // Audit F-18: the key row is sealed at rest — unseal on the
+                // way out; legacy plaintext rows pass through unchanged.
+                let base64_key = crate::secret_sealing::unseal_secret_or_passthrough(&base64_key);
                 // Decode base64 to get raw key bytes
                 let key_bytes = STANDARD.decode(&base64_key).map_err(|e| {
                     tracing::error!(
@@ -84,6 +87,17 @@ impl RealmTotpKeyRepository for PostgresRealmTotpKeyRepository {
         let key_base64 = STANDARD.encode(key);
         let config_id = herald_domain::common::generate_uuid_v7();
 
+        // Audit F-18: the realm TOTP key is a sealing-class secret — store
+        // the sealed value, never the plaintext base64.
+        let sealed_key = crate::secret_sealing::seal_secret(&key_base64).map_err(|e| {
+            tracing::error!(
+                realm_id = %realm_id,
+                error = %e,
+                "Failed to seal realm TOTP key"
+            );
+            CoreError::InternalServerError(e.to_string())
+        })?;
+
         sqlx::query(
             r#"
             INSERT INTO realm_config
@@ -94,7 +108,7 @@ impl RealmTotpKeyRepository for PostgresRealmTotpKeyRepository {
         )
         .bind(config_id)
         .bind(realm_id)
-        .bind(key_base64)
+        .bind(sealed_key)
         .bind(serde_json::json!({ "version": 1 }))
         .execute(self.db.get_postgres_connection_pool())
         .await

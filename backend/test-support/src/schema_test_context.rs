@@ -490,6 +490,12 @@ impl AsyncTestContext for SchemaTestContext {
             org_service,
         });
 
+        // Secret sealing (audit F-18) uses a process-global KEK derived from
+        // the same test JWT secret; repo-level seal/unseal of is_secret
+        // realm_config values depends on it being initialized.
+        herald_core::infrastructure::secret_sealing::init_secret_sealing(crate::TEST_JWT_SECRET)
+            .expect("test JWT secret must initialize secret sealing");
+
         // 13. 初始化 Redis Functions（只运行一次）
         RATE_LIMIT_INIT
             .get_or_init(|| async {

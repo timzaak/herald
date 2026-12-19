@@ -615,13 +615,23 @@ impl EmailService {
             match key.as_str() {
                 "provider" => cfg.provider = value,
                 "from_address" => cfg.from_address = value,
-                "resend_api_key" => cfg.resend_api_key = Some(value),
+                // Audit F-18: secret rows are sealed at rest — unseal on the
+                // way out; legacy plaintext rows pass through unchanged.
+                "resend_api_key" => {
+                    cfg.resend_api_key = Some(
+                        herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
+                    )
+                }
                 "smtp_host" => cfg.smtp_host = Some(value),
                 "smtp_port" => {
                     cfg.smtp_port = value.parse::<u16>().ok();
                 }
                 "smtp_username" => cfg.smtp_username = Some(value),
-                "smtp_password" => cfg.smtp_password = Some(value),
+                "smtp_password" => {
+                    cfg.smtp_password = Some(
+                        herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
+                    )
+                }
                 "smtp_encryption" => cfg.smtp_encryption = Some(value),
                 _ => {} // ignore unknown keys
             }

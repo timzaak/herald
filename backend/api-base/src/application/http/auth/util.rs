@@ -1066,7 +1066,15 @@ pub async fn load_ldap_config(
     for (key, value) in rows {
         match key.as_str() {
             "settings" => raw_settings = Some(value),
-            "bind_password" => bind_password = Some(value),
+            // Audit F-18: the bind_password row is sealed at rest — unseal on
+            // the way out; legacy plaintext rows pass through unchanged.
+            "bind_password" => {
+                bind_password = Some(
+                    herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
+                        &value,
+                    ),
+                )
+            }
             _ => {}
         }
     }

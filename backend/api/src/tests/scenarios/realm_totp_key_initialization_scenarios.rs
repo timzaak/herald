@@ -100,9 +100,19 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
 
     println!("[Step 3] ✓ Key found in database");
 
+    // Audit F-18: the key row is sealed at rest ("enc1:" prefix) — verify the
+    // sealed form, then unseal for the base64 key-format checks.
+    assert!(
+        stored_key.0.starts_with("enc1:"),
+        "the stored TOTP key must be sealed at rest, got: {}",
+        &stored_key.0[..stored_key.0.len().min(12)]
+    );
+    let base64_key = herald_core::infrastructure::secret_sealing::unseal_secret(&stored_key.0)
+        .expect("the sealed TOTP key must decrypt under the test KEK");
+
     // Verify key format (base64 encoded)
     let key_bytes = STANDARD
-        .decode(&stored_key.0)
+        .decode(&base64_key)
         .expect("Key should be valid base64");
 
     // Verify key length is 32 bytes (AES-256)
