@@ -280,15 +280,26 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     );
     disable_api_key(ctx, &entity.id, &api_key).await;
 
-    // 验证缓存是否真的被删除
-    let cached_after_delete = ctx._app_state.api_key_cache.get(&api_key).await.unwrap();
+    // 验证缓存条目已变为禁用墓碑（audit F-12：管理路径不再删除条目，而是
+    // 写入 post-administration 真值——条目仍在，但 enabled=false 使缓存命中
+    // 立即 401，同时阻止竞态的认证路径 NX 写入复活旧状态）。缓存按 SHA-256
+    // 摘要键控（与认证中间件一致），不能用明文查询。
+    let cache_digest =
+        herald_core::domain::client_api_keys::services::ClientApiKeyService::hash_api_key(&api_key);
+    let cached_after_delete = ctx
+        ._app_state
+        .api_key_cache
+        .get(&cache_digest)
+        .await
+        .unwrap();
     tracing::info!(
         cached = cached_after_delete.is_some(),
         "Cache check after delete"
     );
+    let tombstone = cached_after_delete.expect("disable must leave a cache tombstone");
     assert!(
-        cached_after_delete.is_none(),
-        "Cache should be empty after delete"
+        !tombstone.enabled,
+        "the cached entry must be the disabled tombstone, not the old enabled state"
     );
 
     // 添加一个小延迟确保异步操作完成

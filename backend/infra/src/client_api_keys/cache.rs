@@ -133,6 +133,12 @@ pub struct ApiKeyCache {
     redis: Arc<RedisConnectionManager>,
 }
 
+/// TTL with the ±10s anti-stampede jitter shared by every cache write path.
+fn jittered_ttl(ttl: u64) -> u64 {
+    let jitter = (rand::random::<u64>() % 20).saturating_sub(10);
+    ttl.saturating_add(jitter)
+}
+
 impl ApiKeyCache {
     /// Create a new API key cache service
     ///
@@ -203,8 +209,7 @@ impl ApiKeyCache {
         let mut conn = self.redis.get().await?;
 
         // Add randomization to TTL (±10 seconds) to prevent cache stampede
-        let jitter = (rand::random::<u64>() % 20).saturating_sub(10);
-        let ttl_with_jitter = ttl.saturating_add(jitter);
+        let ttl_with_jitter = jittered_ttl(ttl);
 
         let json = serde_json::to_string(value)
             .map_err(|e| RedisError::CommandFailed(format!("JSON stringify error: {}", e)))?;
@@ -212,6 +217,66 @@ impl ApiKeyCache {
         let _: () = conn.set_ex(&key, json, ttl_with_jitter).await?;
 
         Ok(())
+    }
+
+    /// Set the API key in cache only when no entry exists (audit F-12).
+    ///
+    /// WHY the auth path must not overwrite: a validation request can read the
+    /// DB row before an admin commits a disable/rotate and land its cache
+    /// write after the admin's invalidation — an unconditionally-overwriting
+    /// write resurrects the pre-administration state for the full TTL. The
+    /// admin paths below write the post-administration truth themselves
+    /// (last-writer-wins `set`), so an `EXISTS`-gated write here can never
+    /// clobber newer truth, and a stale write racing an eviction is rejected
+    /// instead of landing.
+    pub async fn set_if_absent(
+        &self,
+        api_key_plaintext: &str,
+        value: &ApiKeyCacheValue,
+        ttl: u64,
+    ) -> Result<(), RedisError> {
+        let key = format!("api_key:{}", api_key_plaintext);
+        let mut conn = self.redis.get().await?;
+
+        let ttl_with_jitter = jittered_ttl(ttl);
+        let json = serde_json::to_string(value)
+            .map_err(|e| RedisError::CommandFailed(format!("JSON stringify error: {}", e)))?;
+
+        let script = redis::Script::new(
+            r#"
+            if redis.call('EXISTS', KEYS[1]) == 0 then
+                redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+                return 1
+            end
+            return 0
+            "#,
+        );
+        let _: () = script
+            .key(&key)
+            .arg(json)
+            .arg(ttl_with_jitter)
+            .invoke_async(&mut conn)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Overwrite the cached entry with post-administration truth (audit F-12).
+    ///
+    /// Replaces the old delete-then-pray invalidation: a plain DELETE followed
+    /// by a racing validation request's cache write resurrected the stale
+    /// state. Writing the new state (disabled/expired tombstone for
+    /// delete/rotate, fresh row state for update) keeps the entry present —
+    /// so racing `set_if_absent` writes are rejected — AND encodes the truth
+    /// a cache hit must see. The tombstone value must carry the row's
+    /// realm_id/id so `delete_by_realm` keeps working.
+    pub async fn overwrite(
+        &self,
+        api_key_plaintext: &str,
+        value: &ApiKeyCacheValue,
+        ttl: u64,
+    ) -> Result<(), RedisError> {
+        self.set(api_key_plaintext, value, ttl).await
     }
 
     /// Delete API key from cache

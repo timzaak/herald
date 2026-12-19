@@ -1,9 +1,11 @@
 use axum::extract::{Extension, Path, State};
+use herald_api_base::application::http::common::api_key_utils::API_KEY_CACHE_TTL_SECONDS;
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::client_api_keys::services::ClientApiKeyService;
+use herald_core::infrastructure::client_api_keys::cache::ApiKeyCacheValue;
 
 use crate::api_keys::client_app_info::client_app_name_and_enabled;
 use crate::api_keys::types::RotateApiKeyResponse;
@@ -66,9 +68,20 @@ pub async fn rotate_api_key(
     })?;
 
     // Delete after the database update so a request racing the rotation
-    // cannot repopulate the old digest after an early eviction.
-    if let Err(e) = state.api_key_cache.delete(&old_hash).await {
-        tracing::error!("Failed to evict rotated API key from cache: {e}");
+    // cannot repopulate the old digest after an early eviction. Audit F-12:
+    // instead of deleting (a racing validation request could repopulate the
+    // old enabled state after the eviction), overwrite with a disabled
+    // tombstone so racing `set_if_absent` writes are rejected and a cache
+    // hit fails fast with ApiKeyDisabled.
+    let mut old_hash_tombstone = ApiKeyCacheValue::from(&saved);
+    old_hash_tombstone.api_key_hash = old_hash.clone();
+    old_hash_tombstone.enabled = false;
+    if let Err(e) = state
+        .api_key_cache
+        .overwrite(&old_hash, &old_hash_tombstone, API_KEY_CACHE_TTL_SECONDS)
+        .await
+    {
+        tracing::error!("Failed to write rotated-key tombstone to cache: {e}");
         // The new plaintext credential must still be returned exactly once;
         // turning this into a 500 would strand the caller with an unknown new
         // key. Authentication itself fails closed while Redis is unavailable.

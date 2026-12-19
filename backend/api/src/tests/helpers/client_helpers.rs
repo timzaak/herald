@@ -13,6 +13,7 @@ use herald_core::domain::authorization::principal_types;
 use herald_core::domain::client_api_keys::ADMIN_API_CLIENT_ID;
 use herald_core::domain::client_api_keys::entities::ClientApiKey;
 use herald_core::domain::client_api_keys::services::ClientApiKeyService;
+use herald_core::infrastructure::client_api_keys::cache::ApiKeyCacheValue;
 use uuid::Uuid;
 
 // Client API Key 辅助函数
@@ -331,21 +332,37 @@ pub async fn disable_api_key(ctx: &TestContext, api_key_id: &str, api_key_plaint
         .await
         .expect("Failed to disable API key");
 
-    // 删除缓存（缓存 key 是 API key 的 SHA-256 摘要，与认证中间件一致）
+    // 写入禁用墓碑（缓存 key 是 API key 的 SHA-256 摘要，与认证中间件一致）。
+    // audit F-12：生产管理路径不再删除条目，而是覆写为禁用真值——测试助手
+    // 镜像同一语义，使场景断言钉住生产行为。
     tracing::debug!(
         api_key_id = %api_key_id,
         api_key_length = api_key_plaintext.len(),
-        "Disabling API key and deleting from cache"
+        "Disabling API key and writing the disabled tombstone"
     );
 
     let cache_key = ClientApiKeyService::hash_api_key(api_key_plaintext);
     ctx._app_state
         .api_key_cache
-        .delete(&cache_key)
+        .overwrite(
+            &cache_key,
+            &ApiKeyCacheValue {
+                id: api_key_id.to_string(),
+                name: String::new(),
+                api_key_hash: cache_key.clone(),
+                realm_id: String::new(),
+                client_app_id: None,
+                enabled: false,
+                client_app_enabled: true,
+                expires_at: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            },
+            300,
+        )
         .await
-        .expect("Failed to delete API key from cache");
+        .expect("Failed to write API key tombstone to cache");
 
-    tracing::debug!("API key cache deletion completed");
+    tracing::debug!("API key tombstone written");
 }
 
 /// 删除 API Key（使用明文 Key 删除缓存）

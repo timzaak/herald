@@ -1410,9 +1410,14 @@ async fn test_disable_api_key_does_not_update_realm_api_key_client(ctx: &mut Tes
         .get(&fake_hash)
         .await
         .expect("Failed to inspect API key authentication cache");
+    // Audit F-12: the disable path overwrites the entry with a disabled
+    // tombstone instead of evicting it — the tombstone blocks a racing
+    // validation request's set_if_absent write from resurrecting the enabled
+    // state, and a cache hit fails fast with ApiKeyDisabled.
+    let tombstone = cached.expect("disabling a key must leave a cache tombstone");
     assert!(
-        cached.is_none(),
-        "disabling a key must immediately evict its cached enabled state"
+        !tombstone.enabled,
+        "the cached entry must be the disabled tombstone — the compromised key must not stay usable from Redis"
     );
 
     // Then: built-in Client App enabled=true unchanged

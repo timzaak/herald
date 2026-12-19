@@ -1,8 +1,10 @@
 use axum::extract::{Extension, Path, State};
+use herald_api_base::application::http::common::api_key_utils::API_KEY_CACHE_TTL_SECONDS;
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::Identity;
+use herald_core::infrastructure::client_api_keys::cache::ApiKeyCacheValue;
 
 /// Delete an API Key
 ///
@@ -52,10 +54,24 @@ pub async fn delete_api_key(
     })?;
 
     // The API-key cache is keyed by the key's SHA-256 digest, which the DB
-    // record carries — evict it so the deleted key stops authenticating
-    // immediately instead of living out the cache TTL.
-    if let Err(e) = state.api_key_cache.delete(&api_key.api_key_hash).await {
-        tracing::warn!("Failed to evict deleted API key from cache: {e}");
+    // record carries. Audit F-12: instead of deleting the entry (a racing
+    // validation request could repopulate the pre-delete state after the
+    // eviction and resurrect the deleted key for the full TTL), overwrite the
+    // entry with a disabled tombstone — a cache hit now fails fast with
+    // ApiKeyDisabled, and racing `set_if_absent` writes are rejected. The
+    // failure is explicit (audit F-12): a stale enabled cache here means the
+    // deleted key keeps authenticating for up to the TTL.
+    let mut tombstone = ApiKeyCacheValue::from(&api_key);
+    tombstone.enabled = false;
+    if let Err(e) = state
+        .api_key_cache
+        .overwrite(&api_key.api_key_hash, &tombstone, API_KEY_CACHE_TTL_SECONDS)
+        .await
+    {
+        tracing::error!("Failed to write deleted-key tombstone to cache: {e}");
+        return Err(ApiError::internal(
+            "API key was deleted but its authentication cache could not be invalidated",
+        ));
     }
 
     Ok(ApiResult::no_content())
