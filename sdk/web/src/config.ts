@@ -23,7 +23,14 @@ export interface HeraldClientConfig {
   clientId: string
   /** Refresh-token storage. Defaults to `localStorage`; inject in SSR. */
   storage?: TokenStorage
-  /** `localStorage` key for the refresh token (default `herald.refreshToken`). */
+  /**
+   * `localStorage` key for the refresh token. Default:
+   * `herald.refreshToken:{realmId}:{clientId}` — scoped so two clients on one
+   * origin (e.g. two realms, or two client apps in one realm) never overwrite
+   * each other's slot (audit F-05; matches the Herald frontend's
+   * `herald.refreshToken:{realmId}` convention). Override only when a host
+   * deliberately wants a shared slot.
+   */
   storageKey?: string
   /** Session lifecycle callback (`authenticated` / `session-expired` / `logged-out`). */
   onSessionChange?: (event: SessionEvent) => void
@@ -89,7 +96,11 @@ export function createHeraldClient(config: HeraldClientConfig): HeraldClient {
           'No TokenStorage adapter was provided and localStorage is unavailable (SSR/Node). Inject a `storage` adapter or use memoryStorage().',
       })
     }
-    storage = localStorageStorage(config.storageKey ?? 'herald.refreshToken')
+    // Audit F-05: default key is scoped per (realm, client app) so same-origin
+    // multi-instance clients cannot clobber each other's refresh-token slot.
+    storage = localStorageStorage(
+      config.storageKey ?? `herald.refreshToken:${config.realmId}:${config.clientId}`,
+    )
   }
 
   const accessTokenHolder = createAccessTokenHolder()

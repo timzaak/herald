@@ -48,6 +48,33 @@ export interface Transport {
 /** In-flight refresh promise keyed on the client instance (single-flight). */
 type RefreshSlot = { __heraldRefresh?: Promise<BrowserTokenResponse | null> | null }
 
+/** Cross-tab lock key prefix (audit F-16): keyed on the shared storage slot. */
+const REFRESH_LOCK_PREFIX = 'herald-refresh:'
+
+/**
+ * Run `attempt` under the cross-tab refresh lock for the shared storage slot.
+ *
+ * Audit F-16: two tabs sharing one storage slot each hold the same rotating
+ * refresh token; unsynchronized concurrent refreshes make the second request
+ * reuse-detection bait — the backend revokes the whole token family and both
+ * tabs are logged out. `navigator.locks` serializes the HTTP refresh across
+ * tabs AND the inner re-read: a tab that waited out another tab's rotation
+ * refreshes with the *current* stored token (a fresh, unconsumed generation)
+ * instead of replaying the one it read before waiting. Environments without
+ * `navigator.locks` (old browsers, jsdom) run unlocked — per-instance
+ * single-flight still applies.
+ */
+async function withCrossTabRefreshLock(
+  deps: TransportDeps,
+  attempt: () => Promise<BrowserTokenResponse | null>,
+): Promise<BrowserTokenResponse | null> {
+  const scopeKey = deps.storage.scopeKey
+  if (scopeKey && typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request(`${REFRESH_LOCK_PREFIX}${scopeKey}`, attempt)
+  }
+  return attempt()
+}
+
 /**
  * Run the refresh exactly once for a batch of concurrent callers sharing this
  * client instance.
@@ -73,15 +100,26 @@ function refreshTokens(client: Client, deps: TransportDeps): Promise<BrowserToke
 
   const promise = (async () => {
     try {
-      const { data, error } = await refresh({ client, body: { refreshToken: rt } })
-      if (error || !data) {
-        // 401 reuse-detected / expired / family revoked → clean re-login required.
-        deps.session.emit({ type: 'session-expired', reason: 'family-revoked' })
-        return null
-      }
-      deps.accessTokenHolder.set(data.accessToken)
-      deps.storage.setRefreshToken(data.refreshToken)
-      return data
+      return await withCrossTabRefreshLock(deps, async () => {
+        // Re-read inside the lock (audit F-16): a tab that waited out another
+        // tab's refresh must rotate the CURRENT stored token, not the one it
+        // read before waiting — replaying the pre-wait token would be exactly
+        // the reuse the backend revokes families for.
+        const current = deps.storage.getRefreshToken()
+        if (!current) {
+          deps.session.emit({ type: 'session-expired', reason: 'refresh-failed' })
+          return null
+        }
+        const { data, error } = await refresh({ client, body: { refreshToken: current } })
+        if (error || !data) {
+          // 401 reuse-detected / expired / family revoked → clean re-login required.
+          deps.session.emit({ type: 'session-expired', reason: 'family-revoked' })
+          return null
+        }
+        deps.accessTokenHolder.set(data.accessToken)
+        deps.storage.setRefreshToken(data.refreshToken)
+        return data
+      })
     } catch {
       deps.session.emit({ type: 'session-expired', reason: 'refresh-failed' })
       return null

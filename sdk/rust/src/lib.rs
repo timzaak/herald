@@ -773,6 +773,39 @@ pub struct Client {
 
 impl Client {
     pub fn new(base_url: String, api_key: String, cache_duration: Option<Duration>) -> Self {
+        // Audit F-13: the API key is a bearer credential attached to every
+        // request — a non-https base_url would send it in cleartext. Explicit
+        // escape hatches mirror the Node SDK: loopback hosts (local mock
+        // servers / dev gateways) and RFC 2606 reserved `.test` hostnames
+        // (guaranteed non-routable). Anything else fails at construction
+        // time — a configuration programming error — rather than leaking the
+        // key on every request.
+        let host = base_url
+            .strip_prefix("https://")
+            .or_else(|| base_url.strip_prefix("http://"))
+            .and_then(|rest| {
+                rest.split(['/', '?', '#']).next().map(|authority| {
+                    // Strip any userinfo/credentials component before the host.
+                    authority.rsplit('@').next().unwrap_or(authority)
+                })
+            })
+            .unwrap_or_default()
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let https = base_url.starts_with("https://");
+        let is_loopback = host == "localhost"
+            || host.starts_with("127.")
+            || host == "::1"
+            || host == "[::1]";
+        let is_reserved_test_tld = host.ends_with(".test");
+        if !https && !is_loopback && !is_reserved_test_tld {
+            panic!(
+                "base_url must use https (got '{base_url}'); http is allowed only for loopback and RFC 2606 .test hosts"
+            );
+        }
+
         let duration = cache_duration.unwrap_or_else(|| Duration::from_secs(300));
         let token_index: TokenIndex = Arc::new(DashMap::new());
 
@@ -810,8 +843,16 @@ impl Client {
 
     /// Single construction point for the underlying HTTP client so the
     /// default and timeout-configured variants cannot drift apart.
+    ///
+    /// Audit F-14: redirects are disabled — reqwest follows up to 10 hops by
+    /// default and does NOT strip custom headers like `X-API-Key` on
+    /// redirect, so auto-following would replay the bearer credential to the
+    /// redirect target. A 3xx from the API host therefore surfaces as an
+    /// opaque non-2xx response instead of an authorized follow.
     fn build_http_client(timeout: Option<Duration>) -> ReqwestClient {
-        let mut builder = ReqwestClient::builder().no_proxy();
+        let mut builder = ReqwestClient::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
         }

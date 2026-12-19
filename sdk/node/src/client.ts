@@ -116,6 +116,24 @@ export class HeraldClient {
   private readonly tokenLastSeen = new Map<string, number>()
 
   constructor(baseUrl: string, apiKey: string, cacheTtlSeconds?: number) {
+    // Audit F-13: the API key is a bearer credential attached to every
+    // request — a non-https baseUrl would send it in cleartext. Explicit
+    // escape hatches: loopback hosts (local mock servers / dev gateways) and
+    // RFC 2606 reserved `.test` hostnames (guaranteed non-routable; the MSW
+    // test harness intercepts `http://herald.test`). Anything else fails at
+    // construction time rather than leaking the key per request.
+    const parsed = new URL(baseUrl)
+    const isLoopback =
+      parsed.hostname === 'localhost' ||
+      /^127\.\d+\.\d+\.\d+$/.test(parsed.hostname) ||
+      parsed.hostname === '::1' ||
+      parsed.hostname === '[::1]'
+    const isReservedTestTld = parsed.hostname.endsWith('.test')
+    if (parsed.protocol !== 'https:' && !isLoopback && !isReservedTestTld) {
+      throw new TypeError(
+        `baseUrl must use https (got '${parsed.protocol}'); http is allowed only for loopback and RFC 2606 .test hosts`,
+      )
+    }
     this.baseUrl = baseUrl.replace(/\/+$/, '')
     this.apiKey = apiKey
     this.cacheTtlMs = (cacheTtlSeconds ?? 300) * 1000
@@ -155,10 +173,16 @@ export class HeraldClient {
     if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
     try {
+      // Audit F-14: `redirect: 'manual'` stops the client from following a
+      // cross-origin 3xx — undici strips `Authorization` on redirect but NOT
+      // `X-API-Key`, so auto-following would replay the bearer credential to
+      // the redirect target. A manual redirect surfaces as an opaque 3xx
+      // response (no Location) that `handleResponse` treats as an API error.
       return await fetch(url, {
         method,
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        redirect: 'manual',
         signal: this.timeoutMs !== undefined ? AbortSignal.timeout(this.timeoutMs) : undefined,
       })
     } catch (cause) {
