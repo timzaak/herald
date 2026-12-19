@@ -702,7 +702,7 @@ mod tests {
         .await;
 
         let realm_admin_role_id: uuid::Uuid = sqlx::query_scalar(
-            "SELECT id FROM roles WHERE realm_id = $1 AND name = 'admin' AND is_builtin = true",
+            "SELECT id FROM roles WHERE realm_id = $1 AND name = 'realm-admin' AND is_builtin = true",
         )
         .bind(&ctx._realm_id)
         .fetch_one(&ctx._app_state.pool)
@@ -847,7 +847,9 @@ mod tests {
             ))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::CREATED);
+        // The direct-permission endpoint answers 200 "Permission assigned"
+        // (ApiResult::ok), not 201.
+        assert_eq!(resp.status(), StatusCode::OK);
 
         // 2. Warm the Redis `role_policies:{realm}:{user_id}` and `perm:` caches
         let target_user_id_str = target_user_id.to_string();

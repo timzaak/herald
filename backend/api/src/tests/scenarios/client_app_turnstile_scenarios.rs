@@ -1,12 +1,9 @@
-// =============================================================================
 // Scenario tests: Client App-level Turnstile (D-PROTECT-01 regression)
-// =============================================================================
 //
 // Regression coverage for the Client App-level Turnstile migration
 // (design email-otp-login §3.4 / §4.5 / §5.2 / §5.3 / §6.1 / §6.3): Turnstile
-// is now sourced entirely from `client_app` (not `realm_config`), and every
-// auth endpoint that previously called `verify_turnstile_for_realm` now calls
-// `verify_turnstile_for_client_app(&client_app, token, ip)`.
+// is sourced entirely from `client_app` (not `realm_config`); every auth
+// endpoint calls `verify_turnstile_for_client_app(&client_app, token, ip)`.
 //
 // Coverage:
 // - Client App create/update carry the Turnstile fields.
@@ -20,9 +17,8 @@
 // always-pass test secret `1x0000000000000000000000000000000AA`, which the
 // production `verify_turnstile_for_client_app` short-circuits without any
 // network call.
-//
-// =============================================================================
 
+use crate::tests::helpers::passkey_flow_helpers::setup_realm_passkey_config;
 use crate::tests::helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -108,9 +104,7 @@ async fn enable_registration(ctx: &TestContext) {
     .expect("failed to enable registration");
 }
 
-// =============================================================================
 // Client App field round-trip + secret suppression
-// =============================================================================
 
 /// Covers: Design §3.4 / §5.2 / §6.1 (D-PROTECT-01) — create and update a
 /// Client App carrying the Turnstile fields; values persist in the database.
@@ -249,9 +243,7 @@ async fn test_scenario_client_app_item_does_not_echo_secret(ctx: &mut TestContex
     );
 }
 
-// =============================================================================
 // Turnstile behaviour across migrated auth endpoints
-// =============================================================================
 //
 // Each migrated endpoint resolves the Client App first, then calls
 // `verify_turnstile_for_client_app`. The regression contract:
@@ -604,6 +596,15 @@ async fn test_scenario_verify_email_uses_client_app_turnstile(ctx: &mut TestCont
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_verify_passkey_uses_client_app_turnstile(ctx: &mut TestContext) {
+    // The options endpoint hard-gates on the realm passkey toggle (404 before
+    // the Turnstile check), so enable it. The passkey RP comes from env vars;
+    // nextest isolates each test per process, so setting them cannot race.
+    unsafe {
+        std::env::set_var("RP_ID", "localhost");
+        std::env::set_var("RP_ORIGIN", "https://localhost");
+    }
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
+
     // Not configured → skipped: passkey options passes the Turnstile gate
     // (it then proceeds to build a WebAuthn challenge, which may 4xx for other
     // reasons; the assertion is only that it is NOT a turnstile 400).
@@ -740,9 +741,7 @@ async fn test_scenario_turnstile_status_reads_client_app(ctx: &mut TestContext) 
     set_turnstile(ctx, false, None, None).await;
 }
 
-// ---------------------------------------------------------------------------
 // Local helpers
-// ---------------------------------------------------------------------------
 
 /// Toggle the default `admin-web-console` Client App's Turnstile config.
 /// `site_key` defaults to a fixed marker when Turnstile is enabled and no

@@ -640,26 +640,61 @@ async fn test_delete_last_passkey_removes_from_second_factors(ctx: &mut TestCont
 }
 
 /// User Story: US-PK-001 / US-PK-005
-/// Disabling registration must not strand credentials that were registered
-/// while Passkey was enabled.
+/// 禁用是全域硬关停：第一因素 options 也统一 404（PRD passkey §4.1）；但重新
+/// 启用后入口立即恢复，已注册凭证不因禁用被困死。
 #[test_context(TestContext)]
 #[tokio::test]
-async fn test_first_factor_options_remain_available_when_realm_is_disabled(ctx: &mut TestContext) {
+async fn test_first_factor_options_disabled_then_restored_on_reenable(ctx: &mut TestContext) {
     setup_passkey_env();
-    setup_realm_passkey_config(ctx, &ctx._realm_id, false).await;
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
 
-    let payload = json!({
-        "clientId": ctx._client_id,
-        "turnstileToken": "dummy"
-    });
-    let req = Request::builder()
-        .method("POST")
-        .uri(format!("/api/auth/{}/login/passkey/options", ctx._realm_id))
-        .header("content-type", "application/json")
-        .body(Body::from(payload.to_string()))
+    let post_options = |ctx: &TestContext| {
+        let payload = json!({
+            "clientId": ctx._client_id,
+            "turnstileToken": "dummy"
+        });
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/auth/{}/login/passkey/options", ctx._realm_id))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap()
+    };
+
+    let response = ctx
+        .create_unified_test_router()
+        .oneshot(post_options(ctx))
+        .await
         .unwrap();
-    let response = ctx.create_unified_test_router().oneshot(req).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "enabled realm serves options"
+    );
+
+    setup_realm_passkey_config(ctx, &ctx._realm_id, false).await;
+    let response = ctx
+        .create_unified_test_router()
+        .oneshot(post_options(ctx))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "disabled realm must hard-gate the first-factor options endpoint"
+    );
+
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
+    let response = ctx
+        .create_unified_test_router()
+        .oneshot(post_options(ctx))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "re-enabling must restore the options endpoint (credentials not stranded)"
+    );
 }
 
 /// Listing passkey credentials must be gated on realm enablement, mirroring
@@ -1287,10 +1322,18 @@ async fn test_password_login_sibling_configured_origin_cannot_drop_passkey_secon
         .await
         .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-    assert_eq!(
-        body["requiresTwoFactor"],
-        json!(true),
+    // The login response requires the second factor via the temp-token
+    // challenge shape (`secondFactors` + `tempToken`, no session); there is no
+    // legacy `requiresTwoFactor` field.
+    assert!(
+        body["secondFactors"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|v| v == "passkey")),
         "switching to a sibling configured origin must NOT skip passkey 2FA: {body}"
+    );
+    assert!(
+        body["tempToken"].is_string(),
+        "the passkey 2FA challenge must carry a tempToken: {body}"
     );
     assert!(
         body["accessToken"].is_null(),

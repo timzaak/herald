@@ -253,14 +253,13 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
         "Created API key"
     );
 
+    // GET 未知订阅返回 404，验证通过的调用需要已存在的订阅才能断言 200。
+    let sub_id = create_third_party_test_subscription(ctx, "active", "professional", None).await;
+
     // Step 2: 第一次调用（验证通过）
     let request1 = create_request_with_api_key(
         Method::GET,
-        &format!(
-            "/api/ext/bill/{}/subscriptions/{}",
-            ctx._realm_id,
-            Uuid::now_v7()
-        ),
+        &format!("/api/ext/bill/{}/subscriptions/{}", ctx._realm_id, sub_id),
         &api_key,
         None,
     );
@@ -295,15 +294,11 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     // 添加一个小延迟确保异步操作完成
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-    // Step 4: 第二次调用
+    // Step 4: 第二次调用（同一订阅：401 只可能来自被禁用的 Key，而非 404）
     // Note: Depending on cache behavior, this may return cached response or check database
     let request2 = create_request_with_api_key(
         Method::GET,
-        &format!(
-            "/api/ext/bill/{}/subscriptions/{}",
-            ctx._realm_id,
-            Uuid::now_v7()
-        ),
+        &format!("/api/ext/bill/{}/subscriptions/{}", ctx._realm_id, sub_id),
         &api_key,
         None,
     );

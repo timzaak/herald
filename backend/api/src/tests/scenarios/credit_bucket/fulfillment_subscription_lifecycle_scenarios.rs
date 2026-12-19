@@ -264,22 +264,35 @@ async fn load_attempt(ctx: &TestContext, attempt_id: Uuid) -> PaymentAttempt {
 /// there is no single column to read. The faithful new-model equivalent is the
 /// `bucket_id` of the rule-attributed `points_credit_ledger` row whose
 /// `distribution_event` belongs to this subscription. Production keys the
-/// subscription-period event as `subscription:{subscription_id}:period:{...}`
-/// (and the cancel/refund revoke matches it via `event_key LIKE
-/// 'subscription:{subscription_id}:%'`), so this helper matches the same prefix
-/// to find the granted ledger's bucket. Returns the most-recent such bucket,
-/// panicking if no attributed grant exists (in these scenarios a subscription
-/// with no grant is always a test-setup bug, not a runtime state).
-async fn read_subscription_routing_bucket(pool: &PgPool, subscription_id: Uuid) -> Uuid {
+/// FIRST purchase grant on the payment attempt (`payment:{attempt_id}` — see
+/// `fulfill_subscription_purchase`, which anchors the initial grant on the
+/// attempt id so a replayed fulfillment cannot mint a second period key),
+/// while renewals/upgrades key on `subscription:{subscription_id}:...` (the
+/// cancel/refund revoke matches that prefix). This helper accepts the purchase
+/// attempt id and matches BOTH key shapes to find the granted ledger's bucket.
+/// Returns the most-recent such bucket, panicking if no attributed grant
+/// exists (in these scenarios a subscription with no grant is always a
+/// test-setup bug, not a runtime state).
+async fn read_subscription_routing_bucket(
+    pool: &PgPool,
+    subscription_id: Uuid,
+    purchase_attempt_id: Option<Uuid>,
+) -> Uuid {
+    // '' never matches an event_key, so a renewal-only caller (no purchase
+    // attempt) simply skips the initial-grant branch.
+    let initial_key = purchase_attempt_id
+        .map(|id| format!("payment:{id}"))
+        .unwrap_or_default();
     sqlx::query_scalar::<_, Uuid>(
         "SELECT l.bucket_id
            FROM points_credit_ledger l
            JOIN points_distribution_events e ON e.id = l.distribution_event_id
-          WHERE e.event_key LIKE $1
+          WHERE (e.event_key = $1 OR e.event_key LIKE $2)
             AND l.distribution_rule_id IS NOT NULL
           ORDER BY l.created_at DESC
           LIMIT 1",
     )
+    .bind(initial_key)
     .bind(format!("subscription:{}:%", subscription_id))
     .fetch_optional(pool)
     .await
@@ -410,7 +423,8 @@ async fn fulfillment_grants_to_attempt_snapshot_bucket(ctx: &mut TestContext) {
         .ok()
         .and_then(|r| r.subscription_id)
         .expect("fulfillment returned a subscription_id");
-    let routing_bucket = read_subscription_routing_bucket(pool, subscription_id).await;
+    let routing_bucket =
+        read_subscription_routing_bucket(pool, subscription_id, Some(attempt_id)).await;
     assert_eq!(
         routing_bucket, bucket_a,
         "subscription's first grant routed to the captured snapshot bucket"
@@ -468,7 +482,7 @@ async fn fulfillment_freezes_subscription_bucket_on_first_renewal(ctx: &mut Test
 
     // The captured rule's bucket_id is the subscription's routing target. The
     // first grant attributed to subscription_id must land in that bucket.
-    let frozen = read_subscription_routing_bucket(pool, subscription_id).await;
+    let frozen = read_subscription_routing_bucket(pool, subscription_id, Some(attempt_id)).await;
     assert_eq!(
         frozen, bucket,
         "subscription's first grant routed to the captured snapshot bucket"
@@ -1121,7 +1135,7 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
     // rule still targets this bucket); the grant attributed to the
     // subscription confirms the bucket.
     assert_eq!(
-        read_subscription_routing_bucket(pool, subscription_id).await,
+        read_subscription_routing_bucket(pool, subscription_id, None).await,
         bucket,
         "subscription stays routed to the same bucket for next-cycle grant"
     );

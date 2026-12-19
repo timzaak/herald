@@ -202,7 +202,10 @@ pub async fn order_detail(
         allowed("roles"),
         allowed("users"),
     )?;
-    // Captured subscription grants encode subscription:<id>:period:<start>.
+    // A subscription is attributed to the order via its distribution events
+    // or its invoice. The FIRST purchase grant keys on the payment attempt
+    // (payment:<attempt_id>, so a replayed fulfillment cannot double-grant);
+    // renewals/upgrades key on subscription:<id>:period:<start>/:upgrade:<id>.
     // Subscriptions and grants both read the order's user; they don't depend
     // on each other, so fetch them concurrently too.
     let (subscriptions, grants) = tokio::try_join!(
@@ -211,7 +214,9 @@ pub async fn order_detail(
                 "SELECT s.id,s.status,s.current_period_end
         FROM subscription s WHERE s.realm_id=$1 AND s.user_id=$2 AND s.payment_provider=$3 AND (
           EXISTS (SELECT 1 FROM points_distribution_events e WHERE e.realm_id=$1 AND e.user_id=$2
-              AND e.source_id=$4::uuid::text AND e.event_key LIKE 'subscription:'||s.id::text||':period:%')
+              AND e.source_id=$4::uuid::text AND (
+                  e.event_key = 'payment:'||$4::uuid::text
+                  OR e.event_key LIKE 'subscription:'||s.id::text||':%'))
           OR EXISTS (SELECT 1 FROM invoice i WHERE i.realm_id=$1 AND i.payment_attempt_id=$4 AND i.subscription_id=s.id)
         ) ORDER BY s.id",
             )
