@@ -75,7 +75,12 @@ pub fn validate_icon_url(url: Option<&String>) -> Result<(), CoreError> {
 /// - Must NOT use `javascript:` protocol (security risk)
 /// - Must NOT be a protocol-relative URL (starts with `//`)
 /// - Only `http` and `https` schemes are allowed
-pub fn validate_redirect_uri(uri: &str, _is_development: bool) -> Result<(), CoreError> {
+/// - Outside development, plain `http` is allowed only for loopback hosts
+///   (RFC 8252 §7.3 — native-app redirects): an `http` web redirect would
+///   leak the authorization code in cleartext (audit F-08 — the
+///   `_is_development` flag was previously ignored and http passed
+///   unconditionally)
+pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), CoreError> {
     if uri.starts_with("//") {
         return Err(CoreError::BadRequest(
             "Protocol-relative URLs (starting with //) are not allowed for redirect URIs"
@@ -99,12 +104,27 @@ pub fn validate_redirect_uri(uri: &str, _is_development: bool) -> Result<(), Cor
     }
 
     match url.scheme() {
-        "http" | "https" => Ok(()),
-        _ => Err(CoreError::BadRequest(format!(
-            "Unsupported URL scheme: {}. Only http and https are allowed",
-            url.scheme()
+        "https" => Ok(()),
+        "http" => {
+            if is_development || url.host_str().is_some_and(is_loopback_host) {
+                Ok(())
+            } else {
+                Err(CoreError::BadRequest(format!(
+                    "http redirect URIs are only allowed for loopback hosts outside development: {uri}"
+                )))
+            }
+        }
+        scheme => Err(CoreError::BadRequest(format!(
+            "Unsupported URL scheme: {scheme}. Only http and https are allowed"
         ))),
     }
+}
+
+/// RFC 8252 §7.3 loopback host check: `localhost`, the IPv4 loopback range
+/// and `[::1]` may redirect over plain http even in production.
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost" || host.starts_with("127.") || host == "::1" || host == "[::1]"
 }
 
 /// Validates a list of redirect URIs
@@ -180,8 +200,20 @@ mod tests {
 
     #[test]
     fn test_validate_redirect_uri_http_allowed_in_production() {
-        assert!(validate_redirect_uri("http://example.com/callback", false).is_ok());
+        // Audit F-08: production allows plain http only for loopback hosts
+        // (RFC 8252 §7.3); any other http redirect leaks the authorization
+        // code in cleartext and must be rejected.
         assert!(validate_redirect_uri("http://127.0.0.1:3218/api/auth/callback", false).is_ok());
+        assert!(validate_redirect_uri("http://localhost:9000/callback", false).is_ok());
+        assert!(validate_redirect_uri("http://example.com/callback", false).is_err());
+        assert!(validate_redirect_uri("http://intranet.corp/callback", false).is_err());
+    }
+
+    #[test]
+    fn test_validate_redirect_uri_http_anywhere_in_development() {
+        // Development keeps the historical behavior: local OAuth clients use
+        // non-loopback http in dev/demo (e.g. LAN test hosts).
+        assert!(validate_redirect_uri("http://example.com/callback", true).is_ok());
     }
 
     #[test]
