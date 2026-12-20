@@ -361,7 +361,9 @@ pub async fn handle_publish_white_label_config(
         .expect("batch returns entries in input order; settings is the last entry");
     debug_assert!(
         committed.len() == 1
-            && committed[0].config_key == PREVIOUS_SETTINGS_KEY
+            && committed
+                .first()
+                .is_some_and(|c| c.config_key == PREVIOUS_SETTINGS_KEY)
             && published.config_key == SETTINGS_KEY,
         "batch_upsert_configs must preserve input order"
     );
@@ -741,16 +743,16 @@ fn validate_gradient(value: &str) -> Result<(), ApiError> {
         ));
     }
     // Parens must nest (never dip below zero mid-value, end balanced).
+    // checked_sub keeps the "dipped below zero" signal — saturating would
+    // clamp it away and accept unbalanced input.
     let mut depth: i32 = 0;
     for c in value.chars() {
         match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth < 0 {
-                    break;
-                }
-            }
+            '(' => depth = depth.saturating_add(1),
+            ')' => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => break,
+            },
             _ => {}
         }
     }

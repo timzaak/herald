@@ -65,20 +65,22 @@ pub async fn get_wechat_client_for_realm(
         )));
     }
 
+    // REQUIRED_KEYS loop above rejects incomplete configs, so these are
+    // infallible lookups.
     let config = WechatPayConfig {
-        app_id: map.remove("app_id").unwrap(),
-        mch_id: map.remove("mch_id").unwrap(),
-        // Audit F-18: the merchant private key and APIv3 key rows are sealed
+        app_id: map.remove("app_id").expect("checked in REQUIRED_KEYS"),
+        mch_id: map.remove("mch_id").expect("checked in REQUIRED_KEYS"),
+        // The merchant private key and APIv3 key rows are sealed
         // at rest — unseal on the way out; legacy plaintext rows pass through
         // unchanged.
         private_key_pem: crate::secret_sealing::unseal_secret_or_passthrough(
-            &map.remove("private_key").unwrap(),
+            &map.remove("private_key").expect("checked in REQUIRED_KEYS"),
         ),
-        serial_no: map.remove("serial_no").unwrap(),
+        serial_no: map.remove("serial_no").expect("checked in REQUIRED_KEYS"),
         api_v3_key: crate::secret_sealing::unseal_secret_or_passthrough(
-            &map.remove("v3_key").unwrap(),
+            &map.remove("v3_key").expect("checked in REQUIRED_KEYS"),
         ),
-        notify_url: map.remove("notify_url").unwrap(),
+        notify_url: map.remove("notify_url").expect("checked in REQUIRED_KEYS"),
         platform_public_key_override: map.remove("platform_public_key"),
         base_url: map.remove("base_url"),
     };

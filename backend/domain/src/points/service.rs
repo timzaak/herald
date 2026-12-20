@@ -227,12 +227,7 @@ where
             .compute_window_balance_by_credit_type(realm_id, user_id, now)
             .await?;
 
-        Ok(Self::build_balance_from_derived(
-            account,
-            derived,
-            window_balances,
-            expires_at,
-        ))
+        Self::build_balance_from_derived(account, derived, window_balances, expires_at)
     }
 
     /// MCP admin-tool balance read. The caller's RBAC (`points.view`) is
@@ -304,12 +299,7 @@ where
             (derived, window_balances, expires_at)
         };
 
-        Ok(Self::build_balance_from_derived(
-            account,
-            derived,
-            window_balances,
-            expires_at,
-        ))
+        Self::build_balance_from_derived(account, derived, window_balances, expires_at)
     }
 
     /// Compute per-credit-type window-quota availability across all buckets
@@ -362,7 +352,7 @@ where
             }
             let mut total = 0i64;
             for bucket_id in bucket_ids {
-                total += self
+                let available = self
                     .compute_window_available_for_credit_type(
                         realm_id,
                         user_id,
@@ -371,6 +361,13 @@ where
                         now,
                     )
                     .await?;
+                // Checked: a wrapped negative total would silently under-report
+                // availability and defeat the overspend guard downstream.
+                total = total.checked_add(available).ok_or_else(|| {
+                    CoreError::overflow_error(&format!(
+                        "window balance for user {user_id} ({credit_type:?})"
+                    ))
+                })?;
             }
             balances.insert(credit_type, total);
         }
@@ -389,7 +386,13 @@ where
         derived: Vec<(CreditType, i64)>,
         window_balances: std::collections::HashMap<CreditType, i64>,
         expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    ) -> PointsBalance {
+    ) -> Result<PointsBalance, CoreError> {
+        // Checked: these are the spendable figures the overspend guard reads;
+        // a wrapped balance would corrupt spending decisions, so fail loud.
+        fn add(acc: i64, amount: i64) -> Result<i64, CoreError> {
+            acc.checked_add(amount)
+                .ok_or_else(|| CoreError::overflow_error("folding derived points sums"))
+        }
         let mut topup = 0i64;
         let mut subscription = 0i64;
         let mut granted = 0i64;
@@ -397,26 +400,35 @@ where
         let mut free_periodic = 0i64;
         for (credit_type, amount) in derived {
             match credit_type {
-                CreditType::TopupCredit => topup += amount,
-                CreditType::SubscriptionCredit => subscription += amount,
-                CreditType::GrantedCredit => granted += amount,
-                CreditType::RegistrationCredit => registration += amount,
-                CreditType::FreePeriodicCredit => free_periodic += amount,
+                CreditType::TopupCredit => topup = add(topup, amount)?,
+                CreditType::SubscriptionCredit => subscription = add(subscription, amount)?,
+                CreditType::GrantedCredit => granted = add(granted, amount)?,
+                CreditType::RegistrationCredit => registration = add(registration, amount)?,
+                CreditType::FreePeriodicCredit => free_periodic = add(free_periodic, amount)?,
             }
         }
         // Fold in window-quota availability for the window-model credit types.
         // Under the new model the pool side for these types is zero, so this
         // is additive; it also safely coexists with any legacy ledger rows.
-        subscription += window_balances
-            .get(&CreditType::SubscriptionCredit)
-            .copied()
-            .unwrap_or(0);
-        free_periodic += window_balances
-            .get(&CreditType::FreePeriodicCredit)
-            .copied()
-            .unwrap_or(0);
-        let total_balance = topup + subscription + granted + registration + free_periodic;
-        PointsBalance {
+        subscription = add(
+            subscription,
+            window_balances
+                .get(&CreditType::SubscriptionCredit)
+                .copied()
+                .unwrap_or(0),
+        )?;
+        free_periodic = add(
+            free_periodic,
+            window_balances
+                .get(&CreditType::FreePeriodicCredit)
+                .copied()
+                .unwrap_or(0),
+        )?;
+        let total_balance = add(topup, subscription)
+            .and_then(|t| add(t, granted))
+            .and_then(|t| add(t, registration))
+            .and_then(|t| add(t, free_periodic))?;
+        Ok(PointsBalance {
             user_id: account.user_id,
             balance: total_balance,
             topup_balance: topup,
@@ -429,7 +441,7 @@ where
             unit: "points".to_string(),
             updated_at: account.updated_at,
             expires_at,
-        }
+        })
     }
 
     /// Read-path realization for already-due free-periodic schedules.
@@ -462,11 +474,13 @@ where
                 continue;
             }
 
-            let period_number = (schedule.granted_periods + 1).try_into().map_err(|_| {
+            let next_period = schedule.granted_periods.checked_add(1).ok_or_else(|| {
+                CoreError::overflow_error(&format!("grant period for schedule {}", schedule.id))
+            })?;
+            let period_number = next_period.try_into().map_err(|_| {
                 CoreError::InternalServerError(format!(
-                    "invalid grant period for schedule {}: {}",
-                    schedule.id,
-                    schedule.granted_periods + 1
+                    "invalid grant period for schedule {}: {next_period}",
+                    schedule.id
                 ))
             })?;
             let event_key = event_key_for_free_periodic(
@@ -811,18 +825,23 @@ where
             .repository
             .compute_available_balance(realm_id, input.user_id, &[input.bucket_id], now)
             .await?;
-        let (granted_balance, total_balance) =
-            derived
-                .into_iter()
-                .fold((0i64, 0i64), |(g, t), (credit_type, amount)| {
-                    let new_t = t + amount;
-                    let new_g = if credit_type == CreditType::GrantedCredit {
-                        g + amount
-                    } else {
-                        g
-                    };
-                    (new_g, new_t)
-                });
+        let (granted_balance, total_balance) = derived.into_iter().try_fold(
+            (0i64, 0i64),
+            |(g, t), (credit_type, amount)| -> Result<(i64, i64), CoreError> {
+                let new_g = if credit_type == CreditType::GrantedCredit {
+                    g.checked_add(amount)
+                } else {
+                    Some(g)
+                };
+                // Fail loud: these response figures feed the overspend
+                // guard's view of availability; a wrapped total is a
+                // corruption, not a value to clamp.
+                let (new_g, new_t) = new_g.zip(t.checked_add(amount)).ok_or_else(|| {
+                    CoreError::overflow_error("folding the grant response totals")
+                })?;
+                Ok((new_g, new_t))
+            },
+        )?;
 
         Ok(GrantPointsOutput {
             transaction_id: ledger_id,
@@ -1355,7 +1374,9 @@ impl QuotaWindowAccumulator {
     }
 
     fn merge(&mut self, ent: &PointsQuotaEntitlement, limit: i64, used: i64) {
-        self.limit_sum += limit;
+        // Saturating: window limits are bounded config values; at saturation
+        // the window reads as effectively unlimited, which clamping preserves.
+        self.limit_sum = self.limit_sum.saturating_add(limit);
         self.used_max = self.used_max.max(used);
         self.effective_from = self.effective_from.min(ent.effective_from);
         // Any ongoing contributor keeps the folded window ongoing; otherwise
@@ -1414,7 +1435,10 @@ fn aggregate_quota_windows(
     let mut views: Vec<QuotaWindowView> = by_key
         .into_iter()
         .map(|(key, acc)| {
-            let remaining = (acc.limit_sum - acc.used_max).max(0);
+            // used_max is clamped non-negative and limit_sum sums non-negative
+            // config limits, so the subtraction cannot overflow; saturating_sub
+            // documents that invariant instead of leaving it implicit.
+            let remaining = acc.limit_sum.saturating_sub(acc.used_max).max(0);
             QuotaWindowView {
                 key,
                 limit: acc.limit_sum,
@@ -1502,14 +1526,18 @@ pub fn plan_mixed_consume(
     let pool_avail = pool_available.max(0);
 
     // Overspend guard: reject wholesale when total availability is below the
-    // requested amount. No partial deduction.
-    if amount > window_avail + pool_avail {
+    // requested amount. No partial deduction. Saturating total: if clamped
+    // availability ever exceeds i64::MAX, every representable amount is
+    // coverable, and saturation yields exactly that verdict.
+    if amount > window_avail.saturating_add(pool_avail) {
         return MixedConsumePlan::Insufficient;
     }
 
     // Window-first split. min(amount, window_avail); the rest overflows to pool.
     let window_part = amount.min(window_avail);
-    let pool_part = amount - window_part;
+    // window_part = min(amount, ...) is <= amount on both sign regimes, so the
+    // subtraction is overflow-free; saturating_sub pins that invariant.
+    let pool_part = amount.saturating_sub(window_part);
 
     MixedConsumePlan::Ok {
         window_part,

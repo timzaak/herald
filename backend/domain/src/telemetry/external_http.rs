@@ -6,7 +6,7 @@
 //! call to produce a consistent `external.http` tracing span and a
 //! `external.http.duration` histogram measurement.
 //!
-//! # Sensitive-data governance (`.ai/design/observability.md`)
+//! # Sensitive-data governance
 //!
 //! Only **low-cardinality, non-sensitive** attributes are ever recorded, on
 //! both the span and the histogram:
@@ -58,10 +58,7 @@ const METER_NAME: &str = "herald-api";
 /// span attribute or metric label.
 fn sanitize_host(raw: &str) -> &str {
     // Drop scheme.
-    let after_scheme = match raw.find("://") {
-        Some(idx) => &raw[idx + 3..],
-        None => raw,
-    };
+    let after_scheme = raw.split_once("://").map_or(raw, |(_, rest)| rest);
     // Drop path and query.
     let host_end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
     let host_port = &after_scheme[..host_end];
@@ -163,12 +160,6 @@ mod tests {
     // compiles (same pattern as `herald-api::observability::metrics_extractor`).
     use tracing_subscriber::prelude::*;
 
-    // =====================================================================
-    // Pre-existing (left unchanged): pure-function host
-    // reduction + span-build-no-panic smoke test. These establish the
-    // `sanitize_host` contract the field-level tests below build on.
-    // =====================================================================
-
     #[test]
     fn sanitize_strips_scheme_path_query_and_port() {
         assert_eq!(sanitize_host("https://api.stripe.com"), "api.stripe.com");
@@ -203,7 +194,6 @@ mod tests {
         // is the test slot's responsibility.
     }
 
-    // =====================================================================
     // Field-level span governance.
     //
     // The two tests above only assert `sanitize_host` in isolation and that
@@ -214,11 +204,6 @@ mod tests {
     // the span fields), and assert on the serialized JSON. This is the same
     // harness pattern used by the request_id span tests in
     // `herald-api::observability::metrics_extractor`.
-    //
-    // Covers: design `.ai/design/observability.md` (external HTTP
-    // target + attribute allow-list `external.host` domain, no path/query)
-    // and (governance: no full URL / api_key / token / payload).
-    // =====================================================================
 
     /// In-memory `MakeWriter` capturing the fmt layer's bytes into a shared
     /// buffer. Canonical `MockWriter` pattern from the tracing-subscriber
@@ -286,11 +271,6 @@ mod tests {
         buf.take_string()
     }
 
-    // ---------------------------------------------------------------------
-    // Test (new): `external.host` field carries the bare domain only — no
-    // path, no query, no token-shaped substring.
-    // ---------------------------------------------------------------------
-
     /// User Story: Technical / governance invariant — outbound HTTP spans
     /// (Stripe, WeChat Pay, Resend email, OAuth token exchange) must NEVER
     /// record the request path or query, because those carry secrets and
@@ -330,11 +310,6 @@ mod tests {
             "external.host leaked the secret value 'sk_live_...'; got: {captured}"
         );
     }
-
-    // ---------------------------------------------------------------------
-    // Test (new): no api_key / token / authorization / secret field name is
-    // ever recorded on the span.
-    // ---------------------------------------------------------------------
 
     /// User Story: Technical / governance invariant — these outbound clients
     /// (Stripe `Authorization: Bearer sk_...`, WeChat `mch_api_key`,
@@ -389,10 +364,6 @@ mod tests {
         );
     }
 
-    // ---------------------------------------------------------------------
-    // Test (new): `http.request.method` is recorded as a span field.
-    // ---------------------------------------------------------------------
-
     /// User Story: Technical invariant — the outbound HTTP span records the
     /// request method (low cardinality: GET/POST/...) so ops can slice
     /// external-call latency/error by verb without scraping the reqwest
@@ -406,11 +377,6 @@ mod tests {
             "external.http span MUST record http.request.method='POST'; got: {captured}"
         );
     }
-
-    // ---------------------------------------------------------------------
-    // Test (new): only the two allow-listed fields are recorded — no
-    // `http.url`, no `url.full`, no `url.path`, no `url.query`.
-    // ---------------------------------------------------------------------
 
     /// User Story: Technical / governance invariant — the OTel HTTP semantic
     /// conventions offer `http.url` / `url.full` / `url.path` / `url.query`
@@ -439,12 +405,6 @@ mod tests {
             );
         }
     }
-
-    // ---------------------------------------------------------------------
-    // Test (new): host reduction works for the 5 distinct external-HTTP
-    // clients covered (Stripe / Creem / WeChat Pay / Resend email /
-    // OAuth provider), locking the variety in.
-    // ---------------------------------------------------------------------
 
     /// User Story: Technical invariant — the 5 outbound HTTP targets
     /// instrumented (Stripe, Creem, WeChat Pay, Resend, OAuth provider) all
@@ -475,11 +435,6 @@ mod tests {
             );
         }
     }
-
-    // ---------------------------------------------------------------------
-    // Test (new): recording the duration histogram does not panic, with or
-    // without a global meter provider.
-    // ---------------------------------------------------------------------
 
     /// User Story: Technical invariant — every outbound HTTP call records a
     /// duration on the global meter via [`record_external_http_duration`].

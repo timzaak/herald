@@ -227,7 +227,7 @@ impl UserTotpRepository for PostgresUserTotpRepository {
 
         let total = codes.len() as i32;
         let used = codes.iter().filter(|c| c.used).count() as i32;
-        let remaining = total - used;
+        let remaining = total.saturating_sub(used);
 
         Ok(BackupCodeStats {
             total,
@@ -360,7 +360,7 @@ impl RealmTotpConfigRepository for PostgresRealmTotpConfigRepository {
             .count(&*self.db)
             .await? as i64;
 
-        let totp_disabled_users = total_users - totp_enabled_users;
+        let totp_disabled_users = total_users.saturating_sub(totp_enabled_users);
         let enablement_rate = if total_users > 0 {
             totp_enabled_users as f64 / total_users as f64
         } else {

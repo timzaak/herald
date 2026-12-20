@@ -8,10 +8,6 @@ use super::invoice::{
     InvoiceStatus, InvoiceStatusTransition, NewInvoice, NewLineItem, UpdateInvoiceDraft,
 };
 
-// ---------------------------------------------------------------------------
-// Overdue marking result
-// ---------------------------------------------------------------------------
-
 /// Result summary of an overdue invoice marking run.
 #[derive(Debug)]
 pub struct OverdueMarkResult {
@@ -19,10 +15,6 @@ pub struct OverdueMarkResult {
     pub marked: usize,
     pub errors: usize,
 }
-
-// ---------------------------------------------------------------------------
-// Status machine (pure validation)
-// ---------------------------------------------------------------------------
 
 /// Validate whether a status transition is allowed and return an error if not.
 ///
@@ -68,7 +60,7 @@ pub fn validate_status_transition(
         (InvoiceStatus::Draft, InvoiceStatus::Void) => Ok(()),
         (InvoiceStatus::Issued, InvoiceStatus::Paid) => Ok(()),
         (InvoiceStatus::Issued, InvoiceStatus::Void) => {
-            if void_reason.is_none() || void_reason.unwrap().is_empty() {
+            if void_reason.is_none_or(str::is_empty) {
                 return Err(CoreError::BadRequest(
                     "Void reason is required when voiding an issued invoice".to_string(),
                 ));
@@ -97,10 +89,6 @@ pub fn validate_status_transition(
         ))),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Amount calculation (pure functions)
-// ---------------------------------------------------------------------------
 
 /// Calculate a single line item subtotal: `round(quantity * unit_price)`.
 ///
@@ -141,14 +129,20 @@ pub fn calculate_invoice_amounts(
     let mut subtotal: i64 = 0;
     for item in line_items {
         let item_subtotal = calculate_line_item_subtotal(&item.quantity, item.unit_price)?;
-        subtotal += item_subtotal;
+        subtotal = subtotal.checked_add(item_subtotal).ok_or_else(|| {
+            CoreError::InternalServerError("invoice subtotal overflow".to_string())
+        })?;
     }
 
     let discount_amount = calculate_adjustment(discount_mode, discount_value, subtotal)?;
     let tax_amount = calculate_adjustment(tax_mode, tax_value, subtotal)?;
     let shipping_amount = calculate_adjustment(shipping_mode, shipping_value, subtotal)?;
 
-    let total = subtotal - discount_amount + tax_amount + shipping_amount;
+    let total = subtotal
+        .checked_sub(discount_amount)
+        .and_then(|t| t.checked_add(tax_amount))
+        .and_then(|t| t.checked_add(shipping_amount))
+        .ok_or_else(|| CoreError::InternalServerError("invoice total overflow".to_string()))?;
 
     Ok(InvoiceAmounts {
         subtotal,
@@ -200,18 +194,10 @@ fn calculate_adjustment(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Invoice number formatting
-// ---------------------------------------------------------------------------
-
 /// Format an invoice number as `INV-{YEAR}-{SEQ:04}`.
 pub fn format_invoice_number(year: i32, seq: i64) -> String {
     format!("INV-{}-{:04}", year, seq)
 }
-
-// ---------------------------------------------------------------------------
-// Provider guards (pure validation)
-// ---------------------------------------------------------------------------
 
 /// Reject write operations on externally-managed invoices.
 ///
@@ -243,10 +229,6 @@ pub fn validate_not_mor_provider(payment_provider: Option<&str>) -> Result<(), C
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Invoice policy config (parse from JSON config_value)
-// ---------------------------------------------------------------------------
 
 /// Parsed invoice policy configuration from realm_config.
 #[derive(Debug, Clone)]
@@ -353,10 +335,6 @@ pub fn external_invoice_capability_enabled(config: &InvoicePolicyConfig, provide
         .unwrap_or(true)
 }
 
-// ---------------------------------------------------------------------------
-// Stripe status mapping (pure function)
-// ---------------------------------------------------------------------------
-
 /// Map a Stripe invoice status string to the Herald `InvoiceStatus` enum.
 ///
 /// Mapping:
@@ -378,10 +356,6 @@ pub fn map_stripe_invoice_status(stripe_status: &str) -> Result<InvoiceStatus, C
         ))),
     }
 }
-
-// ---------------------------------------------------------------------------
-// InvoiceService
-// ---------------------------------------------------------------------------
 
 /// Domain service for invoice operations.
 ///
@@ -588,12 +562,12 @@ impl<R: InvoiceRepository> InvoiceService<R> {
                 .await;
 
             match result {
-                Ok(_) => marked += 1,
+                Ok(_) => marked = marked.saturating_add(1),
                 // Conflict means the invoice changed state after listing
                 // (e.g. it was paid): skip it, exactly like the sibling
                 // payment-attempt expiry sweep.
                 Err(CoreError::Conflict(_)) => continue,
-                Err(_) => errors += 1,
+                Err(_) => errors = errors.saturating_add(1),
             }
         }
 
@@ -605,17 +579,9 @@ impl<R: InvoiceRepository> InvoiceService<R> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // -------------------------------------------------------------------------
-    // Status machine tests
-    // -------------------------------------------------------------------------
 
     #[test]
     fn draft_to_issued_valid() {
@@ -926,10 +892,6 @@ mod tests {
         assert!(result.is_err());
     }
 
-    // -------------------------------------------------------------------------
-    // Amount calculation tests
-    // -------------------------------------------------------------------------
-
     #[test]
     fn calculate_line_item_subtotal_integer_quantity() {
         let result = calculate_line_item_subtotal("3", 1000).unwrap();
@@ -1122,10 +1084,6 @@ mod tests {
         assert_eq!(amounts.total, 11645);
     }
 
-    // -------------------------------------------------------------------------
-    // Invoice number formatting tests
-    // -------------------------------------------------------------------------
-
     #[test]
     fn format_invoice_number_basic() {
         assert_eq!(format_invoice_number(2026, 1), "INV-2026-0001");
@@ -1229,10 +1187,6 @@ mod tests {
         );
         assert!(result.is_err());
     }
-
-    // -------------------------------------------------------------------------
-    // Provider guard tests
-    // -------------------------------------------------------------------------
 
     #[test]
     fn test_validate_external_invoice_readonly_manual_ok() {

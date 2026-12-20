@@ -258,7 +258,7 @@ async fn latest_signup_code(pool: &sqlx::PgPool, email: &str) -> Option<(uuid::U
 
 /// Drive POST email_code and read the freshly issued raw code back from the
 /// non-production debug echo — the DB row stores only the sha256 digest
-/// (audit F-17), so scenarios consume the real generated value via the echo
+/// so scenarios consume the real generated value via the echo
 /// production never writes.
 ///
 /// The response asserts as 500, not the production 200 "ok": with the
@@ -801,7 +801,7 @@ async fn test_signup_email_code_persists_code_newest_wins(ctx: &mut TestContext)
     );
 
     // One row, scoped to the admin realm + 'signup' type, keyed on the
-    // normalized mailbox. Digest at rest (audit F-17): the stored value is
+    // normalized mailbox. Digest at rest: the stored value is
     // the sha256 hex digest of the 6-digit code, never the redeemable
     // plaintext.
     let rows: Vec<(uuid::Uuid, String, String, String)> = sqlx::query_as(

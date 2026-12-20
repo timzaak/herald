@@ -21,3 +21,6 @@ hex = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
 wiremock = { workspace = true }
+
+[lints]
+workspace = true

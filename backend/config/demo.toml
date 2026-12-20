@@ -1,7 +1,3 @@
-# =============================================================================
-# Herald Demo Environment Configuration
-# =============================================================================
-
 [database]
 url = "postgres://postgres:postgres@127.0.0.1:5432/herald_demo?sslmode=disable"
 
@@ -9,7 +5,12 @@ url = "postgres://postgres:postgres@127.0.0.1:5432/herald_demo?sslmode=disable"
 url = "redis://127.0.0.1:6379/0"
 
 [server]
-bind_address = "0.0.0.0:8080"
+# Loopback-only: the demo stack (frontend dev proxy, ngrok
+# agent, e2e suites) all connect from localhost, so binding the loopback
+# interface keeps every documented workflow working while a LAN peer or
+# tunnel bystander can no longer reach the backend's unauthenticated demo
+# surfaces directly. Override deliberately only on an isolated network.
+bind_address = "127.0.0.1:8080"
 log_level = "info"
 app_env = "demo"
 

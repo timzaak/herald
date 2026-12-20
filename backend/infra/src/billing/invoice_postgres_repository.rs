@@ -683,7 +683,11 @@ impl InvoiceRepository for PostgresInvoiceRepository {
 
         // Recompute amount_remaining so the cached column tracks the new total.
         // (Invariant: amount_remaining = total - amount_refunded.)
-        let amount_remaining = total - existing.amount_refunded;
+        let amount_remaining = total.checked_sub(existing.amount_refunded).ok_or_else(|| {
+            CoreError::InternalServerError(
+                "invoice amount_remaining underflowed (refunded > total)".to_string(),
+            )
+        })?;
 
         // Update invoice row
         let updated = sqlx::query_as::<_, InvoiceRow>(&format!(
@@ -1435,7 +1439,7 @@ impl PostgresInvoiceRepository {
     ) -> Result<PaginatedInvoices<InvoiceSummary>, CoreError> {
         let page = filters.page.unwrap_or(1).max(1);
         let page_size = filters.page_size.unwrap_or(20).clamp(1, 100);
-        let offset = (page - 1) * page_size;
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
 
         // Build WHERE conditions
         let mut conditions = vec!["realm_id = $1".to_string()];
@@ -1446,22 +1450,22 @@ impl PostgresInvoiceRepository {
                 "(applicant_user_id = ${0} OR account_id = ${0})",
                 param_idx
             ));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         if filters.status.is_some() {
             conditions.push(format!("status = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         if filters.source.is_some() {
             conditions.push(format!("source = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         if filters.provider.is_some() {
             conditions.push(format!("provider = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         // external_only — read-path filter for invoice policy `none` (list
@@ -1474,14 +1478,14 @@ impl PostgresInvoiceRepository {
 
         if filters.date_from.is_some() {
             conditions.push(format!("created_at >= ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         if filters.date_to.is_some() {
             conditions.push(format!(
                 "created_at < (${param_idx}::date + interval '1 day')"
             ));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         if filters.search.is_some() {
@@ -1489,7 +1493,7 @@ impl PostgresInvoiceRepository {
                 "(invoice_number ILIKE ${} OR billing_name ILIKE ${})",
                 param_idx, param_idx
             ));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         // attribution=missing — externally-synced invoice with no local
@@ -1545,7 +1549,7 @@ impl PostgresInvoiceRepository {
             summary_cols = SUMMARY_COLUMNS,
             where = where_clause,
             limit_idx = param_idx,
-            offset_idx = param_idx + 1,
+            offset_idx = param_idx.saturating_add(1),
         );
 
         let mut data_query = sqlx::query_as::<_, InvoiceSummaryRow>(&data_sql);

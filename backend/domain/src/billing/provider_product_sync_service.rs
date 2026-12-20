@@ -254,7 +254,7 @@ where
                         // including disabled/draft/Creem-NULL-price rows,
                         // increments. `products_synced` counts distinct
                         // products with at least one successful upsert.
-                        prices_synced += 1;
+                        prices_synced = prices_synced.saturating_add(1);
                         product_had_any_upsert = true;
                     }
                     Err(e) => {
@@ -271,7 +271,7 @@ where
             }
 
             if product_had_any_upsert {
-                products_synced += 1;
+                products_synced = products_synced.saturating_add(1);
             }
         }
 

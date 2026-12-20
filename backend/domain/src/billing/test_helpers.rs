@@ -54,7 +54,11 @@ impl SubscriptionBuilder {
             provider_metadata: None,
             synced_at: None,
             current_period_start: Some(Utc::now()),
-            current_period_end: Some(Utc::now() + chrono::Duration::days(30)),
+            current_period_end: Some(
+                Utc::now()
+                    .checked_add_signed(chrono::Duration::days(30))
+                    .expect("now + 30 days fits the DateTime range"),
+            ),
             cancel_at_period_end: false,
             cancel_at: None,
         }

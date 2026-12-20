@@ -281,25 +281,28 @@ struct PaymentRollup {
 /// succeeded attempt (amounts are never summed across currencies anywhere in
 /// this contract, and a failed-only currency has no amount to report).
 fn roll_up_provider_rows(rows: Vec<ProviderCurrencyRow>) -> PaymentRollup {
-    let mut succeeded_count = 0;
-    let mut failed_count = 0;
+    let mut succeeded_count: i64 = 0;
+    let mut failed_count: i64 = 0;
     // (succeeded attempts, succeeded amount) per currency; BTreeMap keeps the
     // currency ordering stable.
     let mut by_currency: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     let mut providers: Vec<ProviderPaymentStats> = Vec::new();
+    // Dashboard analytics: saturated totals stay readable where a wrapped
+    // one would corrupt the statistics view.
     for row in rows {
-        succeeded_count += row.succeeded_count;
-        failed_count += row.failed_count;
+        succeeded_count = succeeded_count.saturating_add(row.succeeded_count);
+        failed_count = failed_count.saturating_add(row.failed_count);
         let currency = by_currency.entry(row.currency.clone()).or_insert((0, 0));
-        currency.0 += row.succeeded_count;
-        currency.1 += row.succeeded_amount;
+        currency.0 = currency.0.saturating_add(row.succeeded_count);
+        currency.1 = currency.1.saturating_add(row.succeeded_amount);
         match providers
             .iter_mut()
             .find(|p| p.payment_provider == row.payment_provider)
         {
             Some(provider) => {
-                provider.succeeded_count += row.succeeded_count;
-                provider.failed_count += row.failed_count;
+                provider.succeeded_count =
+                    provider.succeeded_count.saturating_add(row.succeeded_count);
+                provider.failed_count = provider.failed_count.saturating_add(row.failed_count);
                 provider.amounts_by_currency.push(CurrencyAmount {
                     currency: row.currency,
                     amount: row.succeeded_amount,

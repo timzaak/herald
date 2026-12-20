@@ -1,3 +1,12 @@
+// serde_json::Value indexing (`state_data["key"]` reads and
+// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
+// a missing key or wrong type yield `Value::Null`, which the `as_str`/
+// `unwrap_or` chains below map to their absence paths; writes insert into the
+// JSON object this module builds itself. clippy's indexing_slicing cannot
+// see that contract, so it is silenced file-wide; slice/array/str indexing
+// must still use `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
+
 use axum::extract::{Extension, Json, State};
 use axum_valid::Valid;
 use redis::AsyncCommands;
@@ -40,10 +49,6 @@ pub fn router() -> axum::Router<AppState> {
         )
         .route("/totp/status", axum::routing::get(handle_get_totp_status))
 }
-
-// ============================================================================
-// Enable TOTP
-// ============================================================================
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 pub struct EnableTotpRequest {
@@ -185,10 +190,6 @@ pub async fn handle_enable_totp(
         temp_token,
     }))
 }
-
-// ============================================================================
-// Verify TOTP (Setup)
-// ============================================================================
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -405,10 +406,6 @@ pub async fn handle_verify_totp_setup(
     }))
 }
 
-// ============================================================================
-// Disable TOTP
-// ============================================================================
-
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 pub struct DisableTotpRequest {
     pub reauth_token: String,
@@ -492,10 +489,6 @@ pub async fn handle_disable_totp(
         disabled_at: chrono::Utc::now().to_rfc3339(),
     }))
 }
-
-// ============================================================================
-// Regenerate TOTP Secret
-// ============================================================================
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 pub struct RegenerateTotpRequest {
@@ -623,10 +616,6 @@ pub async fn handle_regenerate_totp(
         temp_token,
     }))
 }
-
-// ============================================================================
-// Get TOTP Status
-// ============================================================================
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

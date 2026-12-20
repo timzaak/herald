@@ -333,7 +333,7 @@ pub async fn disable_api_key(ctx: &TestContext, api_key_id: &str, api_key_plaint
         .expect("Failed to disable API key");
 
     // 写入禁用墓碑（缓存 key 是 API key 的 SHA-256 摘要，与认证中间件一致）。
-    // audit F-12：生产管理路径不再删除条目，而是覆写为禁用真值——测试助手
+    // 生产管理路径不再删除条目，而是覆写为禁用真值——测试助手
     // 镜像同一语义，使场景断言钉住生产行为。
     tracing::debug!(
         api_key_id = %api_key_id,
@@ -344,7 +344,7 @@ pub async fn disable_api_key(ctx: &TestContext, api_key_id: &str, api_key_plaint
     let cache_key = ClientApiKeyService::hash_api_key(api_key_plaintext);
     ctx._app_state
         .api_key_cache
-        .overwrite(
+        .set(
             &cache_key,
             &ApiKeyCacheValue {
                 id: api_key_id.to_string(),

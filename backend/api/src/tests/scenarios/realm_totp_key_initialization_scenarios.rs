@@ -1,6 +1,4 @@
-// =============================================================================
 // Realm TOTP Key Initialization Scenario Tests
-// =============================================================================
 //
 // **User Story**: US-TO-006 (Realm Admin Forces TOTP Enablement)
 // **Priority**: P0
@@ -20,7 +18,6 @@
 // - The key is valid (not all zeros)
 // - The key version is set to 1
 //
-// =============================================================================
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use base64::Engine;
@@ -31,15 +28,11 @@ use herald_core::infrastructure::totp_key_management::repositories::PostgresReal
 use std::sync::Arc;
 use test_context::test_context;
 
-/// ============================================================================
 /// Scenario 1.1: Initialize Realm TOTP Key
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
-    // ============================================================================
     // Given: A newly created realm without TOTP key
-    // ============================================================================
     println!("[Step 1] Verify realm has no TOTP key");
 
     // Verify no TOTP key exists
@@ -63,9 +56,7 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
 
     println!("[Step 1] ✓ Verified: realm has no existing TOTP key");
 
-    // ============================================================================
     // When: The realm TOTP key initialization service is called
-    // ============================================================================
     println!("[Step 2] Initialize realm TOTP key");
 
     // Create the TOTP key service with repository
@@ -79,9 +70,7 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
 
     println!("[Step 2] ✓ TOTP key initialized");
 
-    // ============================================================================
     // Then: Verify key is stored and valid
-    // ============================================================================
     println!("[Step 3] Verify key was created and stored");
 
     // Fetch the stored key
@@ -100,7 +89,7 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
 
     println!("[Step 3] ✓ Key found in database");
 
-    // Audit F-18: the key row is sealed at rest ("enc1:" prefix) — verify the
+    // The key row is sealed at rest ("enc1:" prefix) — verify the
     // sealed form, then unseal for the base64 key-format checks.
     assert!(
         stored_key.0.starts_with("enc1:"),
@@ -154,15 +143,11 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
     println!("\n✅ Scenario 1.1 完成：Realm TOTP密钥初始化成功");
 }
 
-/// ============================================================================
 /// Scenario 1.2: Initialize Realm TOTP Key Only Once
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_totp_key_idempotency(ctx: &mut TestContext) {
-    // ============================================================================
     // Given: A realm with existing TOTP key
-    // ============================================================================
     println!("[Step 1] Create initial TOTP key");
 
     // Create the TOTP key service with repository
@@ -189,9 +174,7 @@ async fn test_scenario_realm_totp_key_idempotency(ctx: &mut TestContext) {
 
     println!("[Step 1] ✓ Initial TOTP key created");
 
-    // ============================================================================
     // When: Attempting to initialize again
-    // ============================================================================
     println!("[Step 2] Attempt to initialize TOTP key again");
 
     // This should either:
@@ -208,9 +191,7 @@ async fn test_scenario_realm_totp_key_idempotency(ctx: &mut TestContext) {
         result.is_ok()
     );
 
-    // ============================================================================
     // Then: Verify key management behavior
-    // ============================================================================
     println!("[Step 3] Verify key state");
 
     // Count total keys for this realm

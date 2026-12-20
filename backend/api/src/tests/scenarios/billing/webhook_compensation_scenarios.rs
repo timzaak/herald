@@ -1,6 +1,4 @@
-// =============================================================================
 // Webhook Compensation Job Scenario Tests
-// =============================================================================
 //
 // Tests for WebhookCompensationJob: end-to-end compensation of missed Stripe
 // and Creem webhook events via polling and local event deduplication.
@@ -16,7 +14,6 @@
 // Until then, these tests validate the structural test pattern and the
 // mock processor / DB-level dedup logic.
 //
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -35,9 +32,7 @@ mod tests {
 
     use SchemaTestContext as CompensationTestContext;
 
-    // ---------------------------------------------------------------------------
     // Test Helpers
-    // ---------------------------------------------------------------------------
 
     /// Insert a realm_config row for Stripe (api_key).
     async fn insert_realm_stripe_config(pool: &PgPool, realm_id: &str, api_key: &str) {
@@ -227,9 +222,7 @@ mod tests {
         call_log.lock().unwrap().clone()
     }
 
-    // =========================================================================
     // Test 1: Stripe compensates missing events
-    // =========================================================================
     // Design Scenario 1, US-WC-001 S1:
     // Realm with Stripe config, wiremock returns 2 events, 1 already in
     // payment_event. Verify reprocess_event called once for the missing event
@@ -313,9 +306,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 2: Stripe no events is noop
-    // =========================================================================
     // Design Scenario 2:
     // Wiremock returns empty data. Verify no reprocess calls and
     // events_missing == 0.
@@ -355,9 +346,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 3: Multi-realm processes all
-    // =========================================================================
     // Design Scenario 3, US-WC-001 S4:
     // 2 realms (Stripe + Creem), 1 realm without config.
     // Both configured realms processed, realms_scanned >= 2.
@@ -475,9 +464,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 4: Compensation failure does not save event
-    // =========================================================================
     // Design Scenario 4, US-WC-002 S3:
     // 3 events from Stripe, processor fails on 2nd.
     // 1st and 3rd compensated, 2nd failed. events_compensated == 2,
@@ -557,9 +544,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 5: Stripe pagination continues fetching
-    // =========================================================================
     // Design Scenario 5:
     // 2 pages: page 1 has 2 events with has_more=true, page 2 has 1 event.
     // All 3 compensated; 2nd request has starting_after.
@@ -655,9 +640,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 6: Creem transactions reconciliation
-    // =========================================================================
     // Design Scenario 6, US-WC-001 S2:
     // Creem wiremock returns 1 transaction, no matching payment_event.
     // reprocess_event called with payment_provider="creem".
@@ -745,9 +728,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 7: Creem subscription status change
-    // =========================================================================
     // Design Scenario 7:
     // Creem returns 1 subscription with status=canceled, local has status=active.
     // reprocess_event called with subscription event type.
@@ -835,9 +816,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 8: Creem dual-source dedup
-    // =========================================================================
     // Design Scenario 8:
     // Creem returns 1 transaction AND 1 subscription for same underlying event.
     // reprocess_event called exactly once (dedup via seen_ids).
@@ -929,9 +908,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 9: Local event status inconsistent -- processor still called
-    // =========================================================================
     // Design Scenario 9, US-WC-001 S5:
     // payment_event has event with processed=false.
     // The job no longer pre-checks existing events -- it sends ALL fetched
@@ -996,9 +973,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 10: Stripe event already processed -- processor still called
-    // =========================================================================
     // Design Scenario 10, US-WC-002 S1:
     // payment_event has event with processed=true.
     // The job no longer pre-checks -- it sends all fetched events to the
@@ -1061,9 +1036,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 11: Creem event already compensated -- processor still called
-    // =========================================================================
     // Design Scenario 11, US-WC-002 S2:
     // payment_event already has transaction with processed=true.
     // The job no longer pre-checks -- it sends all fetched events to the
@@ -1080,7 +1053,7 @@ mod tests {
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
         // Creem transaction already compensated in a previous run.
-        // The job now uses bare ID format (e.g., "tx_compensated_001") for transactions.
+        // Transaction IDs use the bare format (e.g. "tx_compensated_001").
         insert_payment_event(
             pool,
             &realm_id,
@@ -1157,9 +1130,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 12: Creem compensation handles missing metadata gracefully
-    // =========================================================================
     // Bug fix A: reprocess_creem_event catches BadRequest for missing fields
     // and returns Ok() instead of propagating the error.
     //
@@ -1262,9 +1233,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 13: TOCTOU race -- concurrent duplicate payment_event handled
-    // =========================================================================
     // Bug fix C: reprocess_stripe_event catches duplicate key errors from
     // concurrent create_payment_event and returns Ok() instead of crashing.
     //
@@ -1280,9 +1249,7 @@ mod tests {
     //
     // No additional test needed -- existing Test 10 covers this pattern.
 
-    // =========================================================================
     // Test 14: Unknown Creem subscription status is skipped, not counted
-    // =========================================================================
     // Bug fix D: Creem subscriptions with status not in KNOWN_CREEM_SUBSCRIPTION_STATUSES
     // are skipped entirely -- not counted as compensated or failed.
     //
@@ -1378,9 +1345,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 15: Creem payload uses camelCase field names
-    // =========================================================================
     // Bug fix E: The compensation job now builds Creem transaction payloads
     // with explicit camelCase keys for subscription/customer/order sub-objects
     // (e.g., "subscriptionId" not "subscription_id"). The webhook handler
@@ -1504,10 +1469,8 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test 16 (audit run-1: creem-object-id-compensation-dedup-collision):
     // synthetic compensation event ids must embed the transition
-    // =========================================================================
 
     // The Creem sweep rebuilds events whose identity is a stable provider
     // OBJECT id while the event type varies with the object's CURRENT state.
@@ -1615,16 +1578,14 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 审计 run-2 回归：refund/dispute 合成 payload 的可解析性
-    // =========================================================================
 
     /// 回归（审计 run-2：creem-compensation-refund-dispute-payload-unprocessable）：
     /// 补偿任务为 refunded_amount>0 与 status=chargeback 交易派生
     /// refund.created / dispute.created。合成的嵌套订阅对象同时携带
     /// `subscriptionId` 与 `id` —— dispute parser 读 `subscription.id`，修复
     /// 前该键缺失导致 dispute 行永远解析失败；refund 行的
-    /// "Missing or invalid paymentId" 解析失败现被墓碑谓词豁免（F-02），
+    /// "Missing or invalid paymentId" 解析失败现被墓碑谓词豁免，
     /// 行保持 pending 而不是被静默收敛。
     /// 这里在补偿任务出口断言合成 payload 的形状（parser 契约由
     /// api-billing 单元测试钉住）。
@@ -1729,7 +1690,7 @@ mod tests {
             .expect("a refunded transaction must derive refund.created");
         assert!(
             refund.payload["object"]["paymentId"].is_null(),
-            "REST compensation data carries no paymentId — the parse failure must keep the row pending (F-02: revocation events are exempt from tombstoning)"
+            "REST compensation data carries no paymentId — the parse failure must keep the row pending (revocation events are exempt from tombstoning)"
         );
     }
 }

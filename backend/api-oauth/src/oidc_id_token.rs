@@ -109,7 +109,7 @@ pub(crate) fn issue_id_token(
         iss: build_issuer(origin, realm_id),
         sub: user.id.to_string(),
         aud: client_id.to_string(),
-        exp: now + OIDC_ID_TOKEN_TTL_SECONDS,
+        exp: now.saturating_add(OIDC_ID_TOKEN_TTL_SECONDS),
         iat: now,
         email: user.email.clone(),
         email_verified: email_verified_from_status(&user.status),

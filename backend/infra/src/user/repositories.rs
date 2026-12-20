@@ -6,6 +6,7 @@ use sha2::Digest;
 use std::sync::Arc;
 use uuid::Uuid;
 
+use herald_domain::common::code_digest::hash_verification_code;
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::user::{
     entities::{Profile, User, UserStatus},
@@ -300,7 +301,7 @@ impl UserRepository for PostgresUserRepository {
     ) -> Result<(Vec<User>, i64), CoreError> {
         let page = page.max(1);
         let page_size = page_size.min(100);
-        let offset = (page - 1) * page_size;
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
 
         let mut query = account::Entity::find().filter(account::Column::RealmId.eq(realm_id));
 
@@ -526,18 +527,6 @@ pub struct PostgresVerificationRepository {
     db: Arc<DatabaseConnection>,
 }
 
-/// One-way at-rest representation for email verification codes: the sha256
-/// hex digest, same invariant as the OTP family (`hash_otp_code` in api-base,
-/// established in 8db7668c): a DB read leak yields nothing directly
-/// redeemable. The codes are high-entropy (~128-bit) tokens, so digest
-/// equality lookups cost the same as plaintext ones.
-fn hash_verification_code(code: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(code.as_bytes());
-    hex::encode(hasher.finalize())
-}
-
 impl PostgresVerificationRepository {
     pub fn new(db: Arc<DatabaseConnection>) -> Self {
         Self { db }
@@ -573,9 +562,12 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         // (per-email rows are pruned by the newest-wins delete above; the
         // population is issuance rate x TTL), so this global expired delete
         // is a cheap seq scan piggybacked on issuance.
-        let expired_cutoff = (now
-            - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64))
-        .fixed_offset();
+        let expired_cutoff = now
+            .checked_sub_signed(chrono::Duration::seconds(
+                EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
+            ))
+            .expect("TTL cutoff fits the DateTime range")
+            .fixed_offset();
         email_verification_code::Entity::delete_many()
             .filter(email_verification_code::Column::CreatedAt.lt(expired_cutoff))
             .exec(&*self.db)
@@ -586,7 +578,7 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             realm_id: sea_orm::Set(realm_id.to_string()),
             email: sea_orm::Set(email.to_string()),
             r#type: sea_orm::Set(code_type.to_string()),
-            // Digest at rest (audit F-17): never store the redeemable code.
+            // Digest at rest: never store the redeemable code.
             verification_code: sea_orm::Set(hash_verification_code(code)),
             created_at: sea_orm::Set(now.into()),
         };
@@ -605,9 +597,12 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         use herald_domain::security_constants::EMAIL_VERIFICATION_CODE_TTL_SECONDS;
         use herald_entity::email_verification_code;
 
-        let cutoff = (chrono::Utc::now()
-            - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64))
-        .fixed_offset();
+        let cutoff = chrono::Utc::now()
+            .checked_sub_signed(chrono::Duration::seconds(
+                EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
+            ))
+            .expect("TTL cutoff fits the DateTime range")
+            .fixed_offset();
         // Digest-first lookup; the plaintext arm only matches rows written by
         // the pre-digest implementation — those expire within the TTL, so the
         // arm exists solely to keep codes issued across a deploy window
@@ -658,9 +653,12 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         use herald_domain::security_constants::EMAIL_VERIFICATION_CODE_TTL_SECONDS;
         use herald_entity::email_verification_code;
 
-        let cutoff = (chrono::Utc::now()
-            - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64))
-        .fixed_offset();
+        let cutoff = chrono::Utc::now()
+            .checked_sub_signed(chrono::Duration::seconds(
+                EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
+            ))
+            .expect("TTL cutoff fits the DateTime range")
+            .fixed_offset();
         // Digest-first lookup with the pre-digest plaintext compat arm (see
         // verify_code); rows expire within the TTL so the arm is transient.
         let result = email_verification_code::Entity::find()

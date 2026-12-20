@@ -150,7 +150,8 @@ async fn process_wechat_callback(
     let timestamp_i64: i64 = timestamp
         .parse()
         .map_err(|_| CoreError::BadRequest("invalid Wechatpay-Timestamp".to_string()))?;
-    let age_seconds = chrono::Utc::now().timestamp() - timestamp_i64;
+    // Saturating: the window check below rejects absurd timestamps anyway.
+    let age_seconds = chrono::Utc::now().timestamp().saturating_sub(timestamp_i64);
     if !(-900..=900).contains(&age_seconds) {
         return Err(CoreError::BadRequest(format!(
             "Wechatpay-Timestamp outside the accepted window: {age_seconds} seconds"

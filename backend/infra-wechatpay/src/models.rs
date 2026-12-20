@@ -77,7 +77,7 @@ pub struct PlatformCert {
 impl PlatformCert {
     /// True when the certificate is within `threshold` of expiry.
     pub fn expiring_within(&self, now: DateTime<Utc>, threshold: chrono::Duration) -> bool {
-        self.expire_time - now <= threshold
+        self.expire_time.signed_duration_since(now) <= threshold
     }
 }
 

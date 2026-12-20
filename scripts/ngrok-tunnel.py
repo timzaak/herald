@@ -60,9 +60,37 @@ def main():
         print(f"  Inspector UI:  http://localhost:{ngrok.INSPECTOR_PORT}")
         print(f"  View logs:     docker logs -f {ngrok.CONTAINER_NAME}")
         print(f"  Stop:          uv run scripts/ngrok-tunnel.py --stop")
+        warn_if_internal_key_active()
     else:
         print("Error: failed to start ngrok container.", file=sys.stderr)
         sys.exit(1)
+
+
+def warn_if_internal_key_active() -> None:
+    """A public tunnel exposes the demo backend's internal
+    simulation endpoints (fulfill / quota grant-revoke) to the internet.
+    They stay gated by the generated X-Internal-API-Key, but the surface
+    becomes publicly reachable — call it out so the operator does it
+    deliberately.
+
+    Best-effort heuristic: the check keys on the generated key cache file
+    (log/runtime/demo-internal-api-key), which start_environment writes when
+    it injects INTERNAL_API_KEY into the backend env. The actual mount
+    condition is the backend process's own env var, so a hand-deleted cache
+    file under a still-running configured backend yields no warning, and a
+    stale file left by a previous run can produce a spurious one."""
+    from lib.paths import INTERNAL_API_KEY_PATH
+
+    key_path = INTERNAL_API_KEY_PATH
+    if key_path.exists():
+        print(
+            "  WARNING: the demo backend appears to have INTERNAL_API_KEY "
+            "configured (generated key file present in log/runtime/"
+            "demo-internal-api-key; the internal simulation endpoints are "
+            "mounted when the backend was started with that key). Through this "
+            "tunnel those endpoints are publicly reachable, gated only by the "
+            "generated key. Stop the tunnel when not debugging webhooks.",
+        )
 
 
 if __name__ == "__main__":

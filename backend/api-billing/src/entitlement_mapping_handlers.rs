@@ -585,9 +585,10 @@ pub async fn create_entitlement_mapping(
         validate_rule_for_owner(&resolved, Some(billing_type))
             .map_err(|error| distribution_rule_validation_error(error, rule.id))?;
     }
-    let only_rule_id = (point_rules.len() == 1)
-        .then(|| point_rules[0].id)
-        .flatten();
+    let only_rule_id = point_rules
+        .first()
+        .filter(|_| point_rules.len() == 1)
+        .and_then(|rule| rule.id);
 
     let mapping = state
         .entitlement_mapping_service

@@ -5,10 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
-[lints.clippy]
-too_many_arguments = "allow"
-
-
 [dependencies]
 herald-entity = { path = "../entity" }
 herald-domain = { path = "../domain" }
@@ -35,3 +31,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 herald-test-db = { path = "../test-db" }
+
+[lints]
+workspace = true

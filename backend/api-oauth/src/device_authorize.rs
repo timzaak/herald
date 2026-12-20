@@ -50,8 +50,14 @@ fn generate_user_code() -> String {
         if i == 4 {
             chars.push('-');
         }
-        let byte = bytes[i % bytes.len()] as usize;
-        chars.push(alphabet[byte % alphabet.len()] as char);
+        let byte = *bytes
+            .get(i.rem_euclid(bytes.len()))
+            .expect("UUID bytes are non-empty") as usize;
+        chars.push(
+            *alphabet
+                .get(byte.rem_euclid(alphabet.len()))
+                .expect("alphabet is non-empty") as char,
+        );
     }
     chars
 }

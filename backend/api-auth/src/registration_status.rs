@@ -36,7 +36,7 @@ pub async fn get_registration_status(
     ClientIp(ip): ClientIp,
 ) -> Result<ApiResult<RegistrationStatusResponse>, ApiError> {
     // Anonymous pre-auth status GET — same per-IP cap as the sibling
-    // anonymous public GETs (audit F-07).
+    // anonymous public GETs.
     rate_limit_hit(
         &state,
         format!("rl:registration-status:ip:{ip}"),

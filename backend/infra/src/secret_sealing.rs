@@ -1,4 +1,4 @@
-//! At-rest sealing for secret `realm_config` values (audit F-18).
+//! At-rest sealing for secret `realm_config` values.
 //!
 //! Secret rows (`is_secret = true`: SMTP/Resend credentials, SMS keys,
 //! WeChat merchant material, Stripe/Creem API keys, webhook secrets, OAuth
@@ -153,13 +153,23 @@ pub fn unseal_secret(stored: &str) -> Result<String, SecretSealingError> {
 /// Reads must not fail there — the passthrough keeps legacy-shaped values
 /// intact, and ciphertext-shaped values only exist after a sealing write,
 /// which itself requires initialization.
+///
+/// BEHAVIOR for a prefixed value that fails to decrypt (e.g. a rotated
+/// `[jwt] secret`): the failure is logged loudly, then the STORED STRING IS
+/// RETURNED VERBATIM — the caller receives the `enc1:...` ciphertext, not a
+/// usable credential, and the upstream provider auth will fail with a
+/// confusing "wrong credential" error. Callers that must distinguish
+/// decryption failure from a merely-unconfigured deployment should use
+/// [`unseal_secret`] (which returns the error) instead of this wrapper.
 pub fn unseal_secret_or_passthrough(stored: &str) -> String {
     unseal_secret(stored).unwrap_or_else(|error| {
         if matches!(error, SecretSealingError::NotInitialized) {
             return stored.to_string();
         }
-        // A prefixed value that cannot decrypt is unusable either way —
-        // surface it loudly instead of feeding garbage to a provider client.
+        // A prefixed value that cannot decrypt is unusable either way, but
+        // this wrapper has no error channel: log loudly (the log line names
+        // the real cause, which the caller-side "invalid credential" error
+        // will hide) and return the stored string as-is.
         tracing::error!(error = %error, "Failed to unseal realm-config secret");
         stored.to_string()
     })

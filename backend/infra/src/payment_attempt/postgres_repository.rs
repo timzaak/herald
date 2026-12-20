@@ -178,7 +178,9 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         input: CreatePaymentAttemptInput,
     ) -> Result<PaymentAttempt, CoreError> {
         let now = chrono::Utc::now();
-        let expires_at = now + chrono::Duration::hours(2);
+        let expires_at = now
+            .checked_add_signed(chrono::Duration::hours(2))
+            .expect("now + 2 hours fits the DateTime range");
         let trigger = Self::trigger_for_billing_type(input.billing_type);
 
         // Atomically write the attempt row AND its rule/bucket snapshot in one
@@ -458,7 +460,7 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         page: u64,
         page_size: u64,
     ) -> Result<(Vec<PurchaseHistoryRow>, i64), CoreError> {
-        let offset = (page - 1) * page_size;
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
         let provider_filter = payment_provider.unwrap_or("");
         let start_filter = start_date.unwrap_or("");
         let end_filter = end_date.unwrap_or("");

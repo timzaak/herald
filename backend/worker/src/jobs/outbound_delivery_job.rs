@@ -161,21 +161,23 @@ impl OutboundDeliveryJob {
         while let Some(joined) = join_set.join_next().await {
             match joined {
                 Ok(Ok(outcome)) => match outcome {
-                    DeliveryOutcome::Delivered => stats.delivered += 1,
-                    DeliveryOutcome::Failed => stats.failed += 1,
-                    DeliveryOutcome::Dropped => stats.dropped += 1,
+                    DeliveryOutcome::Delivered => {
+                        stats.delivered = stats.delivered.saturating_add(1)
+                    }
+                    DeliveryOutcome::Failed => stats.failed = stats.failed.saturating_add(1),
+                    DeliveryOutcome::Dropped => stats.dropped = stats.dropped.saturating_add(1),
                     DeliveryOutcome::Paused => {
-                        stats.failed += 1;
-                        stats.paused += 1;
+                        stats.failed = stats.failed.saturating_add(1);
+                        stats.paused = stats.paused.saturating_add(1);
                     }
                 },
                 Ok(Err(e)) => {
                     tracing::error!(error = %e, "outbound delivery task failed");
-                    stats.failed += 1;
+                    stats.failed = stats.failed.saturating_add(1);
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "outbound delivery task panicked");
-                    stats.failed += 1;
+                    stats.failed = stats.failed.saturating_add(1);
                 }
             }
         }
@@ -240,7 +242,8 @@ enum DeliveryOutcome {
 fn backoff_secs(cfg: &WebhookDeliveryConfig, attempt_count: i32) -> i64 {
     let base = cfg.backoff_base_secs;
     let max = cfg.backoff_max_secs;
-    let exp = (attempt_count as u32 - 1).min(30);
+    // attempt_count == 0 on the first delivery attempt; saturating pins exp at 0.
+    let exp = (attempt_count as u32).saturating_sub(1).min(30);
     base.saturating_mul(1i64 << exp).min(max)
 }
 
@@ -432,7 +435,7 @@ async fn record_failure(
     error: &str,
     cfg: WebhookDeliveryConfig,
 ) -> anyhow::Result<DeliveryOutcome> {
-    let next_attempt = claim.attempt_count + 1;
+    let next_attempt = claim.attempt_count.saturating_add(1);
     let backoff_secs = backoff_secs(&cfg, next_attempt);
 
     let mut tx = pool.begin().await?;

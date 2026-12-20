@@ -25,3 +25,6 @@ rsa = "0.9"
 tokio = { workspace = true }
 wiremock = { workspace = true }
 rand = { workspace = true }
+
+[lints]
+workspace = true

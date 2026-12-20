@@ -26,3 +26,6 @@ wiremock = { workspace = true }
 rand = { workspace = true }
 rsa = "0.9"
 url = { workspace = true }
+
+[lints]
+workspace = true

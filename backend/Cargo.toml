@@ -32,6 +32,29 @@ authors = ["Timzaak <zsy.evan@gmail.com>"]
 edition = "2024"
 license = "Apache-2.0"
 
+[workspace.lints.rust]
+rust_2018_idioms = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
+exit = "warn"
+empty_drop = "warn"
+rc_mutex = "warn"
+get_unwrap = "warn"
+# expect("理由") 是 unwrap_used 的正规出口，不与 unwrap_used 同时开启
+expect_used = "allow"
+# 生产代码已于 2026-12 专项清理归零；各 crate lib.rs 顶部有
+# `#![cfg_attr(not(test), warn(...))]` 棘轮（测试代码无豁免开关，故不在此全局开启）
+indexing_slicing = "allow"
+arithmetic_side_effects = "allow"
+too_many_arguments = "allow"
+
 [workspace.dependencies]
 # Async runtime
 tokio = { version = "1.48", features = ["macros", "rt-multi-thread", "signal"] }

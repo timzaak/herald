@@ -780,11 +780,13 @@ pub fn now_epoch_ms() -> u64 {
 /// Producers store `hash_otp_code(code)`; claim paths hash the presented
 /// code and compare digests, so a Redis read-only leak exposes nothing
 /// directly redeemable.
+///
+/// Thin alias over the shared [`herald_core::domain::common::code_digest::
+/// hash_verification_code`] implementation: the DB-backed
+/// `email_verification_code` repository digests with the same function, so
+/// the two write paths for one code cannot drift apart.
 pub fn hash_otp_code(code: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(code.as_bytes());
-    hex::encode(hasher.finalize())
+    herald_core::domain::common::code_digest::hash_verification_code(code)
 }
 
 /// Debug companion key for an OTP record key
@@ -834,6 +836,50 @@ pub async fn store_otp_debug_echo(
         tracing::warn!(error = %e, "Failed to store OTP debug echo in Redis");
     }
     Ok(())
+}
+
+/// Best-effort write of the non-production debug echo for an email
+/// verification code (`email_verification_code` table flows). Owns the whole
+/// send-path echo contract — production gating, Redis connection acquisition,
+/// key derivation via [`email_code_debug_key`], and the TTL — so each email
+/// code send path is a single call instead of a per-flow `match` block.
+///
+/// Production returns before touching Redis (no wasted connection pull), and
+/// a connection failure degrades to a warn, mirroring the echo's best-effort
+/// semantics: the redeemable digest row is already persisted by the time this
+/// runs, so an echo failure must never fail the send.
+pub async fn store_email_code_debug_echo(
+    state: &AppState,
+    realm_id: &str,
+    code_type: &str,
+    email: &str,
+    code: &str,
+) {
+    use herald_core::domain::security_constants::EMAIL_VERIFICATION_CODE_TTL_SECONDS;
+
+    if herald_core::config::is_production(&state.app_env) {
+        return;
+    }
+    let key = email_code_debug_key(realm_id, code_type, email);
+    let mut conn = match state.redis_manager.get().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                code_type = %code_type,
+                "Failed to get Redis connection for email code debug echo"
+            );
+            return;
+        }
+    };
+    let _ = store_otp_debug_echo(
+        &mut conn,
+        &key,
+        code,
+        EMAIL_VERIFICATION_CODE_TTL_SECONDS,
+        &state.app_env,
+    )
+    .await;
 }
 
 /// Constant-time comparison; every SMS OTP code check must go through this,
@@ -977,8 +1023,9 @@ pub async fn store_sms_otp_code(
     let record = StoredOtp {
         code: hash_otp_code(code),
         max_attempts: herald_core::domain::security_constants::SMS_OTP_MAX_ATTEMPTS,
-        expires_at_ms: now_epoch_ms()
-            + herald_core::domain::security_constants::SMS_OTP_CODE_TTL_SECONDS * 1000,
+        expires_at_ms: now_epoch_ms().saturating_add(
+            herald_core::domain::security_constants::SMS_OTP_CODE_TTL_SECONDS.saturating_mul(1000),
+        ),
     };
     store_otp_record(
         conn,
@@ -1066,7 +1113,7 @@ pub async fn load_ldap_config(
     for (key, value) in rows {
         match key.as_str() {
             "settings" => raw_settings = Some(value),
-            // Audit F-18: the bind_password row is sealed at rest — unseal on
+            // The bind_password row is sealed at rest — unseal on
             // the way out; legacy plaintext rows pass through unchanged.
             "bind_password" => {
                 bind_password = Some(

@@ -263,7 +263,12 @@ pub fn validate_rule_for_owner(
         DistributionRuleOwner::EntitlementMapping(_) => {
             let billing_type = billing_type.ok_or(
                 // A mapping rule cannot be validated without its billing type.
-                DistributionRuleError::TriggerNotAllowedForOwner(trigger_sources[0]),
+                DistributionRuleError::TriggerNotAllowedForOwner(
+                    trigger_sources
+                        .first()
+                        .copied()
+                        .expect("empty rejected above"),
+                ),
             )?;
             allowed_triggers_for_billing_type(billing_type)
         }

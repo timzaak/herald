@@ -1,11 +1,3 @@
-// =============================================================================
-// 分页辅助模块
-// =============================================================================
-//
-// 提供通用的分页逻辑，用于处理分页参数和计算。
-//
-// =============================================================================
-
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -42,7 +34,8 @@ pub struct NormalizedPagination {
 /// 计算总页数
 pub fn calculate_total_pages(total_count: i64, page_size: i64) -> i64 {
     if page_size > 0 {
-        (total_count + page_size - 1) / page_size
+        // i64::div_ceil is still unstable; hop through u64 where it is not.
+        u64::try_from(total_count.max(0)).map_or(0, |t| t.div_ceil(page_size as u64)) as i64
     } else {
         0
     }

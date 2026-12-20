@@ -367,7 +367,7 @@ impl OrgMembershipRepository for PostgresOrgMembershipRepository {
         page: u64,
         page_size: u64,
     ) -> Result<(Vec<OrgMemberDetail>, i64), CoreError> {
-        let offset = (page - 1) * page_size;
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
         let rows: Vec<MemberDetailRow> = sqlx::query_as(&format!(
             "{MEMBER_DETAIL_SQL} WHERE m.org_id = $1 ORDER BY m.created_at, m.id LIMIT $2 OFFSET $3"
         ))
@@ -397,7 +397,7 @@ impl OrgMembershipRepository for PostgresOrgMembershipRepository {
         page: u64,
         page_size: u64,
     ) -> Result<(Vec<UserOrgDetail>, i64), CoreError> {
-        let offset = (page - 1) * page_size;
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
         let rows: Vec<UserOrgRow> = sqlx::query_as(
             r#"
                 SELECT o.id, o.external_id, o.name, m.role_id, r.name AS role_name,

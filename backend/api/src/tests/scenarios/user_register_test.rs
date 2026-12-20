@@ -1,6 +1,4 @@
-// =============================================================================
 // User Register API Scenarios Tests
-// =============================================================================
 //
 // 测试 /api/auth/{realmId}/register API
 //
@@ -15,7 +13,6 @@
 // cargo nextest run --workspace user_register
 // ```
 //
-// =============================================================================
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -33,7 +30,6 @@ fn response_message(body: &serde_json::Value) -> &str {
         .unwrap_or("")
 }
 
-/// ============================================================================
 /// User Story: 用户注册成功
 ///
 /// **场景描述**：
@@ -62,7 +58,6 @@ fn response_message(body: &serde_json::Value) -> &str {
 /// ```bash
 /// cargo nextest run test_scenario_user_register_success
 /// ```
-/// ============================================================================
 /// User Story: 邮箱重复注册被拒绝
 ///
 /// **场景描述**：
@@ -81,15 +76,12 @@ fn response_message(body: &serde_json::Value) -> &str {
 /// ```bash
 /// cargo nextest run test_scenario_user_register_duplicate_email
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_register_duplicate_email(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
     // Step 1: 启用注册功能并注册新用户
-    // ============================================================================
     println!("[Step 1] 注册新用户: duplicate@cas.com");
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -121,9 +113,7 @@ async fn test_scenario_user_register_duplicate_email(ctx: &mut TestContext) {
     assert_eq!(response.status(), StatusCode::OK);
     println!("[Step 1] ✓ 用户注册成功");
 
-    // ============================================================================
     // Step 2: 尝试使用相同的邮箱再次注册
-    // ============================================================================
     println!("[Step 2] 尝试重复注册");
     let duplicate_request = Request::builder()
         .method("POST")
@@ -135,9 +125,7 @@ async fn test_scenario_user_register_duplicate_email(ctx: &mut TestContext) {
 
     let duplicate_response = app.clone().oneshot(duplicate_request).await.unwrap();
 
-    // ============================================================================
     // Step 3: 验证返回 409 Conflict
-    // ============================================================================
     println!("[Step 3] 验证返回 409 Conflict");
     assert_eq!(
         duplicate_response.status(),
@@ -176,7 +164,6 @@ async fn test_scenario_user_register_duplicate_email(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：邮箱重复注册被正确拒绝");
 }
 
-/// ============================================================================
 /// User Story: 注册功能禁用时无法注册
 ///
 /// **场景描述**：
@@ -195,20 +182,15 @@ async fn test_scenario_user_register_duplicate_email(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_user_register_disabled
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_register_disabled(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
     // Step 1: 不启用注册功能
-    // ============================================================================
     println!("[Step 1] 确认注册功能未启用");
 
-    // ============================================================================
     // Step 2: 尝试注册新用户
-    // ============================================================================
     println!("[Step 2] 尝试注册（注册功能未启用）");
     let payload = json!({
         "clientId": ctx._client_id,
@@ -227,9 +209,7 @@ async fn test_scenario_user_register_disabled(ctx: &mut TestContext) {
 
     let response = app.clone().oneshot(request).await.unwrap();
 
-    // ============================================================================
     // Step 3: 验证返回 400 Bad Request
-    // ============================================================================
     println!("[Step 3] 验证返回 400 Bad Request");
     assert_eq!(
         response.status(),
@@ -255,7 +235,6 @@ async fn test_scenario_user_register_disabled(ctx: &mut TestContext) {
 
     println!("\n✅ User Story 完成：注册功能禁用时无法注册");
 }
-/// ============================================================================
 /// User Story: 不需要邮箱验证时注册创建激活用户
 ///
 /// **场景描述**：
@@ -282,15 +261,12 @@ async fn test_scenario_user_register_disabled(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_user_register_without_verification_required
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_register_without_verification_required(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
     // Step 1: 启用注册功能
-    // ============================================================================
     println!("[Step 1] 启用注册功能");
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -301,9 +277,7 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
     .await
     .expect("Failed to enable registration");
 
-    // ============================================================================
     // Step 2: 禁用邮箱验证要求
-    // ============================================================================
     println!("[Step 2] 禁用邮箱验证要求 (require_email_verification = false)");
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -315,9 +289,7 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
     .expect("Failed to disable email verification requirement");
     println!("[Step 2] ✓ 邮箱验证要求已禁用");
 
-    // ============================================================================
     // Step 3: 注册新用户
-    // ============================================================================
     println!("[Step 3] 注册新用户: no-verify-required@cas.com");
     let email = "no-verify-required@cas.com";
     let password = "password123";
@@ -345,9 +317,7 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
     );
     println!("[Step 3] ✓ 注册请求完成");
 
-    // ============================================================================
     // Step 4: 验证用户状态为 1（已激活）
-    // ============================================================================
     println!("[Step 4] 验证用户状态");
     let (user_id, status): (String, i16) =
         sqlx::query_as("SELECT id::text, status FROM account WHERE realm_id = $1 AND email = $2")
@@ -363,9 +333,7 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
         user_id
     );
 
-    // ============================================================================
     // Step 5: 验证邮箱验证码未生成
-    // ============================================================================
     println!("[Step 5] 验证邮箱验证码不存在");
     let code_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM email_verification_code WHERE email = $1 AND type = 'register'",
@@ -378,9 +346,7 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
     assert_eq!(code_count, 0, "Should have no verification code");
     println!("[Step 5] ✓ 邮箱验证码未生成: count=0");
 
-    // ============================================================================
     // Step 6: 验证响应包含 verification_required: false
-    // ============================================================================
     println!("[Step 6] 验证响应 JSON");
     let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -411,7 +377,6 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
 
     println!("\n✅ User Story 完成：不需要邮箱验证时注册创建激活用户");
 }
-/// ============================================================================
 /// User Story: 场景 1d - 重新发送验证邮件
 ///
 /// **场景描述**：
@@ -437,15 +402,12 @@ async fn test_scenario_user_register_without_verification_required(ctx: &mut Tes
 /// ```bash
 /// cargo nextest run test_scenario_resend_verification_email
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_resend_verification_email(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
     // Step 1: 启用注册功能和邮箱验证
-    // ============================================================================
     println!("[Step 1] 启用注册功能和邮箱验证");
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -467,9 +429,7 @@ async fn test_scenario_resend_verification_email(ctx: &mut TestContext) {
 
     println!("[Step 1] ✓ 注册功能和邮箱验证已启用");
 
-    // ============================================================================
     // Step 2: 注册新用户（状态为 0，等待验证）
-    // ============================================================================
     println!("[Step 2] 注册新用户: resend-test@cas.com");
     let email = "resend-test@cas.com";
     let password = "password123";
@@ -497,9 +457,7 @@ async fn test_scenario_resend_verification_email(ctx: &mut TestContext) {
     );
     println!("[Step 2] ✓ 用户注册成功，状态为 0（等待验证）");
 
-    // ============================================================================
     // Step 3: 记录当前最新验证码
-    // ============================================================================
     println!("[Step 3] 记录当前最新验证码");
     let initial_latest_code: Option<String> =
         sqlx::query_scalar("SELECT verification_code FROM email_verification_code WHERE email = $1 ORDER BY id DESC LIMIT 1")
@@ -509,9 +467,7 @@ async fn test_scenario_resend_verification_email(ctx: &mut TestContext) {
             .expect("Failed to read latest verification code");
     println!("[Step 3] ✓ 初始验证码: {:?}", initial_latest_code);
 
-    // ============================================================================
     // Step 4: 调用重新发送验证邮件 API
-    // ============================================================================
     println!("[Step 4] 调用重新发送验证邮件 API");
     let resend_payload = json!({
         "clientId": ctx._client_id,
@@ -534,9 +490,7 @@ async fn test_scenario_resend_verification_email(ctx: &mut TestContext) {
         .expect("Failed to send resend request");
     println!("[Step 4] ✓ 重新发送请求完成");
 
-    // ============================================================================
     // Step 5: 验证响应状态码正确
-    // ============================================================================
     println!("[Step 5] 验证响应状态码");
     assert_eq!(
         resend_response.status(),
@@ -557,9 +511,7 @@ async fn test_scenario_resend_verification_email(ctx: &mut TestContext) {
     );
     println!("[Step 5] ✓ 响应状态码为 200，消息正确");
 
-    // ============================================================================
     // Step 6: 验证新的验证码已生成
-    // ============================================================================
     // Issuing a new code invalidates prior ones (newest-code-wins), so the
     // assertion is on the code VALUE changing, not on the row count growing.
     println!("[Step 6] 验证新的验证码已生成");
@@ -639,7 +591,7 @@ async fn test_scenario_verify_email_confirm_cannot_unban_forbidden_user(ctx: &mu
             .unwrap();
         assert_eq!(trigger_response.status(), StatusCode::OK);
 
-        // The row stores only the digest (audit F-17) — read the issued raw
+        // The row stores only the digest — read the issued raw
         // code from the non-production debug echo.
         crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
             &ctx._app_state,
@@ -788,7 +740,6 @@ async fn test_scenario_verify_email_confirm_cannot_unban_forbidden_user(ctx: &mu
         .unwrap();
 }
 
-/// ============================================================================
 /// User Story: 注册昵称落库
 ///
 /// **场景描述**：
@@ -800,7 +751,6 @@ async fn test_scenario_verify_email_confirm_cannot_unban_forbidden_user(ctx: &mu
 /// - 携带 nickname 注册成功后，profile.nickname 与提交值一致
 /// - 不带 nickname 的注册（SDK/程序化调用）依旧成功，且不产生 profile 行
 /// - 超长 nickname（51 字符）被 400 拒绝
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_register_persists_nickname(ctx: &mut TestContext) {
@@ -815,7 +765,7 @@ async fn test_scenario_user_register_persists_nickname(ctx: &mut TestContext) {
     .await
     .unwrap();
 
-    // --- 携带昵称注册 → profile 行写入提交值 ---
+    // 携带昵称注册 → profile 行写入提交值
     let email_with_nickname = "nickname-persist@cas.com";
     let payload = json!({
         "clientId": ctx._client_id,
@@ -851,7 +801,7 @@ async fn test_scenario_user_register_persists_nickname(ctx: &mut TestContext) {
         "the registration nickname must land in the profile row"
     );
 
-    // --- 不带昵称注册（程序化调用）→ 依旧成功，无 profile 行 ---
+    // 不带昵称注册（程序化调用）→ 依旧成功，无 profile 行
     let email_no_nickname = "no-nickname@cas.com";
     let payload = json!({
         "clientId": ctx._client_id,
@@ -884,7 +834,7 @@ async fn test_scenario_user_register_persists_nickname(ctx: &mut TestContext) {
         .unwrap();
     assert_eq!(profile_rows, 0, "no nickname supplied → no profile row");
 
-    // --- 超长昵称 → 400 校验拒绝 ---
+    // 超长昵称 → 400 校验拒绝
     let email_long_nickname = "long-nickname@cas.com";
     let payload = json!({
         "clientId": ctx._client_id,
@@ -982,13 +932,11 @@ async fn delete_registered_account(ctx: &TestContext, email: &str) {
         .unwrap();
 }
 
-/// ============================================================================
 /// User Story: block_disposable_domains 拦截一次性邮箱注册
 ///
 /// **场景**：realm 开启 registration/block_disposable_domains 后，内置一次性
 /// 域名列表中的邮箱（mailinator.com）注册被拒绝；响应复用域名拒绝契约
 /// （400 + "Email domain is not allowed for registration"），不引入新错误码。
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_register_disposable_domain_blocked_when_toggle_on(ctx: &mut TestContext) {
@@ -1029,12 +977,10 @@ async fn test_scenario_register_disposable_domain_blocked_when_toggle_on(ctx: &m
     );
 }
 
-/// ============================================================================
 /// User Story: block_disposable_domains 开启时不误伤普通邮箱
 ///
 /// **场景**：开关开启，普通域邮箱注册照常成功——拦截范围必须是列表精确
 /// 匹配，不能变成一刀切。
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_register_normal_domain_allowed_when_toggle_on(ctx: &mut TestContext) {
@@ -1057,12 +1003,10 @@ async fn test_scenario_register_normal_domain_allowed_when_toggle_on(ctx: &mut T
     delete_registered_account(ctx, email).await;
 }
 
-/// ============================================================================
 /// User Story: 未配置 block_disposable_domains 时行为零变化
 ///
 /// **场景**：只开启注册、不配置拦截开关，一次性域名邮箱照常注册成功——
 /// 现有部署升级后，只要管理员不主动开启开关，任何注册行为都不变。
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_register_disposable_domain_allowed_when_toggle_absent(

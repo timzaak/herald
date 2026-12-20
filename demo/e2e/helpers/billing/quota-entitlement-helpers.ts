@@ -13,8 +13,8 @@
  * dashboard UI tests seed quota directly.
  *
  * Auth model: shared `X-Internal-API-Key` header / `INTERNAL_API_KEY` env var,
- * identical to `payment-simulation.ts` (the runner injects
- * `INTERNAL_API_KEY=demo-internal-api-key`).
+ * identical to `payment-simulation.ts` (the runner injects the generated
+ * per-installation key from `log/runtime/demo-internal-api-key`).
  */
 
 import { type APIRequestContext } from '@playwright/test'

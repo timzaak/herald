@@ -615,7 +615,7 @@ impl EmailService {
             match key.as_str() {
                 "provider" => cfg.provider = value,
                 "from_address" => cfg.from_address = value,
-                // Audit F-18: secret rows are sealed at rest — unseal on the
+                // Secret rows are sealed at rest — unseal on the
                 // way out; legacy plaintext rows pass through unchanged.
                 "resend_api_key" => {
                     cfg.resend_api_key = Some(
@@ -922,7 +922,10 @@ fn action_url_default(subject: &str, action: &str) -> StoredEmailTemplate {
 fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyhow::Result<()> {
     let mut remainder = template;
     while let Some(start) = remainder.find("{{") {
-        let after = &remainder[start + 2..];
+        // find() guarantees the full marker fits, so start+2 is in bounds.
+        let after = remainder
+            .get(start.saturating_add(2)..)
+            .expect("find(\"{{\") keeps start+2 in bounds");
         let end = after
             .find("}}")
             .ok_or_else(|| anyhow::anyhow!("unclosed email template variable"))?;
@@ -938,7 +941,9 @@ fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyho
         if !legal {
             anyhow::bail!("unsupported email template variable: {variable}");
         }
-        remainder = &after[end + 2..];
+        remainder = after
+            .get(end.saturating_add(2)..)
+            .expect("find(\"}}\") keeps end+2 in bounds");
     }
     Ok(())
 }
@@ -969,7 +974,10 @@ fn render_template(
     let mut remainder = template;
     while let Some(start) = remainder.find("{{") {
         output.push_str(&remainder[..start]);
-        let after = &remainder[start + 2..];
+        // find() guarantees the full marker fits, so start+2 is in bounds.
+        let after = remainder
+            .get(start.saturating_add(2)..)
+            .expect("find(\"{{\") keeps start+2 in bounds");
         let Some(end) = after.find("}}") else {
             output.push_str(&remainder[start..]);
             return output;
@@ -983,7 +991,9 @@ fn render_template(
             "contact_email" => welcome.map(|w| w.contact_email.as_str()).unwrap_or(""),
             _ => "",
         });
-        remainder = &after[end + 2..];
+        remainder = after
+            .get(end.saturating_add(2)..)
+            .expect("find(\"}}\") keeps end+2 in bounds");
     }
     output.push_str(remainder);
     output

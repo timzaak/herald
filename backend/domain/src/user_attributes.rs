@@ -959,7 +959,13 @@ where
                         .collect(),
                 )
             } else {
-                serde_json::Value::String(entry.values[0].clone())
+                serde_json::Value::String(
+                    entry
+                        .values
+                        .first()
+                        .expect("empty entries skipped above")
+                        .clone(),
+                )
             };
             claims.insert(entry.name, value);
         }

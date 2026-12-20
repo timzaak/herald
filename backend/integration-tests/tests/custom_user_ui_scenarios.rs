@@ -1145,7 +1145,7 @@ async fn test_custom_user_ui_reset_password_redirect(ctx: &mut SchemaTestContext
     )
     .await;
     assert_eq!(requested.status(), StatusCode::OK);
-    // The row stores only the digest (audit F-17) — read the issued raw code
+    // The row stores only the digest — read the issued raw code
     // from the non-production debug echo.
     let code: String = herald_api_base::application::http::auth::util::otp_debug_key(
         &herald_api_base::application::http::auth::util::email_code_debug_key(

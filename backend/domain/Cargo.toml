@@ -5,9 +5,6 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
-[lints.clippy]
-too_many_arguments = "allow"
-
 [dependencies]
 tokio = { workspace = true }
 serde = { workspace = true }
@@ -51,3 +48,6 @@ opentelemetry = { workspace = true }
 # Tests capture span fields via a JSON fmt layer (same pattern as the
 # request_id span tests in `herald-api::observability::metrics_extractor`).
 tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

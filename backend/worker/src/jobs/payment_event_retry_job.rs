@@ -109,10 +109,10 @@ impl PaymentEventRetryJob {
                             error = %e,
                             "Failed to mark payment_event processed after successful retry"
                         );
-                        stats.failed += 1;
+                        stats.failed = stats.failed.saturating_add(1);
                         continue;
                     }
-                    stats.reprocessed += 1;
+                    stats.reprocessed = stats.reprocessed.saturating_add(1);
                 }
                 Err(e) => {
                     // Back off: do NOT mark processed. The row stays eligible
@@ -140,7 +140,7 @@ impl PaymentEventRetryJob {
                             "Failed to set next_retry_at backoff on failed payment_event"
                         );
                     }
-                    stats.failed += 1;
+                    stats.failed = stats.failed.saturating_add(1);
                 }
             }
         }

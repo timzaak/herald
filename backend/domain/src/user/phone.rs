@@ -30,11 +30,11 @@ pub fn mask_phone(e164: &str) -> Option<String> {
         let bytes = nsn.as_bytes();
         Some(format!(
             "{}****{}",
-            std::str::from_utf8(&bytes[..3]).ok()?,
-            std::str::from_utf8(&bytes[nsn.len() - 4..]).ok()?
+            std::str::from_utf8(bytes.get(..3)?).ok()?,
+            std::str::from_utf8(bytes.get(nsn.len().saturating_sub(4)..)?).ok()?
         ))
     } else if nsn.len() >= 2 {
-        Some(format!("****{}", &nsn[nsn.len() - 2..]))
+        Some(format!("****{}", nsn.get(nsn.len().saturating_sub(2)..)?))
     } else {
         Some("****".to_string())
     }
@@ -46,8 +46,8 @@ pub fn mask_phone(e164: &str) -> Option<String> {
 pub fn is_supported_country_code(code: &str) -> bool {
     let bytes = code.as_bytes();
     bytes.len() == 2
-        && bytes[0].is_ascii_uppercase()
-        && bytes[1].is_ascii_uppercase()
+        && bytes.first().is_some_and(u8::is_ascii_uppercase)
+        && bytes.get(1).is_some_and(u8::is_ascii_uppercase)
         && code.parse::<phonenumber::country::Id>().is_ok()
 }
 

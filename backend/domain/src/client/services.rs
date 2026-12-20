@@ -12,7 +12,16 @@ use crate::client::{
 };
 
 fn is_development_env() -> bool {
-    std::env::var("ENV").unwrap_or_else(|_| "development".to_string()) == "development"
+    // Defaults to NOT-development when `ENV` is unset. None of
+    // the repo's deployment artifacts (docker/deploy compose, Dockerfile,
+    // .env.example) ever set `ENV`, so the old default of "development"
+    // silently classified every deployment — production included — as
+    // development and disabled the write-side loopback-only guard below.
+    // The authoritative production signal is `app_env` (is_production),
+    // which this low-level check cannot see; only an explicit
+    // `ENV=development` opts a deployment into development-mode redirect
+    // validation.
+    std::env::var("ENV").is_ok_and(|env| env == "development")
 }
 
 fn validate_redirect_uris_if_needed(redirect_uris: &[String]) -> Result<(), CoreError> {

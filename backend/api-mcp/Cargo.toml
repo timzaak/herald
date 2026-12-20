@@ -25,3 +25,6 @@ rmcp = { workspace = true }
 # derives produce a trait from a different crate version. Declared here
 # (not in [workspace.dependencies]) so this crate alone pins the alignment.
 schemars = "1"
+
+[lints]
+workspace = true

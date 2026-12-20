@@ -81,7 +81,7 @@ pub async fn update_api_key(
     })?;
 
     // Authentication caches the enabled/expiry state by this digest. Audit
-    // F-12: instead of deleting the entry (a racing validation request could
+    // Instead of deleting the entry (a racing validation request could
     // repopulate the pre-update state after the eviction and resurrect it for
     // the full TTL), overwrite the entry with the post-update truth. A racing
     // pre-update validation write is `set_if_absent` and therefore rejected;
@@ -90,7 +90,7 @@ pub async fn update_api_key(
     cache_value.client_app_enabled = true;
     if let Err(e) = state
         .api_key_cache
-        .overwrite(&saved.api_key_hash, &cache_value, API_KEY_CACHE_TTL_SECONDS)
+        .set(&saved.api_key_hash, &cache_value, API_KEY_CACHE_TTL_SECONDS)
         .await
     {
         tracing::error!("Failed to write updated API key state to cache: {e}");
@@ -100,7 +100,7 @@ pub async fn update_api_key(
     }
 
     // The documented response shape includes the key's roles; an empty array
-    // here made the UI drop role chips after every rename/toggle.
+    // here makes the UI drop role chips.
     let roles = api_key_role_summaries(&state, admin.identity(), &realm_id, &saved.id).await?;
 
     let (client_app_name, client_app_enabled) =

@@ -68,17 +68,16 @@ pub async fn rotate_api_key(
     })?;
 
     // Delete after the database update so a request racing the rotation
-    // cannot repopulate the old digest after an early eviction. Audit F-12:
+    // cannot repopulate the old digest after an early eviction:
     // instead of deleting (a racing validation request could repopulate the
     // old enabled state after the eviction), overwrite with a disabled
     // tombstone so racing `set_if_absent` writes are rejected and a cache
     // hit fails fast with ApiKeyDisabled.
-    let mut old_hash_tombstone = ApiKeyCacheValue::from(&saved);
+    let mut old_hash_tombstone = ApiKeyCacheValue::from(&saved).disabled();
     old_hash_tombstone.api_key_hash = old_hash.clone();
-    old_hash_tombstone.enabled = false;
     if let Err(e) = state
         .api_key_cache
-        .overwrite(&old_hash, &old_hash_tombstone, API_KEY_CACHE_TTL_SECONDS)
+        .set(&old_hash, &old_hash_tombstone, API_KEY_CACHE_TTL_SECONDS)
         .await
     {
         tracing::error!("Failed to write rotated-key tombstone to cache: {e}");

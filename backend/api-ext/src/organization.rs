@@ -32,10 +32,6 @@ use crate::client_app_scope::load_bound_client_app;
 const EXTERNAL_ID_MAX: usize = 255;
 const NAME_MAX: usize = 255;
 
-// ============================================================================
-// DTOs
-// ============================================================================
-
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateOrgExtRequest {
@@ -192,10 +188,6 @@ pub struct UserOrgListResponse {
     pub total: i64,
 }
 
-// ============================================================================
-// Caller resolution and error mapping
-// ============================================================================
-
 /// Resolve the organization caller scope: realm membership → Client-App
 /// bound key (unbound and admin-api-client keys are rejected with 403
 /// before any organization existence is probed) → flat policy gate
@@ -311,7 +303,8 @@ fn parse_page(page: Option<u64>, page_size: Option<u64>) -> Result<(u64, u64), R
     // The repository binds OFFSET as i64; a page whose offset would overflow
     // the multiplication or the i64 range must fail validation here instead
     // of surfacing later as a database error.
-    if (page - 1)
+    if page
+        .saturating_sub(1)
         .checked_mul(page_size)
         .is_none_or(|offset| offset > i64::MAX as u64)
     {
@@ -357,10 +350,6 @@ fn ext_client_ctx(caller: &OrgCallerScope, ip: String, user_agent: Option<String
         user_agent,
     )
 }
-
-// ============================================================================
-// Handlers
-// ============================================================================
 
 /// Create an organization
 ///

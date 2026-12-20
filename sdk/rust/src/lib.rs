@@ -771,32 +771,52 @@ pub struct Client {
     token_cache: Cache<String, Instant>,
 }
 
+/// Anchored match of a full dotted-quad IPv4 literal in 127.0.0.0/8,
+/// mirroring the Node SDK's `/^127\.\d+\.\d+\.\d+$/` guard. An unanchored
+/// `starts_with("127.")` would classify look-alike DNS names such as
+/// `127.evil.com` as loopback and let the API key travel over plaintext
+/// http to a non-loopback host.
+fn is_127_loopback_literal(host: &str) -> bool {
+    let octets: Vec<&str> = host.split('.').collect();
+    octets.len() == 4
+        && octets[0] == "127"
+        && octets[1..].iter().all(|octet| octet.parse::<u8>().is_ok())
+}
+
 impl Client {
     pub fn new(base_url: String, api_key: String, cache_duration: Option<Duration>) -> Self {
-        // Audit F-13: the API key is a bearer credential attached to every
+        // The API key is a bearer credential attached to every
         // request — a non-https base_url would send it in cleartext. Explicit
         // escape hatches mirror the Node SDK: loopback hosts (local mock
         // servers / dev gateways) and RFC 2606 reserved `.test` hostnames
         // (guaranteed non-routable). Anything else fails at construction
         // time — a configuration programming error — rather than leaking the
         // key on every request.
-        let host = base_url
+        let authority = base_url
             .strip_prefix("https://")
             .or_else(|| base_url.strip_prefix("http://"))
-            .and_then(|rest| {
-                rest.split(['/', '?', '#']).next().map(|authority| {
-                    // Strip any userinfo/credentials component before the host.
-                    authority.rsplit('@').next().unwrap_or(authority)
-                })
-            })
-            .unwrap_or_default()
-            .split(':')
-            .next()
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            // Strip any userinfo/credentials component before the host.
+            .and_then(|rest| rest.rsplit('@').next())
             .unwrap_or_default()
             .to_ascii_lowercase();
+        // Extract the host from the authority. Bracketed IPv6 literals must
+        // be taken whole — their address contains ':' and the port separator
+        // is the ':' *after* the closing ']' — keeping the `[::1]` form the
+        // Node SDK's `new URL().hostname` yields, so the two SDKs' escape
+        // hatches accept the same URLs. Unbracketed hosts split host:port at
+        // the first ':'.
+        let host = if authority.starts_with('[') {
+            match authority.find(']') {
+                Some(end) => authority[..=end].to_string(),
+                None => authority,
+            }
+        } else {
+            authority.split(':').next().unwrap_or_default().to_string()
+        };
         let https = base_url.starts_with("https://");
         let is_loopback = host == "localhost"
-            || host.starts_with("127.")
+            || is_127_loopback_literal(&host)
             || host == "::1"
             || host == "[::1]";
         let is_reserved_test_tld = host.ends_with(".test");
@@ -844,7 +864,7 @@ impl Client {
     /// Single construction point for the underlying HTTP client so the
     /// default and timeout-configured variants cannot drift apart.
     ///
-    /// Audit F-14: redirects are disabled — reqwest follows up to 10 hops by
+    /// Redirects are disabled — reqwest follows up to 10 hops by
     /// default and does NOT strip custom headers like `X-API-Key` on
     /// redirect, so auto-following would replay the bearer credential to the
     /// redirect target. A 3xx from the API host therefore surfaces as an
@@ -1382,7 +1402,7 @@ impl Client {
         let status = response.status();
         let resp: Result<ClientAppInfo, Error> = handle_response(response).await;
         // The response body carries client_secret — log identity only, never
-        // Debug-format the payload (audit F-04: secret hygiene).
+        // Debug-format the payload (secret hygiene).
         let client_app_id = resp.as_ref().ok().map(|app| app.id.as_str());
         debug!(
             status = %status,
@@ -1424,7 +1444,7 @@ impl Client {
         let status = response.status();
         let resp: Result<ClientAppInfo, Error> = handle_response(response).await;
         // The response body carries client_secret — log identity only, never
-        // Debug-format the payload (audit F-04: secret hygiene).
+        // Debug-format the payload (secret hygiene).
         let client_app_id = resp.as_ref().ok().map(|app| app.id.as_str());
         debug!(
             status = %status,

@@ -18,7 +18,7 @@ from pathlib import Path
 from . import docker
 from .cli import require_executable
 from .net import wait_for_http_ok, wait_for_tcp, wait_for_tcp_with_compile_awareness
-from .paths import LOG_DIR, REPO_ROOT, RUNTIME_DIR, ensure_dir
+from .paths import INTERNAL_API_KEY_PATH, LOG_DIR, REPO_ROOT, RUNTIME_DIR, ensure_dir
 from .demo_seed import ensure_demo_seed_data
 from typing import TYPE_CHECKING
 
@@ -43,11 +43,55 @@ class HealthStatus:
         self.errors.append(error)
 
 # Demo 环境端口和容器名称
+
 BACKEND_PORT = 8080
 FRONTEND_PORT = 3000
 POSTGRES_CONTAINER = "cas-demo-postgres"
 REDIS_CONTAINER = "cas-demo-redis"
 # Removed state file names: BACKEND_STATE_NAME, FRONTEND_STATE_NAME
+
+
+def ensure_internal_api_key() -> str:
+    """Return the demo's internal simulation API key, generating it once.
+
+    The committed constant ('demo-internal-api-key') let anyone
+    who read the repo drive the internal fulfill/quota endpoints of any
+    publicly reachable demo. The key is now random and generated exactly once
+    into the gitignored runtime dir, so backend restarts and e2e runs (which
+    read the same file via `scripts/demo-test-runner.py`) stay in sync while
+    the value never appears in the repository.
+    """
+    ensure_dir(RUNTIME_DIR)
+    if INTERNAL_API_KEY_PATH.exists():
+        value = INTERNAL_API_KEY_PATH.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    import secrets
+
+    # Exclusive create (O_EXCL via open "x"): the old read-then-write let two
+    # concurrent first-run callers each mint a different token and diverge
+    # from whichever write landed last — every caller must return the value
+    # the backend actually receives (reproduced 10/10 with two concurrent
+    # callers before this fix). The winner's token becomes the file; losers
+    # re-read and return the winner's value. A loser reading empty (winner's
+    # create landed but its write hasn't flushed yet) backs off and retries —
+    # overwriting there would re-introduce the divergence.
+    for _ in range(50):
+        value = secrets.token_hex(32)
+        try:
+            with open(INTERNAL_API_KEY_PATH, "x", encoding="utf-8") as fh:
+                fh.write(value)
+            return value
+        except FileExistsError:
+            value = INTERNAL_API_KEY_PATH.read_text(encoding="utf-8").strip()
+            if value:
+                return value
+            time.sleep(0.01)
+    # ~0.5s of empty reads: treat the file as a crash artifact (no concurrent
+    # writer survived that long) and take ownership.
+    value = secrets.token_hex(32)
+    INTERNAL_API_KEY_PATH.write_text(value, encoding="utf-8")
+    return value
 
 # 与测试环境 (scripts/test-start.py) 相同的 OpenLDAP 目录：镜像按 digest 固定，
 # 证书与种子数据复用 backend/infra/tests/ldap-directory-assets 固件。
@@ -510,7 +554,7 @@ def start_environment(
         backend_env["HERALD_CONFIG"] = str((REPO_ROOT / "backend" / "config" / "demo.toml").resolve())
         backend_env["TOTP_SECRET_KEY"] = "demo-totp-encryption-key-32-bytes-long"
         backend_env["ADMIN_REALM_ID"] = "admin"
-        backend_env["INTERNAL_API_KEY"] = "demo-internal-api-key"
+        backend_env["INTERNAL_API_KEY"] = ensure_internal_api_key()
         backend_env["TEST_API_TOKEN"] = "test-token-123"
         backend_env["RP_ID"] = "localhost"
         backend_env["RP_ORIGIN"] = "http://localhost:3000"

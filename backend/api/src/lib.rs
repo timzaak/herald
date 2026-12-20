@@ -1,3 +1,14 @@
+// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
+// crate's non-test code; test code is exempt because clippy has no
+// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+#![cfg_attr(
+    not(test),
+    warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
+)]
+// Scenario tests legitimately println! diagnostics; request-serving code
+// must log through tracing instead (clippy::print_stdout/stderr).
+#![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr))]
+
 use anyhow::Result;
 use clap::Parser;
 use std::env;
@@ -483,7 +494,7 @@ pub async fn build_app_state_with_migrations(
     }
 
     // Process-global KEK for at-rest sealing of secret realm_config values
-    // (audit F-18) — same [jwt] secret that backs the OIDC signing-key KEK.
+    // same [jwt] secret that backs the OIDC signing-key KEK.
     // Initialized before any service reads config, so every raw-SQL config
     // reader (email/sms/wechat/pay providers, webhook secrets, OAuth client
     // secrets, realm TOTP keys) can unseal without threading the secret
@@ -705,6 +716,9 @@ pub fn export_openapi_to_file(output_path: &PathBuf) -> Result<()> {
 }
 
 /// Export OpenAPI JSON schema to a file
+// CLI export: printing the result path to stdout is the intended UX, not
+// server logging.
+#[allow(clippy::print_stdout)]
 fn export_openapi(output_path: &PathBuf) -> Result<()> {
     let openapi_schema = server::build_openapi_spec();
     let json = serde_json::to_string_pretty(&openapi_schema)?;

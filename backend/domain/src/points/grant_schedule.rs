@@ -61,12 +61,18 @@ impl GrantPeriodType {
     pub fn next_grant_time(&self, base_time: DateTime<Utc>, periods_granted: i64) -> DateTime<Utc> {
         match self {
             GrantPeriodType::Once => base_time,
-            GrantPeriodType::Daily => base_time + Duration::days(periods_granted),
-            GrantPeriodType::Weekly => base_time + Duration::weeks(periods_granted),
+            GrantPeriodType::Daily => base_time
+                .checked_add_signed(Duration::days(periods_granted))
+                .expect("daily grant schedule fits the DateTime range"),
+            GrantPeriodType::Weekly => base_time
+                .checked_add_signed(Duration::weeks(periods_granted))
+                .expect("weekly grant schedule fits the DateTime range"),
             GrantPeriodType::Monthly => {
                 // Handle month calculation carefully
                 let months = periods_granted as u32;
-                base_time + Months::new(months)
+                base_time
+                    .checked_add_months(Months::new(months))
+                    .expect("monthly grant schedule fits the DateTime range")
             }
         }
     }
@@ -170,7 +176,7 @@ impl PointsGrantSchedule {
     /// Calculate the next grant time after incrementing periods
     pub fn calculate_next_grant_time(&self) -> DateTime<Utc> {
         self.grant_period_type
-            .next_grant_time(self.base_time, self.granted_periods + 1)
+            .next_grant_time(self.base_time, self.granted_periods.saturating_add(1))
     }
 
     /// Calculate expiration time for the next grant

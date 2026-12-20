@@ -1502,12 +1502,21 @@ fn generate_random_password() -> String {
     // Guarantee one from each category
     let mut chars: Vec<char> = Vec::with_capacity(16);
     for &cat in PW_CATEGORIES {
-        chars.push(cat[rng.gen_range(0..cat.len())] as char);
+        chars.push(
+            cat.get(rng.gen_range(0..cat.len()))
+                .copied()
+                .expect("password categories are non-empty") as char,
+        );
     }
 
     // Fill remaining slots from full charset
     for _ in 4..16 {
-        chars.push(all_chars[rng.gen_range(0..all_chars.len())] as char);
+        chars.push(
+            all_chars
+                .get(rng.gen_range(0..all_chars.len()))
+                .copied()
+                .expect("password charset is non-empty") as char,
+        );
     }
 
     chars.shuffle(&mut rng);

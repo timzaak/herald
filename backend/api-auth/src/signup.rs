@@ -5,10 +5,9 @@ use axum::{
 };
 use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, email_code_debug_key, hash_otp_code, is_email_configured,
-    is_email_verification_required, is_platform_signup_enabled, is_welcome_email_enabled,
-    normalize_email, rate_limit_hit, store_otp_debug_echo, user_agent_from_headers,
-    verify_turnstile_for_client_app,
+    ClientIp, hash_otp_code, is_email_configured, is_email_verification_required,
+    is_platform_signup_enabled, is_welcome_email_enabled, normalize_email, rate_limit_hit,
+    store_email_code_debug_echo, user_agent_from_headers, verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::common::public_helper::realm_public_url;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -453,7 +452,7 @@ pub async fn send_email_code(
 /// mirroring the change-email request path, so only the latest issued code
 /// can be consumed within the TTL).
 ///
-/// Digest at rest (audit F-17): the row stores `hash_otp_code(code)` — same
+/// Digest at rest: the row stores `hash_otp_code(code)` — same
 /// invariant as the OTP family (a DB read leak yields nothing directly
 /// redeemable); the consume path hashes the presented code. The raw code is
 /// mirrored under the non-production debug echo so demo/E2E suites without a
@@ -487,21 +486,7 @@ async fn issue_signup_email_code(state: &AppState, email: &str) -> Result<String
         ApiError::internal("Failed to create verification code")
     })?;
 
-    match state.redis_manager.get().await {
-        Ok(mut conn) => {
-            store_otp_debug_echo(
-                &mut conn,
-                &email_code_debug_key(ADMIN_REALM_ID, "signup", email),
-                &code,
-                EMAIL_VERIFICATION_CODE_TTL_SECONDS,
-                &state.app_env,
-            )
-            .await?;
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "Failed to get Redis connection for signup code debug echo");
-        }
-    }
+    store_email_code_debug_echo(state, ADMIN_REALM_ID, "signup", email, &code).await;
 
     Ok(code)
 }
@@ -519,8 +504,11 @@ async fn consume_signup_email_code(
 ) -> Result<(), ApiError> {
     // Codes older than the TTL are rejected — an emailed code must not stay
     // usable forever (shared email_verification_code TTL).
-    let cutoff =
-        chrono::Utc::now() - chrono::Duration::seconds(EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64);
+    let cutoff = chrono::Utc::now()
+        .checked_sub_signed(chrono::Duration::seconds(
+            EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
+        ))
+        .expect("TTL cutoff fits the DateTime range");
     // Digest-first match; the plaintext arm only matches rows written by the
     // pre-digest implementation (they expire within the TTL, so the arm is
     // transient — see the verification repository's same contract).

@@ -1,3 +1,6 @@
+// A build script's job is to fail the build loudly on unrecoverable errors.
+#![allow(clippy::panic)]
+
 // Fetch the disposable-email domain blocklist at build time.
 //
 // The list is deliberately NOT stored in the repository. This build script

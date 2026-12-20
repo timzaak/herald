@@ -26,7 +26,7 @@ use herald_core::domain::user::UserRepository;
 pub struct WeChatMiniProgramLoginRequest {
     #[validate(length(min = 1))]
     pub code: String,
-    /// Audit F-09: accepted legal agreements, submitted on the re-consent
+    /// Accepted legal agreements, submitted on the re-consent
     /// login after the mini program surfaced the gate's summaries. Mirrors
     /// the password login's re-consent contract.
     #[serde(default)]
@@ -42,7 +42,7 @@ pub struct WeChatMiniProgramLoginResponse {
     pub user_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in: Option<i64>,
-    /// Audit F-09: consent gate — mirrors the password login's 200-flag
+    /// Consent gate — mirrors the password login's 200-flag
     /// contract. When `true`, no token is issued and `agreements` carries the
     /// current effective summaries the mini program must surface and accept,
     /// then re-submit login with them.
@@ -167,7 +167,7 @@ pub async fn wechat_miniprogram_login(
         return Err(ApiError::unauthorized("Account is disabled"));
     }
 
-    // Audit F-09: the legal consent gate every sibling login entry
+    // The legal consent gate every sibling login entry
     // (callback / device_confirm / device_token / consent) already runs —
     // this path was the only one minting an unverified HS256 JWT without it.
     // Contract mirrors the password login: 200 + consent_required=true +

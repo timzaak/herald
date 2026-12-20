@@ -105,7 +105,7 @@ pub fn resolve_price_row(
             currency: wanted,
         }),
         1 => {
-            let m = candidates[0];
+            let m = candidates.first().copied().expect("len() == 1 matched");
             let info = m.provider_product_info.as_ref();
             let amount = info
                 .and_then(|i| i.get("price"))

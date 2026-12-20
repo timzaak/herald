@@ -46,7 +46,7 @@ impl PostgresRealmConfigRepository {
 
         let config_type = config_type_str.into();
 
-        // Audit F-18: secret rows are sealed at rest — unseal on the way out.
+        // Secret rows are sealed at rest — unseal on the way out.
         // Legacy plaintext rows pass through unchanged (compat read across
         // the deploy window); unsealing degrades to passthrough when the
         // process-global KEK is not initialized (unit tests without
@@ -85,7 +85,7 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
             let config_type_str: String = request.config_type.clone().into();
             let now = chrono::Utc::now();
 
-            // Audit F-18: secret rows are sealed at rest. Legacy plaintext
+            // Secret rows are sealed at rest. Legacy plaintext
             // values stay readable (compat read) until the next write of the
             // same key re-seals them.
             let stored_value = if request.is_secret.unwrap_or(false) {
@@ -164,7 +164,7 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
 
                 let enabled_value = request.enabled.unwrap_or(true);
 
-                // Audit F-18: seal secret rows (same contract as upsert).
+                // Seal secret rows (same contract as upsert).
                 let stored_value = if request.is_secret.unwrap_or(false) {
                     seal_secret(&request.config_value).map_err(|e| {
                         CoreError::InternalServerError(format!(

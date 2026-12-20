@@ -1,10 +1,16 @@
+// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
+// crate's non-test code; test code is exempt because clippy has no
+// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+#![cfg_attr(
+    not(test),
+    warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
+)]
+
 //! herald-infra-iap: Apple App Store IAP + Google Play Billing infrastructure.
 //!
-//! Module layout and trust posture follow `.ai/design/support-iap.md` §5.1 /
-//! §5.6 / §5.9. The crate is self-contained: it does **not** depend on
-//! `herald-domain` (the design's "能不加则不加" rule) and exposes only the
-//! types and constructors BE-D03 (api-billing wiring) and BE-D04 (worker
-//! reconciliation) consume.
+//! The crate is self-contained: it does **not** depend on `herald-domain`
+//! and exposes only the types and constructors BE-D03 (api-billing wiring)
+//! and BE-D04 (worker reconciliation) consume.
 //!
 //! # Quick map
 //!

@@ -88,7 +88,7 @@ fn collect_conflicts(
     let mut samples: Vec<ConflictSample> = Vec::new();
     for row in stored {
         if !validate_values_with(candidate, &row.values, compiled.as_ref()).is_empty() {
-            conflicting_users += 1;
+            conflicting_users = conflicting_users.saturating_add(1);
             if samples.len() < ATTRIBUTE_CONFLICT_SAMPLES {
                 samples.push(ConflictSample {
                     user_id: row.user_id,

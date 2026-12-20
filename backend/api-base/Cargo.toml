@@ -31,3 +31,6 @@ hex = { workspace = true }
 ureq = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
+
+[lints]
+workspace = true

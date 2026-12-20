@@ -1524,8 +1524,10 @@ impl BillingRepository for PostgresBillingRepository {
         stale_after_secs: i64,
     ) -> Result<bool, CoreError> {
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
-        let cutoff: sea_orm::prelude::DateTimeWithTimeZone =
-            (chrono::Utc::now() - chrono::Duration::seconds(stale_after_secs)).into();
+        let cutoff: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now()
+            .checked_sub_signed(chrono::Duration::seconds(stale_after_secs))
+            .expect("stale cutoff fits the DateTime range")
+            .into();
         let result = payment_event::Entity::update_many()
             .col_expr(
                 payment_event::Column::ProcessingStartedAt,
@@ -1845,7 +1847,7 @@ impl BillingRepository for PostgresBillingRepository {
         // Apply pagination
         let results = select
             .paginate(&self.db, page_size)
-            .fetch_page(page - 1)
+            .fetch_page(page.saturating_sub(1))
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
@@ -1918,7 +1920,7 @@ impl BillingRepository for PostgresBillingRepository {
         let results = query
             .order_by_asc(provider_entitlement_mapping::Column::CreatedAt)
             .paginate(&self.db, page_size)
-            .fetch_page(page - 1)
+            .fetch_page(page.saturating_sub(1))
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
@@ -2162,7 +2164,7 @@ impl BillingRepository for PostgresBillingRepository {
         page_size: u64,
     ) -> Result<(Vec<Subscription>, u64), CoreError> {
         let page = page.max(1);
-        let offset = (page - 1) * page_size;
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
 
         // Build dynamic WHERE clause
         let mut conditions = vec!["realm_id = $1".to_string()];
@@ -2175,7 +2177,7 @@ impl BillingRepository for PostgresBillingRepository {
         if let Some(ek) = entitlement_key {
             conditions.push(format!("entitlement_key = ${}", param_idx));
             entitlement_key_param = Some(ek.to_string());
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         } else {
             entitlement_key_param = None;
         }
@@ -2183,7 +2185,7 @@ impl BillingRepository for PostgresBillingRepository {
         if let Some(s) = status {
             conditions.push(format!("status = ${}", param_idx));
             status_param = Some(s.to_string());
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         } else {
             status_param = None;
         }
@@ -2191,7 +2193,7 @@ impl BillingRepository for PostgresBillingRepository {
         if let Some(pp) = payment_provider {
             conditions.push(format!("payment_provider = ${}", param_idx));
             payment_provider_param = Some(pp.to_string());
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         } else {
             payment_provider_param = None;
         }
@@ -2224,7 +2226,7 @@ impl BillingRepository for PostgresBillingRepository {
              FROM subscription WHERE {} ORDER BY created_at DESC LIMIT ${} OFFSET ${}",
             where_clause,
             param_idx,
-            param_idx + 1
+            param_idx.saturating_add(1)
         );
         let mut data_query = sqlx::query(&data_sql).bind(realm_id);
         if let Some(ref ek) = entitlement_key_param {
@@ -2395,7 +2397,13 @@ impl BillingRepository for PostgresBillingRepository {
                 .iter()
                 .map(|u| u.mapping_id)
                 .find(|id| !found.contains(id))
-                .unwrap_or_else(|| input.updates[0].mapping_id);
+                .unwrap_or_else(|| {
+                    input
+                        .updates
+                        .first()
+                        .expect("batch updates are non-empty on this path")
+                        .mapping_id
+                });
             let _ = tx.rollback().await;
             return Err(BatchMappingError::MappingNotInGroup {
                 mapping_id: offender,
@@ -2529,7 +2537,7 @@ impl BillingRepository for PostgresBillingRepository {
             let result = qb.build().execute(&mut *tx).await.map_err(|e| {
                 CoreError::DatabaseError(format!("Failed to update mapping in batch: {}", e))
             })?;
-            saved += result.rows_affected() as u32;
+            saved = saved.saturating_add(result.rows_affected() as u32);
 
             if let Some(rules) = u.point_rules.clone() {
                 rule_upserts.push((u.mapping_id, rules));

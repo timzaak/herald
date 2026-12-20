@@ -389,8 +389,8 @@ where
             "externalId": org.external_id,
             "reason": err.to_string(),
         });
-        if let Some(role_name) = role_name {
-            details["roleName"] = serde_json::json!(role_name);
+        if let (Some(role_name), Some(obj)) = (role_name, details.as_object_mut()) {
+            obj.insert("roleName".to_string(), serde_json::json!(role_name));
         }
         let event = self.audit_event(
             caller,
@@ -588,8 +588,9 @@ where
             "created": applied.previous_role_id.is_none(),
             "ownerTransferred": applied.owner_transferred,
         });
-        if let Some(from_role) = &applied.previous_role_name {
-            details["fromRole"] = serde_json::json!(from_role);
+        if let (Some(from_role), Some(obj)) = (&applied.previous_role_name, details.as_object_mut())
+        {
+            obj.insert("fromRole".to_string(), serde_json::json!(from_role));
         }
         let event = self.audit_event(
             &caller,

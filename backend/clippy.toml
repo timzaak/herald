@@ -1,0 +1,4 @@
+# 测试代码豁免 panic 类 lint（测试里 unwrap/expect/panic 是惯例）
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

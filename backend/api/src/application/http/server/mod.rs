@@ -34,6 +34,25 @@ use crate::application::http::auth::identity_middleware::{
 };
 use crate::application::http::state::AppState;
 
+/// The internal simulation routes (points quota grant/revoke +
+/// the payment-attempt fulfill) are mounted only when the shared
+/// `INTERNAL_API_KEY` secret is configured. With the variable unset — the
+/// production compose default — they are not mounted at all:
+/// fail-closed-by-absence instead of relying solely on the middleware's
+/// per-request 401. A deployment that deliberately configures a strong
+/// secret (weak values rejected by `validate_security`) gets the routes plus
+/// the middleware gate; the demo environment sets one for its e2e suites.
+fn internal_routes_if_configured() -> axum::Router<AppState> {
+    let configured = std::env::var("INTERNAL_API_KEY")
+        .ok()
+        .is_some_and(|key| !key.trim().is_empty());
+    if configured {
+        routes::internal_public_routes().merge(billing::billing_internal_routes())
+    } else {
+        axum::Router::new()
+    }
+}
+
 fn origin_is_allowed(origin: &str, frontend_url: &str, rows: &[serde_json::Value]) -> bool {
     origin == frontend_url
         || rows.iter().any(|origins| {
@@ -986,7 +1005,7 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
         .merge(billing::billing_public_routes())
-        .merge(routes::internal_public_routes())
+        .merge(internal_routes_if_configured())
         .merge(
             billing_browser_routes
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),

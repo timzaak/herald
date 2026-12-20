@@ -289,7 +289,7 @@ def run_tests(
     env["DEMO_RUN_ID"] = run_id
     env["DEMO_LOG_COMPACT"] = "true" if compact else "false"
     env["DEBUG"] = env.get("DEBUG", "pw:api")
-    env["INTERNAL_API_KEY"] = "demo-internal-api-key"
+    env["INTERNAL_API_KEY"] = demo_env.ensure_internal_api_key()
 
     # 构建 Playwright 命令
     npx = require_executable("npx", windows_fallback="npx.cmd")

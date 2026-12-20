@@ -875,7 +875,7 @@ where
         .await?
         .into_iter()
         .collect();
-        // Audit F-18: the api_key row is sealed at rest — unseal on the way
+        // The api_key row is sealed at rest — unseal on the way
         // out; legacy plaintext rows pass through unchanged.
         let api_key = config
             .remove("api_key")

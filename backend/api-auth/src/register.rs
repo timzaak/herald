@@ -4,18 +4,15 @@ use axum::{
 };
 use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, email_code_debug_key, is_email_verification_required,
-    is_registration_disposable_email_blocked, is_registration_email_domain_allowed,
-    is_registration_enabled, normalize_email, rate_limit_hit, store_otp_debug_echo,
-    verify_turnstile_for_client_app,
+    ClientIp, is_email_verification_required, is_registration_disposable_email_blocked,
+    is_registration_email_domain_allowed, is_registration_enabled, normalize_email, rate_limit_hit,
+    store_email_code_debug_echo, verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::common::public_helper::realm_public_url_parts;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::security_constants::{
-    EMAIL_VERIFICATION_CODE_TTL_SECONDS, REGISTER_EMAIL_RATE_LIMIT, REGISTER_IP_RATE_LIMIT,
-};
+use herald_core::domain::security_constants::{REGISTER_EMAIL_RATE_LIMIT, REGISTER_IP_RATE_LIMIT};
 use herald_core::domain::user::ports::{UserRepository, UserService};
 use herald_core::domain::user::value_objects::RegisterRequest as DomainRegisterRequest;
 use herald_core::domain::webhook_outbound::{
@@ -246,25 +243,11 @@ pub async fn register(
                 ApiError::internal("Failed to store email verification code".to_string())
             })?;
 
-        // The verification-code row stores only the digest (audit F-17);
+        // The verification-code row stores only the digest;
         // mirror the raw code under the non-production debug echo so demo/E2E
         // suites without a readable mailbox can complete the flow. Production
         // never writes it.
-        match state.redis_manager.get().await {
-            Ok(mut conn) => {
-                store_otp_debug_echo(
-                    &mut conn,
-                    &email_code_debug_key(&realm_id, "register", &email),
-                    &code,
-                    EMAIL_VERIFICATION_CODE_TTL_SECONDS,
-                    &state.app_env,
-                )
-                .await?;
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "Failed to get Redis connection for register code debug echo");
-            }
-        }
+        store_email_code_debug_echo(&state, &realm_id, "register", &email, &code).await;
 
         mailflow::store(
             &state,

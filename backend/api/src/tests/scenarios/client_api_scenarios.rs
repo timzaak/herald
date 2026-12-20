@@ -280,7 +280,7 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     );
     disable_api_key(ctx, &entity.id, &api_key).await;
 
-    // 验证缓存条目已变为禁用墓碑（audit F-12：管理路径不再删除条目，而是
+    // 验证缓存条目已变为禁用墓碑（管理路径不再删除条目，而是
     // 写入 post-administration 真值——条目仍在，但 enabled=false 使缓存命中
     // 立即 401，同时阻止竞态的认证路径 NX 写入复活旧状态）。缓存按 SHA-256
     // 摘要键控（与认证中间件一致），不能用明文查询。

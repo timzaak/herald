@@ -241,8 +241,7 @@ pub async fn resolve_custom_domain(
     // TLS-status observation. The old gate was tautological (request_host ==
     // host always holds — host is derived from the same Host header) and the
     // X-Forwarded-Proto value is client-forgeable on direct reachability, so
-    // ANY anonymous request could flip cname_verified/tls_ready (audit run-2:
-    // resolve_custom_domain unauthenticated-host-header-realm-oracle). The
+    // ANY anonymous request could flip cname_verified/tls_ready. The
     // forwarded proto is honored only when the socket peer is a configured
     // trusted proxy — an operator-declared ingress that terminates TLS and is
     // the only party allowed to speak forwarded headers.
@@ -266,8 +265,7 @@ pub async fn resolve_custom_domain(
     // request input since the ?host= override was removed). A shared cache
     // that keys on the URL would store one tenant's config and replay it for
     // every other host hitting the same path — forbid storage and pin the
-    // variance (audit run-2: resolve_custom_domain
-    // host-keyed-response-missing-cache-directives).
+    // variance.
     let mut response =
         axum::response::IntoResponse::into_response(ApiResult::ok(ResolveCustomDomainResponse {
             realm_id: mapping.realm_id,

@@ -263,7 +263,8 @@ impl WechatPayClient {
         let mut req = self
             .http
             .request(
-                reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
+                reqwest::Method::from_bytes(method.as_bytes())
+                    .expect("internal method constants are valid HTTP methods"),
                 &url,
             )
             .header(AUTHORIZATION, authorization)

@@ -1,5 +1,13 @@
 // Handles subscription lifecycle events (paid, update, canceled) and refund events.
 // All handlers process events synchronously and return 200 OK.
+//
+// serde_json::Value indexing (`event["object"]["metadata"]["k"]`) is
+// panic-free by serde_json's design: a missing key or wrong type yields
+// `Value::Null`, which the `as_str`/`as_i64` chains below map to their
+// absence paths. clippy's indexing_slicing cannot see that contract, so it
+// is silenced file-wide; slice/array/str indexing must still use
+// `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -1435,9 +1443,11 @@ async fn handle_subscription_updated(
     let new_points = mapping_rule_value(&app_state, realm_id, new_mapping.id).await?;
     let is_upgrade = new_points > old_points;
 
-    let period_end_fallback = payload
-        .current_period_end
-        .unwrap_or_else(|| Utc::now() + chrono::Duration::days(30));
+    let period_end_fallback = payload.current_period_end.unwrap_or_else(|| {
+        Utc::now()
+            .checked_add_signed(chrono::Duration::days(30))
+            .expect("now + 30 days fits the DateTime range")
+    });
 
     let synced = sync_creem_subscription(
         &app_state,
@@ -2530,7 +2540,7 @@ pub async fn handle_creem_webhook(
 }
 
 /// Revocation events are exempt from the "Missing or invalid" tombstone
-/// predicate (F-02): a refund/chargeback whose payload cannot name the
+/// predicate: a refund/chargeback whose payload cannot name the
 /// payment (REST compensation data carries no paymentId) must stay a pending,
 /// retryable row — tombstoning it would mark the clawback as permanently
 /// handled and the refunded buyer would keep their points/roles forever.
@@ -2611,7 +2621,7 @@ pub(crate) async fn reprocess_creem_event(
     // When the handler fails with a BadRequest indicating a missing field (e.g.
     // clientAppId, entitlementKey), treat it as a best-effort skip rather than
     // a hard failure that would inflate the failed-event counter.
-    // Revocation events are exempt (F-02): is_creem_revocation_event below
+    // Revocation events are exempt: is_creem_revocation_event below
     // keeps refund/chargeback rows pending instead of tombstoning them.
     let result = match result {
         Err(CoreError::BadRequest(ref msg))
@@ -2708,7 +2718,7 @@ mod tests {
     // 审计 run-2 回归（creem-compensation-refund-dispute-payload-unprocessable）：
     // 补偿任务从 REST 状态派生的合成 payload 必须能被目标 handler 的 parser
     // 接受（dispute），或以"Missing or invalid"家族消息失败（refund，REST 数据
-    // 本就缺少 paymentId/userId）。F-02 修正：refund/dispute 是吊销类事件，
+    // 本就缺少 paymentId/userId）。refund/dispute 是吊销类事件，
     // 解析失败被墓碑谓词豁免——行保持 pending 可重试，绝不能被
     // mark_payment_event_processed 静默收敛。
 
@@ -2736,7 +2746,7 @@ mod tests {
 
     #[test]
     fn parse_refund_created_synthetic_missing_payment_id_stays_retryable() {
-        // F-02 回归：REST 状态数据没有 paymentId —— 合成 refund payload 必然
+        // 回归：REST 状态数据没有 paymentId —— 合成 refund payload 必然
         // 解析失败，但 refund.created 是吊销类事件：解析失败落在
         // "Missing or invalid" 家族消息内的同时必须被墓碑谓词豁免（行保持
         // pending 由 PaymentEventRetryJob 重试），不能被 tombstone 收敛。
@@ -2766,7 +2776,7 @@ mod tests {
         );
         assert!(
             is_creem_revocation_event("refund.created"),
-            "refund.created must be exempt from the tombstone predicate (F-02: a swallowed refund lets the buyer keep points/roles)"
+            "refund.created must be exempt from the tombstone predicate (a swallowed refund lets the buyer keep points/roles)"
         );
     }
 

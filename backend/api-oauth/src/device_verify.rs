@@ -46,7 +46,7 @@ fn validate_user_code(code: &str) -> Result<(), ApiError> {
     }
 
     let bytes = code.as_bytes();
-    if bytes[4] != b'-' {
+    if bytes.get(4) != Some(&b'-') {
         return Err(ApiError::bad_request_json(DeviceVerifyErrorResponse {
             error: "invalid_request".to_string(),
             error_description: "user_code must be in XXXX-XXXX format".to_string(),

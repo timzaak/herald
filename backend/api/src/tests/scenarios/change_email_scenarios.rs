@@ -131,7 +131,7 @@ async fn test_scenario_change_email_confirm_requires_same_authenticated_user(
 
     // 码必须来自真实的 request 路径而非硬编码格式播种：request 走到发送步骤即
     // 500（不可达 SMTP，见上一场景），但码已先行落库——从非生产 debug echo 取出
-    // 真实生成的码（库里只存摘要，audit F-17），使 ChangeEmailCode::generate →
+    // 真实生成的码（库里只存摘要），使 ChangeEmailCode::generate →
     // parse 的耦合始终被本场景执行。取码后删除邮件配置，同时钉住"无通道时旧邮
     // 箱通知静默跳过、不回滚、不 5xx"的尽力送达语义。
     insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
@@ -216,26 +216,10 @@ async fn get_change_email_confirm(
     app.clone().oneshot(req).await.unwrap()
 }
 
-/// Read the latest change_email code row for (realm, new_email) straight from
-/// the persisted row — the row stores only the digest (audit F-17); callers
-/// needing the raw code read the debug echo instead.
-async fn latest_change_email_code(pool: &sqlx::PgPool, realm_id: &str, email: &str) -> String {
-    sqlx::query_scalar(
-        "SELECT verification_code FROM email_verification_code
-         WHERE realm_id = $1 AND email = $2 AND type = 'change_email'
-         ORDER BY id DESC LIMIT 1",
-    )
-    .bind(realm_id)
-    .bind(email)
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
 /// Issue a change-email request through the failing relay: a fresh reauth
 /// ticket, a request that must reach the send step (500, code persisted),
 /// then the issued raw code for (realm, new_email) from the non-production
-/// debug echo (the DB row stores only the digest — audit F-17). Every user in
+/// debug echo (the DB row stores only the digest). Every user in
 /// this file is created with the fixture password "password123".
 async fn issue_code_via_failing_send(
     ctx: &TestContext,
@@ -251,7 +235,6 @@ async fn issue_code_via_failing_send(
         StatusCode::INTERNAL_SERVER_ERROR,
         "the unreachable relay makes the send fail after the code is persisted"
     );
-    latest_change_email_code(&ctx._app_state.pool, realm_id, new_email).await;
     crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,
         realm_id,
@@ -262,9 +245,7 @@ async fn issue_code_via_failing_send(
     .expect("the issued change-email code must be mirrored in the non-production debug echo")
 }
 
-// =============================================================================
 // US-RU-016 场景 2 —— 重复发起以最新确认链接为准（newest-wins）
-// =============================================================================
 //
 // 重发同一新邮箱的变更请求后，此前未使用的旧确认链接必须失效。WHY：旧链接
 // 若在完整 TTL 内继续可用，任何提前读到旧确认邮件的人（错发、转发、回收
@@ -327,9 +308,7 @@ async fn test_us_ru_016_scenario_2_resend_invalidates_previous_change_code(ctx: 
     );
 }
 
-// =============================================================================
 // US-RU-016 场景 3 —— 确认链接过期（TTL 1800s）拒绝
-// =============================================================================
 //
 // 场景 3 的"已被更新链接取代"半边由场景 2 的旧码 400 覆盖；本场景钉住
 // "已过有效期"半边： mailed link 不得永久有效。把码行 created_at 回拨到
@@ -386,9 +365,7 @@ async fn test_us_ru_016_scenario_3_expired_change_code_rejected(ctx: &mut TestCo
     );
 }
 
-// =============================================================================
 // US-RU-016 场景 4 —— 新邮箱与同 Realm 既有邮箱冲突（409）
-// =============================================================================
 //
 // 同 Realm 已有其他账户占用目标邮箱时，确认步骤必须以 409 拒绝且两个账户
 // 的邮箱都保持不变。WHY：confirm 的 UPDATE account 撞上

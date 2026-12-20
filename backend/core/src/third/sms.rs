@@ -431,7 +431,7 @@ impl SmsService {
             match key.as_str() {
                 "provider" => cfg.provider = value,
                 "aliyun_access_key_id" => cfg.aliyun_access_key_id = Some(value),
-                // Audit F-18: secret rows are sealed at rest — unseal on the
+                // Secret rows are sealed at rest — unseal on the
                 // way out; legacy plaintext rows pass through unchanged.
                 "aliyun_access_key_secret" => {
                     cfg.aliyun_access_key_secret = Some(

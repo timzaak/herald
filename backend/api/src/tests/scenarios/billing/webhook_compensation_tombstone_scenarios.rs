@@ -209,7 +209,7 @@ mod tests {
         );
     }
 
-    /// 回归（审计 F-02）：REST 补偿数据派生的 refund.created 合成 payload 缺
+    /// 回归：REST 补偿数据派生的 refund.created 合成 payload 缺
     /// paymentId，解析以 "Missing or invalid paymentId" 失败 —— 吊销类事件必须
     /// 被墓碑谓词豁免：reprocess 返回 Err 且 payment_event 保持 processed=false
     /// （pending，由 PaymentEventRetryJob 重试），绝不能被
@@ -259,7 +259,7 @@ mod tests {
         .expect("the refund payment_event row must exist");
         assert!(
             !processed.0,
-            "the refund row must stay processed=false (pending) — tombstoning it would swallow the clawback (F-02)"
+            "the refund row must stay processed=false (pending) — tombstoning it would swallow the clawback"
         );
 
         // Re-sweeping the same pending event stays a loud failure — the row

@@ -54,18 +54,17 @@ pub async fn delete_api_key(
     })?;
 
     // The API-key cache is keyed by the key's SHA-256 digest, which the DB
-    // record carries. Audit F-12: instead of deleting the entry (a racing
+    // record carries. Instead of deleting the entry (a racing
     // validation request could repopulate the pre-delete state after the
     // eviction and resurrect the deleted key for the full TTL), overwrite the
     // entry with a disabled tombstone — a cache hit now fails fast with
     // ApiKeyDisabled, and racing `set_if_absent` writes are rejected. The
-    // failure is explicit (audit F-12): a stale enabled cache here means the
+    // failure is explicit: a stale enabled cache here means the
     // deleted key keeps authenticating for up to the TTL.
-    let mut tombstone = ApiKeyCacheValue::from(&api_key);
-    tombstone.enabled = false;
+    let tombstone = ApiKeyCacheValue::from(&api_key).disabled();
     if let Err(e) = state
         .api_key_cache
-        .overwrite(&api_key.api_key_hash, &tombstone, API_KEY_CACHE_TTL_SECONDS)
+        .set(&api_key.api_key_hash, &tombstone, API_KEY_CACHE_TTL_SECONDS)
         .await
     {
         tracing::error!("Failed to write deleted-key tombstone to cache: {e}");

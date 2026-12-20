@@ -1,3 +1,12 @@
+// serde_json::Value indexing (`state_data["key"]` reads and
+// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
+// a missing key or wrong type yield `Value::Null`, which the `as_str`/
+// `unwrap_or` chains below map to their absence paths; writes insert into the
+// JSON object this module builds itself. clippy's indexing_slicing cannot
+// see that contract, so it is silenced file-wide; slice/array/str indexing
+// must still use `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
+
 //! Shared helpers for the minimal OpenID Connect identity layer layered on
 //! the existing Authorization Code + PKCE flow.
 //!

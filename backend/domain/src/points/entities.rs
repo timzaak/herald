@@ -27,13 +27,11 @@ impl SafeArithmetics for i64 {
     fn safe_sub(self, other: Self) -> Result<Self, CoreError> {
         if self < other {
             return Err(CoreError::overflow_error(&format!(
-                "Underflow in subtraction: {} - {} = {} (negative result not allowed)",
-                self,
-                other,
-                self - other
+                "Underflow in subtraction: {self} - {other} (negative result not allowed)",
             )));
         }
-        Ok(self - other)
+        // self >= other is guarded above; saturating pins that invariant.
+        Ok(self.saturating_sub(other))
     }
 
     fn safe_mul(self, other: Self) -> Result<Self, CoreError> {

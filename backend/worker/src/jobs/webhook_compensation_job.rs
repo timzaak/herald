@@ -105,8 +105,11 @@ impl WebhookCompensationJob {
     pub async fn run(&self) -> anyhow::Result<CompensationResult> {
         let mut result = CompensationResult::default();
         let now = chrono::Utc::now();
-        let window_start =
-            now - chrono::Duration::seconds((self.interval_secs * LOOKBACK_OVERLAP_FACTOR) as i64);
+        let window_start = now
+            .checked_sub_signed(chrono::Duration::seconds(
+                (self.interval_secs.saturating_mul(LOOKBACK_OVERLAP_FACTOR)) as i64,
+            ))
+            .expect("interval lookback is far inside DateTime's range");
         let created_gte = window_start.timestamp();
         let created_lte = now.timestamp();
 
@@ -127,9 +130,13 @@ impl WebhookCompensationJob {
                     .await
                 {
                     Ok(stats) => {
-                        result.events_fetched += stats.events_fetched;
-                        result.events_compensated += stats.events_compensated;
-                        result.events_failed += stats.events_failed;
+                        result.events_fetched =
+                            result.events_fetched.saturating_add(stats.events_fetched);
+                        result.events_compensated = result
+                            .events_compensated
+                            .saturating_add(stats.events_compensated);
+                        result.events_failed =
+                            result.events_failed.saturating_add(stats.events_failed);
                     }
                     Err(e) => {
                         error!(
@@ -152,9 +159,13 @@ impl WebhookCompensationJob {
                     .await
                 {
                     Ok(stats) => {
-                        result.events_fetched += stats.events_fetched;
-                        result.events_compensated += stats.events_compensated;
-                        result.events_failed += stats.events_failed;
+                        result.events_fetched =
+                            result.events_fetched.saturating_add(stats.events_fetched);
+                        result.events_compensated = result
+                            .events_compensated
+                            .saturating_add(stats.events_compensated);
+                        result.events_failed =
+                            result.events_failed.saturating_add(stats.events_failed);
                     }
                     Err(e) => {
                         error!(
@@ -205,7 +216,7 @@ impl WebhookCompensationJob {
             });
 
             match (config_type.as_str(), config_key.as_str()) {
-                // Audit F-18: api_key rows are sealed at rest — unseal on the
+                // api_key rows are sealed at rest — unseal on the
                 // way out; legacy plaintext rows pass through unchanged.
                 ("stripe", "api_key") => {
                     entry.stripe_api_key = config_value.map(|value| {
@@ -263,7 +274,7 @@ impl WebhookCompensationJob {
         let mut pages_fetched: usize = 0;
 
         loop {
-            pages_fetched += 1;
+            pages_fetched = pages_fetched.saturating_add(1);
             let params = herald_core::infrastructure::stripe::ListEventsParams {
                 created_gte,
                 created_lte,
@@ -273,7 +284,7 @@ impl WebhookCompensationJob {
             };
 
             let event_list = client.list_events(&params).await?;
-            stats.events_fetched += event_list.data.len();
+            stats.events_fetched = stats.events_fetched.saturating_add(event_list.data.len());
 
             for event in &event_list.data {
                 let payload = serde_json::json!({
@@ -287,10 +298,10 @@ impl WebhookCompensationJob {
                     .await
                 {
                     Ok(()) => {
-                        stats.events_compensated += 1;
+                        stats.events_compensated = stats.events_compensated.saturating_add(1);
                     }
                     Err(e) => {
-                        stats.events_failed += 1;
+                        stats.events_failed = stats.events_failed.saturating_add(1);
                         error!(
                             realm_id = %realm_id,
                             event_id = %event.id,
@@ -361,7 +372,7 @@ impl WebhookCompensationJob {
         let mut tx_pages_fetched: usize = 0;
 
         loop {
-            tx_pages_fetched += 1;
+            tx_pages_fetched = tx_pages_fetched.saturating_add(1);
             let params = herald_core::infrastructure::creem::SearchTransactionsParams {
                 page_number,
                 page_size,
@@ -369,7 +380,7 @@ impl WebhookCompensationJob {
             };
 
             let tx_list = client.search_transactions(&params).await?;
-            stats.events_fetched += tx_list.data.len();
+            stats.events_fetched = stats.events_fetched.saturating_add(tx_list.data.len());
 
             for tx in &tx_list.data {
                 // Deduplicate across transactions and subscriptions.
@@ -429,10 +440,10 @@ impl WebhookCompensationJob {
                     .await
                 {
                     Ok(()) => {
-                        stats.events_compensated += 1;
+                        stats.events_compensated = stats.events_compensated.saturating_add(1);
                     }
                     Err(e) => {
-                        stats.events_failed += 1;
+                        stats.events_failed = stats.events_failed.saturating_add(1);
                         error!(
                             realm_id = %realm_id,
                             event_id = %event_id,
@@ -462,7 +473,7 @@ impl WebhookCompensationJob {
         let mut page_number = 1;
         let mut sub_pages_fetched: usize = 0;
         loop {
-            sub_pages_fetched += 1;
+            sub_pages_fetched = sub_pages_fetched.saturating_add(1);
             let params = herald_core::infrastructure::creem::SearchSubscriptionsParams {
                 page_number,
                 page_size,
@@ -470,7 +481,7 @@ impl WebhookCompensationJob {
             };
 
             let sub_list = client.search_subscriptions(&params).await?;
-            stats.events_fetched += sub_list.data.len();
+            stats.events_fetched = stats.events_fetched.saturating_add(sub_list.data.len());
 
             for sub in &sub_list.data {
                 // Deduplicate: subscription IDs may overlap with transaction-subscription IDs.
@@ -515,10 +526,10 @@ impl WebhookCompensationJob {
                     .await
                 {
                     Ok(()) => {
-                        stats.events_compensated += 1;
+                        stats.events_compensated = stats.events_compensated.saturating_add(1);
                     }
                     Err(e) => {
-                        stats.events_failed += 1;
+                        stats.events_failed = stats.events_failed.saturating_add(1);
                         error!(
                             realm_id = %realm_id,
                             event_id = %event_id,

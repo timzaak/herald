@@ -12,9 +12,10 @@
  *   /$realmId/auth/forgot-password   — email entry form
  *   /$realmId/auth/reset-password    — new password form (reads ?code= from query)
  *
- * The demo environment has no readable mailbox, so the reset code written by the
- * backend is fetched directly from the `email_verification_code` table via
- * helpers/login-methods/reset-password-db-helper.ts.
+ * The demo environment has no readable mailbox, so the raw reset code the
+ * backend issued is read from the non-production Redis debug echo via
+ * helpers/login-methods/verification-code-db-helper.ts (the digest row it
+ * mirrors stores only the sha256 hash).
  *
  * database helper only reads the code that the email link would carry.
  */
@@ -23,13 +24,14 @@ import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginWithCredentials } from '../helpers/auth'
 import {
-  getLatestResetCode,
-  clearResetCodes,
-} from '../helpers/login-methods/reset-password-db-helper'
+  getLatestVerificationCode,
+  clearVerificationCodes,
+} from '../helpers/login-methods/verification-code-db-helper'
 
 const REALM_ID = 'realm-001'
 const ADMIN_EMAIL = 'admin@realm-001.com'
 const ORIGINAL_PASSWORD = 'password'
+const RESET_CODE_TYPE = 'reset_password'
 
 test.describe('[Regular User] Password Reset Demo Tests', () => {
   let testStartTime: number
@@ -50,7 +52,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
     await restoreOriginalPassword(page, REALM_ID, ADMIN_EMAIL, ORIGINAL_PASSWORD)
 
     // Clear any leftover reset codes for the admin email.
-    await clearResetCodes(REALM_ID, ADMIN_EMAIL)
+    await clearVerificationCodes(REALM_ID, ADMIN_EMAIL, RESET_CODE_TYPE)
 
     await cleanupTestData(page, REALM_ID, {
       keepUsers: ['admin@realm-001.com'],
@@ -139,7 +141,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
 
     // The email is not readable in the demo env; read the code written by the
     // backend directly from the database (it is what the email link would carry).
-    const resetCode = await getLatestResetCode(REALM_ID, ADMIN_EMAIL)
+    const resetCode = await getLatestVerificationCode(REALM_ID, ADMIN_EMAIL, RESET_CODE_TYPE)
     expect(resetCode, 'reset code must be persisted after request').not.toBeNull()
 
     await test.step('Step 2: Open the reset-password page with the code', async () => {
@@ -203,7 +205,7 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
   }) => {
     // Seed a reset code so the page is in the valid state.
     await seedResetCodeViaUi(page, ADMIN_EMAIL)
-    const resetCode = await getLatestResetCode(REALM_ID, ADMIN_EMAIL)
+    const resetCode = await getLatestVerificationCode(REALM_ID, ADMIN_EMAIL, RESET_CODE_TYPE)
     expect(resetCode).not.toBeNull()
 
     await test.step('Open reset page and enter mismatched passwords', async () => {
@@ -297,7 +299,7 @@ async function restoreOriginalPassword(
   await page.getByTestId('forgot-password-submit-button').click()
   await requestPromise
 
-  const code = await getLatestResetCode(realmId, email)
+  const code = await getLatestVerificationCode(realmId, email, RESET_CODE_TYPE)
   if (!code) {
     console.warn('[PasswordReset Demo] Could not obtain reset code to restore password')
     return

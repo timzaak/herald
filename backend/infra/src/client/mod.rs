@@ -176,7 +176,7 @@ impl ClientRepository for PostgresClientRepository {
             .await?;
 
         // Calculate offset
-        let offset = page * page_size;
+        let offset = page.saturating_mul(page_size);
 
         // Get paginated results
         let results: Vec<client_app::Model> = client_app::Entity::find()

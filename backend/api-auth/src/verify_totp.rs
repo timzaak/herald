@@ -1,3 +1,12 @@
+// serde_json::Value indexing (`state_data["key"]` reads and
+// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
+// a missing key or wrong type yield `Value::Null`, which the `as_str`/
+// `unwrap_or` chains below map to their absence paths; writes insert into the
+// JSON object this module builds itself. clippy's indexing_slicing cannot
+// see that contract, so it is silenced file-wide; slice/array/str indexing
+// must still use `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -366,7 +375,9 @@ pub async fn handle_verify_totp(
             match crate::totp_replay::consume_last_code(
                 &mut conn,
                 &temp_session.user_id,
-                req.code.as_deref().unwrap(),
+                // `Valid` is only produced inside the `Some(code)` branch of
+                // `verify_totp_or_backup_code`, so the unwrap is infallible.
+                req.code.as_deref().expect("Valid implies req.code is Some"),
             )
             .await?
             {

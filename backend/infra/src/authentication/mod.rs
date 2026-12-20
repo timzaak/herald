@@ -495,8 +495,12 @@ impl RedisBrowserTokenService {
     ) -> Result<BrowserTokenSet, CoreError> {
         let now = Utc::now();
         let family_id = Uuid::now_v7();
-        let absolute_expires_at = now + Duration::seconds(refresh_absolute_ttl_seconds as i64);
-        let access_expires_at = now + Duration::seconds(BROWSER_ACCESS_TOKEN_TTL_SECONDS as i64);
+        let absolute_expires_at = now
+            .checked_add_signed(Duration::seconds(refresh_absolute_ttl_seconds as i64))
+            .expect("TTL offsets are far inside the DateTime range");
+        let access_expires_at = now
+            .checked_add_signed(Duration::seconds(BROWSER_ACCESS_TOKEN_TTL_SECONDS as i64))
+            .expect("TTL offsets are far inside the DateTime range");
         let access_token = Self::generate_token();
         let refresh_token = Self::generate_token();
         let access_digest = Self::token_digest(&access_token);
@@ -727,7 +731,10 @@ impl RedisBrowserTokenService {
         }
 
         let now = Utc::now();
-        let remaining = (current.absolute_expires_at - now).num_seconds();
+        let remaining = current
+            .absolute_expires_at
+            .signed_duration_since(now)
+            .num_seconds();
         if remaining <= 0 {
             return Err(RefreshError::Invalid);
         }
@@ -760,7 +767,9 @@ impl RedisBrowserTokenService {
             },
             audience: family.audience,
             mcp_token_generation: family.mcp_token_generation,
-            expires_at: now + Duration::seconds(access_ttl as i64),
+            expires_at: now
+                .checked_add_signed(Duration::seconds(access_ttl as i64))
+                .expect("TTL offsets are far inside the DateTime range"),
         };
         let next_refresh_data = BrowserRefreshTokenData {
             successor_digest: None,
@@ -879,7 +888,10 @@ impl RedisBrowserTokenService {
         let family_generation = family.mcp_token_generation.ok_or(RefreshError::Invalid)?;
 
         let now = Utc::now();
-        let remaining = (current.absolute_expires_at - now).num_seconds();
+        let remaining = current
+            .absolute_expires_at
+            .signed_duration_since(now)
+            .num_seconds();
         if remaining <= 0 {
             return Err(RefreshError::Invalid);
         }
@@ -903,7 +915,9 @@ impl RedisBrowserTokenService {
             allowed_scopes: family.allowed_scopes.clone(),
             audience: Some(family_audience.clone()),
             mcp_token_generation: Some(family_generation),
-            expires_at: now + Duration::seconds(access_ttl as i64),
+            expires_at: now
+                .checked_add_signed(Duration::seconds(access_ttl as i64))
+                .expect("TTL offsets are far inside the DateTime range"),
         };
         let next_refresh_data = BrowserRefreshTokenData {
             successor_digest: None,

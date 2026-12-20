@@ -1704,7 +1704,7 @@ fn build_pdf_response(pdf_bytes: Vec<u8>, invoice_number: &str) -> Response {
         .header(header::CONTENT_TYPE, "application/pdf")
         .header(header::CONTENT_DISPOSITION, disposition)
         .body(axum::body::Body::from(pdf_bytes))
-        .unwrap()
+        .expect("static response parts are always valid")
 }
 
 /// Check that the current user owns the invoice (via applicant_user_id or account_id).
@@ -1741,7 +1741,7 @@ fn resolve_external_pdf_response(detail: &InvoiceDetail) -> Option<Result<Respon
                         .status(StatusCode::FOUND)
                         .header(axum::http::header::LOCATION, url.as_str())
                         .body(axum::body::Body::empty())
-                        .unwrap()))
+                        .expect("static response parts are always valid")))
                 }
                 _ => {
                     tracing::info!(

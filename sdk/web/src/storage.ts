@@ -14,7 +14,7 @@ export interface TokenStorage {
   getRefreshToken(): string | null
   setRefreshToken(token: string | null): void
   /**
-   * Identity of the shared storage slot (audit F-16). Two clients whose
+   * Identity of the shared storage slot. Two clients whose
    * storages share one slot contend for the same rotating refresh token, so
    * the transport uses this as the cross-tab refresh-lock key
    * (`navigator.locks`); absent → the transport falls back to per-instance
@@ -49,7 +49,7 @@ export function localStorageStorage(key: string): TokenStorage {
     })
   }
   return {
-    // The slot key doubles as the cross-tab refresh-lock identity (audit F-16).
+    // The slot key doubles as the cross-tab refresh-lock identity.
     scopeKey: key,
     getRefreshToken: () => localStorage.getItem(key),
     setRefreshToken: (t) => {

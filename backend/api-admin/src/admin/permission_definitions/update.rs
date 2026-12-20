@@ -64,8 +64,10 @@ pub async fn update_permission(
             "Permission name must be in format 'resource.action' (e.g., 'users.manage')",
         ));
     }
-    let resource = parts[0];
-    let action = parts[1];
+    // Exactly two dot-separated parts (the len()==2 guard above).
+    let (Some(resource), Some(action)) = (parts.first().copied(), parts.get(1).copied()) else {
+        unreachable!("len()==2 is enforced above")
+    };
 
     // Security: same wildcard guard as create (renaming an unassigned
     // definition to All/* would otherwise reopen what create refuses).

@@ -53,8 +53,10 @@ pub async fn create_permission(
             "Permission name must be in format 'resource.action' (e.g., 'users.manage')",
         ));
     }
-    let resource = parts[0];
-    let action = parts[1];
+    // Exactly two dot-separated parts (the len()==2 guard above).
+    let (Some(resource), Some(action)) = (parts.first().copied(), parts.get(1).copied()) else {
+        unreachable!("len()==2 is enforced above")
+    };
 
     // 验证 resource 和 action 都不为空
     if resource.is_empty() || action.is_empty() {

@@ -19,6 +19,15 @@
 //! authorization — via password login, a second factor, a social entrance, or
 //! this consent page — makes the next authorize silent.
 
+// serde_json::Value indexing (`state_data["key"]` reads and
+// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
+// a missing key or wrong type yield `Value::Null`, which the `as_str`/
+// `unwrap_or` chains below map to their absence paths; writes insert into the
+// JSON object this module builds itself. clippy's indexing_slicing cannot
+// see that contract, so it is silenced file-wide; slice/array/str indexing
+// must still use `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
+
 use axum::{
     Extension, Json,
     extract::{Path, Query, State},
@@ -41,10 +50,6 @@ use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::security_constants::DEFAULT_OAUTH_CODE_TTL_SECONDS;
 use herald_core::domain::user::ports::UserRepository;
 use redis::AsyncCommands;
-
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ConsentProbeQueryParams {
@@ -81,10 +86,6 @@ pub struct ConsentDecisionResponse {
     pub redirect_to: Option<String>,
     pub agreements: Option<Vec<LegalAgreementSummary>>,
 }
-
-// ---------------------------------------------------------------------------
-// Grant persistence (shared with the /token exchange)
-// ---------------------------------------------------------------------------
 
 /// Remember that `user_id` authorized `client_app_id`, best-effort: the grant
 /// only decides whether the NEXT authorize shows the consent page, so a failed
@@ -135,10 +136,6 @@ async fn user_has_client_grant(
     Ok(granted.is_some())
 }
 
-// ---------------------------------------------------------------------------
-// Shared validation
-// ---------------------------------------------------------------------------
-
 fn parse_identity_user(identity: &Identity) -> Result<Uuid, ApiError> {
     Uuid::parse_str(&identity.user_id())
         .map_err(|_| ApiError::unauthorized("Invalid session identity".to_string()))
@@ -166,10 +163,6 @@ async fn consent_prelude(
     .await?;
     parse_identity_user(identity)
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 /// Probe a pending third-party authorize transaction for the session user.
 ///

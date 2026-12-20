@@ -41,7 +41,11 @@ impl UserTotpService {
                 (0..6)
                     .map(|_| {
                         let idx = rand::thread_rng().gen_range(0..CHARSET.len());
-                        CHARSET[idx] as char
+                        CHARSET
+                            .get(idx)
+                            .copied()
+                            .expect("idx is gen_range(0..CHARSET.len())")
+                            as char
                     })
                     .collect()
             })
@@ -64,7 +68,7 @@ impl UserTotpService {
 
         // Check current step and ±1 step (30-second steps)
         for offset in -1i64..=1 {
-            let time = (current_time as i64 + offset * 30) as u64;
+            let time = (current_time as i64).saturating_add(offset.saturating_mul(30)) as u64;
             let expected_code = totp_custom::<Sha256>(30, 6, &secret_bytes, time);
             if expected_code == code {
                 return Ok(true);
@@ -134,7 +138,7 @@ impl UserTotpService {
         let mut is_valid = false;
 
         for offset in 0i64..=1 {
-            let time = (current_time as i64 + offset * 30) as u64;
+            let time = (current_time as i64).saturating_add(offset.saturating_mul(30)) as u64;
             let expected_code = totp_custom::<Sha256>(30, 6, &secret_bytes, time);
             if expected_code == code {
                 is_valid = true;
@@ -149,7 +153,7 @@ impl UserTotpService {
         }
 
         // Additional check: if the code matches the previous step, it's expired
-        let previous_time = (current_time as i64 - 30) as u64;
+        let previous_time = (current_time as i64).saturating_sub(30) as u64;
         let previous_code = totp_custom::<Sha256>(30, 6, &secret_bytes, previous_time);
         if previous_code == code {
             tracing::debug!(
@@ -175,9 +179,7 @@ impl UserTotpService {
             .to_vec();
 
         // Ensure key is exactly 32 bytes (AES-256)
-        let key = if key_bytes.len() >= 32 {
-            &key_bytes[..32]
-        } else {
+        let Some(key) = key_bytes.get(..32) else {
             return Err(CoreError::InternalServerError(
                 "TOTP_SECRET_KEY must be at least 32 bytes".to_string(),
             ));
@@ -213,25 +215,25 @@ impl UserTotpService {
             .to_vec();
 
         // Ensure key is exactly 32 bytes (AES-256)
-        let key = if key_bytes.len() >= 32 {
-            &key_bytes[..32]
-        } else {
+        let Some(key) = key_bytes.get(..32) else {
             return Err(CoreError::InternalServerError(
                 "TOTP_SECRET_KEY must be at least 32 bytes".to_string(),
             ));
         };
 
-        // Parse encrypted format: nonce:ciphertext
-        let parts: Vec<&str> = encrypted.split(':').collect();
-        if parts.len() != 2 {
+        // Parse encrypted format: nonce:ciphertext (exactly one ':').
+        let mut parts = encrypted.split(':');
+        let (Some(nonce_hex), Some(ciphertext_hex), None) =
+            (parts.next(), parts.next(), parts.next())
+        else {
             return Err(CoreError::InternalServerError(
                 "Invalid encrypted secret format".to_string(),
             ));
-        }
+        };
 
-        let nonce_bytes = hex::decode(parts[0])
+        let nonce_bytes = hex::decode(nonce_hex)
             .map_err(|_| CoreError::InternalServerError("Invalid nonce encoding".to_string()))?;
-        let ciphertext = hex::decode(parts[1]).map_err(|_| {
+        let ciphertext = hex::decode(ciphertext_hex).map_err(|_| {
             CoreError::InternalServerError("Invalid ciphertext encoding".to_string())
         })?;
 
@@ -394,10 +396,6 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    // =========================================================================
-    // Unit Tests: TOTP Secret Generation
-    // =========================================================================
-
     #[test]
     fn test_unit_generate_secret() {
         let secret = UserTotpService::generate_secret();
@@ -406,9 +404,6 @@ mod tests {
         // Verify it's valid Base32
         assert!(secret.chars().all(|c| c.is_alphanumeric() || c == '='));
     }
-    // =========================================================================
-    // Unit Tests: Backup Code Generation
-    // =========================================================================
 
     #[test]
     fn test_unit_generate_backup_codes() {
@@ -423,9 +418,6 @@ mod tests {
             );
         }
     }
-    // =========================================================================
-    // Unit Tests: Backup Code Hashing and Verification
-    // =========================================================================
 
     #[test]
     fn test_unit_hash_backup_code() {
@@ -457,10 +449,6 @@ mod tests {
         assert!(!result);
     }
 
-    // =========================================================================
-    // Unit Tests: TOTP Verification
-    // =========================================================================
-
     #[test]
     fn test_unit_verify_totp_current_step() {
         // Generate a secret
@@ -488,9 +476,6 @@ mod tests {
         let result = UserTotpService::verify_totp(&secret, wrong_code).unwrap();
         assert!(!result);
     }
-    // =========================================================================
-    // Unit Tests: TOTP Verification with Replay Protection
-    // =========================================================================
 
     #[test]
     fn test_unit_verify_totp_with_replay_protection_valid_current() {
@@ -627,10 +612,6 @@ mod tests {
         assert_eq!(result, TotpVerificationResult::Expired);
     }
 
-    // =========================================================================
-    // Unit Tests: Secret Encryption/Decryption
-    // =========================================================================
-
     #[test]
     fn test_unit_encrypt_decrypt_secret() {
         // Set test environment variable
@@ -678,9 +659,6 @@ mod tests {
             }
         }
     }
-    // =========================================================================
-    // Unit Tests: TOTP or Backup Code Verification
-    // =========================================================================
 
     #[test]
     fn test_unit_verify_totp_or_backup_code_totp_valid() {

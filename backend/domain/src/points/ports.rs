@@ -177,7 +177,9 @@ impl WalletDelta {
             _ => (0, 0),
         };
         Self {
-            total_recharged: total_topup_granted + total_subscription_granted,
+            // Analytics-only aggregate: saturated totals stay readable where
+            // a wrapped one would corrupt the dashboard.
+            total_recharged: total_topup_granted.saturating_add(total_subscription_granted),
             total_consumed: 0,
             total_topup_granted,
             total_subscription_granted,

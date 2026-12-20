@@ -490,7 +490,7 @@ impl AsyncTestContext for SchemaTestContext {
             org_service,
         });
 
-        // Secret sealing (audit F-18) uses a process-global KEK derived from
+        // Secret sealing uses a process-global KEK derived from
         // the same test JWT secret; repo-level seal/unseal of is_secret
         // realm_config values depends on it being initialized.
         herald_core::infrastructure::secret_sealing::init_secret_sealing(crate::TEST_JWT_SECRET)

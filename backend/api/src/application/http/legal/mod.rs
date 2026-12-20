@@ -297,10 +297,6 @@ fn parse_user_id(raw: String) -> Result<Uuid, ApiError> {
         .map_err(|e| ApiError::internal(format!("identity user_id is not a valid uuid: {e}")))
 }
 
-// ----------------------------------------------------------------------------
-// Admin DTOs
-// ----------------------------------------------------------------------------
-
 /// History entry for the admin view: the version-stable fields without the
 /// (potentially large) localized `content` body.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -430,10 +426,6 @@ fn admin_actor(
 ) -> AuditContext {
     AuditContext::admin(identity, ip.unwrap_or_default(), user_agent)
 }
-
-// ----------------------------------------------------------------------------
-// Admin handlers
-// ----------------------------------------------------------------------------
 
 /// List both agreement types with their source, current effective version, and
 /// version history for the realm.
@@ -743,10 +735,6 @@ pub async fn admin_revert_to_default(
     }))
 }
 
-// ----------------------------------------------------------------------------
-// Admin draft handlers
-// ----------------------------------------------------------------------------
-
 /// Get the staged draft for an agreement type.
 ///
 /// Admin — requires first-party Bearer + `settings.manage` (realm pinned by the session token).
@@ -796,7 +784,7 @@ pub async fn admin_get_draft(
         .legal_service
         .current_effective(&realm_id, agreement_type)
         .await?
-        .map_or(1, |version| version.version_no + 1);
+        .map_or(1, |version| version.version_no.saturating_add(1));
 
     Ok(Json(LegalAgreementDraftResponse {
         agreement_type: draft.agreement_type,
@@ -881,7 +869,7 @@ pub async fn admin_save_draft(
         .legal_service
         .current_effective(&realm_id, agreement_type)
         .await?
-        .map_or(1, |version| version.version_no + 1);
+        .map_or(1, |version| version.version_no.saturating_add(1));
     Ok(Json(LegalAgreementDraftResponse {
         agreement_type: draft.agreement_type,
         content: draft.content,

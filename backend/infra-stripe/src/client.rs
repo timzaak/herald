@@ -1,3 +1,11 @@
+// serde_json::Value indexing (`stripe_response["id"]`) is panic-free by
+// serde_json's design: a missing key or wrong type yields `Value::Null`,
+// which the `as_str`/`as_i64`/`unwrap_or` chains below map to their absence
+// paths. clippy's indexing_slicing cannot see that contract, so it is
+// silenced file-wide; slice/array/str indexing must still use
+// `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
+
 use crate::models::{
     CancelSubscriptionRequest, CancelSubscriptionResponse, CheckoutSession, CreateCheckoutRequest,
     CreatePaymentIntentRequest, ListEventsParams, PaymentIntent, StripeEventList,
@@ -577,7 +585,8 @@ impl StripeClient {
         // Use the documented `types[]` array parameter, and cap at 20 to stay
         // within the API limit when callers (e.g. the worker) supply more.
         const STRIPE_TYPES_MAX: usize = 20;
-        let types_to_send = &params.event_types[..params.event_types.len().min(STRIPE_TYPES_MAX)];
+        let types_to_send: Vec<&String> =
+            params.event_types.iter().take(STRIPE_TYPES_MAX).collect();
         if params.event_types.len() > STRIPE_TYPES_MAX {
             tracing::warn!(
                 requested = params.event_types.len(),
@@ -593,8 +602,8 @@ impl StripeClient {
             ("created[lte]", params.created_lte.to_string()),
             ("limit", params.limit.to_string()),
         ];
-        for et in types_to_send {
-            query.push(("types[]", et.clone()));
+        for et in &types_to_send {
+            query.push(("types[]", (*et).clone()));
         }
         if let Some(sa) = &params.starting_after {
             query.push(("starting_after", sa.clone()));
@@ -675,13 +684,14 @@ impl StripeClient {
         let mut expected_signature = None;
 
         for element in signature_elements {
-            let parts: Vec<&str> = element.split('=').collect();
-            if parts.len() != 2 {
+            // Exactly one '=' per element; anything else is skipped.
+            let mut parts = element.split('=');
+            let (Some(key), Some(value), None) = (parts.next(), parts.next(), parts.next()) else {
                 continue;
-            }
-            match parts[0] {
-                "t" => timestamp = Some(parts[1]),
-                "v1" => expected_signature = Some(parts[1]),
+            };
+            match key {
+                "t" => timestamp = Some(value),
+                "v1" => expected_signature = Some(value),
                 _ => {}
             }
         }
@@ -700,7 +710,8 @@ impl StripeClient {
         })?;
 
         let now = chrono::Utc::now().timestamp();
-        let age_seconds = now - timestamp_i64;
+        // Saturating: the ±900s window checks below reject absurd values.
+        let age_seconds = now.saturating_sub(timestamp_i64);
 
         if age_seconds > 900 {
             // 15 minutes = 900 seconds

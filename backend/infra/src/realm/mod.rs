@@ -123,7 +123,7 @@ impl RealmRepository for PostgresRealmRepository {
         // Validate page bounds
         let page = filters.page;
         let page_size = filters.page_size.clamp(1, 100);
-        let offset = page * page_size;
+        let offset = page.saturating_mul(page_size);
 
         // Build base query
         let mut query = realm::Entity::find();
@@ -193,7 +193,7 @@ impl RealmRepository for PostgresRealmRepository {
         let total_pages = if total == 0 {
             0
         } else {
-            ((total as u64 - 1) / page_size) + 1
+            (total as u64).div_ceil(page_size)
         };
 
         Ok(PaginatedRealmsResponse {
@@ -229,6 +229,8 @@ impl RealmRepository for PostgresRealmRepository {
 
     async fn delete_realm(&self, _id: &str) -> Result<(), CoreError> {
         // Realm deletion is not supported
-        todo!("Realm deletion is not supported")
+        Err(CoreError::BadRequest(
+            "Realm deletion is not supported".to_string(),
+        ))
     }
 }

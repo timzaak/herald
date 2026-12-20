@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use validator::Validate;
 
 use herald_api_base::application::http::auth::util::{
-    ClientIp, email_code_debug_key, normalize_email, rate_limit_hit, store_otp_debug_echo,
+    ClientIp, normalize_email, rate_limit_hit, store_email_code_debug_echo,
     verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::common::public_helper::realm_public_url;
@@ -19,8 +19,8 @@ use herald_api_base::application::http::server::api_entities::{ApiError, ApiResu
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::security_constants::{
-    EMAIL_VERIFICATION_CODE_TTL_SECONDS, RESET_PASSWORD_CONFIRM_IP_RATE_LIMIT,
-    RESET_PASSWORD_REQUEST_EMAIL_RATE_LIMIT, RESET_PASSWORD_REQUEST_IP_RATE_LIMIT,
+    RESET_PASSWORD_CONFIRM_IP_RATE_LIMIT, RESET_PASSWORD_REQUEST_EMAIL_RATE_LIMIT,
+    RESET_PASSWORD_REQUEST_IP_RATE_LIMIT,
 };
 use herald_core::domain::user::ports::UserService;
 use herald_core::infrastructure::authentication::RedisBrowserTokenService;
@@ -107,25 +107,11 @@ pub async fn request(
             ApiError::internal("Failed to store reset password code".to_string())
         })?;
 
-    // The verification-code row stores only the digest (audit F-17); mirror
+    // The verification-code row stores only the digest; mirror
     // the raw code under the non-production debug echo so demo/E2E suites
     // without a readable mailbox can complete the flow. Production never
     // writes it.
-    match state.redis_manager.get().await {
-        Ok(mut conn) => {
-            store_otp_debug_echo(
-                &mut conn,
-                &email_code_debug_key(&realm_id, "reset_password", &email),
-                &code,
-                EMAIL_VERIFICATION_CODE_TTL_SECONDS,
-                &state.app_env,
-            )
-            .await?;
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "Failed to get Redis connection for reset-password code debug echo");
-        }
-    }
+    store_email_code_debug_echo(&state, &realm_id, "reset_password", &email, &code).await;
 
     mailflow::store(
         &state,

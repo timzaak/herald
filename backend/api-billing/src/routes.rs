@@ -63,10 +63,17 @@ pub fn billing_public_routes() -> Router<AppState> {
             "/api/third/pay/{realmId}/wechat/webhooks",
             post(handle_wechat_webhook),
         )
-        .route(
-            "/api/internal/bill/purchase/payment-attempts/{attemptId}/fulfill",
-            post(fulfill_payment).layer(from_fn(internal_api_key_middleware)),
-        )
+}
+
+/// Internal (demo/test-only) fulfillment route, split out of
+/// `billing_public_routes`: mounted only when
+/// `INTERNAL_API_KEY` is configured, so a production deployment without the
+/// secret does not expose the unauthenticated-fulfillment surface at all.
+pub fn billing_internal_routes() -> Router<AppState> {
+    Router::new().route(
+        "/api/internal/bill/purchase/payment-attempts/{attemptId}/fulfill",
+        post(fulfill_payment).layer(from_fn(internal_api_key_middleware)),
+    )
 }
 
 /// Admin billing endpoints. The realm is session-derived: the admin console

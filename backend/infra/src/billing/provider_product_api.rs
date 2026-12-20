@@ -131,7 +131,12 @@ impl ConfiguredProviderProductApi {
         let body: Value = response.json().await?;
         let mut synced = Vec::new();
 
-        for product in body["data"].as_array().into_iter().flatten() {
+        for product in body
+            .get("data")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
             let Some(product_id) = product["id"].as_str() else {
                 continue;
             };
@@ -150,8 +155,9 @@ impl ConfiguredProviderProductApi {
             let prices: Vec<ProviderPrice> = match prices_response {
                 Ok(res) if res.status().is_success() => {
                     let prices_json = res.json::<Value>().await.unwrap_or(Value::Null);
-                    prices_json["data"]
-                        .as_array()
+                    prices_json
+                        .get("data")
+                        .and_then(|v| v.as_array())
                         .into_iter()
                         .flatten()
                         .map(|price| {
@@ -169,8 +175,10 @@ impl ConfiguredProviderProductApi {
                                     }
                                     .to_string(),
                                 ),
-                                billing_period: price["recurring"]["interval"]
-                                    .as_str()
+                                billing_period: price
+                                    .get("recurring")
+                                    .and_then(|r| r.get("interval"))
+                                    .and_then(serde_json::Value::as_str)
                                     .map(str::to_string),
                                 price_metadata,
                             }

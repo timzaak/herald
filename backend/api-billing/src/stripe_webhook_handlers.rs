@@ -1,5 +1,13 @@
 // Handles subscription lifecycle events (checkout.session.completed, customer.subscription.*)
 // and payment events (charge.refunded). All handlers follow the Creem webhook pattern.
+//
+// serde_json::Value indexing (`event["data"]["object"]["id"]`, including the
+// numeric `[0]` form) is panic-free by serde_json's design: a missing key,
+// wrong type, or out-of-bounds index yields `Value::Null`, which the `as_str`
+// / `as_array` chains below map to their absence paths. clippy's
+// indexing_slicing cannot see that contract, so it is silenced file-wide;
+// slice/array/str indexing in this file must still use `.get()`/`.first()`.
+#![allow(clippy::indexing_slicing)]
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -214,12 +222,16 @@ fn normalize_stripe_period(subscription: &Value) -> Option<(DateTime<Utc>, DateT
         .and_then(|v| v.get("data"))
         .and_then(|v| v.as_array());
     if let Some(item_periods) = items.and_then(|arr| collect_item_periods(arr)) {
-        if item_periods.len() == 1 {
-            return validate_optional_period(item_periods[0]);
+        if let [only] = item_periods.as_slice() {
+            return validate_optional_period(*only);
         }
         // Multiple items: require unanimous period. Any divergence means we
         // cannot uniquely identify the points entitlement's item → P0 None.
-        let first = &item_periods[0];
+        // collect_item_periods returns None instead of an empty vec, so a
+        // first element always exists here.
+        let first = item_periods
+            .first()
+            .expect("collect_item_periods never yields an empty Some");
         if item_periods
             .iter()
             .all(|p| p.0 == first.0 && p.1 == first.1)
@@ -391,12 +403,12 @@ fn normalize_stripe_invoice_period(invoice: &Value) -> Option<(DateTime<Utc>, Da
     if line_periods.is_empty() {
         return None;
     }
-    if line_periods.len() == 1 {
-        return Some(line_periods[0]);
+    if let [only] = line_periods.as_slice() {
+        return Some(*only);
     }
+    let first = *line_periods.first()?;
     // Multiple lines: require unanimous period. Any divergence means we cannot
     // uniquely identify the points entitlement's line → P0 None.
-    let first = line_periods[0];
     if line_periods
         .iter()
         .all(|p| p.0 == first.0 && p.1 == first.1)
@@ -1607,8 +1619,10 @@ async fn handle_checkout_session_async_failed(
         ));
     }
 
-    // Eager strategy path: attempt was already Succeeded — must revoke points
-    let attempt = attempt.unwrap();
+    // Eager strategy path: attempt was already Succeeded — must revoke points.
+    // Infallible: `needs_revocation` is only true when `attempt` is Some, and
+    // the !needs_revocation branch returned above.
+    let attempt = attempt.expect("needs_revocation implies attempt is Some");
     let mode_str = object["mode"].as_str();
     let billing_type_override = mode_str.and_then(|mode| match mode {
         "payment" => Some(BillingType::OneTime),
@@ -1648,7 +1662,14 @@ async fn handle_checkout_session_async_failed(
                 )
                 .await?;
             one_time_result.ledger_ids.extend(revoked.ledger_ids);
-            one_time_result.total_revoked += revoked.total_revoked;
+            one_time_result.total_revoked = one_time_result
+                .total_revoked
+                .checked_add(revoked.total_revoked)
+                .ok_or_else(|| {
+                    CoreError::InternalServerError(
+                        "points revocation total overflowed i64".to_string(),
+                    )
+                })?;
             one_time_result.revoked_at = revoked.revoked_at;
         }
 
@@ -1808,7 +1829,8 @@ async fn handle_checkout_session_async_failed(
     let original_points = ledger.as_ref().map(|l| l.granted_amount).unwrap_or(0);
 
     if revocation_result.total_revoked < original_points {
-        let debt_amount = original_points - revocation_result.total_revoked;
+        // Guarded by the `< original_points` branch above; saturating pins it.
+        let debt_amount = original_points.saturating_sub(revocation_result.total_revoked);
         // Resolve ledger_id: prefer the revocation result, fall back to the ledger query above.
         // This handles the case where all credits were already consumed (no ledger entries to revoke).
         let ledger_id = revocation_result
@@ -2232,9 +2254,11 @@ async fn handle_subscription_updated(
 
         // See handle_subscription_created: Stripe may omit current_period_end on
         // events fired while the subscription is incomplete; fall back to +30 days.
-        let period_end = payload
-            .current_period_end
-            .unwrap_or_else(|| Utc::now() + ChronoDuration::days(30));
+        let period_end = payload.current_period_end.unwrap_or_else(|| {
+            Utc::now()
+                .checked_add_signed(ChronoDuration::days(30))
+                .expect("now + 30 days fits the DateTime range")
+        });
 
         app_state
             .subscription_service
@@ -3997,7 +4021,8 @@ async fn process_stripe_event_with_retries(
                     error = %e,
                     "Stripe webhook handler failed with transient error, retrying"
                 );
-                tokio::time::sleep(Duration::from_millis(100 * attempt as u64)).await;
+                tokio::time::sleep(Duration::from_millis(100u64.saturating_mul(attempt as u64)))
+                    .await;
             }
             Err(e) => return Err(e),
         }

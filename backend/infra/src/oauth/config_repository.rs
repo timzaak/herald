@@ -48,7 +48,7 @@ impl PostgresOAuthConfigRepository {
             CoreError::BadRequest(format!("Invalid provider type: {}", provider_type))
         })?;
 
-        // Audit F-18: the client_secret column is sealed at rest — unseal on
+        // The client_secret column is sealed at rest — unseal on
         // the way out. Legacy plaintext rows pass through unchanged (compat
         // read across the deploy window).
         let client_secret = unseal_secret_or_passthrough(&client_secret);
@@ -241,7 +241,7 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
             .bind(&config.realm_id)
             .bind(config.provider_type.as_str())
             .bind(&config.client_id)
-            // Audit F-18: sealed at rest. Unsealing errors here mean the
+            // Sealed at rest. Unsealing errors here mean the
             // process-global KEK is missing — fail the write instead of
             // silently storing plaintext.
             .bind(seal_secret(&config.client_secret).map_err(|e| {
@@ -284,7 +284,7 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
             herald_domain::oauth::entities::validate_scopes(&stored.provider_type, new_scopes)?;
         }
 
-        // Audit F-18: seal a newly provided client_secret at rest; None keeps
+        // Seal a newly provided client_secret at rest; None keeps
         // the stored (already sealed) value via COALESCE.
         let sealed_secret = request
             .client_secret

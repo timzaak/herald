@@ -58,7 +58,7 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 2) Confirm email — the row stores only the digest (audit F-17); read
+    // 2) Confirm email — the row stores only the digest; read
     // the raw code from the non-production debug echo.
     let code: String = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,
@@ -165,7 +165,7 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 2) Confirm email — the row stores only the digest (audit F-17); read
+    // 2) Confirm email — the row stores only the digest; read
     // the raw code from the non-production debug echo.
     let code: String = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,
@@ -275,7 +275,7 @@ async fn test_change_password_success(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 2) Confirm email — the row stores only the digest (audit F-17); read
+    // 2) Confirm email — the row stores only the digest; read
     // the raw code from the non-production debug echo.
     let code: String = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,

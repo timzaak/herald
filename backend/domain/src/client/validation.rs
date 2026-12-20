@@ -77,7 +77,7 @@ pub fn validate_icon_url(url: Option<&String>) -> Result<(), CoreError> {
 /// - Only `http` and `https` schemes are allowed
 /// - Outside development, plain `http` is allowed only for loopback hosts
 ///   (RFC 8252 §7.3 — native-app redirects): an `http` web redirect would
-///   leak the authorization code in cleartext (audit F-08 — the
+///   leak the authorization code in cleartext (the
 ///   `_is_development` flag was previously ignored and http passed
 ///   unconditionally)
 pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), CoreError> {
@@ -124,7 +124,19 @@ pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), Core
 /// and `[::1]` may redirect over plain http even in production.
 fn is_loopback_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    host == "localhost" || host.starts_with("127.") || host == "::1" || host == "[::1]"
+    host == "localhost" || host == "::1" || host == "[::1]" || is_127_loopback_literal(&host)
+}
+
+/// Anchored match of a full dotted-quad IPv4 literal in 127.0.0.0/8 — the
+/// same guard the Node SDK expresses as `/^127\.\d+\.\d+\.\d+$/`. An
+/// unanchored `starts_with("127.")` would classify look-alike DNS names
+/// such as `127.0.0.1.evil.com` as loopback and let a redirect URI hand
+/// the authorization code to a non-loopback host over plaintext http.
+fn is_127_loopback_literal(host: &str) -> bool {
+    let mut octets = host.split('.');
+    let first = octets.next();
+    let rest: Vec<&str> = octets.collect();
+    first == Some("127") && rest.len() == 3 && rest.iter().all(|octet| octet.parse::<u8>().is_ok())
 }
 
 /// Validates a list of redirect URIs
@@ -200,13 +212,18 @@ mod tests {
 
     #[test]
     fn test_validate_redirect_uri_http_allowed_in_production() {
-        // Audit F-08: production allows plain http only for loopback hosts
+        // Production allows plain http only for loopback hosts
         // (RFC 8252 §7.3); any other http redirect leaks the authorization
         // code in cleartext and must be rejected.
         assert!(validate_redirect_uri("http://127.0.0.1:3218/api/auth/callback", false).is_ok());
         assert!(validate_redirect_uri("http://localhost:9000/callback", false).is_ok());
         assert!(validate_redirect_uri("http://example.com/callback", false).is_err());
         assert!(validate_redirect_uri("http://intranet.corp/callback", false).is_err());
+        // Loopback matching must be anchored to full IP literals: a "127."
+        // prefix alone would admit look-alike DNS names that resolve to
+        // non-loopback hosts, re-opening the cleartext-code leak.
+        assert!(validate_redirect_uri("http://127.0.0.1.evil.com/callback", false).is_err());
+        assert!(validate_redirect_uri("http://127.evil.com/callback", false).is_err());
     }
 
     #[test]

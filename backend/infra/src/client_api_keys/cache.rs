@@ -95,6 +95,22 @@ impl TryFrom<ApiKeyCacheValue> for ClientApiKey {
     }
 }
 
+impl ApiKeyCacheValue {
+    /// Flip a row's cache value into a disabled-key tombstone.
+    ///
+    /// Built from the row's own value so the tombstone keeps carrying the
+    /// row's realm_id/id — `delete_by_realm` matches cache entries on them
+    /// to sweep stale rows — with `enabled` cleared so a cache hit fails
+    /// fast instead of resurrecting a deleted/disabled key. Admin paths
+    /// write the result back with a last-writer-wins
+    /// `ApiKeyCache::set`, which racing `set_if_absent` auth writes
+    /// cannot clobber.
+    pub fn disabled(mut self) -> Self {
+        self.enabled = false;
+        self
+    }
+}
+
 /// Redis cache service for client API keys
 ///
 /// # Performance
@@ -133,7 +149,10 @@ pub struct ApiKeyCache {
     redis: Arc<RedisConnectionManager>,
 }
 
-/// TTL with the ±10s anti-stampede jitter shared by every cache write path.
+/// TTL with the anti-stampede jitter shared by every cache write path.
+/// The jitter spans +0..+9 seconds (never negative: the expression's
+/// negative half is clamped away on u64), so entries still de-synchronize
+/// their expiry — just over a narrower band than a full ±10s spread.
 fn jittered_ttl(ttl: u64) -> u64 {
     let jitter = (rand::random::<u64>() % 20).saturating_sub(10);
     ttl.saturating_add(jitter)
@@ -219,7 +238,7 @@ impl ApiKeyCache {
         Ok(())
     }
 
-    /// Set the API key in cache only when no entry exists (audit F-12).
+    /// Set the API key in cache only when no entry exists.
     ///
     /// WHY the auth path must not overwrite: a validation request can read the
     /// DB row before an admin commits a disable/rotate and land its cache
@@ -259,24 +278,6 @@ impl ApiKeyCache {
             .await?;
 
         Ok(())
-    }
-
-    /// Overwrite the cached entry with post-administration truth (audit F-12).
-    ///
-    /// Replaces the old delete-then-pray invalidation: a plain DELETE followed
-    /// by a racing validation request's cache write resurrected the stale
-    /// state. Writing the new state (disabled/expired tombstone for
-    /// delete/rotate, fresh row state for update) keeps the entry present —
-    /// so racing `set_if_absent` writes are rejected — AND encodes the truth
-    /// a cache hit must see. The tombstone value must carry the row's
-    /// realm_id/id so `delete_by_realm` keeps working.
-    pub async fn overwrite(
-        &self,
-        api_key_plaintext: &str,
-        value: &ApiKeyCacheValue,
-        ttl: u64,
-    ) -> Result<(), RedisError> {
-        self.set(api_key_plaintext, value, ttl).await
     }
 
     /// Delete API key from cache
@@ -344,7 +345,7 @@ impl ApiKeyCache {
             .map_err(|e| RedisError::CommandFailed(format!("SCAN error: {}", e)))?;
 
         // Check and delete matching keys
-        let mut deleted_count = 0;
+        let mut deleted_count: usize = 0;
         for key in keys {
             // Get cached value to check realm_id
             let value_bytes: Option<Vec<u8>> = conn.get(&key).await?;
@@ -354,7 +355,7 @@ impl ApiKeyCache {
 
             if should_delete {
                 let _: () = conn.del(&key).await?;
-                deleted_count += 1;
+                deleted_count = deleted_count.saturating_add(1);
             }
         }
 

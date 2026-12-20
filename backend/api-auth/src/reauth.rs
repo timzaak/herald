@@ -349,7 +349,9 @@ pub async fn verify_reauth(
         client_app_id: context.client_app_id,
         user_id: user.id.to_string(),
         target_operation: target,
-        expires_at: Utc::now() + Duration::seconds(REAUTH_TTL_SECONDS as i64),
+        expires_at: Utc::now()
+            .checked_add_signed(Duration::seconds(REAUTH_TTL_SECONDS as i64))
+            .expect("TTL offsets are far inside the DateTime range"),
         consumed: false,
     };
     let token = RedisReauthStore::new(state.redis_manager.clone())

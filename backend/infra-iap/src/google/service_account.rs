@@ -88,7 +88,11 @@ impl GoogleServiceAccountAuth {
         {
             let cache = self.cached.lock().await;
             if let Some(token) = cache.as_ref()
-                && token.expires_at > Utc::now() + Duration::seconds(REFRESH_MARGIN_SECONDS)
+                // An overflowed margin (unreachable for real clocks) simply reads as
+        // "not fresh", which schedules a refresh — the safe direction.
+        && Utc::now()
+            .checked_add_signed(Duration::seconds(REFRESH_MARGIN_SECONDS))
+            .is_none_or(|margin| token.expires_at > margin)
             {
                 return Ok(token.token.clone());
             }
@@ -101,7 +105,9 @@ impl GoogleServiceAccountAuth {
         let mut cache = self.cached.lock().await;
         *cache = Some(CachedToken {
             token: token.access_token.clone(),
-            expires_at: Utc::now() + Duration::seconds(token.expires_in as i64),
+            expires_at: Utc::now()
+                .checked_add_signed(Duration::seconds(token.expires_in as i64))
+                .expect("token TTL fits the DateTime range"),
         });
         Ok(token.access_token)
     }
@@ -116,7 +122,10 @@ impl GoogleServiceAccountAuth {
             scope: scope.to_string(),
             aud: self.token_uri.clone(),
             iat: now.timestamp(),
-            exp: (now + Duration::seconds(3600)).timestamp(),
+            exp: now
+                .checked_add_signed(Duration::seconds(3600))
+                .expect("now + 1h fits the DateTime range")
+                .timestamp(),
         };
         let header = Header::new(Algorithm::RS256);
         // Google does not require a `kid` for service-account JWTs (the key is

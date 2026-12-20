@@ -134,19 +134,19 @@ impl AdminUserRepository for PostgresAdminUserRepository {
         // Update account fields if provided
         if email.is_some() || status.is_some() {
             let mut query = String::from("UPDATE account SET updated_at = NOW()");
-            let mut param_count = 0;
+            let mut param_count: usize = 0;
 
             if email.is_some() {
-                param_count += 1;
+                param_count = param_count.saturating_add(1);
                 query.push_str(&format!(", email = ${}", param_count));
             }
 
             if status.is_some() {
-                param_count += 1;
+                param_count = param_count.saturating_add(1);
                 query.push_str(&format!(", status = ${}", param_count));
             }
 
-            param_count += 1;
+            param_count = param_count.saturating_add(1);
             query.push_str(&format!(" WHERE id = ${}", param_count));
 
             let mut query_builder = sqlx::query(&query);
@@ -1028,7 +1028,7 @@ impl UserRoleRepository for PostgresUserRoleRepository {
         let placeholders = api_key_ids
             .iter()
             .enumerate()
-            .map(|(i, _)| format!("${}", i + 1))
+            .map(|(i, _)| format!("${}", i.saturating_add(1)))
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -1095,7 +1095,7 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
         let placeholders = role_ids
             .iter()
             .enumerate()
-            .map(|(i, _)| format!("${}", i + 2))
+            .map(|(i, _)| format!("${}", i.saturating_add(2)))
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -1213,7 +1213,7 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
         let placeholders = role_ids
             .iter()
             .enumerate()
-            .map(|(i, _)| format!("${}", i + 1))
+            .map(|(i, _)| format!("${}", i.saturating_add(1)))
             .collect::<Vec<_>>()
             .join(", ");
 

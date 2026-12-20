@@ -256,8 +256,7 @@ impl ApiConfig {
     /// Fail closed on an unrecognized `app_env` spelling: the value is a
     /// tri-state switch for every production-only security gate, and a typo
     /// ("staging", "production " with whitespace) would silently run the
-    /// deployment with all gates disabled (audit run-2:
-    /// config.app-env-unrecognized-value-fail-open-gates).
+    /// deployment with all gates disabled.
     pub fn validate_app_env(&self) -> anyhow::Result<()> {
         // NOTE: the RAW value is checked — `is_production` classifies the raw
         // string, so accepting a trimmed spelling here (e.g. "production ")
@@ -545,7 +544,6 @@ cname_target = "custom.localhost"
     /// User Story: Technical invariant — the production-only security gates
     /// key on the shared `is_production` predicate, which recognizes the
     /// "prod" alias exactly like the Turnstile test-secret gate.
-    /// Covers: audit run-1 `config.app-env-exact-string-predicate-prod-alias`.
     ///
     /// WHY: every gate used to compare the exact string `app_env ==
     /// "production"`, so a deployment spelled "prod" silently skipped secret

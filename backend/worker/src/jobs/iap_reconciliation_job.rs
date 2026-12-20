@@ -173,9 +173,13 @@ impl IapReconciliationJob {
                     Ok(Some(client)) => {
                         match self.compensate_apple(realm, &client).await {
                             Ok(apple_stats) => {
-                                stats.apple_notifications_fetched += apple_stats.fetched;
-                                stats.apple_replayed += apple_stats.replayed;
-                                stats.apple_failed += apple_stats.failed;
+                                stats.apple_notifications_fetched = stats
+                                    .apple_notifications_fetched
+                                    .saturating_add(apple_stats.fetched);
+                                stats.apple_replayed =
+                                    stats.apple_replayed.saturating_add(apple_stats.replayed);
+                                stats.apple_failed =
+                                    stats.apple_failed.saturating_add(apple_stats.failed);
                             }
                             Err(e) => {
                                 // Realm-level failure (e.g. Apple API fully
@@ -190,10 +194,17 @@ impl IapReconciliationJob {
                         }
                         match self.poll_apple_subscription_statuses(realm, &client).await {
                             Ok(status_stats) => {
-                                stats.apple_status_polled += status_stats.polled;
-                                stats.apple_drift_detected += status_stats.drift_detected;
-                                stats.apple_drift_replayed += status_stats.replayed;
-                                stats.apple_failed += status_stats.failed;
+                                stats.apple_status_polled = stats
+                                    .apple_status_polled
+                                    .saturating_add(status_stats.polled);
+                                stats.apple_drift_detected = stats
+                                    .apple_drift_detected
+                                    .saturating_add(status_stats.drift_detected);
+                                stats.apple_drift_replayed = stats
+                                    .apple_drift_replayed
+                                    .saturating_add(status_stats.replayed);
+                                stats.apple_failed =
+                                    stats.apple_failed.saturating_add(status_stats.failed);
                             }
                             Err(e) => {
                                 error!(
@@ -218,10 +229,16 @@ impl IapReconciliationJob {
             if realm.has_google {
                 match self.poll_google_lifecycle(realm).await {
                     Ok(google_stats) => {
-                        stats.google_tokens_polled += google_stats.tokens_polled;
-                        stats.google_replayed += google_stats.replayed;
-                        stats.google_voided_fetched += google_stats.voided_fetched;
-                        stats.google_failed += google_stats.failed;
+                        stats.google_tokens_polled = stats
+                            .google_tokens_polled
+                            .saturating_add(google_stats.tokens_polled);
+                        stats.google_replayed =
+                            stats.google_replayed.saturating_add(google_stats.replayed);
+                        stats.google_voided_fetched = stats
+                            .google_voided_fetched
+                            .saturating_add(google_stats.voided_fetched);
+                        stats.google_failed =
+                            stats.google_failed.saturating_add(google_stats.failed);
                     }
                     Err(e) => {
                         error!(
@@ -291,14 +308,13 @@ impl IapReconciliationJob {
                     }
                 }
                 ("apple", "key_id") => entry.apple_creds.key_id = value_nonempty.map(Into::into),
-                // Audit F-18: private-key rows are sealed at rest — unseal on
+                // Private-key rows are sealed at rest — unseal on
                 // the way out; legacy plaintext rows pass through unchanged.
                 ("apple", "private_key_p8") => {
                     entry.apple_creds.private_key_p8 = value_nonempty.map(|value| {
                         herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
-                            &value,
+                            value,
                         )
-                        .into()
                     })
                 }
                 ("apple", "environment") => {
@@ -313,9 +329,8 @@ impl IapReconciliationJob {
                 ("google", "service_account_json") => {
                     entry.google_creds.service_account_json = value_nonempty.map(|value| {
                         herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
-                            &value,
+                            value,
                         )
-                        .into()
                     });
                     if value_nonempty.is_some() {
                         entry.has_google = true;
@@ -346,7 +361,12 @@ impl IapReconciliationJob {
         let mut stats = AppleCompStats::default();
 
         let now = Utc::now();
-        let start = now - Duration::seconds(self.apple_interval_secs * LOOKBACK_OVERLAP_FACTOR);
+        let start = now
+            .checked_sub_signed(Duration::seconds(
+                self.apple_interval_secs
+                    .saturating_mul(LOOKBACK_OVERLAP_FACTOR),
+            ))
+            .expect("interval lookback is far inside DateTime's range");
         let request = NotificationHistoryRequest {
             start_date: Some(start),
             end_date: Some(now),
@@ -390,11 +410,12 @@ impl IapReconciliationJob {
                 }
             };
 
-            stats.fetched += page
-                .notification_history
-                .as_ref()
-                .map(Vec::len)
-                .unwrap_or(0);
+            stats.fetched = stats.fetched.saturating_add(
+                page.notification_history
+                    .as_ref()
+                    .map(Vec::len)
+                    .unwrap_or(0),
+            );
 
             if let Some(items) = page.notification_history.as_deref() {
                 for item in items {
@@ -405,7 +426,7 @@ impl IapReconciliationJob {
                     let signed_payload = match item.signed_payload.as_deref() {
                         Some(s) if !s.is_empty() => s,
                         _ => {
-                            stats.failed += 1;
+                            stats.failed = stats.failed.saturating_add(1);
                             warn!(
                                 realm_id = %realm.realm_id,
                                 "Apple notification history item missing signedPayload — skipping"
@@ -425,10 +446,10 @@ impl IapReconciliationJob {
                         .await
                     {
                         Ok(()) => {
-                            stats.replayed += 1;
+                            stats.replayed = stats.replayed.saturating_add(1);
                         }
                         Err(e) => {
-                            stats.failed += 1;
+                            stats.failed = stats.failed.saturating_add(1);
                             warn!(
                                 realm_id = %realm.realm_id,
                                 error = %e,
@@ -488,7 +509,7 @@ impl IapReconciliationJob {
         .await?;
 
         for (original_transaction_id, local_status) in subs {
-            stats.polled += 1;
+            stats.polled = stats.polled.saturating_add(1);
 
             // Same panic guard as the history sweep: a malformed realm `.p8`
             // panics inside the library's ES256 JWT minting.
@@ -500,7 +521,7 @@ impl IapReconciliationJob {
             {
                 Ok(Ok(response)) => response,
                 Ok(Err(e)) => {
-                    stats.failed += 1;
+                    stats.failed = stats.failed.saturating_add(1);
                     warn!(
                         realm_id = %realm.realm_id,
                         original_transaction_id = %original_transaction_id,
@@ -510,7 +531,7 @@ impl IapReconciliationJob {
                     continue;
                 }
                 Err(panic_payload) => {
-                    stats.failed += 1;
+                    stats.failed = stats.failed.saturating_add(1);
                     warn!(
                         realm_id = %realm.realm_id,
                         panic = %panic_payload_downcast(&panic_payload),
@@ -533,7 +554,7 @@ impl IapReconciliationJob {
                 })
                 .and_then(|txn| txn.status.clone());
             let Some(apple_status) = apple_status else {
-                stats.failed += 1;
+                stats.failed = stats.failed.saturating_add(1);
                 warn!(
                     realm_id = %realm.realm_id,
                     original_transaction_id = %original_transaction_id,
@@ -548,7 +569,7 @@ impl IapReconciliationJob {
                 continue;
             }
 
-            stats.drift_detected += 1;
+            stats.drift_detected = stats.drift_detected.saturating_add(1);
             warn!(
                 realm_id = %realm.realm_id,
                 original_transaction_id = %original_transaction_id,
@@ -560,7 +581,12 @@ impl IapReconciliationJob {
             // Targeted history pull for THIS transaction, including
             // notifications Apple considers delivered.
             let now = Utc::now();
-            let start = now - Duration::seconds(self.apple_interval_secs * LOOKBACK_OVERLAP_FACTOR);
+            let start = now
+                .checked_sub_signed(Duration::seconds(
+                    self.apple_interval_secs
+                        .saturating_mul(LOOKBACK_OVERLAP_FACTOR),
+                ))
+                .expect("interval lookback is far inside DateTime's range");
             let request = NotificationHistoryRequest {
                 start_date: Some(start),
                 end_date: Some(now),
@@ -579,7 +605,7 @@ impl IapReconciliationJob {
                 let page: NotificationHistoryResponse = match page_result {
                     Ok(Ok(page)) => page,
                     Ok(Err(e)) => {
-                        stats.failed += 1;
+                        stats.failed = stats.failed.saturating_add(1);
                         warn!(
                             realm_id = %realm.realm_id,
                             original_transaction_id = %original_transaction_id,
@@ -589,7 +615,7 @@ impl IapReconciliationJob {
                         break;
                     }
                     Err(panic_payload) => {
-                        stats.failed += 1;
+                        stats.failed = stats.failed.saturating_add(1);
                         warn!(
                             realm_id = %realm.realm_id,
                             panic = %panic_payload_downcast(&panic_payload),
@@ -616,7 +642,7 @@ impl IapReconciliationJob {
                     let signed_payload = match item.signed_payload.as_deref() {
                         Some(s) if !s.is_empty() => s,
                         _ => {
-                            stats.failed += 1;
+                            stats.failed = stats.failed.saturating_add(1);
                             warn!(
                                 realm_id = %realm.realm_id,
                                 "Targeted Apple history item missing signedPayload — skipping"
@@ -630,9 +656,9 @@ impl IapReconciliationJob {
                         .reprocess_event(&realm.realm_id, "apple", "", &payload)
                         .await
                     {
-                        Ok(()) => stats.replayed += 1,
+                        Ok(()) => stats.replayed = stats.replayed.saturating_add(1),
                         Err(e) => {
-                            stats.failed += 1;
+                            stats.failed = stats.failed.saturating_add(1);
                             warn!(
                                 realm_id = %realm.realm_id,
                                 error = %e,
@@ -690,7 +716,7 @@ impl IapReconciliationJob {
             }
 
             for sub in &subs {
-                stats.tokens_polled += 1;
+                stats.tokens_polled = stats.tokens_polled.saturating_add(1);
                 let token = &sub.external_subscription_id;
                 match client.get_subscription(&auth, &package_name, token).await {
                     Ok(purchase) => {
@@ -702,9 +728,9 @@ impl IapReconciliationJob {
                                 .reprocess_event(&realm.realm_id, "google", &event_type, &payload)
                                 .await
                             {
-                                Ok(()) => stats.replayed += 1,
+                                Ok(()) => stats.replayed = stats.replayed.saturating_add(1),
                                 Err(e) => {
-                                    stats.failed += 1;
+                                    stats.failed = stats.failed.saturating_add(1);
                                     warn!(
                                         realm_id = %realm.realm_id,
                                         error = %e,
@@ -724,9 +750,9 @@ impl IapReconciliationJob {
                             .reprocess_event(&realm.realm_id, "google", &event_type, &payload)
                             .await
                         {
-                            Ok(()) => stats.replayed += 1,
+                            Ok(()) => stats.replayed = stats.replayed.saturating_add(1),
                             Err(e) => {
-                                stats.failed += 1;
+                                stats.failed = stats.failed.saturating_add(1);
                                 warn!(
                                     realm_id = %realm.realm_id,
                                     error = %e,
@@ -736,7 +762,7 @@ impl IapReconciliationJob {
                         }
                     }
                     Err(e) => {
-                        stats.failed += 1;
+                        stats.failed = stats.failed.saturating_add(1);
                         warn!(
                             realm_id = %realm.realm_id,
                             error = %e,
@@ -749,11 +775,15 @@ impl IapReconciliationJob {
             if subs.len() < GOOGLE_SUBSCRIPTIONS_PAGE_SIZE as usize {
                 break;
             }
-            page += 1;
+            page = page.saturating_add(1);
         }
 
         let lookback_secs = self.google_interval_secs.max(GOOGLE_VOIDED_LOOKBACK_SECS);
-        let since = Utc::now() - Duration::seconds(lookback_secs * LOOKBACK_OVERLAP_FACTOR);
+        let since = Utc::now()
+            .checked_sub_signed(Duration::seconds(
+                lookback_secs.saturating_mul(LOOKBACK_OVERLAP_FACTOR),
+            ))
+            .expect("lookback is far inside DateTime's range");
 
         let mut page_token = String::new();
         for _ in 0..GOOGLE_VOIDED_MAX_PAGES {
@@ -761,7 +791,9 @@ impl IapReconciliationJob {
                 .list_voided_purchases(&auth, &package_name, &page_token)
                 .await?;
 
-            stats.voided_fetched += list.voided_purchases.len();
+            stats.voided_fetched = stats
+                .voided_fetched
+                .saturating_add(list.voided_purchases.len());
 
             for voided in &list.voided_purchases {
                 // Time-window filter: Google returns the full historical
@@ -789,9 +821,9 @@ impl IapReconciliationJob {
                     .reprocess_event(&realm.realm_id, "google", "subscription.refund", &payload)
                     .await
                 {
-                    Ok(()) => stats.replayed += 1,
+                    Ok(()) => stats.replayed = stats.replayed.saturating_add(1),
                     Err(e) => {
-                        stats.failed += 1;
+                        stats.failed = stats.failed.saturating_add(1);
                         warn!(
                             realm_id = %realm.realm_id,
                             error = %e,
@@ -1153,7 +1185,7 @@ async fn sqlx_client_list_active_google_subscriptions(
     page: u64,
     page_size: u64,
 ) -> anyhow::Result<(Vec<StoredGoogleSubscription>, u64)> {
-    let offset = page.saturating_sub(1) * page_size;
+    let offset = page.saturating_sub(1).saturating_mul(page_size);
     let rows: Vec<ActiveGoogleSubscriptionRow> = sqlx::query_as(
         r#"
         SELECT external_subscription_id,

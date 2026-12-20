@@ -26,3 +26,6 @@ sha2 = { workspace = true }
 chrono = { workspace = true }
 url = { workspace = true }
 tokio = { workspace = true }
+
+[lints]
+workspace = true

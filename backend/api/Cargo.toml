@@ -16,9 +16,6 @@ default = []
 tokio-console = ["dep:console-subscriber"]
 cpu-profiling = ["dep:pprof"]
 
-[lints.clippy]
-too_many_arguments = "allow"
-
 [dependencies]
 herald-core = { path = "../core" }
 herald-api-base = { path = "../api-base" }
@@ -114,3 +111,6 @@ rmcp = { workspace = true, features = ["transport-streamable-http-client", "tran
 # reqwest is 0.12. Renamed dep gives the tests the same reqwest copy rmcp
 # uses (feature set mirrors rmcp's own [dependencies.reqwest]).
 rmcp-test-reqwest = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream"] }
+
+[lints]
+workspace = true

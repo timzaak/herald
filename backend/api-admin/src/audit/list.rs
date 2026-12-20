@@ -71,7 +71,7 @@ pub async fn list_audit_events(
                     }
                     NaiveDate::parse_from_str(s, "%Y-%m-%d")
                         .ok()
-                        .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
+                        .map(|d| d.and_hms_opt(0, 0, 0).expect("midnight is always valid").and_utc())
                         .map(Some)
                         .ok_or_else(|| {
                             ApiError::bad_request(

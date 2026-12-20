@@ -45,7 +45,7 @@ pub const MCP_RATE_LIMIT: RateLimitConfig = RateLimitConfig {
     enforce_in_dev: true,
 };
 
-/// Audit F-10: per-IP cap enforced BEFORE authentication. The transport's
+/// Per-IP cap enforced BEFORE authentication. The transport's
 /// pre-auth path does two DB reads per request (realm lookup + canonical
 /// origin resolution) — the same cost rationale the sibling OAuth endpoints
 /// cite for their per-IP caps. 120/60s = 2× the per-user quota, so a single
@@ -252,7 +252,7 @@ pub async fn mcp_oauth_auth_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    // Audit F-10: per-IP cap BEFORE any DB work — the pre-auth path costs two
+    // Per-IP cap BEFORE any DB work — the pre-auth path costs two
     // reads (realm lookup + canonical origin) and must not be probed at
     // scale. Extracted via the shared ClientIp resolver so trusted-proxy
     // handling matches every other endpoint.
@@ -269,12 +269,21 @@ pub async fn mcp_oauth_auth_middleware(
     )
     .await
     {
-        warn!(ip = %ip, error = %e, "MCP transport per-IP rate limit exceeded");
-        return plain_json_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "Too many requests. Please retry later.",
-        );
+        // Only a genuine limit rejection becomes a 429; an infrastructure
+        // failure (e.g. Redis down maps to ApiError::internal) keeps its
+        // real status — same semantics as the per-user block below and
+        // every `rate_limit_hit(...)?` call site, so monitoring does not
+        // read an outage as throttling.
+        if e.status() == StatusCode::TOO_MANY_REQUESTS {
+            warn!(ip = %ip, error = %e, "MCP transport per-IP rate limit exceeded");
+            return plain_json_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                "Too many requests. Please retry later.",
+            );
+        }
+        warn!(ip = %ip, error = %e, "MCP transport per-IP rate limit check failed");
+        return e.into_response();
     }
 
     let Some(realm_id) = realm_from_path(req.uri().path()) else {

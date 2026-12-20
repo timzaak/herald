@@ -459,7 +459,7 @@ impl HeraldMcpService {
                 actor_id: input.actor_id,
                 start_time,
                 end_time,
-                page: page - 1,
+                page: page.saturating_sub(1),
                 page_size,
             };
 

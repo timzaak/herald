@@ -310,13 +310,27 @@ impl PostgresPointsRepository {
         remaining_amount: i64,
         refund_amount: i64,
         original_payment_amount: i64,
-    ) -> i64 {
-        let rounded = (i128::from(granted_amount) * i128::from(refund_amount)
-            + i128::from(original_payment_amount) / 2)
-            / i128::from(original_payment_amount);
-        i64::try_from(rounded)
+    ) -> Result<i64, CoreError> {
+        if original_payment_amount <= 0 {
+            // Proration needs a payment to pro-rate against; anything else is
+            // corrupted refund data and must abort the refund, not guess.
+            return Err(CoreError::InternalServerError(format!(
+                "refund proration called with non-positive payment amount {original_payment_amount}"
+            )));
+        }
+        // i128 headroom: the product of two i64 values needs at most 126 bits
+        // and the divisor is guarded positive above, so every op below is
+        // exact for all representable inputs.
+        let divisor = i128::from(original_payment_amount);
+        let scaled = i128::from(granted_amount)
+            .saturating_mul(i128::from(refund_amount))
+            .saturating_add(divisor / 2);
+        let rounded = scaled
+            .checked_div(divisor)
+            .expect("divisor is guarded positive at the top of this function");
+        Ok(i64::try_from(rounded)
             .unwrap_or(i64::MAX)
-            .min(remaining_amount)
+            .min(remaining_amount))
     }
 
     pub fn new(db: Arc<DatabaseConnection>, pool: PgPool) -> Self {
@@ -851,7 +865,9 @@ impl PostgresPointsRepository {
                 ledger_index: index,
                 amount: take,
             });
-            remaining -= take;
+            // take = min(positive, remaining) <= remaining on every iteration,
+            // so the subtraction cannot underflow; saturating pins that proof.
+            remaining = remaining.saturating_sub(take);
         }
         let fully_covers = remaining <= 0;
         ConsumePlan {
@@ -1126,9 +1142,11 @@ impl PostgresPointsRepository {
         let free_spend = free_spendable.max(0);
         // Priority: subscription_credit first, free_periodic_credit 补足.
         let sub_part = window_part.min(sub_spendable);
-        let remaining_after_sub = window_part - sub_part;
+        // sub_part = min(window_part, spendable >= 0) <= window_part on both
+        // sign regimes, so the saturating subtraction is overflow-free.
+        let remaining_after_sub = window_part.saturating_sub(sub_part);
         let free_part = remaining_after_sub.min(free_spend);
-        let window_remainder = window_part - sub_part - free_part;
+        let window_remainder = remaining_after_sub.saturating_sub(free_part);
         WindowCreditSplit {
             sub_part,
             free_part,
@@ -1233,7 +1251,9 @@ impl PostgresPointsRepository {
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
-                let remaining = window.limit - used;
+                // used comes from an SQL SUM that may include negative refund
+                // rows; saturating mirrors the defensive .max(0) clamp below.
+                let remaining = window.limit.saturating_sub(used);
                 tightest = Some(tightest.map_or(remaining, |t| t.min(remaining)));
             }
         }
@@ -1253,11 +1273,14 @@ impl PostgresPointsRepository {
         let mut topup = Some(0i64);
         let mut subscription = Some(0i64);
         for (credit_type, amount) in derived {
-            total += amount;
+            // These are audit snapshots, not spendable figures; a pinned
+            // MAX snapshot is at least monotone-visible where a wrapped
+            // negative would read as a valid negative balance.
+            total = total.saturating_add(*amount);
             match credit_type {
-                CreditType::TopupCredit => topup = Some(topup.unwrap_or(0) + amount),
+                CreditType::TopupCredit => topup = Some(topup.unwrap_or(0).saturating_add(*amount)),
                 CreditType::SubscriptionCredit => {
-                    subscription = Some(subscription.unwrap_or(0) + amount)
+                    subscription = Some(subscription.unwrap_or(0).saturating_add(*amount))
                 }
                 _ => {}
             }
@@ -1283,8 +1306,18 @@ impl PostgresPointsRepository {
 
         let (used_amount, revoked_amount, expires_at, status) = match updates {
             LedgerUpdate::Consumption(amount) => {
-                let used_amount = ledger.used_amount + amount;
-                let remaining = ledger.granted_amount - used_amount - ledger.revoked_amount;
+                // Checked: overflow here means the ledger totals are
+                // inconsistent with the requested delta — the same class of
+                // corruption the remaining < 0 guard rejects below.
+                let used_amount = ledger
+                    .used_amount
+                    .checked_add(amount)
+                    .ok_or_else(CoreError::concurrent_modification)?;
+                let remaining = ledger
+                    .granted_amount
+                    .checked_sub(used_amount)
+                    .and_then(|r| r.checked_sub(ledger.revoked_amount))
+                    .ok_or_else(CoreError::concurrent_modification)?;
                 if remaining < 0 {
                     return Err(CoreError::concurrent_modification());
                 }
@@ -1300,8 +1333,16 @@ impl PostgresPointsRepository {
                 )
             }
             LedgerUpdate::Revocation(amount) => {
-                let revoked_amount = ledger.revoked_amount + amount;
-                let remaining = ledger.granted_amount - ledger.used_amount - revoked_amount;
+                // Checked for the same reason as Consumption above.
+                let revoked_amount = ledger
+                    .revoked_amount
+                    .checked_add(amount)
+                    .ok_or_else(CoreError::concurrent_modification)?;
+                let remaining = ledger
+                    .granted_amount
+                    .checked_sub(ledger.used_amount)
+                    .and_then(|r| r.checked_sub(revoked_amount))
+                    .ok_or_else(CoreError::concurrent_modification)?;
                 if remaining < 0 {
                     return Err(CoreError::concurrent_modification());
                 }
@@ -1586,7 +1627,9 @@ impl PostgresPointsRepository {
                 created_at: chrono::Utc::now(),
             };
             Self::create_revocation_record_in_tx(tx, &record).await?;
-            total_revoked += amount_to_revoke;
+            total_revoked = total_revoked
+                .checked_add(amount_to_revoke)
+                .ok_or_else(|| CoreError::overflow_error("totaling revoked points"))?;
             ledger_ids.push(updated_ledger.id);
         }
         Ok((total_revoked, ledger_ids))
@@ -2340,7 +2383,9 @@ impl PostgresPointsRepository {
         let validity_days: i64 = row.get("validity_days");
         let granted_periods: i64 = row.get("granted_periods");
         let max_periods: Option<i64> = row.get("max_periods");
-        let period_number = granted_periods + 1;
+        let period_number = granted_periods
+            .checked_add(1)
+            .ok_or_else(|| CoreError::overflow_error("grant period"))?;
         let expires_at = period_type.calculate_expiration(event.effective_from, validity_days)?;
 
         let ledger = Self::write_rule_ledger_in_tx(
@@ -2791,8 +2836,11 @@ impl PointsRepository for PostgresPointsRepository {
         // oldest / newest row respectively so the view is monotonic.
         // Only analytics columns are aggregated;
         // available balance is derived separately via `compute_available_balance`.
+        let first = rows
+            .first()
+            .expect("rows is non-empty (early return above)");
         let mut agg = PointsWallet {
-            id: rows[0].id,
+            id: first.id,
             user_id,
             realm_id: realm_id.to_string(),
             bucket_id: None,
@@ -2801,14 +2849,21 @@ impl PointsRepository for PostgresPointsRepository {
             total_recharged: 0,
             total_consumed: 0,
             status: WalletStatus::Active,
-            created_at: chrono::DateTime::from(rows[0].created_at),
-            updated_at: chrono::DateTime::from(rows[0].updated_at),
+            created_at: chrono::DateTime::from(first.created_at),
+            updated_at: chrono::DateTime::from(first.updated_at),
         };
         for row in rows {
-            agg.total_recharged += row.total_recharged;
-            agg.total_consumed += row.total_consumed;
-            agg.total_topup_granted += row.total_topup_granted;
-            agg.total_subscription_granted += row.total_subscription_granted;
+            // Analytics aggregates (display-only per the comment above): a
+            // saturated lifetime counter stays readable where a wrapped one
+            // would corrupt the dashboard.
+            agg.total_recharged = agg.total_recharged.saturating_add(row.total_recharged);
+            agg.total_consumed = agg.total_consumed.saturating_add(row.total_consumed);
+            agg.total_topup_granted = agg
+                .total_topup_granted
+                .saturating_add(row.total_topup_granted);
+            agg.total_subscription_granted = agg
+                .total_subscription_granted
+                .saturating_add(row.total_subscription_granted);
             let created = chrono::DateTime::from(row.created_at);
             let updated = chrono::DateTime::from(row.updated_at);
             if created < agg.created_at {
@@ -3024,44 +3079,50 @@ impl PointsRepository for PostgresPointsRepository {
             WHERE t.realm_id = $1
             "#,
         );
+        // Bounded by the fixed filter count below; saturating keeps the query
+        // builder panic-free without pretending the bound can be exceeded.
         let mut param_idx = 2u32;
 
         if filters.user_id.is_some() {
             sql.push_str(&format!(" AND t.user_id = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if filters.bucket_id.is_some() {
             sql.push_str(&format!(" AND t.bucket_id = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if filters.transaction_type.is_some() {
             sql.push_str(&format!(" AND t.type = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if filters.client_app_id.is_some() {
             sql.push_str(&format!(" AND t.client_app_id = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if filters.subscription_id.is_some() {
             sql.push_str(&format!(" AND t.subscription_id = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if !filters.external_ref_id.is_empty() {
             sql.push_str(&format!(" AND t.external_ref_id = ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if filters.start_time.is_some() {
             sql.push_str(&format!(" AND t.created_at >= ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
         if filters.end_time.is_some() {
             sql.push_str(&format!(" AND t.created_at <= ${}", param_idx));
-            param_idx += 1;
+            param_idx = param_idx.saturating_add(1);
         }
 
         sql.push_str(" ORDER BY t.created_at DESC");
-        sql.push_str(&format!(" LIMIT ${} OFFSET ${}", param_idx, param_idx + 1));
-        let offset = (page.saturating_sub(1)) * page_size;
+        sql.push_str(&format!(
+            " LIMIT ${} OFFSET ${}",
+            param_idx,
+            param_idx.saturating_add(1)
+        ));
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
 
         // Bind in the same order as the WHERE clauses were appended, then the
         // trailing LIMIT/OFFSET. Re-evaluating each condition keeps the bind
@@ -3256,7 +3317,7 @@ impl PointsRepository for PostgresPointsRepository {
         // Apply pagination
         let results = query
             .paginate(&*self.db, page_size)
-            .fetch_page(page - 1)
+            .fetch_page(page.saturating_sub(1))
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
@@ -3356,7 +3417,12 @@ impl PointsRepository for PostgresPointsRepository {
 
             let items = query
                 .paginate(&*db, pagination.page_size)
-                .fetch_page((pagination.page - 1) * pagination.page_size)
+                .fetch_page(
+                    pagination
+                        .page
+                        .saturating_sub(1)
+                        .saturating_mul(pagination.page_size),
+                )
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
@@ -3640,8 +3706,12 @@ impl PointsRepository for PostgresPointsRepository {
                 )
                 .await?;
                 // Per-bucket window headroom = subscription + free (each already
-                // clamped ≥ 0 by the helper).
-                window_avail_total += sub_spendable + free_spendable;
+                // clamped ≥ 0 by the helper). Checked: this total feeds
+                // `plan_mixed_consume`'s overspend verdict.
+                window_avail_total = window_avail_total
+                    .checked_add(sub_spendable)
+                    .and_then(|t| t.checked_add(free_spendable))
+                    .ok_or_else(|| CoreError::overflow_error("window availability"))?;
             }
 
             let mixed = plan_mixed_consume(window_avail_total, pool_available, amount);
@@ -3655,7 +3725,7 @@ impl PointsRepository for PostgresPointsRepository {
                 MixedConsumePlan::Insufficient => {
                     return Err(CoreError::insufficient_points(
                         amount,
-                        window_avail_total + pool_available,
+                        window_avail_total.saturating_add(pool_available),
                     ));
                 }
             };
@@ -3689,7 +3759,9 @@ impl PointsRepository for PostgresPointsRepository {
             let mut bucket_txn_id: BTreeMap<Uuid, Uuid> = BTreeMap::new();
 
             for planned in &plan.allocations {
-                let ledger = &ledgers[planned.ledger_index];
+                let ledger = ledgers
+                    .get(planned.ledger_index)
+                    .expect("plan indices enumerate this exact ledger vec");
                 let updated_ledger = Self::update_ledger_in_tx(
                     &mut tx,
                     ledger.id,
@@ -3708,7 +3780,10 @@ impl PointsRepository for PostgresPointsRepository {
                 per_bucket.entry(bucket_id).or_default().wallet_id = Some(wallet_id);
 
                 let acc = per_bucket.entry(bucket_id).or_default();
-                acc.total += planned.amount;
+                acc.total = acc
+                    .total
+                    .checked_add(planned.amount)
+                    .ok_or_else(|| CoreError::overflow_error("per-bucket consume total"))?;
 
                 // Defer the transaction_id binding: we allocate it lazily the first
                 // time a bucket is touched so allocations can reference it.
@@ -3826,7 +3901,9 @@ impl PointsRepository for PostgresPointsRepository {
                             realm_id: realm_id.clone(),
                             bucket_id,
                             transaction_type: TransactionType::Consume,
-                            amount: -part,
+                            amount: part.checked_neg().ok_or_else(|| {
+                                CoreError::overflow_error("negating a window split part")
+                            })?,
                             balance_after,
                             topup_balance_after: topup_after,
                             subscription_balance_after: subscription_after,
@@ -3844,7 +3921,10 @@ impl PointsRepository for PostgresPointsRepository {
                     )
                     .await?;
                     transactions.push(transaction);
-                    *window_per_bucket.entry(bucket_id).or_insert(0) += part;
+                    let bucket_total = window_per_bucket.entry(bucket_id).or_insert(0);
+                    *bucket_total = bucket_total
+                        .checked_add(part)
+                        .ok_or_else(|| CoreError::overflow_error("per-bucket window split"))?;
                 }
                 window_remaining = split.window_remainder;
             }
@@ -3908,7 +3988,9 @@ impl PointsRepository for PostgresPointsRepository {
                         realm_id: realm_id.clone(),
                         bucket_id: *bucket_id,
                         transaction_type: TransactionType::Consume,
-                        amount: -acc.total,
+                        amount: acc.total.checked_neg().ok_or_else(|| {
+                            CoreError::overflow_error("negating a bucket consume total")
+                        })?,
                         balance_after,
                         topup_balance_after: topup_after,
                         subscription_balance_after: subscription_after,
@@ -4220,7 +4302,7 @@ impl PointsRepository for PostgresPointsRepository {
                     ledger.remaining_amount,
                     refund_amount,
                     original_payment_amount,
-                );
+                )?;
                 if amount_to_revoke <= 0 {
                     continue;
                 }
@@ -4249,7 +4331,9 @@ impl PointsRepository for PostgresPointsRepository {
                     },
                 )
                 .await?;
-                total_revoked += amount_to_revoke;
+                total_revoked = total_revoked
+                    .checked_add(amount_to_revoke)
+                    .ok_or_else(|| CoreError::overflow_error("totaling revoked points"))?;
                 ledger_ids.push(updated_ledger.id);
             }
 
@@ -4406,7 +4490,7 @@ impl PointsRepository for PostgresPointsRepository {
                     ledger.remaining_amount,
                     effective_refund_amount,
                     original_payment_amount,
-                );
+                )?;
                 if amount_to_revoke <= 0 {
                     continue;
                 }
@@ -4434,7 +4518,9 @@ impl PointsRepository for PostgresPointsRepository {
                 };
                 Self::create_revocation_record_in_tx(&mut tx, &record).await?;
 
-                total_revoked += amount_to_revoke;
+                total_revoked = total_revoked
+                    .checked_add(amount_to_revoke)
+                    .ok_or_else(|| CoreError::overflow_error("totaling revoked points"))?;
                 ledger_ids.push(updated_ledger.id);
             }
 
@@ -4773,7 +4859,9 @@ impl PointsRepository for PostgresPointsRepository {
             let mut total_expired = 0i64;
             for ledger in &ledgers {
                 let amount = ledger.remaining_amount;
-                total_expired += amount;
+                total_expired = total_expired
+                    .checked_add(amount)
+                    .ok_or_else(|| CoreError::overflow_error("totaling expired points"))?;
                 let _ = Self::update_ledger_in_tx(
                     &mut tx,
                     ledger.id,
@@ -5277,7 +5365,9 @@ impl PointsRepository for PostgresPointsRepository {
             // `next_grant_time(base, n)` arithmetic keeps a single source
             // of truth for period cadence.
             let advanced_granted_periods = period_number_i64.max(schedule.granted_periods);
-            let next_period_index = advanced_granted_periods + 1;
+            let next_period_index = advanced_granted_periods
+                .checked_add(1)
+                .ok_or_else(|| CoreError::overflow_error("next grant period index"))?;
             let next_grant_time = schedule
                 .grant_period_type
                 .next_grant_time(schedule.base_time, next_period_index);
@@ -6033,15 +6123,15 @@ mod tests {
     #[test]
     fn proportional_refund_is_calculated_per_original_rule_grant() {
         assert_eq!(
-            PostgresPointsRepository::proportional_refund_for_grant(100, 100, 1, 4),
+            PostgresPointsRepository::proportional_refund_for_grant(100, 100, 1, 4).unwrap(),
             25
         );
         assert_eq!(
-            PostgresPointsRepository::proportional_refund_for_grant(250, 250, 1, 4),
+            PostgresPointsRepository::proportional_refund_for_grant(250, 250, 1, 4).unwrap(),
             63
         );
         assert_eq!(
-            PostgresPointsRepository::proportional_refund_for_grant(250, 20, 1, 4),
+            PostgresPointsRepository::proportional_refund_for_grant(250, 20, 1, 4).unwrap(),
             20,
             "refund revocation must never exceed the rule grant's unused balance"
         );

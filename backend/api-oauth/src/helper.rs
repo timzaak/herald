@@ -499,7 +499,7 @@ async fn validate_state_token(
 
     // Check expiration (5 minutes)
     let now = chrono::Utc::now().timestamp();
-    if now - state_data.created_at > OAUTH_STATE_VALIDATION_TIMEOUT_SECONDS {
+    if now.saturating_sub(state_data.created_at) > OAUTH_STATE_VALIDATION_TIMEOUT_SECONDS {
         return Err(AuthError::BadRequest("State token expired".to_string()));
     }
 
@@ -959,7 +959,7 @@ pub fn generate_jwt_token(
     jwt_secret: &str,
 ) -> Result<String, AuthError> {
     let now = chrono::Utc::now().timestamp();
-    let exp = now + jwt_expiration_seconds()?;
+    let exp = now.saturating_add(jwt_expiration_seconds()?);
 
     let claims = JwtClaims {
         sub: user_id.to_string(),

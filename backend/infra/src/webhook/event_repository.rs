@@ -126,7 +126,13 @@ impl WebhookEventRepository {
         }
 
         let lease_expired = processing_started_at
-            .map(|started_at| started_at <= Utc::now() - Self::PROCESSING_LEASE_TIMEOUT)
+            .map(|started_at| {
+                // An overflowed cutoff (unreachable for real clocks) reads as
+                // expired, which is the recoverable direction.
+                Utc::now()
+                    .checked_sub_signed(Self::PROCESSING_LEASE_TIMEOUT)
+                    .is_none_or(|cutoff| started_at <= cutoff)
+            })
             .unwrap_or(true);
 
         if !lease_expired {

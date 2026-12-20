@@ -1,3 +1,11 @@
+// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
+// crate's non-test code; test code is exempt because clippy has no
+// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+#![cfg_attr(
+    not(test),
+    warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
+)]
+
 pub mod compensation;
 pub(crate) mod webhook_common;
 pub(crate) mod webhook_subscription_helpers;
@@ -192,7 +200,9 @@ pub mod wechat_webhook_handlers;
 )]
 pub struct ApiDoc;
 
-pub use routes::{billing_browser_routes, billing_public_routes, billing_routes};
+pub use routes::{
+    billing_browser_routes, billing_internal_routes, billing_public_routes, billing_routes,
+};
 
 pub use routes::billing_test_routes;
 

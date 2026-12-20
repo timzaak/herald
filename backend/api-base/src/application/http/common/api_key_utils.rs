@@ -21,7 +21,7 @@ use crate::application::http::state::AppState;
 
 /// Cache TTL for API keys in seconds (5 minutes). The admin mutation paths
 /// (update/delete/rotate) cache post-administration truth with the same TTL
-/// (audit F-12), so the constant is shared.
+/// so the constant is shared.
 pub const API_KEY_CACHE_TTL_SECONDS: u64 = 300;
 
 /// Status result from validating an API key
@@ -188,7 +188,7 @@ pub async fn validate_api_key(
     // is always true here.
     let mut cache_value: ApiKeyCacheValue = (&record).into();
     cache_value.client_app_enabled = true;
-    // Audit F-12: write only-if-absent — this row snapshot may predate an
+    // Write only-if-absent — this row snapshot may predate an
     // admin disable/rotate that already wrote post-administration truth to
     // the cache; an unconditional overwrite would resurrect the stale state
     // for the full TTL.

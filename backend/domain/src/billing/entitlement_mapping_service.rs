@@ -195,7 +195,7 @@ where
             // `name` backs the purchase-page display_name; WeChat has
             // no catalog name to use, so seed it from the key.
             info.as_object_mut()
-                .unwrap()
+                .expect("validate_manual_price returns a json! object")
                 .insert("name".to_string(), serde_json::json!(input.entitlement_key));
             info
         });

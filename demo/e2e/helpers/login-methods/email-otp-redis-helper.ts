@@ -26,7 +26,7 @@ import Redis from 'ioredis'
 
 const DEFAULT_REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379/0'
 
-// A single shared client, mirroring how `reset-password-db-helper.ts`
+// A single shared client, mirroring how `verification-code-db-helper.ts`
 // constructs its `Pool` once at module scope. The demo suite reuses this
 // client across tests; `closeOtpRedis()` tears it down at suite end.
 const redisClient = new Redis(DEFAULT_REDIS_URL)

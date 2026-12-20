@@ -32,3 +32,6 @@ hex = { workspace = true }
 bytes = { workspace = true }
 aes-gcm = { workspace = true }
 rsa = "0.9"
+
+[lints]
+workspace = true

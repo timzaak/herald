@@ -1,6 +1,4 @@
-// =============================================================================
 // API Key Roles CRUD + Permission + Cache Scenario Tests
-// =============================================================================
 //
 // Verifies API Key role assignment endpoints:
 //   GET  /api/api-keys/{apiKeyId}/roles  -> requires api_keys.view
@@ -13,7 +11,6 @@
 // - US-TP-014: API Key as principal with clients.manage/clients.view via RBAC
 //
 //
-// =============================================================================
 
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::helpers::client_helpers::{create_test_api_key, seed_realm_api_key_client};
@@ -30,9 +27,7 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// =============================================================================
 // Helper: grant a single permission to a user via a dedicated role
-// =============================================================================
 
 /// Creates a role with a single permission and assigns it to the user.
 ///
@@ -91,9 +86,7 @@ async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &st
         .await;
 }
 
-// =============================================================================
 // Helper: seed an API key via direct DB insert
-// =============================================================================
 
 /// Inserts an API key row directly into the database and returns its ID.
 async fn seed_api_key(ctx: &TestContext) -> String {
@@ -115,9 +108,7 @@ async fn seed_api_key(ctx: &TestContext) -> String {
     key_id
 }
 
-// =============================================================================
 // Helper: seed an API key role binding via direct DB insert
-// =============================================================================
 
 /// Inserts a role binding for an API key principal into user_roles.
 async fn seed_api_key_role(ctx: &TestContext, api_key_id: &str, role_id: uuid::Uuid) {
@@ -137,9 +128,7 @@ async fn seed_api_key_role(ctx: &TestContext, api_key_id: &str, role_id: uuid::U
     .expect("Failed to seed API key role binding");
 }
 
-// =============================================================================
 // Helper: create a non-builtin role via direct DB insert and return its ID
-// =============================================================================
 
 /// Creates a non-builtin role in the test realm and returns its UUID.
 async fn seed_role(ctx: &TestContext, name: &str) -> uuid::Uuid {
@@ -160,9 +149,7 @@ async fn seed_role(ctx: &TestContext, name: &str) -> uuid::Uuid {
     role_id
 }
 
-// =============================================================================
 // Scenario 1: GET API Key roles returns full list when roles assigned
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, US-TP-012
@@ -236,9 +223,7 @@ async fn test_get_api_key_roles_with_roles(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 2: GET API Key roles returns empty array when no roles
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006
@@ -286,9 +271,7 @@ async fn test_get_api_key_roles_empty(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 3: GET API Key roles returns 404 for nonexistent API Key
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006
@@ -327,9 +310,7 @@ async fn test_get_api_key_roles_not_found(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 4: PUT adds new role bindings
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, US-TP-012, US-TP-013, US-TP-014
@@ -388,9 +369,7 @@ async fn test_replace_api_key_roles_add(ctx: &mut TestContext) {
     assert_eq!(roles[0]["id"].as_str().unwrap(), role_id.to_string());
 }
 
-// =============================================================================
 // Scenario 5: PUT clears all roles with empty array
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006
@@ -450,9 +429,7 @@ async fn test_replace_api_key_roles_clear(ctx: &mut TestContext) {
     assert!(roles.is_empty(), "Roles should be empty after clear");
 }
 
-// =============================================================================
 // Scenario 6: PUT replaces existing roles with new ones (swap)
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, US-TP-013
@@ -513,9 +490,7 @@ async fn test_replace_api_key_roles_swap(ctx: &mut TestContext) {
     assert_eq!(roles[0]["id"].as_str().unwrap(), role_b.to_string());
 }
 
-// =============================================================================
 // Scenario 7: PUT returns 400 for nonexistent role UUID
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006
@@ -556,9 +531,7 @@ async fn test_replace_api_key_roles_not_found_role(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 8: PUT rejects builtin roles
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, design section 4.2.2 builtin role rejection
@@ -633,9 +606,7 @@ async fn test_replace_api_key_roles_rejects_builtin_roles(ctx: &mut TestContext)
     );
 }
 
-// =============================================================================
 // Scenario 9: GET returns 403 without api_keys.view
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, design section 4.5 permission enforcement
@@ -674,9 +645,7 @@ async fn test_get_api_key_roles_forbidden(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 10: PUT returns 403 without roles.manage
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, design section 4.5 permission enforcement
@@ -717,9 +686,7 @@ async fn test_replace_api_key_roles_forbidden(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 11: Cache invalidated after role replacement
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, design section 4.5 cache invalidation, US-TP-012
@@ -797,9 +764,7 @@ async fn test_api_key_roles_cache_invalidation(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario: Cache invalidation after role removal (full round-trip via ext API)
-// =============================================================================
 //
 // Regression test: after removing an API key's role via PUT with roleIds: [],
 // the ext API must return 403 (not 200).
@@ -902,16 +867,13 @@ async fn test_api_key_roles_cache_invalidation_on_remove(ctx: &mut TestContext) 
     );
 }
 
-// =============================================================================
 // API Key Client App Lifecycle Scenarios (tests 12-16)
-// =============================================================================
 //
 // Tests the relationship between API Keys and the realm's built-in API Key
 // Client App (client_id='admin-api-client').
 //
 // User Stories: US-RA-006, US-TP-012, US-TP-013, US-TP-014
 //
-// =============================================================================
 
 /// Creates an ordinary Client App for API key scoping tests.
 async fn seed_scoped_client_app(ctx: &TestContext, client_id: &str, name: &str) -> uuid::Uuid {
@@ -931,9 +893,7 @@ async fn seed_scoped_client_app(ctx: &TestContext, client_id: &str, name: &str) 
     app_id
 }
 
-// =============================================================================
 // Scenario 12: Creating an API Key requires an explicit Client App binding
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006 / US-RA-018
 // Covers: US-RA-006, US-RA-018, US-TP-012, US-TP-013, US-TP-014
@@ -1084,9 +1044,7 @@ async fn test_create_api_key_returns_plaintext_when_role_binding_fails(ctx: &mut
     );
 }
 
-// =============================================================================
 // Scenario 12b: Creating an API Key can bind an ordinary Client App
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-018
 // Covers: US-RA-018
@@ -1159,9 +1117,7 @@ async fn test_create_api_key_accepts_client_app_scope(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 13: Creating an API Key fails when the clientAppId does not resolve
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006 / US-RA-018
 // Covers: US-RA-006, US-TP-012
@@ -1235,9 +1191,7 @@ async fn test_create_api_key_fails_when_client_app_not_in_realm(ctx: &mut TestCo
     );
 }
 
-// =============================================================================
 // Scenario 14: Deleting an API Key keeps the realm's built-in API Key Client App
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, US-TP-014
@@ -1315,9 +1269,7 @@ async fn test_delete_api_key_keeps_realm_api_key_client(ctx: &mut TestContext) {
     assert!(!key_exists, "API Key should be removed after DELETE");
 }
 
-// =============================================================================
 // Scenario 15: Disabling an API Key does not update the realm's built-in Client App
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, US-TP-013
@@ -1410,7 +1362,7 @@ async fn test_disable_api_key_does_not_update_realm_api_key_client(ctx: &mut Tes
         .get(&fake_hash)
         .await
         .expect("Failed to inspect API key authentication cache");
-    // Audit F-12: the disable path overwrites the entry with a disabled
+    // The disable path overwrites the entry with a disabled
     // tombstone instead of evicting it — the tombstone blocks a racing
     // validation request's set_if_absent write from resurrecting the enabled
     // state, and a cache hit fails fast with ApiKeyDisabled.
@@ -1433,9 +1385,7 @@ async fn test_disable_api_key_does_not_update_realm_api_key_client(ctx: &mut Tes
     );
 }
 
-// =============================================================================
 // Scenario 16: API Key role bindings use the realm's built-in API Key Client ID
-// =============================================================================
 
 // User Story: docs/user-stories/core/realm-admin.md - US-RA-006
 // Covers: US-RA-006, US-TP-012, US-TP-013, US-TP-014
@@ -1519,11 +1469,9 @@ async fn test_api_key_roles_use_realm_api_key_client_id(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 13: PUT rejects a role whose permissions the grantor does not hold
 // (grantor self-hold guard — permissions PRD §4.1 rule 3, mirrored on the
 // API-key role replacement path)
-// =============================================================================
 
 // WHY this matters: `roles.manage` alone must not become an escalation
 // primitive. A caller holding only roles.manage must not be able to arm an

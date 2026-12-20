@@ -27,7 +27,9 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
     ) -> PaymentAttemptResult<(PaymentAttempt, PaymentContext)> {
         // Create payment attempt with 2-hour expiration
         let now = chrono::Utc::now();
-        let _expires_at = now + chrono::Duration::hours(2);
+        let _expires_at = now
+            .checked_add_signed(chrono::Duration::hours(2))
+            .expect("now + 2 hours fits the DateTime range");
 
         let attempt_input = CreatePaymentAttemptInput {
             realm_id: input.realm_id.clone(),

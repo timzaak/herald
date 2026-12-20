@@ -91,7 +91,7 @@ impl PostgresLegalAgreementRepository {
             .order_by_desc(legal_agreement_version::Column::VersionNo)
             .one(&self.db)
             .await?;
-        Ok(row.map(|m| m.version_no + 1).unwrap_or(1))
+        Ok(row.map(|m| m.version_no.saturating_add(1)).unwrap_or(1))
     }
 
     /// Shared insert path behind `publish_custom_version` and the

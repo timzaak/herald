@@ -6,7 +6,7 @@
  * "bind without SMS verification" entry (verification IS the proof of
  * possession, DEC-phone-login-003), so demos that need a pre-bound user
  * (US-PL-002 login) can only seed the binding at the DB level — the same
- * rationale as `totp-db-helper.ts` / `reset-password-db-helper.ts`.
+ * rationale as `totp-db-helper.ts` / `verification-code-db-helper.ts`.
  *
  * The bind-key Redis helper (`sms-otp-redis-helper.injectSmsBindCode`) needs
  * the account id, so `getUserIdByEmail` doubles as the lookup for it.

@@ -254,8 +254,11 @@ impl OidcSigningKeyStore {
     /// window, then insert the new active key. The partial unique index turns
     /// a concurrent rotation into `ConcurrentRotation` for the loser.
     pub async fn rotate(&self) -> Result<RotationOutcome, OidcSigningKeyError> {
-        let retained_until =
-            chrono::Utc::now() + chrono::Duration::seconds(OIDC_SIGNING_KEY_RETENTION_SECONDS);
+        let retained_until = chrono::Utc::now()
+            .checked_add_signed(chrono::Duration::seconds(
+                OIDC_SIGNING_KEY_RETENTION_SECONDS,
+            ))
+            .expect("retention offset fits the DateTime range");
         let retained_until_rfc3339 = retained_until.to_rfc3339();
 
         // RSA keygen is comparatively slow and independent of any DB state —

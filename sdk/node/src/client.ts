@@ -116,7 +116,7 @@ export class HeraldClient {
   private readonly tokenLastSeen = new Map<string, number>()
 
   constructor(baseUrl: string, apiKey: string, cacheTtlSeconds?: number) {
-    // Audit F-13: the API key is a bearer credential attached to every
+    // The API key is a bearer credential attached to every
     // request — a non-https baseUrl would send it in cleartext. Explicit
     // escape hatches: loopback hosts (local mock servers / dev gateways) and
     // RFC 2606 reserved `.test` hostnames (guaranteed non-routable; the MSW
@@ -173,7 +173,7 @@ export class HeraldClient {
     if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
     try {
-      // Audit F-14: `redirect: 'manual'` stops the client from following a
+      // `redirect: 'manual'` stops the client from following a
       // cross-origin 3xx — undici strips `Authorization` on redirect but NOT
       // `X-API-Key`, so auto-following would replay the bearer credential to
       // the redirect target. A manual redirect surfaces as an opaque 3xx

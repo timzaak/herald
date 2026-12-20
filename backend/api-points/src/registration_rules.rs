@@ -325,7 +325,10 @@ pub async fn upsert_registration_rules(
         .into_iter()
         .map(rule_write_to_upsert)
         .collect::<Result<Vec<_>, _>>()?;
-    let only_rule_id = (rules.len() == 1).then(|| rules[0].id).flatten();
+    let only_rule_id = rules
+        .first()
+        .filter(|_| rules.len() == 1)
+        .and_then(|rule| rule.id);
 
     let rules = state
         .billing_repository

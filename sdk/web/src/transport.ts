@@ -48,13 +48,13 @@ export interface Transport {
 /** In-flight refresh promise keyed on the client instance (single-flight). */
 type RefreshSlot = { __heraldRefresh?: Promise<BrowserTokenResponse | null> | null }
 
-/** Cross-tab lock key prefix (audit F-16): keyed on the shared storage slot. */
+/** Cross-tab lock key prefix: keyed on the shared storage slot. */
 const REFRESH_LOCK_PREFIX = 'herald-refresh:'
 
 /**
  * Run `attempt` under the cross-tab refresh lock for the shared storage slot.
  *
- * Audit F-16: two tabs sharing one storage slot each hold the same rotating
+ * Two tabs sharing one storage slot each hold the same rotating
  * refresh token; unsynchronized concurrent refreshes make the second request
  * reuse-detection bait — the backend revokes the whole token family and both
  * tabs are logged out. `navigator.locks` serializes the HTTP refresh across
@@ -101,7 +101,7 @@ function refreshTokens(client: Client, deps: TransportDeps): Promise<BrowserToke
   const promise = (async () => {
     try {
       return await withCrossTabRefreshLock(deps, async () => {
-        // Re-read inside the lock (audit F-16): a tab that waited out another
+        // Re-read inside the lock: a tab that waited out another
         // tab's refresh must rotate the CURRENT stored token, not the one it
         // read before waiting — replaying the pre-wait token would be exactly
         // the reuse the backend revokes families for.
@@ -161,7 +161,7 @@ async function replayRequest(client: Client, options: Record<string, unknown>): 
 export function createTransport(deps: TransportDeps): Transport {
   const client = createClient({ baseUrl: deps.baseUrl })
 
-  // --- Request interceptor: inject Authorization: Bearer ---
+  // Request interceptor: inject Authorization: Bearer
   client.interceptors.request.use((request: Request, options: ResolvedRequestOptions) => {
     // The refresh endpoint authenticates with the refresh token in the body.
     if (options.url === REFRESH_PATH) {
@@ -178,7 +178,7 @@ export function createTransport(deps: TransportDeps): Transport {
     return new Request(request, { headers })
   })
 
-  // --- Response interceptor: single 401 → refresh → retry once ---
+  // Response interceptor: single 401 → refresh → retry once
   client.interceptors.response.use(
     async (response: Response, request: Request, options: ResolvedRequestOptions) => {
       if (response.status !== 401) {

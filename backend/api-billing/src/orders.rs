@@ -137,7 +137,7 @@ pub async fn list_orders(
         .bind(search)
         .bind(Uuid::parse_str(search).ok())
         .bind(filters.refunded.unwrap_or(false))
-        .bind(i64::from(page - 1) * 20)
+        .bind(i64::from(page.saturating_sub(1)).saturating_mul(20))
         .fetch_all(&state.pool)
         .await
         .map_err(db_error)?;

@@ -3,7 +3,7 @@
  *
  * E2E flows that must read a one-time verification code the backend issued
  * (register/verify_email, signup, change_email, reset_password). Since the
- * digest-at-rest change (backend audit F-17), the `email_verification_code`
+ * digest-at-rest change, the `email_verification_code`
  * table stores ONLY the sha256 digest of the code — never the redeemable
  * plaintext. The demo environment has no readable mailbox (its Resend key is
  * fake, so the send fails AFTER the code is persisted), so tests take the raw
@@ -35,12 +35,17 @@ const DEFAULT_REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379/0'
 const redisClient = new Redis(DEFAULT_REDIS_URL)
 
 /**
- * Reproduce the backend `normalize_email` (trim + ASCII lowercase). The
- * backend uses Rust `to_ascii_lowercase`; JS `.toLowerCase()` matches for
- * ASCII emails, which is all the demo exercises.
+ * Reproduce the backend `normalize_email` (trim + ASCII lowercase). Rust
+ * `to_ascii_lowercase` folds ONLY ASCII A-Z and leaves every other code point
+ * untouched, while JS `.toLowerCase()` applies full Unicode folding (e.g.
+ * `İ` → `i` + combining dot) — the two digests would fork for non-ASCII
+ * emails, so mirror the ASCII-only behavior instead of relying on the demo
+ * staying all-ASCII.
  */
 function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase()
+  return email
+    .trim()
+    .replace(/[A-Z]/g, (char) => char.toLowerCase())
 }
 
 /**

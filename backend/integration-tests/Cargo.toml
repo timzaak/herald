@@ -22,7 +22,7 @@ test-context = { workspace = true }
 sqlx = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
-# Read the non-production verification-code debug echo (audit F-17 test path).
+# Read the non-production verification-code debug echo (test path).
 redis = { workspace = true }
 
 [dev-dependencies]

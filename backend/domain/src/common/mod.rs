@@ -1,3 +1,4 @@
+pub mod code_digest;
 pub mod entities;
 pub mod limits;
 pub mod policies;

@@ -257,7 +257,7 @@ test.describe('[Regular User] Change Email Demo Tests', () => {
     })
 
     // No readable mailbox in the demo env: the code the confirmation link
-    // would carry was persisted (as a digest — audit F-17) BEFORE the send
+    // would carry was persisted (as a digest) BEFORE the send
     // attempt failed — read the raw code from the non-production debug echo.
     const code = await getLatestVerificationCode(REALM_ID, newEmail, CHANGE_EMAIL_CODE_TYPE)
     expect(code, 'change-email code must be persisted before the send attempt').not.toBeNull()

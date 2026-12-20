@@ -29,3 +29,6 @@ url = { workspace = true }
 # into a realm-level error, honouring the job's "single-realm failure must not
 # abort the sweep" contract.
 futures = { workspace = true }
+
+[lints]
+workspace = true

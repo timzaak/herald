@@ -33,7 +33,9 @@ impl DashboardRepository for PostgresDashboardRepository {
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            let seven_days_ago = Utc::now() - Duration::days(7);
+            let seven_days_ago = Utc::now()
+                .checked_sub_signed(Duration::days(7))
+                .expect("7-day lookback fits the DateTime range");
             let new_users = account::Entity::find()
                 .filter(account::Column::RealmId.eq(realm_id))
                 .filter(
@@ -108,7 +110,9 @@ impl PostgresDashboardRepository {
             .collect();
 
         let today = Utc::now().date_naive();
-        let start_date = today - Duration::days(29);
+        let start_date = today
+            .checked_sub_signed(Duration::days(29))
+            .expect("29-day lookback fits the DateTime range");
 
         let mut trend = Vec::with_capacity(30);
         let mut d = start_date;
@@ -119,7 +123,9 @@ impl PostgresDashboardRepository {
                 success_count,
                 failure_count,
             });
-            d += Duration::days(1);
+            d = d
+                .checked_add_signed(Duration::days(1))
+                .expect("30-day window stepping fits the DateTime range");
         }
 
         Ok(trend)

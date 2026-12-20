@@ -20,7 +20,9 @@
 #![allow(dead_code)]
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
-use herald_api_base::application::http::auth::util::{hash_otp_code, otp_debug_key};
+use herald_api_base::application::http::auth::util::{
+    email_code_debug_key, hash_otp_code, otp_debug_key,
+};
 use redis::AsyncCommands;
 use sha2::{Digest, Sha256};
 
@@ -163,20 +165,11 @@ pub async fn delete_otp_code(ctx: &TestContext, realm_id: &str, email: &str) {
 }
 
 // Email verification-code helpers (`email_verification_code` table flows:
-// register/verify_email, signup, change_email, reset_password). Key
-// derivations MUST stay mechanically in sync with production
-// (`herald_api_base` `email_code_debug_key`). The DB row stores only the
-// sha256 digest (audit F-17), so suites that need the issued raw code read the
-// non-production debug echo instead of the table.
-
-/// Reproduce `herald_api_base::email_code_debug_key`:
-/// `emailcode:{realm_id}:{code_type}:{sha256(normalize_email(email))}`.
-pub fn email_code_debug_key(realm_id: &str, code_type: &str, email: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(normalize_email(email).as_bytes());
-    let digest = hex::encode(hasher.finalize());
-    format!("emailcode:{realm_id}:{code_type}:{digest}")
-}
+// register/verify_email, signup, change_email, reset_password). The debug-echo
+// key derivation is imported from production itself
+// (`herald_api_base::email_code_debug_key`) so it cannot drift. The DB row
+// stores only the sha256 digest, so suites that need the issued
+// raw code read the non-production debug echo instead of the table.
 
 /// Read the raw verification code issued for an (realm, type, email) from the
 /// non-production debug echo (production never writes it). `None` = no code

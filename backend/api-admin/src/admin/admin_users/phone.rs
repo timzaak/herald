@@ -274,7 +274,10 @@ pub async fn admin_user_phone_rebind_send(
             new_phone: e164.clone(),
             code: hash_otp_code(&code),
             max_attempts: SMS_OTP_MAX_ATTEMPTS,
-            expires_at_ms: now_epoch_ms() + SMS_OTP_CODE_TTL_SECONDS * 1000,
+            // Saturating: a pinned-far-future expiry beats a wrapped-already-expired
+            // one on the (unreachable) overflow path.
+            expires_at_ms: now_epoch_ms()
+                .saturating_add(SMS_OTP_CODE_TTL_SECONDS.saturating_mul(1000)),
         };
         let key = pending_key(&realm_id, user_id);
         store_otp_record(

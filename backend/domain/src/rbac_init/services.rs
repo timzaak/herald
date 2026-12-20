@@ -9,14 +9,14 @@ use crate::rbac_init::{RealmInitializationService, RealmRBACInitRequest, RolePol
 
 /// Parse permission name in format "resource.action" into (resource, action) tuple
 fn parse_permission(permission: &str) -> Result<(&str, &str), String> {
-    let parts: Vec<&str> = permission.split('.').collect();
-    if parts.len() != 2 {
+    // Exactly one '.'.
+    let mut parts = permission.split('.');
+    let (Some(resource), Some(action), None) = (parts.next(), parts.next(), parts.next()) else {
         return Err(format!(
-            "Invalid permission format: {}. Expected 'resource.action'",
-            permission
+            "Invalid permission format: {permission}. Expected 'resource.action'"
         ));
-    }
-    Ok((parts[0], parts[1]))
+    };
+    Ok((resource, action))
 }
 
 pub struct RealmInitializationServiceImpl<R, P, RP, RPR>

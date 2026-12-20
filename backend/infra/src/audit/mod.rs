@@ -84,7 +84,7 @@ impl AuditEventRepository for PostgresAuditEventRepository {
 
         let page = filters.page;
         let page_size = filters.page_size;
-        let offset = page * page_size;
+        let offset = page.saturating_mul(page_size);
 
         // Get total count
         let total = query

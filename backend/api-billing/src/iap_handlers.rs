@@ -1231,7 +1231,11 @@ enum IapDedupConflictResolution {
 
 fn iap_dedup_lease_is_stale(event: &PaymentEvent) -> bool {
     event.processing_started_at.is_none_or(|started| {
-        started <= Utc::now() - chrono::Duration::seconds(IAP_DEDUP_LEASE_STALE_SECS)
+        // If the cutoff itself ever overflowed (unreachable for real
+        // clocks), treat the lease as stale rather than keep waiting on it.
+        Utc::now()
+            .checked_sub_signed(chrono::Duration::seconds(IAP_DEDUP_LEASE_STALE_SECS))
+            .is_none_or(|cutoff| started <= cutoff)
     })
 }
 
@@ -3441,7 +3445,7 @@ async fn reprocess_google_non_renewing_revoke(
         // The external-subscription lookup is realm-free; an event verified
         // for this realm must not expire another realm's subscription (the
         // revoke/replay family's realm guard — mirrors the one-time revoke's
-        // attempt realm check above; audit F-03).
+        // attempt realm check above).
         Some(s) => {
             tracing::warn!(
                 realm_id = %realm_id,

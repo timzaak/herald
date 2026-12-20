@@ -386,7 +386,9 @@ pub async fn send(
     let stored = StoredOtp {
         code: hash_otp_code(&code),
         max_attempts: OTP_MAX_ATTEMPTS,
-        expires_at_ms: Some(now_epoch_ms() + OTP_CODE_TTL_SECONDS * 1000),
+        expires_at_ms: Some(
+            now_epoch_ms().saturating_add(OTP_CODE_TTL_SECONDS.saturating_mul(1000)),
+        ),
     };
     let stored_json = serde_json::to_string(&stored)
         .map_err(|_| ApiError::internal("Failed to serialize OTP state".to_string()))?;

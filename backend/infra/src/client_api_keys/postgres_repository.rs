@@ -183,7 +183,9 @@ impl ClientApiKeyRepository {
         // Throttled conditional UPDATE.
         // SQL: UPDATE client_api_key SET last_used_at = $1
         //      WHERE id = $2 AND (last_used_at IS NULL OR last_used_at < $3)
-        let threshold = last_used_at - chrono::Duration::minutes(1);
+        let threshold = last_used_at
+            .checked_sub_signed(chrono::Duration::minutes(1))
+            .expect("1-minute lookback fits the DateTime range");
         let _ = client_api_key::Entity::update_many()
             .col_expr(
                 client_api_key::Column::LastUsedAt,

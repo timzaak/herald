@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(manual_count, 1, "manual role always preserved");
     }
 
-    /// 回归（审计 F-03）：Google 非续订撤销重放路径缺 realm 归属校验 ——
+    /// 回归：Google 非续订撤销重放路径缺 realm 归属校验 ——
     /// productId 携带型 payload 在 realm A 解析出 NonRenewing 映射后，
     /// reprocess_google_non_renewing_revoke 按 purchaseToken 无域查订阅：
     /// 旧代码 `Some(s) => s` 不过滤 realm，会把 realm B 的付费订阅行翻成
@@ -827,7 +827,7 @@ mod tests {
         assert_eq!(
             status.to_lowercase(),
             "active",
-            "realm B's paid subscription must stay Active — the revoke must not expire another realm's subscription (F-03)"
+            "realm B's paid subscription must stay Active — the revoke must not expire another realm's subscription"
         );
     }
 

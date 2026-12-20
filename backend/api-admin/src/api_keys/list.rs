@@ -35,7 +35,7 @@ pub async fn list_api_keys(
     let realm_id = admin.realm_id().to_string();
     admin.require_permission(&state, "api_keys", "view").await?;
 
-    let offset = (query.page * query.page_size) as u64;
+    let offset = query.page.saturating_mul(query.page_size) as u64;
     let limit = query.page_size as u64;
 
     let (api_keys, total_count) = {
