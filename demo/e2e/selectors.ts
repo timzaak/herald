@@ -1207,6 +1207,7 @@ export const SELECTORS = {
    */
   multiPriceMapping: {
     page: '[data-testid="entitlement-mappings-page"]',
+    heading: '[data-testid="entitlement-mappings-heading"]',
     readonlyPermBanner: '[data-testid="readonly-perm-banner"]',
     webhookPriceUnresolvedBanner: '[data-testid="webhook-price-unresolved-banner"]',
     emptyState: '[data-testid="entitlement-mappings-empty-state"]',

@@ -5,7 +5,7 @@
  * - US-BI-006: View Subscription List
  *
  * 测试覆盖:
- * - US-BI-006 Scene 1: 验证空订阅页面显示 ✅
+ * - US-BI-006 Scene 1: 验证订阅列表页面显示（列表或空状态） ✅
  * - US-BI-006 Scene 2: Filter subscriptions by status (commented out, pending subscription API)
  * - US-BI-006 Scene 3: View single subscription details (commented out, pending subscription API)
  *
@@ -21,6 +21,7 @@ import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN } from '../helpers/auth'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { ClientAppsPage } from '../pages/client-apps-page'
+import { SELECTORS } from '../selectors'
 
 test.describe('[Billing Admin] Subscription View Demo Tests', () => {
   // Verify test environment before each test
@@ -41,9 +42,7 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
     demoLogger.testCode.log('[Test] ✓ Test data cleaned up')
   })
 
-  // ============================================================================
   // User Story US-BI-006: View Subscription List
-  // ============================================================================
 
   test.describe('US-BI-006: View Subscription List', () => {
     test('should view subscription page (no subscription)', async ({
@@ -73,15 +72,21 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
       })
 
       await test.step('When: 访问 Subscription 页面', async () => {
+        // Navigate the old path on purpose: /manage/subscription is a
+        // redirect shim to /manage/billing/subscriptions.
         await page.goto(`/${DEMO_ADMIN.realmId}/manage/subscription`)
-        await expect(page.getByTestId('subscription-route')).toBeVisible()
+        await expect(page).toHaveURL(/\/manage\/billing\/subscriptions/)
+        await expect(page.locator(SELECTORS.adminSubscriptionList.page)).toBeVisible()
         demoLogger.testCode.log('[Test] ✓ Subscription page loaded')
       })
 
-      await test.step('Then: 验证页面显示无订阅消息', async () => {
-        // When no subscription exists, the page shows "No subscription found for this app."
-        await expect(page.getByText('No subscription found for this app.')).toBeVisible()
-        demoLogger.testCode.log('[Test] ✓ No subscription message displayed')
+      await test.step('Then: 验证页面显示订阅列表或无订阅空状态', async () => {
+        // US-BI-006 Scene 1: the seeded data may or may not include
+        // subscriptions, so either the table or the empty state passes.
+        const subscriptionList = page.locator(SELECTORS.adminSubscriptionList.table)
+        const emptyState = page.locator(SELECTORS.adminSubscriptionList.emptyState)
+        await expect(subscriptionList.or(emptyState)).toBeVisible()
+        demoLogger.testCode.log('[Test] ✓ Subscription list (or empty state) displayed')
       })
     })
 
@@ -113,10 +118,8 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
     */
   })
 
-  // ============================================================================
   // P2 场景: US-BI-006 场景 2 - Filter subscriptions by status
   // NOTE: 功能未实现 - 需要订阅列表页面和筛选功能
-  // ============================================================================
 
   /*
   test('should filter subscriptions by status', async ({
@@ -129,10 +132,8 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
   })
   */
 
-  // ============================================================================
   // P2 场景: US-BI-006 场景 3 - View single subscription details
   // NOTE: 功能未实现 - 需要订阅列表表格和详情页面
-  // ============================================================================
 
   /*
   test('should view single subscription details', async ({

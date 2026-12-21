@@ -88,6 +88,9 @@ impl ConfiguredProviderProductApi {
                 payment_provider, realm_id
             ))
         })?;
+        // Secret rows are sealed at rest — unseal on the way out; legacy
+        // plaintext rows pass through unchanged (compat read, no migration).
+        let api_key = crate::secret_sealing::unseal_secret_or_passthrough(&api_key);
 
         let base_url = match payment_provider {
             "stripe" => "https://api.stripe.com".to_string(),

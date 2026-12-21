@@ -71,6 +71,34 @@ export function hasAdminPermission(permissions?: string[]): boolean {
   return ADMIN_PERMISSIONS.some((perm) => normalizedPermissions?.includes(perm))
 }
 
+// Landing fallbacks for a session without `dashboard.view`, ordered like
+// the admin sidebar; permission arrays are any-of (filterByPermission
+// semantics).
+const MANAGE_SECTION_FALLBACKS = [
+  { path: '/manage/realms', permissions: [PERMISSION.REALM_VIEW] },
+  { path: '/manage/client-apps', permissions: [PERMISSION.CLIENTS_VIEW] },
+  { path: '/manage/webhooks', permissions: [PERMISSION.WEBHOOKS_VIEW] },
+  { path: '/manage/users', permissions: [PERMISSION.USERS_VIEW] },
+  { path: '/manage/roles', permissions: [PERMISSION.ROLES_VIEW, PERMISSION.PERMISSIONS_VIEW] },
+  { path: '/manage/api-keys', permissions: [PERMISSION.API_KEYS_VIEW] },
+  {
+    path: '/manage/billing/payment-providers',
+    permissions: [PERMISSION.BILLING_VIEW],
+  },
+  { path: '/manage/points/wallets', permissions: [PERMISSION.POINTS_VIEW] },
+  { path: '/manage/audit', permissions: [PERMISSION.AUDIT_VIEW] },
+  { path: '/manage/settings', permissions: [PERMISSION.SETTINGS_VIEW] },
+] as const
+
+export function firstPermittedManagePath(permissions?: string[]): string | null {
+  const normalized = new Set(permissions?.map((permission) => permission.replace(':', '.')))
+  return (
+    MANAGE_SECTION_FALLBACKS.find((section) =>
+      section.permissions.some((permission) => normalized.has(permission))
+    )?.path ?? null
+  )
+}
+
 /**
  * Allowed redirect paths - whitelist to prevent open redirect attacks
  * These patterns expect relative paths (without realm prefix)

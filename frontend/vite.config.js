@@ -34,7 +34,16 @@ export default defineConfig(({ command }) => ({
     },
   },
   optimizeDeps: {
-    include: ['@tanstack/react-query', '@tanstack/react-router'],
+    include: [
+      '@tanstack/react-query',
+      '@tanstack/react-router',
+      // driver.js sits behind the onboarding tour's lazy chunk, so the dev
+      // dep scanner can miss it and "discover" it on the first tour start —
+      // the runtime re-optimization then full-reloads the page mid-tour and
+      // the tour never restarts (its request flag lives only in memory).
+      // Pre-bundle it at server start so the lazy import always resolves.
+      'driver.js',
+    ],
   },
   server: {
     host: true,

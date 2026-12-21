@@ -329,14 +329,20 @@ test.describe('[Realm Admin] Webhook Subscription Management Demo Tests', () => 
       await webhooksPage.rotateSecret(await webhooksPage.waitForSubscription(endpointUrl))
     })
 
-    await test.step('Then: a different secret is revealed, and a refresh never shows it again', async () => {
+    await test.step('Then: a different secret is revealed, and a fresh visit never shows it again', async () => {
       const rotatedSecret = await webhooksPage.getRevealedSecret()
       expect(rotatedSecret).toMatch(SECRET_PATTERN)
       expect(rotatedSecret).not.toBe(originalSecret)
 
-      // The secret travels in router state only: a reload has none, so the
-      // reveal page bounces to the list and the hint is all that is left.
-      await page.reload()
+      // The secret travels in TanStack Router state (history.state) only. A
+      // reload — and a goto to the SAME url, which Chromium also implements as
+      // a state-preserving reload — rehydrates the current entry's state, so
+      // the reveal page keeps showing the secret. Leave the entry first: goto
+      // the list, then the reveal url as a genuinely fresh entry with no
+      // state, which deterministically bounces back (US-WEP-001: the secret
+      // is shown once).
+      await page.goto(`/${DEMO_ADMIN.realmId}/manage/webhooks`)
+      await page.goto(`/${DEMO_ADMIN.realmId}/manage/webhooks/reveal`)
       await webhooksPage.waitForReady()
       const row = await webhooksPage.waitForSubscription(endpointUrl)
       expect(await webhooksPage.getSecretHint(row)).toBe(`…${rotatedSecret.slice(-4)}`)
@@ -426,9 +432,8 @@ async function loginAdminAndOpenWebhooks(
   page: Page,
   demoLogger: UnifiedLogger
 ): Promise<{ webhooksPage: WebhooksPage; adminApi: APIRequestContext }> {
-  adminApi = await createBearerApiContext(
-    await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, DEMO_ADMIN.realmId)
-  )
+  await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, DEMO_ADMIN.realmId)
+  adminApi = await createBearerApiContext(loginPage.getAccessToken())
   await deleteWebhookSubscriptionsViaApi(adminApi, DEMO_CALLBACK_BASE)
 
   const webhooksPage = new WebhooksPage(page, demoLogger)

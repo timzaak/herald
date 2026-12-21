@@ -51,9 +51,7 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // ============================================================================
   // Scenario 1: Configure Stripe (Payment Providers Page)
-  // ============================================================================
 
   test.describe('Scenario 1: Configure Stripe', () => {
     test('should configure Stripe in Payment Providers page', async ({ page, loginPage, demoLogger }) => {
@@ -80,9 +78,7 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     })
   })
 
-  // ============================================================================
   // Scenario 2: Sync Stripe Products & View Entitlement Mappings
-  // ============================================================================
 
   test.describe('Scenario 2: Sync Stripe Products (US-EM-002)', () => {
     test('should sync Stripe products and display entitlement mappings', async ({ page, loginPage, demoLogger }) => {
@@ -98,7 +94,7 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
 
       await test.step('When: 导航到 Entitlement Mappings 页面', async () => {
         await page.goto(`/${DEMO_ADMIN.realmId}/manage/billing/entitlement-mappings`)
-        await expect(page.getByRole('heading', { name: 'Entitlement Mappings' })).toBeVisible()
+        await expect(page.locator(SELECTORS.multiPriceMapping.heading)).toBeVisible()
         await demoLogger.testCode.log('Entitlement mappings page loaded')
       })
 
@@ -137,7 +133,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     })
   })
 
-  // ============================================================================
   // Scenario 3: Configure Entitlement Mapping (US-EM-004)
   // The old detail dialog is gone; configuration happens inline in the
   // right-hand detail panel via the EntitlementMappingsPage POM
@@ -150,7 +145,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
   // configure the points policy through the PointDistributionRuleEditor on
   // each price row — the same surface driven by
   // multiple-price-entitlement-mapping-demo.e2e.ts S2.
-  // ============================================================================
 
   test.describe('Scenario 3: Configure Entitlement Mapping', () => {
     // Deterministic fixture: the demo seed (scripts/lib/demo_seed.py
@@ -243,12 +237,10 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     })
   })
 
-  // ============================================================================
   // Scenario 4: Stripe Checkout Flow (API-level verification)
   //
   // Checkout uses the payment-attempt API with an entitlement mapping target.
   // An unknown target id must resolve to the handler's 404 response.
-  // ============================================================================
 
   test.describe('Scenario 4: Stripe Checkout Flow', () => {
     test('should verify checkout API returns 404 for unknown mapping id', async ({ page, loginPage, demoLogger }) => {
@@ -289,9 +281,7 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     })
   })
 
-  // ============================================================================
   // Scenario 5: View Subscription History (US-BI-008)
-  // ============================================================================
 
   test.describe('Scenario 5: View Subscription History (US-BI-008)', () => {
     test('should display subscription change history', async ({ page, loginPage, demoLogger }) => {
@@ -351,9 +341,7 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
   })
 })
 
-// ============================================================================
 // Helper Functions
-// ============================================================================
 
 async function configureStripe(
   page: import('@playwright/test').Page,

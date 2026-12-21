@@ -44,6 +44,8 @@ import {
   USER_ACCOUNT_CENTER_CLIENT_ID,
   type FirstPartyClientId,
   hasAdminPermission,
+  firstPermittedManagePath,
+  PERMISSION,
   DEFAULT_USER_REDIRECT,
   DEFAULT_ADMIN_REDIRECT,
   getSafeRedirectPath,
@@ -71,7 +73,15 @@ export interface LoginFlowResult {
 }
 
 function redirectPathForPermissions(permissions: string[]): string {
-  return hasAdminPermission(permissions) ? DEFAULT_ADMIN_REDIRECT : DEFAULT_USER_REDIRECT
+  // The /manage dashboard is gated on `dashboard.view`; routing on
+  // hasAdminPermission alone would send section-scoped admins (e.g.
+  // billing-only) to a page that 403s, so fall back to the first manage
+  // section they can open.
+  const canAccessAdminDashboard = permissions.some(
+    (permission) => permission.replace(':', '.') === PERMISSION.DASHBOARD_VIEW
+  )
+  if (canAccessAdminDashboard) return DEFAULT_ADMIN_REDIRECT
+  return firstPermittedManagePath(permissions) ?? DEFAULT_USER_REDIRECT
 }
 
 /**
@@ -360,7 +370,6 @@ export async function initializeAuth(
       resetUiSession(store, realmId)
       return { authenticated: false, redirectPath: DEFAULT_USER_REDIRECT, clientId: null }
     }
-    // --- Startup refresh-first restore ---
     // If a refresh token is persisted but there is no in-memory access token
     // (the normal case after a full page reload), refresh before checking
     // status so the session can be restored instead of appearing logged out.
@@ -663,6 +672,13 @@ export function checkAdminPermission(): boolean {
   return hasAdminPermission(permissions)
 }
 
+export function hasDashboardViewPermission(): boolean {
+  const { permissions } = useAuthStore.getState()
+  return permissions.some(
+    (permission) => permission.replace(':', '.') === PERMISSION.DASHBOARD_VIEW
+  )
+}
+
 export function getRedirectPath(): string {
   return redirectPathForPermissions(useAuthStore.getState().permissions)
 }
@@ -856,18 +872,11 @@ export async function completeLoginAfterOneTap(
 /**
  * Complete a self-service realm signup session.
  *
- * The signup endpoint issues a first-party `admin-web-console` token set for the
- * newly created realm directly (DEC-012), so — like the OTP / One-Tap direct
- * paths — it does not go through PKCE. This mirrors
- * `completeLoginAfterEmailOtp` / `completeLoginAfterOneTap`: persist the token
- * set via the shared store helper (passing the admin-web-console `clientId`),
- * mark the new realm initialized via the shared `hydrateAuthenticatedSession`,
- * and return the safe redirect path. The caller then navigates to the new
- * realm's `/manage`.
- *
- * `realmId` is the NEWLY created realm (from `SignupResponse.realmId`). The
- * `SignupResponse` body carries `accessToken`/`refreshToken` but not `clientId`,
- * so the caller (which knows the console Client App) supplies it.
+ * The signup endpoint issues a first-party `admin-web-console` token set for
+ * the new realm (no PKCE, like the OTP / One-Tap direct paths). `realmId`
+ * must be the new realm's id (from `SignupResponse.realmId`); the response
+ * carries no `clientId`, so the caller (which knows the console Client App)
+ * supplies it.
  */
 export async function completeSignup(
   realmId: string,

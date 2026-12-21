@@ -23,9 +23,11 @@ import { useAuthStore } from '@/stores/auth-store'
 
 const mockInitializeAuth = vi.fn()
 
-vi.mock('@/lib/auth-utils', () => ({
+vi.mock('@/lib/auth-utils', async (importOriginal) => ({
+  // Only initializeAuth/logoutFlow are faked; permission readers run for
+  // real so the loader's routing decisions stay the production ones.
+  ...(await importOriginal<typeof import('@/lib/auth-utils')>()),
   initializeAuth: (...args: unknown[]) => mockInitializeAuth(...args),
-  checkAdminPermission: () => false,
   logoutFlow: vi.fn(),
 }))
 

@@ -42,6 +42,13 @@ export default defineConfig({
     // JSDOM environment for fast, isolated testing
     environment: 'jsdom',
 
+    // Node >=25 defines an experimental global `localStorage` that is
+    // undefined without --localstorage-file; vitest keeps globals Node
+    // already defines, so jsdom's Web Storage never gets installed and
+    // setup.ts's setLocale crashes on `localStorage.setItem`. Turn Node's
+    // feature off in the workers so jsdom's implementation wins.
+    execArgv: ['--no-experimental-webstorage'],
+
     // Ensure proper test isolation
     isolate: true,
 

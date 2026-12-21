@@ -7,7 +7,13 @@ import {
 } from '@tanstack/react-router'
 import { Toaster } from '@/components/ui/sonner'
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { initializeAuth, checkAdminPermission, logoutFlow } from '@/lib/auth-utils'
+import {
+  initializeAuth,
+  checkAdminPermission,
+  getRedirectPath,
+  hasDashboardViewPermission,
+  logoutFlow,
+} from '@/lib/auth-utils'
 import {
   ADMIN_WEB_CONSOLE_CLIENT_ID,
   USER_ACCOUNT_CENTER_CLIENT_ID,
@@ -166,9 +172,9 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       // whenever the session belongs to another realm (such a user must be
       // able to reach this realm's login page to re-authenticate).
       if (isAuthRoute && authenticated && sessionMatchesRealm && !isOAuthConsentRoute) {
-        const targetPath = checkAdminPermission() ? '/manage' : '/user/profile'
+        // Same landing decision as the post-login redirect (getRedirectPath).
         throw redirect({
-          to: realmPath(realmContext, targetPath),
+          to: realmPath(realmContext, getRedirectPath()),
         })
       }
 
@@ -189,6 +195,15 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       ) {
         throw redirect({
           to: realmPath(realmContext, '/user/profile'),
+        })
+      }
+
+      // The dashboard index additionally requires `dashboard.view`: a
+      // section-scoped admin would otherwise land on a dashboard whose stats
+      // API 403s — forward them to the first console section they can open.
+      if (/^\/manage\/?$/.test(routePath) && !hasDashboardViewPermission()) {
+        throw redirect({
+          to: realmPath(realmContext, getRedirectPath()),
         })
       }
 

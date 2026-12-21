@@ -7,7 +7,7 @@
  * - US-EM-006 Scene 1: Display subscription projection list with correct columns
  *   Note: Columns follow the actual frontend implementation (Entitlement, Payment
  *   Provider, External Price ID, Synced At, Billing type, Service period end,
- *   Status, Client App), NOT the user story columns (User,
+ *   Status, User ID), NOT the user story columns (User,
  *   Current Period). The user story should be updated to match the implementation.
  * - US-EM-006 Scene 2: Filter subscriptions by entitlement key, status, and payment provider
  * - Row field verification: Verify expected subscription fields in list rows
@@ -41,10 +41,8 @@ function findStatusColumnIndex(headers: string[]): number {
 }
 
 test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => {
-  // ==========================================================================
   // US-EM-006 Scene 1: View all subscription projections
   // Columns follow frontend implementation, not user story.
-  // ==========================================================================
 
   test('should display subscription projection list with correct columns', async ({
     adminSubscriptionListPage,
@@ -77,9 +75,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       if (hasTable) {
         const headers = await adminSubscriptionListPage.getTableHeaders()
 
-        // Columns per the actual frontend implementation:
-        // Entitlement, Payment Provider, External Price ID, Synced At,
-        // Billing type, Service period end, Status, Client App
         const expectedColumns = [
           'Entitlement',
           'Payment Provider',
@@ -88,7 +83,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
           'Billing type',
           'Service period end',
           'Status',
-          'Client App',
+          'User ID',
         ]
 
         for (const col of expectedColumns) {
@@ -131,9 +126,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
   })
 
-  // ==========================================================================
   // US-EM-006 Scene 2: Filter by entitlement key
-  // ==========================================================================
 
   test('should filter subscriptions by entitlement key', async ({
     adminSubscriptionListPage,
@@ -186,9 +179,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
   })
 
-  // ==========================================================================
   // US-EM-006 Scene 2: Filter by status
-  // ==========================================================================
 
   test('should filter subscriptions by status', async ({
     adminSubscriptionListPage,
@@ -270,9 +261,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
   })
 
-  // ==========================================================================
   // US-EM-006 Scene 2: Filter by payment provider
-  // ==========================================================================
 
   test('should filter subscriptions by payment provider', async ({
     adminSubscriptionListPage,
@@ -340,10 +329,8 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
   })
 
-  // ==========================================================================
   // Row field verification (NOT US-EM-006 Scene 3 -- frontend lacks detail view)
   // Verifies that each subscription row displays the expected fields.
-  // ==========================================================================
 
   test('should display expected subscription fields in list rows', async ({
     adminSubscriptionListPage,
@@ -399,24 +386,33 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       const syncedAt = rowTexts[3].trim()
       demoLogger.testCode.log(`[Then] Synced At: "${syncedAt}"`)
 
-      // Column 4: Status badge -- must contain a recognizable status label
-      const status = rowTexts[4].trim()
+      const billingType = rowTexts[4].trim()
+      expect(billingType.length, 'Billing type should not be empty').toBeGreaterThan(0)
+      demoLogger.testCode.log(`[Then] Billing type: "${billingType}"`)
+
+      // Rendered only for non-renewing subscriptions, otherwise "---"
+      const servicePeriodEnd = rowTexts[5].trim()
+      demoLogger.testCode.log(`[Then] Service period end: "${servicePeriodEnd}"`)
+
+      // Located by header text so column insertions/removals cannot
+      // silently shift the index
+      const statusColumnIndex = findStatusColumnIndex(
+        await adminSubscriptionListPage.getTableHeaders()
+      )
+      const status = (rowTexts[statusColumnIndex] || '').trim()
       expect(status.length, 'Status should not be empty').toBeGreaterThan(0)
       demoLogger.testCode.log(`[Then] Status: "${status}"`)
 
-      // Column 5: Client App ID -- may be "---" if absent
-      const clientAppId = rowTexts[5].trim()
-      demoLogger.testCode.log(`[Then] Client App ID: "${clientAppId}"`)
+      const userId = rowTexts[7].trim()
+      demoLogger.testCode.log(`[Then] User ID: "${userId}"`)
 
       demoLogger.testCode.log(
-        `[Then] All 6 fields verified for row 0 of ${rowCount}`
+        `[Then] All 8 fields verified for row 0 of ${rowCount}`
       )
     })
   })
 
-  // ==========================================================================
   // Empty state: No subscriptions match filters
-  // ==========================================================================
 
   test('should display empty state when no subscriptions match filters', async ({
     adminSubscriptionListPage,
@@ -446,9 +442,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
   })
 
-  // ==========================================================================
   // Empty state: No subscriptions exist at all
-  // ==========================================================================
 
   test('should display empty state when no subscriptions exist', async ({
     adminSubscriptionListPage,

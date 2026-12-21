@@ -52,6 +52,7 @@
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { loginWithCredentials, createBearerApiContext } from '../helpers/auth'
+import { waitForRealmSessionPersisted } from '../helpers/realm-session'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { SELECTORS } from '../selectors'
 import { request, type APIRequestContext, type Page } from '@playwright/test'
@@ -112,14 +113,10 @@ test.describe('[Regular User] Purchase Records Demo Tests', () => {
     await demoLogger.testCode.info('Test data cleanup completed')
   })
 
-  // ============================================================================
   // User Story US-BI-009: View Own Purchase Records
-  // ============================================================================
 
   test.describe('US-BI-009: View Own Purchase Records', () => {
-    // ============================================================================
     // Scenes 1+2+5: Purchase Records page and history state
-    // ============================================================================
 
     test('should view purchase records page with own history state (Scene 1+2+5)', async ({
       page,
@@ -143,6 +140,11 @@ test.describe('[Regular User] Purchase Records Demo Tests', () => {
           realmId: TEST_REALM,
           waitNavigation: false,
         })
+        // waitNavigation:false returns as soon as the login API answers —
+        // the frontend may still be finishing the PKCE/switch flow that
+        // persists the session. Wait for the refresh-token slot before
+        // navigating, or the root loader bounces the goto to the login page.
+        await waitForRealmSessionPersisted(page, TEST_REALM)
         await demoLogger.testCode.info('User logged in')
 
         await navigateToPurchaseRecords(page)
@@ -195,9 +197,7 @@ test.describe('[Regular User] Purchase Records Demo Tests', () => {
       })
     })
 
-    // ============================================================================
     // Scenes 3+4: Purchase history data contract (API layer)
-    // ============================================================================
 
     test('should return purchase history data contract the page consumes (Scene 3+4)', async ({
       loginPage,
@@ -248,9 +248,7 @@ test.describe('[Regular User] Purchase Records Demo Tests', () => {
       })
     })
 
-    // ============================================================================
     // Scene 6: Permission isolation
-    // ============================================================================
 
     test('should enforce permission isolation on purchase history access (Scene 6)', async ({
       loginPage,

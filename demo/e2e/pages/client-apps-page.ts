@@ -19,6 +19,13 @@ import { BasePage } from './base-page'
 import { MCP_CLIENT_ID } from '../helpers/oauth-helpers'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
+// Page size that renders every client app on one page (the frontend
+// clientAppsSearchSchema caps pageSize at 100). The list sorts newest-first
+// with a default page size of 20 and rows accumulate across demo batches,
+// so the migration-seeded herald-mcp client (oldest) can fall beyond
+// page 1 — row-scoped MCP assertions must run against the full list.
+const CLIENT_APPS_FULL_PAGE_SIZE = 100
+
 /**
  * Client App data interface
  */
@@ -168,9 +175,7 @@ export class ClientAppsPage extends BasePage {
     this.mcpBackButton = this.page.locator(SELECTORS.clientAppMcpProtected.backButton)
   }
 
-  // ============================================================================
   // Page Navigation
-  // ============================================================================
 
   /**
    * Navigate to Client Apps page
@@ -184,6 +189,15 @@ export class ClientAppsPage extends BasePage {
     await this.waitForReady()
   }
 
+  // Navigate to the list with every client app on one page (see
+  // CLIENT_APPS_FULL_PAGE_SIZE for why row-scoped assertions need this).
+  async gotoFullList(realmId: string = 'admin'): Promise<void> {
+    this.currentRealmId = realmId
+    const url = `/${realmId}/manage/client-apps?pageSize=${CLIENT_APPS_FULL_PAGE_SIZE}`
+    await this.page.goto(url)
+    await this.waitForReady()
+  }
+
   /**
    * Wait for Client Apps page to be visible
    */
@@ -193,9 +207,7 @@ export class ClientAppsPage extends BasePage {
     await expect(this.table).toBeVisible()
   }
 
-  // ============================================================================
   // Form Page Navigation Methods
-  // ============================================================================
 
   /**
    * Navigate to the Create Client App page
@@ -450,9 +462,7 @@ export class ClientAppsPage extends BasePage {
     await expect(this.container).toBeVisible({ timeout: 5000 })
   }
 
-  // ============================================================================
   // Convenience Methods
-  // ============================================================================
 
   /**
    * Create a new Client App using the page + tabs flow
@@ -564,9 +574,7 @@ export class ClientAppsPage extends BasePage {
     this.logger?.testCode.log(`Client App "${verifyName}" updated and verified`)
   }
 
-  // ============================================================================
   // Table Interaction Methods
-  // ============================================================================
 
   async deleteClientApp(appId: string): Promise<void> {
     const deleteButton = this.page.locator(SELECTORS.clientApps.deleteButton(appId))
@@ -595,9 +603,7 @@ export class ClientAppsPage extends BasePage {
     await this.deleteClientApp(appId)
   }
 
-  // ============================================================================
   // Built-in MCP Client Methods (US-MCP-011 V2/V3/V6)
-  // ============================================================================
 
   /**
    * Get the app UUID of the built-in MCP client row
@@ -823,9 +829,7 @@ export class ClientAppsPage extends BasePage {
     return apps
   }
 
-  // ============================================================================
   // Validation Methods
-  // ============================================================================
 
   /**
    * Get validation errors visible in the form page

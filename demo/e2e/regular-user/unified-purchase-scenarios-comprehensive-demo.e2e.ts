@@ -144,11 +144,22 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
+      // The bounce entry strips attemptId/status from the URL only after the
+      // router settles (purchase-points.tsx defers stripBounceParams via
+      // router.subscribe on initial load). Reloading before that strip
+      // replays the bounce (confirming panel again) instead of the recovery
+      // path, so wait for a clean URL first.
+      await expect(page).toHaveURL(/^(?!.*attemptId=)/, { timeout: 10000 });
+
       // Refresh page and verify state recovery: with the bounce params
-      // consumed, the recovery path mounts the processing step.
+      // consumed, the recovery path remounts the attempt. The attempt's
+      // paymentContext was emptied at the bounce entry, so the recovery
+      // effect (purchase-points.tsx checkRecovery) raises the anti-double-pay
+      // confirming panel instead of the raw processing step — either mount
+      // proves the attempt survived the refresh.
       await page.reload();
       await expect(
-        page.locator(SELECTORS.purchasePoints.stepProcessing),
+        page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
       // Verify payment attempt ID is preserved after refresh
@@ -263,15 +274,23 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
-      // Consume the bounce params (recovery path) to reach the processing
-      // step with its PaymentAttemptStatus panel (degraded-context variant on
-      // this path, since the bounce effect deliberately persists an empty
-      // paymentContext).
+      // Same race as the refresh scenario above: reloading before the bounce
+      // entry strips attemptId from the URL replays the bounce (confirming
+      // panel again) instead of the recovery processing step.
+      await expect(page).toHaveURL(/^(?!.*attemptId=)/, { timeout: 10000 });
+
+      // Consume the bounce params (recovery path) to reach the recovery UI.
+      // An attempt whose paymentContext is empty (always the case on this
+      // path — the bounce effect deliberately persists an empty context)
+      // remounts into the anti-double-pay confirming panel, and the
+      // component's own unit test (purchase-points.test.tsx "without provider
+      // redirect prompts or a cancel affordance") pins that neither the
+      // PaymentAttemptStatus panel nor the cancel button may render there.
       await page.reload();
       await expect(
-        page.locator(SELECTORS.purchasePoints.stepProcessing),
+        page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
-      await expect(page.getByTestId("payment-cancel-button")).toBeVisible();
+      await expect(page.getByTestId("payment-cancel-button")).toHaveCount(0);
 
       // PRODUCT OBSERVATION (not asserted): the expiry countdown
       // (`payment-countdown-timer`) does not render on this path —
@@ -313,7 +332,13 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       // Demo seed contains completed purchases — verify the list is populated.
       await expect(page.locator(SELECTORS.purchaseHistory.list)).toBeVisible();
       // Status badges are localized via getPaymentStatusLabel: Succeeded → "Paid".
-      await expect(page.getByText("Paid").first()).toBeVisible();
+      // The row renders twice per status (compact md:hidden mobile text +
+      // desktop table-cell badge), so match only the visible one — .first()
+      // alone resolves to the mobile text, which is hidden on the desktop
+      // viewport.
+      await expect(
+        page.getByText("Paid").filter({ visible: true }).first(),
+      ).toBeVisible();
 
       await demoLogger.testCode.log(
         "[P1] ✓ Purchase history page displayed with seeded completed purchases",
@@ -370,19 +395,23 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
-      // The confirming panel polls the attempt every 2s while Pending, so
-      // offline kills the in-flight/next poll. Wait for that concrete
-      // failure (registered BEFORE going offline so it cannot be missed)
-      // instead of a fixed delay, then restore and require recovery.
+      // The confirming panel polls the attempt every 2s while Pending, so a
+      // failed poll is the concrete "network error" signal — registered
+      // BEFORE the failure is injected so it cannot be missed. Chromium's
+      // offline emulation exempts loopback requests, so context.setOffline()
+      // does NOT fail the poll on localhost; abort the endpoint once via
+      // routing instead — the same user-visible failure, deterministic here.
       const pollFailure = page.waitForEvent("requestfailed", {
         predicate: (req) =>
           /\/api\/bill\/purchase\/payment-attempts\//.test(req.url()),
         timeout: 15000,
       });
-      await page.context().setOffline(true);
+      await page.route(
+        "**/api/bill/purchase/payment-attempts/**",
+        (route) => route.abort(),
+      );
       await pollFailure;
-
-      await page.context().setOffline(false);
+      await page.unroute("**/api/bill/purchase/payment-attempts/**");
 
       // Polling recovers: the confirming panel is still rendered (the page
       // did not collapse to an error state).

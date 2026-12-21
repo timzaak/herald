@@ -44,9 +44,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 1: Complete Client App Lifecycle (Create -> Edit -> Delete)
-  // ============================================================================
   test('Complete Client App Lifecycle', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const originalName = `Lifecycle App ${testStartTime}`
     const updatedName = `Updated Lifecycle App ${testStartTime}`
@@ -180,9 +178,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 2: Page Navigation (Cancel, Tab switching)
-  // ============================================================================
   test('Page Navigation', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -305,9 +301,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 3: Tab Switching and Data Persistence
-  // ============================================================================
   test('Tab Switching and Data Persistence', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -384,9 +378,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 4: Tab Controls (Verify all tabs present, Active tab styling)
-  // ============================================================================
   test('Tab Controls', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -483,9 +475,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 5: Keyboard Navigation (Tab through fields, Enter to submit)
-  // ============================================================================
   test('Keyboard Navigation', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const clientAppsPage = new ClientAppsPage(page, demoLogger)
 
@@ -545,9 +535,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 6: Keyboard Shortcuts (Cancel button, Shift+Tab)
-  // ============================================================================
   test('Keyboard Shortcuts', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -631,9 +619,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
       await page.keyboard.press('Shift+Tab')
       console.log('Shift+Tab pressed')
 
-      // Verify focus moved to cancel button
       const focusedElement = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))
-      // Focus should move from submit to cancel button
       expect(focusedElement).toBe('cancel-button')
       console.log(`Focus moved to: ${focusedElement}`)
 
@@ -642,10 +628,8 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 7: US-MCP-011 场景 1/3 — Built-in MCP client identification and
   // protection (查看系统内置 MCP 客户端 / 不能删除内置客户端)
-  // ============================================================================
   test('US-MCP-011 场景 1/3: Built-in MCP client identification and protection', async ({
     page,
     loginPage,
@@ -675,6 +659,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
       })
 
       await test.step('Then: The herald-mcp row is identified and protected', async () => {
+        await clientAppsPage.gotoFullList('admin')
         const normalAppId = await clientAppsPage.getClientIdByName(normalAppName)
         expect(normalAppId).toBeTruthy()
         await clientAppsPage.expectMcpRowProtected(normalAppId)
@@ -692,6 +677,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
       })
 
       await test.step('When: The MCP edit URL is opened directly (deep link)', async () => {
+        await clientAppsPage.gotoFullList('admin')
         await clientAppsPage.gotoMcpEditDirect()
         console.log('Deep link also renders the protected state')
       })
@@ -714,10 +700,8 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     }
   })
 
-  // ============================================================================
   // Test 8: US-MCP-011 场景 2 — MCP disable persists and blocks authorization
   // until re-enabled (禁用关闭已有连接与新授权)
-  // ============================================================================
   test('US-MCP-011 场景 2: MCP client disable persists and blocks authorization until re-enabled', async ({
     page,
     loginPage,
@@ -729,7 +713,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
 
     await test.step('Given: Admin is logged in on the client apps list', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
-      await clientAppsPage.goto('admin')
+      await clientAppsPage.gotoFullList('admin')
     })
 
     const mcpAppId = await clientAppsPage.getMcpAppId()
@@ -749,7 +733,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
       })
 
       await test.step('Then: The disabled state persists across a page reload', async () => {
-        await clientAppsPage.goto('admin')
+        await clientAppsPage.gotoFullList('admin')
         await clientAppsPage.expectRowStatus(mcpAppId, 'Disabled')
         console.log('Disabled state persisted after reload')
       })
@@ -766,7 +750,7 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
       // accidentally disable it here; if the page is unusable, fall back to
       // the admin API (the same contract the oauth error demo uses).
       let restored = false
-      await clientAppsPage.goto('admin').catch(() => undefined)
+      await clientAppsPage.gotoFullList('admin').catch(() => undefined)
       const state = await clientAppsPage.getSwitchState(mcpAppId).catch(() => null)
       if (state === 'checked') {
         restored = true
@@ -804,10 +788,8 @@ test.describe('[Realm Admin] Client App Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // Test 9: 前端韧性验收（无故事场景对应）— Failed toggle shows re-queried real
   // state, locks only while the status is unknown
-  // ============================================================================
   test('Toggle resilience (no story scenario): failed toggle shows re-queried real state and locks only while unknown', async ({
     page,
     loginPage,

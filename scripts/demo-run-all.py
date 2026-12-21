@@ -247,9 +247,9 @@ def restore_payload_for_continue(
     if not isinstance(md_value, str) or not md_value:
         md_report_path = json_report_path.with_suffix(".md")
     else:
-        md_report_path = REPO_ROOT / md_value.replace("/", "\\")
+        md_report_path = REPO_ROOT / md_value
 
-    test_files = [REPO_ROOT / rel_path.replace("/", "\\") for rel_path in discovered_files]
+    test_files = [REPO_ROOT / rel_path for rel_path in discovered_files]
     missing = [path.relative_to(REPO_ROOT).as_posix() for path in test_files if not path.exists()]
     if missing:
         raise ValueError(f"Cannot continue because test files no longer exist: {', '.join(missing)}")
@@ -366,9 +366,7 @@ def print_json_stdout(payload: dict[str, object]) -> None:
     print(json.dumps(payload, ensure_ascii=False))
 
 
-# --------------------------------------------------------------------------- #
 # Subcommand: discover
-# --------------------------------------------------------------------------- #
 
 def cmd_discover(args: argparse.Namespace) -> int:
     try:
@@ -509,7 +507,6 @@ def cmd_block(args: argparse.Namespace) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- #
 # Subcommand: scan / scan-record / cluster (shared-root-cause optimization)
 #
 # Like discover/checkpoint/record, these stay side-effect-free re: test
@@ -518,7 +515,6 @@ def cmd_block(args: argparse.Namespace) -> int:
 # `scan` to initialize `scan_results[]`, `scan --file ...` to record each
 # file's outcome, then `cluster` to read the failing runs' Playwright logs
 # and group them by normalized error fingerprint.
-# --------------------------------------------------------------------------- #
 
 def build_scan_entry(test_file: str) -> dict[str, object]:
     return {
@@ -801,9 +797,7 @@ def cmd_cluster(args: argparse.Namespace) -> int:
     return 0
 
 
-# --------------------------------------------------------------------------- #
 # Subcommand: finalize
-# --------------------------------------------------------------------------- #
 
 def cmd_finalize(args: argparse.Namespace) -> int:
     json_report_path = resolve_report_path(args.json)
@@ -871,7 +865,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
     md_value = payload.get("markdown_report")
     if isinstance(md_value, str) and md_value:
-        md_report_path = REPO_ROOT / md_value.replace("/", "\\")
+        md_report_path = REPO_ROOT / md_value
     else:
         md_report_path = json_report_path.with_suffix(".md")
 
@@ -905,9 +899,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     return 0 if failed_count == 0 else 1
 
 
-# --------------------------------------------------------------------------- #
 # Argument parsing
-# --------------------------------------------------------------------------- #
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
