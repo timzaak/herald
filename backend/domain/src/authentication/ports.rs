@@ -4,6 +4,7 @@ use crate::authentication::entities::{
 use crate::client::entities::ClientApp;
 use crate::common::entities::app_errors::CoreError;
 use crate::user::entities::User;
+use chrono::{DateTime, Utc};
 use std::future::Future;
 use uuid::Uuid;
 
@@ -71,4 +72,18 @@ pub trait BrowserTokenService: Send + Sync {
         &self,
         family_id: Uuid,
     ) -> impl Future<Output = Result<Option<FamilyLifecycle>, CoreError>> + Send;
+
+    /// Login time of a browser token family, read from the session metadata
+    /// index (`bt:meta:{familyId}`). `Ok(None)` when the family predates the
+    /// index or the best-effort meta write failed at login — session-age
+    /// gates must treat that as NOT fresh (fail closed).
+    ///
+    /// Unlike the token's own `expires_at` (reset by every refresh rotation,
+    /// so a long-lived session can hold an arbitrarily young access token),
+    /// this timestamp only moves on a fresh login ceremony — which is what
+    /// "the user just re-authenticated at the provider" means.
+    fn family_created_at(
+        &self,
+        family_id: Uuid,
+    ) -> impl Future<Output = Result<Option<DateTime<Utc>>, CoreError>> + Send;
 }

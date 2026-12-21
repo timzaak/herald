@@ -1,6 +1,4 @@
-// =============================================================================
 // Scenario tests: Google One Tap login.
-// =============================================================================
 //
 // Exercises the Google One Tap endpoint end-to-end through the HTTP layer:
 //   POST /api/oauth/{realmId}/google/one-tap
@@ -13,9 +11,9 @@
 //     unverified email
 //   - provider config: realm without Google provider → 404
 //   - JWKS unreachable → 503 "Upstream service unavailable"
-//   - legal consent gate: stale/absent consent withholds the token family,
-//     restricted session + explicit consent recovers (direct-login entrances
-//     are not exempt from the consent gate)
+//   - legal consent: the social entrances record deemed consent
+//     (source=oauth_callback) and issue the session in the same pass
+//     (direct + downstream modes)
 //
 // Framework alignment: mirrors `email_otp_send_verify_scenarios.rs` /
 // `realm_totp_config_scenarios.rs`:
@@ -26,9 +24,7 @@
 //   - Function names use the `google_one_tap_*` prefix — the runner locates
 //     the module by its unique module name.
 //
-// =============================================================================
 // JWKS INJECTION (dependency injection via AppState)
-// -----------------------------------------------------------------------------
 // `verify_google_id_token` accepts a `jwks_url` parameter. The production
 // `google_one_tap` handler reads it from `state.google_jwks_url`, which is
 // wired from the `[google_oauth]` config section (default = the real Google
@@ -36,7 +32,6 @@
 // `AppState` copy via `ctx.create_unified_test_router_with_state(...)` — no
 // process-wide env var, so the scenarios are safe under parallel nextest runs
 // without `--test-threads=1`.
-// =============================================================================
 
 use crate::tests::helpers::google_one_tap_helpers::{
     EmailVerifiedValue, MintIdTokenOpts, default_keypair, full_jwks_url, mint_test_google_id_token,
@@ -46,7 +41,6 @@ use crate::tests::helpers::oauth_pkce_helpers::{
     compute_code_challenge, extract_auth_code_from_redirect, generate_code_verifier,
     oauth_token_exchange,
 };
-use crate::tests::helpers::oauth_test_helpers::assert_consent_required_and_recover;
 use crate::tests::response_json;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -62,9 +56,7 @@ use tower::ServiceExt;
 // so the downstream-state seed below matches production TTL semantics.
 const OAUTH_STATE_TTL_SECONDS: u64 = 300;
 
-// ---------------------------------------------------------------------------
 // Local setup helpers
-// ---------------------------------------------------------------------------
 
 /// Insert an enabled Google provider config for the test Realm (mirrors the
 /// `public_config_scenarios.rs` direct-SQL seeding pattern). `client_id`
@@ -196,9 +188,7 @@ async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &s
     .unwrap_or(0)
 }
 
-// =============================================================================
 // Scenarios
-// =============================================================================
 
 /// direct-session mode, brand-new Google `sub` → user auto-created → response
 /// is `OneTapDirectResponse`-shaped with a non-empty `accessToken`; DB gains
@@ -209,16 +199,11 @@ async fn google_one_tap_creates_new_user_and_returns_token_family(ctx: &mut Test
     enable_google_provider(ctx).await;
     enable_registration(ctx).await;
     // This scenario asserts user creation + token family + registration
-    // credit, not the consent gate. A brand-new OAuth user has no consent
-    // rows, so with the platform-default agreements deployed the direct
-    // session is gated behind consent (consent-required variant — covered by
-    // `google_one_tap_consent_gate_withholds_tokens_until_consent`). Drop the
-    // platform defaults for this schema so the gate stays out of the way
-    // (same pattern as `consent_gate_scenarios`'s missing-seed test).
-    sqlx::query("DELETE FROM legal_agreement_version WHERE realm_id IS NULL")
-        .execute(&ctx._app_state.pool)
-        .await
-        .expect("failed to drop platform-default agreement rows");
+    // credit. A brand-new OAuth user has no consent rows, but the social
+    // entrance deems consent at the callback (deemed-consent variant —
+    // covered by `google_one_tap_deemed_consent_records_consent_and_issues_tokens`),
+    // so the platform-default agreements can stay deployed without gating
+    // this session.
     // OAuth first-login creation is a registration for points purposes
     // (points PRD 注册积分): seed a Registration rule so the grant is
     // observable.
@@ -437,12 +422,10 @@ async fn google_one_tap_matches_existing_user_by_email(ctx: &mut TestContext) {
 }
 
 /// downstream / Code+PKCE: `downstreamState` present (valid Redis
-/// `oauth:state:{ds}`) → the login consent gate runs at code issuance: a
-/// fresh user with zero consent records gets 200 consentRequired + a
-/// consent-restricted browser family (NO code); after recording consent via
-/// the restricted family, re-triggering the same entrance + downstream_state
-/// issues `OneTapCodeResponse` with `redirectUri` containing
-/// `?code=ac_...&state=...`; the issued `ac_*` code then exchanges via
+/// `oauth:state:{ds}`) → the entrance records deemed consent for the fresh
+/// user (zero consent records) and issues `OneTapCodeResponse` with
+/// `redirectUri` containing `?code=ac_...&state=...` in the SAME response —
+/// no consentRequired detour; the issued `ac_*` code then exchanges via
 /// `/token` with the matching PKCE `verifier`.
 #[test_context(TestContext)]
 #[tokio::test]
@@ -490,30 +473,16 @@ async fn google_one_tap_downstream_mode_issues_authorization_code(ctx: &mut Test
         "downstream mode with a valid downstreamState must return 200"
     );
     let body: Value = response_json(resp).await;
-
-    // Login consent gate (fresh user, zero consent records) + recovery: the
-    // shared helper asserts the consentRequired shape and records consent via
-    // the restricted family, so the re-trigger below can issue the code.
-    assert_consent_required_and_recover(ctx, &body).await;
-
-    // Re-trigger the same entrance with the same downstream_state.
-    let resp = post_one_tap(
-        ctx,
-        &jwks_url,
-        &id_token,
-        &downstream_oauth_client_id,
-        Some(&downstream_state),
-    )
-    .await;
-    assert_eq!(
-        resp.status(),
-        StatusCode::OK,
-        "downstream mode after consent must return 200"
+    assert!(
+        !body
+            .as_object()
+            .expect("downstream body must be an object")
+            .contains_key("consentRequired"),
+        "deemed consent must not detour the downstream code issuance"
     );
-    let body: Value = response_json(resp).await;
     let redirect_uri_resp = body["redirectUri"]
         .as_str()
-        .expect("downstream mode must return redirectUri after consent");
+        .expect("downstream mode must return redirectUri directly");
 
     // Extract the `ac_*` authorization code from the redirect URI.
     let auth_code = extract_auth_code_from_redirect(redirect_uri_resp)
@@ -792,28 +761,27 @@ async fn google_one_tap_blocked_when_registration_disabled(ctx: &mut TestContext
     );
 }
 
-/// OAuth direct-login consent gate: a user without current legal consent must
-/// NOT receive a token family from One Tap — the response mirrors the
-/// password-login consent shape (`consentRequired: true` + `agreements` +
-/// `restrictedSession`, no token fields). The gate lives in
+/// OAuth direct-login deemed consent: the third-party entrances surface the
+/// agreements BEFORE the provider redirect (login-page consent checkbox), so
+/// a returning social callback records deemed consent for the current ToS +
+/// Privacy versions and issues the full token family in the SAME response —
+/// no consentRequired, no restricted session. The gate lives in
 /// `issue_callback_token_response`, so this One Tap scenario exercises the
 /// shared branch used by the OAuth callback / One Tap / Apple native / WeChat
 /// continuation direct-session entrances.
 ///
-/// Recovery: the provider credential is single-use, so the login cannot be
-/// replayed with agreements inline — instead the restricted browser family
-/// (profile-read/delete-account/logout scopes only) posts an explicit consent
-/// to /api/user/consent (the endpoint intentionally has no scope
-/// check: it is the consent recovery path), and the user re-triggers One Tap,
-/// which then issues the full token family.
-///
-/// WHY this matters: OAuth direct login must not become a consent bypass. If
-/// the gate only ran on password login, publishing a new ToS would strand
-/// password users behind re-consent while Google/Apple users sailed through
-/// on stale (or absent) consent records.
+/// WHY this matters: the social entrance must not be a consent BLACK HOLE
+/// either. The provider credential is single-use and cannot replay with
+/// agreements inline, so the compliance record lives in the database: the
+/// `user_agreement_consent` rows must point at the current effective versions
+/// and the `agreement.consent` audit event must carry
+/// `details.source = oauth_callback` so downstream audit queries can
+/// distinguish deemed consent from register/explicit/reconsent sources. The
+/// interactive re-consent gate stays on the credential entrances
+/// (password/OTP/LDAP/passkey), where the login CAN be replayed.
 #[test_context(TestContext)]
 #[tokio::test]
-async fn google_one_tap_consent_gate_withholds_tokens_until_consent(ctx: &mut TestContext) {
+async fn google_one_tap_deemed_consent_records_consent_and_issues_tokens(ctx: &mut TestContext) {
     enable_google_provider(ctx).await;
     enable_registration(ctx).await;
     let jwks = spawn_default_jwks().await;
@@ -822,110 +790,112 @@ async fn google_one_tap_consent_gate_withholds_tokens_until_consent(ctx: &mut Te
     let google_sub = format!("ot-consent-{}", uuid::Uuid::now_v7());
     let email = format!("ot-consent-{}@test.com", uuid::Uuid::now_v7());
 
-    // First One Tap: the account is auto-provisioned with no consent rows,
-    // so the gate must fire before any session is issued.
-    let first_token = mint_test_google_id_token(&MintIdTokenOpts {
+    // The account is auto-provisioned with zero consent rows; the callback
+    // must deem-consent AND issue the full family in this single response.
+    let id_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: google_sub.clone(),
         email: email.clone(),
         ..Default::default()
     });
-    let resp = post_one_tap(ctx, &jwks_url, &first_token, &ctx._client_id, None).await;
+    let resp = post_one_tap(ctx, &jwks_url, &id_token, &ctx._client_id, None).await;
     assert_eq!(
         resp.status(),
         StatusCode::OK,
-        "consent gate must stay a 200-flag on OAuth direct login, not a 4xx"
+        "deemed consent must stay a 200 direct-login success, not a 4xx"
+    );
+    let (resp, token) = crate::tests::extract_bearer_token(resp).await;
+    assert!(
+        token.is_some(),
+        "deemed consent must issue the full token family in the same response"
     );
     let body: Value = response_json(resp).await;
-    assert_eq!(
-        body["consentRequired"].as_bool(),
-        Some(true),
-        "One Tap must surface consentRequired when consent is absent"
-    );
     assert!(
         !body
             .as_object()
             .expect("one-tap body must be an object")
-            .contains_key("accessToken"),
-        "the consent-required branch must not carry any token fields"
+            .contains_key("consentRequired"),
+        "the social entrance no longer returns consentRequired — consent is deemed recorded"
     );
-    let agreements = body["agreements"]
-        .as_array()
-        .expect("agreements must be present when consentRequired=true");
-    assert_eq!(
-        agreements.len(),
-        2,
-        "a never-consented user must see both ToS and Privacy summaries"
-    );
-    let restricted_access_token = body["restrictedSession"]["accessToken"]
-        .as_str()
-        .expect("the gate must mint a consent-restricted browser family")
-        .to_string();
 
-    // The account itself is already provisioned — creation happens before the
-    // gate; only session issuance is withheld.
-    let user_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
+    let user_id: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
             .bind(&email)
             .fetch_one(&ctx._app_state.pool)
             .await
-            .unwrap();
-    assert_eq!(
-        user_count, 1,
-        "auto-provisioning must still happen; the gate withholds only the session"
-    );
+            .expect("the auto-provisioned account must exist");
 
-    // Recovery step 1: record explicit consent with the restricted family.
-    let consent_items: Vec<Value> = agreements
+    // Compliance record 1: consent rows for BOTH agreement types, pointing at
+    // the versions the public agreements endpoint currently serves.
+    let agreements_request = Request::builder()
+        .method("GET")
+        .uri(format!("/api/legal/public/{}/agreements", ctx._realm_id))
+        .body(Body::empty())
+        .expect("failed to build agreements request");
+    let agreements_resp = ctx
+        .create_unified_test_router()
+        .oneshot(agreements_request)
+        .await
+        .expect("agreements request must dispatch");
+    assert_eq!(agreements_resp.status(), StatusCode::OK);
+    let agreements_body: Value = response_json(agreements_resp).await;
+    let current: Vec<(String, uuid::Uuid)> = agreements_body["agreements"]
+        .as_array()
+        .expect("public agreements must be a list")
         .iter()
         .map(|a| {
-            json!({
-                "agreement_type": a["agreement_type"],
-                "version_id": a["version_id"],
-            })
+            (
+                a["agreement_type"].as_str().expect("type").to_string(),
+                a["version_id"]
+                    .as_str()
+                    .expect("version id")
+                    .parse()
+                    .expect("uuid"),
+            )
         })
         .collect();
-    let consent_request = Request::builder()
-        .method("POST")
-        .uri("/api/user/consent".to_string())
-        .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {restricted_access_token}"))
-        .header("x-forwarded-for", "5.5.5.5")
-        .body(Body::from(
-            json!({ "agreements": consent_items }).to_string(),
-        ))
-        .unwrap();
-    let consent_resp = ctx
-        .create_unified_test_router()
-        .oneshot(consent_request)
-        .await
-        .unwrap();
-    assert_eq!(
-        consent_resp.status(),
-        StatusCode::NO_CONTENT,
-        "the restricted family must be able to record consent (recovery path)"
-    );
 
-    // Recovery step 2: re-trigger One Tap (fresh single-use credential) —
-    // consent is now current, so the full token family is issued.
-    let second_token = mint_test_google_id_token(&MintIdTokenOpts {
-        sub: google_sub.clone(),
-        email: email.clone(),
-        ..Default::default()
-    });
-    let resp = post_one_tap(ctx, &jwks_url, &second_token, &ctx._client_id, None).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let (resp, token) = crate::tests::extract_bearer_token(resp).await;
-    assert!(
-        token.is_some(),
-        "after explicit consent, One Tap must issue the full token family"
+    let rows: Vec<(String, uuid::Uuid)> = sqlx::query_as(
+        "SELECT agreement_type, consented_version_id FROM user_agreement_consent WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(&ctx._app_state.pool)
+    .await
+    .expect("consent rows must be readable");
+    assert_eq!(
+        rows.len(),
+        2,
+        "deemed consent must record one row per agreement type"
     );
-    let body: Value = response_json(resp).await;
-    assert!(
-        !body
-            .as_object()
-            .expect("second one-tap body must be an object")
-            .contains_key("consentRequired"),
-        "consentRequired must be absent once consent is current"
+    for (agreement_type, version_id) in rows {
+        let expected = current
+            .iter()
+            .find(|(t, _)| *t == agreement_type)
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("unexpected agreement type {agreement_type}"));
+        assert_eq!(
+            version_id, expected,
+            "consented_version_id must match the current effective version for {agreement_type}"
+        );
+    }
+
+    // Compliance record 2: one audit event attributing the consent to the
+    // oauth_callback (deemed) source.
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events
+         WHERE realm_id = $1
+           AND category = 'compliance'
+           AND action = 'agreement.consent'
+           AND target_id = $2
+           AND details->>'source' = 'oauth_callback'",
+    )
+    .bind(&ctx._realm_id)
+    .bind(user_id.to_string())
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("audit query must succeed");
+    assert_eq!(
+        audit_count, 1,
+        "deemed consent must emit one agreement.consent audit event with source=oauth_callback"
     );
 }

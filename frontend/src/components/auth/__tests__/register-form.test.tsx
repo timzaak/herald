@@ -56,6 +56,8 @@ function createWrapper() {
 describe('RegisterForm', () => {
   const mockOnSuccess = vi.fn()
   const realmId = 'test-realm'
+  const loginPath = `/${realmId}/auth/login`
+  const forgotPasswordPath = `/${realmId}/auth/forgot-password`
 
   beforeEach(() => {
     mockOnSuccess.mockClear()
@@ -71,9 +73,17 @@ describe('RegisterForm', () => {
 
   async function renderForm() {
     const user = userEvent.setup({ delay: null })
-    const view = render(<RegisterForm realmId={realmId} onSuccess={mockOnSuccess} />, {
-      wrapper: createWrapper(),
-    })
+    const view = render(
+      <RegisterForm
+        realmId={realmId}
+        onSuccess={mockOnSuccess}
+        loginPath={loginPath}
+        forgotPasswordPath={forgotPasswordPath}
+      />,
+      {
+        wrapper: createWrapper(),
+      }
+    )
     return { user, ...view }
   }
 
@@ -134,5 +144,38 @@ describe('RegisterForm', () => {
 
     expect(termsLink).toHaveAttribute('href', `/${realmId}/legal/terms_of_service`)
     expect(privacyLink).toHaveAttribute('href', `/${realmId}/legal/privacy_policy`)
+  })
+
+  // 忘了自己注册过的用户再次提交注册时，409 必须呈现为本地化引导
+  // （带登录和找回密码链接），而不是后端英文原文的 toast。
+  it('GIVEN the email already has an account WHEN submitting THEN shows guidance with login and reset links instead of a raw error', async () => {
+    server.use(
+      http.post('/api/auth/:realmId/register', () =>
+        HttpResponse.json(
+          { code: 'conflict', message: 'Email already registered' },
+          { status: 409 }
+        )
+      )
+    )
+    const { user } = await renderForm()
+    await fillRequiredFields(user)
+    await user.click(screen.getByTestId('register-consent-checkbox'))
+
+    await user.click(screen.getByTestId('register-submit-button'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('register-email-exists-message')).toHaveTextContent(
+        /already registered/i
+      )
+    })
+    expect(screen.getByTestId('register-email-exists-login-link')).toHaveAttribute(
+      'href',
+      loginPath
+    )
+    expect(screen.getByTestId('register-email-exists-forgot-link')).toHaveAttribute(
+      'href',
+      forgotPasswordPath
+    )
+    expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 })

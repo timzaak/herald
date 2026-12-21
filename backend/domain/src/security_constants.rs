@@ -90,6 +90,14 @@ pub const CHANGE_EMAIL_REQUEST_IP_RATE_LIMIT: (i64, usize) = (1, 120);
 pub const CHANGE_EMAIL_REQUEST_EMAIL_RATE_LIMIT: (i64, usize) = (1, 120);
 pub const CHANGE_EMAIL_CONFIRM_IP_RATE_LIMIT: (i64, usize) = (5, 60);
 
+/// Max age (seconds, measured from the browser family's login time — not the
+/// refresh-rotated access token's issue time) of a session allowed to use the
+/// no-reauth "bind first real email" path for placeholder-email accounts.
+/// Those accounts own none of the reauth factors (no password/TOTP/passkey),
+/// so session freshness is the compensating control: an older or unknown-age
+/// session must re-run a login ceremony before it may attach a mailbox.
+pub const PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS: i64 = 900;
+
 /// Same-IP 24h cap on self-service realm provisioning. The counter is
 /// incremented after validation + human verification pass, before
 /// `create_realm`, and is not rolled back on provisioning failure.

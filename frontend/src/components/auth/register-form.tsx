@@ -1,8 +1,12 @@
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { z } from 'zod'
+import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { toast } from 'sonner'
 import { FIRST_PARTY_CLIENT_ID } from '@/lib/auth-utils'
 import { ensureHeraldClient } from '@/lib/herald-client'
 import { DEFAULT_PASSWORD_CONFIG } from '@/lib/password-strength'
+import { getErrorMessage, resolveApiError } from '@/lib/error-utils'
 import { useFormMutation } from '@/hooks/use-form-mutation'
 import { PasswordStrengthMeter } from './password-strength-meter'
 import { TurnstileWidget } from './turnstile-widget'
@@ -51,12 +55,24 @@ const registerSchema = z
 interface RegisterFormProps {
   realmId: string
   onSuccess: (verificationRequired: boolean) => void
+  loginPath: string
+  forgotPasswordPath: string
 }
 
-export function RegisterForm({ realmId, onSuccess }: RegisterFormProps) {
+export function RegisterForm({
+  realmId,
+  onSuccess,
+  loginPath,
+  forgotPasswordPath,
+}: RegisterFormProps) {
   const { data: turnstileStatus, isLoading: loadingTurnstile } = useQuery(
     turnstileStatusQueryOptions(realmId)
   )
+
+  // 409 = the email already has an account. The user most likely forgot they
+  // registered, so show a localized banner with login / password-reset links
+  // instead of the raw backend toast.
+  const [emailExists, setEmailExists] = useState(false)
 
   const { isSubmitting, mutate } = useFormMutation({
     mutationFn: async (data: RegisterFormData) => {
@@ -72,6 +88,13 @@ export function RegisterForm({ realmId, onSuccess }: RegisterFormProps) {
     getSuccessMessage: (data) => data.message || m['auth.register.registration_successful'](),
     invalidateQueries: [queryKeys.usersList(realmId)],
     onSuccess: (data) => onSuccess?.(data.verificationRequired),
+    onError: (error) => {
+      if (resolveApiError(error).status === 409) {
+        setEmailExists(true)
+        return
+      }
+      toast.error(getErrorMessage(error))
+    },
   })
 
   const form = useAppForm({
@@ -85,7 +108,11 @@ export function RegisterForm({ realmId, onSuccess }: RegisterFormProps) {
       consent: false,
     },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      setEmailExists(false)
+      // `useFormMutation` surfaces errors via its `onError`. React Query's
+      // `mutateAsync` also re-throws after `onError`; catch it here so the
+      // form's onSubmit promise doesn't reject unhandled.
+      await mutate(value).catch(() => {})
     },
   })
 
@@ -99,6 +126,29 @@ export function RegisterForm({ realmId, onSuccess }: RegisterFormProps) {
         }}
         className="space-y-4"
       >
+        {emailExists && (
+          <div
+            className="p-3 bg-warning/10 border border-warning/20 rounded text-sm"
+            data-testid="register-email-exists-message"
+          >
+            <span className="text-warning">{m['auth.register.email_already_registered']()}</span>{' '}
+            <Link
+              to={loginPath}
+              className="font-medium text-primary hover:text-primary/80"
+              data-testid="register-email-exists-login-link"
+            >
+              {m['auth.register.login_link']()}
+            </Link>
+            <span className="mx-1 text-muted-foreground">·</span>
+            <Link
+              to={forgotPasswordPath}
+              className="font-medium text-primary hover:text-primary/80"
+              data-testid="register-email-exists-forgot-link"
+            >
+              {m['auth.forgot_password.forgot_link']()}
+            </Link>
+          </div>
+        )}
         <TextField
           form={form}
           name="email"

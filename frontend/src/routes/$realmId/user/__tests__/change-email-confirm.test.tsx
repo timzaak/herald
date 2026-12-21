@@ -13,13 +13,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { ChangeEmailConfirmPage } from '../change-email/confirm'
 import { queryKeys } from '@/data/query-options'
-import { changeEmailConfirm } from '@/lib/api-generated'
+import { changeEmailConfirm, getProfile, type UserProfile } from '@/lib/api-generated'
 
 vi.mock('@/lib/api-generated', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/api-generated')>()
   return {
     ...original,
     changeEmailConfirm: vi.fn(),
+    getProfile: vi.fn(),
   }
 })
 
@@ -38,6 +39,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 })
 
 const mockChangeEmailConfirm = vi.mocked(changeEmailConfirm)
+const mockGetProfile = vi.mocked(getProfile)
 
 const CONFIRM_URL = '/realm-001/user/change-email/confirm?code=code-123'
 
@@ -45,13 +47,14 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  const setSpy = vi.spyOn(queryClient, 'setQueryData')
   const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
   render(
     <QueryClientProvider client={queryClient}>
       <ChangeEmailConfirmPage />
     </QueryClientProvider>
   )
-  return { invalidateSpy }
+  return { setSpy, invalidateSpy }
 }
 
 function visit(url: string) {
@@ -65,6 +68,8 @@ describe('ChangeEmailConfirmPage', () => {
     vi.clearAllMocks()
     visit(CONFIRM_URL)
     mockChangeEmailConfirm.mockResolvedValue({ data: { message: 'ok' }, error: undefined })
+    // Default: no cached profile payload; the cache-backfill test overrides this.
+    mockGetProfile.mockResolvedValue({ data: undefined, error: undefined })
   })
 
   it('GIVEN a code in the link WHEN the page opens THEN it confirms automatically with the current session', async () => {
@@ -77,13 +82,19 @@ describe('ChangeEmailConfirmPage', () => {
     })
   })
 
-  it('GIVEN the change commits WHEN the page opens THEN the cached profile is invalidated so the profile page shows the new email', async () => {
-    const { invalidateSpy } = renderPage()
+  it('GIVEN the change commits WHEN the page opens THEN the profile cache is backfilled (not invalidated) so returning to the profile page shows the new email without a refetch', async () => {
+    const freshProfile = { email: 'new@real.example' } as unknown as UserProfile
+    mockGetProfile.mockResolvedValue({ data: freshProfile, error: undefined })
+    const { setSpy, invalidateSpy } = renderPage()
 
     await screen.findByTestId('change-email-confirm-success')
     await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.profile() })
+      expect(setSpy).toHaveBeenCalledWith(queryKeys.profile(), freshProfile)
     })
+    // The profile page is this route's only success exit; invalidating the
+    // cache would make it refetch the payload the confirm page just
+    // downloaded. Backfilling via setQueryData keeps the entry fresh instead.
+    expect(invalidateSpy).not.toHaveBeenCalled()
     expect(screen.getByTestId('change-email-confirm-success')).toHaveTextContent(
       'Your account email has been changed.'
     )
@@ -93,6 +104,18 @@ describe('ChangeEmailConfirmPage', () => {
       'href',
       '/realm-001/user/profile'
     )
+  })
+
+  it('GIVEN the profile refresh fails WHEN the change commits THEN the profile cache is invalidated so the next profile mount refetches instead of serving the stale pre-change entry', async () => {
+    mockGetProfile.mockResolvedValue({ data: undefined, error: { message: 'boom', status: 500 } })
+    const { setSpy, invalidateSpy } = renderPage()
+
+    await screen.findByTestId('change-email-confirm-success')
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.profile() })
+    })
+    // A failed backfill must not write anything into the cache.
+    expect(setSpy).not.toHaveBeenCalled()
   })
 
   it.each([

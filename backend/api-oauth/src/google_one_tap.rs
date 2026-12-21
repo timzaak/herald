@@ -17,9 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
 
-use crate::callback::{
-    DownstreamCodeOutcome, issue_callback_token_response, issue_downstream_authorization,
-};
+use crate::callback::{issue_callback_token_response, issue_downstream_authorization};
 use crate::helper::{audit_oauth_login_failure, find_or_create_user, reject_failed_id_token};
 use herald_api_base::application::http::auth::util::{
     ClientIp, rate_limit_hit, user_agent_from_headers,
@@ -93,7 +91,7 @@ pub struct OneTapCodeResponse {
     ),
     request_body = OneTapRequest,
     responses(
-        (status = 200, description = "Direct-session mode: token family issued for the given client_id. Stale-legal-consent gate: the same 200 body instead carries `consentRequired: true` + `agreements` + `restrictedSession` and no token fields (variant not separately modeled)", body = OneTapDirectResponse),
+        (status = 200, description = "Direct-session mode: token family issued for the given client_id. Stale legal consent is recorded as deemed consent (source=oauth_callback) before issuance — the 200 body always carries the token fields and never a consentRequired variant", body = OneTapDirectResponse),
         (status = 200, description = "Downstream-authorization-code mode: redirect URI returned for Code+PKCE exchange", body = OneTapCodeResponse),
         (status = 400, description = "Bad request (validation error or missing/invalid downstream state)", body = ErrorResponse),
         (status = 401, description = "Unauthorized (ID Token signature/issuer/audience/expiry validation failed, or email not verified)", body = ErrorResponse),
@@ -246,7 +244,7 @@ pub async fn google_one_tap(
 
     match payload.downstream_state {
         Some(ds) => {
-            match issue_downstream_authorization(
+            let redirect_uri = issue_downstream_authorization(
                 &state,
                 &realm_id,
                 user_id,
@@ -256,13 +254,8 @@ pub async fn google_one_tap(
                 user_agent,
                 Some(ip),
             )
-            .await?
-            {
-                DownstreamCodeOutcome::Redirect(redirect_uri) => {
-                    Ok(Json(OneTapCodeResponse { redirect_uri }).into_response())
-                }
-                DownstreamCodeOutcome::ConsentRequired(response) => Ok(response),
-            }
+            .await?;
+            Ok(Json(OneTapCodeResponse { redirect_uri }).into_response())
         }
         None => {
             issue_callback_token_response(

@@ -7,6 +7,8 @@ interface UseFormMutationOptions<TData, TVariables> {
   getSuccessMessage?: (data: TData) => string
   invalidateQueries?: QueryKey[]
   onSuccess?: (data: TData) => void
+  /** When provided, replaces the default error toast (caller owns the notification). */
+  onError?: (error: unknown) => void
 }
 
 export function useFormMutation<TData, TVariables>({
@@ -14,6 +16,7 @@ export function useFormMutation<TData, TVariables>({
   getSuccessMessage,
   invalidateQueries = [],
   onSuccess,
+  onError,
 }: UseFormMutationOptions<TData, TVariables>) {
   const queryClient = useQueryClient()
 
@@ -25,6 +28,10 @@ export function useFormMutation<TData, TVariables>({
       onSuccess?.(data)
     },
     onError: (error) => {
+      if (onError) {
+        onError(error)
+        return
+      }
       toast.error(getErrorMessage(error))
     },
   })

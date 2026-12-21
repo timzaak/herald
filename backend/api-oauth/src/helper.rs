@@ -11,7 +11,7 @@ use herald_core::domain::audit::{
 use herald_core::domain::oauth::{
     entities::ProviderType,
     ports::{OAuthProviderHandler, OAuthRepository},
-    value_objects::{OAuthConfig, OAuthUserInfo},
+    value_objects::{OAuthConfig, OAuthUserInfo, placeholder_email_suffix},
 };
 use herald_core::domain::security_constants::{
     DEFAULT_JWT_EXPIRATION_SECONDS, DEFAULT_OAUTH_CODE_TTL_SECONDS, OAUTH_STATE_TTL_SECONDS,
@@ -925,18 +925,25 @@ async fn find_or_create_user_by_email(
 }
 
 fn is_provider_owned_placeholder_email(user_info: &OAuthUserInfo) -> bool {
-    let expected = match user_info.provider_type {
-        ProviderType::Apple => format!("{}@apple.placeholder", user_info.provider_user_id),
-        ProviderType::WeChat | ProviderType::WeChatMiniProgram => {
-            let stable_id = user_info
-                .union_id
-                .as_deref()
-                .or(user_info.open_id.as_deref())
-                .unwrap_or(&user_info.provider_user_id);
-            format!("{stable_id}@wechat.placeholder")
-        }
-        _ => return false,
+    // Shared suffix table: this predicate and the Apple native/web and
+    // Facebook producers resolve the same constants. The WeChat infra
+    // producers still mint `@wechat.placeholder` by literal — until they
+    // adopt the constant, changing these values must be checked against them.
+    let Some(suffix) = placeholder_email_suffix(&user_info.provider_type) else {
+        return false;
     };
+    // The subject the placeholder was derived from: WeChat keys on the
+    // cross-app union_id (falling back to open_id) because each app under one
+    // open-platform account gets a different open_id.
+    let stable_subject = match user_info.provider_type {
+        ProviderType::WeChat | ProviderType::WeChatMiniProgram => user_info
+            .union_id
+            .as_deref()
+            .or(user_info.open_id.as_deref())
+            .unwrap_or(&user_info.provider_user_id),
+        _ => &user_info.provider_user_id,
+    };
+    let expected = format!("{stable_subject}{suffix}");
 
     // Both sides normalized via the shared helper: the incoming email was
     // lowercased by find_or_create_user, and stable ids (e.g. WeChat openids)
@@ -1317,5 +1324,24 @@ mod downstream_redirect_tests {
             open_id: Some("openid".to_string()),
         };
         assert!(is_provider_owned_placeholder_email(&wechat));
+
+        // Facebook (email permission withheld): only its own {id}-derived
+        // placeholder may reclaim an unverified link.
+        let mut facebook = OAuthUserInfo {
+            provider_type: ProviderType::Facebook,
+            provider_user_id: "fb-id".to_string(),
+            email: "fb-id@facebook.placeholder".to_string(),
+            verified: false,
+            avatar: None,
+            name: None,
+            union_id: None,
+            open_id: Some("fb-id".to_string()),
+        };
+        assert!(is_provider_owned_placeholder_email(&facebook));
+        facebook.email = "other-id@facebook.placeholder".to_string();
+        assert!(
+            !is_provider_owned_placeholder_email(&facebook),
+            "another subject's placeholder must not reclaim this login"
+        );
     }
 }

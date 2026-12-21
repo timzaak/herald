@@ -141,6 +141,11 @@ pub enum ConsentSource {
     Login,
     Reconsent,
     Explicit,
+    /// Deemed consent: the third-party login entrance surfaced the agreements
+    /// (login-page consent checkbox) before the provider redirect, so a
+    /// returning provider callback is treated as acceptance of the current
+    /// versions (legal-consent PRD, social-entrance rule).
+    OAuthCallback,
 }
 
 impl ConsentSource {
@@ -150,6 +155,7 @@ impl ConsentSource {
             ConsentSource::Login => "login",
             ConsentSource::Reconsent => "reconsent",
             ConsentSource::Explicit => "explicit",
+            ConsentSource::OAuthCallback => "oauth_callback",
         }
     }
 }

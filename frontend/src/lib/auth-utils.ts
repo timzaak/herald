@@ -50,6 +50,7 @@ import {
   DEFAULT_ADMIN_REDIRECT,
   getSafeRedirectPath,
   AUTH_STORAGE_KEY,
+  FIRST_PARTY_CALLBACK_PATH,
 } from '@/lib/constants/auth-constants'
 import { realmPath, resolvedRealmFromPath } from '@/lib/realm-routing'
 import { getErrorMessage, resolveApiError } from '@/lib/error-utils'
@@ -62,8 +63,6 @@ import { FIRST_PARTY_CLIENT_ID } from '@/lib/constants/auth-constants'
 // `auth-constants`, which has no module-cycle with `auth-service`.
 export { FIRST_PARTY_CLIENT_ID }
 
-/** FirstParty OAuth callback path (must match backend `FIRST_PARTY_CALLBACK_PATH`). */
-const FIRST_PARTY_CALLBACK_PATH = '/callback'
 // Match OAUTH_STATE_TTL_SECONDS in backend/domain/src/security_constants.rs.
 const FIRST_PARTY_PKCE_TTL_MS = 5 * 60 * 1000
 
@@ -626,8 +625,36 @@ export async function loginFlow(
 }
 
 /**
+ * Complete a browser-level FirstParty PKCE callback: the social-login
+ * provider redirected the top-level navigation onto /callback?code=...&state=...
+ * (the SPA seeds the downstream PKCE transaction before the provider redirect,
+ * so the callback answers with a 302 instead of a JSON session body).
+ * Recovers the pending PKCE transaction (realm/client binding), exchanges the
+ * code for the Bearer token family, hydrates the session, and returns the
+ * post-login redirect path. Throws when no flow is pending (expired TTL /
+ * reload) or the exchange fails — the caller must bounce back to login.
+ */
+export async function completeFirstPartyPkceCallback(): Promise<string> {
+  const pkce = useAuthStore.getState().getPkceState()
+  if (!pkce) {
+    throw new Error('PKCE token exchange failed; please sign in again.')
+  }
+  const realmId = pkce.realmId
+  ensureHeraldClient(realmId, pkce.clientId)
+  const exchanged = await tryCompletePkceExchange(realmId, window.location.href)
+  if (!exchanged) {
+    // No code / state mismatch — the redirect cannot be completed.
+    throw new Error('PKCE token exchange failed; please sign in again.')
+  }
+  const store = useAuthStore.getState()
+  store.login(realmId)
+  const { userPermissions } = await hydrateAuthenticatedSession(store, realmId)
+  return redirectPathForPermissions(userPermissions.permissions)
+}
+
+/**
  * Logout flow
- * Handles the complete logout process including API call (Bearer family
+ * Handles the complete logout process: API call (Bearer family
  * revocation), state reset, storage cleanup, and navigation.
  *
  * @param realmId - The realm ID to logout from

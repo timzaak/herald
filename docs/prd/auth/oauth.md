@@ -127,13 +127,13 @@
 - 当第三方 Client App 已在 Herald `/authorize` 发起自身的 Authorization Code + PKCE 授权事务时，可在跳转 `/api/oauth/{realmId}/{provider}/login` 时携带 `downstream_state` 参数，将该事务标识传递给 Herald
 - `downstream_state` 必须指向一个已存在、未消费、与当前 realm/client_id/redirect_uri/code_challenge 完整绑定的下游授权事务；校验失败拒绝发起 Provider 授权
 - Provider 回调 `/{provider}/callback` 时，若上下文携带有效的 `downstream_state`，Herald 不为该用户创建 Herald 自身会话，而是消费该下游 state（一次性，GETDEL 语义）并签发一个一次性 `authorization_code`，重定向回下游 Client App 的 `redirect_uri`（携带 `code` 与 `state`）
-- 下游授权分支同样执行登录同意闸门（与第一方直登分支同规则，见 `docs/prd/core/legal-consent-account-deletion.md` §4.1「登录即同意」）：签发前先评估同意状态，同意缺失或版本过期时不签发授权码、**不消费** `downstream_state`（保持未消费，用户经受限会话记录同意后重新走 Provider 登录即可完成下游授权），响应改为 `consentRequired: true` + 当前生效协议摘要
+- 下游授权分支执行登录同意的「社交入口视为同意」规则（见 `docs/prd/core/legal-consent-account-deletion.md` §4.1「登录即同意」）：签发前先评估同意状态，同意缺失或版本过期时按当前生效版本记录 deemed consent（`ConsentSource::OAuthCallback`，best-effort，写入失败仅告警不阻断）后**正常消费** `downstream_state` 并签发授权码；provider 一次性凭据无法携带同意重放登录，交互式补全闸门仅保留在凭据入口与设备授权码流。重定向式入口的协议展示由登录页在跳转前完成
 - 下游 Client App 随后通过既有 `/token` 端点 + PKCE 校验换取令牌，与普通 Authorization Code + PKCE 流程一致
 - 该流程使 Herald 在充当 OAuth Client（对接 Google 等 IdP）的同时充当下游 Client App 的身份 Broker，把 IdP 认证结果转换为下游可用的授权码
 
 **第一方直登分支（无 downstream_state）:**
 - Provider 回调 / Google One Tap / Apple 原生登录 / WeChat 直登在无下游上下文时为第一方直登：校验通过后为用户签发第一方浏览器 token family（完整会话）
-- 直登分支同样执行登录同意闸门（见 `docs/prd/core/legal-consent-account-deletion.md` §4.1「登录即同意」，直登不豁免）：同意缺失或版本过期时不签发完整会话，响应改为 `consentRequired: true` + 当前生效协议摘要 + 受限会话（仅资料读取/注销账户/退出登录 scope，无 token 字段）；因 provider 凭据一次性、不可携带同意重放登录，补全路径为受限会话显式记录同意（`POST /api/user/consent`）后重新触发登录入口
+- 直登分支执行登录同意的「社交入口视为同意」规则（见 `docs/prd/core/legal-consent-account-deletion.md` §4.1「登录即同意」）：同意缺失或版本过期时按当前生效版本记录 deemed consent（`ConsentSource::OAuthCallback`）后直接签发完整 token family，响应始终携带 token 字段、**不再返回** `consentRequired`/`agreements`/`restrictedSession`；重定向式入口的协议展示由登录页在跳转前完成（第一方前端承担展示义务）
 - **闸门降级口径**：上述各分支（下游授权、第一方直登、设备授权码流）的同意状态/生效协议查询发生存储故障时，闸门按 legal-consent PRD §4.1 的既定取舍 fail-open 放行并记录告警（可用性优先），不视为同意已记录
 
 **TOTP + OAuth 兼容:**

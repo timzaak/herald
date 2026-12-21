@@ -11,8 +11,8 @@ use utoipa::ToSchema;
 
 use crate::{
     callback::{
-        DownstreamCodeOutcome, downstream_redirect, issue_callback_token_response,
-        issue_downstream_authorization, provider_error_response,
+        downstream_redirect, issue_callback_token_response, issue_downstream_authorization,
+        provider_error_response,
     },
     helper::{generate_oauth_auth_url, handle_oauth_callback},
 };
@@ -173,7 +173,7 @@ pub async fn wechat_callback(
     .await?;
 
     if let Some(downstream_state) = callback.downstream_state {
-        return match issue_downstream_authorization(
+        let redirect_uri = issue_downstream_authorization(
             &state,
             &realm_id,
             callback.user_id,
@@ -183,11 +183,8 @@ pub async fn wechat_callback(
             user_agent,
             Some(ip),
         )
-        .await?
-        {
-            DownstreamCodeOutcome::Redirect(redirect_uri) => Ok(downstream_redirect(redirect_uri)),
-            DownstreamCodeOutcome::ConsentRequired(response) => Ok(response),
-        };
+        .await?;
+        return Ok(downstream_redirect(redirect_uri));
     }
 
     let user_id = callback.user_id;

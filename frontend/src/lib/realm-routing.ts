@@ -1,4 +1,5 @@
 import { resolveCustomDomain, type PublicConfigResponse } from '@/lib/api-generated'
+import { FIRST_PARTY_CALLBACK_PATH } from '@/lib/constants/auth-constants'
 import { useLocation } from '@tanstack/react-router'
 
 const SESSION_SCOPED_ROOT_SEGMENTS = new Set(['manage', 'user', 'subscription'])
@@ -21,6 +22,15 @@ export interface ResolvedRealmContext {
  */
 export function isSessionScopedPath(pathname: string): boolean {
   return SESSION_SCOPED_ROOT_SEGMENTS.has(firstPathSegment(pathname) ?? '')
+}
+
+/**
+ * Whether a path is the realm-agnostic FirstParty OAuth callback landing route
+ * (`/callback`). It recovers its realm from the pending PKCE transaction in
+ * sessionStorage and must bypass realm-prefix and auth guards in `__root.tsx`.
+ */
+export function isFirstPartyCallbackPath(pathname: string): boolean {
+  return pathname === FIRST_PARTY_CALLBACK_PATH || pathname === `${FIRST_PARTY_CALLBACK_PATH}/`
 }
 
 /**

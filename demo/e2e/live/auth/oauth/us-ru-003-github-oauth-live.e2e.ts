@@ -68,6 +68,7 @@ import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, hasGitHubOAuth } from '../../../secrets/env'
 import { seedOAuthConfig } from '../../../secrets/realm-seed'
 import { createAdminApiContext, logout } from '../../../helpers/auth'
+import { realmRefreshTokenKey } from '../../../helpers/realm-session'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
@@ -114,6 +115,8 @@ test.describe('[Live][Auth OAuth] US-RU-003: GitHub OAuth login', () => {
   })
 
   test('US-RU-003 Scenario 2: GitHub login succeeds with manual authorization', async ({ page, demoLogger }) => {
+    test.setTimeout(180_000)
+
     // Step 2: Navigate to login page and verify GitHub button exists
     await test.step('Given the login page with GitHub OAuth enabled', async () => {
       await page.goto(`${BASE_URL}/${REALM_ID}/auth/login`, {
@@ -126,8 +129,12 @@ test.describe('[Live][Auth OAuth] US-RU-003: GitHub OAuth login', () => {
       demoLogger.testCode.log('[Live] ✓ GitHub OAuth button is visible on login page')
     })
 
-    // Step 3: Click GitHub button, validate redirect URL, then pause for manual login
+    // Step 3: Accept OAuth consent, click GitHub button, validate redirect URL, then pause for manual login
     await test.step('When clicking GitHub OAuth button and authorizing on GitHub', async () => {
+      const oauthConsentCheckbox = page.getByTestId('oauth-consent-checkbox')
+      await expect(oauthConsentCheckbox).toBeVisible({ timeout: 5000 })
+      await oauthConsentCheckbox.click()
+
       const githubButton = page.getByTestId('oauth-login-button-github')
       await githubButton.click()
 
@@ -175,11 +182,18 @@ test.describe('[Live][Auth OAuth] US-RU-003: GitHub OAuth login', () => {
 
     // Step 4: Wait for the OAuth callback to complete and verify the result
     await test.step('Then the OAuth callback succeeds and user is logged in', async () => {
-      // Wait for navigation away from GitHub (back to our app after callback)
-      // The frontend handles the callback response and sets the auth token
+      // Wait for navigation away from GitHub, through the backend OAuth callback
+      // and /callback PKCE exchange, to the authenticated realm page
       await page.waitForURL(
-        (url) => !url.toString().includes('github.com'),
-        { timeout: 120_000 }, // 2 minutes for manual login
+        (url) => {
+          const href = url.toString()
+          return (
+            !href.includes('github.com') &&
+            !href.includes('/api/oauth/') &&
+            !url.pathname.startsWith('/callback')
+          )
+        },
+        { timeout: 120_000 }, // 2 minutes for manual login + /callback PKCE exchange
       )
 
       const currentUrl = page.url()
@@ -199,14 +213,17 @@ test.describe('[Live][Auth OAuth] US-RU-003: GitHub OAuth login', () => {
       if (hasAuthCookie) {
         demoLogger.testCode.log('[Live] ✓ Auth cookie found - OAuth login successful')
       } else {
-        // Check localStorage as fallback
-        const hasLocalToken = await page.evaluate(() => {
+        // Check localStorage as fallback (Herald SDK persists per-realm refresh
+        // token under the canonical realm-session slot; see helpers/realm-session)
+        const refreshTokenKey = realmRefreshTokenKey(REALM_ID)
+        const hasLocalToken = await page.evaluate((key) => {
           return !!(
+            localStorage.getItem(key) ||
             localStorage.getItem('auth_token') ||
             localStorage.getItem('token') ||
             localStorage.getItem('accessToken')
           )
-        })
+        }, refreshTokenKey)
         expect(hasLocalToken).toBeTruthy()
         demoLogger.testCode.log('[Live] ✓ Auth token in localStorage - OAuth login successful')
       }

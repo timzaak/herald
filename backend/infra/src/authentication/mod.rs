@@ -356,6 +356,26 @@ impl RedisBrowserTokenService {
         format!("bt:meta:{family_id}")
     }
 
+    /// Read and parse a family's `bt:meta` record. `Ok(None)` when the record
+    /// is absent (legacy pre-index families or a failed best-effort write at
+    /// login); malformed JSON is a hard error for both readers.
+    async fn read_family_meta(
+        connection: &mut redis::aio::ConnectionManager,
+        family_id: Uuid,
+    ) -> Result<Option<BrowserTokenFamilyMeta>, CoreError> {
+        let meta_raw: Option<String> = connection.get(Self::family_meta_key(family_id)).await?;
+        match meta_raw {
+            Some(json) => serde_json::from_str(&json)
+                .map_err(|error| {
+                    CoreError::InternalServerError(format!(
+                        "Invalid session metadata for family {family_id}: {error}"
+                    ))
+                })
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
     fn client_families_key(client_app_id: Uuid) -> String {
         format!("bt:client_fams:{client_app_id}")
     }
@@ -1144,15 +1164,7 @@ impl BrowserTokenService for RedisBrowserTokenService {
 
             // meta may be absent for legacy families (pre-index) or if the
             // best-effort write at login failed. Surface None for those fields.
-            let meta_raw: Option<String> = connection.get(Self::family_meta_key(family_id)).await?;
-            let meta: Option<BrowserTokenFamilyMeta> = match meta_raw {
-                Some(json) => serde_json::from_str(&json).map_err(|error| {
-                    CoreError::InternalServerError(format!(
-                        "Invalid session metadata for family {family_id}: {error}"
-                    ))
-                })?,
-                None => None,
-            };
+            let meta = Self::read_family_meta(&mut connection, family_id).await?;
 
             let absolute_expires_at =
                 DateTime::<Utc>::from_timestamp(family.absolute_expires_at_ts, 0).ok_or_else(
@@ -1201,6 +1213,14 @@ impl BrowserTokenService for RedisBrowserTokenService {
             revoked: family.revoked,
             expired: family.absolute_expires_at_ts <= now_ts,
         }))
+    }
+
+    async fn family_created_at(&self, family_id: Uuid) -> Result<Option<DateTime<Utc>>, CoreError> {
+        let mut connection = self.get_connection().await?;
+        let Some(meta) = Self::read_family_meta(&mut connection, family_id).await? else {
+            return Ok(None);
+        };
+        Ok(DateTime::<Utc>::from_timestamp(meta.created_at, 0))
     }
 }
 

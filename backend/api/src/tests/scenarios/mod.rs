@@ -9,6 +9,8 @@ pub mod admin_init_scenarios;
 pub mod builtin_protection_scenarios;
 pub mod change_email_scenarios;
 pub mod client_app_scenarios;
+// 占位邮箱（*.placeholder）账号补全真实邮箱的免 reauth 绑定路径场景
+pub mod placeholder_email_bind_scenarios;
 // Custom-Domain config lifecycle scenarios
 pub mod custom_domain_config_scenarios;
 // Custom-Domain internal Caddy ask endpoint scenarios.

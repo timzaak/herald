@@ -15,7 +15,7 @@ use crate::helper::{
     handle_oauth_callback_error, issue_downstream_authorization_code,
 };
 use herald_api_auth::browser_token::BrowserTokenResponse;
-use herald_api_auth::consent_gate::{evaluate_login_consent_gate, mint_consent_restricted_session};
+use herald_api_auth::consent_gate::{evaluate_login_consent_gate, record_oauth_callback_consent};
 use herald_api_base::application::http::auth::util::{ClientIp, user_agent_from_headers};
 use herald_api_base::application::http::server::api_entities::{ApiError, ErrorResponse};
 use herald_api_base::application::http::state::AppState;
@@ -59,12 +59,10 @@ pub struct OAuthCallbackResponse {
     #[serde(flatten)]
     #[schema(required = false)]
     pub tokens: Option<BrowserTokenSet>,
-    // Consent gate: mirrors the password/OTP/LDAP/passkey entrances — a stale
-    // consent record yields 200 + consentRequired=true + current effective
-    // summaries and NO full session (the OAuth credential is single-use and
-    // cannot be replayed with agreements attached). The restricted family
-    // carried by `restrictedSession` lets the client record explicit consent
-    // via POST /api/user/consent; the user then re-triggers login.
+    // Historical consent-gate payload fields: the OAuth entrances now record
+    // deemed consent server-side before issuance (see
+    // `issue_callback_token_response` / `issue_downstream_authorization`), so
+    // these are never populated and stay absent from every response.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub consent_required: Option<bool>,
@@ -203,7 +201,7 @@ async fn oauth_callback_inner(
         handle_oauth_callback(&state, realm_id.clone(), provider_type, code, state_token).await?;
 
     if let Some(downstream_state) = callback.downstream_state {
-        return match issue_downstream_authorization(
+        let redirect_uri = issue_downstream_authorization(
             &state,
             &realm_id,
             callback.user_id,
@@ -213,11 +211,8 @@ async fn oauth_callback_inner(
             user_agent,
             Some(client_ip),
         )
-        .await?
-        {
-            DownstreamCodeOutcome::Redirect(redirect_uri) => Ok(downstream_redirect(redirect_uri)),
-            DownstreamCodeOutcome::ConsentRequired(response) => Ok(response),
-        };
+        .await?;
+        return Ok(downstream_redirect(redirect_uri));
     }
 
     let user_id = callback.user_id;
@@ -314,32 +309,6 @@ async fn load_gated_oauth_user(
     Ok(user)
 }
 
-/// Build the consentRequired response shared by both callback branches: a
-/// consent-restricted browser family for `client_app` plus the current
-/// agreement summaries, in the same 200 body shape as the credential
-/// entrances. The OAuth credential is single-use and cannot be replayed with
-/// agreements attached, so recovery flows through the restricted family.
-async fn consent_required_response(
-    state: &AppState,
-    user: &User,
-    client_app: &ClientApp,
-    summaries: Vec<LegalAgreementSummary>,
-    user_agent: Option<String>,
-    client_ip: Option<String>,
-) -> Result<Response, ApiError> {
-    let restricted_session =
-        mint_consent_restricted_session(state, user, client_app, user_agent, client_ip).await?;
-    Ok(Json(OAuthCallbackResponse {
-        message: "consent required".to_string(),
-        user_id: user.id.to_string(),
-        tokens: None,
-        consent_required: Some(true),
-        agreements: Some(summaries),
-        restricted_session: Some(restricted_session.into()),
-    })
-    .into_response())
-}
-
 pub async fn issue_callback_token_response(
     state: &AppState,
     realm_id: &str,
@@ -364,12 +333,12 @@ pub async fn issue_callback_token_response(
         client_ip.as_deref(),
     )
     .await?;
-    // Consent gate: the OAuth direct-login entrance is NOT exempt from the
-    // login-consent rule (legal-consent PRD) — a user whose recorded consent
-    // is stale must accept the current agreements before receiving a full
-    // session, exactly like the password/OTP/LDAP/passkey entrances. Without
-    // this check the "update → re-consent" rule could be bypassed by picking
-    // a social entrance.
+    // Consent gate: the third-party login entrances surface the agreements
+    // BEFORE the provider redirect (login-page consent checkbox), so a
+    // returning callback records deemed consent for the current versions and
+    // continues straight to the full session (legal-consent PRD,
+    // social-entrance rule). Recording is best-effort: on failure the login
+    // still proceeds and the next credential login re-runs the gate.
     if let Some(summaries) = evaluate_login_consent_gate(
         state,
         &user,
@@ -380,13 +349,13 @@ pub async fn issue_callback_token_response(
     )
     .await
     {
-        return consent_required_response(
+        record_oauth_callback_consent(
             state,
             &user,
-            &client_app,
-            summaries,
-            user_agent,
-            client_ip,
+            realm_id,
+            &summaries,
+            client_ip.clone(),
+            user_agent.clone(),
         )
         .await;
     }
@@ -417,19 +386,6 @@ pub async fn issue_callback_token_response(
         restricted_session: None,
     })
     .into_response())
-}
-
-/// Outcome of the downstream authorization-code branch shared by every OAuth
-/// login entrance (provider callback, WeChat continuation, One Tap, Apple
-/// native).
-pub enum DownstreamCodeOutcome {
-    /// Consent current: the one-time downstream state was consumed and a
-    /// downstream authorization code was issued; carry the full redirect URI
-    /// (with `code` + `state` query params) back to the caller.
-    Redirect(String),
-    /// Stale consent: no downstream code was issued. The response body is the
-    /// same consentRequired shape as the direct-session branch.
-    ConsentRequired(Response),
 }
 
 /// Build the 302 redirect to the downstream app. oauth.md §4.1 pins the
@@ -473,20 +429,20 @@ pub(crate) async fn provider_error_response(
     .into_response())
 }
 
-/// Issue a downstream authorization code for the Code+PKCE flow. Runs the
+/// Issue a downstream authorization code for the Code+PKCE flow, returning
+/// the full downstream redirect URI (with `code` + `state` query params).
+/// Runs the
 /// login policy shared with [`issue_callback_token_response`] (via
 /// [`load_gated_oauth_user`]) BEFORE the one-time downstream state is
 /// consumed: disabled-account rejection and the login consent gate. The
 /// downstream code path is a login entrance — its `/token` first-party
 /// exchange mints the same full browser family the direct branch would, so
-/// skipping the gate here would let a stale-consent (or disabled) user reach
-/// a complete session through the social entrances while every credential
-/// entrance is gated.
+/// skipping the gate here would let a disabled user reach a complete session
+/// through the social entrances while every credential entrance is gated.
 ///
-/// Gated users receive the restricted family + current agreement summaries and
-/// recover by recording consent via POST /api/user/consent and
-/// re-triggering the entrance; the downstream state is deliberately NOT
-/// consumed so a fresh pass through the flow can complete the authorization.
+/// Consent follows the same deemed-consent rule as the direct branch: gate
+/// summaries are recorded with ConsentSource::OAuthCallback and the code is
+/// issued in the same pass (see [`issue_callback_token_response`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn issue_downstream_authorization(
     state: &AppState,
@@ -497,7 +453,13 @@ pub async fn issue_downstream_authorization(
     method: &str,
     user_agent: Option<String>,
     client_ip: Option<String>,
-) -> Result<DownstreamCodeOutcome, ApiError> {
+) -> Result<String, ApiError> {
+    // Re-check client enablement on this path too: the direct branch enforces
+    // it (see `issue_callback_token_response`), and a client disabled mid-flow
+    // (state lives at most OAUTH_STATE_TTL_SECONDS) must not receive an
+    // authorization code — the /token exchange rejects disabled clients, so
+    // such a code could only dead-end the user against the disabled app.
+    load_enabled_client_app(state, realm_id, client_id).await?;
     let user = load_gated_oauth_user(
         state,
         realm_id,
@@ -517,11 +479,15 @@ pub async fn issue_downstream_authorization(
     )
     .await
     {
-        let client_app = load_enabled_client_app(state, realm_id, client_id).await?;
-        return Ok(DownstreamCodeOutcome::ConsentRequired(
-            consent_required_response(state, &user, &client_app, summaries, user_agent, client_ip)
-                .await?,
-        ));
+        record_oauth_callback_consent(
+            state,
+            &user,
+            realm_id,
+            &summaries,
+            client_ip.clone(),
+            user_agent.clone(),
+        )
+        .await;
     }
     let redirect_uri =
         issue_downstream_authorization_code(state, realm_id, user_id, downstream_state).await?;
@@ -535,7 +501,7 @@ pub async fn issue_downstream_authorization(
         user_agent,
     )
     .await;
-    Ok(DownstreamCodeOutcome::Redirect(redirect_uri))
+    Ok(redirect_uri)
 }
 
 // Governance tests.

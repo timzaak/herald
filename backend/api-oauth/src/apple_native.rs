@@ -23,9 +23,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
 
-use crate::callback::{
-    DownstreamCodeOutcome, issue_callback_token_response, issue_downstream_authorization,
-};
+use crate::callback::{issue_callback_token_response, issue_downstream_authorization};
 use crate::helper::{find_or_create_user, reject_failed_id_token};
 use herald_api_base::application::http::auth::util::{
     ClientIp, rate_limit_hit, user_agent_from_headers,
@@ -34,7 +32,7 @@ use herald_api_base::application::http::server::api_entities::{ApiError, ErrorRe
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::BrowserTokenSet;
 use herald_core::domain::oauth::entities::ProviderType;
-use herald_core::domain::oauth::value_objects::OAuthUserInfo;
+use herald_core::domain::oauth::value_objects::{APPLE_PLACEHOLDER_EMAIL_SUFFIX, OAuthUserInfo};
 use herald_core::domain::security_constants::OAUTH_UPSTREAM_LOGIN_IP_RATE_LIMIT;
 use herald_core::infrastructure::oauth::{ReqwestHttpClient, verify_apple_id_token};
 
@@ -190,14 +188,15 @@ pub async fn apple_native_login(
     // (non-first authorization or hidden email) AND no existing provider record
     // matches this `sub`, `find_or_create_user` would have nothing to put in
     // the NOT NULL `account.email` — so synthesize a placeholder
-    // `{sub}@apple.placeholder` with `verified=false`, mirroring the WeChat
-    // placeholder pattern. Returning users (existing provider record) are
-    // matched by `open_id` before email is consulted, so an empty email does
-    // not block them. This intentionally differs from the Apple web redirect
-    // path, which rejects an empty email.
+    // `{sub}@apple.placeholder` (shared suffix constant) with `verified=false`,
+    // mirroring the WeChat placeholder pattern. Returning users (existing
+    // provider record) are matched by `open_id` before email is consulted, so
+    // an empty email does not block them. The Apple web redirect path
+    // (infra providers/apple.rs) mints the same placeholder for a missing
+    // email, so both Apple entrances stay aligned.
     let email = match claims.email {
         Some(e) if !e.is_empty() => e,
-        _ => format!("{}@apple.placeholder", claims.sub),
+        _ => format!("{}{APPLE_PLACEHOLDER_EMAIL_SUFFIX}", claims.sub),
     };
     let verified = claims.email_verified.as_deref() == Some("true");
 
@@ -225,7 +224,7 @@ pub async fn apple_native_login(
 
     match payload.downstream_state {
         Some(ds) => {
-            match issue_downstream_authorization(
+            let redirect_uri = issue_downstream_authorization(
                 &state,
                 &realm_id,
                 user_id,
@@ -235,13 +234,8 @@ pub async fn apple_native_login(
                 user_agent,
                 Some(ip),
             )
-            .await?
-            {
-                DownstreamCodeOutcome::Redirect(redirect_uri) => {
-                    Ok(Json(AppleNativeCodeResponse { redirect_uri }).into_response())
-                }
-                DownstreamCodeOutcome::ConsentRequired(response) => Ok(response),
-            }
+            .await?;
+            Ok(Json(AppleNativeCodeResponse { redirect_uri }).into_response())
         }
         None => {
             issue_callback_token_response(

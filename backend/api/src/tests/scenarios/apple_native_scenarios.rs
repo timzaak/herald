@@ -1,6 +1,4 @@
-// =============================================================================
 // Scenario tests: Apple native login.
-// =============================================================================
 //
 // Exercises the Apple native login endpoint end-to-end through the HTTP layer:
 //   POST /api/oauth/{realmId}/apple/native-login
@@ -28,9 +26,7 @@
 //   US-AL-002 — integration: verification, dual mode, rejections, not-configured
 //   US-AL-003 — account linkage by Apple sub / email; empty-email first login
 //
-// =============================================================================
 // JWKS INJECTION (dependency injection via AppState)
-// -----------------------------------------------------------------------------
 // `verify_apple_id_token` accepts a `jwks_url` parameter. The production Apple
 // native handler reads it from `state.apple_jwks_url`, which is wired from the
 // `[apple_oauth]` config section (default = the real Apple endpoint). Scenario
@@ -38,7 +34,6 @@
 // `ctx.create_unified_test_router_with_state(...)` — no process-wide env var,
 // so the scenarios are safe under parallel nextest runs without
 // `--test-threads=1`.
-// =============================================================================
 
 use crate::tests::helpers::apple_native_helpers::{
     MintAppleIdTokenOpts, full_apple_jwks_url, mint_test_apple_id_token, spawn_apple_default_jwks,
@@ -48,7 +43,6 @@ use crate::tests::helpers::oauth_pkce_helpers::{
     compute_code_challenge, extract_auth_code_from_redirect, generate_code_verifier,
     oauth_token_exchange,
 };
-use crate::tests::helpers::oauth_test_helpers::assert_consent_required_and_recover;
 use crate::tests::response_json;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -64,9 +58,7 @@ use tower::ServiceExt;
 // so the downstream-state seed below matches production TTL semantics.
 const OAUTH_STATE_TTL_SECONDS: u64 = 300;
 
-// ---------------------------------------------------------------------------
 // Local setup helpers
-// ---------------------------------------------------------------------------
 
 /// Insert an enabled Apple provider config for the test Realm (mirrors the
 /// `google_one_tap_scenarios.rs` direct-SQL seeding pattern). `client_id`
@@ -197,9 +189,7 @@ async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &s
     .unwrap_or(0)
 }
 
-// =============================================================================
 // Scenarios
-// =============================================================================
 
 /// direct-session mode, brand-new Apple `sub` → user auto-created → response
 /// is `AppleNativeDirectResponse`-shaped with a non-empty `accessToken`; DB
@@ -212,16 +202,11 @@ async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &s
 async fn apple_native_creates_new_user_and_returns_token_family(ctx: &mut TestContext) {
     enable_apple_provider(ctx).await;
     enable_registration(ctx).await;
-    // This scenario asserts user creation + token family, not the consent
-    // gate. A brand-new OAuth user has no consent rows, so with the
-    // platform-default agreements deployed the direct session is gated behind
-    // consent (the consent-required variant of the shared direct-login branch
-    // is covered by the One Tap consent scenarios). Drop the platform
-    // defaults for this schema so the gate stays out of the way.
-    sqlx::query("DELETE FROM legal_agreement_version WHERE realm_id IS NULL")
-        .execute(&ctx._app_state.pool)
-        .await
-        .expect("failed to drop platform-default agreement rows");
+    // This scenario asserts user creation + token family. A brand-new OAuth
+    // user has no consent rows, but the social entrance deems consent at the
+    // callback (covered by the One Tap deemed-consent scenario), so the
+    // platform-default agreements can stay deployed without gating this
+    // session.
     // Start the wiremock JWKS serving the default keypair under `test_kid()`,
     // and point the Apple native handler at it via the AppState override.
     let jwks = spawn_apple_default_jwks().await;
@@ -421,12 +406,10 @@ async fn apple_native_matches_existing_user_by_email(ctx: &mut TestContext) {
 }
 
 /// downstream / Code+PKCE: `downstreamState` present (valid Redis
-/// `oauth:state:{ds}`) → the login consent gate runs at code issuance: a
-/// fresh user with zero consent records gets 200 consentRequired + a
-/// consent-restricted browser family (NO code); after recording consent via
-/// the restricted family, re-triggering the same entrance + downstream_state
-/// issues `AppleNativeCodeResponse` with `redirectUri` containing
-/// `?code=ac_...&state=...`; the issued `ac_*` code then exchanges via
+/// `oauth:state:{ds}`) → the entrance records deemed consent for the fresh
+/// user (zero consent records) and issues `AppleNativeCodeResponse` with
+/// `redirectUri` containing `?code=ac_...&state=...` in the SAME response —
+/// no consentRequired detour; the issued `ac_*` code then exchanges via
 /// `/token` with the matching PKCE `verifier`.
 ///
 /// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-002
@@ -475,30 +458,16 @@ async fn apple_native_downstream_mode_issues_authorization_code(ctx: &mut TestCo
         "downstream mode with a valid downstreamState must return 200"
     );
     let body: Value = response_json(resp).await;
-
-    // Login consent gate (fresh user, zero consent records) + recovery: the
-    // shared helper asserts the consentRequired shape and records consent via
-    // the restricted family, so the re-trigger below can issue the code.
-    assert_consent_required_and_recover(ctx, &body).await;
-
-    // Re-trigger the same entrance with the same downstream_state.
-    let resp = post_apple_native(
-        ctx,
-        &jwks_url,
-        &id_token,
-        &downstream_oauth_client_id,
-        Some(&downstream_state),
-    )
-    .await;
-    assert_eq!(
-        resp.status(),
-        StatusCode::OK,
-        "downstream mode after consent must return 200"
+    assert!(
+        !body
+            .as_object()
+            .expect("downstream body must be an object")
+            .contains_key("consentRequired"),
+        "deemed consent must not detour the downstream code issuance"
     );
-    let body: Value = response_json(resp).await;
     let redirect_uri_resp = body["redirectUri"]
         .as_str()
-        .expect("downstream mode must return redirectUri after consent");
+        .expect("downstream mode must return redirectUri directly");
 
     // Extract the `ac_*` authorization code from the redirect URI.
     let auth_code = extract_auth_code_from_redirect(redirect_uri_resp)
@@ -696,13 +665,13 @@ async fn apple_native_returns_503_when_jwks_unreachable(ctx: &mut TestContext) {
     );
 }
 
-/// DEC-005 core: identity token with no email + open_id not previously seen →
-/// account created with placeholder email `{sub}@apple.placeholder` and
-/// `verified=false`. This is what lets existing Apple users succeed on their
-/// first native login (Apple omits email after the first authorization).
+/// Identity token with no email + an open_id with no existing provider
+/// record → account created with placeholder email `{sub}@apple.placeholder`
+/// and `verified=false`. This is what lets existing Apple users succeed on
+/// their first native login (Apple omits email after the first authorization).
 ///
 /// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-003
-/// (empty-email first login, scenario 3) + DEC-005.
+/// (empty-email first login, scenario 3).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_empty_email_creates_with_placeholder(ctx: &mut TestContext) {

@@ -1,9 +1,10 @@
 use axum::{
     Json,
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
 };
 use axum_valid::Valid;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
@@ -12,18 +13,28 @@ use crate::reauth::consume_reauth;
 use herald_api_base::application::http::auth::identity_middleware::authenticate_bearer;
 use herald_api_base::application::http::auth::util::{
     ClientIp, epoch_seconds, hash_otp_code, is_email_configured, normalize_email, rate_limit_hit,
-    store_email_code_debug_echo,
+    store_email_code_debug_echo, user_agent_from_headers,
 };
 use herald_api_base::application::http::common::auth_utils::require_token_scope;
 use herald_api_base::application::http::common::public_helper::realm_public_url;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::authentication::{CredentialScope, TargetOperation};
+use herald_core::domain::audit::{
+    ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
+    NewAuditEvent,
+};
+use herald_core::domain::authentication::{
+    BrowserTokenService, CredentialScope, TargetOperation, TokenCredentialContext,
+};
+use herald_core::domain::oauth::is_placeholder_email;
 use herald_core::domain::security_constants::{
     CHANGE_EMAIL_CONFIRM_IP_RATE_LIMIT, CHANGE_EMAIL_REQUEST_EMAIL_RATE_LIMIT,
     CHANGE_EMAIL_REQUEST_IP_RATE_LIMIT, EMAIL_VERIFICATION_CODE_TTL_SECONDS,
+    PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS,
 };
+use herald_core::domain::user::User;
+use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::third::email::{EmailService, EmailTemplateKind};
 
 #[derive(Serialize, Deserialize, ToSchema, Validate)]
@@ -33,7 +44,12 @@ pub struct ChangeEmailRequest {
     pub new_email: String,
 
     /// Fresh re-authentication ticket obtained from `/api/user/reauth/verify`.
-    pub reauth_token: String,
+    /// Required for accounts that already hold a real mailbox. Omitted only
+    /// on the placeholder-bind path: an account whose current email is a
+    /// provider placeholder (`*.placeholder`) owns no reauth factor, and
+    /// binds its FIRST real mailbox under a fresh-session gate instead (see
+    /// `require_fresh_login_session`).
+    pub reauth_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -47,6 +63,9 @@ pub struct ChangeEmailResponse {
 /// first-party frontend confirm page, which the user must open in their
 /// logged-in browser so the frontend can call the confirm endpoint with the
 /// current session. Returns 400 when the realm has no usable email channel.
+/// Accounts whose current email is a provider placeholder may omit
+/// `reauth_token` and instead pass a fresh-session gate (login within the
+/// last 15 minutes), binding their first real mailbox.
 #[utoipa::path(
   post,
   path = "/api/auth/{realmId}/change_email/request",
@@ -79,8 +98,20 @@ pub async fn request(
             "cannot request email change for a different realm",
         ));
     }
+    let user = identity
+        .as_user()
+        .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
 
     let new_email = normalize_email(&payload.new_email);
+
+    // The bind exists to REPLACE a placeholder with a real, deliverable
+    // mailbox — a placeholder target would recreate the exact state the
+    // flow is designed to eliminate.
+    if is_placeholder_email(&new_email) {
+        return Err(ApiError::bad_request(
+            "New email must be a real address".to_string(),
+        ));
+    }
 
     // Apply rate limiting: 1 request per minute per IP and email. Runs ahead of
     // every cheaper early exit below so realms without a mail channel cannot
@@ -111,15 +142,27 @@ pub async fn request(
         ));
     }
 
-    // Require a fresh re-authentication ticket for this high-assurance operation.
-    consume_reauth(
-        &state,
-        &identity,
-        &context,
-        &payload.reauth_token,
-        TargetOperation::ChangeEmail,
-    )
-    .await?;
+    // Two assurance paths into the same confirmation flow:
+    // - real mailbox today → the existing high-assurance reauth ticket;
+    // - placeholder mailbox (OAuth-only account) → no reauth factor exists to
+    //   present, so a FRESH login session is the compensating control.
+    if is_placeholder_email(&user.email) {
+        require_fresh_login_session(&state, &context).await?;
+        audit_placeholder_bind_requested(&state, user, &ip, &headers, &new_email).await;
+    } else {
+        let reauth_token = payload
+            .reauth_token
+            .as_deref()
+            .ok_or_else(|| ApiError::bad_request("reauth_token is required".to_string()))?;
+        consume_reauth(
+            &state,
+            &identity,
+            &context,
+            reauth_token,
+            TargetOperation::ChangeEmail,
+        )
+        .await?;
+    }
 
     // Generate verification code and create email change request
     let code =
@@ -131,6 +174,83 @@ pub async fn request(
     Ok(ApiResult::ok(ChangeEmailResponse {
         message: "ok".to_string(),
     }))
+}
+
+/// Session-freshness gate for the placeholder-bind path.
+///
+/// Placeholder accounts are created by provider logins that returned no
+/// address, so they typically own none of the reauth factors (password /
+/// TOTP / passkey) — the ordinary ticket gate would make first-mailbox
+/// binding impossible. The compensating control: the browser family must
+/// have logged in within [`PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS`].
+/// The age is measured from the family's login ceremony, NOT the
+/// refresh-rotated access token (rotation hands a long-lived session a young
+/// token forever). Families of unknown age (pre-metadata-index, or the
+/// best-effort login write failed) fail closed: 401 `session_stale`, the
+/// caller must sign in again and retry.
+async fn require_fresh_login_session(
+    state: &AppState,
+    context: &TokenCredentialContext,
+) -> Result<(), ApiError> {
+    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let created_at = token_service
+        .family_created_at(context.family_id)
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "Failed to read session creation time for placeholder bind");
+            ApiError::internal("Failed to verify session freshness")
+        })?;
+    let fresh = created_at.is_some_and(|created| {
+        Utc::now().signed_duration_since(created).num_seconds()
+            <= PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS
+    });
+    if !fresh {
+        return Err(ApiError::with_error_code(
+            StatusCode::UNAUTHORIZED,
+            "session_stale",
+            "Your session is no longer fresh enough to bind an email; sign in again and retry",
+        ));
+    }
+    Ok(())
+}
+
+/// Best-effort audit marker for the reauth-exempt bind path: attaching a
+/// mailbox without presenting a second factor is a security-relevant
+/// decision, and the log must be able to tell it apart from an ordinary
+/// change-email (`method: bind_email`, `from_placeholder: true`). A write
+/// failure is logged, never surfaced — the bind itself must proceed.
+async fn audit_placeholder_bind_requested(
+    state: &AppState,
+    user: &User,
+    ip: &str,
+    headers: &HeaderMap,
+    new_email: &str,
+) {
+    if let Err(error) = state
+        .audit_event_repository
+        .create(NewAuditEvent {
+            realm_id: user.realm_id.clone(),
+            category: AuditCategory::UserManagement,
+            action: AuditAction::UserUpdate,
+            actor_id: user.id.to_string(),
+            actor_type: Some(ActorType::User),
+            actor_name: Some(user.email.clone()),
+            target_type: AuditTargetType::User,
+            target_id: user.id.to_string(),
+            target_name: Some(new_email.to_string()),
+            result: AuditResult::Success,
+            details: Some(serde_json::json!({
+                "method": "bind_email",
+                "from_placeholder": true,
+            })),
+            ip_address: Some(ip.to_string()),
+            user_agent: user_agent_from_headers(headers),
+            trace_id: None,
+        })
+        .await
+    {
+        tracing::warn!(%error, "Failed to record placeholder bind-email audit event");
+    }
 }
 
 /// Internal function to create email change request
@@ -266,7 +386,12 @@ pub async fn confirm(
     if let Some(previous_email) =
         confirm_email_change_internal(&state, &realm_id, &identity.user_id(), &code).await?
     {
-        notify_previous_email(&state, &realm_id, &previous_email).await;
+        // A displaced placeholder is provider-synthesized and undeliverable:
+        // notifying it would only feed SMTP failures and noise. This is the
+        // normal arm of the bind path (old = placeholder, new = real).
+        if !is_placeholder_email(&previous_email) {
+            notify_previous_email(&state, &realm_id, &previous_email).await;
+        }
     }
 
     Ok(ApiResult::ok(ChangeEmailResponse {

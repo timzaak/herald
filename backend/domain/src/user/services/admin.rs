@@ -2637,6 +2637,12 @@ mod tests {
         ) -> Result<Option<crate::authentication::entities::FamilyLifecycle>, CoreError> {
             Ok(None)
         }
+        async fn family_created_at(
+            &self,
+            _family_id: Uuid,
+        ) -> Result<Option<chrono::DateTime<chrono::Utc>>, CoreError> {
+            Ok(None)
+        }
     }
 
     /// Minimal audit context for unit tests — the `update_user_admin` tests

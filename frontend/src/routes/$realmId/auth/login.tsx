@@ -18,6 +18,7 @@ import {
   completeLoginAfterPasskey,
   completeLoginAfterEmailOtp,
   completeLoginAfterOneTap,
+  beginFirstPartyPkceFlow,
   isConsentRequired,
   resolveLdapLoginError,
   getSafeRedirect,
@@ -27,6 +28,7 @@ import { performLdapLogin } from '@/lib/auth-service'
 import { applyTokenSet } from '@/lib/herald-client'
 import { firstPartyClientForPath } from '@/lib/constants/auth-constants'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Label } from '@/components/ui/label'
@@ -179,6 +181,17 @@ export function LoginPage() {
   // entry is rendered only on an explicit `enabled === true` from the public
   // LDAP status query — loading and failed queries keep it hidden (fail-closed).
   const [ldapMode, setLdapMode] = useState(false)
+  // Third-party login consent gate (legal-consent PRD, social-entrance rule):
+  // the agreements must be accepted BEFORE the provider redirect — the
+  // returning provider callback then records deemed consent for the current
+  // versions and issues the session directly.
+  const [oauthConsentAgreed, setOauthConsentAgreed] = useState(false)
+  const [oauthConsentError, setOauthConsentError] = useState(false)
+  // Provider currently seeding its PKCE transaction. The seed involves an
+  // /authorize round-trip during which a second click would race a duplicate
+  // flow (store and navigation can end up holding different states), so the
+  // buttons disable while it is in flight.
+  const [oauthStartingProvider, setOauthStartingProvider] = useState<string | null>(null)
 
   const { data: publicConfig, isLoading } = useQuery(publicConfigQueryOptions(realmId))
   // Resolved Client App id used for both the password form's Turnstile status
@@ -247,6 +260,36 @@ export function LoginPage() {
       setPasskeySecondFactor({ tempToken, secondFactors })
     } else {
       setTotpStep({ tempToken })
+    }
+  }
+
+  // Third-party provider entry. Consent must be agreed first (social-entrance
+  // rule); the click then seeds a FirstParty PKCE flow so the provider
+  // callback redirects back to /callback with an authorization code — a
+  // browser-friendly 302 — instead of answering the top-level navigation
+  // with a JSON session body. Third-party client contexts (oauthParams) keep
+  // their own downstream state.
+  async function handleOAuthLogin(provider: string) {
+    if (!oauthConsentAgreed) {
+      setOauthConsentError(true)
+      return
+    }
+    if (oauthStartingProvider) return
+    setOauthStartingProvider(provider)
+    try {
+      const downstreamState =
+        oauthParams?.state ?? (await beginFirstPartyPkceFlow(realmId, resolvedClientId))?.state
+      if (!downstreamState) {
+        // Seeding failed (network error, disabled first-party client). Do NOT
+        // fall back to a stateless redirect: without a downstream state the
+        // provider callback would take the direct branch and answer the
+        // top-level navigation with a raw JSON session body — a dead end.
+        toast.error(m['auth.login.oauth_callback_error']())
+        return
+      }
+      initiateOAuthLogin(realmId, provider, downstreamState)
+    } finally {
+      setOauthStartingProvider(null)
     }
   }
 
@@ -895,6 +938,39 @@ export function LoginPage() {
                     </div>
                   </div>
 
+                  <div className="space-y-2">
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="oauth-consent"
+                        checked={oauthConsentAgreed}
+                        onCheckedChange={(checked) => {
+                          setOauthConsentAgreed(checked === true)
+                          if (checked === true) {
+                            setOauthConsentError(false)
+                          }
+                        }}
+                        aria-invalid={oauthConsentError}
+                        data-testid="oauth-consent-checkbox"
+                      />
+                      <Label
+                        htmlFor="oauth-consent"
+                        className="text-xs font-normal leading-relaxed"
+                      >
+                        {m['auth.login.oauth_consent_label']()}
+                        <AgreementLinks
+                          realmId={realmId}
+                          beforeText=" "
+                          linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+                        />
+                      </Label>
+                    </div>
+                    {oauthConsentError && (
+                      <p className="text-xs text-destructive" data-testid="oauth-consent-error">
+                        {m['auth.login.oauth_consent_required']()}
+                      </p>
+                    )}
+                  </div>
+
                   <div
                     className={
                       oauthProviders.length === 1
@@ -906,10 +982,8 @@ export function LoginPage() {
                       <Button
                         key={provider.name}
                         variant="outline"
-                        onClick={() =>
-                          initiateOAuthLogin(realmId, provider.name, oauthParams?.state)
-                        }
-                        disabled={loginMutation.isPending}
+                        onClick={() => void handleOAuthLogin(provider.name)}
+                        disabled={loginMutation.isPending || oauthStartingProvider !== null}
                         data-testid={`oauth-login-button-${provider.name}`}
                       >
                         <OAuthProviderIcon provider={provider.name} />

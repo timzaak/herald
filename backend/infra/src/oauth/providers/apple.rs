@@ -5,7 +5,7 @@ use herald_domain::oauth::{
     entities::ProviderType,
     http_client::{HttpClient, HttpClientRequestBuilder, HttpMethod},
     ports::OAuthProviderHandler,
-    value_objects::{OAuthConfig, OAuthUserInfo},
+    value_objects::{APPLE_PLACEHOLDER_EMAIL_SUFFIX, OAuthConfig, OAuthUserInfo},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use oauth2::{AuthUrl, ClientId, RedirectUrl, Scope, basic::BasicClient};
@@ -173,13 +173,18 @@ impl OAuthProviderHandler for AppleOAuthProvider {
             )
             .await?;
 
-            let email = claims.email.ok_or_else(|| {
-                CoreError::BadRequest(
-                    "Email not provided by Apple. User may have chosen to hide email.".to_string(),
-                )
-            })?;
-
-            let verified = claims.email_verified.as_deref() == Some("true");
+            // A hidden/withheld Apple email must not fail the login (the
+            // account row has a NOT NULL email): synthesize the deterministic
+            // placeholder `{sub}@apple.placeholder` with `verified=false`,
+            // same contract as the Apple native entrance. First-party UI then
+            // guides the user to bind a real mailbox.
+            let (email, verified) = match claims.email {
+                Some(email) => (email, claims.email_verified.as_deref() == Some("true")),
+                None => (
+                    format!("{}{APPLE_PLACEHOLDER_EMAIL_SUFFIX}", claims.sub),
+                    false,
+                ),
+            };
 
             Ok(OAuthUserInfo {
                 provider_type: ProviderType::Apple,

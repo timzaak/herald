@@ -2,9 +2,11 @@ import { useEffect } from 'react'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { changeEmailConfirmQueryOptions, queryKeys } from '@/data/query-options'
+import { getProfile } from '@/lib/api-generated'
 import { changeEmailSearchSchema } from '@/lib/schemas/search-params'
 import { resolveApiError } from '@/lib/error-utils'
 import { realmPath, resolvedRealmFromPath } from '@/lib/realm-routing'
+import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/shared'
 import { m } from '@/paraglide/messages'
@@ -57,7 +59,28 @@ export function ChangeEmailConfirmPage() {
 
   useEffect(() => {
     if (isSuccess) {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.profile() })
+      // One shared GET /api/user/profile refreshes both the react-query
+      // profile cache and the auth store. setQueryData (instead of
+      // invalidateQueries) keeps the entry fresh: the profile page is this
+      // route's only success exit and would otherwise refetch on mount the
+      // payload we just downloaded.
+      void (async () => {
+        const response = await getProfile()
+        if (!response.error && response.data) {
+          queryClient.setQueryData(queryKeys.profile(), response.data)
+          // The email-completion gate routes on the auth store's user email; a
+          // stale placeholder there would re-trap a user who just confirmed onto
+          // the bind page. Refresh the store profile so the gate releases (and
+          // headers show the new address) without requiring a re-login.
+          useAuthStore.getState().setUserProfile(response.data)
+        } else {
+          // Backfill failed: fall back to invalidating the profile cache so
+          // the next profile mount refetches instead of serving the stale
+          // pre-change entry (the store catches up on the next
+          // initializeAuth/hydration).
+          void queryClient.invalidateQueries({ queryKey: queryKeys.profile() })
+        }
+      })()
     }
   }, [isSuccess, queryClient])
 

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as DeviceRouteImport } from './routes/device'
+import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as UserRouteRouteImport } from './routes/user/route'
 import { Route as ManageRouteRouteImport } from './routes/manage/route'
 import { Route as LegalRouteRouteImport } from './routes/legal/route'
@@ -26,6 +27,7 @@ import { Route as UserProfileRouteImport } from './routes/user/profile'
 import { Route as UserPointsRouteImport } from './routes/user/points'
 import { Route as UserMySubscriptionsRouteImport } from './routes/user/my-subscriptions'
 import { Route as UserInvoicesRouteImport } from './routes/user/invoices'
+import { Route as UserBindEmailRouteImport } from './routes/user/bind-email'
 import { Route as ManageSubscriptionHistoryRouteImport } from './routes/manage/subscription-history'
 import { Route as ManageSubscriptionRouteImport } from './routes/manage/subscription'
 import { Route as ManageSettingsRouteImport } from './routes/manage/settings'
@@ -87,6 +89,7 @@ import { Route as RealmIdUserProfileRouteImport } from './routes/$realmId/user/p
 import { Route as RealmIdUserPointsRouteImport } from './routes/$realmId/user/points'
 import { Route as RealmIdUserMySubscriptionsRouteImport } from './routes/$realmId/user/my-subscriptions'
 import { Route as RealmIdUserInvoicesRouteImport } from './routes/$realmId/user/invoices'
+import { Route as RealmIdUserBindEmailRouteImport } from './routes/$realmId/user/bind-email'
 import { Route as RealmIdManageSubscriptionHistoryRouteImport } from './routes/$realmId/manage/subscription-history'
 import { Route as RealmIdManageSubscriptionRouteImport } from './routes/$realmId/manage/subscription'
 import { Route as RealmIdManageSettingsRouteImport } from './routes/$realmId/manage/settings'
@@ -172,6 +175,11 @@ const DeviceRoute = DeviceRouteImport.update({
   path: '/device',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CallbackRoute = CallbackRouteImport.update({
+  id: '/callback',
+  path: '/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const UserRouteRoute = UserRouteRouteImport.update({
   id: '/user',
   path: '/user',
@@ -250,6 +258,11 @@ const UserMySubscriptionsRoute = UserMySubscriptionsRouteImport.update({
 const UserInvoicesRoute = UserInvoicesRouteImport.update({
   id: '/invoices',
   path: '/invoices',
+  getParentRoute: () => UserRouteRoute,
+} as any)
+const UserBindEmailRoute = UserBindEmailRouteImport.update({
+  id: '/bind-email',
+  path: '/bind-email',
   getParentRoute: () => UserRouteRoute,
 } as any)
 const ManageSubscriptionHistoryRoute =
@@ -566,6 +579,11 @@ const RealmIdUserMySubscriptionsRoute =
 const RealmIdUserInvoicesRoute = RealmIdUserInvoicesRouteImport.update({
   id: '/invoices',
   path: '/invoices',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdUserBindEmailRoute = RealmIdUserBindEmailRouteImport.update({
+  id: '/bind-email',
+  path: '/bind-email',
   getParentRoute: () => RealmIdUserRouteRoute,
 } as any)
 const RealmIdManageSubscriptionHistoryRoute =
@@ -1033,6 +1051,7 @@ export interface FileRoutesByFullPath {
   '/legal': typeof LegalRouteRouteWithChildren
   '/manage': typeof ManageRouteRouteWithChildren
   '/user': typeof UserRouteRouteWithChildren
+  '/callback': typeof CallbackRoute
   '/device': typeof DeviceRouteWithChildren
   '/$realmId/auth': typeof RealmIdAuthRouteRouteWithChildren
   '/$realmId/legal': typeof RealmIdLegalRouteRouteWithChildren
@@ -1058,6 +1077,7 @@ export interface FileRoutesByFullPath {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
+  '/user/bind-email': typeof UserBindEmailRoute
   '/user/invoices': typeof UserInvoicesRouteWithChildren
   '/user/my-subscriptions': typeof UserMySubscriptionsRouteWithChildren
   '/user/points': typeof UserPointsRoute
@@ -1087,6 +1107,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
+  '/$realmId/user/bind-email': typeof RealmIdUserBindEmailRoute
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesRouteWithChildren
   '/$realmId/user/my-subscriptions': typeof RealmIdUserMySubscriptionsRouteWithChildren
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
@@ -1190,6 +1211,7 @@ export interface FileRoutesByTo {
   '/$realmId': typeof RealmIdRouteRouteWithChildren
   '/auth': typeof AuthRouteRouteWithChildren
   '/legal': typeof LegalRouteRouteWithChildren
+  '/callback': typeof CallbackRoute
   '/$realmId/auth': typeof RealmIdAuthRouteRouteWithChildren
   '/$realmId/legal': typeof RealmIdLegalRouteRouteWithChildren
   '/auth/consent': typeof AuthConsentRoute
@@ -1209,6 +1231,7 @@ export interface FileRoutesByTo {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
+  '/user/bind-email': typeof UserBindEmailRoute
   '/user/points': typeof UserPointsRoute
   '/user/profile': typeof UserProfileRoute
   '/user/purchase-points': typeof UserPurchasePointsRoute
@@ -1233,6 +1256,7 @@ export interface FileRoutesByTo {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
+  '/$realmId/user/bind-email': typeof RealmIdUserBindEmailRoute
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
   '/$realmId/user/profile': typeof RealmIdUserProfileRoute
   '/$realmId/user/purchase-points': typeof RealmIdUserPurchasePointsRoute
@@ -1328,6 +1352,7 @@ export interface FileRoutesById {
   '/legal': typeof LegalRouteRouteWithChildren
   '/manage': typeof ManageRouteRouteWithChildren
   '/user': typeof UserRouteRouteWithChildren
+  '/callback': typeof CallbackRoute
   '/device': typeof DeviceRouteWithChildren
   '/$realmId/auth': typeof RealmIdAuthRouteRouteWithChildren
   '/$realmId/legal': typeof RealmIdLegalRouteRouteWithChildren
@@ -1353,6 +1378,7 @@ export interface FileRoutesById {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
+  '/user/bind-email': typeof UserBindEmailRoute
   '/user/invoices': typeof UserInvoicesRouteWithChildren
   '/user/my-subscriptions': typeof UserMySubscriptionsRouteWithChildren
   '/user/points': typeof UserPointsRoute
@@ -1382,6 +1408,7 @@ export interface FileRoutesById {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
+  '/$realmId/user/bind-email': typeof RealmIdUserBindEmailRoute
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesRouteWithChildren
   '/$realmId/user/my-subscriptions': typeof RealmIdUserMySubscriptionsRouteWithChildren
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
@@ -1489,6 +1516,7 @@ export interface FileRouteTypes {
     | '/legal'
     | '/manage'
     | '/user'
+    | '/callback'
     | '/device'
     | '/$realmId/auth'
     | '/$realmId/legal'
@@ -1514,6 +1542,7 @@ export interface FileRouteTypes {
     | '/manage/settings'
     | '/manage/subscription'
     | '/manage/subscription-history'
+    | '/user/bind-email'
     | '/user/invoices'
     | '/user/my-subscriptions'
     | '/user/points'
@@ -1543,6 +1572,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/settings'
     | '/$realmId/manage/subscription'
     | '/$realmId/manage/subscription-history'
+    | '/$realmId/user/bind-email'
     | '/$realmId/user/invoices'
     | '/$realmId/user/my-subscriptions'
     | '/$realmId/user/points'
@@ -1646,6 +1676,7 @@ export interface FileRouteTypes {
     | '/$realmId'
     | '/auth'
     | '/legal'
+    | '/callback'
     | '/$realmId/auth'
     | '/$realmId/legal'
     | '/auth/consent'
@@ -1665,6 +1696,7 @@ export interface FileRouteTypes {
     | '/manage/settings'
     | '/manage/subscription'
     | '/manage/subscription-history'
+    | '/user/bind-email'
     | '/user/points'
     | '/user/profile'
     | '/user/purchase-points'
@@ -1689,6 +1721,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/settings'
     | '/$realmId/manage/subscription'
     | '/$realmId/manage/subscription-history'
+    | '/$realmId/user/bind-email'
     | '/$realmId/user/points'
     | '/$realmId/user/profile'
     | '/$realmId/user/purchase-points'
@@ -1783,6 +1816,7 @@ export interface FileRouteTypes {
     | '/legal'
     | '/manage'
     | '/user'
+    | '/callback'
     | '/device'
     | '/$realmId/auth'
     | '/$realmId/legal'
@@ -1808,6 +1842,7 @@ export interface FileRouteTypes {
     | '/manage/settings'
     | '/manage/subscription'
     | '/manage/subscription-history'
+    | '/user/bind-email'
     | '/user/invoices'
     | '/user/my-subscriptions'
     | '/user/points'
@@ -1837,6 +1872,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/settings'
     | '/$realmId/manage/subscription'
     | '/$realmId/manage/subscription-history'
+    | '/$realmId/user/bind-email'
     | '/$realmId/user/invoices'
     | '/$realmId/user/my-subscriptions'
     | '/$realmId/user/points'
@@ -1943,6 +1979,7 @@ export interface RootRouteChildren {
   LegalRouteRoute: typeof LegalRouteRouteWithChildren
   ManageRouteRoute: typeof ManageRouteRouteWithChildren
   UserRouteRoute: typeof UserRouteRouteWithChildren
+  CallbackRoute: typeof CallbackRoute
   DeviceRoute: typeof DeviceRouteWithChildren
 }
 
@@ -1953,6 +1990,13 @@ declare module '@tanstack/react-router' {
       path: '/device'
       fullPath: '/device'
       preLoaderRoute: typeof DeviceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/callback': {
+      id: '/callback'
+      path: '/callback'
+      fullPath: '/callback'
+      preLoaderRoute: typeof CallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/user': {
@@ -2065,6 +2109,13 @@ declare module '@tanstack/react-router' {
       path: '/invoices'
       fullPath: '/user/invoices'
       preLoaderRoute: typeof UserInvoicesRouteImport
+      parentRoute: typeof UserRouteRoute
+    }
+    '/user/bind-email': {
+      id: '/user/bind-email'
+      path: '/bind-email'
+      fullPath: '/user/bind-email'
+      preLoaderRoute: typeof UserBindEmailRouteImport
       parentRoute: typeof UserRouteRoute
     }
     '/manage/subscription-history': {
@@ -2492,6 +2543,13 @@ declare module '@tanstack/react-router' {
       path: '/invoices'
       fullPath: '/$realmId/user/invoices'
       preLoaderRoute: typeof RealmIdUserInvoicesRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/bind-email': {
+      id: '/$realmId/user/bind-email'
+      path: '/bind-email'
+      fullPath: '/$realmId/user/bind-email'
+      preLoaderRoute: typeof RealmIdUserBindEmailRouteImport
       parentRoute: typeof RealmIdUserRouteRoute
     }
     '/$realmId/manage/subscription-history': {
@@ -3340,6 +3398,7 @@ const RealmIdUserSecurityRouteWithChildren =
   RealmIdUserSecurityRoute._addFileChildren(RealmIdUserSecurityRouteChildren)
 
 interface RealmIdUserRouteRouteChildren {
+  RealmIdUserBindEmailRoute: typeof RealmIdUserBindEmailRoute
   RealmIdUserInvoicesRoute: typeof RealmIdUserInvoicesRouteWithChildren
   RealmIdUserMySubscriptionsRoute: typeof RealmIdUserMySubscriptionsRouteWithChildren
   RealmIdUserPointsRoute: typeof RealmIdUserPointsRoute
@@ -3352,6 +3411,7 @@ interface RealmIdUserRouteRouteChildren {
 }
 
 const RealmIdUserRouteRouteChildren: RealmIdUserRouteRouteChildren = {
+  RealmIdUserBindEmailRoute: RealmIdUserBindEmailRoute,
   RealmIdUserInvoicesRoute: RealmIdUserInvoicesRouteWithChildren,
   RealmIdUserMySubscriptionsRoute: RealmIdUserMySubscriptionsRouteWithChildren,
   RealmIdUserPointsRoute: RealmIdUserPointsRoute,
@@ -3680,6 +3740,7 @@ const UserSecurityRouteWithChildren = UserSecurityRoute._addFileChildren(
 )
 
 interface UserRouteRouteChildren {
+  UserBindEmailRoute: typeof UserBindEmailRoute
   UserInvoicesRoute: typeof UserInvoicesRouteWithChildren
   UserMySubscriptionsRoute: typeof UserMySubscriptionsRouteWithChildren
   UserPointsRoute: typeof UserPointsRoute
@@ -3692,6 +3753,7 @@ interface UserRouteRouteChildren {
 }
 
 const UserRouteRouteChildren: UserRouteRouteChildren = {
+  UserBindEmailRoute: UserBindEmailRoute,
   UserInvoicesRoute: UserInvoicesRouteWithChildren,
   UserMySubscriptionsRoute: UserMySubscriptionsRouteWithChildren,
   UserPointsRoute: UserPointsRoute,
@@ -3727,6 +3789,7 @@ const rootRouteChildren: RootRouteChildren = {
   LegalRouteRoute: LegalRouteRouteWithChildren,
   ManageRouteRoute: ManageRouteRouteWithChildren,
   UserRouteRoute: UserRouteRouteWithChildren,
+  CallbackRoute: CallbackRoute,
   DeviceRoute: DeviceRouteWithChildren,
 }
 export const routeTree = rootRouteImport

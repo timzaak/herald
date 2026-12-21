@@ -34,10 +34,12 @@ import {
   resolvedRealmFromPath,
   classifyRealmRoute,
   isCustomDomainPath,
+  isFirstPartyCallbackPath,
   isRealmScopedPublicPath,
   realmRelativePath,
 } from '@/lib/realm-routing'
 import { realmSessionChangedError } from '@/lib/herald-client'
+import { isPlaceholderEmail } from '@/lib/placeholder-email'
 
 const Devtools = import.meta.env.DEV
   ? lazy(() => import('@/components/devtools').then((m) => ({ default: m.Devtools })))
@@ -60,6 +62,9 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 
     const realmContext = await resolveRealmContext(pathname)
     checkNavigation()
+    if (isFirstPartyCallbackPath(pathname)) {
+      return { realmContext }
+    }
     const { realmId } = realmContext
 
     if (realmContext.isCustomDomain && !isCustomDomainPath(pathname)) {
@@ -143,6 +148,29 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       }
 
       // Route redirect logic using Zustand state
+
+      // Placeholder-email completion gate (non-skippable): accounts created by
+      // a third-party sign-in that returned no address hold a deterministic
+      // `*.placeholder` mailbox and must bind a real one before any business
+      // page loads. Exempted: the bind page itself, the mailed-link confirm
+      // page, and the public auth/legal surfaces (re-login is reached through
+      // logout, and /callback returned before initializeAuth). Gating lives in
+      // the first-party frontend only — downstream (third-party) authorization
+      // flows are deliberately untouched for now.
+      if (
+        authenticated &&
+        session.user &&
+        isPlaceholderEmail(session.user.email) &&
+        !isAuthRoute &&
+        !isLegalRoute &&
+        routePath !== '/user/bind-email' &&
+        !routePath.startsWith('/user/change-email/confirm')
+      ) {
+        throw redirect({
+          to: realmPath(realmContext, '/user/bind-email'),
+          replace: true,
+        })
+      }
 
       // Root path: redirect based on auth status and permissions
       if (isRootPath) {
@@ -249,7 +277,12 @@ function RootComponent() {
   )
 
   const isCoreRoute =
-    isAuthenticated && !isAuthRoute && !isLegalRoute && !isRootPath && !isRealmRootPath
+    isAuthenticated &&
+    !isAuthRoute &&
+    !isLegalRoute &&
+    !isRootPath &&
+    !isRealmRootPath &&
+    !isFirstPartyCallbackPath(pathname)
 
   const { data: consentStatus } = useQuery({
     ...consentStatusQueryOptions(realmId),

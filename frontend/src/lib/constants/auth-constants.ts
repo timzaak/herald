@@ -204,6 +204,13 @@ export function firstPartyClientForPath(path: string | undefined): FirstPartyCli
 export const FIRST_PARTY_CLIENT_ID = USER_ACCOUNT_CENTER_CLIENT_ID
 
 /**
+ * FirstParty OAuth callback path (must match backend `FIRST_PARTY_CALLBACK_PATH`).
+ * Lives here rather than `auth-utils` so `auth-utils` and `realm-routing` —
+ * which must not import each other — share one definition.
+ */
+export const FIRST_PARTY_CALLBACK_PATH = '/callback'
+
+/**
  * Default redirect path for regular users
  */
 export const DEFAULT_USER_REDIRECT = '/user/profile'

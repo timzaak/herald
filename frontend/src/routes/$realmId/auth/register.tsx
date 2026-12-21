@@ -113,7 +113,12 @@ export function RegisterPage() {
           </p>
         ) : null}
         <div className="mt-6">
-          <RegisterForm realmId={realmId} onSuccess={handleRegisterSuccess} />
+          <RegisterForm
+            realmId={realmId}
+            onSuccess={handleRegisterSuccess}
+            loginPath={realmPath(realmContext, '/auth/login')}
+            forgotPasswordPath={realmPath(realmContext, '/auth/forgot-password')}
+          />
           <div className="mt-4">
             <span className="text-sm text-muted-foreground">
               {m['auth.register.already_have_account']()}{' '}
