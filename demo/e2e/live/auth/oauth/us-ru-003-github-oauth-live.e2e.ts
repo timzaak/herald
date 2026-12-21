@@ -20,9 +20,7 @@
  *
  * Skips when credentials or headed mode are absent.
  *
- * =============================================================================
  * HOW TO RUN
- * =============================================================================
  *
  * 1. Start backend and frontend
  *
@@ -64,14 +62,12 @@
  *
  *    The test will auto-continue once the callback returns.
  *    You have up to 2 minutes for the manual step.
- *
- * =============================================================================
  */
 
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, hasGitHubOAuth } from '../../../secrets/env'
 import { seedOAuthConfig } from '../../../secrets/realm-seed'
-import { loginAsAdmin, logout } from '../../../helpers/auth'
+import { createAdminApiContext, logout } from '../../../helpers/auth'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
@@ -81,10 +77,11 @@ test.describe('[Live][Auth OAuth] US-RU-003: GitHub OAuth login', () => {
     test.skip(!hasGitHubOAuth(), 'GitHub OAuth credentials not configured in .env.demo')
     test.skip(!process.env.HEADED, 'Live OAuth tests require headed mode (set HEADED=1)')
 
-    // Step 1: Login as admin and seed GitHub OAuth config via API
+    // /api/oauth-configs requires a Bearer Authorization header; page.request
+    // (cookies only) returns 401 "missing bearer token".
     await test.step('Setup: seed GitHub OAuth config', async () => {
-      await loginAsAdmin(page, { realmId: REALM_ID })
-      await seedOAuthConfig(page.request, REALM_ID, {
+      const api = await createAdminApiContext(page, demoLogger, REALM_ID)
+      await seedOAuthConfig(api, REALM_ID, {
         providerType: 'github',
         clientId: secrets.github.clientId!,
         clientSecret: secrets.github.clientSecret!,
@@ -101,9 +98,9 @@ test.describe('[Live][Auth OAuth] US-RU-003: GitHub OAuth login', () => {
   test.afterEach(async ({ page, demoLogger }) => {
     // Cleanup: delete the GitHub OAuth config
     try {
-      await loginAsAdmin(page, { realmId: REALM_ID })
-      const response = await page.request.delete(
-        `${BASE_URL}/api/oauth/${REALM_ID}/configs/github`,
+      const api = await createAdminApiContext(page, demoLogger, REALM_ID)
+      const response = await api.delete(
+        `${BASE_URL}/api/oauth-configs/github`,
       )
       if (response.ok()) {
         demoLogger.testCode.log('[Live] ✓ GitHub OAuth config deleted')

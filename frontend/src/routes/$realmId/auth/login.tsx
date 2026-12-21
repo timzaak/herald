@@ -39,6 +39,7 @@ import { SmsOtpLoginForm } from '@/components/auth/sms-otp-login-form'
 import { LdapLoginForm, type LdapLoginFormValues } from '@/components/auth/ldap-login-form'
 import { OneTapLogin } from '@/components/auth/one-tap-login'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
+import { OAuthProviderIcon } from '@/components/auth/oauth-provider-icons'
 import { SignupCtaBlock } from '@/components/onboarding/signup-cta-block'
 import { ADMIN_REALM_ID } from '@/lib/constants/auth-constants'
 import {
@@ -894,7 +895,13 @@ export function LoginPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div
+                    className={
+                      oauthProviders.length === 1
+                        ? 'grid grid-cols-1 gap-3'
+                        : 'grid grid-cols-2 gap-3'
+                    }
+                  >
                     {oauthProviders.map((provider) => (
                       <Button
                         key={provider.name}
@@ -905,6 +912,7 @@ export function LoginPage() {
                         disabled={loginMutation.isPending}
                         data-testid={`oauth-login-button-${provider.name}`}
                       >
+                        <OAuthProviderIcon provider={provider.name} />
                         <span className="min-w-0 truncate">{provider.displayName}</span>
                       </Button>
                     ))}
