@@ -112,7 +112,16 @@ export function VerifyEmailPage() {
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{m['auth.verify_email.description']()}</p>
 
-        <form onSubmit={handleVerify} className="mt-6 space-y-6">
+        <form onSubmit={handleVerify} className="mt-6 space-y-4">
+          {verificationError && (
+            <div
+              className="p-3 bg-destructive/10 border border-destructive/20 rounded text-destructive text-sm"
+              data-testid="verify-email-error"
+            >
+              {verificationError}
+            </div>
+          )}
+
           <div>
             <Label htmlFor="email">{m['auth.verify_email.email_label']()}</Label>
             <Input
@@ -154,12 +163,6 @@ export function VerifyEmailPage() {
               ? m['auth.verify_email.verifying']()
               : m['auth.verify_email.verify_button']()}
           </Button>
-
-          {verificationError && (
-            <div className="bg-destructive/10 border border-destructive/20 text-destructive px-4 py-3 rounded-lg">
-              {verificationError}
-            </div>
-          )}
 
           {canResend && !loadingTurnstile && turnstileStatus?.enabled && (
             <TurnstileWidget

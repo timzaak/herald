@@ -47,4 +47,20 @@ describe('PasswordInput', () => {
     await user.click(screen.getByTestId('pw-visibility-toggle'))
     expect((screen.getByTestId('pw') as HTMLInputElement).value).toBe('hunter2')
   })
+
+  it('GIVEN focus in the password field WHEN pressing Tab THEN focus skips the eye toggle and lands on the next control', async () => {
+    const user = userEvent.setup()
+    render(
+      <form>
+        <PasswordInput data-testid="pw" />
+        <button type="button">after</button>
+      </form>
+    )
+
+    await user.tab()
+    expect(screen.getByTestId('pw')).toHaveFocus()
+
+    await user.tab()
+    expect(screen.getByText('after')).toHaveFocus()
+  })
 })

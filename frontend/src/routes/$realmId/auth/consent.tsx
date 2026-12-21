@@ -8,7 +8,6 @@ import { getErrorMessage } from '@/lib/error-utils'
 import { validateOAuthParams } from '@/lib/auth-utils'
 import { useIsAuthenticated, useRealmId } from '@/stores/auth-store'
 import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { AuthorizeConfirm } from '@/components/device/authorize-confirm'
 import { ConsentAgreementsPanel } from '@/components/legal/ConsentAgreementsPanel'
 import { publicConfigQueryOptions } from '@/data/query-options'
@@ -191,11 +190,11 @@ export function OAuthConsentPage() {
 
   return (
     <AuthPageWrapper whiteLabel={publicConfig?.whiteLabel} realmName={publicConfig?.realmName}>
-      <Card className="w-full max-w-md" data-testid="oauth-consent-card">
-        <CardHeader>
-          <CardTitle data-testid="oauth-consent-title">{m['oauth_consent.title']()}</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <div className="w-full" data-testid="oauth-consent-card">
+        <h1 data-testid="oauth-consent-title" className="text-xl font-semibold tracking-tight">
+          {m['oauth_consent.title']()}
+        </h1>
+        <div className="mt-6">
           {error && (
             <div
               className="mb-4 p-3 bg-destructive/10 border border-destructive/20 rounded text-destructive text-sm"
@@ -255,8 +254,8 @@ export function OAuthConsentPage() {
               isLoading={decisionMutation.isPending}
             />
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </AuthPageWrapper>
   )
 }

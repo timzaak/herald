@@ -104,7 +104,7 @@ The repo is meant to be modified by AI coding tools:
 
 Setup and tool reference: [MCP integration for AI agents](https://www.fornetcode.com/en/docs/integration/mcp).
 
-[herald-app-example](https://github.com/timzaak/herald-app-example) is a complete Flutter app that integrates Herald authentication and was developed entirely with AI; you can use it as a reference. Herald itself is developed with a hybrid Claude Code, GLM, and Codex workflow, built on [web-dev-skills](https://github.com/timzaak/web-dev-skills).
+[herald-app-example](https://github.com/timzaak/herald-app-example) is a complete Flutter app that integrates Herald authentication and was developed entirely with AI; you can use it as a reference. Herald itself is developed with a hybrid Claude Code, GLM, and Codex workflow, built on [T-Tools](https://github.com/timzaak/web-dev-skills).
 
 ## Talk to us
 

@@ -104,7 +104,7 @@ uv run scripts/demo-start.py
 
 接入配置与工具说明：[MCP 集成（AI Agent 接入）](https://www.fornetcode.com/zh/docs/integration/mcp)。
 
-[herald-app-example](https://github.com/timzaak/herald-app-example) 是一个完整接入 Herald 认证的 Flutter App，全程用 AI 开发，可以作为这种做法的参考。Herald 本身用 Claude Code、GLM 和 Codex 混合开发，工具链基于 [web-dev-skills](https://github.com/timzaak/web-dev-skills)。
+[herald-app-example](https://github.com/timzaak/herald-app-example) 是一个完整接入 Herald 认证的 Flutter App，全程用 AI 开发，可以作为这种做法的参考。Herald 本身用 Claude Code、GLM 和 Codex 混合开发，工具链基于 [T-Tools](https://github.com/timzaak/web-dev-skills)。
 
 ## 联系我们
 

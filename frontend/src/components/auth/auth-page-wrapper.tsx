@@ -3,6 +3,8 @@ import type { CSSProperties } from 'react'
 import type { PublicWhiteLabelConfig } from '@/lib/api-generated/types.gen'
 import { resolveBrandName } from '@/lib/white-label-brand'
 import { BRAND_NAME, BRAND_WEBSITE_URL } from '@/lib/constants'
+import { LanguageSwitcher } from '@/components/shared/language-switcher'
+import { useOptionalLocale } from '@/components/shared/locale-provider'
 import { m } from '@/paraglide/messages'
 
 interface AuthPageWrapperProps {
@@ -80,6 +82,12 @@ function preloadImage(url: string): { promise: Promise<boolean>; cancel: () => v
   }
 
   return { promise, cancel }
+}
+
+function FooterLocaleSwitcher({ className }: { className?: string }) {
+  const locale = useOptionalLocale()
+  if (!locale) return null
+  return <LanguageSwitcher className={className} />
 }
 
 export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWrapperProps) {
@@ -173,10 +181,10 @@ export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWra
   return (
     <div
       data-testid="auth-page-root"
-      className="flex min-h-dvh flex-col items-center justify-start bg-background px-4 pt-6 pb-8 md:pt-16 md:pb-16"
+      className="flex h-dvh flex-col items-center justify-start overflow-y-auto bg-background px-4 pt-6 pb-8 md:pt-16 md:pb-16"
       style={rootStyle}
     >
-      <div className="w-full max-w-md">
+      <div className="w-full max-w-sm">
         <div className="mb-8">
           {realmName && realmName !== brandName && (
             <div
@@ -206,25 +214,29 @@ export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWra
           <div aria-hidden="true" className="mt-4 h-[2.5px] w-8 rounded-full bg-gold" />
         </div>
         {children}
-        <div
-          data-testid={footerText ? 'auth-brand-footer' : 'auth-powered-by'}
-          className="mt-8 border-t border-border pt-4 text-xs text-muted-foreground"
-        >
-          {/* Default footer content when the realm has not configured its own
-              footer text — the white-label fallback rule (unconfigured field →
-              default Herald presentation). Opens in a new tab so a user
-              mid-login never navigates away from the page where they are
-              typing credentials. */}
-          {footerText || (
-            <a
-              href={BRAND_WEBSITE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline-offset-4 hover:text-foreground hover:underline"
-            >
-              {m['auth.powered_by']({ name: BRAND_NAME })}
-            </a>
-          )}
+        {/* The testid wraps only the footer text: hoisting it to the row
+            would leak the switcher's label into e2e textContent assertions. */}
+        <div className="mt-8 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <div data-testid={footerText ? 'auth-brand-footer' : 'auth-powered-by'}>
+              {/* Default footer content when the realm has not configured its own
+                  footer text — the white-label fallback rule (unconfigured field →
+                  default Herald presentation). Opens in a new tab so a user
+                  mid-login never navigates away from the page where they are
+                  typing credentials. */}
+              {footerText || (
+                <a
+                  href={BRAND_WEBSITE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  {m['auth.powered_by']({ name: BRAND_NAME })}
+                </a>
+              )}
+            </div>
+            <FooterLocaleSwitcher className="h-auto w-auto border-0 bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground focus:ring-0 focus:ring-offset-0" />
+          </div>
         </div>
       </div>
     </div>

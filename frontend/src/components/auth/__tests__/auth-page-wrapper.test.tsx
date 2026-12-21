@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { AuthPageWrapper } from '../auth-page-wrapper'
+import { LocaleProvider } from '@/components/shared/locale-provider'
 import type { PublicWhiteLabelConfig } from '@/lib/api-generated/types.gen'
 
 /**
@@ -269,6 +270,26 @@ describe('AuthPageWrapper', () => {
       expect(link).toHaveAttribute('href', 'https://www.fornetcode.com')
       expect(link).toHaveAttribute('target', '_blank')
       expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    })
+
+    it('GIVEN a LocaleProvider WHEN rendering THEN shows the footer locale switcher so pre-login users can switch language', () => {
+      const screen = render(
+        <LocaleProvider>
+          <AuthPageWrapper whiteLabel={{}}>
+            <div>child</div>
+          </AuthPageWrapper>
+        </LocaleProvider>
+      )
+      expect(screen.getByTestId('language-switcher')).toBeInTheDocument()
+    })
+
+    it('GIVEN no LocaleProvider WHEN rendering THEN hides the optional switcher instead of crashing the page', () => {
+      const screen = render(
+        <AuthPageWrapper whiteLabel={{}}>
+          <div>child</div>
+        </AuthPageWrapper>
+      )
+      expect(screen.queryByTestId('language-switcher')).not.toBeInTheDocument()
     })
   })
 

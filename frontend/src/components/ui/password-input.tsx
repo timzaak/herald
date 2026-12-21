@@ -41,6 +41,9 @@ export function PasswordInput({
         aria-label={isVisible ? m['common.hide_password']() : m['common.show_password']()}
         aria-pressed={isVisible}
         data-testid={dataTestId ? `${dataTestId}-visibility-toggle` : undefined}
+        // Pointer-only affordance: keep the eye OUT of the tab order so Tab
+        // always moves to the next field, never sideways onto this icon.
+        tabIndex={-1}
       >
         {isVisible ? <EyeOff /> : <Eye />}
       </Button>

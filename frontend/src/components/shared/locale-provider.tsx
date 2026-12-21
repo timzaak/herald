@@ -82,3 +82,13 @@ export function useLocale(): LocaleContextValue {
   }
   return ctx
 }
+
+/**
+ * Non-throwing variant for optional chrome — returns null when no
+ * LocaleProvider is mounted (isolated unit-test renders). UI that drives
+ * i18n must keep `useLocale` so a missing provider stays a loud failure.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalLocale(): LocaleContextValue | null {
+  return useContext(LocaleContext)
+}

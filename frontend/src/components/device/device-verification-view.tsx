@@ -3,7 +3,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { deviceVerify, deviceConfirm, recordConsent } from '@/lib/api-generated'
 import type { DeviceVerifyResponse, LegalAgreementSummary } from '@/lib/api-generated'
 import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CodeInput } from '@/components/device/code-input'
 import { AuthorizeConfirm } from '@/components/device/authorize-confirm'
 import { ConsentAgreementsPanel } from '@/components/legal/ConsentAgreementsPanel'
@@ -123,11 +122,14 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
 
   return (
     <AuthPageWrapper whiteLabel={publicConfig?.whiteLabel} realmName={publicConfig?.realmName}>
-      <Card className="w-full max-w-md" data-testid="device-verification-card">
-        <CardHeader>
-          <CardTitle data-testid="device-verification-title">{m['device.title']()}</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <div className="w-full" data-testid="device-verification-card">
+        <h1
+          data-testid="device-verification-title"
+          className="text-xl font-semibold tracking-tight"
+        >
+          {m['device.title']()}
+        </h1>
+        <div className="mt-6">
           {error && (
             <div
               className="mb-4 p-3 bg-destructive/10 border border-destructive/20 rounded text-destructive text-sm"
@@ -190,8 +192,8 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
               )}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </AuthPageWrapper>
   )
 }

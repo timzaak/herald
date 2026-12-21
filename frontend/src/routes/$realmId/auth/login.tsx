@@ -766,51 +766,6 @@ export function LoginPage() {
             />
           ) : (
             <>
-              {emailOtpEnabled && (
-                <div className="mb-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => setOtpMode(true)}
-                    disabled={loginMutation.isPending}
-                    data-testid="email-otp-toggle"
-                  >
-                    {m['auth.email_otp.toggle_entry']()}
-                  </Button>
-                </div>
-              )}
-
-              {phoneLoginEnabled && (
-                <div className="mb-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => setPhoneOtpMode(true)}
-                    disabled={loginMutation.isPending}
-                    data-testid="phone-otp-toggle"
-                  >
-                    {m['auth.phone_otp.toggle_entry']()}
-                  </Button>
-                </div>
-              )}
-
-              {ldapEnabled && (
-                <div className="mb-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => setLdapMode(true)}
-                    disabled={loginMutation.isPending}
-                    data-testid="ldap-toggle"
-                  >
-                    {m['auth.ldap.toggle_entry']()}
-                  </Button>
-                </div>
-              )}
-
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
@@ -852,16 +807,35 @@ export function LoginPage() {
                 <form.Field name="password" validators={{ onChange: loginSchema.shape.password }}>
                   {(field) => (
                     <div>
-                      <Label htmlFor="password">{m['auth.login.password']()}</Label>
-                      <PasswordInput
-                        id="password"
-                        autoComplete="current-password"
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                        disabled={loginMutation.isPending}
-                        data-testid="password-input"
-                      />
+                      {/* Forgot link sits in the label row visually but AFTER
+                          the input in DOM order via grid placement — a plain
+                          flex label row would hijack the username→password tab. */}
+                      <div className="grid grid-cols-[1fr_auto] items-baseline">
+                        <Label htmlFor="password" className="row-start-1 col-start-1">
+                          {m['auth.login.password']()}
+                        </Label>
+                        {/* PasswordInput renders its own `relative w-full` wrapper,
+                            so the grid placement must target a wrapper OUTSIDE it —
+                            classes on the inner Input never reach the grid child. */}
+                        <div className="row-start-2 col-span-2">
+                          <PasswordInput
+                            id="password"
+                            autoComplete="current-password"
+                            value={field.state.value}
+                            onBlur={field.handleBlur}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                            disabled={loginMutation.isPending}
+                            data-testid="password-input"
+                          />
+                        </div>
+                        <Link
+                          to={realmPath(realmContext, '/auth/forgot-password')}
+                          className="row-start-1 col-start-2 justify-self-end text-sm font-medium text-primary hover:text-primary/80"
+                          data-testid="forgot-password-link"
+                        >
+                          {m['auth.forgot_password.forgot_link']()}
+                        </Link>
+                      </div>
                       {field.state.meta.errors.length > 0 && (
                         <p className="text-sm text-destructive mt-1">
                           {getFieldErrorMessage(field.state.meta.errors[0])}
@@ -894,21 +868,6 @@ export function LoginPage() {
                     : m['auth.login.submit']()}
                 </Button>
 
-                {/* Secondary action kept below the submit button, never in the
-                    password label row: in DOM order a label-row link lands
-                    between the username and password fields, so Tab from the
-                    username field focuses the link instead of the password
-                    field. Down here the field → submit flow stays unbroken. */}
-                <div className="text-center">
-                  <Link
-                    to={realmPath(realmContext, '/auth/forgot-password')}
-                    className="text-sm font-medium text-primary hover:text-primary/80"
-                    data-testid="forgot-password-link"
-                  >
-                    {m['auth.forgot_password.forgot_link']()}
-                  </Link>
-                </div>
-
                 <div
                   className="pt-2 text-xs leading-relaxed text-muted-foreground"
                   data-testid="login-consent-statement"
@@ -921,6 +880,37 @@ export function LoginPage() {
                   />
                 </div>
               </form>
+
+              {!isLoading && oauthProviders.length > 0 && (
+                <div className="space-y-3 mt-6">
+                  <div className="relative">
+                    <div className="absolute inset-0 flex items-center">
+                      <span className="w-full border-t" />
+                    </div>
+                    <div className="relative flex justify-center text-xs uppercase">
+                      <span className="bg-background px-2 text-muted-foreground">
+                        {m['auth.login.or_continue_with']()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    {oauthProviders.map((provider) => (
+                      <Button
+                        key={provider.name}
+                        variant="outline"
+                        onClick={() =>
+                          initiateOAuthLogin(realmId, provider.name, oauthParams?.state)
+                        }
+                        disabled={loginMutation.isPending}
+                        data-testid={`oauth-login-button-${provider.name}`}
+                      >
+                        <span className="min-w-0 truncate">{provider.displayName}</span>
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Passkey first-factor entry. The PRIMARY gate is `passkeyEnabled`
               (from GET /passkey/status): when the realm has passkey disabled we
@@ -968,34 +958,41 @@ export function LoginPage() {
                 </div>
               )}
 
-              {!isLoading && oauthProviders.length > 0 && (
-                <div className="space-y-3 mt-6">
-                  <div className="relative">
-                    <div className="absolute inset-0 flex items-center">
-                      <span className="w-full border-t" />
-                    </div>
-                    <div className="relative flex justify-center text-xs uppercase">
-                      <span className="bg-background px-2 text-muted-foreground">
-                        {m['auth.login.or_continue_with']()}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    {oauthProviders.map((provider) => (
-                      <Button
-                        key={provider.name}
-                        variant="outline"
-                        onClick={() =>
-                          initiateOAuthLogin(realmId, provider.name, oauthParams?.state)
-                        }
-                        disabled={loginMutation.isPending}
-                        data-testid={`oauth-login-button-${provider.name}`}
-                      >
-                        <span className="min-w-0 truncate">{provider.displayName}</span>
-                      </Button>
-                    ))}
-                  </div>
+              {(emailOtpEnabled || phoneLoginEnabled || ldapEnabled) && (
+                <div className="mt-4 space-y-2">
+                  {emailOtpEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setOtpMode(true)}
+                      disabled={loginMutation.isPending}
+                      data-testid="email-otp-toggle"
+                      className="text-sm font-medium text-primary hover:text-primary/80"
+                    >
+                      {m['auth.email_otp.toggle_entry']()}
+                    </button>
+                  )}
+                  {phoneLoginEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setPhoneOtpMode(true)}
+                      disabled={loginMutation.isPending}
+                      data-testid="phone-otp-toggle"
+                      className="text-sm font-medium text-primary hover:text-primary/80"
+                    >
+                      {m['auth.phone_otp.toggle_entry']()}
+                    </button>
+                  )}
+                  {ldapEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setLdapMode(true)}
+                      disabled={loginMutation.isPending}
+                      data-testid="ldap-toggle"
+                      className="text-sm font-medium text-primary hover:text-primary/80"
+                    >
+                      {m['auth.ldap.toggle_entry']()}
+                    </button>
+                  )}
                 </div>
               )}
 
