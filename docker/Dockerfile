@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --bin herald-app
 
 # Stage 4: Build frontend (depends on backend for API generation)
-FROM node:20-alpine AS frontend-builder
+FROM node:26-alpine AS frontend-builder
 WORKDIR /frontend
 
 # Install dependencies for frontend build

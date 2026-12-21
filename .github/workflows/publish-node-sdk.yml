@@ -46,7 +46,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '26'
           cache: 'npm'
           cache-dependency-path: sdk/node/package-lock.json
           # Writes ~/.npmrc auth from NODE_AUTH_TOKEN on the publish step.
