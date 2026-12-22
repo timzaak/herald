@@ -90,6 +90,7 @@ export const QUERY_KEYS = {
   USER_SESSIONS: 'user-sessions',
   CLIENT_APPS: 'client-apps',
   CLIENT_APP: 'client-app',
+  EXTERNAL_MCP_RESOURCES: 'external-mcp-resources',
   OAUTH_CONFIGS: 'oauth-configs',
   PROFILE: 'profile',
   TOTP_STATUS: 'totp-status',

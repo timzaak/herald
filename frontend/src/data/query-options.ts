@@ -17,6 +17,7 @@ import {
   getRealm2,
   listClientApps,
   getClientApp,
+  listExternalMcpResources,
   listOauthConfigs,
   getOauthConfig,
   getPublicConfig,
@@ -187,6 +188,7 @@ export const queryKeys = {
   clientAppsList: (realmId: string) => [QUERY_KEYS.CLIENT_APPS, realmId] as const,
   clientAppDetails: (realmId: string) => [QUERY_KEYS.CLIENT_APP, realmId] as const,
   clientApp: (realmId: string, id: string) => [QUERY_KEYS.CLIENT_APP, realmId, id] as const,
+  externalMcpResources: (realmId: string) => [QUERY_KEYS.EXTERNAL_MCP_RESOURCES, realmId] as const,
   oauthConfigs: (realmId: string) => [QUERY_KEYS.OAUTH_CONFIGS, realmId] as const,
   oauthConfig: (realmId: string, providerType: string) =>
     [QUERY_KEYS.OAUTH_CONFIGS, realmId, providerType] as const,
@@ -594,6 +596,16 @@ export const clientAppQueryOptions = (realmId: string, id: string) =>
     queryFn: async () => handleApiResponse(await getClientApp({ path: { clientAppId: id } })),
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_5_MIN,
+  })
+
+// External MCP resource whitelist (GET /api/mcp-resources). No pagination:
+// entries are admin-curated and few.
+export const externalMcpResourcesQueryOptions = (realmId: string) =>
+  queryOptions({
+    queryKey: queryKeys.externalMcpResources(realmId),
+    queryFn: async () => handleApiResponse(await listExternalMcpResources({})).items ?? [],
+    retry: RETRY_COUNT,
+    staleTime: STALE_TIME_2_MIN,
   })
 
 export const providerConfigsQueryOptions = (realmId: string) =>

@@ -28,6 +28,7 @@ import { CustomDomainConfigForm as CustomDomainConfigFormComponent } from '@/com
 import { ProviderConfigPage } from '@/components/oauth-config/provider-config-page'
 import { LegalAgreementTab } from '@/components/settings/LegalAgreementTab'
 import { UserAttributesPanel } from '@/components/settings/user-attributes-panel'
+import { ExternalMcpResourcesTab } from '@/components/settings/external-mcp-resources-tab'
 import { useAuth } from '@/hooks/use-auth'
 import { ADMIN_REALM_ID, PERMISSION } from '@/lib/constants/auth-constants'
 import { toast } from 'sonner'
@@ -807,6 +808,9 @@ export function SettingsPage() {
           <TabsTrigger value="custom-domain" data-testid="custom-domain-tab">
             {m['settings.custom_domain.tab_custom_domain']()}
           </TabsTrigger>
+          <TabsTrigger value="external-mcp" data-testid="external-mcp-tab">
+            {m['settings.external_mcp.tab_external_mcp']()}
+          </TabsTrigger>
           {realmId === ADMIN_REALM_ID && (
             <TabsTrigger value="platform-signup" data-testid="platform-signup-tab">
               {m['settings.tab_platform_signup']()}
@@ -981,6 +985,10 @@ export function SettingsPage() {
             )
           })()}
         </TabsContent>
+        <TabsContent value="external-mcp">
+          <ExternalMcpResourcesTab realmId={realmId} canManage={canUpdateConfig} />
+        </TabsContent>
+
         {realmId === ADMIN_REALM_ID && (
           <TabsContent value="platform-signup">
             <div className="space-y-6">

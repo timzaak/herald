@@ -250,6 +250,14 @@ export function OAuthConsentPage() {
             <AuthorizeConfirm
               clientAppName={probeQuery.data.client_app_name}
               clientAppIconUrl={probeQuery.data.client_app_icon_url}
+              // Optional increments: an older backend (or un-regenerated
+              // SDK) leaves these undefined and the card degrades to the
+              // legacy rendering.
+              clientKind={probeQuery.data.clientKind}
+              clientIdentifier={oauthParams.oauthClientId}
+              resourceUri={probeQuery.data.resourceUri}
+              requestedScopes={probeQuery.data.requestedScopes}
+              grantedScopes={probeQuery.data.grantedScopes}
               onConfirm={(approved) => decisionMutation.mutate(approved)}
               isLoading={decisionMutation.isPending}
             />

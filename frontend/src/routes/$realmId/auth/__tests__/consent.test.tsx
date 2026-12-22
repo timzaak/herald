@@ -260,4 +260,92 @@ describe('OAuthConsentPage', () => {
     expect(await screen.findByTestId('oauth-consent-probe-error')).toBeInTheDocument()
     expect(mockDecision).not.toHaveBeenCalled()
   })
+
+  // WHY (US-MSA-003 S1/S3): the consent page is the only place a user sees
+  // what they are handing over — the resource row, the self-asserted
+  // client's identifier, and the NEW-scope delta each prevent a blind or
+  // misleading approval.
+
+  it('renders the target resource and the CIMD https identifier for a self-asserted client; empty scopes render no chip block', async () => {
+    authenticated = true
+    currentSearch = {
+      ...OAUTH_SEARCH,
+      oauthClientId: 'https://cli.example.com/.well-known/oauth-client-metadata',
+    }
+    mockProbe.mockResolvedValue({
+      data: {
+        consent_required: true,
+        client_app_name: 'Example CLI',
+        client_app_icon_url: null,
+        clientKind: 'cimd',
+        resourceUri: 'https://mcp.example.com',
+        requestedScopes: [],
+        grantedScopes: null,
+      },
+      error: undefined,
+    })
+
+    renderWithProviders(<OAuthConsentPage />)
+
+    expect(await screen.findByTestId('oauth-consent-resource-uri')).toHaveTextContent(
+      'https://mcp.example.com'
+    )
+    expect(screen.getByTestId('oauth-consent-client-identifier')).toHaveTextContent(
+      'https://cli.example.com/.well-known/oauth-client-metadata'
+    )
+    // An empty scope ask is the strictest authorization: no chip block
+    // renders.
+    expect(screen.queryAllByTestId('oauth-consent-scope-chip')).toHaveLength(0)
+    expect(screen.getByTestId('device-authorize-button')).toBeEnabled()
+    expect(mockDecision).not.toHaveBeenCalled()
+  })
+
+  it('marks only the newly-requested scopes against the remembered grant', async () => {
+    authenticated = true
+    mockProbe.mockResolvedValue({
+      data: {
+        consent_required: true,
+        client_app_name: 'Example CLI',
+        client_app_icon_url: null,
+        clientKind: 'registered',
+        resourceUri: 'https://mcp.example.com',
+        requestedScopes: ['notes:read', 'notes:write'],
+        grantedScopes: ['notes:read'],
+      },
+      error: undefined,
+    })
+
+    renderWithProviders(<OAuthConsentPage />)
+
+    const chips = await screen.findAllByTestId('oauth-consent-scope-chip')
+    expect(chips).toHaveLength(2)
+    // Exactly the delta carries the NEW marker — an expanded ask must be
+    // distinguishable from the already-granted baseline (US-MSA-003 S3).
+    const newMarkers = screen.getAllByTestId('oauth-consent-scope-new')
+    expect(newMarkers).toHaveLength(1)
+    expect(newMarkers[0].closest('[data-testid="oauth-consent-scope-chip"]')).toHaveTextContent(
+      'notes:write'
+    )
+  })
+
+  it('renders every requested scope plain on a first authorization (no remembered grant, no diff)', async () => {
+    authenticated = true
+    mockProbe.mockResolvedValue({
+      data: {
+        consent_required: true,
+        client_app_name: 'Example CLI',
+        client_app_icon_url: null,
+        clientKind: 'cimd',
+        resourceUri: 'https://mcp.example.com',
+        requestedScopes: ['notes:read', 'notes:write'],
+        grantedScopes: null,
+      },
+      error: undefined,
+    })
+
+    renderWithProviders(<OAuthConsentPage />)
+
+    expect(await screen.findAllByTestId('oauth-consent-scope-chip')).toHaveLength(2)
+    expect(screen.queryAllByTestId('oauth-consent-scope-new')).toHaveLength(0)
+  })
 })

@@ -1,7 +1,7 @@
 {
   "$schema_version": 1,
   "domains": ["core", "product", "web-demo"],
-  "supported_phases": ["backend", "frontend", "web-demo"],
+  "supported_phases": ["backend", "frontend", "web-demo", "docs-web"],
   "guides": {
     "core": [
       { "path": "source:guides/core/quality.md", "when": "开发、测试与验收前读质量基线" },
