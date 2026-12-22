@@ -153,6 +153,13 @@ test.describe('[Realm Admin][External MCP] US-MSA-001/002: whitelist management'
     await test.step('Any scope-carrying authorize is refused (invalid_scope)', async () => {
       await expectProbeError('notes:read', 'invalid_scope')
     })
+
+    // US-MSA-001 S2 pins "with or without a permitted scope": a scope-less
+    // authorize against an entry that declares none is equally refused —
+    // an empty list is the strictest, nothing is authorizable.
+    await test.step('Scope-less authorize is also refused (invalid_scope)', async () => {
+      await expectProbeError(undefined, 'invalid_scope')
+    })
   })
 
   test('US-MSA-002 S1/S2: disable cuts new authorizations and refresh; re-enable does not restore', async ({ page, demoLogger }) => {

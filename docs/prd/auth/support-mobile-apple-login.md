@@ -63,7 +63,7 @@
 - **凭证校验严格性**：Herald 必须在服务端校验 Apple identityToken 的签名（使用 Apple JWKS 公钥）、签发者（`https://appleid.apple.com`）、受众（等于该 Realm 配置的 Apple Client ID）和有效期，不得信任 App 传来的任何明文用户信息
 - **用户匹配策略**：与现有 Apple web 跳转登录完全一致——通过 Apple 用户唯一标识（sub）匹配 → 邮箱匹配 → 创建新用户；Apple 不提供 union_id（与微信不同）
 - **自动建号受 Realm 注册政策门控（注册政策优先）**：当 Apple identityToken 未命中已有用户、需要新建账号时，必须先检查当前 Realm 的注册开关（`registration.enabled` / `is_registration_enabled`）。Realm 未开启自动注册时，native 路径**不得**绕过注册政策自动建号，返回注册未开放提示（实现上以 `409 conflict` 表达），引导用户走显式注册入口。已命中已有用户的关联登录不受此门控影响。注册政策还包括可选的注册邮箱域白名单（`registration.allowed_domains`）：配置后，Apple 邮箱域名不在白名单内时建号同样返回 `409 conflict`；无邮箱时生成的 `@apple.placeholder` 占位邮箱同样接受白名单检查——配置白名单的 Realm 需将 `apple.placeholder` 纳入白名单，否则该路径无法建号（与 §5「首次建号邮箱缺失仍能建号」仅在白名单为空/含占位域时兼容）。该原则与邮箱验证码登录、其他 OAuth Provider 一致（见 `docs/prd/auth/email-otp-login.md` §4.1「注册政策优先」、`docs/prd/auth/oauth.md` §4.1）。
-- **邮箱处理规则**（与 Apple web 跳转登录有意不同，详见 §7 DEC-005）：
+- **邮箱处理规则**（与 Apple web 跳转登录行为一致，详见 §7 DEC-005）：
   - 凭证返回邮箱时要求 `email_verified == true` 才可用于账号关联或建号：未验证邮箱既不得关联既有账号、也不得用于自动建号，登录被拒绝（403）——与 [oauth.md](oauth.md) §4.1 对 Provider 未验证邮箱的通用规则一致（实践中 Apple 对已返回邮箱恒报 verified，该分支为防御性守卫）
   - Apple 中转邮箱（`@privaterelay.appleid.apple.com`）是合法可收信地址，作真实邮箱处理，不生成占位邮箱
   - 凭证未返回邮箱 + Apple 用户唯一标识未命中已有 provider 记录（首次建号）→ 生成 `{sub}@apple.placeholder` 占位邮箱并标记未验证后建号（对齐微信占位邮箱策略）
@@ -73,7 +73,7 @@
 - **一次性凭证**：Apple identityToken 是有有效期的 JWT，过期后校验失败
 - **共存原则**：native 登录与 Apple web 跳转登录按钮共存，互不影响；与现有其他 Provider（Google、GitHub、Facebook、WeChat 等）共存
 - **下游授权码模式绑定**：当请求携带下游授权交易标识时，必须指向一个已存在、未消费、与当前 realm / client_id / redirect_uri / code_challenge 完整绑定的下游授权事务（与 OAuth brokered redirect 共用校验）
-- **登录同意闸门**：native 登录与其他登录入口同受「登录即同意」闸门（见 `docs/prd/core/legal-consent-account-deletion.md` §4.1，直登不豁免）——同意缺失或版本过期时不签发完整会话：直登分支响应 `consentRequired: true` + 当前生效协议摘要 + 受限会话（无 token 字段），补全路径为受限会话提交 `POST /api/user/consent` 记录同意后重新发起 native 登录；下游授权分支不签发授权码、不消费 `downstream_state`，响应同样携带 `consentRequired: true` 与协议摘要
+- **登录同意闸门**：native 登录属免重定向社交入口，按「社交入口视为同意」规则处理（见 `docs/prd/core/legal-consent-account-deletion.md` §4.1「登录即同意」）：同意缺失或版本过期时，按当前生效版本记录 deemed consent（`ConsentSource::OAuthCallback`）后直接签发完整会话或下游授权码——直登分支响应恒含 token 字段、不返回 `consentRequired`/`agreements`/`restrictedSession`，下游分支正常消费 `downstream_state` 签发授权码；Apple 凭据一次性、无法携带同意重放，交互式补全闸门不适用于该入口。与 Google One Tap、OAuth 回调直登分支同口径（见 [oauth.md](oauth.md) §4.1 直登分支）
 
 ### 4.2 关键状态与异常
 
@@ -83,7 +83,7 @@
 - **用户取消 Apple 授权**：用户在 iOS 系统弹窗中取消或不允许授权 → App 不向 Herald 提交凭证，Herald 不介入
 - **未在 Apple Developer 启用 capability**：iOS App 未配置 Sign in with Apple capability → 系统弹窗无法拉起，属接入方配置问题，不在 Herald 范围
 - **Realm 未开启自动注册**：未注册用户首次通过 native 登录时，若 Realm 注册开关关闭，不创建账号并返回 `409 conflict`（注册未开放），引导用户走显式注册入口；已命中已有用户的登录不受影响
-- **命中登录同意闸门**：同意缺失或版本过期 → 不签发会话/授权码，返回 `consentRequired: true` + 当前生效协议摘要（直登分支另附受限会话），见 §4.1「登录同意闸门」
+- **同意缺失/过期**：不构成独立异常分支——按「社交入口视为同意」记录 deemed consent 后照常签发（见 §4.1「登录同意闸门」）；该记录为 best-effort，同意写入失败仅记录告警、不阻断登录
 
 ---
 
@@ -125,7 +125,7 @@
 - **DEC-support-mobile-apple-login-002 · client_secret 范围**（user）：仅做 native 路径（只校验 identityToken，不调 Apple token 端点、不使用 client_secret）；不修 Apple web redirect 的 JWT client_secret 自动签发缺陷（规则正文见 §2.2）。理由：native Sign in with Apple 最佳实践是 App 端 ASAuthorizationAppleIDProvider 直接拿 identityToken，无需换 code，天然绕开 client_secret 每 6 个月续签的运维负担；web redirect 缺陷独立，留后续。落点：§2.2、§4.1、§6。重开条件：需要支持 web redirect Apple 登录的自动 client_secret 续签。
 - **DEC-support-mobile-apple-login-003 · 前端范围**（user）：Herald Web SPA 无改动，纯后端能力；iOS App 由接入方自行实现，不在本仓库。理由：用户明确"无 iOS App 计划，纯后端能力"；本仓库 frontend 是 Web SPA，Apple native 登录的客户端在 iOS 侧，不在本仓库。落点：§2.1、§2.2、§6。重开条件：Herald 决定自建第一方 iOS App。
 - **DEC-support-mobile-apple-login-004 · JWKS 注入**（repository-fact，实现层）：`verify_apple_id_token` 增加 `jwks_url` 参数（对齐 google 的 `verify_google_id_token`），并在 AppState 增加 `apple_jwks_url` 字段（从 config 读取，默认 `https://appleid.apple.com/auth/keys`）。理由：与 google verify 函数保持一致的测试性：scenario 测试可在 AppState 私有副本上指向 wiremock JWKS，无需进程级 mutation；google 侧已有成熟测试范式可照搬。落点：设计/实现层。重开条件：—。
-- **DEC-support-mobile-apple-login-005 · 邮箱缺失建号策略**（user + repository-fact）：Apple identityToken 邮箱为空且 open_id 未命中时，生成 `{sub}@apple.placeholder` 占位邮箱、标记未验证后建号（对齐微信占位邮箱范式）；Apple 中转邮箱作真实邮箱处理；Apple web redirect 路径现已对齐同一占位邮箱策略（两入口行为一致，首封信箱补全由第一方前端的占位邮箱闸门引导，规则正文见 §4.1）。理由：(1) `account.email` 是 NOT NULL + 唯一索引 `(realm_id, email)`，不能存空；(2) `find_or_create_user` 优先级是 union_id → open_id → email，Apple open_id=Some(sub) 稳定，故 email 仅在「首次建号」场景影响建号，后续登录靠 open_id 命中不再依赖 email；(3) 对齐项目现有 WeChat placeholder 范式（wechat.rs:157 / wechat_miniprogram.rs:107，`{id}@wechat.placeholder` + verified=false，PRD `docs/prd/auth/wechat-oauth.md` §4.1 已记录），保持社交登录建号策略一致；(4) Apple 的 `@privaterelay.appleid.apple.com` 中转邮箱是合法可收信邮箱，作真实 email 处理，不归为 placeholder。落点：§4.1、§5。重开条件：项目决定废弃 placeholder 范式（需 WeChat/Apple 一并迁移）。
+- **DEC-support-mobile-apple-login-005 · 邮箱缺失建号策略**（user + repository-fact）：Apple identityToken 邮箱为空且 open_id 未命中时，生成 `{sub}@apple.placeholder` 占位邮箱、标记未验证后建号（对齐微信占位邮箱范式）；Apple 中转邮箱作真实邮箱处理；Apple web redirect 路径现已对齐同一占位邮箱策略（两入口行为一致，首封信箱补全由第一方前端的占位邮箱闸门引导，规则正文见 `docs/prd/core/users.md` §4.1「邮箱管理」）。理由：(1) `account.email` 是 NOT NULL + 唯一索引 `(realm_id, email)`，不能存空；(2) `find_or_create_user` 优先级是 union_id → open_id → email，Apple open_id=Some(sub) 稳定，故 email 仅在「首次建号」场景影响建号，后续登录靠 open_id 命中不再依赖 email；(3) 对齐项目现有 WeChat placeholder 范式（wechat.rs:157 / wechat_miniprogram.rs:107，`{id}@wechat.placeholder` + verified=false，PRD `docs/prd/auth/wechat-oauth.md` §4.1 已记录），保持社交登录建号策略一致；(4) Apple 的 `@privaterelay.appleid.apple.com` 中转邮箱是合法可收信邮箱，作真实 email 处理，不归为 placeholder。落点：§4.1、§5。重开条件：项目决定废弃 placeholder 范式（需 WeChat/Apple 一并迁移）。
 
 ---
 

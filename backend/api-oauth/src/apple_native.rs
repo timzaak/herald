@@ -55,10 +55,9 @@ pub struct AppleNativeRequest {
 // `message` + `user_id` + flattened `BrowserTokenSet`. It exists only for the
 // OpenAPI schema — the direct-session branch reuses
 // `issue_callback_token_response`, whose body is already this shape, so this
-// struct is never constructed at runtime (`#[allow(dead_code)]`).
-// Consent-gate variant (stale legal consent): the runtime body additionally
-// carries `consentRequired: true` + `agreements` + `restrictedSession` and NO
-// token fields — not modeled here.
+// struct is never constructed at runtime (`#[allow(dead_code)]`). Stale legal
+// consent is recorded as deemed consent before issuance, so the runtime body
+// always carries the token fields (see the utoipa annotation below).
 #[allow(dead_code)]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

@@ -229,7 +229,7 @@ fn parse_mcp_scope(scope: &str) -> Result<HashSet<CredentialScope>, (String, Str
         ("realmId" = String, Path, description = "Realm ID"),
     ),
     request_body(
-        description = "Dual encoding per openid-connect.md §5.1: JSON (first-party flow) or RFC 6749 §4.1.3 form-urlencoded (standard OIDC/MCP clients); both deserialize into the same snake_case field names. Grants: authorization_code (all clients), refresh_token (built-in MCP client only)",
+        description = "Dual encoding per openid-connect.md §5.1: JSON (first-party flow) or RFC 6749 §4.1.3 form-urlencoded (standard OIDC/MCP clients); both deserialize into the same snake_case field names. Grants: authorization_code (all clients), refresh_token (MCP credential families only — built-in, registered, or CIMD self-asserted clients on the canonical or a whitelisted external MCP resource)",
         content(
             (TokenRequest = "application/json"),
             (TokenRequest = "application/x-www-form-urlencoded")

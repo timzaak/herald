@@ -30,7 +30,7 @@ pub struct ExternalMcpResourceItem {
     pub resource_uri: String,
     pub display_name: String,
     /// Maximal scope tokens authorizable for this resource (empty =
-    /// strictest, scope-less authorizations only).
+    /// strictest, nothing authorizable).
     pub scopes: Vec<String>,
     pub enabled: bool,
     /// Monotonic disable counter (bumped on every disable, never on

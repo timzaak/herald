@@ -7,7 +7,7 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
 - **domain** — `domain`（业务实体与端口 trait，零外部依赖）、`entity`（数据库实体）。
 - **infra** — `infra`（仓储等外部适配器实现）、`infra-stripe` / `infra-creem` / `infra-iap` / `infra-wechatpay`（各支付渠道适配）。
 - **core** — `herald-core`：六边形架构装配点（re-export domain/entity/infra）+ 配置与第三方集成。
-- **api** — `api-base`（HTTP 基础设施：中间件、错误、限流）；领域子 crate：`api-auth`（登录/注册/reauth/改邮箱等）、`api-oauth`（第三方登录）、`api-admin`（管理台）、`api-billing`（计费与入站支付 Provider webhook）、`api-points`（积分）、`api-mcp`（MCP 端点 `/mcp/{realmId}`）、`api-ext`（API Key 外部 API）；`api` 聚合各子 crate 成统一路由/服务器。
+- **api** — `api-base`（HTTP 基础设施：中间件、错误、限流）；领域子 crate：`api-auth`（登录/注册/reauth/改邮箱等）、`api-oauth`（第三方登录与外部 MCP 资源授权服务器侧）、`api-admin`（管理台）、`api-billing`（计费与入站支付 Provider webhook）、`api-points`（积分）、`api-mcp`（MCP 端点 `/mcp/{realmId}` 及外部资源 OAuth 凭证验证）、`api-ext`（API Key 外部 API）；`api` 聚合各子 crate 成统一路由/服务器。
 - **运行时** — `app`（可执行入口）、`worker`（后台任务）。
 - **测试支撑** — `test-db`（测试数据库连接）、`test-support`（schema 隔离测试上下文与公共 helper）、`integration-tests`（SDK 集成测试，见下）。
 - `config/` 为运行配置 TOML，非 crate。
@@ -22,6 +22,18 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
   - `worker/src/jobs/outbound_delivery_job.rs` — 后台投递、重试与自动暂停
   - 事件发出点分散在各业务 crate（搜索 `OutboundEventType::`）；场景测试 `api/src/tests/scenarios/webhook_delivery_scenarios.rs`、`webhook_subscription_scenarios.rs`
   - 契约文档：`docs/prd/integration/webhook-event-push.md`
+
+## 外部 MCP 资源授权：跨 crate 能力（mcp-server-auth）
+
+授权服务器侧、白名单管理与资源侧验证分布在多个 crate（PRD `docs/prd/integration/mcp-server-auth.md`）：
+
+- **授权服务器侧（api-oauth）**：`src/cimd.rs`（CIMD 自证客户端解析）、`src/external_token.rs`（外部 resource 令牌签发/轮换）、`src/mcp_metadata.rs`（授权服务器/资源元数据）；authorize/token/consent 既有热路径内联了 resource 白名单与 CIMD 分支
+- **白名单管理（api-admin）**：`src/mcp_resources.rs` — 管理台外部 resource 白名单 CRUD（`settings.view` / `settings.manage`）
+- **仓储（infra）**：`src/mcp_resources.rs` — 白名单与同意记忆仓储，authorize/token 热路径与管理台 CRUD 共享同一查询（白名单语义不漂移）
+- **领域与实体**：`domain/src/client/cimd.rs`（CIMD 安全矩阵：SSRF 出口地址矩阵、元数据文档校验）、`entity/src/external_mcp_resource.rs` / `external_resource_grant.rs`、migration 0011
+- **资源侧（api-mcp）**：`src/mcp_oauth_auth.rs` — 外部 MCP server 上经 Herald 签发 OAuth 凭证的验证中间件
+- **前端**：settings 白名单 Tab 与 consent 页 CIMD 标识（`frontend/`，见 frontend/README.md）
+- 场景测试：`api/src/tests/scenarios/mcp_external_resource_scenarios.rs`；demo 见 `demo/e2e/{realm-admin,regular-user}/external-mcp-*`
 
 ## 两类场景测试的选择
 

@@ -1,6 +1,6 @@
 # Demo Test Fixtures
 
-本目录包含两种类型的fixtures，满足不同的测试需求。
+本目录包含三种类型的fixtures：Playwright 测试 fixture 的两种形态（`demo-page.fixtures.ts` / `demo-auth.fixtures.ts`，见下）与服务型 fixture（`external-mcp-server.ts`，由测试自行拉起的后台服务，见文末）。
 
 ## 文件说明
 

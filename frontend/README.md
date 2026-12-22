@@ -4,7 +4,7 @@ React（Vite）+ TanStack Router（文件式路由）+ TanStack Query + paraglid
 
 ## 路由树结构：主域名租户路径 + 自定义域名镜像树
 
-`src/routes/` 下有三组顶层入口，realm 的解析规则集中在 `src/lib/realm-routing.ts`：
+`src/routes/` 下有四组顶层入口，realm 的解析规则集中在 `src/lib/realm-routing.ts`：
 
 1. **`$realmId/**`— 真实路由树。** 带租户前缀的 URL（如`/acme/manage/users`）全部在此实现：
 管理页的 `beforeLoad` 门控（`initializeAuth`+`requireFeature`）、`validateSearch`
@@ -15,6 +15,10 @@ React（Vite）+ TanStack Router（文件式路由）+ TanStack Query + paraglid
    租户信息，不根据登录 store 猜测 realm。
 3. **`auth/**`、`legal/**`、`device\*` — 自定义域名公共页面。** 主域名使用
    `/{realmId}/auth/...` 等路径；旧主域名 `/auth/...` 等公共入口规范化到 admin 前缀。
+4. **`callback.tsx` — 根层第一方 OAuth 回调落地页。** 社交登录按钮发起的下游 PKCE
+   事务在 Provider 回调后 302 到 `/callback?code=...&state=...`（路径常量
+   `FIRST_PARTY_CALLBACK_PATH`，与后端 `api-oauth/src/token.rs` 各持一份契约常量），
+   该路由在浏览器完成授权码兑换并跳转认证后落地页。
 
 主域名示例：`https://auth.example.com/acme/manage/settings`；自定义域名示例：
 `https://login.acme.com/manage/settings`。两种入口均通过 `realmPath` 生成站内链接。

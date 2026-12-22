@@ -22,7 +22,7 @@ The realm id is part of the address: a token issued for one realm never works ag
 
 ## 2. Connect Your Agent Client (URL Only)
 
-Your client needs the tenant URL and nothing else. Through RFC 9728 / RFC 8414 discovery and a controlled RFC 7591 registration endpoint, the client obtains the realm's preset public MCP client (`herald-mcp`) by itself.
+Your client needs the tenant URL and nothing else. Through RFC 9728 / RFC 8414 discovery and a controlled RFC 7591 registration endpoint, the client obtains the realm's preset public MCP client (`herald-mcp`) by itself. Clients that publish their own client metadata document can also self-assert their identity against this endpoint without the preset client (same unified eligibility, see the [MCP authorization guide](/docs/integration/mcp-auth)).
 
 > **Enable the realm's MCP access first**: the built-in Herald MCP client ships disabled. A realm admin must enable it once in the admin console's Client App list before an agent can register and authorize (see the per-realm switch in section 7).
 

@@ -43,9 +43,11 @@ pub struct AuthorizeQueryParams {
     /// OIDC protocol security parameter, echoed back into the issued
     /// id_token's `nonce` claim.
     pub nonce: Option<String>,
-    /// RFC 8707 resource indicator. Required for (and only valid on) the
-    /// built-in MCP client, where it must equal the realm's canonical
-    /// `{origin}/mcp/{realmId}` resource URI.
+    /// RFC 8707 resource indicator. Required on the built-in MCP client
+    /// (must equal the realm's canonical `{origin}/mcp/{realmId}` URI) and
+    /// on CIMD self-asserted clients (the whitelisted resource named in
+    /// their metadata); other clients may carry it only to authorize an
+    /// enabled whitelisted external MCP resource — anything else rejected.
     pub resource: Option<String>,
 }
 
@@ -88,9 +90,9 @@ fn default_response_type() -> String {
         ("response_type" = String, Query, description = "Response type (must be 'code')"),
         ("code_challenge" = String, Query, description = "PKCE code challenge (SHA256 + Base64url)"),
         ("code_challenge_method" = Option<String>, Query, description = "PKCE method (must be 'S256' if provided, defaults to S256)"),
-        ("scope" = Option<String>, Query, description = "Space-delimited scope tokens; presence of the literal 'openid' token triggers id_token issuance, other tokens are not interpreted. The built-in MCP client accepts only the four mcp:*:read scopes (absent defaults to mcp:profile:read)"),
+        ("scope" = Option<String>, Query, description = "Space-delimited scope tokens; presence of the literal 'openid' token triggers id_token issuance, other tokens are not interpreted. On the canonical own-MCP resource only the four mcp:*:read scopes are accepted (absent defaults to mcp:profile:read on the built-in client); on an external MCP resource the tokens must be a subset of the whitelist entry's declared scopes and 'openid' is refused"),
         ("nonce" = Option<String>, Query, description = "OIDC nonce, echoed into the id_token nonce claim when openid is requested"),
-        ("resource" = Option<String>, Query, description = "RFC 8707 resource indicator; required on (and only valid for) the built-in MCP client, where it must equal the realm's canonical {origin}/mcp/{realmId} URI")
+        ("resource" = Option<String>, Query, description = "RFC 8707 resource indicator; required on the built-in MCP client (must equal the realm's canonical {origin}/mcp/{realmId} URI) and on CIMD self-asserted clients (their whitelisted resource); other clients may carry it only to authorize an enabled whitelisted external MCP resource")
     ),
     responses(
         (status = 302, description = "Redirect to /{realmId}/auth/consent with OAuth parameters"),
@@ -419,9 +421,9 @@ pub async fn oauth_authorize(
             };
 
             // Scope subset: the request may only name tokens the entry
-            // declares (empty list = strictest, scope-less only).
-            // `openid` is refused outright — the identity layer never
-            // couples to an external resource.
+            // declares (an empty list is the strictest — nothing is
+            // authorizable). `openid` is refused outright — the identity
+            // layer never couples to an external resource.
             let allowed =
                 crate::mcp_metadata::stored_scope_set(&entry.scopes, &realm_id, resource)?;
             let requested: Vec<String> = match params.scope.as_deref() {

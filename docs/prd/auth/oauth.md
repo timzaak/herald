@@ -88,7 +88,7 @@
 
 **OAuth 授权流程:**
 - 第三方 SPA 必须使用 Authorization Code + PKCE 流程，不支持 Implicit Flow
-- Client App 必须存在且已启用，redirect_uri 必须在白名单中精确匹配（origin + port 完全一致；第一方 Client App——内置管理控制台/用户账户中心——例外，其回调固定为 Herald 自有前端路由）；redirect_uri 仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议；http 与 https 在所有环境（含生产）均放行，应用层不按环境强制 HTTPS（取舍与重开条件见 §7 决策）
+- Client App 必须存在且已启用，redirect_uri 必须在白名单中精确匹配（origin + port 完全一致；第一方 Client App——内置管理控制台/用户账户中心——例外，其回调固定为 Herald 自有前端路由；CIMD 自证客户端同样例外——无 client_app 数据库行，回调地址取自其客户端元数据文档，资格与安全约束见 [mcp-server-auth.md](/docs/prd/integration/mcp-server-auth.md) §4.1）；redirect_uri 仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议；http 与 https 在所有环境（含生产）均放行，应用层不按环境强制 HTTPS（取舍与重开条件见 §7 决策）
 - 访问令牌必须通过 HTTPS 传输
 - 授权码在签发时绑定 client_id、redirect_uri 与 code_challenge，令牌交换时逐一校验
 - Google One Tap 与 Apple 原生（Sign in with Apple）直连登录由专属 PRD 承载（[google-one-tap.md](google-one-tap.md)、[support-mobile-apple-login.md](support-mobile-apple-login.md)），不经本 PRD 的 authorize/code 交换流
@@ -119,8 +119,8 @@
 - Herald 作为 OAuth Client 通过 `/api/oauth/{realmId}/{provider}/login` 发起第三方 Provider 授权
 - 回调路径 `/{provider}/callback` 接收 Provider 授权结果，创建或关联 OAuth 用户账户，完成 SSO 登录
 - 通用跳转式链路实际服务 Google、GitHub、Facebook、Apple、Discord；微信网站登录由专属路由 `/wechat/login` 承载，不经通用登录端点；`wechat_miniprogram` 不经通用登录端点：Provider 未配置或已禁用凭据时返回 404，已配置时因不生成授权 URL 返回 400，登录走专用 code2session 端点
-- OAuth 账户通过 open_id 关联用户；未命中 provider 身份时才按 Email 匹配。回调是由一次性 state 约束的未认证入口，不以浏览器中是否另有 Herald 会话作为关联依据；Email 命中既有账号时 Provider 返回的邮箱必须已验证，未验证邮箱不得用于关联既有账号（防止经 Provider 未验证邮箱接管既有密码账号，如 GitHub 非主邮箱）。唯一例外是由已验签 provider subject 确定性生成且完全匹配的内部占位邮箱，用于恢复“账号已创建但 provider link 未落账”的失败重试
-- Facebook 是上述邮箱验证要求的例外：Facebook 不向第三方应用暴露邮箱级验证标志（Graph 的 `verified` 字段是已废弃的账号级徽章，非邮箱验证信号），`email` 权限下 Graph 返回的邮箱即账号的 Facebook 已确认主邮箱，故 Facebook 邮箱一律按已验证处理；该例外的边界是 Graph 必须实际返回邮箱——未返回邮箱时本次登录失败，不进入 Email 关联路径
+- OAuth 账户通过 open_id 关联用户；未命中 provider 身份时才按 Email 匹配。回调是由一次性 state 约束的未认证入口，不以浏览器中是否另有 Herald 会话作为关联依据；Email 命中既有账号时 Provider 返回的邮箱必须已验证，未验证邮箱不得用于关联既有账号（防止经 Provider 未验证邮箱接管既有密码账号，如 GitHub 非主邮箱）。唯一例外是由已验签 provider subject 确定性生成且完全匹配的内部占位邮箱：它既是未返回邮箱的社交登录（Facebook/Apple/WeChat）常态化建号的账户邮箱形态，也用于恢复“账号已创建但 provider link 未落账”的失败重试
+- Facebook 是上述邮箱验证要求的例外：Facebook 不向第三方应用暴露邮箱级验证标志（Graph 的 `verified` 字段是已废弃的账号级徽章，非邮箱验证信号），`email` 权限下 Graph 返回的邮箱即账号的 Facebook 已确认主邮箱，故 Facebook 邮箱一律按已验证处理；Graph 未返回邮箱时（用户保留 `email` 权限或应用未获该权限审核），按 Apple/WeChat 同款占位策略铸造 `{id}@facebook.placeholder` 占位邮箱（未验证）建号并继续登录，不进入 Email 关联路径，后续登录靠 Facebook 用户唯一标识命中（首封信箱补全规则见 `docs/prd/core/users.md` §4.1「邮箱管理」）
 - **自动建号受 Realm 注册政策门控（注册政策优先）**：当 Provider 凭证未命中已有用户、需要新建账号时，必须先检查当前 Realm 的注册开关（`registration.enabled` / `is_registration_enabled`）。Realm 未开启自动注册时，OAuth 路径**不得**绕过注册政策自动建号，返回注册未开放提示（实现上以 `409 conflict` 表达），引导用户走显式注册入口。已命中已有用户的关联登录不受此门控影响。注册政策还包括可选的注册邮箱域白名单（`registration.allowed_domains`，见 `docs/prd/core/realm-settings.md`）：配置后，Provider 邮箱域名不在白名单内时建号同样返回 `409 conflict`；白名单为空表示不限。该原则与邮箱验证码登录一致（见 `docs/prd/auth/email-otp-login.md` §4.1「注册政策优先」），对所有 OAuth Provider（Google、GitHub、Facebook、Apple、Discord、WeChat 等）统一适用
 
 **Herald 作为身份 Broker（brokered downstream-state redirect）:**
@@ -202,6 +202,7 @@
 - 登录页 search schema 须支持 OAuth 上下文参数（oauthClientId、redirectUri、state）；OAuth 参数完整（三项都存在）时提交登录须一并传给后端，不完整时显示错误提示，不静默降级为普通登录
 - 后端返回 redirectTo 时直接跳转第三方 callback（不经前端安全重定向检查，安全性由后端白名单保证）；TOTP 完成后同样支持 redirectTo 跳转
 - 涉及第三方接入时，明确区分 Herald 后台完成的流程和第三方应用/外部平台完成的流程
+- 登录页与管理台的纯呈现层变更（Provider 品牌图标、控件布局与视觉优先级，如密码表单优先的重设计）不属本 PRD 契约：上述行为规则（列表加载、参数透传、跳转语义）不因呈现层调整而改变
 
 ---
 

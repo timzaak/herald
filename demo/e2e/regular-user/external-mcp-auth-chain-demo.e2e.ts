@@ -1,6 +1,9 @@
 /**
  * External MCP Authorization Chain Demo.
  * @see docs/user-stories/integration/mcp-server-auth.md (US-MSA-003/004)
+ * Controlled counterpart to the live real-client test: "zero-registration"
+ * below = no manual registration by the *user* (client is seeded); the CIMD
+ * self-asserted clause of US-MSA-003 S1 is carried by that live test only.
  */
 
 import { test, expect } from '../fixtures/demo-auth.fixtures'
@@ -32,7 +35,10 @@ const REALM_ID = 'admin'
 const REDIRECT_URI = 'https://example.com/oauth/callback'
 const OTHER_RESOURCE_URI = 'https://demo-external-mcp-other.example.com/external-mcp'
 
-test.describe('[Regular User][External MCP] US-MSA-003/004: external MCP authorization chain', () => {
+// US-MSA-004 tests below act as the third-party app developer authorizing
+// their own external resource; the [Regular User] tag covers the end-user
+// consent side of the same chain.
+test.describe('[Regular User + App Developer][External MCP] US-MSA-003/004: external MCP authorization chain', () => {
   let server: ExternalMcpServerHandle
   let adminApi: APIRequestContext
   let seededEntries: ExternalMcpResourceItem[] = []

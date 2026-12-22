@@ -14,6 +14,8 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
+// User Stories: US-RU-016（场景 9/10：占位邮箱账户绑定首个真实邮箱）
+//
 // 占位邮箱（*.placeholder）账号补全真实邮箱
 //
 // 第三方登录未返回邮箱时账号以确定性占位邮箱创建（无密码/无 TOTP/无 Passkey，

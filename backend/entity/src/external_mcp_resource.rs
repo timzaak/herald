@@ -18,7 +18,7 @@ pub struct Model {
     pub resource_uri: String,
     pub display_name: String,
     /// Maximal scope tokens authorizable for this resource (jsonb string
-    /// array; empty = strictest, scope-less authorizations only).
+    /// array; empty = strictest, nothing authorizable).
     pub scopes: JsonValue,
     pub enabled: bool,
     /// Bumped on every enabled->false transition; stale vs a token family's
