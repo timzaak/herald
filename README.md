@@ -37,6 +37,7 @@ If all you need is login plus card payments, a hosted service is less work. Hera
 | **Credits and usage** | Prepaid balances, top-ups, refunds, expiry, per-user ledgers, grants, rolling quota windows |
 | **Admin and operations** | Users, roles, billing, credits, apps, tenant settings, audit trails, account lifecycle management |
 | **Product customization** | Custom domains, white-label branding, transactional email, versioned legal agreements, API docs, SDKs |
+| **Lightweight deployment** | Single Alpine-based Docker image (~50 MiB compressed) bundling the Rust backend, React admin console, and default config |
 
 It targets products built with AI coding tools that need a real account system — and, for many of them, a paywall, free allowances, paid plans, metered usage, or credit-based pricing.
 

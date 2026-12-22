@@ -153,7 +153,7 @@ export const en: HomeTexts = {
     {
       num: "01",
       title: "Deploy with Docker",
-      desc: "Copy the deploy files from docker/deploy/, edit three configs, and run docker compose up -d. Herald, PostgreSQL, and Redis start on one machine; add Caddy when you want HTTPS.",
+      desc: "Copy the deploy files from docker/deploy/, edit three configs, and run docker compose up -d. Herald ships as a single Alpine-based image (~50 MiB compressed) with PostgreSQL and Redis on one machine; add Caddy when you want HTTPS.",
     },
     {
       num: "02",
@@ -366,7 +366,7 @@ export const zh: HomeTexts = {
     {
       num: "01",
       title: "Docker 部署",
-      desc: "把 docker/deploy/ 下的部署文件拷到服务器，改三个配置，运行 docker compose up -d。Herald、PostgreSQL 和 Redis 在同一台机器上启动；需要 HTTPS 时再加 Caddy。",
+      desc: "把 docker/deploy/ 下的部署文件拷到服务器，改三个配置，运行 docker compose up -d。Herald 基于 Alpine 打包为单镜像（压缩后约 50 MiB），与 PostgreSQL、Redis 在同一台机器上启动；需要 HTTPS 时再加 Caddy。",
     },
     {
       num: "02",
