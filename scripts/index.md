@@ -11,7 +11,7 @@
 | Rust SDK | `sdk/rust/` | `cargo test <test_name>` |
 | Demo | 项目根目录 | `uv run scripts/demo-test-runner.py "demo/e2e/<file>.e2e.ts" --run-id <唯一ID> --no-ngrok` |
 
-- **准备**：后端需 uv、Rust、cargo-nextest、sccache 和 Docker；JS 项目先在对应目录执行 `npm ci`，Demo 另在 `demo/` 执行 `npx playwright install chromium`。后端和 Demo 脚本自动管理所需环境。
+- **准备**：后端需 uv、Rust、cargo-nextest 和 Docker；JS 项目先在对应目录执行 `npm ci`，Demo 另在 `demo/` 执行 `npx playwright install chromium`。后端和 Demo 脚本自动管理所需环境。
 - **健康检查（Doctor）**：Demo 驱动前或失败后执行 `uv run scripts/demo-health.py`（检查容器、前后端端点、默认管理员登录与代码指纹是否漂移）；后端测试容器由 `test-start.py` 在启动时校验 PgDog SQL、Redis ping 与 OpenLDAP StartTLS。
 - **日志与证据**：后端看 `backend-test-output.log`；Demo 看 `demo/test-results/runs/<run-id>/playwright-output.log`、`demo/test-results/unified-logs/` 与 `log/{backend,frontend}-demo.log.*`；其余看终端。
 - **重试**：保留失败日志，修复后重跑原命令；Demo 每次换新 run ID，单用例筛选可追加 `--grep "<测试标题>"`，通过后重跑整文件。

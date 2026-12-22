@@ -7,8 +7,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: never
-  RUSTC_WRAPPER: ""
-  CARGO_BUILD_RUSTC_WRAPPER: ""
 
 permissions:
   contents: read

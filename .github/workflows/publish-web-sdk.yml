@@ -39,10 +39,6 @@ jobs:
   publish-js-sdk:
     name: Publish herald-auth-web to npm
     runs-on: ubuntu-latest
-    env:
-      RUSTC_WRAPPER: ""
-      CARGO_BUILD_RUSTC_WRAPPER: ""
-      SCCACHE_DISABLE: "true"
     steps:
       - name: Checkout code
         uses: actions/checkout@v5

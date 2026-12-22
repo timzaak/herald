@@ -21,10 +21,6 @@ jobs:
   publish-sdk:
     name: Publish herald-sdk to crates.io
     runs-on: ubuntu-latest
-    env:
-      RUSTC_WRAPPER: ""
-      CARGO_BUILD_RUSTC_WRAPPER: ""
-      SCCACHE_DISABLE: "true"
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
