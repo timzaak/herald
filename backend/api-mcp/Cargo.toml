@@ -19,9 +19,9 @@ sea-orm = { workspace = true }
 http = { workspace = true }
 url = { workspace = true }
 
-# MCP official Rust SDK (workspace-pinned to the 3.1 minor line).
+# MCP official Rust SDK.
 rmcp = { workspace = true }
-# Must resolve to the same schemars copy rmcp 3.1 uses, or the JsonSchema
+# Must resolve to the same schemars copy rmcp 3.16 uses, or the JsonSchema
 # derives produce a trait from a different crate version. Declared here
 # (not in [workspace.dependencies]) so this crate alone pins the alignment.
 schemars = "1"

@@ -200,10 +200,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "logg
 rustls-pki-types = { version = "1", features = ["std"] }
 rustls-native-certs = "0.8"
 
-# MCP official Rust SDK: pinned to the 3.1 minor line — the integration
-# surface is narrow (single transport + tool macros) and 3.2+ minors break
-# it through config-type API changes; upgrade deliberately.
-rmcp = { version = "~3.1", features = ["schemars", "transport-streamable-http-server"] }
+# MCP official Rust SDK (rmcp 3.16 pins rmcp-macros =3.16.0).
+rmcp = { version = "3.16", features = ["schemars", "transport-streamable-http-server"] }
 
 # URL parsing
 url = "2.5"
