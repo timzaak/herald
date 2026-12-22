@@ -91,20 +91,17 @@ RUN apk add --no-cache \
     && adduser -D -u 1000 -G herald herald
 
 WORKDIR /app
+RUN chown herald:herald /app
 
 # Copy backend binary from builder
-COPY --from=backend-builder /app/target/release/herald-app /app/herald-app
+COPY --from=backend-builder --chown=herald:herald --chmod=755 /app/target/release/herald-app /app/herald-app
 
 # Copy frontend static files
-COPY --from=frontend-builder /frontend/dist /app/frontend/dist
+COPY --from=frontend-builder --chown=herald:herald /frontend/dist /app/frontend/dist
 
 # Copy migrations and production config
-COPY backend/app/migrations /app/migrations
-COPY backend/config/production.toml /app/config.toml
-
-# Set proper permissions
-RUN chown -R herald:herald /app && \
-    chmod +x /app/herald-app
+COPY --chown=herald:herald backend/app/migrations /app/migrations
+COPY --chown=herald:herald backend/config/production.toml /app/config.toml
 
 # Switch to non-root user
 USER herald
