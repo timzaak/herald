@@ -356,17 +356,14 @@ async fn test_scenario_oidc_discovery_returns_standard_configuration(ctx: &mut S
         discovery["jwks_uri"].as_str(),
         Some(format!("{issuer}/.well-known/jwks.json").as_str())
     );
-    // The OIDC discovery document shares the real OAuth capability set
-    // (design mcp-server §4.2): the MCP scopes and the refresh grant are
-    // advertised to standard clients alongside openid.
     assert_eq!(
         discovery["scopes_supported"],
         serde_json::json!([
-            "openid",
-            "mcp:profile:read",
             "mcp:points:read",
+            "mcp:profile:read",
+            "mcp:subscriptions:read",
             "mcp:transactions:read",
-            "mcp:subscriptions:read"
+            "openid"
         ])
     );
     assert_eq!(
