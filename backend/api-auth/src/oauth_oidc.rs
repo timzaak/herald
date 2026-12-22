@@ -21,12 +21,22 @@
 /// string concatenation lets `&`/`#`/`%` inside it truncate or rewrite the
 /// query. Every login entrance that hands a code back to the OAuth
 /// redirect_uri must build the URL through here.
-pub fn append_code_and_state(redirect_uri: &str, code: &str, state: &str) -> String {
+///
+/// `iss` (RFC 9207) is the issuer seeded by /authorize into the state
+/// record; `Some` appends it, `None` (states seeded before the field
+/// existed) omits the parameter entirely.
+pub fn append_code_and_state(
+    redirect_uri: &str,
+    code: &str,
+    state: &str,
+    iss: Option<&str>,
+) -> String {
     match url::Url::parse(redirect_uri) {
         Ok(mut url) => {
             url.query_pairs_mut()
                 .append_pair("code", code)
                 .append_pair("state", state);
+            append_iss(&mut url, iss);
             url.into()
         }
         // The redirect_uri was validated at /authorize time, so this arm is
@@ -40,13 +50,20 @@ pub fn append_code_and_state(redirect_uri: &str, code: &str, state: &str) -> Str
 /// redirect URI as properly percent-encoded query parameters — the error
 /// counterpart of [`append_code_and_state`], used when an authorization is
 /// denied. Same encoding rationale: `state` is client-controlled, so raw
-/// concatenation could truncate or rewrite the query.
-pub fn append_error_and_state(redirect_uri: &str, error: &str, state: &str) -> String {
+/// concatenation could truncate or rewrite the query. RFC 9207 `iss`
+/// semantics match the code side.
+pub fn append_error_and_state(
+    redirect_uri: &str,
+    error: &str,
+    state: &str,
+    iss: Option<&str>,
+) -> String {
     match url::Url::parse(redirect_uri) {
         Ok(mut url) => {
             url.query_pairs_mut()
                 .append_pair("error", error)
                 .append_pair("state", state);
+            append_iss(&mut url, iss);
             url.into()
         }
         // The redirect_uri was validated at /authorize time, so this arm is
@@ -54,6 +71,24 @@ pub fn append_error_and_state(redirect_uri: &str, error: &str, state: &str) -> S
         // failing the denial on a defensive path.
         Err(_) => format!("{redirect_uri}?error={error}&state={state}"),
     }
+}
+
+/// Append the RFC 9207 `iss` parameter to a redirect URL — `None` (states
+/// seeded before the field existed) omits it entirely. The single home of
+/// the parameter's encode-or-omit semantics; every redirect builder that
+/// may carry `iss` routes through here.
+pub fn append_iss(url: &mut url::Url, iss: Option<&str>) {
+    if let Some(iss) = iss {
+        url.query_pairs_mut().append_pair("iss", iss);
+    }
+}
+
+/// The RFC 9207 issuer `/authorize` seeded into the state record, read at
+/// redirect-construction time. Single home of the read convention (key
+/// name, absence tolerance) the login entrances and the consent decision
+/// all share.
+pub fn state_iss(state_data: &serde_json::Value) -> Option<&str> {
+    state_data.get("iss").and_then(serde_json::Value::as_str)
 }
 
 /// Whether a space-delimited scope string requests the `openid` scope.
@@ -64,17 +99,19 @@ pub fn scope_requests_openid(scope: Option<&str>) -> bool {
 }
 
 /// The optional authorize-transaction parameters that ride the state and
-/// authorization-code records: the OIDC `scope`/`nonce` pair and the MCP
-/// RFC 8707 `resource` indicator.
+/// authorization-code records: the OIDC `scope`/`nonce` pair, the MCP
+/// RFC 8707 `resource` indicator, and the CIMD `client_name` display label
+/// resolved once at authorize (absent for every registered client).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OptionalAuthorizeParams<'a> {
     pub scope: Option<&'a str>,
     pub nonce: Option<&'a str>,
     pub resource: Option<&'a str>,
+    pub client_name: Option<&'a str>,
 }
 
-/// Add the optional OIDC `scope`/`nonce` and MCP `resource` parameters to a
-/// JSON record being written.
+/// Add the optional OIDC `scope`/`nonce`, MCP `resource` and CIMD
+/// `client_name` parameters to a JSON record being written.
 ///
 /// Keys are only added when the parameter is present, so a flow that never
 /// carried them produces a byte-identical record — the zero-regression
@@ -90,6 +127,7 @@ pub fn insert_optional_oidc_fields(
         ("scope", params.scope),
         ("nonce", params.nonce),
         ("resource", params.resource),
+        ("client_name", params.client_name),
     ] {
         if let Some(param) = param {
             object.insert(field.to_string(), serde_json::Value::from(param));
@@ -144,6 +182,9 @@ pub fn build_oauth_code_record_from_state(
             nonce: state_data.get("nonce").and_then(serde_json::Value::as_str),
             resource: state_data
                 .get("resource")
+                .and_then(serde_json::Value::as_str),
+            client_name: state_data
+                .get("client_name")
                 .and_then(serde_json::Value::as_str),
         },
     )
@@ -362,6 +403,7 @@ mod tests {
                 scope: Some("openid"),
                 nonce: Some("n-1"),
                 resource: None,
+                client_name: None,
             },
         );
         assert_eq!(value["scope"], json!("openid"));

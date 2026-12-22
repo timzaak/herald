@@ -96,7 +96,7 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 chrono = { version = "0.4", features = ["serde"] }
 # ⚠️ UUID v7 ONLY: We use UUID v7 for better database index locality and performance
 # v7 is time-ordered and monotonic, unlike v4 which is random
-uuid = { version = "1.19", features = ["v4", "v7", "serde"] }
+uuid = { version = "1.19", features = ["v4", "v5", "v7", "serde"] }
 
 # Error handling
 anyhow = "1.0"
@@ -200,9 +200,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "logg
 rustls-pki-types = { version = "1", features = ["std"] }
 rustls-native-certs = "0.8"
 
-# MCP official Rust SDK: locked to the 3.1 minor line (3.2+ exists; the
-# integration surface is narrow — single transport + tool macros — and minor
-# releases have already renamed config types, so keep upgrades deliberate).
+# MCP official Rust SDK: pinned to the 3.1 minor line — the integration
+# surface is narrow (single transport + tool macros) and 3.2+ minors break
+# it through config-type API changes; upgrade deliberately.
 rmcp = { version = "~3.1", features = ["schemars", "transport-streamable-http-server"] }
 
 # URL parsing

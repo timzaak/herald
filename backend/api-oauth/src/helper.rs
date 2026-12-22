@@ -56,6 +56,17 @@ struct DownstreamAuthorizationState {
     nonce: Option<String>,
     #[serde(default)]
     resource: Option<String>,
+    // RFC 9207 issuer seeded by authorize. In-flight states from before
+    // the field existed deserialize as None and omit the parameter.
+    #[serde(default)]
+    iss: Option<String>,
+    // CIMD display name seeded by authorize (same ride-along as `iss`):
+    // the social entrances reach this track without ever loading a
+    // client_app row, so the code record's `client_name` can only come
+    // from the state. In-flight states from before the field existed
+    // deserialize as None.
+    #[serde(default)]
+    client_name: Option<String>,
 }
 
 pub struct OAuthCallbackResult {
@@ -1169,6 +1180,7 @@ pub async fn issue_downstream_authorization_code(
             scope: downstream.scope.as_deref(),
             nonce: downstream.nonce.as_deref(),
             resource: downstream.resource.as_deref(),
+            client_name: downstream.client_name.as_deref(),
         },
     );
     redis_conn
@@ -1190,6 +1202,7 @@ pub async fn issue_downstream_authorization_code(
         &downstream.redirect_uri,
         ("code", &auth_code),
         downstream_state,
+        downstream.iss.as_deref(),
     )
 }
 
@@ -1197,6 +1210,7 @@ fn build_downstream_redirect_uri(
     redirect_uri: &str,
     result_pair: (&str, &str),
     downstream_state: &str,
+    iss: Option<&str>,
 ) -> Result<String, AuthError> {
     let mut redirect_url = Url::parse(redirect_uri)
         .map_err(|_| AuthError::BadRequest("Invalid downstream redirect URI".to_string()))?;
@@ -1204,6 +1218,9 @@ fn build_downstream_redirect_uri(
         .query_pairs_mut()
         .append_pair(result_pair.0, result_pair.1)
         .append_pair("state", downstream_state);
+    // RFC 9207: the social/One Tap/Apple Native downstream track consumes
+    // the issuer the authorize flow seeded into the state record.
+    herald_api_auth::oauth_oidc::append_iss(&mut redirect_url, iss);
     Ok(redirect_url.into())
 }
 
@@ -1255,6 +1272,7 @@ pub async fn handle_oauth_callback_error(
         &downstream.redirect_uri,
         ("error", error),
         &downstream_state,
+        downstream.iss.as_deref(),
     )
     .map(Some)
 }
@@ -1271,6 +1289,7 @@ mod downstream_redirect_tests {
             "https://client.example/callback?source=herald",
             ("code", "ac_test"),
             "opaque state&value",
+            None,
         )
         .expect("valid redirect URI");
         let parsed = Url::parse(&redirect).expect("generated redirect URI");
@@ -1281,6 +1300,27 @@ mod downstream_redirect_tests {
         assert_eq!(
             pairs.get("state").map(String::as_str),
             Some("opaque state&value")
+        );
+        // No issuer seeded → the parameter must not appear at all.
+        assert!(!pairs.contains_key("iss"));
+    }
+
+    // WHY: RFC 9207 coverage must reach the social-downstream track —
+    // a seeded `iss` rides every redirect built from the state record.
+    #[test]
+    fn downstream_redirect_attaches_seeded_iss() {
+        let redirect = build_downstream_redirect_uri(
+            "https://client.example/callback",
+            ("code", "ac_test"),
+            "st",
+            Some("https://herald.example/api/oauth/acme"),
+        )
+        .expect("valid redirect URI");
+        let parsed = Url::parse(&redirect).expect("generated redirect URI");
+        let pairs: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs.get("iss").map(String::as_str),
+            Some("https://herald.example/api/oauth/acme")
         );
     }
 

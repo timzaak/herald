@@ -26,6 +26,14 @@ pub struct BrowserAccessTokenData {
     /// client_app row → the credential is dead (disable bumped the column).
     #[serde(default)]
     pub mcp_token_generation: Option<i64>,
+    /// CIMD https client identity: `Some` only for the opaque own-canonical
+    /// MCP credentials issued to a CIMD client. Such credentials have no
+    /// `client_app` row (their `client_app_id` is the deterministic derived
+    /// UUID), so the middleware resolves the client identity from here
+    /// instead of the DB. `#[serde(default)]`: tokens written before CIMD
+    /// existed carry no key and must keep parsing.
+    #[serde(default)]
+    pub cimd_client_id: Option<String>,
     pub expires_at: DateTime<Utc>,
 }
 
@@ -106,6 +114,26 @@ pub struct BrowserTokenSet {
     pub expires_in: u64,
     pub refresh_expires_in: u64,
     pub token_type: String,
+}
+
+/// What an external-resource family creation returns: the rotating opaque
+/// refresh token plus its TTL. The access credential is a short-lived RS256
+/// JWT the api-oauth layer signs AFTER the family write inputs are all in
+/// hand — it never enters Redis (`bt:at:`), so the external server's local
+/// verification face stays decoupled from Herald's own opaque-token lookup.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternalFamilyIssuance {
+    pub refresh_token: String,
+    pub refresh_expires_in: u64,
+}
+
+/// Rotation result of the external-resource refresh grant: the successor
+/// refresh token and its remaining TTL. Same no-`bt:at:` contract as
+/// [`ExternalFamilyIssuance`] — the caller mints the next JWT itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpaqueRefreshRotation {
+    pub refresh_token: String,
+    pub refresh_expires_in: u64,
 }
 
 #[derive(Debug, Clone, Error, PartialEq, Eq)]

@@ -97,6 +97,10 @@ pub mod user_permissions_expansion_scenarios;
 // API Key roles CRUD + permission + cache scenarios
 pub mod api_key_roles_scenarios;
 
+// External MCP resource scenarios: whitelist, CIMD, aud-bound JWT,
+// external refresh family, management face.
+pub mod mcp_external_resource_scenarios;
+
 // MCP server end-to-end scenarios (rmcp client transport against /mcp)
 pub mod mcp_scenarios;
 

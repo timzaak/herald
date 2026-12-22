@@ -618,8 +618,12 @@ pub async fn login(
 
         tracing::debug!("OAuth authorization code generated");
 
-        let redirect_to =
-            crate::oauth_oidc::append_code_and_state(redirect_uri, &auth_code, state_param);
+        let redirect_to = crate::oauth_oidc::append_code_and_state(
+            redirect_uri,
+            &auth_code,
+            state_param,
+            crate::oauth_oidc::state_iss(&state_data),
+        );
 
         return Ok(Json(LoginResponse {
             message: "ok".to_string(),

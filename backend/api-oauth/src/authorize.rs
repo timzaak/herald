@@ -155,165 +155,315 @@ pub async fn oauth_authorize(
         }
     }
 
-    // Validate client_id and redirect_uri
-    let client_row = sqlx::query_as::<_, (String, String, bool, bool)>(
-        "SELECT id::text, redirect_uris::text, enabled, is_first_party FROM client_app
-         WHERE realm_id = $1 AND client_id = $2",
-    )
-    .bind(&realm_id)
-    .bind(&params.client_id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|e| {
-        tracing::error!(
-            realm_id = %realm_id,
-            client_id = %params.client_id,
-            error = %e,
-            "Database query failed: client_app lookup"
-        );
-        ApiError::internal("Database query failed".to_string())
-    })?;
-
-    let Some((_id, redirect_uris, enabled, is_first_party)) = client_row else {
-        tracing::debug!(
-            realm_id = %realm_id,
-            client_id = %params.client_id,
-            "OAuth authorize failed: client app not found"
-        );
-        return Err(ApiError::not_found(format!(
-            "Client app with client_id '{}' not found in realm '{}'",
-            params.client_id, realm_id
-        )));
-    };
-
-    if !enabled {
-        tracing::debug!(
-            realm_id = %realm_id,
-            client_id = %params.client_id,
-            "OAuth authorize failed: client app is disabled"
-        );
-        return Err(ApiError::forbidden("Client app is disabled".to_string()));
+    // CIMD clients self-assert through their https metadata document (no
+    // client_app row). The https-URL shape and the registered client_id
+    // charset (`[A-Za-z0-9-_.]{3,36}`) are disjoint, so the two paths are
+    // unambiguous.
+    let is_preset_mcp = herald_core::domain::client::is_mcp_client(&params.client_id);
+    enum ResolvedClient {
+        Registered {
+            redirect_uris: Vec<String>,
+            first_party: bool,
+        },
+        Cimd,
     }
-
-    // Validate redirect_uri is in whitelist
-    let allowed_uris: Vec<String> = serde_json::from_str(&redirect_uris)
-        .map_err(|_| ApiError::internal("Failed to parse redirect URIs".to_string()))?;
-
-    let client_is_mcp = herald_core::domain::client::is_mcp_client(&params.client_id);
-
-    if client_is_mcp {
-        // MCP-only loopback matching (RFC 8252 §7.3): scheme/host/path must
-        // equal a registered template with ANY port, and HTTP loopback is
-        // acceptable in production (the general HTTPS rule below does not
-        // apply to this whitelist class).
-        if !mcp_loopback_redirect_matches(&allowed_uris, &params.redirect_uri) {
+    // Resolved once here and carried on the state record (like `iss`) so the
+    // exchange never re-fetches the document just for the family-meta label.
+    let mut cimd_display_name: Option<String> = None;
+    let client = if herald_core::domain::client::is_cimd_client_id(&params.client_id) {
+        let resolved =
+            crate::cimd::resolve_cimd_client(&state, &realm_id, &params.client_id, &ip).await?;
+        cimd_display_name = Some(resolved.display_name);
+        // The callback must match the document before anything else — and a
+        // CIMD failure is a plain 400: the callback is not yet trusted, so
+        // it can never receive an OAuth error redirect.
+        let redirect_ok = resolved.document.redirect_uris.iter().any(|entry| {
+            if cimd_entry_is_loopback_template(entry) {
+                // Document loopback entries act as port-free templates
+                // (RFC 8252 native clients bind an ephemeral port).
+                mcp_loopback_redirect_matches(std::slice::from_ref(entry), &params.redirect_uri)
+            } else {
+                entry == &params.redirect_uri
+            }
+        });
+        if !redirect_ok {
             tracing::debug!(
                 realm_id = %realm_id,
                 client_id = %params.client_id,
                 redirect_uri = %params.redirect_uri,
-                "OAuth authorize failed: MCP redirect_uri not in loopback whitelist"
+                "OAuth authorize failed: redirect_uri not declared in CIMD metadata document"
             );
             return Err(ApiError::bad_request(format!(
-                "Redirect URI '{}' is not in the whitelist for client '{}'",
+                "Redirect URI '{}' is not declared in the client metadata document for '{}'",
                 params.redirect_uri, params.client_id
             )));
         }
+        ResolvedClient::Cimd
     } else {
-        // Enforce HTTPS in production. Local OAuth clients use localhost HTTP in dev/demo.
-        herald_core::domain::client::validation::validate_redirect_uri(
-            &params.redirect_uri,
-            !herald_core::config::is_production(&state.app_env),
+        let client_row = sqlx::query_as::<_, (String, String, bool, bool)>(
+            "SELECT id::text, redirect_uris::text, enabled, is_first_party FROM client_app
+             WHERE realm_id = $1 AND client_id = $2",
         )
-        .map_err(|e| ApiError::bad_request(format!("Invalid redirect_uri: {}", e)))?;
+        .bind(&realm_id)
+        .bind(&params.client_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                realm_id = %realm_id,
+                client_id = %params.client_id,
+                error = %e,
+                "Database query failed: client_app lookup"
+            );
+            ApiError::internal("Database query failed".to_string())
+        })?;
 
-        let is_whitelisted = if is_first_party {
-            crate::token::validate_first_party_redirect(
-                &state.public_base_url,
-                &params.redirect_uri,
-            )
-            .is_ok()
-        } else {
-            allowed_uris.contains(&params.redirect_uri)
+        let Some((_id, redirect_uris, enabled, is_first_party)) = client_row else {
+            tracing::debug!(
+                realm_id = %realm_id,
+                client_id = %params.client_id,
+                "OAuth authorize failed: client app not found"
+            );
+            return Err(ApiError::not_found(format!(
+                "Client app with client_id '{}' not found in realm '{}'",
+                params.client_id, realm_id
+            )));
         };
 
-        if !is_whitelisted {
+        if !enabled {
             tracing::debug!(
                 realm_id = %realm_id,
                 client_id = %params.client_id,
-                redirect_uri = %params.redirect_uri,
-                "OAuth authorize failed: redirect_uri not in whitelist"
+                "OAuth authorize failed: client app is disabled"
             );
-            return Err(ApiError::bad_request(format!(
-                "Redirect URI '{}' is not in the whitelist for client '{}'",
-                params.redirect_uri, params.client_id
-            )));
+            return Err(ApiError::forbidden("Client app is disabled".to_string()));
         }
+        let redirect_uris: Vec<String> = serde_json::from_str(&redirect_uris)
+            .map_err(|_| ApiError::internal("Failed to parse redirect URIs".to_string()))?;
+        ResolvedClient::Registered {
+            redirect_uris,
+            first_party: is_first_party,
+        }
+    };
 
-        // A resource parameter on a non-MCP client has no supported target
-        // this round: browser credentials never carry an audience.
-        if params.resource.is_some() {
-            return Err(ApiError::bad_request(
-                "The 'resource' parameter is not supported for this client".to_string(),
-            ));
+    // Registered-client whitelist check; CIMD callbacks were validated
+    // against the document above.
+    if let ResolvedClient::Registered {
+        redirect_uris,
+        first_party,
+    } = &client
+    {
+        if is_preset_mcp {
+            // MCP-only loopback matching (RFC 8252 §7.3): scheme/host/path
+            // must equal a registered template with ANY port; HTTP loopback
+            // is acceptable in production (the HTTPS rule below does not
+            // apply to this whitelist class).
+            if !mcp_loopback_redirect_matches(redirect_uris, &params.redirect_uri) {
+                tracing::debug!(
+                    realm_id = %realm_id,
+                    client_id = %params.client_id,
+                    redirect_uri = %params.redirect_uri,
+                    "OAuth authorize failed: MCP redirect_uri not in loopback whitelist"
+                );
+                return Err(ApiError::bad_request(format!(
+                    "Redirect URI '{}' is not in the whitelist for client '{}'",
+                    params.redirect_uri, params.client_id
+                )));
+            }
+        } else {
+            // Enforce HTTPS in production. Local OAuth clients use localhost HTTP in dev/demo.
+            herald_core::domain::client::validation::validate_redirect_uri(
+                &params.redirect_uri,
+                !herald_core::config::is_production(&state.app_env),
+            )
+            .map_err(|e| ApiError::bad_request(format!("Invalid redirect_uri: {}", e)))?;
+
+            let is_whitelisted = if *first_party {
+                crate::token::validate_first_party_redirect(
+                    &state.public_base_url,
+                    &params.redirect_uri,
+                )
+                .is_ok()
+            } else {
+                redirect_uris.contains(&params.redirect_uri)
+            };
+
+            if !is_whitelisted {
+                tracing::debug!(
+                    realm_id = %realm_id,
+                    client_id = %params.client_id,
+                    redirect_uri = %params.redirect_uri,
+                    "OAuth authorize failed: redirect_uri not in whitelist"
+                );
+                return Err(ApiError::bad_request(format!(
+                    "Redirect URI '{}' is not in the whitelist for client '{}'",
+                    params.redirect_uri, params.client_id
+                )));
+            }
         }
     }
 
-    // MCP contract checks run after the callback was validated, so their
-    // failures can propagate through the standard OAuth error redirect.
-    let mcp_resource = if client_is_mcp {
-        let origin = crate::oidc_discovery::build_realm_oauth_origin(&state, &realm_id).await?;
-        let canonical = crate::mcp_metadata::build_mcp_resource_uri(&origin, &realm_id);
+    // The issuer rides every seeded state (browser flows included) so every
+    // code/error redirect track can attach it (RFC 9207).
+    let origin = crate::oidc_discovery::build_realm_oauth_origin(&state, &realm_id).await?;
+    let issuer = crate::oidc_discovery::build_issuer(&origin, &realm_id);
+    let canonical = crate::mcp_metadata::build_mcp_resource_uri(&origin, &realm_id);
 
-        let resource = match params.resource.as_deref() {
-            Some(resource) if resource == canonical => resource.to_string(),
-            _ => {
+    // MCP-class behavior is driven by the flow — a `resource` parameter, or
+    // the preset MCP client whose contract requires one — never by the
+    // client identity. CIMD identities are resource-bound by construction
+    // (no client_app row exists to attach a browser family to): refuse at
+    // the entrance, after the callback has validated, so the RFC 6749
+    // §4.1.2.1 error redirect reaches the client instead of walking the
+    // user through login + consent for a flow that can never mint a
+    // credential.
+    if matches!(client, ResolvedClient::Cimd) && params.resource.is_none() {
+        tracing::debug!(
+            realm_id = %realm_id,
+            client_id = %params.client_id,
+            "OAuth authorize failed: CIMD client without resource parameter"
+        );
+        return Ok(mcp_authorize_error_redirect(
+            &params.redirect_uri,
+            &params.state,
+            "invalid_target",
+            "A self-asserted (CIMD) client must send the 'resource' parameter",
+            Some(&issuer),
+        ));
+    }
+    let resource_flow = params.resource.is_some() || is_preset_mcp;
+    let mcp_resource: Option<(String, Option<String>)> = if resource_flow {
+        let Some(resource) = params.resource.as_deref() else {
+            // Preset MCP client without resource: invalid_target.
+            tracing::debug!(
+                realm_id = %realm_id,
+                client_id = %params.client_id,
+                "MCP authorize failed: missing resource parameter"
+            );
+            return Ok(mcp_authorize_error_redirect(
+                &params.redirect_uri,
+                &params.state,
+                "invalid_target",
+                "The 'resource' parameter must equal this realm's canonical MCP resource URI",
+                Some(&issuer),
+            ));
+        };
+
+        if resource == canonical {
+            // Own canonical resource: the four-scope contract applies to
+            // every client class that asks for it. Absent scope defaults
+            // to the profile-read minimum; an explicitly empty scope is
+            // the empty set (the client can still connect and list tools;
+            // every self tool will challenge). `openid` and anything else
+            // is rejected.
+            let normalized_scope = match params.scope.as_deref() {
+                None => Some(herald_core::domain::authentication::MCP_DEFAULT_SCOPE.to_string()),
+                Some("") => Some(String::new()),
+                Some(scope) => {
+                    let mut tokens = Vec::new();
+                    for token in scope.split_whitespace() {
+                        match herald_core::domain::authentication::CredentialScope::from_mcp_wire(
+                            token,
+                        ) {
+                            Some(_) => tokens.push(token.to_string()),
+                            None => {
+                                tracing::debug!(
+                                    realm_id = %realm_id,
+                                    token = %token,
+                                    "MCP authorize failed: invalid scope token"
+                                );
+                                return Ok(mcp_authorize_error_redirect(
+                                    &params.redirect_uri,
+                                    &params.state,
+                                    "invalid_scope",
+                                    "Only the mcp:profile:read, mcp:points:read, mcp:transactions:read and mcp:subscriptions:read scopes are supported",
+                                    Some(&issuer),
+                                ));
+                            }
+                        }
+                    }
+                    Some(tokens.join(" "))
+                }
+            };
+            Some((resource.to_string(), normalized_scope))
+        } else {
+            // External resource: the realm whitelist is the only target
+            // authority. Miss or disabled entry → invalid_target redirect
+            // to the (already validated) callback.
+            let entry = state
+                .external_mcp_resource_repo
+                .find_enabled_by_uri(&realm_id, resource)
+                .await
+                .map_err(|e| {
+                    tracing::error!(
+                        realm_id = %realm_id,
+                        resource = %resource,
+                        error = %e,
+                        "Database query failed: external MCP resource lookup"
+                    );
+                    ApiError::internal("Database query failed".to_string())
+                })?;
+            let Some(entry) = entry else {
                 tracing::debug!(
                     realm_id = %realm_id,
-                    resource = ?params.resource,
-                    "MCP authorize failed: missing/mismatched resource parameter"
+                    resource = %resource,
+                    "OAuth authorize failed: resource not an enabled external entry"
                 );
                 return Ok(mcp_authorize_error_redirect(
                     &params.redirect_uri,
                     &params.state,
                     "invalid_target",
-                    "The 'resource' parameter must equal this realm's canonical MCP resource URI",
+                    "The 'resource' parameter is not an enabled external MCP resource in this realm",
+                    Some(&issuer),
+                ));
+            };
+
+            // Scope subset: the request may only name tokens the entry
+            // declares (empty list = strictest, scope-less only).
+            // `openid` is refused outright — the identity layer never
+            // couples to an external resource.
+            let allowed =
+                crate::mcp_metadata::stored_scope_set(&entry.scopes, &realm_id, resource)?;
+            let requested: Vec<String> = match params.scope.as_deref() {
+                None | Some("") => Vec::new(),
+                Some(scope) => {
+                    let tokens = crate::mcp_metadata::normalized_scope_tokens(scope);
+                    if tokens.iter().any(|token| token == "openid") {
+                        return Ok(mcp_authorize_error_redirect(
+                            &params.redirect_uri,
+                            &params.state,
+                            "invalid_scope",
+                            "The 'openid' scope is not available for external MCP resources",
+                            Some(&issuer),
+                        ));
+                    }
+                    if let Some(unknown) = tokens.iter().find(|token| !allowed.contains(*token)) {
+                        return Ok(mcp_authorize_error_redirect(
+                            &params.redirect_uri,
+                            &params.state,
+                            "invalid_scope",
+                            &format!("Scope '{unknown}' is not allowed for this resource"),
+                            Some(&issuer),
+                        ));
+                    }
+                    tokens
+                }
+            };
+            // A scope-less external authorization has nothing to renew: the
+            // refresh renewal rule refuses an empty intersection (PRD §4.1),
+            // so its refresh token would be dead on arrival while the
+            // response advertises a 30-day window — refuse here instead.
+            if requested.is_empty() {
+                return Ok(mcp_authorize_error_redirect(
+                    &params.redirect_uri,
+                    &params.state,
+                    "invalid_scope",
+                    "An external MCP resource authorization must request at least one scope",
+                    Some(&issuer),
                 ));
             }
-        };
-
-        // Scope: every token must be one of the four MCP scopes (absent
-        // defaults to the profile-read minimum; an explicitly empty scope is
-        // the empty set — the client can still connect and list tools, every
-        // self tool will challenge). `openid` and anything else is rejected.
-        let normalized_scope = match params.scope.as_deref() {
-            None => Some(herald_core::domain::authentication::MCP_DEFAULT_SCOPE.to_string()),
-            Some("") => Some(String::new()),
-            Some(scope) => {
-                let mut tokens = Vec::new();
-                for token in scope.split_whitespace() {
-                    match herald_core::domain::authentication::CredentialScope::from_mcp_wire(token)
-                    {
-                        Some(_) => tokens.push(token.to_string()),
-                        None => {
-                            tracing::debug!(
-                                realm_id = %realm_id,
-                                token = %token,
-                                "MCP authorize failed: invalid scope token"
-                            );
-                            return Ok(mcp_authorize_error_redirect(
-                                &params.redirect_uri,
-                                &params.state,
-                                "invalid_scope",
-                                "Only the mcp:profile:read, mcp:points:read, mcp:transactions:read and mcp:subscriptions:read scopes are supported",
-                            ));
-                        }
-                    }
-                }
-                Some(tokens.join(" "))
-            }
-        };
-
-        Some((resource, normalized_scope))
+            Some((resource.to_string(), Some(requested.join(" "))))
+        }
     } else {
         None
     };
@@ -346,8 +496,15 @@ pub async fn oauth_authorize(
             scope: stored_scope.as_deref(),
             nonce: params.nonce.as_deref(),
             resource: stored_resource.as_deref(),
+            client_name: cimd_display_name.as_deref(),
         },
     );
+    // `iss` is consumed from the state at redirect construction time; the
+    // code record carries no separate key.
+    state_value
+        .as_object_mut()
+        .expect("state value is a JSON object")
+        .insert("iss".to_string(), serde_json::Value::from(issuer.as_str()));
     let state_value = state_value.to_string();
 
     let mut conn = state
@@ -464,13 +621,7 @@ pub(crate) fn mcp_loopback_redirect_matches(templates: &[String], redirect_uri: 
     if url.query().is_some() || url.fragment().is_some() {
         return false;
     }
-    let is_loopback = match url.host() {
-        Some(url::Host::Domain(host)) => host == "localhost",
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    };
-    if !is_loopback {
+    if !herald_core::domain::client::cimd::is_loopback_http_host(&url) {
         return false;
     }
     templates.iter().any(|template| {
@@ -485,13 +636,15 @@ pub(crate) fn mcp_loopback_redirect_matches(templates: &[String], redirect_uri: 
 
 /// OAuth-standard error redirect for an MCP authorize rejection: 302 back to
 /// the (already validated) loopback callback carrying `error`,
-/// `error_description` and `state` per RFC 6749 §4.1.2.1, so the agent
-/// client surfaces the failure instead of the browser.
+/// `error_description`, `state` (RFC 6749 §4.1.2.1) and `iss` (RFC 9207 —
+/// error responses are covered too), so the agent client surfaces the
+/// failure instead of the browser.
 fn mcp_authorize_error_redirect(
     redirect_uri: &str,
     state: &str,
     error: &str,
     description: &str,
+    iss: Option<&str>,
 ) -> axum::response::Response {
     let mut url = url::Url::parse(redirect_uri).unwrap_or_else(|_| {
         url::Url::parse("http://127.0.0.1/callback").expect("valid fallback URL")
@@ -500,11 +653,24 @@ fn mcp_authorize_error_redirect(
         .append_pair("error", error)
         .append_pair("error_description", description)
         .append_pair("state", state);
+    herald_api_auth::oauth_oidc::append_iss(&mut url, iss);
     (
         StatusCode::FOUND,
         [(axum::http::header::LOCATION, url.to_string())],
     )
         .into_response()
+}
+
+/// Whether a CIMD document redirect entry is a port-free http loopback
+/// template (RFC 8252) rather than an exact-match callback. Port-pinned
+/// loopback entries are exact-match declarations — see the test below for
+/// why the port check must stay.
+fn cimd_entry_is_loopback_template(entry: &str) -> bool {
+    url::Url::parse(entry).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url.port().is_none()
+            && herald_core::domain::client::cimd::is_loopback_http_host(&url)
+    })
 }
 
 #[cfg(test)]
@@ -559,6 +725,36 @@ mod tests {
             "not a url",
         ] {
             assert!(!mcp_loopback_redirect_matches(&t, uri), "must reject {uri}");
+        }
+    }
+
+    // WHY: the fetcher's document shape gate accepts loopback redirect
+    // entries with an explicit port, so a port-pinned entry is a reachable
+    // declaration; the template matcher refuses port-bearing templates,
+    // which makes such an entry an exact-match declaration. If this
+    // predicate ever drops the port check, every port-pinned loopback
+    // callback dies (even a byte-identical request is refused).
+    #[test]
+    fn cimd_loopback_template_predicate_requires_port_free_entry() {
+        for template in [
+            "http://127.0.0.1/callback",
+            "http://localhost/cb",
+            "http://[::1]/cb",
+        ] {
+            assert!(
+                cimd_entry_is_loopback_template(template),
+                "port-free loopback entry must act as a template: {template}"
+            );
+        }
+        for exact in [
+            "http://127.0.0.1:8377/callback",
+            "http://localhost:8080/callback",
+            "https://app.example.com/cb",
+        ] {
+            assert!(
+                !cimd_entry_is_loopback_template(exact),
+                "port-pinned loopback / https entries must be exact-match: {exact}"
+            );
         }
     }
 }

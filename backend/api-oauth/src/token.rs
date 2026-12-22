@@ -30,12 +30,17 @@ use herald_api_base::application::http::auth::util::{
 };
 use herald_api_base::application::http::server::api_entities::{ApiError, ErrorResponse};
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::authentication::{CredentialScope, RefreshBinding, RefreshError};
-use herald_core::domain::client::is_mcp_client;
+use herald_core::domain::authentication::{
+    CredentialClass, CredentialScope, RefreshBinding, RefreshError,
+};
+use herald_core::domain::client::cimd::cimd_client_uuid;
 use herald_core::domain::client::ports::ClientService;
+use herald_core::domain::client::{is_cimd_client_id, is_mcp_client};
 use herald_core::domain::security_constants::OAUTH_TOKEN_IP_RATE_LIMIT;
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
+use herald_core::infrastructure::authentication::{
+    BROWSER_ACCESS_TOKEN_TTL_SECONDS, RedisBrowserTokenService,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -264,18 +269,23 @@ pub async fn oauth_token(
     let req = parse_token_request(&headers, &body)?;
 
     // Request-side MCP discrimination: the error-body contract differs by
-    // client class. MCP grant errors are the RFC 6749
+    // flow class. MCP-class grant errors (resource-bearing requests, the
+    // preset MCP client, CIMD self-asserted clients) are the RFC 6749
     // OAuthTokenError shape; every other client keeps the historical
     // ApiError shape so existing integrations' error parsing is untouched.
-    let is_mcp_request = req.client_id.as_deref().is_some_and(is_mcp_client);
+    let mcp_class_request = req.resource.is_some()
+        || req
+            .client_id
+            .as_deref()
+            .is_some_and(|client_id| is_mcp_client(client_id) || is_cimd_client_id(client_id));
 
     match req.grant_type.as_str() {
         "authorization_code" => {
-            token_authorization_code(&state, &realm_id, &ip, &headers, req, is_mcp_request).await
+            token_authorization_code(&state, &realm_id, &ip, &headers, req, mcp_class_request).await
         }
         "refresh_token" => token_refresh(&state, &realm_id, &ip, req).await,
         _ => {
-            if is_mcp_request {
+            if mcp_class_request {
                 Ok(token_grant_error(
                     "unsupported_grant_type",
                     "grant_type must be 'authorization_code' or 'refresh_token'",
@@ -295,11 +305,11 @@ async fn token_authorization_code(
     ip: &str,
     headers: &HeaderMap,
     req: TokenRequest,
-    is_mcp_request: bool,
+    mcp_class_request: bool,
 ) -> Result<Response, ApiError> {
     let user_agent = user_agent_from_headers(headers);
     let missing_field = |field: &str| -> Result<Response, ApiError> {
-        if is_mcp_request {
+        if mcp_class_request {
             Ok(token_grant_error("invalid_request", field))
         } else {
             Err(ApiError::bad_request("invalid token request body"))
@@ -321,7 +331,7 @@ async fn token_authorization_code(
     // The verifier shape bound (43..=128 unreserved) is part of the MCP
     // client contract; applying it to every client would reject legacy
     // third-party verifiers that only ever faced the digest comparison.
-    if is_mcp_request && let Err((error, description)) = validate_pkce_verifier(&code_verifier) {
+    if mcp_class_request && let Err((error, description)) = validate_pkce_verifier(&code_verifier) {
         return Ok(token_grant_error(&error, &description));
     }
 
@@ -349,7 +359,7 @@ async fn token_authorization_code(
         // (a 200-capable agent retries authorization, never a form login);
         // the first-party flow keeps its historical ApiError shape.
         None => {
-            if is_mcp_client(&request_client_id) {
+            if mcp_class_request {
                 return Ok(token_grant_error(
                     "invalid_grant",
                     "authorization code is invalid, expired, or already used",
@@ -372,32 +382,43 @@ async fn token_authorization_code(
     let stored_user_id = stored["user_id"].as_str().unwrap_or("");
     let stored_code_challenge = stored["code_challenge"].as_str().unwrap_or("");
 
-    let is_mcp = is_mcp_client(stored_client_id);
+    // Code-side MCP classification follows the STORED resource: a code
+    // whose authorize seeded a resource is an MCP-class exchange — own
+    // canonical (opaque family) or an external entry (JWT family). Request
+    // parameters can never upgrade a browser code into this class.
+    let stored_resource = stored["resource"].as_str();
 
-    // The MCP code's resource binding is mandatory and must be repeated by
-    // the exchange request; any other audience this round is refused.
-    let mcp_resource = if is_mcp {
-        match stored["resource"].as_str() {
-            Some(resource) if req.resource.as_deref() == Some(resource) => {
-                Some(resource.to_string())
-            }
-            _ => {
-                return Ok(token_grant_error(
-                    "invalid_target",
-                    "the 'resource' parameter must repeat the resource the authorization code was issued for",
-                ));
-            }
-        }
-    } else {
-        if req.resource.is_some() {
-            // Mirrors authorize's non-MCP rejection, including its ApiError
-            // body: this is the pre-existing non-MCP error surface.
-            return Err(ApiError::bad_request(
-                "The 'resource' parameter is not supported for this client",
-            ));
-        }
-        None
-    };
+    // The resource binding is mandatory and must be repeated by the
+    // exchange request; any other audience this round is refused.
+    if let Some(resource) = stored_resource
+        && req.resource.as_deref() != Some(resource)
+    {
+        return Ok(token_grant_error(
+            "invalid_target",
+            "the 'resource' parameter must repeat the resource the authorization code was issued for",
+        ));
+    }
+    // A browser-flow code carries no resource: a request-side `resource`
+    // parameter must not silently audience-bind the exchange (RFC 8707
+    // §3 — the token request's resource must match the authorize
+    // request's; absent ≠ present, so a client adding one here is
+    // misconfigured, not upgrading).
+    if stored_resource.is_none() && req.resource.is_some() {
+        return Err(ApiError::bad_request(
+            "The 'resource' parameter is not supported for this client",
+        ));
+    }
+    // CIMD identities hold resource-bound families only: a browser-flow
+    // code for a CIMD client has no client_app row to attach a browser
+    // family to and is refused as an invalid target.
+    if stored_resource.is_none() && is_cimd_client_id(stored_client_id) {
+        return Ok(token_grant_error(
+            "invalid_target",
+            "a self-asserted (CIMD) client may only exchange authorizations that carry an MCP resource",
+        ));
+    }
+
+    let is_cimd_client = is_cimd_client_id(stored_client_id);
 
     if let Err(e) = validate_code_bindings(
         stored_client_id,
@@ -407,37 +428,45 @@ async fn token_authorization_code(
         realm_id,
         &req,
     ) {
-        if is_mcp {
+        if stored_resource.is_some() {
             return Ok(token_grant_error("invalid_grant", &e.to_string()));
         }
         return Err(e);
     }
 
-    let client_app = state
-        .service
-        .client_service()
-        .get_client_app_by_client_id(realm_id, &request_client_id)
-        .await
-        .map_err(map_client_error)?;
-    if !client_app.enabled {
-        if is_mcp {
-            return Ok(token_grant_error(
-                "invalid_grant",
-                "OAuth client app is not enabled",
-            ));
+    // Client resolution: registered rows keep their enablement recheck;
+    // CIMD clients have no row (their identity is the validated https
+    // document) and skip straight to the user checks.
+    let client_app = if is_cimd_client {
+        None
+    } else {
+        let client_app = state
+            .service
+            .client_service()
+            .get_client_app_by_client_id(realm_id, &request_client_id)
+            .await
+            .map_err(map_client_error)?;
+        if !client_app.enabled {
+            if stored_resource.is_some() {
+                return Ok(token_grant_error(
+                    "invalid_grant",
+                    "OAuth client app is not enabled",
+                ));
+            }
+            return Err(ApiError::bad_request("OAuth client app is not enabled"));
         }
-        return Err(ApiError::bad_request("OAuth client app is not enabled"));
-    }
-    if client_app.is_first_party {
-        validate_first_party_redirect(&state.public_base_url, &request_redirect_uri)?;
-    }
+        if client_app.is_first_party {
+            validate_first_party_redirect(&state.public_base_url, &request_redirect_uri)?;
+        }
+        Some(client_app)
+    };
 
     let user_id = match uuid::Uuid::parse_str(stored_user_id) {
         Ok(user_id) => user_id,
         Err(_) => {
             // MCP clients parse the RFC 6749 error body; a corrupted code
             // record is an invalid_grant for them, not an ApiError.
-            if is_mcp {
+            if stored_resource.is_some() {
                 return Ok(token_grant_error(
                     "invalid_grant",
                     "authorization code user is invalid",
@@ -455,7 +484,7 @@ async fn token_authorization_code(
             ApiError::bad_request("authorization code user is invalid")
         })?;
     if user.realm_id != realm_id {
-        if is_mcp {
+        if stored_resource.is_some() {
             return Ok(token_grant_error(
                 "invalid_grant",
                 "authorization code user is invalid",
@@ -466,29 +495,140 @@ async fn token_authorization_code(
     // The login entrances already reject disabled users, but the
     // authorization code outlives the login by up to its TTL; a user
     // disabled in between must not receive credentials of any face.
-    if is_mcp && user.status.is_disabled() {
+    if stored_resource.is_some() && user.status.is_disabled() {
         return Ok(token_grant_error(
             "invalid_grant",
             "authorization code user is invalid",
         ));
     }
 
-    // The exchange is the single choke point every entrance's codes pass
-    // through (password, TOTP, passkey, LDAP, social callbacks, and the
-    // consent page), so this is where a completed authorization is
-    // remembered: the next /authorize for this user + client completes
-    // without the consent UI. First-party clients skip the grant — their
-    // login already IS the authorization and they never see consent.
-    if !client_app.is_first_party {
-        crate::consent::record_user_client_grant(state, realm_id, user.id, client_app.id).await;
-    }
-
     let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
 
-    if is_mcp {
-        let Some(mcp_resource) = mcp_resource else {
-            return Err(ApiError::internal("Internal server error"));
-        };
+    if let Some(resource) = stored_resource {
+        let origin = crate::oidc_discovery::build_realm_oauth_origin(state, realm_id).await?;
+        let canonical = crate::mcp_metadata::build_mcp_resource_uri(&origin, realm_id);
+
+        if resource != canonical {
+            // The signing key (JWT issuance) and the whitelist entry are
+            // external-only failable inputs, fetched concurrently and BEFORE
+            // any family write so a failure never strands a half-issued
+            // family. The own-canonical branch below mints an opaque
+            // credential and must stay key-free: preset MCP clients never
+            // bootstrap an OIDC signing key.
+            let (active_key, entry) =
+                tokio::try_join!(fetch_active_signing_key(state, realm_id), async {
+                    state
+                        .external_mcp_resource_repo
+                        .find_enabled_by_uri(realm_id, resource)
+                        .await
+                        .map_err(|error| {
+                            tracing::error!(
+                                %error,
+                                realm_id = %realm_id,
+                                resource = %resource,
+                                "External MCP resource lookup failed at exchange"
+                            );
+                            ApiError::internal("Internal server error".to_string())
+                        })
+                },)?;
+            // authorize ↔ exchange race guard: the entry must still be
+            // enabled (disabled entries vanish from this query).
+            let Some(entry) = entry else {
+                return Ok(token_grant_error(
+                    "invalid_target",
+                    "the resource is not an enabled external MCP resource in this realm",
+                ));
+            };
+            let entry_scopes =
+                crate::mcp_metadata::stored_scope_set(&entry.scopes, realm_id, resource)?;
+            // authorize ↔ exchange scope race guard: an entry narrowed
+            // between authorize and exchange must refuse the over-ask.
+            let granted = crate::mcp_metadata::normalized_scope_tokens(
+                stored["scope"].as_str().unwrap_or(""),
+            );
+            if granted.iter().any(|token| !entry_scopes.contains(token)) {
+                return Ok(token_grant_error(
+                    "invalid_scope",
+                    "the stored authorization exceeds the resource's current scope list",
+                ));
+            }
+
+            let (client_app_id, client_generation, client_name) = match &client_app {
+                Some(client_app) => (
+                    client_app.id,
+                    Some(client_app.mcp_token_generation),
+                    Some(entry.display_name.clone()),
+                ),
+                // CIMD: family key = the derived UUID (no administrable row,
+                // so no client generation). The display name rides the code
+                // record — the same source the own-canonical branch reads.
+                None => (
+                    cimd_client_uuid(realm_id, stored_client_id),
+                    None,
+                    stored["client_name"].as_str().map(str::to_string),
+                ),
+            };
+
+            // Consent memory at the exchange choke point: the external
+            // table grows monotonically (US-MSA-003 scenario 3). Best-effort
+            // — a failed write degrades to one extra confirmation, never to
+            // a skipped one.
+            if let Err(error) = state
+                .external_mcp_resource_repo
+                .grant_upsert_union(realm_id, user.id, stored_client_id, resource, &granted)
+                .await
+            {
+                tracing::warn!(
+                    %error,
+                    realm_id = %realm_id,
+                    "Failed to record external resource grant; next authorize will re-ask consent"
+                );
+            }
+
+            let issuance = token_service
+                .create_external_mcp_token_family(
+                    &user,
+                    client_app_id,
+                    client_name,
+                    resource,
+                    granted.clone(),
+                    entry.generation,
+                    client_generation,
+                    user_agent,
+                    Some(ip.to_string()),
+                )
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "External MCP token issuance failed");
+                    ApiError::internal("Internal server error")
+                })?;
+
+            // Sign AFTER the family write inputs are all in hand (pure,
+            // failable only on signing-key material problems that the
+            // pre-fetch above already exercised).
+            let scope_wire = granted.join(" ");
+            let claims = crate::external_token::build_external_access_claims(
+                realm_id,
+                stored_client_id,
+                &user.id.to_string(),
+                resource,
+                &scope_wire,
+                &origin,
+                chrono::Utc::now().timestamp(),
+            );
+            let access_token =
+                crate::external_token::issue_external_access_token(claims, &active_key)?;
+
+            return Ok(mcp_token_response(&McpTokenResponse {
+                access_token,
+                refresh_token: issuance.refresh_token,
+                token_type: "Bearer".to_string(),
+                expires_in: BROWSER_ACCESS_TOKEN_TTL_SECONDS,
+                refresh_expires_in: issuance.refresh_expires_in,
+                scope: scope_wire,
+            }));
+        }
+
         let granted_scopes = match stored["scope"].as_str() {
             // Authorize normalizes the MCP scope (absent → the profile-read
             // minimum, empty → the empty set).
@@ -499,20 +639,76 @@ async fn token_authorization_code(
         };
         let scope_wire_value = mcp_scope_wire(&granted_scopes);
 
-        let tokens = token_service
-            .create_mcp_token_family(
-                &user,
-                &client_app,
-                &mcp_resource,
-                granted_scopes,
-                user_agent,
-                Some(ip.to_string()),
-            )
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "MCP token issuance failed");
-                ApiError::internal("Internal server error")
-            })?;
+        // Consent memory: registered clients keep the existing boolean
+        // table; CIMD clients have no client_app row so their memory lives
+        // in the external-resource table with the canonical resource.
+        match &client_app {
+            Some(client_app) if !client_app.is_first_party => {
+                crate::consent::record_user_client_grant(state, realm_id, user.id, client_app.id)
+                    .await;
+            }
+            Some(_) => {}
+            None => {
+                if let Err(error) = state
+                    .external_mcp_resource_repo
+                    .grant_upsert_union(
+                        realm_id,
+                        user.id,
+                        stored_client_id,
+                        resource,
+                        &crate::mcp_metadata::normalized_scope_tokens(&scope_wire_value),
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        %error,
+                        realm_id = %realm_id,
+                        "Failed to record CIMD own-resource grant; next authorize will re-ask consent"
+                    );
+                }
+            }
+        }
+
+        let tokens = match &client_app {
+            Some(client_app) => token_service
+                .create_mcp_token_family(
+                    &user,
+                    client_app,
+                    resource,
+                    granted_scopes,
+                    user_agent,
+                    Some(ip.to_string()),
+                )
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "MCP token issuance failed");
+                    ApiError::internal("Internal server error")
+                })?,
+            None => {
+                // CIMD own-canonical branch: opaque credential on the derived
+                // family key; the /mcp middleware resolves the client from
+                // the token's `cimd_client_id`. The display name rides the
+                // code record; an absent key (codes seeded before the field
+                // existed) degrades to None.
+                let display_name = stored["client_name"].as_str().map(str::to_string);
+                token_service
+                    .create_mcp_token_family_for(
+                        &user,
+                        cimd_client_uuid(realm_id, stored_client_id),
+                        display_name,
+                        stored_client_id.to_string(),
+                        resource,
+                        granted_scopes,
+                        user_agent,
+                        Some(ip.to_string()),
+                    )
+                    .await
+                    .map_err(|error| {
+                        tracing::error!(%error, "CIMD own-resource token issuance failed");
+                        ApiError::internal("Internal server error")
+                    })?
+            }
+        };
 
         return Ok(mcp_token_response(&McpTokenResponse {
             access_token: tokens.access_token,
@@ -522,6 +718,17 @@ async fn token_authorization_code(
             refresh_expires_in: tokens.refresh_expires_in,
             scope: scope_wire_value,
         }));
+    }
+
+    // The exchange is the single choke point every entrance's codes pass
+    // through (password, TOTP, passkey, LDAP, social callbacks, and the
+    // consent page), so this is where a completed authorization is
+    // remembered: the next /authorize for this user + client completes
+    // without the consent UI. First-party clients skip the grant — their
+    // login already IS the authorization and they never see consent.
+    let client_app = client_app.expect("browser exchange requires a registered client");
+    if !client_app.is_first_party {
+        crate::consent::record_user_client_grant(state, realm_id, user.id, client_app.id).await;
     }
 
     // OIDC layer: mint an id_token only when the authorization request asked
@@ -549,16 +756,7 @@ async fn token_authorization_code(
         // round-trips on the login critical path.
         let (nickname, active_key, origin, attribute_claims) = tokio::try_join!(
             crate::oidc_id_token::profile_nickname(state, &user),
-            async {
-                state
-                    .oidc_signing_key_store
-                    .active_signing_key()
-                    .await
-                    .map_err(|error| {
-                        tracing::error!(%error, %realm_id, "OIDC active signing key unavailable");
-                        ApiError::internal("Internal server error")
-                    })
-            },
+            fetch_active_signing_key(state, realm_id),
             crate::oidc_discovery::build_realm_oauth_origin(state, realm_id),
             crate::oidc_id_token::third_party_attribute_claims(state, &user),
         )?;
@@ -607,9 +805,73 @@ async fn token_authorization_code(
     .into_response())
 }
 
-/// Standard refresh grant — MCP families only this round. The trusted family
-/// record supplies the audience/generation/scope bindings; the request may
-/// only repeat them, never change them.
+/// The registered-client recheck chain both MCP refresh branches share: the
+/// row must exist, be enabled, be the family's bound client, and still carry
+/// the frozen generation. `stale_message` differs by audience class.
+/// `Ok(Some(response))` is the RFC 6749 rejection to return; `Ok(None)`
+/// means every check passed.
+async fn recheck_registered_client(
+    state: &AppState,
+    realm_id: &str,
+    request_client_id: &str,
+    family_client_app_id: uuid::Uuid,
+    expected_generation: i64,
+    stale_message: &str,
+) -> Result<Option<Response>, ApiError> {
+    let client_app = state
+        .service
+        .client_service()
+        .get_client_app_by_client_id(realm_id, request_client_id)
+        .await
+        .map_err(map_client_error)?;
+    if !client_app.enabled {
+        return Ok(Some(token_grant_error(
+            "invalid_grant",
+            "client app is not enabled",
+        )));
+    }
+    if client_app.id != family_client_app_id {
+        return Ok(Some(token_grant_error("invalid_grant", "client mismatch")));
+    }
+    if client_app.mcp_token_generation != expected_generation {
+        return Ok(Some(token_grant_error("invalid_grant", stale_message)));
+    }
+    Ok(None)
+}
+
+/// CIMD family identity: the family key is the deterministic derived UUID
+/// of the requesting https identity (no client_app row exists to re-check).
+fn is_cimd_family_key(
+    realm_id: &str,
+    request_client_id: &str,
+    family_client_app_id: uuid::Uuid,
+) -> bool {
+    is_cimd_client_id(request_client_id)
+        && cimd_client_uuid(realm_id, request_client_id) == family_client_app_id
+}
+
+/// The active OIDC signing key, mapped to the shared "key unavailable" 500
+/// face — the fetch both JWT-issuing refresh/exchange paths perform.
+async fn fetch_active_signing_key(
+    state: &AppState,
+    realm_id: &str,
+) -> Result<herald_core::infrastructure::oidc_signing_key::ActiveSigningKey, ApiError> {
+    state
+        .oidc_signing_key_store
+        .active_signing_key()
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %realm_id, "OIDC active signing key unavailable");
+            ApiError::internal("Internal server error")
+        })
+}
+
+/// Standard refresh grant for every resource-bound MCP family: own-canonical
+/// families keep the existing recheck chain, external-entry families
+/// re-verify the whitelist entry's enabled state and generation and
+/// re-derive the scope intersection. The trusted family record supplies the
+/// audience/generation/scope bindings; the request may only repeat them,
+/// never change them.
 async fn token_refresh(
     state: &AppState,
     realm_id: &str,
@@ -628,12 +890,6 @@ async fn token_refresh(
             "'client_id' is required",
         ));
     };
-    if !is_mcp_client(request_client_id) {
-        return Ok(token_grant_error(
-            "unsupported_grant_type",
-            "the refresh_token grant is only available to the built-in MCP client",
-        ));
-    }
     let Some(request_resource) = req.resource.as_deref() else {
         return Ok(token_grant_error(
             "invalid_request",
@@ -680,6 +936,15 @@ async fn token_refresh(
         ));
     };
 
+    // Only MCP-class families rotate here; browser families are dead on
+    // this face (their rotation endpoint is the browser one).
+    if family.credential_class != CredentialClass::Mcp {
+        return Ok(token_grant_error(
+            "invalid_grant",
+            "refresh token is invalid or expired",
+        ));
+    }
+
     if current.realm_id != realm_id {
         return Ok(token_grant_error("invalid_grant", "realm mismatch"));
     }
@@ -689,7 +954,13 @@ async fn token_refresh(
             "the 'resource' parameter must equal the resource this refresh token was issued for",
         ));
     }
-    if let Some(scope) = req.scope.as_deref() {
+    // Explicit scope must equal the granted set — the refresh grant cannot
+    // widen or shift what was authorized. External families defer to their
+    // branch below: the comparison target there is the narrowed intersection
+    // with the entry's CURRENT scope list, not the frozen issuance-time set.
+    if let Some(scope) = req.scope.as_deref()
+        && !family.external_family
+    {
         let requested = match parse_mcp_scope(scope) {
             Ok(requested) => requested,
             Err((error, description)) => {
@@ -704,30 +975,8 @@ async fn token_refresh(
         }
     }
 
-    // Live DB rechecks: client enabled, generation current, user valid.
-    let client_app = state
-        .service
-        .client_service()
-        .get_client_app_by_client_id(realm_id, request_client_id)
-        .await
-        .map_err(map_client_error)?;
-    if !client_app.enabled {
-        return Ok(token_grant_error(
-            "invalid_grant",
-            "client app is not enabled",
-        ));
-    }
-    if client_app.id != family.client_app_id {
-        return Ok(token_grant_error("invalid_grant", "client mismatch"));
-    }
-    if client_app.mcp_token_generation != family_generation {
-        // Disabled (and possibly re-enabled) since issuance: the whole
-        // family is dead by construction (DEC-mcp-server-006).
-        return Ok(token_grant_error(
-            "invalid_grant",
-            "refresh token is invalid or expired",
-        ));
-    }
+    let origin = crate::oidc_discovery::build_realm_oauth_origin(state, realm_id).await?;
+    let canonical = crate::mcp_metadata::build_mcp_resource_uri(&origin, realm_id);
 
     let user_id = uuid::Uuid::parse_str(&current.user_id)
         .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
@@ -746,32 +995,206 @@ async fn token_refresh(
         ));
     }
 
-    let scope_wire_value = mcp_scope_wire(&family.allowed_scopes);
-    let binding = RefreshBinding {
-        realm_id: family.realm_id.clone(),
-        client_app_id: family.client_app_id,
-        audience: family_audience,
-        mcp_token_generation: family_generation,
-    };
-    match token_service
-        .refresh_mcp(refresh_token, &current, &family, &binding)
-        .await
-    {
-        Ok(tokens) => Ok(mcp_token_response(&McpTokenResponse {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            token_type: tokens.token_type,
-            expires_in: tokens.expires_in,
-            refresh_expires_in: tokens.refresh_expires_in,
-            scope: scope_wire_value,
-        })),
-        Err(RefreshError::Invalid) | Err(RefreshError::ReuseDetected) => {
-            tracing::warn!(realm_id = %realm_id, client_id = %request_client_id, ip = %ip, "MCP refresh rejected");
-            Ok(token_grant_error(
+    if family_audience == canonical {
+        // CIMD clients have no client_app row: the Lua binding re-checks
+        // (realm/client/audience/generation) remain authoritative and the
+        // user checks above still ran.
+        let is_cimd_family = family.client_generation.is_none()
+            && is_cimd_family_key(realm_id, request_client_id, family.client_app_id);
+        if !is_cimd_family {
+            // Client disabled (and possibly re-enabled) since issuance: the
+            // whole family is dead by construction.
+            if let Some(rejection) = recheck_registered_client(
+                state,
+                realm_id,
+                request_client_id,
+                family.client_app_id,
+                family_generation,
+                "refresh token is invalid or expired",
+            )
+            .await?
+            {
+                return Ok(rejection);
+            }
+        }
+
+        let scope_wire_value = mcp_scope_wire(&family.allowed_scopes);
+        let binding = RefreshBinding {
+            realm_id: family.realm_id.clone(),
+            client_app_id: family.client_app_id,
+            audience: family_audience,
+            mcp_token_generation: family_generation,
+        };
+        match token_service
+            .refresh_mcp(refresh_token, &current, &family, &binding)
+            .await
+        {
+            Ok(tokens) => Ok(mcp_token_response(&McpTokenResponse {
+                access_token: tokens.access_token,
+                refresh_token: tokens.refresh_token,
+                token_type: tokens.token_type,
+                expires_in: tokens.expires_in,
+                refresh_expires_in: tokens.refresh_expires_in,
+                scope: scope_wire_value,
+            })),
+            Err(RefreshError::Invalid) | Err(RefreshError::ReuseDetected) => {
+                tracing::warn!(realm_id = %realm_id, client_id = %request_client_id, ip = %ip, "MCP refresh rejected");
+                Ok(token_grant_error(
+                    "invalid_grant",
+                    "refresh token is invalid, expired, or revoked",
+                ))
+            }
+        }
+    } else {
+        // The entry is the audience's kill switch: disabled/deleted entries
+        // refuse every refresh immediately; re-enabling does not revive
+        // families (generation monotonicity), and a client disable-re-enable
+        // is mirrored by the frozen client generation.
+        let entry = state
+            .external_mcp_resource_repo
+            .find_enabled_by_uri(realm_id, &family_audience)
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    %error,
+                    realm_id = %realm_id,
+                    resource = %family_audience,
+                    "External MCP resource lookup failed at refresh"
+                );
+                ApiError::internal("Internal server error".to_string())
+            })?;
+        let Some(entry) = entry else {
+            return Ok(token_grant_error(
+                "invalid_target",
+                "the resource is not an enabled external MCP resource in this realm",
+            ));
+        };
+        if entry.generation != family_generation {
+            // Disabled (and possibly re-enabled) since issuance: the whole
+            // family is dead by construction (US-MSA-002 scenario 2).
+            return Ok(token_grant_error(
                 "invalid_grant",
                 "refresh token is invalid, expired, or revoked",
-            ))
+            ));
         }
+
+        if !family.external_family {
+            // A family bound to a non-canonical audience without the
+            // external marker is corrupt — refuse closed.
+            return Ok(token_grant_error(
+                "invalid_grant",
+                "refresh token is invalid, expired, or revoked",
+            ));
+        }
+        // Absent = the scope-less external family; the entry re-check and
+        // the (empty) intersection below handle it identically.
+        let external_scopes = family.external_scopes.clone().unwrap_or_default();
+
+        match family.client_generation {
+            Some(client_generation) => {
+                if let Some(rejection) = recheck_registered_client(
+                    state,
+                    realm_id,
+                    request_client_id,
+                    family.client_app_id,
+                    client_generation,
+                    "refresh token is invalid, expired, or revoked",
+                )
+                .await?
+                {
+                    return Ok(rejection);
+                }
+            }
+            None => {
+                if !is_cimd_family_key(realm_id, request_client_id, family.client_app_id) {
+                    return Ok(token_grant_error("invalid_grant", "client mismatch"));
+                }
+            }
+        }
+
+        // Scope intersection with the entry's CURRENT list (PRD §4.1
+        // renewal rule: narrowing takes effect at the latest on the next
+        // renewal). Empty intersection → nothing left to authorize.
+        let entry_scopes =
+            crate::mcp_metadata::stored_scope_set(&entry.scopes, realm_id, &family_audience)?;
+        // Family scopes are sorted; the filter keeps that order.
+        let intersection: Vec<String> = external_scopes
+            .into_iter()
+            .filter(|token| entry_scopes.contains(token))
+            .collect();
+        if intersection.is_empty() {
+            return Ok(token_grant_error(
+                "invalid_scope",
+                "no requested scope remains allowed for this resource",
+            ));
+        }
+        // Explicit scope must equal what this renewal will actually grant —
+        // the intersection above, not the frozen issuance-time set: after an
+        // admin narrows the entry, a client echoing the scope its last
+        // refresh response returned must still pass (RFC 6749 §6 lets the
+        // refresh request repeat the granted scope).
+        if let Some(scope) = req.scope.as_deref() {
+            let requested = crate::mcp_metadata::normalized_scope_tokens(scope);
+            if requested != intersection {
+                return Ok(token_grant_error(
+                    "invalid_scope",
+                    "the refresh grant cannot change the granted scope set; restart authorization for a different scope",
+                ));
+            }
+        }
+        let scope_wire_value = intersection.join(" ");
+
+        // Failable inputs BEFORE the rotation commits, mirroring the
+        // exchange path's ordering: the signing key lives in PostgreSQL
+        // while the rotation commits to Redis — fetching it afterwards
+        // would strand a committed rotation (the new refresh token never
+        // delivered, the old one already successor-marked; the client's
+        // standard 5xx retry then trips reuse detection and kills the
+        // family for a transient, unrelated-store failure).
+        let active_key = fetch_active_signing_key(state, realm_id).await?;
+
+        let binding = RefreshBinding {
+            realm_id: family.realm_id.clone(),
+            client_app_id: family.client_app_id,
+            audience: family_audience,
+            mcp_token_generation: entry.generation,
+        };
+        let rotation = match token_service
+            .refresh_external_mcp(refresh_token, &current, &family, &binding)
+            .await
+        {
+            Ok(rotation) => rotation,
+            Err(RefreshError::Invalid) | Err(RefreshError::ReuseDetected) => {
+                tracing::warn!(realm_id = %realm_id, client_id = %request_client_id, ip = %ip, "External MCP refresh rejected");
+                return Ok(token_grant_error(
+                    "invalid_grant",
+                    "refresh token is invalid, expired, or revoked",
+                ));
+            }
+        };
+
+        // The new access credential is the audience-bound JWT; no opaque
+        // access record is created or consulted. Signing itself is
+        // in-process (the only remaining post-rotation failure surface).
+        let claims = crate::external_token::build_external_access_claims(
+            realm_id,
+            request_client_id,
+            &current.user_id,
+            &binding.audience,
+            &scope_wire_value,
+            &origin,
+            chrono::Utc::now().timestamp(),
+        );
+        let access_token = crate::external_token::issue_external_access_token(claims, &active_key)?;
+
+        Ok(mcp_token_response(&McpTokenResponse {
+            access_token,
+            refresh_token: rotation.refresh_token,
+            token_type: "Bearer".to_string(),
+            expires_in: BROWSER_ACCESS_TOKEN_TTL_SECONDS,
+            refresh_expires_in: rotation.refresh_expires_in,
+            scope: scope_wire_value,
+        }))
     }
 }
 

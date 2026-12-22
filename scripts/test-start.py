@@ -163,7 +163,8 @@ def _start_pgdog() -> bool:
             docker.rm_container("cas-test-pgdog")
 
     # Create PgDog configuration
-    # Note: PgDog connects to PostgreSQL via localhost:15433 (host.docker.internal on Windows/Mac)
+    # Note: PgDog connects to PostgreSQL container-to-container on the shared
+    # cas-test-network (name DNS), so no host hairpin NAT is involved.
     #
     # Tuning rationale:
     # - pooler_mode = "transaction": releases server connections between transactions,
@@ -184,8 +185,8 @@ healthcheck_interval = 10000
 
 [[databases]]
 name = "postgres"
-host = "host.docker.internal"
-port = 15433
+host = "cas-test-postgres"
+port = 5432
 database_name = "postgres"
 user = "postgres"
 password = "postgres"
@@ -203,17 +204,13 @@ pool_size = 64
 min_pool_size = 2
 """
 
-    # Create Docker network if it doesn't exist
-    subprocess.run(
-        ["docker", "network", "create", "cas-test-network"],
-        capture_output=True,
-    )
-
     bootstrap_cmd = _build_pgdog_bootstrap_command(pgdog_config, users_config)
     if not docker.run_detached(
         [
             "--name",
             "cas-test-pgdog",
+            "--network",
+            "cas-test-network",
             "--memory=512m",
             "--restart=unless-stopped",
             "--log-opt",
@@ -244,7 +241,7 @@ min_pool_size = 2
             "cas-test-postgres",
             [
                 "psql",
-                "postgresql://postgres:postgres@host.docker.internal:16432/postgres?sslmode=disable",
+                "postgresql://postgres:postgres@cas-test-pgdog:6432/postgres?sslmode=disable",
                 "-c",
                 "select 1",
             ],
@@ -273,13 +270,21 @@ def main() -> int:
     if docker.container_exists("cas-test-postgres"):
         docker.rm_container("cas-test-postgres")
 
-    # Note: Not using custom Docker network on Windows for compatibility
-    # Containers will communicate via localhost port mappings instead
+    # Containers address each other by name on this user-defined network
+    # (PgDog -> cas-test-postgres). This avoids hairpin NAT through the
+    # host gateway (host.docker.internal:<published port>), which hardened
+    # host firewalls silently drop and which stalls the readiness probes.
+    subprocess.run(
+        ["docker", "network", "create", "cas-test-network"],
+        capture_output=True,
+    )
 
     if not docker.run_detached(
         [
             "--name",
             "cas-test-postgres",
+            "--network",
+            "cas-test-network",
             "--memory=1g",
             "--shm-size=512m",
             "--restart=unless-stopped",
@@ -383,7 +388,7 @@ END $$;"""
         "cas-test-postgres",
         [
             "psql",
-            "postgresql://postgres:postgres@host.docker.internal:16432/postgres?sslmode=disable",
+            "postgresql://postgres:postgres@cas-test-pgdog:6432/postgres?sslmode=disable",
             "-c",
             "select 1",
         ],

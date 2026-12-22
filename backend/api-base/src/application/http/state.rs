@@ -383,4 +383,17 @@ pub struct AppState {
     /// conflict check, and the OIDC third-party claim read. Direct AppState
     /// field — same pattern as webhook_outbound.
     pub user_attribute_service: std::sync::Arc<AppUserAttributeService>,
+
+    /// External MCP resource whitelist + per-user grant memory. Concrete
+    /// infra type — same pattern as `custom_domain_mapping_repo` — shared
+    /// by the api-oauth authorize/token/consent/probe faces and the
+    /// api-admin CRUD face.
+    pub external_mcp_resource_repo:
+        Arc<herald_core::infrastructure::mcp_resources::PostgresExternalMcpResourceRepository>,
+
+    /// CIMD metadata fetcher. Trait object so scenario tests replace it
+    /// with a stub via the private-AppState override — same injection
+    /// pattern as `ldap_authenticator`.
+    pub cimd_metadata_fetcher:
+        std::sync::Arc<dyn herald_core::domain::client::cimd::CimdMetadataFetcher>,
 }

@@ -4,6 +4,8 @@ pub mod services;
 pub mod validation;
 pub mod value_objects;
 
+pub mod cimd;
+
 use crate::client_api_keys::constants::ADMIN_API_CLIENT_ID;
 
 pub use entities::ClientApp;
@@ -25,6 +27,48 @@ pub const MCP_CLIENT_ID: &str = "herald-mcp";
 /// through here so the two can never disagree about the client class.
 pub fn is_mcp_client(client_id: &str) -> bool {
     client_id == MCP_CLIENT_ID
+}
+
+/// Whether a client_id is a CIMD self-asserted https identity: a
+/// well-formed https URL with a host and no userinfo, query or fragment,
+/// within the size bound. Registered client ids are `[A-Za-z0-9-_.]{3,36}`
+/// — the character sets cannot collide with an `https://` URL, so the two
+/// client classes stay unambiguous. Shape only: the metadata document
+/// itself is validated at authorize time.
+pub fn is_cimd_client_id(client_id: &str) -> bool {
+    if client_id.len() > crate::security_constants::CIMD_CLIENT_ID_MAX_BYTES {
+        return false;
+    }
+    url::Url::parse(client_id).is_ok_and(|url| https_url_shape_violation(&url).is_none())
+}
+
+/// The https-URL hygiene CIMD identities and external MCP resource URIs
+/// both enforce: https scheme, non-empty host, no userinfo, no query, no
+/// fragment. The byte cap and the error face stay with each caller — this
+/// is the shared sub-checks so the rule cannot drift between the CIMD
+/// client_id gate and the admin whitelist validator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpsUrlShapeViolation {
+    NotHttps,
+    NoHost,
+    HasUserInfo,
+    HasQueryOrFragment,
+}
+
+pub fn https_url_shape_violation(url: &url::Url) -> Option<HttpsUrlShapeViolation> {
+    if url.scheme() != "https" {
+        return Some(HttpsUrlShapeViolation::NotHttps);
+    }
+    if url.host_str().is_none_or(|host| host.is_empty()) {
+        return Some(HttpsUrlShapeViolation::NoHost);
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Some(HttpsUrlShapeViolation::HasUserInfo);
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Some(HttpsUrlShapeViolation::HasQueryOrFragment);
+    }
+    None
 }
 
 /// The canonical per-realm MCP resource URI (RFC 8707 audience): the exact

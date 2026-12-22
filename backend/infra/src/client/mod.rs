@@ -2,6 +2,8 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
 use std::sync::Arc;
 use uuid::Uuid;
 
+pub mod cimd_fetcher;
+
 use herald_domain::client::{
     MCP_CLIENT_ID,
     entities::ClientApp,
@@ -431,20 +433,33 @@ impl ClientRepository for PostgresClientRepository {
 /// when the driver exposes it, constraint-name/duplicate-key message
 /// fallback otherwise.
 fn unique_violation_or(error: sea_orm::DbErr, constraint: &str) -> CoreError {
-    let runtime = match &error {
-        sea_orm::DbErr::Query(r) | sea_orm::DbErr::Exec(r) | sea_orm::DbErr::Conn(r) => r,
+    match &error {
+        sea_orm::DbErr::Query(_) | sea_orm::DbErr::Exec(_) | sea_orm::DbErr::Conn(_) => {}
         _ => return CoreError::from(error),
     };
-    let is_unique = match runtime {
-        sea_orm::RuntimeErr::SqlxError(sqlx::error::Error::Database(db)) => {
-            db.code().as_deref() == Some("23505")
-        }
-        _ => false,
-    };
-    if is_unique || error.to_string().contains(constraint) {
+    if is_unique_constraint_violation(&error, constraint) {
         return CoreError::Conflict(
             "A client app with this client_id already exists in the realm".to_string(),
         );
     }
     CoreError::from(error)
+}
+
+/// Detect a SQLSTATE-23505 unique-constraint violation: the driver-exposed
+/// error code when available, the constraint-name/duplicate-key message
+/// fallback otherwise. Shared by the repositories that map a duplicate
+/// insert to their own Conflict face (client apps, external MCP resources).
+pub(crate) fn is_unique_constraint_violation(error: &sea_orm::DbErr, constraint: &str) -> bool {
+    let sqlstate_hit = match error {
+        sea_orm::DbErr::Query(runtime)
+        | sea_orm::DbErr::Exec(runtime)
+        | sea_orm::DbErr::Conn(runtime) => match runtime {
+            sea_orm::RuntimeErr::SqlxError(sqlx::error::Error::Database(db)) => {
+                db.code().as_deref() == Some("23505")
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    sqlstate_hit || error.to_string().contains(constraint)
 }

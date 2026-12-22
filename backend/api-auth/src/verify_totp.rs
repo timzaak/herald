@@ -615,8 +615,12 @@ pub async fn handle_verify_totp(
                 ApiError::internal("Redis operation error".to_string())
             })?;
 
-        let redirect_to =
-            crate::oauth_oidc::append_code_and_state(redirect_uri, &auth_code, state_param);
+        let redirect_to = crate::oauth_oidc::append_code_and_state(
+            redirect_uri,
+            &auth_code,
+            state_param,
+            crate::oauth_oidc::state_iss(&state_data),
+        );
 
         tracing::debug!("OAuth authorization code generated via TOTP verification");
 

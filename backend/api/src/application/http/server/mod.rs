@@ -919,6 +919,15 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
+        // External MCP resource whitelist management (tag = "mcp-resources")
+        // — same session-derived realm; per-handler permission checks use
+        // settings.view / settings.manage.
+        .nest(
+            "/api/mcp-resources",
+            herald_api_admin::mcp_resources::router()
+                .layer(axum::middleware::from_fn(require_admin_console_token))
+                .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
+        )
         .nest("/api/roles", admin_routes)
         // Personal center routes (tag = "user") - no realmId in prefix.
         // Includes the self-service consent endpoints: the realm is pinned by

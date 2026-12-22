@@ -16,6 +16,8 @@ pub mod device_code_helpers;
 pub mod email_config_helpers;
 #[cfg(test)]
 pub mod iap_mocks;
+#[cfg(test)]
+pub mod mcp_external_helpers;
 // MCP OAuth chain helpers (authorize -> login -> token, refresh grant, browser
 // refresh probe). Imported explicitly by the MCP scenario tests, mirroring the
 // `oauth_pkce_helpers` pattern.

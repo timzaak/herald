@@ -21,6 +21,7 @@ pub mod custom_domain;
 pub mod dashboard;
 pub mod ldap;
 pub mod legal;
+pub mod mcp_resources;
 pub mod oauth;
 pub mod oidc_signing_key;
 pub mod organization;
@@ -46,6 +47,7 @@ pub mod webhook;
 pub use audit::PostgresAuditEventRepository;
 pub use custom_domain::PostgresCustomDomainMappingRepository;
 pub use dashboard::PostgresDashboardRepository;
+pub use mcp_resources::PostgresExternalMcpResourceRepository;
 pub use realm_config::PostgresRealmConfigRepository;
 pub use user::{
     PostgresAdminUserRepository, PostgresRolePolicyRepository, PostgresUserRepository,

@@ -11,8 +11,9 @@ use crate::redis::RedisConnectionManager;
 use herald_domain::authentication::{
     CredentialClass, CredentialScope,
     entities::{
-        BrowserAccessTokenData, BrowserRefreshTokenData, BrowserTokenSet, FamilyLifecycle,
-        ReauthResult, RefreshBinding, RefreshError, TargetOperation, UserSessionSummary,
+        BrowserAccessTokenData, BrowserRefreshTokenData, BrowserTokenSet, ExternalFamilyIssuance,
+        FamilyLifecycle, OpaqueRefreshRotation, ReauthResult, RefreshBinding, RefreshError,
+        TargetOperation, UserSessionSummary,
     },
     ports::BrowserTokenService,
 };
@@ -20,9 +21,13 @@ use herald_domain::client::entities::ClientApp;
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::user::entities::User;
 
-const BROWSER_ACCESS_TOKEN_TTL_SECONDS: u64 = 900;
+/// Per-realm OAuth access-token TTL for external MCP resources and for
+/// Herald's own MCP credentials alike (900s): external JWT `exp` aligns with
+/// the browser-token TTL so the "existing credential survives at most one
+/// short validity window after a revoke/disable" story has a single number
+/// everywhere.
+pub const BROWSER_ACCESS_TOKEN_TTL_SECONDS: u64 = 900;
 pub const REAUTH_TTL_SECONDS: u64 = 120;
-
 const AUTHENTICATION_FUNCTION_LIBRARY: &str = "herald_authentication";
 const AUTHENTICATION_FUNCTION_CODE: &str = r#"#!lua name=herald_authentication
 
@@ -30,10 +35,13 @@ local function revoke_family_data(family_key, client_key, user_key)
   local raw_family = redis.call('GET', family_key)
   if not raw_family then return end
   local family = cjson.decode(raw_family)
-  for _, digest in ipairs(family.access_digests) do
+  -- Digest lists are omitted from the family JSON when empty (cjson cannot
+  -- round-trip []), so tolerate their absence here — the loops are simply
+  -- no-ops for a family with nothing recorded in a list.
+  for _, digest in ipairs(family.access_digests or {}) do
     redis.call('DEL', 'bt:at:' .. digest)
   end
-  for _, digest in ipairs(family.refresh_digests) do
+  for _, digest in ipairs(family.refresh_digests or {}) do
     local key = 'bt:rt:' .. digest
     local raw = redis.call('GET', key)
     if raw then
@@ -90,6 +98,67 @@ end
 
 local function browser_token_revoke_family(keys, args)
   revoke_family_data(keys[1], keys[2], keys[3])
+  return 'OK'
+end
+
+-- External-resource family creation: writes the refresh token, family
+-- record and the two family indexes but NO `bt:at:` access record — the
+-- external credential is an RS256 JWT the api layer signs and returns;
+-- Herald itself never consumes it, so it must not be lookup-able on the
+-- opaque-token path (audience isolation by construction).
+-- keys: [1]=bt:rt:{digest}, [2]=bt:fam:{familyId},
+--       [3]=bt:client_fams:{clientAppId}, [4]=bt:user_fams:{userId}
+-- args: [1]=refreshTtl, [2]=refreshJson, [3]=familyJson, [4]=familyId
+local function browser_token_create_family_external(keys, args)
+  redis.call('SETEX', keys[1], args[1], args[2])
+  redis.call('SETEX', keys[2], args[1], args[3])
+  redis.call('SADD', keys[3], args[4])
+  redis.call('SADD', keys[4], args[4])
+  return 'OK'
+end
+
+-- External-resource refresh rotation: the atomic binding checks of
+-- browser_token_refresh_mcp (class/realm/client/audience/generation)
+-- minus the access-token write and the access_digests insert — there is
+-- no opaque access record to create or track. Reuse detection and family
+-- revocation behave exactly like the sibling functions.
+-- keys: [1]=old bt:rt, [2]=bt:fam, [3]=new bt:rt,
+--       [4]=bt:client_fams, [5]=bt:user_fams
+-- args: [1]=nowTs, [2]=newRefreshDigest, [3]=refreshJson, [4]=remainingTtl,
+--       [5]=realmId, [6]=clientAppId, [7]=audience, [8]=generation
+local function browser_token_refresh_mcp_external(keys, args)
+  local raw = redis.call('GET', keys[1])
+  if not raw then return 'INVALID' end
+  local current = cjson.decode(raw)
+  local raw_family = redis.call('GET', keys[2])
+  if not raw_family then return 'INVALID' end
+  local family = cjson.decode(raw_family)
+  if current.successor_digest ~= cjson.null then
+    revoke_family_data(keys[2], keys[4], keys[5])
+    return 'REUSE'
+  end
+  if current.revoked or family.revoked or tonumber(args[1]) >= family.absolute_expires_at_ts then
+    return 'INVALID'
+  end
+  if family.credential_class ~= 'mcp' then return 'INVALID' end
+  if family.realm_id ~= args[5] then return 'INVALID' end
+  if family.client_app_id ~= args[6] then return 'INVALID' end
+  if family.audience == cjson.null or family.audience == nil then return 'INVALID' end
+  if family.audience ~= args[7] then return 'INVALID' end
+  if family.mcp_token_generation == cjson.null or family.mcp_token_generation == nil
+      or tonumber(family.mcp_token_generation) ~= tonumber(args[8]) then
+    return 'INVALID'
+  end
+
+  current.successor_digest = args[2]
+  current.revoked = true
+  if redis.call('TTL', keys[1]) <= 0 or redis.call('TTL', keys[2]) <= 0 then
+    return 'INVALID'
+  end
+  redis.call('SET', keys[1], cjson.encode(current), 'KEEPTTL')
+  redis.call('SETEX', keys[3], args[4], args[3])
+  table.insert(family.refresh_digests, args[2])
+  redis.call('SET', keys[2], cjson.encode(family), 'KEEPTTL')
   return 'OK'
 end
 
@@ -159,6 +228,8 @@ redis.register_function('browser_token_create_family', browser_token_create_fami
 redis.register_function('browser_token_refresh', browser_token_refresh)
 redis.register_function('browser_token_revoke_family', browser_token_revoke_family)
 redis.register_function('browser_token_refresh_mcp', browser_token_refresh_mcp)
+redis.register_function('browser_token_create_family_external', browser_token_create_family_external)
+redis.register_function('browser_token_refresh_mcp_external', browser_token_refresh_mcp_external)
 redis.register_function('reauth_consume', reauth_consume)
 "#;
 
@@ -206,6 +277,26 @@ pub struct McpFamilyContext {
     pub audience: Option<String>,
     pub mcp_token_generation: Option<i64>,
     pub allowed_scopes: HashSet<CredentialScope>,
+    /// True exactly for external-resource families (issued by
+    /// `create_external_mcp_token_family`): JWT-only access credentials,
+    /// entry-whitelisted audience, refresh rechecks the entry state.
+    pub external_family: bool,
+    /// External-resource families only: the sorted, deduped scope set the
+    /// family was issued with. `None`/empty = a scope-less external family
+    /// (the `external_family` flag carries the class distinction; a scope
+    /// list alone cannot, because an empty list is legitimate).
+    pub external_scopes: Option<Vec<String>>,
+    /// Registered-client MCP families only: the client_app
+    /// `mcp_token_generation` at issuance (so an own-canonical external
+    /// client disable-re-enable cannot revive families). `None` for CIMD
+    /// families (no client row → no client generation) and browser
+    /// families.
+    pub client_generation: Option<i64>,
+    /// Own-canonical CIMD families only: the https client identity, so the
+    /// rotation path can restore it onto the refreshed access record — the
+    /// `/mcp` middleware resolves the client identity from there (no
+    /// client_app row exists to consult).
+    pub cimd_client_id: Option<String>,
 }
 
 pub struct RedisReauthStore {
@@ -299,6 +390,7 @@ struct BrowserTokenFamilyData {
     /// Carries `CredentialScope::Openid` when the exchange that created this
     /// family requested `openid`; copied onto every refreshed access token
     /// via `allowed_scopes`.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     allowed_scopes: HashSet<CredentialScope>,
     /// RFC 8707 audience; `Some` only on `CredentialClass::Mcp` families.
     /// `#[serde(default)]`: families written before the MCP layer carry no
@@ -310,10 +402,46 @@ struct BrowserTokenFamilyData {
     /// was disabled and every credential of this family is dead.
     #[serde(default)]
     mcp_token_generation: Option<i64>,
+    /// True exactly for external-resource families. The rotation Lua
+    /// re-encodes this record through cjson, and cjson cannot round-trip
+    /// empty JSON arrays (`[]` comes back as `{}`) — so every collection
+    /// below is omitted when empty and defaulted when absent, and the
+    /// external class distinction rides this bool instead of
+    /// `external_scopes`'s presence (a scope-less external family is
+    /// legitimate).
+    #[serde(default, skip_serializing_if = "is_false")]
+    external_family: bool,
+    /// External-resource families: the sorted, deduped scope set issued to
+    /// the family. Absent = browser/own-canonical families, or a scope-less
+    /// external family (distinguished by `external_family`).
+    #[serde(default, skip_serializing_if = "scope_list_empty")]
+    external_scopes: Option<Vec<String>>,
+    /// Registered-client MCP families: the client_app generation at
+    /// issuance. `#[serde(default)]` per the same back-compat rule.
+    #[serde(default)]
+    client_generation: Option<i64>,
+    /// CIMD https client identity, carried by own-canonical CIMD families
+    /// so the rotation path can restore it onto every refreshed access
+    /// record: the identity lives nowhere else once the creation-time
+    /// access token expires (no client_app row, and the refresh record
+    /// never held it). `#[serde(default)]`: families written before the field
+    /// existed carry no key and must keep parsing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cimd_client_id: Option<String>,
     absolute_expires_at_ts: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     access_digests: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     refresh_digests: Vec<String>,
     revoked: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn scope_list_empty(value: &Option<Vec<String>>) -> bool {
+    value.as_ref().is_none_or(|scopes| scopes.is_empty())
 }
 
 // Session metadata index payload, stored at `bt:meta:{familyId}`. Written at
@@ -495,6 +623,9 @@ impl RedisBrowserTokenService {
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
+            // CIMD client identities ride only the external/CIMD family
+            // creators below; every registered-client family has none.
+            None,
         )
         .await
     }
@@ -512,6 +643,7 @@ impl RedisBrowserTokenService {
         client_app_name: Option<String>,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        cimd_client_id: Option<String>,
     ) -> Result<BrowserTokenSet, CoreError> {
         let now = Utc::now();
         let family_id = Uuid::now_v7();
@@ -535,6 +667,7 @@ impl RedisBrowserTokenService {
             allowed_scopes: allowed_scopes.clone(),
             audience: audience.clone(),
             mcp_token_generation,
+            cimd_client_id: cimd_client_id.clone(),
             expires_at: access_expires_at,
         };
         let refresh_data = BrowserRefreshTokenData {
@@ -556,6 +689,10 @@ impl RedisBrowserTokenService {
             allowed_scopes,
             audience,
             mcp_token_generation,
+            external_family: false,
+            external_scopes: None,
+            client_generation: None,
+            cimd_client_id,
             absolute_expires_at_ts: absolute_expires_at.timestamp(),
             access_digests: vec![access_digest.clone()],
             refresh_digests: vec![refresh_digest.clone()],
@@ -598,21 +735,14 @@ impl RedisBrowserTokenService {
         // for session listing. A failure here must not break login (which would
         // orphan the just-created family on caller retry) — listing tolerates
         // missing meta (legacy families → None fields).
-        if let Err(error) = connection
-            .set_ex::<_, _, ()>(
-                Self::family_meta_key(family_id),
-                serde_json::to_string(&meta)?,
-                refresh_absolute_ttl_seconds,
-            )
-            .await
-        {
-            tracing::warn!(
-                %error,
-                family_id = %family_id,
-                "Failed to write browser token family session metadata; \
-                 login proceeds with missing meta"
-            );
-        }
+        Self::write_family_meta_best_effort(
+            &mut connection,
+            family_id,
+            &meta,
+            refresh_absolute_ttl_seconds,
+            "browser token family",
+        )
+        .await?;
 
         Ok(BrowserTokenSet {
             access_token,
@@ -621,6 +751,35 @@ impl RedisBrowserTokenService {
             refresh_expires_in: refresh_absolute_ttl_seconds,
             token_type: "Bearer".to_string(),
         })
+    }
+
+    /// Best-effort session-metadata write shared by both family creators:
+    /// the family record is already committed (FCALL returned OK) and is
+    /// authoritative for auth; a meta failure only degrades session listing
+    /// (legacy families → None fields), never the issuance itself.
+    async fn write_family_meta_best_effort(
+        connection: &mut redis::aio::ConnectionManager,
+        family_id: Uuid,
+        meta: &BrowserTokenFamilyMeta,
+        ttl_seconds: u64,
+        family_kind: &str,
+    ) -> Result<(), CoreError> {
+        if let Err(error) = connection
+            .set_ex::<_, _, ()>(
+                Self::family_meta_key(family_id),
+                serde_json::to_string(meta)?,
+                ttl_seconds,
+            )
+            .await
+        {
+            tracing::warn!(
+                %error,
+                family_id = %family_id,
+                "Failed to write {family_kind} session metadata; \
+                 issuance proceeds with missing meta"
+            );
+        }
+        Ok(())
     }
 
     /// Mint the browser-token family for the OAuth authorization-code
@@ -658,6 +817,7 @@ impl RedisBrowserTokenService {
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
+            None,
         )
         .await
     }
@@ -667,15 +827,10 @@ impl RedisBrowserTokenService {
     /// bound to the canonical MCP resource (`audience`) and to the client's
     /// current `mcp_token_generation`; both ride on the family and every
     /// access token refreshed from it.
-    pub async fn create_mcp_token_family(
-        &self,
-        user: &User,
-        client_app: &ClientApp,
-        audience: &str,
-        scopes: HashSet<CredentialScope>,
-        user_agent: Option<String>,
-        client_ip: Option<String>,
-    ) -> Result<BrowserTokenSet, CoreError> {
+    /// MCP families carry only the four read scopes — the whitelist both
+    /// the registered-client and the CIMD family creators enforce, so the
+    /// preset and CIMD paths can never diverge on what they accept.
+    fn ensure_mcp_only_scopes(scopes: &HashSet<CredentialScope>) -> Result<(), CoreError> {
         if scopes.iter().any(|scope| {
             !matches!(
                 scope,
@@ -689,6 +844,19 @@ impl RedisBrowserTokenService {
                 "MCP token families only carry the four mcp read scopes".to_string(),
             ));
         }
+        Ok(())
+    }
+
+    pub async fn create_mcp_token_family(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        audience: &str,
+        scopes: HashSet<CredentialScope>,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+    ) -> Result<BrowserTokenSet, CoreError> {
+        Self::ensure_mcp_only_scopes(&scopes)?;
         self.create_family(
             user.realm_id.clone(),
             user.id.to_string(),
@@ -701,6 +869,7 @@ impl RedisBrowserTokenService {
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
+            None,
         )
         .await
     }
@@ -787,6 +956,7 @@ impl RedisBrowserTokenService {
             },
             audience: family.audience,
             mcp_token_generation: family.mcp_token_generation,
+            cimd_client_id: None,
             expires_at: now
                 .checked_add_signed(Duration::seconds(access_ttl as i64))
                 .expect("TTL offsets are far inside the DateTime range"),
@@ -874,6 +1044,10 @@ impl RedisBrowserTokenService {
             audience: family.audience,
             mcp_token_generation: family.mcp_token_generation,
             allowed_scopes: family.allowed_scopes,
+            external_family: family.external_family,
+            external_scopes: family.external_scopes,
+            client_generation: family.client_generation,
+            cimd_client_id: family.cimd_client_id,
         }))
     }
 
@@ -935,6 +1109,12 @@ impl RedisBrowserTokenService {
             allowed_scopes: family.allowed_scopes.clone(),
             audience: Some(family_audience.clone()),
             mcp_token_generation: Some(family_generation),
+            // Restored from the family record: the CIMD identity lives on
+            // the family (written at creation), and the refreshed access
+            // token is what the /mcp middleware reads it from — dropping
+            // it here would 401 every refreshed CIMD credential (there is
+            // no client_app row to fall back to).
+            cimd_client_id: family.cimd_client_id.clone(),
             expires_at: now
                 .checked_add_signed(Duration::seconds(access_ttl as i64))
                 .expect("TTL offsets are far inside the DateTime range"),
@@ -980,6 +1160,246 @@ impl RedisBrowserTokenService {
                 expires_in: access_ttl,
                 refresh_expires_in: remaining as u64,
                 token_type: "Bearer".to_string(),
+            }),
+            "REUSE" => Err(RefreshError::ReuseDetected),
+            _ => Err(RefreshError::Invalid),
+        }
+    }
+
+    /// Mint the opaque own-canonical MCP family for a CIMD client.
+    /// Identical credential mechanics to [`Self::create_mcp_token_family`]
+    /// — opaque access token on `bt:at:`, audience = the realm's canonical
+    /// resource — except there is no `client_app` row: the family key uses
+    /// the deterministic derived UUID and the access record carries the
+    /// CIMD https identity so the `/mcp` middleware can resolve the client.
+    /// The generation slot is frozen at 0 (CIMD clients have no
+    /// administrable kill switch; their control points are user status and
+    /// the family lifecycle), and the refresh TTL matches the preset client.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_mcp_token_family_for(
+        &self,
+        user: &User,
+        client_app_id: Uuid,
+        client_name: Option<String>,
+        cimd_client_id: String,
+        audience: &str,
+        scopes: HashSet<CredentialScope>,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+    ) -> Result<BrowserTokenSet, CoreError> {
+        Self::ensure_mcp_only_scopes(&scopes)?;
+        self.create_family(
+            user.realm_id.clone(),
+            user.id.to_string(),
+            client_app_id,
+            CredentialClass::Mcp,
+            scopes,
+            Some(audience.to_string()),
+            // CIMD families carry no client generation: there is no row to
+            // disable, and refresh re-checks skip the client lookup.
+            Some(0),
+            // Matches `seed_mcp_client_app`'s refresh TTL so a CIMD
+            // long-lived session lives exactly as long as a preset-client
+            // one.
+            2_592_000,
+            client_name,
+            user_agent,
+            client_ip,
+            Some(cimd_client_id),
+        )
+        .await
+    }
+
+    /// Mint an external-resource token family: rotating opaque refresh side
+    /// exactly like every other family, but NO
+    /// `bt:at:` access record — the caller signs the RS256 JWT itself and
+    /// returns it to the external server, which verifies it locally against
+    /// JWKS. The family freezes the whitelist entry's `generation` (the
+    /// entry's kill switch) and, for registered clients, the client's
+    /// `mcp_token_generation` so a client disable-re-enable cannot revive
+    /// families. `external_scopes` rides the family so every refresh can
+    /// re-derive the intersection with the entry's current scopes.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_external_mcp_token_family(
+        &self,
+        user: &User,
+        client_app_id: Uuid,
+        client_name: Option<String>,
+        audience: &str,
+        external_scopes: Vec<String>,
+        entry_generation: i64,
+        client_generation: Option<i64>,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+    ) -> Result<ExternalFamilyIssuance, CoreError> {
+        let now = Utc::now();
+        let family_id = Uuid::now_v7();
+        // External families use the preset-client refresh TTL: the entry
+        // whitelist carries no per-entry TTL knob and CIMD clients already
+        // anchor to this value.
+        let refresh_absolute_ttl_seconds: u64 = 2_592_000;
+        let absolute_expires_at = now
+            .checked_add_signed(Duration::seconds(refresh_absolute_ttl_seconds as i64))
+            .expect("TTL offsets are far inside the DateTime range");
+        let refresh_token = Self::generate_token();
+        let refresh_digest = Self::token_digest(&refresh_token);
+
+        // Sorted + deduped once here so every later consumer (scope
+        // intersection, JWT scope string) sees one canonical order.
+        let mut scopes = external_scopes;
+        scopes.sort();
+        scopes.dedup();
+        let realm_id = user.realm_id.clone();
+        let user_id = user.id.to_string();
+        let refresh_data = BrowserRefreshTokenData {
+            realm_id: realm_id.clone(),
+            client_app_id,
+            user_id: user_id.clone(),
+            family_id,
+            successor_digest: None,
+            expires_at: absolute_expires_at,
+            absolute_expires_at,
+            revoked: false,
+        };
+        let family_data = BrowserTokenFamilyData {
+            family_id,
+            realm_id,
+            client_app_id,
+            user_id: user_id.clone(),
+            credential_class: CredentialClass::Mcp,
+            // Browser scopes are meaningless on an external family; the
+            // authoritative set lives in `external_scopes`.
+            allowed_scopes: HashSet::new(),
+            audience: Some(audience.to_string()),
+            mcp_token_generation: Some(entry_generation),
+            external_family: true,
+            external_scopes: Some(scopes),
+            client_generation,
+            // External families mint JWT access credentials (no bt:at:
+            // records, so no identity to restore at rotation) — the CIMD
+            // identity rides the JWT claims instead.
+            cimd_client_id: None,
+            absolute_expires_at_ts: absolute_expires_at.timestamp(),
+            // No opaque access records exist for this family — the JWT the
+            // caller mints is deliberately never written to Redis.
+            access_digests: Vec::new(),
+            refresh_digests: vec![refresh_digest.clone()],
+            revoked: false,
+        };
+
+        let mut connection = self.get_connection().await?;
+        let result: String = redis::cmd("FCALL")
+            .arg("browser_token_create_family_external")
+            .arg(4)
+            .arg(Self::token_key("rt", &refresh_digest))
+            .arg(Self::family_key(family_id))
+            .arg(Self::client_families_key(client_app_id))
+            .arg(Self::user_families_key(&user_id))
+            .arg(refresh_absolute_ttl_seconds)
+            .arg(serde_json::to_string(&refresh_data)?)
+            .arg(serde_json::to_string(&family_data)?)
+            .arg(family_id.to_string())
+            .query_async(&mut connection)
+            .await?;
+        if result != "OK" {
+            return Err(CoreError::InternalServerError(
+                "External MCP token family creation failed".to_string(),
+            ));
+        }
+
+        // Session metadata, best-effort — same contract as create_family:
+        // the family record is already committed and authoritative; a meta
+        // failure only degrades session listing.
+        let meta = BrowserTokenFamilyMeta {
+            client_app_name: client_name,
+            user_agent,
+            client_ip,
+            created_at: now.timestamp(),
+        };
+        Self::write_family_meta_best_effort(
+            &mut connection,
+            family_id,
+            &meta,
+            refresh_absolute_ttl_seconds,
+            "external MCP token family",
+        )
+        .await?;
+
+        Ok(ExternalFamilyIssuance {
+            refresh_token,
+            refresh_expires_in: refresh_absolute_ttl_seconds,
+        })
+    }
+
+    /// Rotate an external-resource family's refresh token. Atomic Lua
+    /// re-checks class/realm/client/audience/entry-generation and
+    /// rotates WITHOUT creating an access record; the caller mints the next
+    /// JWT from the scope intersection it computed. Reuse detection revokes
+    /// the family exactly like the opaque paths.
+    pub async fn refresh_external_mcp(
+        &self,
+        refresh_token: &str,
+        current: &BrowserRefreshTokenData,
+        family: &McpFamilyContext,
+        binding: &RefreshBinding,
+    ) -> Result<OpaqueRefreshRotation, RefreshError> {
+        let old_digest = Self::token_digest(refresh_token);
+        let old_key = Self::token_key("rt", &old_digest);
+        let mut connection = self.get_connection().await.map_err(|error| {
+            tracing::error!(%error, "External MCP token refresh could not connect to Redis");
+            RefreshError::Invalid
+        })?;
+        if family.credential_class != CredentialClass::Mcp {
+            return Err(RefreshError::Invalid);
+        }
+        if family.audience.is_none() || family.mcp_token_generation.is_none() {
+            return Err(RefreshError::Invalid);
+        }
+
+        let now = Utc::now();
+        let remaining = current
+            .absolute_expires_at
+            .signed_duration_since(now)
+            .num_seconds();
+        if remaining <= 0 {
+            return Err(RefreshError::Invalid);
+        }
+        let next_refresh_token = Self::generate_token();
+        let refresh_digest = Self::token_digest(&next_refresh_token);
+        let next_refresh_data = BrowserRefreshTokenData {
+            successor_digest: None,
+            expires_at: current.absolute_expires_at,
+            revoked: false,
+            ..current.clone()
+        };
+
+        let result: String = redis::cmd("FCALL")
+            .arg("browser_token_refresh_mcp_external")
+            .arg(5)
+            .arg(&old_key)
+            .arg(Self::family_key(current.family_id))
+            .arg(Self::token_key("rt", &refresh_digest))
+            .arg(Self::client_families_key(current.client_app_id))
+            .arg(Self::user_families_key(&current.user_id))
+            .arg(now.timestamp())
+            .arg(&refresh_digest)
+            .arg(serde_json::to_string(&next_refresh_data).map_err(|_| RefreshError::Invalid)?)
+            .arg(remaining)
+            .arg(&binding.realm_id)
+            .arg(binding.client_app_id.to_string())
+            .arg(&binding.audience)
+            .arg(binding.mcp_token_generation.to_string())
+            .query_async(&mut connection)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "External MCP token rotation function failed");
+                RefreshError::Invalid
+            })?;
+
+        match result.as_str() {
+            "OK" => Ok(OpaqueRefreshRotation {
+                refresh_token: next_refresh_token,
+                refresh_expires_in: remaining as u64,
             }),
             "REUSE" => Err(RefreshError::ReuseDetected),
             _ => Err(RefreshError::Invalid),
@@ -1045,6 +1465,7 @@ impl BrowserTokenService for RedisBrowserTokenService {
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
+            None,
         )
         .await
     }
@@ -1073,6 +1494,7 @@ impl BrowserTokenService for RedisBrowserTokenService {
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
+            None,
         )
         .await
     }
@@ -1396,6 +1818,7 @@ mod browser_token_tests {
                 Some("Test Client App".to_string()),
                 Some("test-user-agent/1.0".to_string()),
                 Some("203.0.113.7".to_string()),
+                None,
             )
             .await
             .expect("test token family should be created")
@@ -1445,6 +1868,7 @@ mod browser_token_tests {
                 Some("First-Party App".to_string()),
                 Some("test-user-agent/1.0".to_string()),
                 Some("203.0.113.7".to_string()),
+                None,
             )
             .await
             .expect("first-party token family should be created");
@@ -1558,6 +1982,7 @@ mod browser_token_tests {
                 Some("Test Client App".to_string()),
                 user_agent,
                 client_ip,
+                None,
             )
             .await
             .expect("test token family should be created");

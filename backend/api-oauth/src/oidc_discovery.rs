@@ -134,10 +134,9 @@ pub async fn oidc_discovery(
         token_endpoint: format!("{issuer}/token"),
         userinfo_endpoint: format!("{issuer}/userinfo"),
         jwks_uri: format!("{issuer}/.well-known/jwks.json"),
-        // Scopes with semantics: `openid` (OIDC flows) and the four MCP
-        // self-face tokens; other tokens are carried verbatim and ignored,
-        // so the advertised list stays honest.
-        scopes_supported: crate::mcp_metadata::openid_plus_mcp_scopes(),
+        // Same single-source union as the AS metadata; other tokens are
+        // carried verbatim and ignored, so the advertised list stays honest.
+        scopes_supported: crate::mcp_metadata::advertised_scopes(&state, &realm_id).await?,
         response_types_supported: vec!["code".to_string()],
         grant_types_supported: vec![
             "authorization_code".to_string(),

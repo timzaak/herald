@@ -12,6 +12,7 @@
 pub mod apple_native;
 pub mod authorize;
 pub mod callback;
+pub mod cimd;
 pub mod config;
 pub mod consent;
 pub mod device_authorize;
@@ -19,6 +20,7 @@ pub mod device_confirm;
 pub mod device_functions;
 pub mod device_token;
 pub mod device_verify;
+pub mod external_token;
 pub mod google_one_tap;
 pub mod helper;
 pub mod login;

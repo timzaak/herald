@@ -1,6 +1,3 @@
-// =============================================================================
-// OAuth PKCE Scenario Tests
-// =============================================================================
 //
 // Scenario tests for the OAuth 2.1 Authorization Code + PKCE flow covering
 // third-party SPA integration. Tests exercise authorize -> login -> token
@@ -15,7 +12,6 @@
 // - US-RU-008: Access third-party app
 // - US-RU-010: Jump from third-party app to login (incl. TOTP)
 //
-// =============================================================================
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_user, enable_totp_for_session, generate_totp_code,
@@ -100,10 +96,6 @@ async fn enable_totp_for_user(
         .await
         .0
 }
-
-// =============================================================================
-// Test 1: Full Authorization Code + PKCE flow
-// =============================================================================
 
 // User Story: US-TP-001 (Authorization Code + PKCE), US-TP-015 (SPA SSO), US-TP-016 (Token exchange), US-RU-008 (Access third-party app)
 // Covers: US-TP-001 acceptance criteria scenarios 1-3, US-TP-015 scenarios 1-3, US-TP-016 scenario 1, US-RU-008 scenario 1
@@ -276,10 +268,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     );
 }
 
-// =============================================================================
-// Test 2: TOTP + OAuth flow
-// =============================================================================
-
 // User Story: US-RU-010 (Jump from third-party app to login including TOTP), US-TP-001
 // Covers: US-RU-010 scenario 2, US-TP-001 scenario 2 (with TOTP)
 
@@ -449,10 +437,6 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     assert_eq!(token_json["token_type"].as_str(), Some("Bearer"));
 }
 
-// =============================================================================
-// Test 3: Normal login regression
-// =============================================================================
-
 // User Story: Regression test -- normal login flow completely unaffected by OAuth changes
 // Covers: Dev slot handoff constraint: "normal login flow completely unaffected"
 
@@ -522,10 +506,6 @@ async fn test_scenario_oauth_pkce_normal_login_regression(ctx: &mut SchemaTestCo
         "userId should match"
     );
 }
-
-// =============================================================================
-// Test 4: Authorization code replay rejection
-// =============================================================================
 
 // User Story: US-TP-001 (scenario 4), US-TP-006 (scenario 4), US-TP-016 (scenario 5)
 // Covers: US-TP-001 acceptance criteria scenario 4, US-TP-006 scenario 4, US-TP-016 scenario 5
@@ -630,10 +610,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
     );
 }
 
-// =============================================================================
-// Test 5: PKCE verification failure (verifier mismatch)
-// =============================================================================
-
 // User Story: US-TP-001 (scenario 6), US-TP-016 (scenario 2)
 // Covers: US-TP-001 acceptance criteria scenario 6, US-TP-016 scenario 2
 
@@ -732,10 +708,6 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
     );
 }
 
-// =============================================================================
-// Test 6: State mismatch / missing state
-// =============================================================================
-
 // User Story: US-TP-001 (scenario 7)
 // Covers: US-TP-001 acceptance criteria scenario 7
 
@@ -810,10 +782,6 @@ async fn test_scenario_oauth_pkce_state_mismatch_rejected(ctx: &mut SchemaTestCo
     );
 }
 
-// =============================================================================
-// Test 7: Redirect URI not whitelisted
-// =============================================================================
-
 // User Story: US-TP-001 (scenario 8), US-TP-008 (scenario 6)
 // Covers: US-TP-001 acceptance criteria scenario 8, US-TP-008 scenario 6
 
@@ -872,10 +840,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_not_whitelisted_rejected(
         error_msg
     );
 }
-
-// =============================================================================
-// Test 8: Redirect URI prefix bypass rejected
-// =============================================================================
 
 // User Story: US-TP-001 (scenario 9)
 // Covers: US-TP-001 acceptance criteria scenario 9 (exact match, no prefix matching)
@@ -942,10 +906,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_prefix_bypass_rejected(ctx: &mut 
     );
 }
 
-// =============================================================================
-// Test 9: Unsupported code_challenge_method rejected
-// =============================================================================
-
 // User Story: US-TP-001 (scenario 1 -- only S256 supported)
 // Covers: US-TP-001 acceptance criteria scenario 1 (only S256 code_challenge_method supported)
 
@@ -1005,10 +965,6 @@ async fn test_scenario_oauth_pkce_unsupported_challenge_method_rejected(
         error_msg
     );
 }
-
-// =============================================================================
-// Test 10: response_type=token rejected
-// =============================================================================
 
 // User Story: US-TP-001 (Implicit Flow replaced by Authorization Code + PKCE)
 // Covers: Design constraint -- response_type=token must be rejected as Implicit Flow is removed
@@ -1073,10 +1029,6 @@ async fn test_scenario_oauth_pkce_response_type_token_rejected(ctx: &mut SchemaT
         error_msg
     );
 }
-
-// =============================================================================
-// Test 11: Client_id / redirect_uri mismatch at token endpoint
-// =============================================================================
 
 // User Story: US-TP-016 (scenarios 3-4)
 // Covers: US-TP-016 acceptance criteria scenarios 3, 4
@@ -1248,10 +1200,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
         error_msg2
     );
 }
-
-// =============================================================================
-// Test 12: Authorization code expiry rejected
-// =============================================================================
 
 // User Story: US-TP-001 (scenario 5)
 // Covers: US-TP-001 acceptance criteria scenario 5
@@ -1444,17 +1392,12 @@ async fn test_scenario_oauth_pkce_oversized_state_and_challenge_rejected(
     assert_eq!(response.status(), axum::http::StatusCode::FOUND);
 }
 
-// =============================================================================
-// MCP resource/scope scenarios (discovery, registration, authorize/token,
-// V2 five-login-entrance preservation)
-// =============================================================================
 //
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // (agent 客户端经浏览器授权接入 Herald：PRM/AS 发现 → 受控注册取得
 // client_id → authorize(resource/scope/PKCE) → 登录 → code → token)。
 // 每个 WHY 注释说明被防住的回归；断言面向状态码/错误码/头/集合，不做
 // 仅 200 的弱断言。
-// =============================================================================
 
 /// The MCP client's canonical loopback callback used by the V2 chains: an
 /// arbitrary port on the registered 127.0.0.1 template (RFC 8252 §7.3
@@ -1608,10 +1551,6 @@ async fn mcp_password_login_to_code(
     (code, code_verifier)
 }
 
-// -----------------------------------------------------------------------------
-// Test 13: RFC 9728 PRM + RFC 8414 AS metadata + OIDC capability sharing
-// -----------------------------------------------------------------------------
-
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the discovery entry points an MCP client hits first. WHY pin every
 // field: PRM/AS metadata is the machine-read bootstrap contract — a client
@@ -1624,7 +1563,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     let realm_id = ctx._realm_id.clone();
     let issuer = format!("http://localhost:8080/api/oauth/{realm_id}");
 
-    // --- PRM (RFC 9728) ---
     let prm_response = fetch_mcp_protected_resource_metadata(ctx, &realm_id).await;
     assert_eq!(prm_response.status(), StatusCode::OK, "PRM must be served");
     let prm: Value = response_json(prm_response).await;
@@ -1669,7 +1607,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     let unknown = fetch_mcp_protected_resource_metadata(ctx, "no-such-realm").await;
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 
-    // --- AS metadata (RFC 8414 path-insertion) ---
     let as_response = fetch_mcp_as_metadata(ctx, &realm_id).await;
     assert_eq!(
         as_response.status(),
@@ -1741,7 +1678,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     let unknown_as = fetch_mcp_as_metadata(ctx, "no-such-realm").await;
     assert_eq!(unknown_as.status(), StatusCode::NOT_FOUND);
 
-    // --- OIDC discovery (legacy append form) shares capabilities, no regress ---
     let oidc_response = fetch_oidc_discovery_document(ctx, &realm_id).await;
     assert_eq!(
         oidc_response.status(),
@@ -1797,10 +1733,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
         );
     }
 }
-
-// -----------------------------------------------------------------------------
-// Test 14: gated pass-through client registration (DEC-007)
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the pass-through DCR gate. WHY the gate matters: the endpoint hands
@@ -1985,10 +1917,6 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
     let resp = mcp_register_client(ctx, "no-such-realm", &valid, "application/json").await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
-
-// -----------------------------------------------------------------------------
-// Test 15: authorize MCP contract (resource/scope/loopback/state)
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the authorize gate for the MCP client. WHY each branch: the resource
@@ -2268,24 +2196,24 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         Some(&canonical),
     )
     .await;
+    // Unified eligibility: any valid client class may enter the resource
+    // flow — a manual (non-preset) client carrying a resource authorizes.
     assert_eq!(
         response.status(),
-        StatusCode::BAD_REQUEST,
-        "a non-MCP client must not request a resource"
+        StatusCode::FOUND,
+        "a manual client with a resource enters the MCP-class flow (DEC-004)"
     );
-    let error: Value = response_json(response).await;
+    let location = response
+        .headers()
+        .get(axum::http::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("authorize redirect location")
+        .to_string();
     assert!(
-        error["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("not supported")),
-        "rejection must say the resource parameter is unsupported for this client, got {error}"
+        location.starts_with(&format!("/{realm_id}/auth/consent?")),
+        "the manual client lands on the consent page, got: {location}"
     );
 }
-
-// -----------------------------------------------------------------------------
-// Test 16: token MCP contract (resource repeat, PKCE, replay, scope wire,
-// form encoding)
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the token-side MCP binding checks. WHY: the code's resource binding
@@ -2303,7 +2231,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // --- resource binding ---
     let (code, code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, Some("mcp:profile:read")).await;
 
@@ -2349,7 +2276,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "a mismatched resource must be invalid_target"
     );
 
-    // --- PKCE verifier mismatch → invalid_grant ---
     let (code, _code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, Some("mcp:profile:read")).await;
     let wrong_verifier = generate_code_verifier();
@@ -2371,7 +2297,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "a PKCE verifier mismatch must be invalid_grant on the MCP grant surface"
     );
 
-    // --- redirect binding mismatch → invalid_grant ---
     let (code, code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, Some("mcp:profile:read")).await;
     let response = oauth_token_exchange_with_resource(
@@ -2392,7 +2317,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "the code stays bound to its exact redirect URI (port included)"
     );
 
-    // --- success + scope echo (stable-sorted wire) ---
     // Deliberately unsorted request; the response must come back sorted.
     let (code, code_verifier) = mcp_password_login_to_code(
         ctx,
@@ -2420,7 +2344,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "the granted scope must be echoed in stable-sorted order"
     );
 
-    // --- code replay → rejected, no second token ---
     let response = oauth_token_exchange_with_resource(
         ctx,
         &realm_id,
@@ -2443,7 +2366,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "the MCP grant surface must answer replay with the RFC 6749 error body, got {error}"
     );
 
-    // --- absent scope at authorize defaults to the profile-read minimum ---
     let (code, code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, None).await;
     let response = oauth_token_exchange_with_resource(
@@ -2464,7 +2386,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "an absent MCP scope must normalize to the profile-read minimum"
     );
 
-    // --- explicit empty scope is the empty set (connect-and-list-tools) ---
     let (code, code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, Some("")).await;
     let response = oauth_token_exchange_with_resource(
@@ -2485,7 +2406,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "an explicitly empty MCP scope must grant the empty set, not the default"
     );
 
-    // --- RFC 6749 form-urlencoded equivalence ---
     let (code, code_verifier) = mcp_password_login_to_code(
         ctx,
         &realm_id,
@@ -2521,10 +2441,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
     );
     assert_eq!(cache_control.as_deref(), Some("no-store"));
 }
-
-// -----------------------------------------------------------------------------
-// Test 17: V2 — password entrance preserves resource and scope
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the main V2 chain (password login) must carry the authorize-time
@@ -2574,10 +2490,6 @@ async fn test_scenario_mcp_v2_password_login_preserves_resource_and_scope(
         "the authorized scope set must survive login and exchange unchanged"
     );
 }
-
-// -----------------------------------------------------------------------------
-// Test 18: V2 — TOTP entrance preserves resource and scope
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the TOTP second-factor handoff must not lose the pending MCP
@@ -2657,10 +2569,6 @@ async fn test_scenario_mcp_v2_totp_login_preserves_resource_and_scope(ctx: &mut 
     .await;
 }
 
-// -----------------------------------------------------------------------------
-// Test 19: V2 — LDAP entrance preserves resource and scope
-// -----------------------------------------------------------------------------
-
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the enterprise-directory entrance shares the downstream-OAuth code
 // builder; its state copy must include the MCP resource/scope exactly like
@@ -2734,10 +2642,6 @@ async fn test_scenario_mcp_v2_ldap_login_preserves_resource_and_scope(ctx: &mut 
     )
     .await;
 }
-
-// -----------------------------------------------------------------------------
-// Test 20: V2 — passkey entrance preserves resource and scope
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the WebAuthn first-factor entrance shares the same code builder;
@@ -2851,10 +2755,6 @@ async fn test_scenario_mcp_v2_passkey_login_preserves_resource_and_scope(
     )
     .await;
 }
-
-// -----------------------------------------------------------------------------
-// Test 21: V2 — social (Google One Tap) entrance preserves resource and scope
-// -----------------------------------------------------------------------------
 
 // User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
 // Covers: the social entrance consumes the same pending state through the

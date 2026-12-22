@@ -222,6 +222,42 @@ pub const OAUTH_AUTHORIZE_EXTRA_PARAM_MAX_BYTES: usize = 4096;
 /// behavior, so the cached document cannot make verification fail.
 pub const OIDC_PUBLIC_CACHE_MAX_AGE_SECONDS: u32 = 300;
 
+/// Byte cap on a CIMD client_id string. A client_id is an https URL; the
+/// cap keeps it out of Redis-key / log-injection territory and bounds the
+/// derived metadata URL before any validation runs.
+pub const CIMD_CLIENT_ID_MAX_BYTES: usize = 512;
+/// Per-IP CIMD metadata fetch budget: one authorize attempt costs at most
+/// one outbound fetch, and honest clients cache their own metadata, so a
+/// small fixed budget bounds the SSRF-hardened outbound surface.
+pub const CIMD_FETCH_IP_RATE_LIMIT: (i64, usize) = (10, 60);
+/// Per-realm CIMD fetch budget — bounds aggregate outbound calls when many
+/// users of one realm authorize CIMD clients in a burst.
+pub const CIMD_FETCH_REALM_RATE_LIMIT: (i64, usize) = (30, 60);
+/// Total wall-clock budget for one CIMD metadata fetch (connect + TLS +
+/// response). Exceeding it fails the client validation; no retries.
+pub const CIMD_FETCH_TIMEOUT_SECONDS: u64 = 5;
+/// Hard size cap on a metadata document response body.
+pub const CIMD_DOC_MAX_BYTES: usize = 64 * 1024;
+/// Max `redirect_uris` entries a metadata document may declare; every entry
+/// must exact-match the authorize request's callback anyway.
+pub const CIMD_REDIRECT_URIS_MAX: usize = 8;
+/// Default positive-cache TTL when the document declares no Cache-Control.
+pub const CIMD_SUCCESS_CACHE_TTL_SECONDS: u64 = 300;
+/// Ceiling on the positive-cache TTL even when the document asks for a
+/// longer max-age — stale-client recovery must stay bounded.
+pub const CIMD_SUCCESS_CACHE_MAX_TTL_SECONDS: u64 = 86_400;
+/// Negative-cache TTL after a failed fetch: repeated authorize attempts
+/// against a broken CIMD origin must not turn Herald into a fetch
+/// amplifier.
+pub const CIMD_NEGATIVE_CACHE_TTL_SECONDS: u64 = 60;
+/// Byte cap on a whitelist entry's resource URI (RFC 8707 target string).
+pub const EXTERNAL_MCP_RESOURCE_URI_MAX_BYTES: usize = 2048;
+/// Max scope tokens per whitelist entry.
+pub const EXTERNAL_MCP_RESOURCE_SCOPE_MAX_COUNT: usize = 32;
+/// Byte cap per scope token (RFC 6749 §3.3: 1*(*VCHAR / %x21 / %x23-5B /
+/// %x5D-7E / %x2D); the tighter byte cap bounds storage and JWT size).
+pub const EXTERNAL_MCP_RESOURCE_SCOPE_TOKEN_MAX_BYTES: usize = 128;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,5 +350,26 @@ mod tests {
         assert_eq!(OAUTH_USERINFO_IP_RATE_LIMIT, (30, 60));
         assert_eq!(OAUTH_AUTHORIZE_EXTRA_PARAM_MAX_BYTES, 4096);
         assert_eq!(OIDC_PUBLIC_CACHE_MAX_AGE_SECONDS, 300);
+    }
+
+    // WHY: the CIMD fetch budgets, cache TTLs and size bounds are the abuse
+    // posture of Herald's outbound CIMD fetch surface: loosening any of
+    // them widens SSRF/fetch-amplification exposure with no other
+    // executable anchor. The resource whitelist bounds shape JWT
+    // (audience + scope claim) size and the state-storage write face.
+    #[test]
+    fn cimd_and_external_resource_constants_keep_pinned_values() {
+        assert_eq!(CIMD_CLIENT_ID_MAX_BYTES, 512);
+        assert_eq!(CIMD_FETCH_IP_RATE_LIMIT, (10, 60));
+        assert_eq!(CIMD_FETCH_REALM_RATE_LIMIT, (30, 60));
+        assert_eq!(CIMD_FETCH_TIMEOUT_SECONDS, 5);
+        assert_eq!(CIMD_DOC_MAX_BYTES, 64 * 1024);
+        assert_eq!(CIMD_REDIRECT_URIS_MAX, 8);
+        assert_eq!(CIMD_SUCCESS_CACHE_TTL_SECONDS, 300);
+        assert_eq!(CIMD_SUCCESS_CACHE_MAX_TTL_SECONDS, 86_400);
+        assert_eq!(CIMD_NEGATIVE_CACHE_TTL_SECONDS, 60);
+        assert_eq!(EXTERNAL_MCP_RESOURCE_URI_MAX_BYTES, 2048);
+        assert_eq!(EXTERNAL_MCP_RESOURCE_SCOPE_MAX_COUNT, 32);
+        assert_eq!(EXTERNAL_MCP_RESOURCE_SCOPE_TOKEN_MAX_BYTES, 128);
     }
 }

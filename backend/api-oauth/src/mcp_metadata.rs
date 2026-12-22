@@ -38,12 +38,75 @@ pub(crate) fn build_mcp_resource_uri(origin: &str, realm_id: &str) -> String {
     herald_core::domain::client::mcp_resource_uri(origin, realm_id)
 }
 
-/// The scope list every discovery document (PRM, RFC 8414 AS, OIDC) must
-/// advertise identically: openid plus the four MCP read scopes.
+/// Parse a stored whitelist entry's scope array into a set — the read face
+/// shared by authorize's subset gate, the exchange's race guard and the
+/// refresh intersection. Corruption is a 500, never an empty set: silently
+/// treating a broken record as "no scopes" would widen authorization.
+pub(crate) fn stored_scope_set(
+    scopes: &serde_json::Value,
+    realm_id: &str,
+    resource: &str,
+) -> Result<std::collections::HashSet<String>, ApiError> {
+    let scopes: Vec<String> = herald_core::infrastructure::mcp_resources::parse_scopes(scopes)
+        .map_err(|error| {
+            tracing::error!(
+                %error,
+                realm_id = %realm_id,
+                resource = %resource,
+                "Stored external MCP resource scopes are invalid"
+            );
+            ApiError::internal("Internal server error".to_string())
+        })?;
+    Ok(scopes.into_iter().collect())
+}
+
+/// A space-delimited scope string as the canonical sorted, deduped token
+/// list — the stable order JWT scope claims, family records and refresh
+/// equality comparisons all rely on.
+pub(crate) fn normalized_scope_tokens(scope: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = scope.split_whitespace().map(str::to_string).collect();
+    tokens.sort();
+    tokens.dedup();
+    tokens
+}
+
+/// openid plus the four MCP read scopes — the base list
+/// [`advertised_scopes`] starts from before unioning the enabled external
+/// entries' scopes.
 pub(crate) fn openid_plus_mcp_scopes() -> Vec<String> {
     std::iter::once("openid".to_string())
         .chain(MCP_SCOPES_WIRE.iter().map(|scope| scope.to_string()))
         .collect()
+}
+
+/// The AS-metadata `scopes_supported` union: openid + the four MCP
+/// self-face tokens + every enabled external entry's scopes, deduped and
+/// stable-sorted — the single source both the RFC 8414 AS metadata and the
+/// OIDC discovery document consume. The PRM deliberately stays on the fixed
+/// four (RFC 9728: it describes the OWN resource's scopes).
+pub(crate) async fn advertised_scopes(
+    state: &AppState,
+    realm_id: &str,
+) -> Result<Vec<String>, ApiError> {
+    let entry_scopes = state
+        .external_mcp_resource_repo
+        .list_enabled_scopes(realm_id)
+        .await
+        .map_err(|error| {
+            tracing::error!(
+                %error,
+                realm_id = %realm_id,
+                "External MCP resource scope union lookup failed"
+            );
+            ApiError::internal("Internal server error".to_string())
+        })?;
+    let mut scopes = openid_plus_mcp_scopes();
+    for list in entry_scopes {
+        scopes.extend(list);
+    }
+    scopes.sort();
+    scopes.dedup();
+    Ok(scopes)
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -154,16 +217,16 @@ pub async fn oauth_authorization_server_metadata(
         crate::oidc_discovery::build_realm_oauth_origin(&state, &realm_id),
     )?;
     let issuer = crate::oidc_discovery::build_issuer(&origin, &realm_id);
+    // Scope declarations are advisory for clients; the authorize-time
+    // subset check is the enforcement point.
+    let scopes_supported = advertised_scopes(&state, &realm_id).await?;
 
     let response = McpAuthorizationServerMetadata {
         issuer: issuer.clone(),
         authorization_endpoint: format!("{issuer}/authorize"),
         token_endpoint: format!("{issuer}/token"),
         registration_endpoint: format!("{issuer}/mcp/register"),
-        // The only scopes with semantics: `openid` (OIDC flows) and the four
-        // MCP self-face tokens. Advertised as-is so strict clients do not
-        // attempt undocumented values.
-        scopes_supported: openid_plus_mcp_scopes(),
+        scopes_supported,
         response_types_supported: vec!["code".to_string()],
         grant_types_supported: vec![
             "authorization_code".to_string(),
@@ -178,10 +241,6 @@ pub async fn oauth_authorization_server_metadata(
     tracing::debug!(realm_id = %realm_id, "MCP authorization-server metadata served");
     Ok(crate::oidc_discovery::public_cached_json(response))
 }
-
-// ---------------------------------------------------------------------------
-// Gated pass-through client registration (RFC 7591 shape, DEC-mcp-server-007)
-// ---------------------------------------------------------------------------
 
 /// RFC 7591 registration request. Only `client_name` and `redirect_uris`
 /// carry meaning here; every other field (and any unknown field) is accepted

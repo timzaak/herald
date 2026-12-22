@@ -511,6 +511,17 @@ impl AsyncTestContext for SchemaTestContext {
             ldap_authenticator: std::sync::Arc::new(
                 herald_core::infrastructure::ldap::Ldap3Authenticator::default(),
             ),
+            // External MCP resource whitelist on the same schema-scoped
+            // connection; CIMD fetcher scenarios replace via the same
+            // private-AppState override.
+            external_mcp_resource_repo: std::sync::Arc::new(
+                herald_core::infrastructure::mcp_resources::PostgresExternalMcpResourceRepository::new(
+                    Arc::new(sea_conn.clone()),
+                ),
+            ),
+            cimd_metadata_fetcher: std::sync::Arc::new(
+                herald_core::infrastructure::client::cimd_fetcher::ReqwestCimdMetadataFetcher::new(),
+            ),
             // OIDC signing keys are sealed with a KEK derived from the test
             // JWT secret. No key is generated here: RSA-2048 keygen per test
             // schema would tax every unrelated scenario — the OIDC scenarios

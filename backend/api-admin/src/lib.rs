@@ -14,6 +14,7 @@ pub mod api_keys;
 pub mod audit;
 pub mod client_apps;
 pub mod dashboard;
+pub mod mcp_resources;
 pub mod permission;
 pub mod role_definitions;
 pub mod user_attributes;
@@ -80,6 +81,10 @@ pub use admin::admin_router_with_middleware;
         crate::api_keys::rotate::rotate_api_key,
         crate::api_keys::roles::get_api_key_roles,
         crate::api_keys::roles::update_api_key_roles,
+        crate::mcp_resources::list_external_mcp_resources,
+        crate::mcp_resources::create_external_mcp_resource,
+        crate::mcp_resources::update_external_mcp_resource,
+        crate::mcp_resources::delete_external_mcp_resource,
         crate::user_attributes::list_user_attribute_definitions,
         crate::user_attributes::create_user_attribute_definition,
         crate::user_attributes::update_user_attribute_definition,
@@ -141,6 +146,10 @@ pub use admin::admin_router_with_middleware;
         herald_api_base::application::http::common::pagination::PaginationMeta,
         herald_api_base::application::http::server::api_entities::PageResponse<crate::client_apps::types::ClientAppItem>,
         herald_api_base::application::http::server::api_entities::PageResponse<crate::api_keys::types::ApiKeyListItem>,
+        crate::mcp_resources::ExternalMcpResourceItem,
+        crate::mcp_resources::ExternalMcpResourcesDto,
+        crate::mcp_resources::CreateExternalMcpResourceRequest,
+        crate::mcp_resources::UpdateExternalMcpResourceRequest,
         crate::user_attributes::UserAttributeDefinitionDto,
         crate::user_attributes::UserAttributeDefinitionsDto,
         crate::user_attributes::CreateUserAttributeDefinitionRequest,

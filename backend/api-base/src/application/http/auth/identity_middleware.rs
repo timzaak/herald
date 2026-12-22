@@ -76,19 +76,32 @@ pub async fn authenticate_bearer_for(
         })?
         .ok_or_else(|| ApiError::unauthorized("invalid bearer token"))?;
 
-    let TokenClientAppLookup::Active {
-        client_id,
-        mcp_token_generation,
-    } = lookup_token_client_app(state, token_data.client_app_id, &token_data.realm_id).await?
-    else {
-        return Err(ApiError::unauthorized("invalid bearer token"));
-    };
+    // Client resolution: registered tokens re-check the client_app row;
+    // CIMD own-resource tokens have NO row — their `client_app_id` is the
+    // deterministic derived UUID — so the client identity comes from the
+    // token's `cimd_client_id` and the generation re-check is skipped
+    // (a CIMD client has no administrable kill switch; its control points
+    // are user status and family lifecycle).
+    let (client_id, live_generation) =
+        match lookup_token_client_app(state, token_data.client_app_id, &token_data.realm_id).await?
+        {
+            TokenClientAppLookup::Active {
+                client_id,
+                mcp_token_generation,
+            } => (client_id, Some(mcp_token_generation)),
+            TokenClientAppLookup::Missing => match token_data.cimd_client_id.clone() {
+                Some(cimd_client_id) => (cimd_client_id, None),
+                None => return Err(ApiError::unauthorized("invalid bearer token")),
+            },
+            _ => return Err(ApiError::unauthorized("invalid bearer token")),
+        };
 
     // Credential-face gate: audience and class must match the surface. This
     // is the bidirectional isolation point — a browser credential never
     // carries an MCP audience, and an MCP credential is valid ONLY with the
     // exact canonical resource URI and a generation that still matches the
-    // live client row (a disable bumped it).
+    // live client row (a disable bumped it). CIMD tokens (no row) skip the
+    // generation leg.
     match expected {
         ExpectedTokenAudience::BrowserOnly => {
             if token_data.credential_class == CredentialClass::Mcp || token_data.audience.is_some()
@@ -102,7 +115,13 @@ pub async fn authenticate_bearer_for(
             {
                 return Err(ApiError::unauthorized("invalid bearer token"));
             }
-            if token_data.mcp_token_generation != Some(mcp_token_generation) {
+            let generation_ok = match live_generation {
+                Some(mcp_token_generation) => {
+                    token_data.mcp_token_generation == Some(mcp_token_generation)
+                }
+                None => true,
+            };
+            if !generation_ok {
                 tracing::warn!(
                     client_app_id = %token_data.client_app_id,
                     "MCP token rejected: stale generation (client disabled/re-enabled)"

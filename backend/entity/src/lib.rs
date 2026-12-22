@@ -15,6 +15,8 @@ pub mod credit_bucket_client_app;
 pub mod custom_domain_mapping;
 pub mod email_templates;
 pub mod email_verification_code;
+pub mod external_mcp_resource;
+pub mod external_resource_grant;
 pub mod legal_agreement_draft;
 pub mod legal_agreement_version;
 pub mod org_memberships;

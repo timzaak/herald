@@ -37,6 +37,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use herald_api_auth::consent_gate::evaluate_login_consent_gate;
+use herald_api_base::application::http::auth::util::ClientIp;
 use herald_api_base::application::http::rate_limit::rate_limit_hit;
 use herald_api_base::application::http::server::api_entities::{ApiError, ErrorResponse};
 use herald_api_base::application::http::state::AppState;
@@ -62,10 +63,27 @@ pub struct ConsentProbeQueryParams {
 pub struct ConsentProbeResponse {
     /// True when the user must see the consent UI before a code is minted:
     /// no remembered grant for this client (and not a first-party client,
-    /// which the login itself authorizes).
+    /// which the login itself authorizes). External-resource flows compare
+    /// the requested scope set against the remembered per-(client, resource)
+    /// grant; a larger ask re-asks.
     pub consent_required: bool,
     pub client_app_name: String,
     pub client_app_icon_url: Option<String>,
+    /// How the client asserted its identity: `registered` (a client_app
+    /// row) or `cimd` (self-asserted https metadata document).
+    #[serde(rename = "clientKind")]
+    pub client_kind: String,
+    /// RFC 8707 target of the pending flow; `null` for browser flows.
+    #[serde(rename = "resourceUri")]
+    pub resource_uri: Option<String>,
+    /// Normalized scope set the flow asks for; `null` for browser flows.
+    #[serde(rename = "requestedScopes")]
+    pub requested_scopes: Option<Vec<String>>,
+    /// Remembered grant scopes for this (client, resource); `null` when
+    /// nothing is remembered yet (or for flows whose memory is the
+    /// registered-client boolean).
+    #[serde(rename = "grantedScopes")]
+    pub granted_scopes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -190,6 +208,7 @@ pub async fn oauth_consent_probe(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
+    ClientIp(ip): ClientIp,
     Query(params): Query<ConsentProbeQueryParams>,
 ) -> Result<Json<ConsentProbeResponse>, ApiError> {
     let user_id = consent_prelude(&state, &identity, &realm_id).await?;
@@ -213,11 +232,17 @@ pub async fn oauth_consent_probe(
             false,
         ),
         async {
+            // CIMD clients have no client_app row: their identity resolves
+            // through the (usually cache-warm) metadata document instead.
+            if herald_core::domain::client::is_cimd_client_id(&params.oauth_client_id) {
+                return Ok(None);
+            }
             state
                 .service
                 .client_service()
                 .get_client_app_by_client_id(&realm_id, &params.oauth_client_id)
                 .await
+                .map(Some)
                 .map_err(|e| match e {
                     herald_core::domain::common::entities::app_errors::CoreError::NotFound => {
                         ApiError::not_found(format!(
@@ -235,22 +260,140 @@ pub async fn oauth_consent_probe(
     // join! (not try_join!) so both I/Os overlap yet the error precedence
     // stays the serial contract's: an unknown or consumed state must always
     // read as the restartable 400, never race the client lookup's 404.
-    state_result?;
+    let state_data = state_result?;
     let client_app = client_result?;
-    if !client_app.enabled {
+    if let Some(client_app) = &client_app
+        && !client_app.enabled
+    {
         return Err(ApiError::forbidden("Client app is disabled".to_string()));
     }
 
-    // First-party clients are Herald's own browser UIs — logging in IS the
-    // authorization, so they never see the consent UI.
-    let has_grant =
-        !client_app.is_first_party && user_has_client_grant(&state, user_id, client_app.id).await?;
+    // The flow's resource/scope dimensions (absent for browser flows).
+    let stored_resource = state_data["resource"].as_str().map(str::to_string);
+    let stored_scope = state_data["scope"].as_str().map(str::to_string);
+    let requested_scopes = stored_scope
+        .as_ref()
+        .map(|scope| crate::mcp_metadata::normalized_scope_tokens(scope));
+
+    // Consent memory and the silence decision. Registered clients keep the
+    // boolean `user_client_grant` for browser and own-canonical flows; every
+    // external-resource dimension — including CIMD's own-canonical grants —
+    // lives in the external grant table.
+    let is_cimd_client = herald_core::domain::client::is_cimd_client_id(&params.oauth_client_id);
+    let (client_kind, client_name, icon_url, has_grant, granted_scopes) = if is_cimd_client {
+        let resolved =
+            crate::cimd::resolve_cimd_client(&state, &realm_id, &params.oauth_client_id, &ip)
+                .await?;
+        let remembered = external_grant_memory(
+            &state,
+            &realm_id,
+            user_id,
+            &params.oauth_client_id,
+            stored_resource.as_deref(),
+            None,
+        )
+        .await?;
+        let silent = matches!(
+            (&stored_resource, &remembered, &requested_scopes),
+            (Some(_), Some(granted), Some(requested))
+                if requested.iter().all(|token| granted.contains(token))
+        );
+        (
+            "cimd".to_string(),
+            resolved.display_name,
+            None,
+            silent,
+            remembered,
+        )
+    } else {
+        let client_app = client_app.as_ref().expect("registered client resolved");
+        // The canonical URI matters only for resource-bound flows — browser
+        // flows skip the origin lookup entirely.
+        let own_canonical = if stored_resource.is_some() {
+            Some(own_canonical_uri(&state, &realm_id).await?)
+        } else {
+            None
+        };
+        let remembered = external_grant_memory(
+            &state,
+            &realm_id,
+            user_id,
+            &params.oauth_client_id,
+            stored_resource.as_deref(),
+            own_canonical.as_deref(),
+        )
+        .await?;
+        // First-party clients are Herald's own browser UIs — logging in IS
+        // the authorization, so they never see the consent UI.
+        let boolean_grant = !client_app.is_first_party
+            && user_has_client_grant(&state, user_id, client_app.id).await?;
+        // An external resource's memory is exclusively the per-(client,
+        // resource) grant: a first authorization on a new external resource
+        // must re-confirm even when a boolean browser-flow grant exists —
+        // that approval never transfers across resources (PRD §4.1,
+        // US-MSA-003 scenario 3).
+        let external_flow_without_memory = stored_resource.is_some()
+            && stored_resource.as_deref() != own_canonical.as_deref()
+            && remembered.is_none();
+        let silent = match (&stored_resource, &remembered, &requested_scopes) {
+            // External-resource flow: the remembered per-(client, resource)
+            // scope set must cover everything the flow asks for.
+            (Some(_), Some(granted), Some(requested)) => {
+                requested.iter().all(|token| granted.contains(token))
+            }
+            _ if external_flow_without_memory => false,
+            // Browser and own-canonical flows: the boolean grant memory
+            // governs.
+            _ => boolean_grant,
+        };
+        (
+            "registered".to_string(),
+            client_app.name.clone(),
+            client_app.icon_url.clone(),
+            silent,
+            remembered,
+        )
+    };
 
     Ok(Json(ConsentProbeResponse {
         consent_required: !has_grant,
-        client_app_name: client_app.name,
-        client_app_icon_url: client_app.icon_url,
+        client_app_name: client_name,
+        client_app_icon_url: icon_url,
+        client_kind,
+        resource_uri: stored_resource,
+        requested_scopes,
+        granted_scopes,
     }))
+}
+
+/// The realm's canonical MCP resource URI (origin-dependent), needed only
+/// to tell own-canonical from external resources.
+async fn own_canonical_uri(state: &AppState, realm_id: &str) -> Result<String, ApiError> {
+    let origin = crate::oidc_discovery::build_realm_oauth_origin(state, realm_id).await?;
+    Ok(crate::mcp_metadata::build_mcp_resource_uri(
+        &origin, realm_id,
+    ))
+}
+
+/// The remembered per-(client, resource) grant, shared by the CIMD and
+/// registered probe arms. `exclude` is the own canonical URI: registered
+/// own-canonical grants keep the boolean memory; CIMD always reads.
+async fn external_grant_memory(
+    state: &AppState,
+    realm_id: &str,
+    user_id: uuid::Uuid,
+    client_id: &str,
+    stored_resource: Option<&str>,
+    exclude: Option<&str>,
+) -> Result<Option<Vec<String>>, ApiError> {
+    match stored_resource {
+        Some(resource) if Some(resource) != exclude => state
+            .external_mcp_resource_repo
+            .grant_find(realm_id, user_id, client_id, resource)
+            .await
+            .map_err(|_| ApiError::internal("Internal server error".to_string())),
+        _ => Ok(None),
+    }
 }
 
 /// Record the user's approve/deny decision for a pending third-party
@@ -335,11 +478,39 @@ pub async fn oauth_consent_decision(
     )
     .await?;
 
+    // Mirror guard for resource flows: the whitelist entry the flow binds
+    // to must still be enabled at completion (US-MSA-002 — disabling an
+    // entry cuts off in-flight authorizations too). The own-canonical
+    // resource has no entry to guard.
+    if let Some(resource) = state_data["resource"].as_str() {
+        let canonical = own_canonical_uri(&state, &realm_id).await?;
+        if resource != canonical {
+            let entry = state
+                .external_mcp_resource_repo
+                .find_enabled_by_uri(&realm_id, resource)
+                .await
+                .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
+            if entry.is_none() {
+                tracing::info!(
+                    realm_id = %realm_id,
+                    resource = %resource,
+                    "OAuth consent decision refused: external resource no longer enabled"
+                );
+                return Err(ApiError::forbidden(
+                    "The external MCP resource is no longer enabled".to_string(),
+                ));
+            }
+        }
+    }
+
+    let iss = herald_api_auth::oauth_oidc::state_iss(&state_data);
+
     if !payload.approved {
         let redirect_to = herald_api_auth::oauth_oidc::append_error_and_state(
             &payload.redirect_uri,
             "access_denied",
             &payload.state,
+            iss,
         );
         tracing::info!(
             realm_id = %realm_id,
@@ -382,6 +553,7 @@ pub async fn oauth_consent_decision(
         &payload.redirect_uri,
         &auth_code,
         &payload.state,
+        iss,
     );
 
     if let Err(audit_err) = state

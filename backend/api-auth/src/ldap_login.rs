@@ -608,8 +608,12 @@ pub async fn ldap_login(
             tracing::warn!(error = %audit_err, "Failed to record audit event");
         }
 
-        let redirect_to =
-            crate::oauth_oidc::append_code_and_state(redirect_uri, &auth_code, state_param);
+        let redirect_to = crate::oauth_oidc::append_code_and_state(
+            redirect_uri,
+            &auth_code,
+            state_param,
+            crate::oauth_oidc::state_iss(&state_data),
+        );
 
         return Ok(Json(LoginResponse {
             message: "ok".to_string(),

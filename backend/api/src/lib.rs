@@ -307,6 +307,14 @@ pub async fn build_app_state_with_migrations(
         Arc::new(db.clone()),
     ));
 
+    // External MCP resource whitelist + grant memory, on the same Sea-ORM
+    // connection as the other repositories.
+    let external_mcp_resource_repo = Arc::new(
+        herald_core::infrastructure::mcp_resources::PostgresExternalMcpResourceRepository::new(
+            Arc::new(db.clone()),
+        ),
+    );
+
     // Legal agreement + consent repositories + service
     let legal_repository = Arc::new(PostgresLegalAgreementRepository::new(db.clone()));
     let user_consent_repository = Arc::new(PostgresUserConsentRepository::new(db.clone()));
@@ -620,6 +628,10 @@ pub async fn build_app_state_with_migrations(
             herald_core::infrastructure::ldap::Ldap3Authenticator::default(),
         ),
         oidc_signing_key_store,
+        external_mcp_resource_repo,
+        cimd_metadata_fetcher: std::sync::Arc::new(
+            herald_core::infrastructure::client::cimd_fetcher::ReqwestCimdMetadataFetcher::new(),
+        ),
         org_service,
         webhook_outbound: webhook_outbound_service,
         user_attribute_service,

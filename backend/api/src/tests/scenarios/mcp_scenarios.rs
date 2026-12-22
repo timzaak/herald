@@ -1459,7 +1459,10 @@ async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestCon
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body: Value = crate::tests::response_json(response).await;
-    assert_eq!(body["error"], "unsupported_grant_type");
+    // The MCP-class refresh recheck reads invalid_grant — the grant was
+    // issued to a different client, which is a token-binding failure, not
+    // a grant-type mismatch.
+    assert_eq!(body["error"], "invalid_grant");
 
     // Another realm's token path: the family realm binding refuses.
     let other_realm = format!("other-realm-{}", uuid::Uuid::now_v7().simple());

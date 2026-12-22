@@ -162,6 +162,15 @@ pub enum AuditAction {
     UserAttributeDefinitionUpdate,
     #[serde(rename = "user_attribute_definition.delete")]
     UserAttributeDefinitionDelete,
+    /// Realm-level whitelist row for a trusted external MCP server resource.
+    /// Details carry the resourceUri and the changed fields — never scope
+    /// contents beyond what an admin entered.
+    #[serde(rename = "mcp_resource.create")]
+    McpResourceCreate,
+    #[serde(rename = "mcp_resource.update")]
+    McpResourceUpdate,
+    #[serde(rename = "mcp_resource.delete")]
+    McpResourceDelete,
     /// User-attribute value writes. Details carry the changed attribute
     /// NAMES only — values never enter the audit log (audit PRD).
     #[serde(rename = "user_attribute.admin_set")]
