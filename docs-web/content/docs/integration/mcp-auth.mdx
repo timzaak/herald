@@ -1,0 +1,121 @@
+---
+title: MCP Server Authorization (External Servers)
+description: "Hand your own MCP server's user authorization to Herald: publish protected resource metadata pointing at the tenant's Herald issuer, and verify audience-bound RS256 access tokens locally with the published JWKS — no account system or authorization server of your own to build."
+---
+
+You run your own MCP server. This page shows how your users authorize access to it with their Herald accounts: Herald acts as the OAuth authorization server for your resource, and you stay the resource server — publishing metadata once, then verifying tokens locally with public keys. Nothing about your users' credentials ever reaches your server.
+
+> Connecting an AI client to Herald's **built-in** MCP server is a different task — for that, read the [MCP integration guide](/docs/integration/mcp). This page is the reverse direction: Herald as the authorization server for **your** server.
+
+## 1. How the Chain Works
+
+From the user's perspective, they paste your server URL into their AI client and sign in once. From your perspective, the protocol steps are:
+
+1. The MCP client calls your server without credentials. You answer with `401` and a `WWW-Authenticate` header pointing at your protected resource metadata (RFC 9728).
+2. The client fetches that metadata and reads the `authorization_servers` entry — the tenant's Herald issuer URL.
+3. The client fetches the authorization server metadata from the issuer (RFC 8414 well-known).
+4. The client identifies itself with a Client ID Metadata Document: its `client_id` is an `https` URL, and Herald fetches and validates the document. No registration with you or with Herald.
+5. The client runs the authorization code flow with PKCE (S256), carrying your resource URI in the `resource` parameter. The user signs in on Herald's regular login page and approves the consent screen. Both success and error redirects carry the issuer identifier (`iss`, RFC 9207), so the client can detect authorization-server mixing.
+6. The client presents the resulting access token to your server on every call. You verify it locally.
+
+## 2. What the Tenant Admin Does First
+
+Before any user can authorize, the target tenant's realm admin must register your resource in the admin console as an **enabled** whitelist entry: the resource URI (a valid `https` URL, matched as an exact string), a display name, and the list of permitted scopes.
+
+The scope rules on the authorization side:
+
+- Every authorization request must carry at least one scope, and the requested scopes must be a subset of the entry's scope list. Anything beyond the list is rejected.
+- An entry with an **empty scope list authorizes nothing** — requests against it are rejected with or without scopes. The admin must register at least one scope before the entry becomes usable.
+
+Align the `scopes_supported` you declare in your metadata with the entry's scope list: the entry should cover everything your endpoints actually enforce.
+
+## 3. Publish Protected Resource Metadata (RFC 9728)
+
+Serve a JSON document at `/.well-known/oauth-protected-resource` on your resource's origin:
+
+```json
+{
+  "resource": "https://mcp.example.com",
+  "authorization_servers": [
+    "https://your-herald-host/api/oauth/your-realm-id"
+  ],
+  "scopes_supported": ["files:read", "files:write"]
+}
+```
+
+- `resource` — your `https` resource URI. It must match the tenant's whitelisted entry **character for character**; a trailing slash or different casing breaks the match.
+- `authorization_servers` — the tenant's Herald issuer, `https://<origin>/api/oauth/<realmId>`. When the realm has a [custom domain](/docs/customization/custom-domain) mapped, that domain's origin applies.
+- `scopes_supported` — your scope semantics, shown to clients for display.
+
+Serving several Herald tenants? List each tenant's issuer in the array. At verification time, pick the JWKS by the token's `iss` (see section 5).
+
+Unauthenticated requests get the challenge that starts the whole chain:
+
+```text
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"
+```
+
+## 4. How Clients Reach You
+
+You keep no client roster. Any MCP client whose `client_id` is an `https` URL self-asserts through its metadata document, and you read the caller's identity from the token's `client_id` claim. Manually registered Herald Client Apps can request your resource under the same rules — the eligibility check is the whitelist hit plus the scope subset, not the client type.
+
+## 5. Verify Tokens Locally
+
+The access token for your resource is an RS256 JWT with a `kid` header:
+
+| Claim | Value |
+|-------|-------|
+| `iss` | The tenant's Herald issuer URL |
+| `sub` | The authorizing user's Herald user id |
+| `aud` | **Your resource URI** — nothing else |
+| `client_id` | The calling client's `https` identity |
+| `scope` | The granted scopes |
+| `iat` / `exp` | Issue and expiry — the lifetime is 900 seconds |
+
+Fetch `{issuer}/.well-known/jwks.json`, cache it, and select the key by `kid`. On an unknown `kid`, force one refresh of the JWKS and retry — that is the rotation window's key maneuver (section 6). Still unknown: reject.
+
+Verification checklist, in order:
+
+1. `alg` is RS256. Anything else: reject.
+2. Signature verifies under the `kid`-selected key.
+3. `iss` is one of the issuers you declared in `authorization_servers`.
+4. `aud` **exactly equals** your resource URI. A correctly signed token addressed to some other resource is precisely the cross-resource confusion this check exists to stop.
+5. `exp` / `iat` are acceptable (900-second lifetime; allow a small clock skew).
+6. `scope` covers what the called endpoint requires.
+
+Any failed step: `401` with the `WWW-Authenticate` challenge, and no protected data in the response.
+
+Refresh is the client's business — it happens directly between the client and Herald, and you never see a refresh token. An access token expiring every 900 seconds is normal operation; do not cache a "verified" verdict past `exp`.
+
+Herald offers no introspection endpoint and hands out no shared secrets. Local verification with the published JWKS is the only supported path — there is nothing to call back to.
+
+## 6. Key Rotation
+
+When Herald rotates its signing keys, the JWKS contains both the active key and the retention keys: tokens signed after the rotation and tokens signed before it both verify, with no action on your side. The one requirement is that your JWKS cache is refreshable — an unknown `kid` must trigger a fetch (section 5), not a permanent rejection. Do not pin the JWKS to a startup snapshot.
+
+## 7. Revocation and Admin Controls
+
+What you will observe on your side when controls change:
+
+- The tenant admin disables or deletes the whitelist entry, or the authorizing user is disabled or forced offline: new authorizations and refreshes are rejected immediately; outstanding access tokens die **within one 900-second lifetime**. Your server just sees 401s; the client walks the user back through browser authorization.
+- The admin narrows the entry's scope list: already-issued authorizations keep working until their next refresh, which is re-checked against the new list.
+- The admin re-enables a disabled entry: users can authorize anew, but grants from before the disable do not come back.
+
+## 8. Verified AI Clients
+
+Real-client verification records (client, version, configuration notes) come from full-chain runs in Herald's official demo environment against a reference external MCP server. This section lists them as they are produced; nothing here is asserted without a recorded run.
+
+| Client | Version | Notes |
+|--------|---------|-------|
+| — | — | No entries recorded on this page yet |
+
+## 9. Troubleshooting
+
+| Symptom | Cause | Recovery |
+|---------|-------|----------|
+| Every call 401 | Token expired (the 900 s lifetime is normal) or the grant was cut by an admin control | Let the client re-authorize; persistent failure — check the whitelist entry's status with the tenant admin |
+| Signature fails although the JWKS looks fine | `iss` not in your declared set, or `aud` is not exactly your resource URI | Check `authorization_servers` and `resource` in your metadata — exact string, no trailing slash, matching case |
+| Unknown `kid` | Key rotation window plus a stale JWKS cache | Force one JWKS refresh and retry; if it persists, check your refresh logic |
+| Authorization rejected with an invalid-target error | Resource not registered, entry disabled, or your URI differs from the entry | Align the resource URI with the tenant admin — exact string, entry enabled |
+| Authorization rejected with an invalid-scope error | Requested scopes exceed the entry's list — or the entry's list is empty | Admin adjusts the entry's scopes, or the client narrows its request; an empty entry authorizes nothing until at least one scope is registered |

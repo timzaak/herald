@@ -110,3 +110,7 @@ test('should create user', async ({ usersPage }) => {
 - [Playwright Test Fixtures](https://playwright.dev/docs/test-fixtures)
 - [Playwright Page Object Model](https://playwright.dev/docs/pom)
 
+## 服务型 fixture：`external-mcp-server.ts`
+
+参考外部 MCP server（mcp-server-auth）：发布 RFC 9728 PRM、以 Herald JWKS 本地验签 RS256 JWT，暴露 `echo_token_claims` / `get_notes`，验签结果记录在 `GET /__demo/verifications` 供断言。由测试经 `helpers/external-mcp-server-helpers.ts` 在 `beforeAll/afterAll` 自行拉起与停止（不进 demo-start/doctor 服务清单）；`EXT_MCP_*` env 驱动 local（受控，零隧道）/ gateway（live，反代 backend+frontend 共享隧道 origin）双模式。不以 `.e2e.ts` 结尾，不被 Playwright 收集，纳入 type-check。
+

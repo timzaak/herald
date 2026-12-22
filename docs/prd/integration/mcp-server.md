@@ -54,7 +54,7 @@
 - **Client API Key 接入 /mcp**：/mcp 不接受 Client API Key（破坏性变更，见 §4.1；DEC-mcp-server-003）；Herald 其余 API Key 能力面（ext API）不受影响
 - **token JWT 化与 JWKS 验证路径**：访问凭证维持不透明形态、由服务端本地验证，不做自包含凭证
 - **用户主动授权/拒绝授权确认页**：沿用既有「登录即完成授权」的授权模型（`docs/prd/auth/oauth.md` §2.1），MCP 授权不新增确认页面
-- **MCP Auth 等价物**（客户的 MCP server 用 Herald 做鉴权）：属另一产品方向且无需求证据，不做
+- **外部 MCP server 授权服务器**（客户的 MCP server 用 Herald 做鉴权）：由 `docs/prd/integration/mcp-server-auth.md` 承载，不属本 PRD 范围
 - 管理后台新增独立管理页面（内置 MCP 客户端仅呈现于既有 Client App 列表）
 - 新增 RBAC 权限定义或内置角色（管理面复用既有 `resource.action` 权限体系）
 - 专用独立部署形态（MCP 端点与现有服务同进程暴露）
@@ -80,6 +80,7 @@
 - **工具边界**：管理面五项 + self 面四项，共九项只读查询能力；不提供任何修改、删除或创建类工具
 - **鉴权规则**：`/mcp` 仅接受 Herald 自身签发、audience 绑定 MCP 资源的 OAuth 用户凭证；Client API Key 的两种传输形态（`X-API-Key` 头与按 API Key 解释的 Bearer）一律拒绝，不进入鉴权路径。凭证缺失或无效时返回规范要求的授权挑战与授权服务器发现入口，MCP 客户端据此引导用户完成浏览器授权
 - **授权流程**：MCP 客户端经授权服务器发现发起授权码 + PKCE（S256）流程；用户在 Herald 既有登录页完成认证（含登录同意闸门），登录完成即授权完成；state 与授权码一次性使用
+- **客户端资格**：自有 MCP 资源的授权资格除预置客户端与手工注册 Client App 外，同样向经客户端元数据文档自证的公共客户端开放（统一客户端资格规则见 `docs/prd/integration/mcp-server-auth.md`）；预置客户端零配置接入链路与九项工具能力不变
 - **audience 隔离（RFC 8707）**：授权请求显式携带 MCP 资源标识，签发凭证内嵌 audience 并在 `/mcp` 验证时强匹配；既有浏览器会话凭证（未携带 MCP 资源标识）不得访问 `/mcp`，MCP 凭证亦不得访问管理台/用户中心的凭证面——两个凭证面双向不通用
 - **凭证生命周期**：MCP 凭证沿用既有 token 家族模型（轮换、复用检测吊销、绝对上限），对客户端保持不透明；支持标准刷新授权类型，长会话可续期；授权用户被禁用或强制下线、内置 MCP 客户端被禁用时，名下 MCP 凭证即时失效
 - **权限规则（管理面）**：每项管理面工具映射到授权用户的既有查看权限（用户查看、积分查看、审计查看、设置查看），不额外要求 self 面 scope；用户未持对应权限时拒绝读取并告知需由管理员授予对应角色权限，重新登录或扩大 self scope 均不能取得管理权限
@@ -156,7 +157,7 @@
 
 ## 8. 参考资料
 
-- 相关已发布 PRD：`docs/prd/auth/oauth.md`（授权服务器基线与授权模型）、`docs/prd/auth/openid-connect.md`（well-known 元数据端点先例）、`docs/prd/integration/client-app.md`（内置应用保护与禁用级联）、`docs/prd/auth/permissions.md`（RBAC）、`docs/prd/integration/api-key-roles.md`（API Key 面，不受本功能影响）、`docs/prd/billing/points.md`（积分系统）、`docs/prd/core/audit.md`（审计日志）
+- 相关已发布 PRD：`docs/prd/auth/oauth.md`（授权服务器基线与授权模型）、`docs/prd/auth/openid-connect.md`（well-known 元数据端点先例）、`docs/prd/integration/client-app.md`（内置应用保护与禁用级联）、`docs/prd/auth/permissions.md`（RBAC）、`docs/prd/integration/api-key-roles.md`（API Key 面，不受本功能影响）、`docs/prd/billing/points.md`（积分系统）、`docs/prd/core/audit.md`（审计日志）、`docs/prd/integration/mcp-server-auth.md`（外部 MCP server 授权服务器，外延本 PRD 授权侧）
 - 官方 MCP 集成指南：https://www.fornetcode.com/en/docs/integration/mcp （中文：https://www.fornetcode.com/zh/docs/integration/mcp ）
 - MCP Authorization Specification（2026-07-28）：https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization
 - RFC 9728（Protected Resource Metadata）、RFC 8707（Resource Indicators）、RFC 8252（Loopback Redirect）

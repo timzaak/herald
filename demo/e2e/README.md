@@ -16,6 +16,7 @@ Playwright demo 测试按「操作角色 / 外部依赖」分目录组织，新 
 - `login-methods/` — 各登录方式的 realm 开关、验证码读取与状态重置（Email OTP、短信、LDAP、TOTP、密码重置）
 - `diagnostics/` — 失败诊断工具链
 - `legal-consent/` — 法律同意
+- `external-mcp-server-helpers.ts` / `external-mcp-client-helpers.ts` — mcp-server-auth：参考外部 MCP server fixture 生命周期与受控 MCP 客户端（发现/授权/验签/工具调用/白名单播种）
 
 `<role>/helpers/`（如 `billing-admin/helpers/`）只服务该角色目录；跨角色共享的放 `helpers/<领域>/`。
 

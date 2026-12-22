@@ -158,7 +158,7 @@ Herald 系统（System Actor，非角色）
 | SaaS 自助注册访客 | （未认证访客） | 自助开通流程中的注册者（core/realm-create.md、core/realm-onboarding-guidance.md） |
 | 新 realm-admin | Realm Admin | 刚自助开通 Realm 的首任管理员（core/realm-create.md、core/realm-onboarding-guidance.md） |
 | 应用终端用户 | Regular User | 应用内经应用界面间接触发 Herald 能力的最终用户（auth/org-authorization.md） |
-| 第三方应用开发者 | Third-Party App | 集成 Herald 的开发者视角（auth/openid-connect.md、auth/google-one-tap.md、integration/mcp-server.md、integration/webhook-event-push.md） |
+| 第三方应用开发者 | Third-Party App | 集成 Herald 的开发者视角（auth/openid-connect.md、auth/google-one-tap.md、integration/mcp-server.md、integration/mcp-server-auth.md、integration/webhook-event-push.md） |
 
 ---
 

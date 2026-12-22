@@ -2,8 +2,10 @@
 -- server resource URIs. authorize/token accept a resource parameter only
 -- when it exactly matches an enabled row here (or the realm's own implicit
 -- canonical MCP resource, which is NOT stored). scopes is the maximal scope
--- set an authorization may request for this resource (empty = strictest,
--- scope-less authorizations only). generation mirrors client_app's
+-- set an authorization may request for this resource; every external
+-- authorization must request at least one scope, so an empty list authorizes
+-- nothing (an unusable placeholder until a scope is registered). generation
+-- mirrors client_app's
 -- mcp_token_generation semantics: bumped by the atomic disable UPDATE, never
 -- by re-enable, so families issued before a disable can never refresh again
 -- after re-enable (US-MSA-002 scenario 2).
@@ -53,6 +55,6 @@ CREATE INDEX idx_external_resource_grant_realm_user
 
 COMMENT ON TABLE external_mcp_resource IS 'Realm-level whitelist of external MCP server resources; authorize/token only issue for enabled rows or the implicit own canonical resource';
 COMMENT ON COLUMN external_mcp_resource.resource_uri IS 'Exact-match https resource URI (RFC 8707 audience); no wildcard/prefix matching';
-COMMENT ON COLUMN external_mcp_resource.scopes IS 'Maximal scope tokens authorizable for this resource (jsonb string array, default empty = strictest)';
+COMMENT ON COLUMN external_mcp_resource.scopes IS 'Maximal scope tokens authorizable for this resource (jsonb string array; default empty = authorizes nothing — external authorizations must request at least one scope)';
 COMMENT ON COLUMN external_mcp_resource.generation IS 'Bumped on every enabled->false transition (atomic UPDATE), never on re-enable; stale vs family record = family dead';
 COMMENT ON TABLE external_resource_grant IS 'Per-user consent memory with resource+scope dimensions for external-resource and CIMD own-resource flows; user_client_grant stays untouched for registered-client browser/own flows';

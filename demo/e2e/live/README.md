@@ -17,6 +17,7 @@ selectors.ts) is intentionally root-level.
 | File | Related US | Coverage status | External dependency | Manual |
 | --- | --- | --- | --- | --- |
 | `auth/oauth/us-ru-003-github-oauth-live.e2e.ts` | US-RU-003 | Partial: GitHub success only | GitHub OAuth | Yes |
+| `auth/oauth/us-msa-003-real-client-full-chain-live.e2e.ts` | US-MSA-003 S1/S5, US-MSA-004 S1 | Partial: real-client happy path (discovery → OAuth → browser consent → local JWT verification → tool call) + client version record | pi CLI (authenticated with a model provider) + `NGROK_AUTHTOKEN` in demo/.env.demo (test self-manages a host-network ngrok agent); backend `[frontend] url` must point at the tunnel (issuer is config-derived) | No |
 | `billing/payment-attempt/us-pa-001-creem-checkout-live.e2e.ts` | US-PA-001, US-PA-002, US-PA-003 | Partial: Creem checkout smoke only | Creem | Maybe |
 | `billing/payment-attempt/us-pa-001-stripe-checkout-live.e2e.ts` | US-PA-001, US-PA-002, US-PA-003, US-PV-001, US-IF-004, US-IF-007, US-IF-008 | Partial: Stripe checkout smoke + invoice field/provider-filter coverage + credit note refund sync | Stripe | No |
 | `billing/multiple-price-purchase/us-em-009-multiple-price-checkout-live.e2e.ts` | US-EM-008 S1, US-EM-009 S1/S2 | Partial: real annual-price checkout references the real Stripe price; price-level grant assertion only with seeded webhook secret + public endpoint | Stripe | Maybe |

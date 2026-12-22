@@ -236,6 +236,18 @@ export class SettingsPage extends BasePage {
   readonly customDomainRefreshStatusButton: Locator
   readonly customDomainSaveButton: Locator
 
+  // Per-row testids embed the item id, so row elements are scoped through externalMcpRow().
+  readonly externalMcpTab: Locator
+  readonly externalMcpPanel: Locator
+  readonly externalMcpCreateButton: Locator
+  readonly externalMcpList: Locator
+  readonly externalMcpDialog: Locator
+  readonly externalMcpUriInput: Locator
+  readonly externalMcpDisplayNameInput: Locator
+  readonly externalMcpScopeInput: Locator
+  readonly externalMcpScopeAddButton: Locator
+  readonly externalMcpSubmitButton: Locator
+
   // Email-OTP Configuration elements
   //
   // NOTE: Email-OTP is no longer a top-level tab. After frontend commit 364767b2
@@ -382,6 +394,17 @@ export class SettingsPage extends BasePage {
     this.customDomainStatusTls = page.getByTestId('custom-domain-status-tls')
     this.customDomainRefreshStatusButton = page.getByTestId('custom-domain-refresh-status')
     this.customDomainSaveButton = page.getByTestId('custom-domain-save')
+
+    this.externalMcpTab = page.getByTestId('external-mcp-tab')
+    this.externalMcpPanel = page.getByTestId('external-mcp-resources-panel')
+    this.externalMcpCreateButton = page.getByTestId('create-external-mcp-resource-button')
+    this.externalMcpList = page.getByTestId('external-mcp-resources-list')
+    this.externalMcpDialog = page.getByTestId('external-mcp-resource-dialog')
+    this.externalMcpUriInput = page.getByTestId('external-mcp-uri-input')
+    this.externalMcpDisplayNameInput = page.getByTestId('external-mcp-display-name-input')
+    this.externalMcpScopeInput = page.getByTestId('external-mcp-scope-input-field')
+    this.externalMcpScopeAddButton = page.getByTestId('external-mcp-scope-add-button')
+    this.externalMcpSubmitButton = page.getByTestId('external-mcp-submit-button')
 
     // Email-OTP Configuration - using data-testid selectors (mirrors the TOTP
     // block, which locates elements with page.getByTestId(...) directly rather
@@ -1183,14 +1206,7 @@ export class SettingsPage extends BasePage {
     await this.page.waitForLoadState('networkidle')
   }
 
-  /**
-   * Restore the previous published config.
-   *
-   * Drives the restore AlertDialog: open via the restore button, then confirm
-   * via white-label-restore-confirm. Waits for the dialog to close and the
-   * restore button to return to idle. Requires a previous version to exist
-   * (the restore button is disabled otherwise).
-   */
+  /** Restore the previous published config (requires a prior version). */
   async restore(): Promise<void> {
     // Open the restore confirmation dialog
     await this.smartClick(this.whiteLabelRestoreButton)
@@ -1989,12 +2005,7 @@ export class SettingsPage extends BasePage {
     throw new Error(`Provider "${providerType}" was not removed from the list within ${timeout}ms`)
   }
 
-  // ==========================================================================
-  // User Attributes (declarative custom user attributes, US-UA-001)
-  //
-  // Drives user-attributes-panel.tsx + attribute-definition-dialog.tsx
-  // (frontend/src/components/settings/).
-  // ==========================================================================
+  // User Attributes (US-UA-001)
 
   readonly userAttributesTab: Locator = this.page.locator(SELECTORS.userAttributes.settingsTab)
   readonly userAttributesPanel: Locator = this.page.locator(SELECTORS.userAttributes.panel)
@@ -2189,5 +2200,83 @@ export class SettingsPage extends BasePage {
         data.thirdPartyVisible
       )
     }
+  }
+
+  externalMcpRow(resourceUri: string): Locator {
+    return this.externalMcpList.locator('tr').filter({
+      has: this.page.getByTestId('external-mcp-row-uri').filter({ hasText: resourceUri }),
+    })
+  }
+
+  async switchToExternalMcpTab(): Promise<void> {
+    await this.smartClick(this.externalMcpTab)
+    await expect(this.externalMcpPanel).toBeVisible({ timeout: 10_000 })
+  }
+
+  private async addExternalMcpScopes(scopes: string[]): Promise<void> {
+    for (const scope of scopes) {
+      await this.externalMcpScopeInput.fill(scope)
+      await this.smartClick(this.externalMcpScopeAddButton)
+      await expect(this.externalMcpDialog.getByTestId(`external-mcp-scope-remove-${scope}`)).toBeVisible()
+    }
+  }
+
+  async createExternalMcpResource(data: {
+    resourceUri: string
+    displayName: string
+    scopes?: string[]
+  }): Promise<void> {
+    await this.smartClick(this.externalMcpCreateButton)
+    await expect(this.externalMcpDialog).toBeVisible({ timeout: 10_000 })
+    await this.externalMcpUriInput.fill(data.resourceUri)
+    await this.externalMcpDisplayNameInput.fill(data.displayName)
+    await this.addExternalMcpScopes(data.scopes ?? [])
+    await this.smartClick(this.externalMcpSubmitButton)
+    await expect(this.externalMcpDialog).not.toBeVisible({ timeout: 10_000 })
+  }
+
+  async editExternalMcpResource(
+    resourceUri: string,
+    changes: { displayName?: string; removeScopes?: string[]; addScopes?: string[] },
+  ): Promise<void> {
+    await this.externalMcpRow(resourceUri).getByTestId(/external-mcp-row-.*-edit-button/).click()
+    await expect(this.externalMcpDialog).toBeVisible({ timeout: 10_000 })
+    // URI is the RFC 8707 audience and immutable after creation.
+    await expect(this.externalMcpUriInput).toBeDisabled()
+    if (changes.displayName !== undefined) {
+      await this.externalMcpDisplayNameInput.fill(changes.displayName)
+    }
+    for (const scope of changes.removeScopes ?? []) {
+      await this.externalMcpDialog.getByTestId(`external-mcp-scope-remove-${scope}`).click()
+    }
+    await this.addExternalMcpScopes(changes.addScopes ?? [])
+    await this.smartClick(this.externalMcpSubmitButton)
+    await expect(this.externalMcpDialog).not.toBeVisible({ timeout: 10_000 })
+  }
+
+  async toggleExternalMcpEnabled(resourceUri: string): Promise<void> {
+    await this.externalMcpRow(resourceUri).getByTestId('external-mcp-enabled-switch').click()
+  }
+
+  async expectExternalMcpEnabled(resourceUri: string, enabled: boolean): Promise<void> {
+    await expect(this.externalMcpRow(resourceUri).getByTestId('external-mcp-enabled-switch')).toBeChecked({
+      checked: enabled,
+    })
+  }
+
+  async expectExternalMcpRowVisible(resourceUri: string): Promise<void> {
+    await expect(this.externalMcpRow(resourceUri)).toBeVisible({ timeout: 10_000 })
+    await expect(this.externalMcpRow(resourceUri).getByTestId('external-mcp-disable-hint')).toBeVisible()
+  }
+
+  async expectExternalMcpRowAbsent(resourceUri: string): Promise<void> {
+    await expect(this.externalMcpRow(resourceUri)).toHaveCount(0, { timeout: 10_000 })
+  }
+
+  async deleteExternalMcpResource(resourceUri: string): Promise<void> {
+    await this.externalMcpRow(resourceUri).getByTestId(/external-mcp-row-.*-delete-button/).click()
+    await expect(this.page.getByTestId('delete-confirmation-dialog')).toBeVisible()
+    await this.page.getByTestId('confirm-delete-button').click()
+    await this.expectExternalMcpRowAbsent(resourceUri)
   }
 }

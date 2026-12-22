@@ -46,6 +46,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import secrets
 import urllib.error
 import urllib.parse
@@ -73,7 +74,10 @@ APP_CLIENT_ID = "fornetcode-app"
 # FirstParty OAuth callback. Must equal `{backend config [frontend].url}/callback`
 # to pass `validate_first_party_redirect` (token.rs:233). Demo `backend/config/demo.toml`
 # sets `[frontend].url = http://localhost:3000`; backend `FIRST_PARTY_CALLBACK_PATH = /callback`.
-FIRST_PARTY_REDIRECT_URI = "http://localhost:3000/callback"
+# Override via DEMO_FIRST_PARTY_REDIRECT_URI when [frontend].url points to a tunnel origin.
+FIRST_PARTY_REDIRECT_URI = os.environ.get(
+    "DEMO_FIRST_PARTY_REDIRECT_URI", "http://localhost:3000/callback"
+)
 
 POINTS_REALM_ID = "realm-001"
 POINTS_REALM_NAME = "Realm 001"
