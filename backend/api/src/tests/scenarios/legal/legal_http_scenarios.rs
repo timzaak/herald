@@ -1,6 +1,4 @@
-// =============================================================================
 // Scenario Tests: Legal domain HTTP API (public + self-service consent + admin)
-// =============================================================================
 //
 // Exercises the legal HTTP endpoints end-to-end over the unified test router
 // (`ctx.create_unified_test_router()` + `tower::ServiceExt::oneshot`). All tables
@@ -13,12 +11,12 @@
 //   - US-RU-013  public view of agreements (no login)
 //   - US-RU-015  consent to current version (204 / 409 stale / 401 unauth)
 //   - US-RA-019  admin publish/revert/view + cross-realm isolation + perms
+//   - US-RA-022  admin legal-consent switch + public-config flag + perms
 //
 // Wire format: `legal/mod.rs` DTOs serialize as **snake_case** JSON field names
 // (`version_id`, `version_no`, `effective_at`, `agreement_type`,
 // `version_label`, `needs_reconsent`, `current_version_id`,
 // `consented_version_id`, `source`). Assert JSON bodies with snake_case keys.
-// =============================================================================
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -31,9 +29,7 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-// =============================================================================
 // Helpers
-// =============================================================================
 
 /// Build a bare (unauthenticated) request to the unified test router.
 ///
@@ -237,9 +233,7 @@ async fn max_custom_version_no(ctx: &TestContext, realm_id: &str, agreement_type
     .unwrap_or(0)
 }
 
-// =============================================================================
 // Scenario 1: public list agreements without login
-// =============================================================================
 
 /// User Story: US-RU-013 (public view of agreements, no login required)
 /// Covers: the agreements list endpoint is PUBLIC (no
@@ -306,9 +300,7 @@ async fn test_public_list_agreements_without_login(ctx: &mut TestContext) {
     }
 }
 
-// =============================================================================
 // Scenario 2: public get single agreement by type returns detail
-// =============================================================================
 
 /// User Story: US-RU-013 (public view of a single agreement detail)
 /// Covers: public detail endpoint returns the localized body
@@ -351,9 +343,7 @@ async fn test_public_get_single_agreement_by_type(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 3: public get agreement unknown type → 400
-// =============================================================================
 
 /// User Story: US-RU-013 (negative path)
 /// Covers: an unknown `agreementType` path segment must surface
@@ -384,9 +374,7 @@ async fn test_public_get_agreement_unknown_type_is_400(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 4: cross-realm agreements are isolated
-// =============================================================================
 
 /// User Story: US-RA-019 (cross-realm isolation of custom agreements)
 /// Covers: realm isolation — realm-A publishes a custom ToS;
@@ -483,9 +471,7 @@ async fn test_cross_realm_agreements_isolated(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 5: consent/status needsReconsent=true after admin publish
-// =============================================================================
 
 /// User Story: US-RU-012 / US-RA-019 (publish triggers user reconsent, HTTP side)
 /// Covers: a user who already consented to the current
@@ -595,9 +581,7 @@ async fn test_consent_status_needs_reconsent_true_after_admin_publish(ctx: &mut 
     );
 }
 
-// =============================================================================
 // Scenario 6: consent/status needsReconsent=false when up to date (regression)
-// =============================================================================
 
 /// User Story: US-RU-012 (do not re-prompt up-to-date users — regression)
 /// Covers: when the user has consented to the current effective
@@ -668,9 +652,7 @@ async fn test_consent_status_needs_reconsent_false_when_consented_latest(ctx: &m
     }
 }
 
-// =============================================================================
 // Scenario 7: POST consent 204 on current version
-// =============================================================================
 
 /// User Story: US-RU-015 (consent to current version succeeds)
 /// Covers: POST /consent with the current effective version_id
@@ -721,9 +703,7 @@ async fn test_post_consent_returns_204_on_current_version(ctx: &mut TestContext)
     );
 }
 
-// =============================================================================
 // Scenario 8: POST consent 409 on stale version
-// =============================================================================
 
 /// User Story: US-RU-012 (stale version is refused — gate side)
 /// Covers: POST /consent with a `version_id` that is NOT the
@@ -814,9 +794,7 @@ async fn test_post_consent_returns_409_on_stale_version(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 9: POST consent requires login (401 without session)
-// =============================================================================
 
 /// User Story: US-RU-015 (consent is a self-service, identity-bound action)
 /// Covers: consent is self-service and gated behind
@@ -856,9 +834,7 @@ async fn test_post_consent_requires_login(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 10: admin publish creates new version + triggers reconsent
-// =============================================================================
 
 /// User Story: US-RA-019 (admin publish produces a new version)
 /// Covers: admin PUT — an admin with `settings.manage` +
@@ -980,9 +956,7 @@ async fn test_admin_publish_creates_new_version_and_triggers_reconsent(ctx: &mut
     );
 }
 
-// =============================================================================
 // Scenario 11: admin revert appends a live-default follow marker
-// =============================================================================
 
 /// User Story: US-RA-019 (revert = live-default follow marker, HTTP side)
 /// Covers: DELETE admin .../custom — after a realm has a
@@ -1145,9 +1119,7 @@ async fn test_admin_revert_snapshots_default_into_new_version(ctx: &mut TestCont
     );
 }
 
-// =============================================================================
 // Scenario 12: admin view shows source + history
-// =============================================================================
 
 /// User Story: US-RA-019 (admin view distinguishes default/custom + shows history)
 /// Covers: admin GET — after a realm has published custom ToS,
@@ -1240,9 +1212,7 @@ async fn test_admin_view_shows_source_and_history(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 13: admin cross-realm forbidden (403)
-// =============================================================================
 
 /// User Story: US-RA-019 (cross-realm isolation of admin endpoints)
 /// Covers: an admin belonging to realm-A (with full settings perms
@@ -1297,9 +1267,7 @@ async fn test_admin_cross_realm_forbidden(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 14: admin publish requires settings.manage
-// =============================================================================
 
 /// User Story: US-RA-019 (permission boundary: settings.manage required to publish)
 /// Covers: a user with `settings.view` only (no `manage`) +
@@ -1341,9 +1309,7 @@ async fn test_admin_publish_requires_settings_manage(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Scenario 15: admin view requires settings.view
-// =============================================================================
 
 /// User Story: US-RA-019 (permission boundary: settings.view required to read admin view)
 /// Covers: an authenticated user with `has_access_to_realm` but NO
@@ -1385,9 +1351,7 @@ async fn test_admin_view_requires_settings_view(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
 // Internal request helpers (variants not exposed at module top)
-// =============================================================================
 
 /// Build a bare request carrying a JSON body (used for the unauthenticated
 /// POST consent test — `build_request` above is bodyless).
@@ -1429,9 +1393,7 @@ async fn read_effective_version_id(
         .to_string()
 }
 
-// =============================================================================
 // Scenario: admin draft lifecycle (save / get / discard / publish-from-draft)
-// =============================================================================
 //
 // Covers the draft feature end-to-end over HTTP:
 //   - GET    .../agreements/{type}/draft      → 404 when no draft, 200 after save
@@ -1698,9 +1660,7 @@ async fn test_publish_from_draft_publishes_new_version_and_clears_draft(ctx: &mu
     );
 }
 
-// =============================================================================
 // Scenario: admin GET version-by-id returns the full body; 404 for unknown id
-// =============================================================================
 
 /// User Story: US-RA-019 (admin views a past version's body)
 /// Covers: admin endpoint — `GET
@@ -1791,5 +1751,229 @@ async fn test_admin_get_version_returns_full_body_and_404_for_unknown(ctx: &mut 
         missing.status(),
         StatusCode::NOT_FOUND,
         "unknown version id must return 404"
+    );
+}
+
+/// User Story: US-RA-022 (switch default, round-trip, audit trail)
+/// Covers: legal-consent PRD 租户级开关规则 — the switch defaults to ENABLED
+/// when no row exists (fail-open, matching the gate's own stance): a missing
+/// row silently reading as disabled would turn the feature off for every
+/// public-facing realm the moment it shipped. PUT persists the realm_config
+/// row, and every change lands in the audit log.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_admin_legal_settings_default_enabled_and_round_trip(ctx: &mut TestContext) {
+    let app = ctx.create_unified_test_router();
+    let realm_id = ctx._realm_id.clone();
+
+    let (admin_token, admin_user_id) =
+        crate::tests::helpers::auth_helpers::create_admin_session_with_user(
+            ctx,
+            "legal-settings-admin@test.com",
+            1800,
+        )
+        .await;
+    grant_settings_role(ctx, &admin_user_id, &realm_id, "manage").await;
+    grant_settings_role(ctx, &admin_user_id, &realm_id, "view").await;
+
+    let get_resp = app
+        .clone()
+        .oneshot(authed_request(
+            "GET",
+            "/api/legal/admin/settings",
+            &admin_token,
+            None,
+        ))
+        .await
+        .expect("GET settings must dispatch");
+    assert_eq!(get_resp.status(), StatusCode::OK);
+    let body: Value = crate::tests::response_json(get_resp).await;
+    assert_eq!(
+        body["enabled"].as_bool(),
+        Some(true),
+        "missing switch row must read as enabled (default on)"
+    );
+
+    let put_resp = app
+        .clone()
+        .oneshot(authed_request(
+            "PUT",
+            "/api/legal/admin/settings",
+            &admin_token,
+            Some(json!({ "enabled": false }).to_string()),
+        ))
+        .await
+        .expect("PUT settings must dispatch");
+    assert_eq!(
+        put_resp.status(),
+        StatusCode::OK,
+        "PUT settings must be 200"
+    );
+
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT config_value FROM realm_config
+             WHERE realm_id = $1 AND config_type = 'legal' AND config_key = 'settings'",
+    )
+    .bind(&realm_id)
+    .fetch_optional(&ctx._app_state.pool)
+    .await
+    .expect("switch row query must run");
+    let (raw,) = row.expect("PUT must persist the realm_config legal/settings row");
+    assert_eq!(
+        serde_json::from_str::<Value>(&raw).unwrap()["enabled"].as_bool(),
+        Some(false),
+        "persisted JSON must carry enabled=false"
+    );
+
+    let get_resp = app
+        .clone()
+        .oneshot(authed_request(
+            "GET",
+            "/api/legal/admin/settings",
+            &admin_token,
+            None,
+        ))
+        .await
+        .expect("GET settings must dispatch");
+    let body: Value = crate::tests::response_json(get_resp).await;
+    assert_eq!(
+        body["enabled"].as_bool(),
+        Some(false),
+        "GET must reflect the stored disabled value"
+    );
+
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events
+         WHERE realm_id = $1 AND action = 'legal_consent_config.update'",
+    )
+    .bind(&realm_id)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("audit count query must run");
+    assert_eq!(audited, 1, "the disable must write an audit event");
+}
+
+/// User Story: US-RA-022 (permission boundary)
+/// Covers: the switch endpoints sit behind the same settings.view/manage
+/// permissions as every other legal admin route — the switch turns off
+/// consent collection, so an unauthenticated or under-privileged caller
+/// must never flip it.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_admin_legal_settings_requires_permission(ctx: &mut TestContext) {
+    let app = ctx.create_unified_test_router();
+    let realm_id = ctx._realm_id.clone();
+
+    let (plain_token, _plain_user_id) =
+        crate::tests::helpers::auth_helpers::create_admin_session_with_user(
+            ctx,
+            "legal-settings-nobody@test.com",
+            1800,
+        )
+        .await;
+
+    let get_resp = app
+        .clone()
+        .oneshot(authed_request(
+            "GET",
+            "/api/legal/admin/settings",
+            &plain_token,
+            None,
+        ))
+        .await
+        .expect("GET must dispatch");
+    assert_eq!(
+        get_resp.status(),
+        StatusCode::FORBIDDEN,
+        "GET without settings.view must be 403"
+    );
+
+    let put_resp = app
+        .clone()
+        .oneshot(authed_request(
+            "PUT",
+            "/api/legal/admin/settings",
+            &plain_token,
+            Some(json!({ "enabled": false }).to_string()),
+        ))
+        .await
+        .expect("PUT must dispatch");
+    assert_eq!(
+        put_resp.status(),
+        StatusCode::FORBIDDEN,
+        "PUT without settings.manage must be 403"
+    );
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM realm_config
+             WHERE realm_id = $1 AND config_type = 'legal'",
+    )
+    .bind(&realm_id)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("row count query must run");
+    assert_eq!(count, 0, "rejected writes must not persist a switch row");
+
+    let anon_resp = app
+        .oneshot(build_request("GET", "/api/legal/admin/settings"))
+        .await
+        .expect("anonymous GET must dispatch");
+    assert_eq!(
+        anon_resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "anonymous GET must be 401"
+    );
+}
+
+/// User Story: US-RA-022 (public-config channel)
+/// Covers: the anonymous public-config endpoint must mirror the switch so
+/// the register/login pages know whether to render the consent UI — if the
+/// flag drifted from the gate's own read, pages could hide the checkbox
+/// while the backend still enforces consent (users locked out with no way
+/// to express it), or show it while the backend ignores it.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_public_config_exposes_legal_consent_flag(ctx: &mut TestContext) {
+    let app = ctx.create_unified_test_router();
+    let realm_id = ctx._realm_id.clone();
+
+    let resp = app
+        .clone()
+        .oneshot(build_request(
+            "GET",
+            &format!("/api/public-config/{realm_id}"),
+        ))
+        .await
+        .expect("public-config must dispatch");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = crate::tests::response_json(resp).await;
+    assert_eq!(
+        body["legalConsentEnabled"].as_bool(),
+        Some(true),
+        "public config must default to legal consent enabled"
+    );
+
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+         VALUES ($1, 'legal', 'settings', '{\"enabled\":false}', true)",
+    )
+    .bind(&realm_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("failed to seed switch row");
+
+    let resp = app
+        .oneshot(build_request(
+            "GET",
+            &format!("/api/public-config/{realm_id}"),
+        ))
+        .await
+        .expect("public-config must dispatch");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = crate::tests::response_json(resp).await;
+    assert_eq!(
+        body["legalConsentEnabled"].as_bool(),
+        Some(false),
+        "public config must reflect the disabled switch"
     );
 }

@@ -4,6 +4,8 @@
 
 > 业务规则的唯一定义点是 PRD §4：[docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)。
 
+> 适用范围：US-RU-011 / US-RU-012 / US-RU-015 描述的同意交互仅在本 Realm 的协议同意开关**开启**时适用；开关关闭（内部部署模式，见 US-RA-022 / PRD「租户级开关规则」）时，这些交互不出现且闸门不生效。
+
 ---
 
 ## 普通用户（Regular User）
@@ -318,4 +320,70 @@ Given 某 Realm 未自定义协议，使用平台默认模板
 And 平台默认模板更新为新版本
 When 该 Realm 用户下次登录或访问核心功能
 Then 被提示协议已更新，需重新同意
+```
+
+### 故事 22：内部部署——关闭与重新开启协议同意 [US-RA-022]
+
+**优先级**: P1
+
+**【用户故事】**
+**作为**：域管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
+**我希望**：关闭本 Realm 的用户协议与隐私政策同意要求（并在需要时重新开启）
+**从而**：内部部署（员工/内部系统账号）不被无关的对外合规条款打扰，同时保留随时恢复合规收集的能力
+
+**【验收标准】**
+
+**场景 1：开关默认开启**
+```gherkin
+Given 某 Realm 从未配置过协议同意开关
+When 任何用户注册或登录
+Then 行为与开关引入前完全一致（注册须勾选同意、登录受同意闸门约束）
+```
+
+**场景 2：关闭开关后注册不再要求同意**
+```gherkin
+Given Realm Admin 在 Settings 协议 Tab 将"要求协议同意"开关关闭
+When 新用户访问注册页
+Then 注册表单不展示同意勾选框与协议链接
+And 提交注册不产生任何同意记录
+```
+
+**场景 3：关闭开关后登录不被闸门拦截**
+```gherkin
+Given 本 Realm 的协议同意开关已关闭
+And 某用户的同意记录缺失或已过期
+When 该用户以任意登录入口登录
+Then 不出现同意声明或重新同意视图，直接签发完整会话
+And `consent/status` 不报告待重新同意项（已登录轮询不弹窗）
+```
+
+**场景 4：关闭期间数据保留**
+```gherkin
+Given 本 Realm 存在历史同意记录、审计事件与已发布协议版本
+When Realm Admin 关闭开关
+Then 上述数据全部保留
+And 协议草稿/发布/回退管理仍可操作（供重开后生效）
+```
+
+**场景 5：重新开启后自然补同意**
+```gherkin
+Given 某用户在开关关闭期间注册（无同意记录）
+When Realm Admin 重新开启开关后该用户首次登录
+Then 登录被同意闸门拦截，要求其同意当前生效协议
+And 同意后方可获得完整会话
+And 不存在任何批量"视为已同意"的回填
+```
+
+**场景 6：开关变更可审计**
+```gherkin
+Given Realm Admin 切换协议同意开关
+When 切换完成
+Then 本 Realm 审计日志记录 `legal_consent_config.update` 事件
+```
+
+**场景 7：第三方应用授权同意不受影响**
+```gherkin
+Given 本 Realm 的协议同意开关已关闭
+When 用户通过第三方应用发起 OAuth 授权
+Then 授权同意页（scope 同意）行为不变
 ```

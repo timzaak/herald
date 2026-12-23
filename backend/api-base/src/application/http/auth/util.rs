@@ -726,6 +726,73 @@ pub async fn is_phone_login_enabled(state: &AppState, realm_id: &str) -> Result<
     Ok(settings.enabled)
 }
 
+/// `legal`/`settings` config_value JSON for the consent switch.
+///
+/// Fail-open, unlike every other realm switch (fail-closed): public realms
+/// rely on consent being on, so a missing or malformed row must preserve
+/// the enabled behavior. Internal deployments disable it explicitly.
+///
+/// `enabled` is required on purpose: a keyless row fails parsing and falls
+/// back to enabled in `load_legal_consent_settings`; a serde default would
+/// silently read it as disabled — fail-closed, the opposite.
+#[derive(serde::Deserialize)]
+pub struct LegalConsentSettings {
+    pub enabled: bool,
+}
+
+impl LegalConsentSettings {
+    pub fn enabled_default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// Load the realm's consent switch; missing or malformed rows yield the
+/// enabled default — never an error.
+pub async fn load_legal_consent_settings(
+    state: &AppState,
+    realm_id: &str,
+) -> Result<LegalConsentSettings, ApiError> {
+    let row = sqlx::query_as::<_, (String,)>(
+        "SELECT config_value FROM realm_config
+         WHERE realm_id = $1 AND config_type = 'legal' AND config_key = 'settings' AND enabled = true",
+    )
+    .bind(realm_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!("Failed to query legal consent config: {e}");
+        ApiError::internal("Failed to query legal consent config")
+    })?;
+
+    let Some((raw,)) = row else {
+        return Ok(LegalConsentSettings::enabled_default());
+    };
+
+    let settings: LegalConsentSettings = serde_json::from_str(&raw).unwrap_or_else(|e| {
+        tracing::error!(
+            "Failed to parse legal consent settings JSON: {e}; using default (enabled)"
+        );
+        LegalConsentSettings::enabled_default()
+    });
+    Ok(settings)
+}
+
+/// Bool variant for gate call sites: a storage error must not brick logins,
+/// it degrades to "gate on" (the pre-switch behavior).
+pub async fn legal_consent_enabled_or_default(state: &AppState, realm_id: &str) -> bool {
+    match load_legal_consent_settings(state, realm_id).await {
+        Ok(settings) => settings.enabled,
+        Err(e) => {
+            tracing::warn!(
+                realm_id = realm_id,
+                error = %e,
+                "legal consent switch lookup failed; treating as enabled (fail-open)"
+            );
+            true
+        }
+    }
+}
+
 pub async fn is_sms_configured(state: &AppState, realm_id: &str) -> Result<bool, ApiError> {
     herald_core::third::sms::SmsService::is_sms_configured(&state.pool, realm_id)
         .await

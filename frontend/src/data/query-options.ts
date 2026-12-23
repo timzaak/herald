@@ -87,6 +87,8 @@ import {
   adminPublishFromDraft,
   adminDiscardDraft,
   adminGetVersion,
+  adminGetLegalSettings,
+  adminUpdateLegalSettings,
   getFeatureAvailability,
   getUserFeatureAvailability,
   getSubscriptionHistory as getSubscriptionHistoryApi,
@@ -289,6 +291,8 @@ export const queryKeys = {
     [QUERY_KEYS.LEGAL_AGREEMENT, realmId, agreementType, locale] as const,
   consentStatus: (realmId: string) => [QUERY_KEYS.CONSENT_STATUS, realmId] as const,
   legalAdminAgreements: (realmId: string) => [QUERY_KEYS.LEGAL_ADMIN_AGREEMENTS, realmId] as const,
+  legalSettings: (realmId: string) =>
+    [QUERY_KEYS.LEGAL_ADMIN_AGREEMENTS, realmId, 'settings'] as const,
   legalDraft: (realmId: string, agreementType: string) =>
     [QUERY_KEYS.LEGAL_DRAFT, realmId, agreementType] as const,
   legalVersion: (realmId: string, versionId: string) =>
@@ -1680,6 +1684,22 @@ export const legalAdminAgreementsQueryOptions = (realmId: string) =>
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_2_MIN,
   })
+
+// Legal consent switch: the backend read defaults to enabled when no row
+// exists (fail-open).
+export const legalSettingsQueryOptions = (realmId: string) =>
+  queryOptions({
+    queryKey: queryKeys.legalSettings(realmId),
+    queryFn: async () => handleApiResponse(await adminGetLegalSettings({})),
+    retry: RETRY_COUNT,
+    staleTime: STALE_TIME_2_MIN,
+  })
+
+export const updateLegalSettingsMutation = async (_realmId: string, enabled: boolean) => {
+  const response = await adminUpdateLegalSettings({ body: { enabled } })
+  if (response.error) throw response.error
+  return response.data
+}
 
 /// Past-version detail for the admin "view version" dialog. Lazily fetched on
 /// demand (the history list only carries summaries; the full body is pulled

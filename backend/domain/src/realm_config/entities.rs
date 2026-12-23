@@ -521,6 +521,28 @@ pub enum ConfigType {
     /// `PlatformSignup`) — the signup flow reads these rows exclusively from
     /// the admin realm.
     WelcomeEmail,
+
+    /// Legal consent (ToS / privacy policy) realm switch: internal
+    /// deployments turn the gate off — registration and every login entrance
+    /// stop requiring or recording consent (existing records are kept).
+    ///
+    /// - config_key: `settings` (fixed); config_value: JSON `{"enabled": bool}`;
+    ///   is_secret: false
+    /// - Fail-open read: a missing or malformed row reads as consent-on, so
+    ///   existing realms keep today's behavior until explicitly disabled.
+    ///
+    /// Example configuration:
+    /// ```json
+    /// {
+    ///   "config_type": "legal",
+    ///   "config_key": "settings",
+    ///   "config_value": "{\"enabled\":false}",
+    ///   "is_secret": false,
+    ///   "enabled": true,
+    ///   "metadata": null
+    /// }
+    /// ```
+    Legal,
 }
 
 impl From<String> for ConfigType {
@@ -552,6 +574,7 @@ impl ConfigType {
             "sms" => ConfigType::Sms,
             "phone_login" => ConfigType::PhoneLogin,
             "welcome_email" => ConfigType::WelcomeEmail,
+            "legal" => ConfigType::Legal,
             _ => return Err(format!("Invalid config type: {}", s)),
         };
         Ok(config_type)
@@ -583,6 +606,7 @@ impl ConfigType {
             ConfigType::Sms => "sms",
             ConfigType::PhoneLogin => "phone_login",
             ConfigType::WelcomeEmail => "welcome_email",
+            ConfigType::Legal => "legal",
         }
     }
 }
@@ -953,6 +977,26 @@ mod config_type_tests {
         // rows into Turnstile — they must resolve to WelcomeEmail.
         let ct: ConfigType = "welcome_email".to_string().into();
         assert_eq!(ct, ConfigType::WelcomeEmail);
+        assert_ne!(ct, ConfigType::Turnstile);
+    }
+
+    /// WHY: a fallback miss would mislabel the legal-consent switch row on
+    /// every generic read, so the realm would silently read as consent-on
+    /// (missing row semantics) even though the admin saved consent-off.
+    #[test]
+    fn legal_from_string_does_not_fall_back_to_turnstile() {
+        assert_eq!(ConfigType::Legal.as_ref(), "legal");
+        assert_eq!(String::from(ConfigType::Legal), "legal");
+        assert_eq!(
+            ConfigType::try_from_str("legal").unwrap(),
+            ConfigType::Legal
+        );
+        assert_eq!(
+            ConfigType::try_from_str("LEGAL").unwrap(),
+            ConfigType::Legal
+        );
+        let ct: ConfigType = "legal".to_string().into();
+        assert_eq!(ct, ConfigType::Legal);
         assert_ne!(ct, ConfigType::Turnstile);
     }
 

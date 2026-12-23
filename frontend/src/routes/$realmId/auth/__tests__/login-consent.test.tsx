@@ -60,6 +60,13 @@ vi.mock('@/hooks/use-oauth-login', () => ({
   useOAuthLogin: () => ({ initiateOAuthLogin: vi.fn() }),
 }))
 
+// Per-test override merged over the default public-config payload below —
+// lets individual scenarios flip realm-level flags (e.g. legalConsentEnabled)
+// without re-mocking the whole module.
+const publicConfigState = vi.hoisted(() => ({
+  override: null as Record<string, unknown> | null,
+}))
+
 vi.mock('@/data/query-options', () => ({
   publicConfigQueryOptions: () => ({
     queryKey: ['public-config', 'test-realm'],
@@ -69,6 +76,7 @@ vi.mock('@/data/query-options', () => ({
         realmDescription: '',
         oauthProviders: [],
         registration: { enabled: true },
+        ...(publicConfigState.override ?? {}),
       }),
   }),
   turnstileStatusQueryOptions: () => ({
@@ -173,6 +181,7 @@ describe('LoginPage consent-required branch', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLoginFlow.mockReset()
+    publicConfigState.override = null
   })
 
   it('shows consent statement with agreement links on the login form', async () => {
@@ -188,6 +197,21 @@ describe('LoginPage consent-required branch', () => {
       'href',
       '/test-realm/legal/privacy_policy'
     )
+  })
+
+  // 内部部署模式：legalConsentEnabled=false 时登录页不得再出现"登录即同意"
+  // 声明——声明消失是用户感知开关生效的主要途径。
+  it('hides the consent statement when the realm disabled legal consent', async () => {
+    publicConfigState.override = { legalConsentEnabled: false }
+    renderLoginPage()
+
+    await screen.findByTestId('login-submit-button')
+    // The page renders fail-open (statement visible) until public-config
+    // resolves; wait for the flag to land before asserting absence.
+    await waitFor(() => {
+      expect(screen.queryByTestId('login-consent-statement')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByTestId('terms-of-service-link')).not.toBeInTheDocument()
   })
 
   it('switches to re-consent view when login returns consent_required', async () => {

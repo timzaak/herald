@@ -43,6 +43,7 @@ export const AUDIT_ACTION_LABELS: Record<string, () => string> = {
   'passkey_config.update': () => m['audit.action_passkey_config_update'](),
   'totp_config.update': () => m['audit.action_totp_config_update'](),
   'email_otp_config.update': () => m['audit.action_email_otp_config_update'](),
+  'legal_consent_config.update': () => m['audit.action_legal_consent_config_update'](),
   'passkey.register': () => m['audit.action_passkey_register'](),
   'passkey.delete': () => m['audit.action_passkey_delete'](),
   'agreement.consent': () => m['audit.action_agreement_consent'](),

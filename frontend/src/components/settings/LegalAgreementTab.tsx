@@ -1,11 +1,13 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getErrorMessage } from '@/lib/error-utils'
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
+import { toast } from 'sonner'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Switch } from '@/components/ui/switch'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   Table,
@@ -33,12 +35,14 @@ import { MarkdownContent } from '@/components/legal/MarkdownContent'
 import {
   legalAdminAgreementsQueryOptions,
   legalDraftQueryOptions,
+  legalSettingsQueryOptions,
   legalVersionQueryOptions,
   queryKeys,
   publishFromDraftMutation,
   revertToDefaultAgreementMutation,
   saveDraftMutation,
   discardDraftMutation,
+  updateLegalSettingsMutation,
 } from '@/data/query-options'
 import { useFormMutation } from '@/hooks/use-form-mutation'
 import { m } from '@/paraglide/messages'
@@ -654,6 +658,65 @@ function AgreementCard({
   )
 }
 
+// Turns the legal consent gate off realm-wide. Disabling keeps every consent
+// record and published version; users who signed up while off consent at
+// their first login after re-enabling.
+function LegalConsentSwitchCard({ realmId, canManage }: { realmId: string; canManage: boolean }) {
+  const queryClient = useQueryClient()
+  const { data, error } = useQuery(legalSettingsQueryOptions(realmId))
+  // Fail-open on read failure (mirrors the backend's fail-open switch read);
+  // the load-error hint below keeps the failure from being silent.
+  const enabled = data?.enabled ?? true
+
+  // Bare useMutation instead of the file's shared useFormMutation hook: that
+  // hook always fires a success toast, and toggling the switch needs none.
+  const updateMutation = useMutation({
+    mutationFn: (next: boolean) => updateLegalSettingsMutation(realmId, next),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.legalSettings(realmId) })
+    },
+    onError: (error) => toast.error(getErrorMessage(error)),
+  })
+
+  return (
+    <Card data-testid="legal-consent-switch-card">
+      <CardHeader>
+        <CardTitle className="text-base">{m['settings.legal.switch_title']()}</CardTitle>
+        <CardDescription>{m['settings.legal.switch_description']()}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex items-center gap-3">
+          <Switch
+            checked={enabled}
+            onCheckedChange={(checked) => updateMutation.mutate(checked)}
+            disabled={!canManage || updateMutation.isPending}
+            data-testid="legal-consent-switch"
+          />
+          <span className="text-sm text-muted-foreground" data-testid="legal-consent-switch-state">
+            {enabled
+              ? m['settings.legal.switch_state_enabled']()
+              : m['settings.legal.switch_state_disabled']()}
+          </span>
+        </div>
+        {error && (
+          <p
+            className="text-xs text-muted-foreground"
+            data-testid="legal-consent-switch-load-error"
+          >
+            {m['settings.legal.switch_load_error']()}
+          </p>
+        )}
+        {!enabled && (
+          <Alert data-testid="legal-consent-switch-off-notice">
+            <AlertCircle className="h-4 w-4" />
+            <AlertDescription>{m['settings.legal.switch_off_notice']()}</AlertDescription>
+          </Alert>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function LegalAgreementTab({ realmId, canManage }: { realmId: string; canManage: boolean }) {
   const { data, isLoading, error, refetch } = useQuery(legalAdminAgreementsQueryOptions(realmId))
 
@@ -704,6 +767,7 @@ export function LegalAgreementTab({ realmId, canManage }: { realmId: string; can
           <AlertDescription>{m['settings.legal.view_only_notice']()}</AlertDescription>
         </Alert>
       )}
+      <LegalConsentSwitchCard realmId={realmId} canManage={canManage} />
       {agreements.map((view) => (
         <AgreementCard
           key={view.agreement_type}

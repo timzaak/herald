@@ -239,6 +239,7 @@ export function LoginPage() {
 
   const oauthProviders = publicConfig?.oauthProviders ?? []
   const isRegistrationAllowed = publicConfig?.registration?.enabled === true
+  const legalConsentEnabled = publicConfig?.legalConsentEnabled ?? true
 
   const { oauthParams, hasPartialOAuth } = validateOAuthParams(search)
 
@@ -270,7 +271,7 @@ export function LoginPage() {
   // with a JSON session body. Third-party client contexts (oauthParams) keep
   // their own downstream state.
   async function handleOAuthLogin(provider: string) {
-    if (!oauthConsentAgreed) {
+    if (legalConsentEnabled && !oauthConsentAgreed) {
       setOauthConsentError(true)
       return
     }
@@ -802,6 +803,7 @@ export function LoginPage() {
           ) : ldapMode ? (
             <LdapLoginForm
               realmId={realmId}
+              legalConsentEnabled={legalConsentEnabled}
               isPending={loginMutation.isPending}
               hasPartialOAuth={hasPartialOAuth}
               turnstileStatus={turnstileStatus}
@@ -912,17 +914,19 @@ export function LoginPage() {
                     : m['auth.login.submit']()}
                 </Button>
 
-                <div
-                  className="pt-2 text-xs leading-relaxed text-muted-foreground"
-                  data-testid="login-consent-statement"
-                >
-                  {m['auth.login.consent_statement']()}
-                  <AgreementLinks
-                    realmId={realmId}
-                    beforeText=" "
-                    linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
-                  />
-                </div>
+                {legalConsentEnabled && (
+                  <div
+                    className="pt-2 text-xs leading-relaxed text-muted-foreground"
+                    data-testid="login-consent-statement"
+                  >
+                    {m['auth.login.consent_statement']()}
+                    <AgreementLinks
+                      realmId={realmId}
+                      beforeText=" "
+                      linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+                    />
+                  </div>
+                )}
               </form>
 
               {!isLoading && oauthProviders.length > 0 && (
@@ -938,38 +942,40 @@ export function LoginPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-start gap-2">
-                      <Checkbox
-                        id="oauth-consent"
-                        checked={oauthConsentAgreed}
-                        onCheckedChange={(checked) => {
-                          setOauthConsentAgreed(checked === true)
-                          if (checked === true) {
-                            setOauthConsentError(false)
-                          }
-                        }}
-                        aria-invalid={oauthConsentError}
-                        data-testid="oauth-consent-checkbox"
-                      />
-                      <Label
-                        htmlFor="oauth-consent"
-                        className="text-xs font-normal leading-relaxed"
-                      >
-                        {m['auth.login.oauth_consent_label']()}
-                        <AgreementLinks
-                          realmId={realmId}
-                          beforeText=" "
-                          linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+                  {legalConsentEnabled && (
+                    <div className="space-y-2">
+                      <div className="flex items-start gap-2">
+                        <Checkbox
+                          id="oauth-consent"
+                          checked={oauthConsentAgreed}
+                          onCheckedChange={(checked) => {
+                            setOauthConsentAgreed(checked === true)
+                            if (checked === true) {
+                              setOauthConsentError(false)
+                            }
+                          }}
+                          aria-invalid={oauthConsentError}
+                          data-testid="oauth-consent-checkbox"
                         />
-                      </Label>
+                        <Label
+                          htmlFor="oauth-consent"
+                          className="text-xs font-normal leading-relaxed"
+                        >
+                          {m['auth.login.oauth_consent_label']()}
+                          <AgreementLinks
+                            realmId={realmId}
+                            beforeText=" "
+                            linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+                          />
+                        </Label>
+                      </div>
+                      {oauthConsentError && (
+                        <p className="text-xs text-destructive" data-testid="oauth-consent-error">
+                          {m['auth.login.oauth_consent_required']()}
+                        </p>
+                      )}
                     </div>
-                    {oauthConsentError && (
-                      <p className="text-xs text-destructive" data-testid="oauth-consent-error">
-                        {m['auth.login.oauth_consent_required']()}
-                      </p>
-                    )}
-                  </div>
+                  )}
 
                   <div
                     className={

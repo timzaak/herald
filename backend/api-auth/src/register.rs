@@ -5,8 +5,9 @@ use axum::{
 use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
     ClientIp, is_email_verification_required, is_registration_disposable_email_blocked,
-    is_registration_email_domain_allowed, is_registration_enabled, normalize_email, rate_limit_hit,
-    store_email_code_debug_echo, verify_turnstile_for_client_app,
+    is_registration_email_domain_allowed, is_registration_enabled,
+    legal_consent_enabled_or_default, normalize_email, rate_limit_hit, store_email_code_debug_echo,
+    verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::common::public_helper::realm_public_url_parts;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -288,7 +289,9 @@ pub async fn register(
     // does NOT block registration — registration is the primary path and a
     // consent gap must not prevent account creation. The user will be asked
     // to re-consent at next login if the record is missing/stale.
-    {
+    // Skipped entirely while the consent switch is disabled; the login gate
+    // covers these users on re-enable.
+    if legal_consent_enabled_or_default(&state, &realm_id).await {
         let mut items = Vec::new();
         for agreement_type in [
             herald_core::domain::legal::AgreementType::TermsOfService,

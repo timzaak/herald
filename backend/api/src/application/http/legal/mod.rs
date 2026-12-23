@@ -9,14 +9,22 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use herald_api_base::application::http::auth::util::{ClientIp, require_permission};
-use herald_core::domain::audit::AuditContext;
+use herald_api_base::application::http::auth::util::{
+    ClientIp, legal_consent_enabled_or_default, load_legal_consent_settings, require_permission,
+    user_agent_from_headers,
+};
+use herald_core::domain::audit::{
+    AuditAction, AuditCategory, AuditContext, AuditEventRepository, AuditResult, AuditTargetType,
+    NewAuditEvent,
+};
 use herald_core::domain::authentication::Identity;
+use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::legal::ConsentSource;
 use herald_core::domain::legal::entities::{
     AgreementMode, AgreementSource, AgreementType, ConsentStatusItem, LegalAgreementSummary,
     LegalAgreementVersion,
 };
+use herald_core::domain::realm_config::{ConfigType, RealmConfigService, UpsertRealmConfigRequest};
 
 use crate::application::http::server::api_entities::{ApiError, ErrorResponse};
 use crate::application::http::state::AppState;
@@ -229,6 +237,11 @@ pub async fn get_consent_status(
 ) -> Result<Json<ConsentStatusResponse>, ApiError> {
     let realm_id = identity.realm_id();
     let user_id = parse_user_id(identity.user_id())?;
+    // While the switch is disabled, status reports no pending reconsent so
+    // the root-polling dialog stays closed even for missing or stale records.
+    if !legal_consent_enabled_or_default(&state, &realm_id).await {
+        return Ok(Json(ConsentStatusResponse { items: Vec::new() }));
+    }
     let items = state
         .legal_service
         .consent_status(user_id, &realm_id)
@@ -1002,4 +1015,160 @@ pub async fn admin_discard_draft(
         .await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /api/legal/admin/settings response.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct LegalSettingsResponse {
+    pub enabled: bool,
+}
+
+/// PUT /api/legal/admin/settings request body.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateLegalSettingsRequest {
+    pub enabled: bool,
+}
+
+/// PUT /api/legal/admin/settings response.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct UpdateLegalSettingsResponse {
+    pub message: String,
+    pub enabled: bool,
+    pub updated_at: String,
+}
+
+// Same branches as the email-OTP config handlers; kept local so the two
+// mappings cannot drift silently.
+fn map_realm_config_error(e: CoreError) -> ApiError {
+    match e {
+        CoreError::Forbidden(msg) => ApiError::forbidden(msg),
+        CoreError::NotFound => ApiError::not_found("Realm not found"),
+        _ => ApiError::internal("Internal server error"),
+    }
+}
+
+/// Read the realm's legal consent switch.
+///
+/// Admin — requires first-party Bearer + `settings.view` (realm pinned by the
+/// session token). Missing or malformed rows report the enabled default.
+#[utoipa::path(
+    get,
+    path = "/api/legal/admin/settings",
+    tag = "legal",
+    responses(
+        (status = 200, description = "Legal consent switch", body = LegalSettingsResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden (missing settings.view or cross-realm)", body = ErrorResponse),
+        (status = 500, description = "Server error", body = ErrorResponse)
+    )
+)]
+pub async fn admin_get_legal_settings(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+) -> Result<Json<LegalSettingsResponse>, ApiError> {
+    let realm_id = identity.realm_id();
+    require_permission(
+        &state,
+        &realm_id,
+        &identity.user_id(),
+        "settings",
+        "view",
+        "settings.view",
+    )
+    .await?;
+
+    let settings = load_legal_consent_settings(&state, &realm_id).await?;
+    Ok(Json(LegalSettingsResponse {
+        enabled: settings.enabled,
+    }))
+}
+
+/// Turn the realm's legal consent gate on or off (default on).
+///
+/// Admin — requires first-party Bearer + `settings.manage` (realm pinned by
+/// the session token). Disabling keeps every consent record and published
+/// version; users who signed up while disabled consent at their first login
+/// after re-enabling.
+#[utoipa::path(
+    put,
+    path = "/api/legal/admin/settings",
+    tag = "legal",
+    request_body = UpdateLegalSettingsRequest,
+    responses(
+        (status = 200, description = "Legal consent switch updated", body = UpdateLegalSettingsResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden (missing settings.manage or cross-realm)", body = ErrorResponse),
+        (status = 500, description = "Server error", body = ErrorResponse)
+    )
+)]
+pub async fn admin_update_legal_settings(
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(req): Json<UpdateLegalSettingsRequest>,
+) -> Result<Json<UpdateLegalSettingsResponse>, ApiError> {
+    let realm_id = identity.realm_id();
+    require_permission(
+        &state,
+        &realm_id,
+        &identity.user_id(),
+        "settings",
+        "manage",
+        "settings.manage",
+    )
+    .await?;
+
+    let config = state
+        .service
+        .realm_config_service()
+        .upsert_config(
+            identity.clone(),
+            realm_id.clone(),
+            UpsertRealmConfigRequest {
+                config_type: ConfigType::Legal,
+                config_key: "settings".to_string(),
+                config_value: serde_json::json!({ "enabled": req.enabled }).to_string(),
+                is_secret: Some(false),
+                enabled: Some(true),
+                metadata: None,
+            },
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to upsert legal consent config: {:?}", e);
+            map_realm_config_error(e)
+        })?;
+
+    // Best-effort audit: the write already succeeded, and a disable — which
+    // stops consent collection — must stay traceable like the other
+    // config-update actions.
+    if let Err(audit_err) = state
+        .audit_event_repository
+        .create(NewAuditEvent {
+            realm_id: realm_id.clone(),
+            category: AuditCategory::Compliance,
+            action: AuditAction::LegalConsentConfigUpdate,
+            actor_id: identity.user_id(),
+            actor_type: None,
+            actor_name: identity.as_user().map(|u| u.email.clone()),
+            target_type: AuditTargetType::Realm,
+            target_id: realm_id.clone(),
+            target_name: None,
+            result: AuditResult::Success,
+            details: Some(serde_json::json!({ "enabled": req.enabled })),
+            ip_address: Some(ip),
+            user_agent: user_agent_from_headers(&headers),
+            trace_id: None,
+        })
+        .await
+    {
+        tracing::warn!(error = %audit_err, "Failed to record legal consent config audit event");
+    }
+
+    Ok(Json(UpdateLegalSettingsResponse {
+        message: "Legal consent settings updated".to_string(),
+        enabled: req.enabled,
+        updated_at: config.updated_at.to_rfc3339(),
+    }))
 }

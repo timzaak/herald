@@ -27,9 +27,9 @@ use validator::Validate;
 
 use herald_api_base::application::http::auth::util::{
     ClientIp, hash_otp_code, is_email_otp_enabled, is_registration_disposable_email_blocked,
-    is_registration_email_domain_allowed, is_registration_enabled, load_email_otp_settings,
-    normalize_email, otp_debug_key, rate_limit_hit, store_otp_debug_echo, user_agent_from_headers,
-    verify_turnstile_for_client_app,
+    is_registration_email_domain_allowed, is_registration_enabled,
+    legal_consent_enabled_or_default, load_email_otp_settings, normalize_email, otp_debug_key,
+    rate_limit_hit, store_otp_debug_echo, user_agent_from_headers, verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::server::api_entities::ApiError;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -360,7 +360,11 @@ pub async fn send(
             // Auto-register requires consent expression BEFORE code issuance
             // (D-CONSENT-01). Missing agreements → 409 with current effective
             // summaries so the front-end can render the consent checkboxes.
-            if payload.agreements.as_deref().is_none_or(|a| a.is_empty()) {
+            // While the switch is disabled the send gate is inert — no 409;
+            // the verify-side recorder skips likewise.
+            if payload.agreements.as_deref().is_none_or(|a| a.is_empty())
+                && legal_consent_enabled_or_default(&state, &realm_id).await
+            {
                 let summaries = current_effective_summaries(&state, &realm_id).await;
                 return Err(ApiError::conflict_json(EmailOtpConflictResponse {
                     code: "consent_required".to_string(),
@@ -1030,6 +1034,12 @@ async fn record_register_consent(
     agreements: Option<&[AuthConsentAgreement]>,
     ip: &str,
 ) {
+    // Nothing is recorded while disabled; the login gate covers these users
+    // once the switch is re-enabled.
+    if !legal_consent_enabled_or_default(state, realm_id).await {
+        return;
+    }
+
     // Prefer explicitly expressed agreements if provided; otherwise record the
     // current effective ToS + Privacy (the send-phase consent gate guarantees
     // expression happened, but the verifier payload may omit them on retry).

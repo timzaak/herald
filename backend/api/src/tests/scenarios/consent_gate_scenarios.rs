@@ -15,7 +15,7 @@
 //   PUT  /api/legal/admin/agreements/{type}   (admin publish)
 //
 // User stories: docs/user-stories/core/legal-consent-account-deletion.md
-//   US-RU-011, US-RU-012, US-RU-015
+//   US-RU-011, US-RU-012, US-RU-015, US-RA-022 (realm switch scenarios)
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_user, generate_totp_code, grant_realm_admin_role,
@@ -305,9 +305,7 @@ async fn publish_new_version_as_admin(
     .expect("version_id must be a UUID")
 }
 
-// =============================================================================
 // Scenario tests
-// =============================================================================
 
 /// User Story: US-RU-015 (login when already consented to the latest version)
 /// Covers: Design §5.1 — when the user's recorded consent matches the current
@@ -881,5 +879,213 @@ async fn test_consent_required_appears_only_when_flag_true(ctx: &mut TestContext
     assert!(
         obj_b.contains_key("agreements"),
         "agreements must be present on the stale-consent branch"
+    );
+}
+
+/// Upsert the realm's legal consent switch row directly (the admin HTTP
+/// surface for the same row is covered in legal_http_scenarios.rs).
+async fn set_legal_consent_switch(ctx: &TestContext, realm_id: &str, enabled: bool) {
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+         VALUES ($1, 'legal', 'settings', $2, true)
+         ON CONFLICT (realm_id, config_type, config_key)
+         DO UPDATE SET config_value = EXCLUDED.config_value, updated_at = now()",
+    )
+    .bind(realm_id)
+    .bind(serde_json::json!({ "enabled": enabled }).to_string())
+    .execute(&ctx.app_state.pool)
+    .await
+    .expect("failed to set legal consent switch");
+}
+
+async fn consent_status_items(ctx: &TestContext, token: &str) -> Vec<Value> {
+    let request = Request::builder()
+        .method("GET")
+        .uri("/api/user/consent/status")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .expect("failed to build consent status request");
+
+    let response = ctx
+        .create_unified_test_router()
+        .oneshot(request)
+        .await
+        .expect("consent status request must dispatch");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = crate::tests::response_json(response).await;
+    body["items"]
+        .as_array()
+        .expect("items must be an array")
+        .clone()
+}
+
+/// User Story: US-RA-022 (disable switch → gate inert)
+/// Covers: legal-consent PRD 租户级开关规则 — with the switch off, a
+/// stale-consent login proceeds straight to a full session; an internal
+/// deployment must not dead-end users at a consent screen it never shows.
+/// Pins the password entrance (the shared `evaluate_login_consent_gate`
+/// short-circuit covers the rest).
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_disabled_switch_stale_consent_login_proceeds(ctx: &mut TestContext) {
+    let realm_id = ctx._realm_id.clone();
+    enable_instant_registration(&*ctx).await;
+
+    let email = "switch-off-login@cas.com";
+    let password = "password123";
+
+    let reg_resp = register_user(&*ctx, &realm_id, email, password).await;
+    assert_eq!(reg_resp.status(), StatusCode::OK);
+
+    publish_new_version_as_admin(&*ctx, &realm_id, "terms_of_service").await;
+    set_legal_consent_switch(&*ctx, &realm_id, false).await;
+
+    let (login_resp, token) = login_user(&*ctx, &realm_id, email, password).await;
+    assert_eq!(
+        login_resp.status(),
+        StatusCode::OK,
+        "disabled switch: login must succeed"
+    );
+    assert!(
+        token.is_some(),
+        "disabled switch: stale consent must still issue a full session"
+    );
+
+    let body: Value = crate::tests::response_json(login_resp).await;
+    assert!(
+        !body
+            .as_object()
+            .expect("login body must be an object")
+            .contains_key("consentRequired"),
+        "disabled switch: no consent_required flag on the login response"
+    );
+
+    // The status endpoint (root polling → ReconsentDialog) stays quiet too.
+    let items = consent_status_items(&*ctx, &token.expect("token checked above")).await;
+    assert!(
+        items
+            .iter()
+            .all(|i| !i["needs_reconsent"].as_bool().unwrap_or(true)),
+        "disabled switch: consent/status must report no pending reconsent"
+    );
+
+    set_legal_consent_switch(&*ctx, &realm_id, true).await;
+    let (login_resp, token) = login_user(&*ctx, &realm_id, email, password).await;
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    assert!(
+        token.is_none(),
+        "re-enabled switch: stale consent must gate the session again"
+    );
+    let body: Value = crate::tests::response_json(login_resp).await;
+    assert_eq!(
+        body["consentRequired"].as_bool(),
+        Some(true),
+        "re-enabled switch: consentRequired returns for stale consent"
+    );
+}
+
+/// User Story: US-RA-022 (register during disabled window records nothing)
+/// Covers: legal-consent PRD 租户级开关规则 — "注册即同意" is skipped while the
+/// switch is off; a consent row the user never affirmatively gave (and no UI
+/// asked for) would be a false compliance record.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_disabled_switch_register_records_no_consent(ctx: &mut TestContext) {
+    let realm_id = ctx._realm_id.clone();
+    enable_instant_registration(&*ctx).await;
+    set_legal_consent_switch(&*ctx, &realm_id, false).await;
+
+    let email = "switch-off-register@cas.com";
+    let reg_resp = register_user(&*ctx, &realm_id, email, "password123").await;
+    assert_eq!(
+        reg_resp.status(),
+        StatusCode::OK,
+        "registration must succeed with the switch off"
+    );
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_agreement_consent uac
+             JOIN account a ON a.id = uac.user_id
+             WHERE a.realm_id = $1 AND a.email = $2",
+    )
+    .bind(&realm_id)
+    .bind(email)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("consent count query must run");
+    assert_eq!(
+        count, 0,
+        "no consent rows may exist for a user registered while the switch is off"
+    );
+
+    set_legal_consent_switch(&*ctx, &realm_id, true).await;
+    let (login_resp, token) = login_user(&*ctx, &realm_id, email, "password123").await;
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    assert!(
+        token.is_none(),
+        "re-enabled switch: gap-consent user must be gated at first login"
+    );
+
+    // The gated login issues the consent-restricted token family, which is
+    // allowed to submit the self-service consent endpoint.
+    let versions = current_version_ids(&*ctx, &realm_id).await;
+    let gated_body: Value = crate::tests::response_json(login_resp).await;
+    let restricted_token = gated_body["restrictedSession"]["accessToken"]
+        .as_str()
+        .expect("gated login must issue the restricted family")
+        .to_string();
+    consent_to_current(&*ctx, &realm_id, &restricted_token, &versions).await;
+
+    let (login_resp, token) = login_user(&*ctx, &realm_id, email, "password123").await;
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    assert!(
+        token.is_some(),
+        "after consenting, the re-enabled gate must issue a full session"
+    );
+}
+
+/// User Story: US-RA-022 (malformed switch row must fail OPEN)
+/// Covers: legal-consent PRD 租户级开关规则 — "缺失或损坏的配置行一律按开启
+/// 处理": a stored row whose JSON lacks the `enabled` key (e.g. `{}` written
+/// through the generic config API) must NOT silently turn the gate off for
+/// a public-facing realm.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_malformed_switch_row_keeps_gate_active(ctx: &mut TestContext) {
+    let realm_id = ctx._realm_id.clone();
+    enable_instant_registration(&*ctx).await;
+
+    let email = "switch-malformed@cas.com";
+    let password = "password123";
+
+    let reg_resp = register_user(&*ctx, &realm_id, email, password).await;
+    assert_eq!(reg_resp.status(), StatusCode::OK);
+
+    // Make the user's consent stale, then store a MALFORMED switch row
+    // (valid JSON, missing the `enabled` key).
+    publish_new_version_as_admin(&*ctx, &realm_id, "terms_of_service").await;
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+         VALUES ($1, 'legal', 'settings', '{}', true)
+         ON CONFLICT (realm_id, config_type, config_key)
+         DO UPDATE SET config_value = EXCLUDED.config_value, updated_at = now()",
+    )
+    .bind(&realm_id)
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("failed to seed malformed switch row");
+
+    let (login_resp, token) = login_user(&*ctx, &realm_id, email, password).await;
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    assert!(
+        token.is_none(),
+        "malformed switch row must fail open: stale consent still gates"
+    );
+    let body: Value = crate::tests::response_json(login_resp).await;
+    assert_eq!(
+        body["consentRequired"].as_bool(),
+        Some(true),
+        "malformed switch row must keep the gate in effect"
     );
 }

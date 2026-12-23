@@ -103,6 +103,12 @@ async function clearPrefilledEditor(user: ReturnType<typeof userEvent.setup>) {
   await user.clear(screen.getByTestId('legal-content-en-input-terms_of_service'))
 }
 
+function setupLegalSettingsHandler(enabled: boolean) {
+  server.use(
+    http.get(`http://localhost:3000/api/legal/admin/settings`, () => HttpResponse.json({ enabled }))
+  )
+}
+
 describe('LegalAgreementTab', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -179,6 +185,80 @@ describe('LegalAgreementTab', () => {
     expect(screen.getByTestId('legal-preview-button-terms_of_service')).toBeInTheDocument()
     expect(screen.queryByTestId('legal-revert-button-terms_of_service')).not.toBeInTheDocument()
     expect(screen.getByTestId('legal-history-empty-terms_of_service')).toBeInTheDocument()
+  })
+
+  // 内部部署模式：开关必须反映后端存储值。UI 与后端读值漂移会导致
+  // 管理员以为已关闭而实际仍在收集同意（或反之）。开关在 settings 查询
+  // resolve 前按 fail-open 渲染为开启态，故等待落值后再断言。
+  it('renders the consent switch mirroring the stored realm setting', async () => {
+    setupAdminAgreementsHandler({
+      agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
+    })
+    setupLegalSettingsHandler(false)
+
+    renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('legal-consent-switch')).toHaveAttribute('data-state', 'unchecked')
+    })
+    expect(screen.getByTestId('legal-consent-switch-off-notice')).toBeInTheDocument()
+  })
+
+  // 开关默认开启（后端缺失行 fail-open）：无配置时 UI 不得显示关闭态。
+  it('defaults the consent switch to enabled while settings load or on failure', async () => {
+    setupAdminAgreementsHandler({
+      agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
+    })
+    server.use(
+      http.get(
+        `http://localhost:3000/api/legal/admin/settings`,
+        () => new HttpResponse(null, { status: 500 })
+      )
+    )
+
+    renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
+
+    const switchEl = await screen.findByTestId('legal-consent-switch')
+    expect(switchEl).toHaveAttribute('data-state', 'checked')
+    expect(screen.queryByTestId('legal-consent-switch-off-notice')).not.toBeInTheDocument()
+    // Fail-open 不等于静默：读取失败必须留下可见痕迹，否则管理员会把
+    // 「加载失败」误读成「确实开启」。（错误在 RETRY_COUNT 重试耗尽后才
+    // 落定，需等待。）
+    await waitFor(
+      () => expect(screen.getByTestId('legal-consent-switch-load-error')).toBeInTheDocument(),
+      { timeout: 5000 }
+    )
+  })
+
+  // 切换即落库：开关点击必须 PUT 新值——一次点击丢失会留下"看起来关了
+  // 实际还开着"的合规缺口。
+  it('PUTs the next switch state when toggled with manage permission', async () => {
+    setupAdminAgreementsHandler({
+      agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
+    })
+    setupLegalSettingsHandler(true)
+    const putBodies: boolean[] = []
+    server.use(
+      http.put(`http://localhost:3000/api/legal/admin/settings`, async ({ request }) => {
+        const body = (await request.json()) as { enabled: boolean }
+        putBodies.push(body.enabled)
+        return HttpResponse.json({
+          message: 'Legal consent settings updated',
+          enabled: body.enabled,
+          updated_at: '2026-12-23T00:00:00Z',
+        })
+      })
+    )
+
+    renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
+
+    const user = userEvent.setup()
+    const switchEl = await screen.findByTestId('legal-consent-switch')
+    await user.click(switchEl)
+
+    await waitFor(() => {
+      expect(putBodies).toEqual([false])
+    })
   })
 
   it('renders version history entries with source badges', async () => {

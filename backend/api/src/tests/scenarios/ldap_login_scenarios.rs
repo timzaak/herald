@@ -853,3 +853,68 @@ async fn test_scenario_ldap_jit_no_effective_agreements_skips_gate(ctx: &mut Tes
         "the account must be provisioned in one step"
     );
 }
+
+/// Upsert the realm's legal consent switch row directly (US-RA-022; the
+/// admin HTTP surface for the same row lives in legal_http_scenarios.rs).
+async fn set_legal_consent_switch(ctx: &TestContext, enabled: bool) {
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+         VALUES ($1, 'legal', 'settings', $2, true)
+         ON CONFLICT (realm_id, config_type, config_key)
+         DO UPDATE SET config_value = EXCLUDED.config_value, updated_at = now()",
+    )
+    .bind(&ctx._realm_id)
+    .bind(serde_json::json!({ "enabled": enabled }).to_string())
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("failed to set legal consent switch");
+}
+
+/// User Story: US-RA-022 (switch off → LDAP JIT gate inert)
+/// Covers: legal-consent PRD 租户级开关规则 — with the switch off, a
+/// first-time directory user must JIT-provision directly: a ConsentRequired
+/// answer would force an agreement whose expression the recorder then
+/// discards (and dead-end SDK/CLI clients with no consent step).
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_scenario_ldap_jit_switch_off_provisions_without_consent(ctx: &mut TestContext) {
+    enable_ldap(ctx).await;
+    set_legal_consent_switch(ctx, false).await;
+
+    let email = format!("ldra022-{}@test.com", uuid::Uuid::now_v7());
+    let dn = "uid=swoff,dc=example,dc=com";
+    let mock = mock_dir(one_mock_user("swoff", dn, Some(&email), "corp-pw-10"));
+
+    let resp = ldap_login(ctx, &mock, "swoff", "corp-pw-10", None).await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "switch off: JIT must provision without demanding consent"
+    );
+    let (resp, token) = crate::tests::extract_bearer_token(resp).await;
+    assert!(
+        token.is_some(),
+        "switch off: JIT login must issue a session"
+    );
+    let body: serde_json::Value = crate::tests::response_json(resp).await;
+    assert_ne!(
+        body.get("consentRequired"),
+        Some(&serde_json::json!(true)),
+        "switch off: no consent_required on the JIT branch, got: {body}"
+    );
+
+    let consent_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_agreement_consent uac
+         JOIN account a ON a.id = uac.user_id
+         WHERE a.realm_id = $1 AND a.email = $2",
+    )
+    .bind(&ctx._realm_id)
+    .bind(&email)
+    .fetch_one(&ctx._app_state.pool)
+    .await
+    .expect("consent count query must run");
+    assert_eq!(
+        consent_count, 0,
+        "switch off: JIT must not record consent the user never expressed"
+    );
+}

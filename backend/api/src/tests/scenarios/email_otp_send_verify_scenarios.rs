@@ -1,6 +1,4 @@
-// =============================================================================
 // Scenario tests: Email OTP login (send + verify + status)
-// =============================================================================
 //
 // Exercises the email-OTP login flow end-to-end through the HTTP layer:
 //   POST /api/auth/{realmId}/login/email-otp/send
@@ -24,7 +22,6 @@
 // - `verify` flows inject a *known* code via `helpers::otp_helpers::inject_otp_code`
 //   (test-only) so the scenarios don't have to read the emailed code out of Redis.
 //
-// =============================================================================
 
 use crate::tests::helpers::otp_helpers::{inject_otp_code, read_otp_attempts, read_otp_code};
 use crate::tests::helpers::test_setup_helpers::record_test_user_consent;
@@ -43,9 +40,7 @@ use tower::ServiceExt;
 const OTP_MAX_ATTEMPTS: i64 = 5;
 const OTP_CODE_TTL_SECONDS: u64 = 300;
 
-// ---------------------------------------------------------------------------
 // Local request helpers
-// ---------------------------------------------------------------------------
 
 /// Enable Realm registration so the email-otp auto-register path is not
 /// rejected by the Realm registration policy (email-otp-login PRD §4.1
@@ -192,9 +187,7 @@ async fn current_effective_agreements(ctx: &TestContext) -> Vec<serde_json::Valu
     items
 }
 
-// =============================================================================
 // Scenarios
-// =============================================================================
 
 /// User Story: US-EO-001
 /// Covers: existing active user send → verify →
@@ -1069,5 +1062,44 @@ async fn test_scenario_email_otp_auto_register_disposable_domain_blocked(ctx: &m
     assert!(
         read_otp_code(ctx, &ctx._realm_id, &email).await.is_none(),
         "no OTP code must be stored for a blocked disposable email"
+    );
+}
+
+/// Upsert the realm's legal consent switch row directly (US-RA-022; the
+/// admin HTTP surface for the same row lives in legal_http_scenarios.rs).
+async fn set_legal_consent_switch(ctx: &TestContext, enabled: bool) {
+    sqlx::query(
+        "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
+         VALUES ($1, 'legal', 'settings', $2, true)
+         ON CONFLICT (realm_id, config_type, config_key)
+         DO UPDATE SET config_value = EXCLUDED.config_value, updated_at = now()",
+    )
+    .bind(&ctx._realm_id)
+    .bind(serde_json::json!({ "enabled": enabled }).to_string())
+    .execute(&ctx._app_state.pool)
+    .await
+    .expect("failed to set legal consent switch");
+}
+
+/// User Story: US-RA-022 (switch off → send-phase consent gate inert)
+/// Covers: legal-consent PRD 租户级开关规则 — with the switch off, the
+/// email-OTP send entrance must not answer `consent_required`: the
+/// verify-side recorder skips while disabled, so a 409 here would demand
+/// an expression that is never stored, and API clients without a
+/// 409-retry flow would be locked out of auto-register entirely.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_scenario_email_otp_send_switch_off_skips_consent_409(ctx: &mut TestContext) {
+    enable_email_otp(ctx, true).await;
+    enable_registration(ctx).await;
+    set_legal_consent_switch(ctx, false).await;
+
+    let email = format!("eora022-{}@test.com", uuid::Uuid::now_v7());
+
+    let send_resp = send_otp(ctx, &email, None, None).await;
+    assert_eq!(
+        send_resp.status(),
+        StatusCode::OK,
+        "switch off: send must not answer consent_required"
     );
 }

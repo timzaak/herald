@@ -104,6 +104,10 @@ pub enum AuditAction {
     TotpConfigUpdate,
     #[serde(rename = "email_otp_config.update")]
     EmailOtpConfigUpdate,
+    /// Details carry the new `enabled` flag. A disable must stay traceable:
+    /// it stops consent collection for the realm.
+    #[serde(rename = "legal_consent_config.update")]
+    LegalConsentConfigUpdate,
     /// Enable requires a configured SMS channel (fail-closed).
     #[serde(rename = "phone_login_config.update")]
     PhoneLoginConfigUpdate,

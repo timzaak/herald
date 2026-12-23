@@ -15,7 +15,7 @@ pub use crate::application::http::server::api_entities::ErrorResponse;
 use crate::application::http::server::api_entities::{ApiError, ApiResult};
 use crate::application::http::state::AppState;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, is_email_configured, rate_limit_hit,
+    ClientIp, is_email_configured, legal_consent_enabled_or_default, rate_limit_hit,
 };
 use herald_core::domain::custom_domain::CustomDomainMappingRepository;
 use herald_core::domain::realm::{RealmService, RealmSummary};
@@ -84,6 +84,10 @@ pub struct PublicConfigResponse {
     pub white_label: PublicWhiteLabelConfig,
     /// Whether the realm has a usable email channel (Resend/SMTP complete).
     pub email_channel_configured: bool,
+    /// Whether the legal consent gate is active for the realm. Drives the
+    /// consent checkbox/statement on the register and login pages; `true` by
+    /// default (internal deployments disable it via Settings → Legal).
+    pub legal_consent_enabled: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -144,6 +148,7 @@ async fn query_public_white_label_config(
 /// - List of enabled OAuth providers
 /// - Published white-label settings
 /// - Whether the realm has a usable email channel
+/// - Whether the legal consent gate is enabled
 ///
 /// This endpoint does not require authentication.
 #[utoipa::path(
@@ -291,6 +296,7 @@ async fn load_public_config(
         query_bool_config(&state.pool, realm_id, "require_email_verification", false).await?;
     let white_label = query_public_white_label_config(&state.pool, realm_id).await?;
     let email_channel_configured = is_email_configured(state, realm_id).await?;
+    let legal_consent_enabled = legal_consent_enabled_or_default(state, realm_id).await;
 
     let configs = state
         .service
@@ -336,5 +342,6 @@ async fn load_public_config(
         oauth_providers,
         white_label,
         email_channel_configured,
+        legal_consent_enabled,
     })
 }

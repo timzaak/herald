@@ -1389,6 +1389,10 @@ export const SELECTORS = {
 
     legalTab: '[data-testid="legal-tab"]',
     legalAgreementsTab: '[data-testid="legal-agreements-tab"]',
+    // Legal consent switch (US-RA-022): turns the realm's consent gate off.
+    legalConsentSwitchCard: '[data-testid="legal-consent-switch-card"]',
+    legalConsentSwitch: '[data-testid="legal-consent-switch"]',
+    legalConsentSwitchOffNotice: '[data-testid="legal-consent-switch-off-notice"]',
     legalAgreementCard: (type: string) => `[data-testid="legal-agreement-card-${type}"]`,
     legalAgreementTitle: (type: string) => `[data-testid="legal-agreement-title-${type}"]`,
     legalAgreementMeta: (type: string) => `[data-testid="legal-agreement-meta-${type}"]`,

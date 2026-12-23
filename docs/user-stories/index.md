@@ -70,6 +70,7 @@
 | US-RA-019 | 管理本 Realm 的用户协议与隐私政策 | Realm Admin | P1 | [core/legal-consent-account-deletion](core/legal-consent-account-deletion.md#故事-19管理本-realm-的用户协议与隐私政策-us-ra-019) |
 | US-RA-020 | 查看并撤销指定用户的活跃会话 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-19查看并撤销指定用户的活跃会话-us-ra-020) |
 | US-RA-021 | 禁用用户时即时撤销其全部活跃会话 | Realm Admin | P1 | [core/realm-admin](core/realm-admin.md#故事-20禁用用户时即时撤销其全部活跃会话-us-ra-021) |
+| US-RA-022 | 内部部署：关闭与重新开启协议同意 | Realm Admin | P1 | [core/legal-consent-account-deletion](core/legal-consent-account-deletion.md#故事-22内部部署关闭与重新开启协议同意-us-ra-022) |
 | US-RU-001 | 账号注册 | Regular User | P0 | [core/regular-user](core/regular-user.md#故事-1账号注册-us-ru-001) |
 | US-RU-002 | 账号登录 | Regular User | P0 | [core/regular-user](core/regular-user.md#故事-2账号登录-us-ru-002) |
 | US-RU-003 | OAuth 第三方登录 | Regular User | P1 | [core/regular-user](core/regular-user.md#故事-3oauth-第三方登录-us-ru-003) |

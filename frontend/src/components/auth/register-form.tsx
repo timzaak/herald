@@ -19,6 +19,7 @@ import { getFieldErrorMessage } from '@/lib/form-utils'
 import { TextField } from '@/components/shared/form-fields/text-field'
 import { PasswordField } from '@/components/shared/form-fields/password-field'
 import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
 import { queryKeys, turnstileStatusQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import { nicknameFieldSchema } from '@/lib/schemas/nickname'
@@ -34,26 +35,32 @@ type RegisterFormData = {
   consent: boolean
 }
 
-const registerSchema = z
-  .object({
-    email: z.string().email(m['auth.email_invalid']()),
-    password: z.string().min(PASSWORD_MIN_LENGTH, m['auth.password_min_length']()),
-    confirmPassword: z.string().min(1, m['auth.confirm_password_required']()),
-    nickname: nicknameFieldSchema,
-    turnstileToken: z.string().optional(),
-    consent: z.boolean(),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: m['auth.passwords_dont_match'](),
-    path: ['confirmPassword'],
-  })
-  .refine((data) => data.consent, {
-    message: m['auth.register.consent_required'](),
-    path: ['consent'],
-  })
+// The consent refinement applies only when the realm collects consent;
+// realms with the gate off must submit with consent=false without
+// tripping validation.
+const buildRegisterSchema = (consentRequired: boolean) =>
+  z
+    .object({
+      email: z.string().email(m['auth.email_invalid']()),
+      password: z.string().min(PASSWORD_MIN_LENGTH, m['auth.password_min_length']()),
+      confirmPassword: z.string().min(1, m['auth.confirm_password_required']()),
+      nickname: nicknameFieldSchema,
+      turnstileToken: z.string().optional(),
+      consent: z.boolean(),
+    })
+    .refine((data) => data.password === data.confirmPassword, {
+      message: m['auth.passwords_dont_match'](),
+      path: ['confirmPassword'],
+    })
+    .refine((data) => !consentRequired || data.consent, {
+      message: m['auth.register.consent_required'](),
+      path: ['consent'],
+    })
 
 interface RegisterFormProps {
   realmId: string
+  /** Whether the realm's legal consent gate is active (public-config). */
+  legalConsentEnabled: boolean
   onSuccess: (verificationRequired: boolean) => void
   loginPath: string
   forgotPasswordPath: string
@@ -61,6 +68,7 @@ interface RegisterFormProps {
 
 export function RegisterForm({
   realmId,
+  legalConsentEnabled,
   onSuccess,
   loginPath,
   forgotPasswordPath,
@@ -98,7 +106,7 @@ export function RegisterForm({
   })
 
   const form = useAppForm({
-    schema: registerSchema,
+    schema: useMemo(() => buildRegisterSchema(legalConsentEnabled), [legalConsentEnabled]),
     defaultValues: {
       email: '',
       password: '',
@@ -223,36 +231,37 @@ export function RegisterForm({
           </form.Field>
         )}
 
-        <form.Field name="consent">
-          {(field) => (
-            <div className="space-y-2">
-              <div className="flex items-start gap-2">
-                <Checkbox
-                  id="consent"
-                  checked={field.state.value}
-                  onCheckedChange={(checked) => field.handleChange(checked === true)}
-                  disabled={isSubmitting}
-                  data-testid="register-consent-checkbox"
-                />
-                <Label htmlFor="consent" className="text-sm font-normal leading-relaxed">
-                  {m['auth.register.consent_label_prefix']()}
-                  <AgreementLinks
-                    realmId={realmId}
-                    beforeText=" "
-                    linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+        {legalConsentEnabled && (
+          <form.Field name="consent">
+            {(field) => (
+              <div className="space-y-2">
+                <div className="flex items-start gap-2">
+                  <Checkbox
+                    id="consent"
+                    checked={field.state.value}
+                    onCheckedChange={(checked) => field.handleChange(checked === true)}
+                    disabled={isSubmitting}
+                    data-testid="register-consent-checkbox"
                   />
-                </Label>
+                  <Label htmlFor="consent" className="text-sm font-normal leading-relaxed">
+                    {m['auth.register.consent_label_prefix']()}
+                    <AgreementLinks
+                      realmId={realmId}
+                      beforeText=" "
+                      linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+                    />
+                  </Label>
+                </div>
+                {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                  field.state.meta.errors.length > 0 && (
+                    <p className="text-sm text-destructive" data-testid="register-consent-error">
+                      {getFieldErrorMessage(field.state.meta)}
+                    </p>
+                  )}
               </div>
-              {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                field.state.meta.errors.length > 0 && (
-                  <p className="text-sm text-destructive" data-testid="register-consent-error">
-                    {getFieldErrorMessage(field.state.meta)}
-                  </p>
-                )}
-            </div>
-          )}
-        </form.Field>
-
+            )}
+          </form.Field>
+        )}
         <Button
           type="submit"
           data-testid="register-submit-button"

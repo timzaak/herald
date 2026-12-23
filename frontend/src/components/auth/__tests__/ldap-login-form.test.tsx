@@ -70,6 +70,7 @@ import { HeraldError } from 'herald-auth-web'
 
 const defaultProps = {
   realmId: 'corp',
+  legalConsentEnabled: true,
   isPending: false,
   onSubmit: vi.fn(),
   onBack: vi.fn(),
@@ -125,6 +126,21 @@ describe('LdapLoginForm', () => {
     const screen = render(<LdapLoginForm {...defaultProps} hasPartialOAuth={true} />)
 
     expect(screen.getByTestId('ldap-submit-button')).toBeDisabled()
+  })
+
+  // 内部部署模式（legalConsentEnabled=false）：LDAP 入口的「登录即同意」声明
+  // 必须与密码表单同样消失——否则后端已不记录任何登录同意，页面却仍宣称
+  // 登录即构成同意（误导性合规表述）。
+  it('GIVEN the realm disabled legal consent WHEN rendering THEN the consent statement is hidden', () => {
+    const screen = render(<LdapLoginForm {...defaultProps} legalConsentEnabled={false} />)
+
+    expect(screen.queryByTestId('ldap-consent-statement')).not.toBeInTheDocument()
+  })
+
+  it('GIVEN legal consent is enabled WHEN rendering THEN the consent statement shows', () => {
+    const screen = render(<LdapLoginForm {...defaultProps} />)
+
+    expect(screen.getByTestId('ldap-consent-statement')).toBeInTheDocument()
   })
 })
 

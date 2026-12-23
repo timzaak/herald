@@ -28,6 +28,8 @@ export interface LdapLoginFormValues {
 
 export interface LdapLoginFormProps {
   realmId: string
+  /** Whether the realm's legal consent gate is active (public-config). */
+  legalConsentEnabled: boolean
   /** Shared login-mutation pending state; disables inputs + submit. */
   isPending: boolean
   /** Blocks submission while OAuth params are incomplete (same guard as the password form). */
@@ -41,6 +43,7 @@ export interface LdapLoginFormProps {
 
 export function LdapLoginForm({
   realmId,
+  legalConsentEnabled,
   isPending,
   hasPartialOAuth,
   turnstileStatus,
@@ -140,17 +143,19 @@ export function LdapLoginForm({
           {isPending ? m['auth.login.logging_in']() : m['auth.ldap.submit']()}
         </Button>
 
-        <div
-          className="pt-2 text-xs leading-relaxed text-muted-foreground"
-          data-testid="ldap-consent-statement"
-        >
-          {m['auth.login.consent_statement']()}
-          <AgreementLinks
-            realmId={realmId}
-            beforeText=" "
-            linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
-          />
-        </div>
+        {legalConsentEnabled && (
+          <div
+            className="pt-2 text-xs leading-relaxed text-muted-foreground"
+            data-testid="ldap-consent-statement"
+          >
+            {m['auth.login.consent_statement']()}
+            <AgreementLinks
+              realmId={realmId}
+              beforeText=" "
+              linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+            />
+          </div>
+        )}
       </form>
 
       <Button

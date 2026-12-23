@@ -35,8 +35,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use herald_api_base::application::http::auth::util::{
-    ClientIp, load_ldap_config, normalize_email, rate_limit_hit, user_agent_from_headers,
-    verify_turnstile_for_client_app,
+    ClientIp, legal_consent_enabled_or_default, load_ldap_config, normalize_email, rate_limit_hit,
+    user_agent_from_headers, verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::server::api_entities::ApiError;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -811,7 +811,12 @@ async fn resolve_by_email_or_provision(
     // agreements have nothing to consent to (PRD §5.1 FR-4 "如有"): demanding
     // a non-empty agreements array there would deadlock JIT login with an
     // empty consent list the user can never satisfy.
-    if agreements.is_none_or(|a| a.is_empty()) {
+    // While the switch is disabled, JIT proceeds without demanding
+    // agreement expression (the recorder skips likewise, so no consent rows
+    // are invented).
+    if agreements.is_none_or(|a| a.is_empty())
+        && legal_consent_enabled_or_default(state, realm_id).await
+    {
         let summaries = current_effective_summaries(state, realm_id).await;
         if !summaries.is_empty() {
             return Ok(LdapUserResolution::ConsentRequired(summaries));
@@ -1086,6 +1091,12 @@ async fn record_register_consent(
     email: &str,
     agreements: Option<&[AuthConsentAgreement]>,
 ) {
+    // Nothing is recorded while disabled; the login gate covers these users
+    // once the switch is re-enabled.
+    if !legal_consent_enabled_or_default(state, realm_id).await {
+        return;
+    }
+
     let mut items: Vec<(AgreementType, Uuid)> = Vec::new();
     if let Some(agreements) = agreements
         && !agreements.is_empty()

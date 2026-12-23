@@ -355,6 +355,8 @@ pub struct HealthCheckResponse {
         legal::admin_save_draft,
         legal::admin_publish_from_draft,
         legal::admin_discard_draft,
+        legal::admin_get_legal_settings,
+        legal::admin_update_legal_settings,
         health_check,
     ),
     components(
@@ -433,6 +435,9 @@ pub struct HealthCheckResponse {
             legal::LegalAgreementDraftResponse,
             legal::SaveDraftRequest,
             legal::PublishFromDraftRequest,
+            legal::LegalSettingsResponse,
+            legal::UpdateLegalSettingsRequest,
+            legal::UpdateLegalSettingsResponse,
             herald_core::domain::legal::entities::AgreementType,
             herald_core::domain::legal::entities::AgreementSource,
             HealthCheckResponse,
@@ -995,6 +1000,10 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .route(
                     "/agreements/{agreementType}/publish",
                     axum::routing::post(legal::admin_publish_from_draft),
+                )
+                .route(
+                    "/settings",
+                    get(legal::admin_get_legal_settings).put(legal::admin_update_legal_settings),
                 )
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),

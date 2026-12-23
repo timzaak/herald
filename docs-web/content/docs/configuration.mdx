@@ -219,6 +219,35 @@ pause_threshold = 16
 
 `production.toml` omits this section, so Docker deployments use the code defaults above. Override only if your deployment needs shorter sweep intervals or tighter concurrency limits.
 
+## Terms and Privacy Policy Configuration
+
+Each realm's Terms of Service and Privacy Policy are not config-file entries — they are published dynamically from the admin console. System initialization seeds a platform default template for both (placeholder text; have it reviewed by legal counsel before relying on it).
+
+Configure at: log in as Realm Admin → admin console → Settings → Legal.
+
+### Using the platform default template
+
+A realm that has never published a custom version uses the platform default template automatically. When the platform default is updated, realms without a custom version see a version change and their users must re-consent.
+
+### Publishing a custom version
+
+Fill in the editor on the Legal tab with your Terms and/or Privacy Policy text (Markdown, multi-language: `en` and `zh-CN`). Publishing switches the realm to the custom version immediately, increments the version number, and asks users who accepted an older version to re-consent at their next login or when they touch a gated feature.
+
+### Reverting to the default template
+
+A realm with a custom version can click "Revert to platform default". This does not delete custom history — it snapshots the current platform default as a new custom version. The version number still increments and users still re-consent.
+
+### Internal deployments: turning consent off
+
+The "Require legal consent" switch at the top of the Legal tab targets internal deployments (employees, internal tool accounts). Turning it off:
+
+- removes the register checkbox, the login consent statement, and re-consent prompts;
+- stops every login entrance from returning `consent_required`, and stops registration/auto-registration from writing consent records;
+- keeps all existing consent records, audit events, and published versions; drafts and publishing keep working;
+- on re-enable, users who signed up while it was off are asked to consent at their next login (no bulk backfill).
+
+The switch defaults to on, and a missing config row reads as on. It only affects legal consent — the authorization consent screen for third-party apps (OAuth scope consent) is unchanged.
+
 ## RBAC Configuration
 
 RBAC policies are not stored in the main config file. They live in the `role_policies` database table. During initialization, `RealmInitializationService` creates default roles and permissions for each realm. Permission checks are handled by `RedisPermissionChecker`, which checks Redis cache first and falls back to PostgreSQL on cache miss.

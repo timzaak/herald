@@ -57,6 +57,8 @@ Two behaviors to plan around:
 - Every publish is a new consent version. Users who accepted an older version are asked to re-confirm at their next login, so batch your edits into one publish rather than shipping five versions in an afternoon.
 - Hosting mode defaults to "Herald full text", which renders the Markdown on a Herald page. Switch to "External link" if you host the document on your own site; the card then asks for the URL.
 
+Running Herald for an internal audience (employees, internal tools) that doesn't need a Terms of Service or Privacy Policy? The "Require legal consent" switch at the top of the Legal tab turns the whole consent gate off for the realm: the register checkbox, the login consent statement, and re-consent prompts all disappear, and no consent records are written. It defaults to on, existing records and published versions are kept, and when you turn it back on, users who signed up while it was off are asked to consent at their next login. It does not affect the authorization consent screen for third-party apps.
+
 Until a custom version is published, everyone consents to the platform default template, which is placeholder text and not legal advice. That is the reason the registration reminder in the previous section exists.
 
 ## Brand the auth pages

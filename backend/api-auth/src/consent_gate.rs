@@ -1,3 +1,4 @@
+use herald_api_base::application::http::auth::util::legal_consent_enabled_or_default;
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::audit::{ActorType, AuditContext};
 use herald_core::domain::authentication::BrowserTokenSet;
@@ -25,6 +26,10 @@ pub async fn evaluate_login_consent_gate(
     ip_address: Option<String>,
     user_agent: Option<String>,
 ) -> Option<Vec<LegalAgreementSummary>> {
+    if !legal_consent_enabled_or_default(state, realm_id).await {
+        return None;
+    }
+
     let actor_meta = AuditContext {
         actor_id: user.id.to_string(),
         actor_type: Some(ActorType::User),
@@ -180,6 +185,12 @@ pub async fn record_oauth_callback_consent(
     ip_address: Option<String>,
     user_agent: Option<String>,
 ) {
+    // No deemed consent is recorded while disabled; the login gate covers
+    // these users once the switch is re-enabled.
+    if !legal_consent_enabled_or_default(state, realm_id).await {
+        return;
+    }
+
     let mut items = Vec::with_capacity(summaries.len());
     for summary in summaries {
         match AgreementType::try_from(summary.agreement_type.as_str()) {
@@ -236,6 +247,12 @@ pub async fn record_register_consent(
     email: &str,
     ip: Option<&str>,
 ) {
+    // Realm switch: registration during a disabled window records nothing;
+    // the login gate covers these users once consent is re-enabled.
+    if !legal_consent_enabled_or_default(state, realm_id).await {
+        return;
+    }
+
     let mut items = Vec::new();
     for agreement_type in [AgreementType::TermsOfService, AgreementType::PrivacyPolicy] {
         match state

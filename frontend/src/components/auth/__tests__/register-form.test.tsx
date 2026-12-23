@@ -71,11 +71,12 @@ describe('RegisterForm', () => {
     )
   })
 
-  async function renderForm() {
+  async function renderForm(legalConsentEnabled = true) {
     const user = userEvent.setup({ delay: null })
     const view = render(
       <RegisterForm
         realmId={realmId}
+        legalConsentEnabled={legalConsentEnabled}
         onSuccess={mockOnSuccess}
         loginPath={loginPath}
         forgotPasswordPath={forgotPasswordPath}
@@ -144,6 +145,22 @@ describe('RegisterForm', () => {
 
     expect(termsLink).toHaveAttribute('href', `/${realmId}/legal/terms_of_service`)
     expect(privacyLink).toHaveAttribute('href', `/${realmId}/legal/privacy_policy`)
+  })
+
+  // 内部部署模式（legalConsentEnabled=false）：注册是"同意"的唯一前置，
+  // 关闭后不能因为没有勾选框而把用户卡死在提交上——否则整个注册入口失效。
+  it('GIVEN legal consent is disabled WHEN rendering and submitting THEN no checkbox appears and submit succeeds without consent', async () => {
+    const { user } = await renderForm(false)
+    await fillRequiredFields(user)
+
+    expect(screen.queryByTestId('register-consent-checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('terms-of-service-link')).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('register-submit-button'))
+
+    await waitFor(() => {
+      expect(mockOnSuccess).toHaveBeenCalledWith(false)
+    })
   })
 
   // 忘了自己注册过的用户再次提交注册时，409 必须呈现为本地化引导

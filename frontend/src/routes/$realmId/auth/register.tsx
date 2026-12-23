@@ -115,6 +115,7 @@ export function RegisterPage() {
         <div className="mt-6">
           <RegisterForm
             realmId={realmId}
+            legalConsentEnabled={publicConfig?.legalConsentEnabled ?? true}
             onSuccess={handleRegisterSuccess}
             loginPath={realmPath(realmContext, '/auth/login')}
             forgotPasswordPath={realmPath(realmContext, '/auth/forgot-password')}

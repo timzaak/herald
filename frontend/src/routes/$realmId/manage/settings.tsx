@@ -79,6 +79,7 @@ import {
   whiteLabelRealmConfigQueryOptions,
   customDomainRealmConfigQueryOptions,
   legalAdminAgreementsQueryOptions,
+  legalSettingsQueryOptions,
 } from '@/data/query-options'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { updateRealmSchema, type UpdateRealmFormData } from '@/lib/schemas/realm'
@@ -311,12 +312,20 @@ export function SettingsPage() {
   // enabling signup while an agreement still rides the platform default
   // template intercepts the save with a dialog. Unknown (loading/failed)
   // fails open to "needs configuring" so the reminder errs on showing.
+  // The reminder is moot while the realm's legal consent switch is off —
+  // internal deployments enable registration without custom agreements.
   const { data: legalAgreementsData } = useQuery({
     ...legalAdminAgreementsQueryOptions(realmId),
     enabled: !!realmId && canViewConfig,
   })
+  const { data: legalSettingsData } = useQuery({
+    ...legalSettingsQueryOptions(realmId),
+    enabled: !!realmId && canViewConfig,
+  })
+  const legalConsentEnabled = legalSettingsData?.enabled ?? true
   const agreementsUsingDefault =
-    legalAgreementsData?.agreements?.some((agreement) => agreement.source === 'default') ?? true
+    legalConsentEnabled &&
+    (legalAgreementsData?.agreements?.some((agreement) => agreement.source === 'default') ?? true)
 
   const mutation = useMutation({
     mutationFn: (configs: UpsertRealmConfigRequest[]) =>
