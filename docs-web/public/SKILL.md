@@ -34,12 +34,12 @@ Do **not** invent custom JWT parsing, password hashing, refresh rotation, or ses
 
 Before writing integration code, confirm or read from env vars:
 
-- `HERALD_BASE_URL` — Origin of the Herald instance (e.g. `https://auth.example.com`).
-- `HERALD_REALM_ID` — Target tenant realm ID.
-- `HERALD_CLIENT_ID` — Registered Client App `clientId` (for browser SDK).
-- `HERALD_CLIENT_APP_UUID` — Client App UUID `id` (only needed for `consumePoints`, different from `clientId`).
-- `HERALD_API_KEY` — Realm/service API key for `X-API-Key` (**server-side only**, never expose in browser code).
-- `HERALD_WEBHOOK_SECRET` — Optional HMAC-SHA256 secret(s) for outbound webhook verification.
+- `HERALD_BASE_URL` - Origin of the Herald instance (e.g. `https://auth.example.com`).
+- `HERALD_REALM_ID` - Target tenant realm ID.
+- `HERALD_CLIENT_ID` - Registered Client App `clientId` (for browser SDK).
+- `HERALD_CLIENT_APP_UUID` - Client App UUID `id` (only needed for `consumePoints`, different from `clientId`).
+- `HERALD_API_KEY` - Realm/service API key for `X-API-Key` (**server-side only**, never expose in browser code).
+- `HERALD_WEBHOOK_SECRET` - Optional HMAC-SHA256 secret(s) for outbound webhook verification.
 
 Remind the user to add the exact frontend origin (scheme + host + port, e.g. `http://localhost:5173` or `https://app.example.com`) to the Client App's **`allowed_origins`** in the Herald console. Unregistered origins fail CORS and surface as `HeraldError { kind: 'network' }`.
 
@@ -76,7 +76,7 @@ switch (result.kind) {
     // Authenticated; access token stays in memory and refreshes silently
     break
   case 'requires-second-factor':
-    // result.secondFactors ⊆ ['totp', 'passkey']
+    // result.secondFactors contains 'totp' and/or 'passkey'
     // For TOTP: await herald.verifyTotp({ tempToken: result.tempToken, code })
     // For Passkey: pass { tempToken: result.tempToken } to herald.passkey.loginBegin(...)
     break
@@ -179,7 +179,7 @@ await herald.setUserAttributes(realmId, userId, {
 ```ts
 app.post('/webhooks/herald', express.raw({ type: 'application/json' }), (req, res) => {
   const event = verifyAndParseWebhookEvent({
-    payload: req.body, // Buffer/raw bytes — NOT parsed JSON
+    payload: req.body, // Buffer/raw bytes - NOT parsed JSON
     headers: req.headers,
     secret: process.env.HERALD_WEBHOOK_SECRET!, // or string[] during key rotation
   })
