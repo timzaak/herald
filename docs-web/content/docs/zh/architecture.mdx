@@ -11,7 +11,7 @@ Rust 后端（六边形架构）+ React 前端（TanStack 全家桶），单体�
 backend/
 ├── entity/              # SeaORM 实体定义（数据库表映射）
 ├── domain/              # 领域层 — 纯业务逻辑，零外部依赖
-├── infra/               # 基础设施层 — 数据库、Redis、第三方 API 的具体实现
+├── infra/               # 基础设施层 — 数据库、缓存（Redis 或进程内 moka）、第三方 API 的具体实现
 ├── infra-creem/         # Creem 支付集成
 ├── infra-iap/           # 内购集成（Apple App Store / Google Play）
 ├── infra-stripe/        # Stripe 支付集成
@@ -39,14 +39,14 @@ docker/                  # Dockerfile
 
 ## 技术栈
 
-后端：Rust 2024 edition + Axum 0.8 + SeaORM 1.1 + sqlx 0.8 + PostgreSQL 16+ + Redis + Tokio。
+后端：Rust 2024 edition + Axum 0.8 + SeaORM 1.1 + sqlx 0.8 + PostgreSQL 16+ + Tokio。缓存在一个接口（`CacheBackend`）后面挂两个可互换的后端：Redis，或免 Redis 服务的进程内 moka 存储。
 前端：React 19 + TypeScript + TanStack Router/Query/Form + Tailwind CSS v4 + Vite 7。
 
 选型理由不是凑热门，而是每项都有具体约束：
 
 - **Axum** 而不是 actix-web：tokio 原生，和 tower 中间件生态无缝衔接，trait-based handler 写起来更干净。
 - **SeaORM + sqlx 并存**：SeaORM 处理常规 CRUD（entity crate 自动生成），sqlx 处理复杂查询和迁移。两套连接池指向同一个 PostgreSQL，SeaORM 底层用的就是 sqlx。
-- **Redis**：token 存储（access/refresh token 家族）、权限缓存、限流（Redis Functions）、幂等键。用自建的 `RedisConnectionManager` 包装，测试时自动切到 DB 1 隔离数据。
+- **缓存层（`CacheBackend`）**：token 存储（access/refresh token 家族）、权限缓存、限流、幂等键都在一个语义化接口后面，调用方不感知当前后端。Redis 后端用自建的 `RedisConnectionManager` 包装，测试时自动切到 DB 1 隔离数据；memory 后端（`[cache] backend = "memory"`，本地开发默认）是进程内 moka 存储，仅限单实例。
 - **TanStack Router**：类型安全的文件路由，`$realmId` 这类路径参数直接推导类型。比 react-router 的运行时匹配靠谱。
 - **API 类型生成**：后端用 utoipa 导出 OpenAPI JSON，前端用 `@hey-api/openapi-ts` 生成 TypeScript client 和类型。后端接口变了，`npm run generate-api` 一条命令同步。
 
@@ -60,14 +60,14 @@ HTTP Request
   → inject_identity 中间件（从 Authorization: Bearer token 解析用户身份）
   → Handler（提取 AppState、解析请求体）
   → Domain Service（业务逻辑，通过 trait 调用 Repository）
-  → Repository 实现（infra 层，操作 PostgreSQL 或 Redis）
+  → Repository 实现（infra 层，操作 PostgreSQL 或缓存后端）
   → SeaORM Entity / sqlx 查询
   → PostgreSQL
 ```
 
 Handler 不直接写 SQL。它调 Domain Service 的方法，Service 通过 trait（port）抽象数据访问，infra 层提供具体实现。这是六边形架构的核心约束：`domain/` crate 的 `Cargo.toml` 里引入了 sea-orm、sqlx 等依赖，但仅用于错误类型转换（`From` impl），不直接操作数据库或发起 HTTP 请求。
 
-权限检查走的另一条线：Handler → `RedisPermissionChecker` → Redis 缓存 → PostgreSQL（缓存 miss 时）。权限模型使用 `resource:action` 对（如 `product:read`），通过 `realm_id` 和 `client_id` 确定作用域。action 有层级关系：`manage` 覆盖 `view`、`create` 和 `manage` 本身；`create` 和 `view` 只覆盖自身。
+权限检查走的另一条线：Handler → `CachedPermissionChecker` → 缓存（Redis 或 moka，由 `[cache] backend` 决定）→ PostgreSQL（缓存 miss 时）。权限模型使用 `resource:action` 对（如 `product:read`），通过 `realm_id` 和 `client_id` 确定作用域。action 有层级关系：`manage` 覆盖 `view`、`create` 和 `manage` 本身；`create` 和 `view` 只覆盖自身。
 
 ## 模块说明
 
@@ -114,8 +114,9 @@ SeaORM 自动生成的实体定义。覆盖用户、角色、权限、订阅、�
 domain 层 trait 的具体实现。`PostgresXxxRepository` 命名，一个 trait 对应一个实现。
 
 除了数据库仓库，还有：
+- `cache/` — `CacheBackend`，语义化缓存接口，含 Redis 与进程内 moka 两套实现
 - `redis/` — `RedisConnectionManager`，连接池 + 测试隔离
-- `authorization/` — `RedisPermissionChecker`，权限缓存
+- `authorization/` — `PermissionCache` / `CachedPermissionChecker`，权限缓存
 - `billing/` — 发票 PDF 生成（IronPress）、加密密钥管理
 
 支付渠道客户端是独立的 crate（`infra-creem`、`infra-iap`、`infra-stripe`、`infra-wechatpay`），不放在主 `infra` 里。原因是避免引入不需要的 provider SDK 依赖——如果你只用 Stripe，不会把微信支付的 SDK 也编译进去。
@@ -124,7 +125,7 @@ domain 层 trait 的具体实现。`PostgresXxxRepository` 命名，一个 trait
 
 做两件事：
 
-1. **ApplicationService Builder**：把 domain services 和 infra repositories 组装到一起。Builder 模式，依次注入 database、redis、permission_checker，最后 `.build()` 产出 `ApplicationService`。
+1. **ApplicationService Builder**：把 domain services 和 infra repositories 组装到一起。Builder 模式，依次注入 database 和 permission_checker（后者包装缓存后端），最后 `.build()` 产出 `ApplicationService`。
 2. **re-export**：把 `herald_domain` 重导出为 `domain`，`herald_entity` 为 `entity`，`herald_infra` 为 `infrastructure`。方便其他 crate 直接 `use herald_core::domain::xxx`。
 
 ### api 系列 — HTTP 接口
@@ -166,7 +167,7 @@ domain 层 trait 的具体实现。`PostgresXxxRepository` 命名，一个 trait
 3. 初始化 tracing 日志
 4. 连接 PostgreSQL（SeaORM 连接池，参数从配置读取）
 5. 执行数据库迁移（sqlx migrate）
-6. 连接 Redis 并做 health check
+6. 准备缓存：`backend = "redis"` 时连接 Redis 并做健康检查；`backend = "memory"` 时直接用进程内 moka 存储，不建立 Redis 连接
 7. 初始化积分过期服务（points repository + expiration service）
 8. 启动 API server（`herald_api::run_with_config`，内部再初始化所有 service 并绑定 Axum 路由）
 9. 启动 Worker（定时任务循环）

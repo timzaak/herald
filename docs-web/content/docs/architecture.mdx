@@ -11,7 +11,7 @@ Rust backend (hexagonal architecture) + React frontend (TanStack stack), deploye
 backend/
 ├── entity/              # SeaORM entity definitions (database table mappings)
 ├── domain/              # Domain layer — pure business logic, zero external dependencies
-├── infra/               # Infrastructure layer — concrete implementations for DB, Redis, third-party APIs
+├── infra/               # Infrastructure layer — concrete implementations for DB, cache (Redis or in-process moka), third-party APIs
 ├── infra-creem/         # Creem payment integration
 ├── infra-iap/           # In-app purchase integration (Apple App Store / Google Play)
 ├── infra-stripe/        # Stripe payment integration
@@ -39,14 +39,14 @@ docker/                  # Dockerfile
 
 ## Tech Stack
 
-Backend: Rust 2024 edition + Axum 0.8 + SeaORM 1.1 + sqlx 0.8 + PostgreSQL 16+ + Redis + Tokio.
+Backend: Rust 2024 edition + Axum 0.8 + SeaORM 1.1 + sqlx 0.8 + PostgreSQL 16+ + Tokio. The cache sits behind one interface (`CacheBackend`) with two interchangeable backends: Redis, or an in-process moka store for running without a Redis service.
 Frontend: React 19 + TypeScript + TanStack Router/Query/Form + Tailwind CSS v4 + Vite 7.
 
 These aren't picked to follow trends. Each choice solves a concrete problem:
 
 - **Axum over actix-web**: native tokio runtime, clean integration with the tower middleware ecosystem, and trait-based handlers that read better than macro-based routing.
 - **SeaORM alongside sqlx**: SeaORM handles routine CRUD (the entity crate is auto-generated), while sqlx deals with complex queries and migrations. Both point at the same PostgreSQL — SeaORM sits on top of sqlx under the hood.
-- **Redis**: token storage (access/refresh token families), permission caching, rate limiting (Redis Functions), idempotency keys. Wrapped in a custom `RedisConnectionManager` that automatically switches to DB 1 during tests for data isolation.
+- **Cache layer (`CacheBackend`)**: token storage (access/refresh token families), permission caching, rate limiting, idempotency keys — all behind one semantic interface, so callers don't know which backend is active. The Redis backend wraps a custom `RedisConnectionManager` that automatically switches to DB 1 during tests for data isolation; the memory backend (`[cache] backend = "memory"`, the local-dev default) is an in-process moka store, single-instance only.
 - **TanStack Router**: file-based routing with type safety. Path parameters like `$realmId` get their types inferred at compile time. More reliable than react-router's runtime matching.
 - **API type generation**: the backend exports OpenAPI JSON via utoipa, and the frontend generates TypeScript clients and types with `@hey-api/openapi-ts`. When the backend API changes, one command — `npm run generate-api` — brings the frontend types back in sync.
 
@@ -60,14 +60,14 @@ HTTP Request
   → inject_identity middleware (resolves user identity from the Authorization: Bearer token)
   → Handler (extracts AppState, parses request body)
   → Domain Service (business logic, calls Repository through a trait)
-  → Repository implementation (infra layer, talks to PostgreSQL or Redis)
+  → Repository implementation (infra layer, talks to PostgreSQL or the cache backend)
   → SeaORM Entity / sqlx query
   → PostgreSQL
 ```
 
 Handlers never write SQL. They call methods on Domain Services, which access data through trait-based ports. The infra layer provides concrete implementations. This is the central constraint of hexagonal architecture: `domain/` pulls in sea-orm, sqlx, etc. in its `Cargo.toml`, but only for error type conversions (`From` impls). The domain layer does not directly query databases or make HTTP requests.
 
-Permission checks follow a separate path: Handler → `RedisPermissionChecker` → Redis cache → PostgreSQL (on cache miss). The permission model uses `resource:action` pairs (e.g., `product:read`), scoped by `realm_id` and `client_id`. Actions have a hierarchy: `manage` covers `view`, `create`, and `manage` itself; `create` and `view` only cover themselves.
+Permission checks follow a separate path: Handler → `CachedPermissionChecker` → cache (Redis or moka, per `[cache] backend`) → PostgreSQL (on cache miss). The permission model uses `resource:action` pairs (e.g., `product:read`), scoped by `realm_id` and `client_id`. Actions have a hierarchy: `manage` covers `view`, `create`, and `manage` itself; `create` and `view` only cover themselves.
 
 ## Module Breakdown
 
@@ -113,8 +113,9 @@ Each submodule contains `ports/` (trait definitions), `entities/` (domain entiti
 Concrete implementations of domain layer traits, named `PostgresXxxRepository` — one struct per trait.
 
 Beyond database repositories:
+- `cache/` — `CacheBackend`, the semantic cache interface with the Redis and in-process moka implementations
 - `redis/` — `RedisConnectionManager`, connection pool with test isolation
-- `authorization/` — `RedisPermissionChecker`, permission caching
+- `authorization/` — `PermissionCache` / `CachedPermissionChecker`, permission caching
 - `billing/` — invoice PDF generation (IronPress), encryption key management
 
 Payment channel clients live in separate crates (`infra-creem`, `infra-iap`, `infra-stripe`, `infra-wechatpay`) rather than inside the main `infra` crate. The reason is to avoid pulling in provider SDKs you don't need — if you only use Stripe, the WeChat Pay SDK won't get compiled.
@@ -123,7 +124,7 @@ Payment channel clients live in separate crates (`infra-creem`, `infra-iap`, `in
 
 Two responsibilities:
 
-1. **ApplicationService Builder**: wires domain services together with infra repositories. Builder pattern — inject database, redis, permission_checker in sequence, then call `.build()` to produce an `ApplicationService`.
+1. **ApplicationService Builder**: wires domain services together with infra repositories. Builder pattern — inject database and permission_checker (which wraps the cache backend) in sequence, then call `.build()` to produce an `ApplicationService`.
 2. **Re-exports**: `herald_domain` becomes `domain`, `herald_entity` becomes `entity`, `herald_infra` becomes `infrastructure`. Other crates can write `use herald_core::domain::xxx` directly.
 
 ### api crates — HTTP Interface
@@ -165,7 +166,7 @@ Recurring tasks that run in the same process as the API server:
 3. Initialize tracing
 4. Connect to PostgreSQL (SeaORM connection pool, parameters from config)
 5. Run database migrations (sqlx migrate)
-6. Connect to Redis and run a health check
+6. Prepare the cache: `backend = "redis"` connects to Redis and health-checks it; `backend = "memory"` uses the in-process moka store and starts no Redis connection
 7. Initialize the points expiration service (points repository + expiration service)
 8. Start the API server (`herald_api::run_with_config`, which initializes all services and binds Axum routes internally)
 9. Start the Worker (recurring job loop)

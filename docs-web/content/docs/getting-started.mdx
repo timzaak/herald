@@ -8,7 +8,7 @@ title: Getting Started
 |------------|---------|---------|
 | Python | 3.12+ | Running dev scripts |
 | [uv](https://github.com/astral-sh/uv) | Latest | Python version management and script execution |
-| Docker | Any version that runs containers | PostgreSQL, Redis |
+| Docker | Any version that runs containers | PostgreSQL |
 | Cargo | Rust stable | Compiling the backend |
 | npm | Latest | Frontend dependencies |
 
@@ -24,7 +24,9 @@ On Windows, run `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv
 
 ## Starting Up
 
-1. Start PostgreSQL and Redis containers, then the backend and frontend:
+Local development needs only PostgreSQL. The bundled dev config (`backend/config/config.toml`) ships `[cache] backend = "memory"` — an in-process moka cache — so there is no Redis container to start.
+
+1. Start PostgreSQL, then the backend and frontend:
 
 ```bash
 # 1. Start PostgreSQL
@@ -35,16 +37,11 @@ docker run -d --name herald-postgres \
   -p 5432:5432 \
   postgres:18-alpine
 
-# 2. Start Redis
-docker run -d --name herald-redis \
-  -p 6379:6379 \
-  redis:8.4-alpine
-
-# 3. Start the backend (migrations run automatically)
+# 2. Start the backend (migrations run automatically)
 cd backend
 cargo run --bin herald-app
 
-# 4. Start the frontend (in another terminal)
+# 3. Start the frontend (in another terminal)
 cd frontend
 npm install
 npm run dev
@@ -60,7 +57,19 @@ curl http://localhost:8080/health
 
 Open http://localhost:3000 in a browser for the frontend. Vite serves it with hot module replacement.
 
-If the backend fails to start, check that PostgreSQL and Redis containers are running (`docker ps`), then verify the connection strings in `config.toml`.
+If the backend fails to start, check that the PostgreSQL container is running (`docker ps`), then verify the connection string in `config.toml`.
+
+## Optional: Switching to Redis
+
+The memory cache keeps cache and session state inside the backend process: a restart loses it (users have to log in again) and multiple instances cannot share it. When you want a shared, persistent cache, set `[cache] backend = "redis"` in `backend/config/config.toml` and start a Redis container:
+
+```bash
+docker run -d --name herald-redis \
+  -p 6379:6379 \
+  redis:8.4-alpine
+```
+
+The backend then connects to `[redis] url` (default `redis://127.0.0.1:6379`) and health-checks it at startup, refusing to boot if it is unreachable. Details in [Configuration → cache](/docs/configuration#cache).
 
 ## Next Steps
 

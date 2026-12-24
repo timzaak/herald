@@ -7,13 +7,13 @@ max_lifetime_secs = 1800
 connect_timeout_secs = 10
 
 [redis]
-# memory 后端（[cache] backend = "memory"）下本节可整个省略。
+# 仅 [cache] backend = "redis" 时读取；memory 后端下本节可整个省略。
 url = "redis://127.0.0.1:6379/1"
 
 [cache]
-# "redis"（默认，现有部署行为不变）| "memory"（进程内 moka，无需 Redis 服务；
-# 限制：单进程、无持久化、重启即失、锁仅进程内——只适合开发/测试/单实例轻量部署）
-backend = "redis"
+# "memory"（本地开发默认：进程内 moka，无需 Redis 服务）| "redis"（共享缓存，
+# 多实例部署用；memory 限制：单进程、无持久化、重启即失、锁仅进程内）
+backend = "memory"
 
 [server]
 bind_address = "0.0.0.0:8080"

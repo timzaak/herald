@@ -3,7 +3,7 @@ title: Deployment
 description: "Run Herald on a single host with docker compose — three containers for the backend, database, and cache."
 ---
 
-Run Herald on a single host with docker compose — three containers for the backend, database, and cache.
+Run Herald on a single host with docker compose — three containers for the backend, database, and cache. A single-instance deployment can drop the Redis container entirely and use the in-process cache instead; see [Running without Redis](#running-without-redis-single-instance).
 
 ## Architecture
 
@@ -56,7 +56,7 @@ Herald reads app config only from a TOML file (`ApiConfig::load` in `backend/api
 
 ### App config: config.toml
 
-`config.toml` controls the database connection, Redis address, JWT secret, etc. The image bundles a `production.toml` with placeholder values; your `config.toml` overrides it. Set these:
+`config.toml` controls the database connection, cache backend, JWT secret, etc. The image bundles a `production.toml` with placeholder values; your `config.toml` overrides it. Set these:
 
 ```toml
 [frontend]
@@ -143,13 +143,28 @@ Wait until the herald row shows `healthy`. The first run takes a minute or two t
 curl http://localhost:3000/health
 ```
 
-A JSON response like this means the backend, database, and Redis are all wired up:
+A JSON response like this means the backend, database, and cache are all wired up:
 
 ```json
 {"status":"healthy","database":true,"redis":true,"version":"0.6.8","uptime":45,"timestamp":"..."}
 ```
 
+The `redis` field reports cache health. Under the default Redis backend it is a live PING; under the memory backend (below) the cache is in-process and the field is always `true`.
+
 Open `https://your-domain.com` (with Caddy) or `http://YOUR-SERVER-IP:3000` (without) in a browser and sign in to the admin console with `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
+
+## Running without Redis (single instance)
+
+The compose file ships a Redis container because the image's default cache backend is `redis`. For a single-instance deployment you can drop it — the in-process moka backend needs no Redis service. In `config.toml`, replace the `[redis]` block with:
+
+```toml
+[cache]
+backend = "memory"
+```
+
+Then in `docker-compose.yml` delete the `redis` service and the `redis:` entry under herald's `depends_on`, and run `docker compose up -d` as before.
+
+Trade-offs: cache and session state lives inside the herald process — no cross-instance sharing, no persistence, and a restart loses it (users log in again). The memory store is capped at 100,000 entries and may evict unexpired entries under pressure, so rate-limit counters can reset early. Production multi-instance deployments must keep Redis.
 
 ## Add Caddy for HTTPS
 
@@ -241,7 +256,7 @@ docker compose exec db pg_dump -U herald herald > backup.sql
 cat backup.sql | docker compose exec -T db psql -U herald herald
 ```
 
-Redis holds cache and sessions; losing it is not serious — the app rebuilds the cache. The `pgdata` volume survives `docker compose down`, but `docker compose down -v` deletes the volume too — do not add `-v`.
+Redis holds cache and sessions; losing it is not serious — the app rebuilds the cache. Under the memory backend the same state lives in the herald process and is rebuilt the same way on restart. The `pgdata` volume survives `docker compose down`, but `docker compose down -v` deletes the volume too — do not add `-v`.
 
 ## CI/CD
 
@@ -267,11 +282,15 @@ Check the logs:
 docker compose logs herald
 ```
 
-Most likely a secret is missing. In production, all of these are required: `[jwt] secret` and `[custom_domain] ask_key` in `config.toml` (not placeholders), and `ADMIN_PASSWORD`, `INTERNAL_API_KEY`, `TOTP_SECRET_KEY` in `.env`.
+Most likely a secret is missing. In production, the required set is: `[jwt] secret` and `[custom_domain] ask_key` in `config.toml` (not placeholders), and `ADMIN_PASSWORD`, `TOTP_SECRET_KEY` in `.env`. `INTERNAL_API_KEY` is not required — leave it unset.
 
 ### herald cannot reach the database
 
 The logs show `connection refused`. Check that herald's `depends_on` waits for the db healthcheck, and confirm the database URL in `config.toml` is `db:5432`, not `localhost`. Containers talk to each other by service name, not `localhost`.
+
+### herald cannot reach Redis
+
+The logs show `Redis health check failed`. With `[cache] backend = "redis"` (the image default), the backend requires a reachable Redis at boot. Check that the `redis` service is up and the URL in `config.toml` is `redis:6379` — or, on a single-instance deployment, switch to the memory backend and drop the container (see [Running without Redis](#running-without-redis-single-instance)).
 
 ### Caddy certificate request fails
 

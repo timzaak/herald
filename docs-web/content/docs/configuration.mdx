@@ -58,13 +58,33 @@ url = "postgresql://herald:herald@db:5432/herald"
 
 Tune `max_connections` based on actual concurrency in production. The pool is implemented through SeaORM's `ConnectOptions`.
 
+### [cache]
+
+Selects the backend for Herald's cache layer (token storage, permission caching, rate limiting, idempotency keys). An absent `[cache]` section means `redis`; the repo's dev config (`backend/config/config.toml`) ships `"memory"` so local development runs without a Redis service.
+
+| Parameter | Type | Code Default | Docker Config Value | Required | Description |
+|---|---|---|---|---|---|
+| `backend` | string (`"redis"` \| `"memory"`) | `redis` | unset (redis) | No | Cache backend selection |
+
+- `"memory"` — the in-process moka store, no Redis service required. Cache and session state lives inside the backend process: no cross-instance sharing, no persistence, lost on restart (users log in again), locks degrade to in-process. The store is capped at 100,000 entries and may evict entries that have not expired yet under pressure, so rate-limit counters and other security state can reset early. Fits local development, tests, and single-instance light deployments.
+- `"redis"` — the default. `[redis] url` must point at a reachable Redis; the backend connects and health-checks it at startup, refusing to boot if it is unreachable. Required for multi-instance deployments (instances share cache and sessions through it).
+
+With `backend = "memory"` the `[redis]` section can be omitted entirely.
+
+```toml
+[cache]
+backend = "memory"
+```
+
 ### [redis]
+
+Read only when `[cache] backend = "redis"`. Under the memory backend this section is unused and can be omitted.
 
 | Parameter | Type | Code Default | Docker Config Value | Required | Description |
 |---|---|---|---|---|---|
 | `url` | string | `redis://127.0.0.1:6379` | `redis://redis:6379` | No | Redis connection URL |
 
-Redis is used for permission-check caching and access/refresh token storage. In Docker, the host is the container name.
+Redis backs the cache layer: permission-check caching and access/refresh token storage. In Docker, the host is the container name.
 
 ```toml
 [redis]
@@ -174,7 +194,7 @@ Global settings for the per-Realm custom-domain feature. `ask_key` is a shared s
 | Parameter | Type | Code Default | Docker Config Value | Required | Description |
 |---|---|---|---|---|---|
 | `ask_key` | string | `""` (empty) | unset | **Yes (production)** | Shared secret for the reverse-proxy On-Demand TLS authorization query (`X-Herald-Ask-Key` header). A non-empty value is **required for the server to boot** — the startup guard rejects an empty key. |
-| `cname_target` | string | `""` (empty) | unset | No | Herald-owned hostname shown to Realm Admins as the CNAME target (e.g. `custom.herald.com`). Surfaced as `cnameTarget` in the custom-domain config response. |
+| `cname_target` | string | `""` (empty) | unset | No | Herald-owned hostname shown to Realm Admins as the CNAME target (e.g., `custom.herald.com`). Surfaced as `cnameTarget` in the custom-domain config response. |
 
 Both fields are optional at parse time (`#[serde(default)]`), but `ask_key` is enforced non-empty at startup on the server-build path. Generate a random secret:
 
@@ -250,6 +270,6 @@ The switch defaults to on, and a missing config row reads as on. It only affects
 
 ## RBAC Configuration
 
-RBAC policies are not stored in the main config file. They live in the `role_policies` database table. During initialization, `RealmInitializationService` creates default roles and permissions for each realm. Permission checks are handled by `RedisPermissionChecker`, which checks Redis cache first and falls back to PostgreSQL on cache miss.
+RBAC policies are not stored in the main config file. They live in the `role_policies` database table. During initialization, `RealmInitializationService` creates default roles and permissions for each realm. Permission checks are handled by `CachedPermissionChecker`, which checks the cache first (Redis or the in-process moka store, whichever `[cache] backend` selects) and falls back to PostgreSQL on cache miss.
 
 The permission model uses `resource:action` pairs (e.g., `product:read`, `device:manage`), scoped by `realm_id` and `client_id`. Actions have a hierarchy: `manage` covers `view`, `create`, and `manage` itself; `create` and `view` only cover themselves. Custom actions (e.g., `admin`) only match themselves and don't participate in the hierarchy.

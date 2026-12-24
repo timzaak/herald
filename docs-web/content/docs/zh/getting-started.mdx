@@ -8,7 +8,7 @@ title: 快速上手
 |------|---------|------|
 | Python | 3.12+ | 运行开发脚本 |
 | [uv](https://github.com/astral-sh/uv) | 最新 | Python 版本管理和脚本执行 |
-| Docker | 能跑容器就行 | PostgreSQL、Redis |
+| Docker | 能跑容器就行 | PostgreSQL |
 | Cargo | Rust 稳定版 | 编译后端 |
 | npm | 最新 | 前端依赖 |
 
@@ -24,7 +24,9 @@ Windows 用户可以直接 `powershell -ExecutionPolicy ByPass -c "irm https://a
 
 ## 启动服务
 
-1. 启动 PostgreSQL 和 Redis 容器，然后启动后端和前端：
+本地开发只需要 PostgreSQL。仓库自带的开发配置（`backend/config/config.toml`）默认 `[cache] backend = "memory"`——进程内 moka 缓存，不需要启动 Redis 容器。
+
+1. 启动 PostgreSQL 容器，然后启动后端和前端：
 
 ```bash
 # 1. 启动 PostgreSQL
@@ -35,16 +37,11 @@ docker run -d --name herald-postgres \
   -p 5432:5432 \
   postgres:18-alpine
 
-# 2. 启动 Redis
-docker run -d --name herald-redis \
-  -p 6379:6379 \
-  redis:8.4-alpine
-
-# 3. 启动后端（会自动运行迁移）
+# 2. 启动后端（会自动运行迁移）
 cd backend
 cargo run --bin herald-app
 
-# 4. 启动前端（另一个终端）
+# 3. 启动前端（另一个终端）
 cd frontend
 npm install
 npm run dev
@@ -60,7 +57,19 @@ curl http://localhost:8080/health
 
 在浏览器打开 http://localhost:3000 访问前端，Vite 提供热更新。
 
-如果后端启动失败，先检查 PostgreSQL 和 Redis 容器是不是在跑（`docker ps`），再检查 `config.toml` 里的连接字符串。
+如果后端启动失败，先检查 PostgreSQL 容器是不是在跑（`docker ps`），再检查 `config.toml` 里的连接字符串。
+
+## 可选：切换到 Redis
+
+memory 缓存把缓存和会话状态都留在后端进程里：重启即丢（用户要重新登录），多实例之间也不共享。需要共享、可持久的缓存时，把 `backend/config/config.toml` 改为 `[cache] backend = "redis"`，再启动一个 Redis 容器：
+
+```bash
+docker run -d --name herald-redis \
+  -p 6379:6379 \
+  redis:8.4-alpine
+```
+
+后端会连接 `[redis] url`（默认 `redis://127.0.0.1:6379`）并在启动时做健康检查，连不上会拒绝启动。详见[配置 → cache](/docs/zh/configuration#cache)。
 
 ## 下一步
 

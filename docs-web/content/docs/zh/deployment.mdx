@@ -3,7 +3,7 @@ title: 部署
 description: "用 docker compose 在一台服务器上跑起 Herald，三个容器搞定后端、数据库和缓存。"
 ---
 
-用 docker compose 在一台服务器上跑起 Herald，三个容器搞定后端、数据库和缓存。
+用 docker compose 在一台服务器上跑起 Herald，三个容器搞定后端、数据库和缓存。单实例部署可以把 Redis 容器整个去掉，改用进程内缓存，见[无 Redis 部署（单实例）](#无-redis-部署单实例)。
 
 ## 架构
 
@@ -45,6 +45,7 @@ cp .env.example .env
 
 ```bash
 openssl rand -base64 48   # config.toml 的 [jwt] secret
+openssl rand -base64 32   # config.toml 的 [api_key] salt（至少 16 字符）
 openssl rand -hex 32      # config.toml 的 [custom_domain] ask_key
 openssl rand -base64 24   # .env 的 ADMIN_PASSWORD
 openssl rand -hex 24      # .env 的 INTERNAL_API_KEY
@@ -55,7 +56,7 @@ Herald 的应用配置只从 TOML 文件读取（`ApiConfig::load` 在 `backend/
 
 ### 应用配置 config.toml
 
-`config.toml` 控制数据库连接、Redis 地址、JWT 密钥等。镜像内置了一份带占位值的 `production.toml`，你这份 `config.toml` 会覆盖它。改这几项：
+`config.toml` 控制数据库连接、缓存后端、JWT 密钥等。镜像内置了一份带占位值的 `production.toml`，你这份 `config.toml` 会覆盖它。改这几项：
 
 ```toml
 [frontend]
@@ -65,6 +66,11 @@ url = "https://your-domain.com"
 [jwt]
 # 必填。用上面 openssl rand -base64 48 生成的值
 secret = "替换成你的 JWT 密钥"
+
+[api_key]
+# 必填。API Key SHA-256 哈希的部署专属 pepper（至少 16 字符）。
+# 用上面 openssl rand -base64 32 生成的值
+salt = "替换成你的 API Key salt"
 
 [custom_domain]
 # 必填，服务启动时会校验非占位值（backend/api/src/lib.rs:169）
@@ -77,7 +83,7 @@ cname_target = "custom.your-domain.com"
 
 ### 运行时环境 .env
 
-`.env` 给 herald 容器注入环境变量。生产模式下这几项必填，少一个服务都起不来：
+`.env` 给 herald 容器注入环境变量。生产模式下 `ADMIN_PASSWORD` 和 `TOTP_SECRET_KEY` 必填（占位值会被启动校验拒绝）；`INTERNAL_API_KEY` 保持未设置，除非你确实要用 `/api/internal/*`：
 
 ```bash
 # 镜像地址。pin 版本可保证部署可复现，比如 ghcr.io/timzaak/herald:0.6.8
@@ -88,8 +94,10 @@ ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD=替换成你的管理员密码
 ADMIN_REALM_ID=admin
 
-# 内部 API 调用用的密钥（/api/internal/* 的 X-Internal-Api-Key）
-INTERNAL_API_KEY=替换成你的内部 API 密钥
+# 可选：内部 API 端点（/api/internal/* 的 demo/测试模拟端点）的密钥
+# （X-Internal-Api-Key）。生产保持未设置——不设置时路由保持 fail-closed。
+# 若在生产设置，必须是至少 32 字符的非占位密钥。
+# INTERNAL_API_KEY=
 
 # TOTP 的 HMAC 密钥，至少 32 字节（backend/domain/src/user_totp/service.rs:182）
 TOTP_SECRET_KEY=替换成你的 TOTP 密钥
@@ -133,13 +141,28 @@ docker compose ps
 curl http://localhost:3000/health
 ```
 
-返回类似下面的 JSON 就说明后端、数据库、Redis 都通了：
+返回类似下面的 JSON 就说明后端、数据库、缓存都通了：
 
 ```json
 {"status":"healthy","database":true,"redis":true,"version":"0.6.8","uptime":45,"timestamp":"..."}
 ```
 
+`redis` 字段反映缓存健康状态。默认的 Redis 后端下它是真实的 PING 结果；memory 后端（见下文）下缓存在进程内，该字段恒为 `true`。
+
 浏览器打开 `https://your-domain.com`（加了 Caddy 的话）或 `http://你的服务器IP:3000`（没加的话），用 `ADMIN_EMAIL` / `ADMIN_PASSWORD` 登录管理后台。
+
+## 无 Redis 部署（单实例）
+
+compose 默认带 Redis 容器，因为镜像的默认缓存后端是 `redis`。单实例部署可以去掉它——进程内 moka 后端不需要 Redis 服务。在 `config.toml` 里把 `[redis]` 一节换成：
+
+```toml
+[cache]
+backend = "memory"
+```
+
+再在 `docker-compose.yml` 里删掉 `redis` 服务和 herald `depends_on` 里的 `redis:` 条目，照常 `docker compose up -d`。
+
+代价：缓存和会话状态都在 herald 进程里——多实例间不共享、无持久化、重启即丢（用户要重新登录）。memory 存储上限 10 万条，压力下可能逐出未过期条目，限流计数器可能被提前重置。生产多实例部署必须保留 Redis。
 
 ## 加上 Caddy（HTTPS）
 
@@ -230,7 +253,7 @@ docker compose exec db pg_dump -U herald herald > backup.sql
 cat backup.sql | docker compose exec -T db psql -U herald herald
 ```
 
-Redis 是缓存和会话，丢了不严重，App 会自动重建。Volume `pgdata` 删容器不会丢数据，但 `docker compose down -v` 会把 volume 一起删，注意别加 `-v`。
+Redis 是缓存和会话，丢了不严重，App 会自动重建。memory 后端下这些状态在 herald 进程里，重启后同样自动重建。Volume `pgdata` 删容器不会丢数据，但 `docker compose down -v` 会把 volume 一起删，注意别加 `-v`。
 
 ## CI/CD
 
@@ -256,11 +279,15 @@ docker build -f docker/Dockerfile -t herald-app:local .
 docker compose logs herald
 ```
 
-大概率是密钥没填。生产模式下这几项缺一不可：`config.toml` 里的 `[jwt] secret` 和 `[custom_domain] ask_key`（不能是占位值），`.env` 里的 `ADMIN_PASSWORD`、`INTERNAL_API_KEY`、`TOTP_SECRET_KEY`。
+大概率是密钥没填。生产模式下必填的是：`config.toml` 里的 `[jwt] secret` 和 `[custom_domain] ask_key`（不能是占位值），`.env` 里的 `ADMIN_PASSWORD`、`TOTP_SECRET_KEY`。`INTERNAL_API_KEY` 不是必填项——保持未设置即可。
 
 ### herald 连不上数据库
 
 日志里看到 `connection refused`。检查 compose 里 herald 的 `depends_on` 是否等 db 的 healthcheck 通过了，再确认 `config.toml` 里的数据库地址是 `db:5432` 而不是 `localhost`。容器之间用服务名通信，不是 `localhost`。
+
+### herald 连不上 Redis
+
+日志里看到 `Redis health check failed`。`[cache] backend = "redis"`（镜像默认）时，后端启动要求 Redis 可达。检查 `redis` 服务是否在跑、`config.toml` 里的地址是不是 `redis:6379`；单实例部署也可以改用 memory 后端去掉该容器（见[无 Redis 部署](#无-redis-部署单实例)）。
 
 ### Caddy 证书申请失败
 

@@ -58,13 +58,33 @@ url = "postgresql://herald:herald@db:5432/herald"
 
 生产环境建议根据实际并发量调整 `max_connections`。连接池实现基于 SeaORM 的 `ConnectOptions`。
 
+### [cache]
+
+选择缓存层的后端（token 存储、权限缓存、限流、幂等键都走这一层）。配置文件里没有 `[cache]` 节时代码默认 `redis`；仓库自带的开发配置（`backend/config/config.toml`）默认 `"memory"`，本地开发因此不需要 Redis 服务。
+
+| 参数 | 类型 | 代码默认值 | Docker 配置值 | 必填 | 说明 |
+|---|---|---|---|---|---|
+| `backend` | string（`"redis"` \| `"memory"`） | `redis` | 未设置（即 redis） | 否 | 缓存后端选择 |
+
+- `"memory"`——进程内 moka 存储，不需要 Redis 服务。缓存和会话状态都在后端进程里：多实例间不共享、无持久化、重启即失（用户要重新登录）、锁退化为进程内锁。存储上限 10 万条，压力下会逐出未过期条目，限流计数器等安全状态可能被提前清除。适合本地开发、测试和单实例轻量部署。
+- `"redis"`——默认值。`[redis] url` 必须指向可用的 Redis；后端启动时连接并做健康检查，连不上拒绝启动。多实例部署必须用它（实例间靠它共享缓存和会话）。
+
+`backend = "memory"` 时 `[redis]` 节可以整个省略。
+
+```toml
+[cache]
+backend = "memory"
+```
+
 ### [redis]
+
+仅在 `[cache] backend = "redis"` 时读取；memory 后端下本节不生效，可以省略。
 
 | 参数 | 类型 | 代码默认值 | Docker 配置值 | 必填 | 说明 |
 |---|---|---|---|---|---|
 | `url` | string | `redis://127.0.0.1:6379` | `redis://redis:6379` | 否 | Redis 连接地址 |
 
-Redis 用于权限检查缓存和 access/refresh token 存储。Docker 环境中使用容器名作为主机名。
+Redis 承载缓存层：权限检查缓存和 access/refresh token 存储。Docker 环境中使用容器名作为主机名。
 
 ```toml
 [redis]
@@ -243,7 +263,7 @@ Legal Tab 顶部的「要求协议同意」开关面向内部部署（员工、�
 
 - 注册页不再显示同意勾选框，登录页不再显示同意声明，重新同意弹窗不再出现；
 - 全部登录入口不再返回 `consent_required`，注册与自动注册不再写同意记录；
-- 已有的同意记录、审计事件和已发布版本全部保留，草稿/发布/回退仍可操作；
+- 已有的同意记录、审计事件、已发布版本全部保留，草稿/发布/回退仍可操作；
 - 重新开启后，关闭期间注册的用户会在下次登录时被要求同意当前生效协议（不做批量回填）。
 
 开关默认开启，缺失配置时按开启处理。它只作用于法律协议同意，不影响第三方应用的授权同意页（OAuth scope consent）。
@@ -254,6 +274,6 @@ Legal Tab 会列出每个协议类型的历史版本，包括版本号、生效�
 
 ## RBAC 配置
 
-RBAC 策略不在主配置文件中，而是通过数据库中的 `role_policies` 表存储。系统初始化时，`RealmInitializationService` 会为每个 realm 创建默认角色和权限。权限检查由 `RedisPermissionChecker` 完成，先查 Redis 缓存，缓存 miss 时回源 PostgreSQL。
+RBAC 策略不在主配置文件中，而是通过数据库中的 `role_policies` 表存储。系统初始化时，`RealmInitializationService` 会为每个 realm 创建默认角色和权限。权限检查由 `CachedPermissionChecker` 完成，先查缓存（Redis 或进程内 moka，由 `[cache] backend` 决定），缓存 miss 时回源 PostgreSQL。
 
 权限模型使用 `resource:action` 对（如 `product:read`、`device:manage`），通过 `realm_id` 和 `client_id` 确定作用域。action 有层级关系：`manage` 覆盖 `view`、`create` 和 `manage` 本身；`create` 和 `view` 只覆盖自身。自定义 action（如 `admin`）只匹配自身，不参与层级。
