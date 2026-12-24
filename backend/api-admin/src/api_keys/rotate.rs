@@ -53,7 +53,6 @@ pub async fn rotate_api_key(
         return Err(ApiError::not_found("API key not found"));
     }
 
-    // Generate new key and hash
     let old_hash = api_key.api_key_hash.clone();
     if let Err(e) = state.api_key_cache.delete(&old_hash).await {
         tracing::warn!("Failed to pre-evict rotating API key from cache: {e}");
@@ -67,12 +66,8 @@ pub async fn rotate_api_key(
         ApiError::internal("Failed to rotate API key")
     })?;
 
-    // Delete after the database update so a request racing the rotation
-    // cannot repopulate the old digest after an early eviction:
-    // instead of deleting (a racing validation request could repopulate the
-    // old enabled state after the eviction), overwrite with a disabled
-    // tombstone so racing `set_if_absent` writes are rejected and a cache
-    // hit fails fast with ApiKeyDisabled.
+    // After the DB update: overwrite the old digest with a disabled tombstone
+    // (deleting would let a racing validation repopulate the old enabled state).
     let mut old_hash_tombstone = ApiKeyCacheValue::from(&saved).disabled();
     old_hash_tombstone.api_key_hash = old_hash.clone();
     if let Err(e) = state
@@ -81,9 +76,9 @@ pub async fn rotate_api_key(
         .await
     {
         tracing::error!("Failed to write rotated-key tombstone to cache: {e}");
-        // The new plaintext credential must still be returned exactly once;
-        // turning this into a 500 would strand the caller with an unknown new
-        // key. Authentication itself fails closed while Redis is unavailable.
+        // The new plaintext must still be returned exactly once; a 500 would
+        // strand the caller with an unknown key. Auth fails closed while Redis
+        // is unavailable.
     }
 
     let (client_app_name, client_app_enabled) =

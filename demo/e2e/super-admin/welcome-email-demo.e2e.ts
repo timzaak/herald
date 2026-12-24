@@ -1,54 +1,5 @@
-/**
- * Welcome Email Switch Demo Tests
- *
- * Covers the P0 acceptance path for the welcome-email feature's admin-side
- * configuration (US-WE-002 scenarios 1, 2 and 4/5):
- *
- *   - US-WE-002 scenario 1: an Admin Realm admin turns the welcome-email
- *     toggle OFF and saves → the OFF state persists (it is the stored config
- *     later signups read; already-sent emails are neither re-sent nor
- *     recalled).
- *   - US-WE-002 scenario 2: the admin re-enables the toggle and saves → the
- *     ON state persists again.
- *   - US-WE-002 scenarios 4/5: the admin sets (then clears) the operator
- *     Reply-To address and saves → the stored address reads back (then reads
- *     back empty) across a remount.
- *
- * The welcome-email card is the second config card inside the admin-only
- * "Platform" tab (it shares the tab with the platform self-service signup
- * toggle; the two are independent and never linked).
- *
- * User story: US-WE-002.
- *
- * Single browser session with multiple steps. Acceptance assertions land on
- * the PERSISTED config state, not on auto-dismissing sonner/toast: after each
- * save, the SPA is remounted via a direct settings-URL navigation and the
- * card is re-read from a fresh server fetch — proving the stored config
- * (what the signup hook fail-closed reads) actually changed.
- *
- * The switch steps drive ABSOLUTE target states (disable, then enable) instead
- * of flipping, so the demo makes no assumption about the initial stored value:
- * it passes on a freshly seeded env (startup seed = ON) as well as on an old
- * demo database missing the config row (fail-closed reads as OFF). The
- * Reply-To steps likewise establish their own precondition (a stored address)
- * before clearing it.
- *
- * NOT-COVERED (explicitly declared):
- *   - US-WE-001 (the welcome email actually reaching the registrant's
- *     mailbox, including the Reply-To header on a delivered message). The
- *     Reply-To address being *stored* is covered below; its effect on a sent
- *     mail is not — acceptance happens on the email side, and the signup page
- *     has zero UI change by design, so there is no observable in-browser
- *     interaction to demonstrate. Real delivery is verified manually by the
- *     operator after launch.
- *   - US-WE-002 scenario 3 (insufficient permission rejected). The 403
- *     rejection is backend behavior covered by the backend scenario tests;
- *     on the frontend the switch and save button render disabled (read-only)
- *     for viewers, which has no error path to demonstrate.
- *
- * @see frontend/src/routes/$realmId/manage/settings.tsx (Platform tab wiring)
- * @see frontend/src/components/realm-config/welcome-email-config-form.tsx (demo-pinned testids)
- */
+// US-WE-002 - welcome-email toggle + Reply-To persistence (remount + fresh server fetch, never toast assertions).
+// Switch steps drive ABSOLUTE target states so the run is initial-state independent (fresh seed or old DB).
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'

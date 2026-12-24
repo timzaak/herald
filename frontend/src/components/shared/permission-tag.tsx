@@ -16,7 +16,6 @@ export function PermissionTag({
   const resource = parts[0] || permission
   const action = parts[1] || ''
 
-  // 根据 action 类型选择颜色
   const getVariant = (): 'default' | 'destructive' | 'secondary' => {
     if (action === 'manage' || action === 'delete') return 'destructive'
     if (action === 'view' || action === 'list') return 'default'

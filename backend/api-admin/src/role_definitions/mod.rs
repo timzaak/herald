@@ -33,7 +33,6 @@ use herald_core::domain::audit::{
 };
 use herald_core::domain::authentication::Identity;
 
-// Create individual router handlers for nested routes
 pub fn role_defs_router() -> axum::Router<herald_api_base::application::http::state::AppState> {
     axum::Router::new()
         .route("/", post(create_role).get(list_roles))
@@ -51,10 +50,7 @@ pub fn role_defs_router() -> axum::Router<herald_api_base::application::http::st
         )
 }
 
-/// Record a failed role-definitions write (audit.md requires failed writes
-/// to be audited alongside successes). Shared by the role update and
-/// role-permission grant/revoke failure paths. Best-effort: an audit write
-/// failure never fails the operation.
+/// Failed writes are audited alongside successes (audit.md); best-effort.
 async fn record_role_failure(
     state: &AppState,
     identity: &Identity,

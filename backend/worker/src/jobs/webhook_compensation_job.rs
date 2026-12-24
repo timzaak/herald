@@ -6,7 +6,6 @@ use tracing::{error, info, warn};
 use herald_core::domain::billing::compensation::WebhookEventProcessor;
 use herald_core::{CreemClient, StripeClient};
 
-/// Stripe event types that Herald can process.
 const STRIPE_EVENT_TYPES: &[&str] = &[
     "checkout.session.completed",
     "checkout.session.expired",
@@ -33,9 +32,8 @@ const STRIPE_EVENT_TYPES: &[&str] = &[
     "payment_intent.payment_failed",
 ];
 
-/// Creem subscription statuses that map to routeable event types in process_creem_event_once.
-/// Unknown statuses are skipped (not counted as compensated or failed) to avoid the
-/// handler's catch-all branch returning a placeholder that inflates the compensated count.
+/// Routeable Creem subscription statuses; unknown ones are skipped so the handler's catch-all
+/// cannot inflate the compensated count.
 const KNOWN_CREEM_SUBSCRIPTION_STATUSES: &[&str] = &[
     "paid",
     "active",
@@ -48,18 +46,12 @@ const KNOWN_CREEM_SUBSCRIPTION_STATUSES: &[&str] = &[
     "expired",
 ];
 
-/// Overlap factor applied to the lookback window.
-///
-/// Using 2x the interval ensures consecutive runs overlap, preventing
-/// permanent event loss when worker downtime exceeds the interval.
+/// 2x interval lookback so consecutive runs overlap and worker downtime cannot permanently lose events.
 const LOOKBACK_OVERLAP_FACTOR: u64 = 2;
 
-/// Safety cap on pages fetched per (Stripe/Creem) compensation sweep so a
-/// runaway upstream cursor can never turn compensation into an unbounded
-/// loop. Shared by the Stripe events sweep and both Creem sweeps.
+/// Page cap per sweep so a runaway upstream cursor cannot turn compensation into an unbounded loop.
 const MAX_COMPENSATION_PAGES: usize = 50;
 
-/// Result of a compensation run.
 #[derive(Debug, Default)]
 pub struct CompensationResult {
     pub realms_scanned: usize,
@@ -95,10 +87,7 @@ impl WebhookCompensationJob {
     }
 
     #[tracing::instrument(
-        // Governance: root span — no inbound request context.
-        // `self` carries provider api keys / DB pool handles (compensation
-        // fetches Stripe/Creem API keys from realm_config), so it is skipped.
-        // Only the low-cardinality job name is recorded.
+        // Governance: root span (no inbound context); only the low-cardinality job name is recorded.
         skip(self),
         fields(job.name = "webhook_compensation")
     )]
@@ -113,7 +102,6 @@ impl WebhookCompensationJob {
         let created_gte = window_start.timestamp();
         let created_lte = now.timestamp();
 
-        // Query realms that have Stripe and/or Creem API keys configured.
         let realms = self.fetch_configured_realms().await?;
         result.realms_scanned = realms.len();
 
@@ -202,7 +190,6 @@ impl WebhookCompensationJob {
         .fetch_all(&self.pg_pool)
         .await?;
 
-        // Group by realm_id to build RealmConfig with both providers.
         let mut map: std::collections::HashMap<String, RealmConfig> =
             std::collections::HashMap::new();
 
@@ -216,8 +203,7 @@ impl WebhookCompensationJob {
             });
 
             match (config_type.as_str(), config_key.as_str()) {
-                // api_key rows are sealed at rest — unseal on the
-                // way out; legacy plaintext rows pass through unchanged.
+                // Sealed at rest — unseal on the way out; legacy plaintext passes through.
                 ("stripe", "api_key") => {
                     entry.stripe_api_key = config_value.map(|value| {
                         herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
@@ -260,11 +246,7 @@ impl WebhookCompensationJob {
         ) {
             Ok(client) => client,
             Err(error) => {
-                // Fail the realm's sweep loudly instead of returning an
-                // empty-success round: the purchase path rejects the same
-                // stored URL at request time, and a silent skip would strand
-                // missed events (e.g. charge.refunded) with no signal, every
-                // round, forever.
+                // Loud failure: a silent skip would strand missed events with no signal, every round.
                 return Err(anyhow::anyhow!(
                     "Stripe compensation refused for realm {realm_id}: base_url {base_url} failed client-side validation: {error}"
                 ));
@@ -357,9 +339,7 @@ impl WebhookCompensationJob {
         ) {
             Ok(client) => client,
             Err(error) => {
-                // Same loud-failure contract as the Stripe branch above: an
-                // uncompensatable realm must surface as an error, not as a
-                // successful empty sweep.
+                // Same loud-failure contract as the Stripe branch.
                 return Err(anyhow::anyhow!(
                     "Creem compensation refused for realm {realm_id}: base_url {base_url} failed client-side validation: {error}"
                 ));
@@ -389,24 +369,15 @@ impl WebhookCompensationJob {
                 }
 
                 let event_type = Self::creem_event_type_from_transaction(tx);
-                // The synthetic event id embeds the transition discriminator
-                // (`{object_id}:{event_type}`): payment_event dedup is keyed on
-                // external_event_id alone, so a bare object id would let the
-                // first observation of an object permanently suppress every
-                // later state transition of the same object (audit run-1:
-                // creem-object-id-compensation-dedup-collision). The object id
-                // itself stays in object.id for the handler's parsing.
+                // Synthetic event id embeds the transition discriminator: payment_event dedup is
+                // keyed on external_event_id alone, so a bare object id would permanently suppress
+                // later state transitions (audit run-1: creem-object-id-compensation-dedup-collision).
                 let event_id = format!("{}:{}", tx.id, event_type);
 
-                // Build subscription/customer with camelCase keys explicitly,
-                // since Serialize on CreemTransactionSub/Customer uses snake_case
-                // but the webhook handler expects camelCase. The nested
-                // subscription object carries BOTH key spellings: lifecycle
-                // parsers read `subscriptionId`, the dispute.created parser
-                // reads `subscription.id` — with only the camelCase key the
-                // derived dispute payload could never parse and its row
-                // retried forever (audit run-2:
-                // creem-compensation-refund-dispute-payload-unprocessable).
+                // camelCase keys for the handler. The nested subscription carries BOTH spellings:
+                // lifecycle parsers read `subscriptionId`, the dispute parser reads `subscription.id`
+                // — with only camelCase the dispute payload would never parse and retry forever
+                // (audit run-2: creem-compensation-refund-dispute-payload-unprocessable).
                 let subscription = tx
                     .subscription
                     .as_ref()
@@ -484,19 +455,15 @@ impl WebhookCompensationJob {
             stats.events_fetched = stats.events_fetched.saturating_add(sub_list.data.len());
 
             for sub in &sub_list.data {
-                // Deduplicate: subscription IDs may overlap with transaction-subscription IDs.
+                // Subscription IDs may overlap with transaction-subscription IDs.
                 if !seen_ids.insert(sub.id.clone()) {
                     continue;
                 }
 
                 let event_type = format!("subscription.{}", sub.status);
-                // Same transition-discriminator scheme as transactions (see
-                // the comment above): distinct states of one subscription
-                // object must not dedup against each other.
+                // Same transition-discriminator scheme as transactions.
                 let event_id = format!("{}:{}", sub.id, event_type);
 
-                // Skip unknown subscription statuses -- the handler's catch-all branch
-                // would silently return a placeholder, inflating compensated count.
                 if !KNOWN_CREEM_SUBSCRIPTION_STATUSES.contains(&sub.status.as_str()) {
                     warn!(
                         realm_id = %realm_id,
@@ -592,7 +559,6 @@ struct RealmConfig {
     creem_base_url: Option<String>,
 }
 
-/// Internal stats accumulator per provider path.
 #[derive(Default)]
 struct CompensationStats {
     events_fetched: usize,
@@ -600,15 +566,8 @@ struct CompensationStats {
     events_failed: usize,
 }
 
-// Governance tests.
-// Covers: worker jobs `WebhookCompensationJob::run`,
-// `PointsExpirationJob::run`, `PointsQuotaExpirationJob::run` instrument skip
-// correctness.
-// WHY: these are root spans with no inbound request context, and `self`
-// carries provider API keys / DB pool / repository handles. If the
-// `#[instrument]` macro ever stops skipping `self`, those handles/keys may be
-// recorded as span fields. Source-scan baseline, anchored per
-// method to the immediately-preceding `#[tracing::instrument(...)]`.
+// Governance: root spans must skip(self) — self carries API keys / pool handles that must not
+// leak into span fields. Source-scan tests anchored to the preceding #[tracing::instrument(...)].
 #[cfg(test)]
 mod instrument_skip_tests {
     const COMP_SRC: &str = include_str!("webhook_compensation_job.rs");
@@ -624,10 +583,8 @@ mod instrument_skip_tests {
             .rfind("#[tracing::instrument(")
             .unwrap_or_else(|| panic!("no #[tracing::instrument( preceding fn {fn_name}"));
         let body_start = attr_start + "#[tracing::instrument(".len();
-        // Find the attribute close: the first line at/after body_start whose
-        // trimmed content is exactly `)]`. This handles indented closes (e.g.
-        // inside an `impl` block) and ignores inline `))]` sequences such as
-        // `#[validate(length(...))]` that appear on struct fields.
+        // First line whose trimmed content is exactly `)]` (handles indented closes and ignores
+        // inline `))]` sequences on struct-field attributes).
         let tail = &src[body_start..];
         let mut consumed = 0usize;
         for line in tail.lines() {

@@ -1,5 +1,3 @@
-//! `SeaORM` Entity for points_grant_schedules table
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +20,7 @@ pub struct Model {
     pub granted_periods: i64,
     pub max_periods: Option<i64>,
     pub active: bool,
-    /// Distribution attribution. A schedule is always created by a free-periodic
-    /// fixed distribution rule; both references are NOT NULL.
+    /// Always created by a free-periodic fixed distribution rule; both references NOT NULL
     pub distribution_event_id: Uuid,
     pub distribution_rule_id: Uuid,
     pub created_at: DateTimeWithTimeZone,

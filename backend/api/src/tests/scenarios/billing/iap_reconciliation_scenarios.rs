@@ -1,33 +1,7 @@
-// IAP Reconciliation Job Scenario Tests
-//
-// constructing the job with a `MockProcessor` and calling `run()` directly
-// (no worker process). Mirrors the `webhook_compensation_scenarios.rs`
-// MockProcessor pattern.
-//
-// User Story: US-IAP-006 (scheduled reconciliation: Google lifecycle primary
-//             driver / Apple compensation)
-//
-// # Testability boundary
-//
-// The job supports a per-realm `realm_config.apple.base_url` override (the
-// Stripe/Creem `base_url` injection pattern), so Apple happy-path
-// reconciliation IS drivable against wiremock — see the Apple status-drift
-// test below. Real Apple / Google sandbox accounts are still needed for
-// end-to-end delivery verification.
-//
-// The remaining structural contracts covered here:
-//
-//   * job construction + `run()` returns `IapReconciliationStats`;
-//   * a realm with no IAP credentials configured is a no-op for the job
-//     (zero realms scanned, zero replays);
-//   * failure isolation: a realm whose provider API is unreachable produces
-//     a realm-level error that is logged + skipped — `run()` still returns
-//     `Ok(stats)`, and any other realm / token in the same sweep is not
-//     blocked. The Google case is exercised directly by configuring a realm
-//     with Google credentials and asserting the sweep completes without
-//     aborting (the production endpoint is unreachable from the test
-//     sandbox, which is exactly the "single token failure" scenario).
-//
+// US-IAP-006 — IapReconciliationJob::run() with a MockProcessor. Per-realm
+// apple.base_url override makes the Apple drift path wiremock-drivable; the
+// production Google/Apple endpoints are unreachable from the sandbox — that IS
+// the single-token-failure isolation scenario.
 
 #[cfg(test)]
 mod tests {
@@ -47,8 +21,6 @@ mod tests {
 
     use SchemaTestContext as IapReconContext;
 
-    // Mock processor (mirrors webhook_compensation_scenarios.rs)
-
     #[derive(Debug, Clone)]
     #[allow(dead_code)]
     struct ReprocessCallRecord {
@@ -58,12 +30,8 @@ mod tests {
         payload: Value,
     }
 
-    /// Manual mock processor that records all reprocess_event calls and can
-    /// optionally inject failures for isolation testing.
     struct MockProcessor {
         calls: Arc<Mutex<Vec<ReprocessCallRecord>>>,
-        /// If set, reprocess_event returns an error for every call (failure
-        /// isolation test).
         fail_all: bool,
     }
 
@@ -75,10 +43,6 @@ mod tests {
             }
         }
 
-        /// Build a processor that fails every `reprocess_event` call. Retained
-        /// for failure-isolation tests that want to assert the processor's own
-        /// errors are non-blocking; the current sweep relies on provider-API
-        /// unreachability for the same effect.
         #[allow(dead_code)]
         fn failing() -> Self {
             Self {
@@ -133,13 +97,6 @@ mod tests {
         log.lock().unwrap().len()
     }
 
-    // Tests
-
-    /// User Story: US-IAP-006 (no-op sweep for unconfigured realm)
-    ///
-    /// A realm with no Apple / Google credentials in `realm_config` is
-    /// invisible to `fetch_iap_configured_realms` — the job's `run()` scans
-    /// zero realms and never invokes `reprocess_event`.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_iap_reconciliation_no_configured_realms_is_noop(ctx: &mut IapReconContext) {
@@ -159,15 +116,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-006 (failure isolation — single token/realm failure
-    /// does not block the sweep)
-    ///
-    /// Configure two realms with Google credentials. The Google Developer
-    /// client uses the production base URL, which is unreachable from the
-    /// test sandbox — each realm's `poll_google_lifecycle` therefore hits a
-    /// network error. The sweep MUST nonetheless return `Ok(stats)` (the
-    /// realm-level error is logged and skipped), proving the single-failure
-    /// isolation contract.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_iap_reconciliation_single_token_failure_not_blocking(ctx: &mut IapReconContext) {
@@ -175,10 +123,6 @@ mod tests {
         let realm_a = ctx._realm_id.clone();
         let realm_b = create_second_realm(pool).await;
 
-        // Configure Google credentials for both realms. The service account
-        // JSON is well-formed (parses), but the production Google endpoint is
-        // unreachable from the sandbox — poll_google_lifecycle hits a network
-        // error per realm.
         let rsa_pem = fresh_rsa_pem();
         let sa_json = build_service_account_json(
             "svc@herald-test.iam.gserviceaccount.com",
@@ -191,7 +135,6 @@ mod tests {
         let log = processor.call_log();
         let job = build_job(ctx, processor);
 
-        // The sweep MUST succeed even though both realms' Google polls fail.
         let stats = job
             .run()
             .await
@@ -203,9 +146,6 @@ mod tests {
             stats.realms_scanned
         );
 
-        // No replays reached the processor (Google API was unreachable). The
-        // key assertion is that `run()` returned Ok at all — the per-realm
-        // failures were isolated.
         assert_eq!(
             count_calls(&log),
             0,
@@ -213,16 +153,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-006 (Apple compensation — realm with Apple
-    /// credentials is scanned, failures isolated)
-    ///
-    /// A realm with Apple credentials is picked up by
-    /// `fetch_iap_configured_realms`. The Apple Server API client uses a
-    /// `.p8` private key + real Apple endpoint — unreachable from the
-    /// sandbox — so `compensate_apple` hits a realm-level error. The sweep
-    /// still returns `Ok(stats)` with the realm counted as scanned; the
-    /// error is logged + skipped (non-blocking). This is the structural
-    /// contract for the Apple compensation arm.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_iap_reconciliation_apple_missed_notification_compensated(
@@ -243,8 +173,6 @@ mod tests {
         let processor = MockProcessor::new();
         let job = build_job(ctx, processor);
 
-        // The Apple compensation arm fails at the API layer (unreachable),
-        // but the sweep must succeed.
         let stats = job
             .run()
             .await
@@ -254,18 +182,8 @@ mod tests {
             stats.realms_scanned >= 1,
             "Apple-configured realm must be scanned"
         );
-        // Apple replay count is zero because the API call failed; the
-        // regression anchor is that run() returned Ok with the realm scanned.
     }
 
-    /// User Story: US-IAP-006 (Google lifecycle polling — realm scanned,
-    /// failures isolated)
-    ///
-    /// A realm with Google credentials triggers `poll_google_lifecycle`. The
-    /// poll fails at the API layer (unreachable), but the sweep returns
-    /// `Ok(stats)` and the realm is counted. Structural contract for the
-    /// Google lifecycle arm; the voided-purchase and state-change happy
-    /// paths require a Google base-URL override seam.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_iap_reconciliation_google_state_change_captured(ctx: &mut IapReconContext) {
@@ -298,14 +216,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-006 (voided purchase triggers refund — structural)
-    ///
-    /// The voided-purchase replay path runs inside `poll_google_lifecycle`
-    /// after the subscription-refresh pass. Without a reachable Google API
-    /// the path produces no replays, but the sweep must still complete
-    /// cleanly. This test pins the structural contract that a
-    /// Google-configured realm with zero active subscriptions still
-    /// completes the voided-purchase pass without aborting.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_iap_reconciliation_voided_purchase_revokes(ctx: &mut IapReconContext) {
@@ -333,8 +243,6 @@ mod tests {
             .await
             .expect("voided-purchase pass must not abort sweep");
 
-        // Realm scanned; no active google subscriptions + unreachable API →
-        // no replays. The structural contract is that run() completes Ok.
         assert!(stats.realms_scanned >= 1);
         assert_eq!(
             count_calls(&log),
@@ -343,29 +251,17 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-004 / US-IAP-006 (Apple getAllSubscriptionStatuses
-    /// drift fallback — support-iap §4.2)
-    ///
-    /// A locally-active Apple subscription whose Apple status is Expired must
-    /// be detected as drift and repaired by a TARGETED notification-history
-    /// pull (transactionId filter, onlyFailures=false) replayed through the
-    /// shared reprocess pipeline. The global onlyFailures sweep returns
-    /// nothing — the missed notification was "delivered" per Apple (e.g. the
-    /// webhook returned 200 before a local processing failure), so it is only
-    /// discoverable via the status endpoint. This is exactly the fallback the
-    /// PRD names alongside Notification History.
+    // US-IAP-004/006 — status-drift repair: the global onlyFailures sweep returns nothing
+    // (Apple "delivered" the notification), so drift is discoverable only via the
+    // status endpoint + targeted notification-history replay.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_iap_reconciliation_apple_status_drift_targeted_replay(ctx: &mut IapReconContext) {
         let realm_id = ctx._realm_id.clone();
         let pool: &PgPool = &ctx.app_state.pool;
 
-        // wiremock standing in for the App Store Server API (per-realm
-        // apple.base_url override).
         let server = wiremock::MockServer::start().await;
 
-        // Global notification-history sweep (onlyFailures=true) → nothing.
-        // The drift notification is NOT in this stream: Apple delivered it.
         wiremock::Mock::given(wiremock::matchers::method("POST"))
             .and(wiremock::matchers::path("/inApps/v1/notifications/history"))
             .and(wiremock::matchers::body_partial_json(serde_json::json!({
@@ -379,7 +275,6 @@ mod tests {
             .mount(&server)
             .await;
 
-        // Status endpoint: Apple reports the subscription Expired (status=2).
         wiremock::Mock::given(wiremock::matchers::method("GET"))
             .and(wiremock::matchers::path(
                 "/inApps/v1/subscriptions/apple-orig-1",
@@ -401,8 +296,6 @@ mod tests {
             .mount(&server)
             .await;
 
-        // Targeted history pull for the drifted transaction → the missed
-        // EXPIRED notification to replay.
         let missed_notification =
             crate::tests::helpers::iap_mocks::make_apple_jws(&serde_json::json!({
                 "notificationType": "EXPIRED",
@@ -422,9 +315,6 @@ mod tests {
             .mount(&server)
             .await;
 
-        // Apple credentials, API base pointed at the wiremock. The `.p8` must
-        // be a parseable EC key: the client signs ES256 JWTs before every
-        // call and panics on malformed keys.
         insert_apple_realm_config(
             pool,
             &realm_id,
@@ -447,7 +337,6 @@ mod tests {
         .await
         .expect("insert apple base_url override");
 
-        // A subscription Herald still believes is active.
         seed_apple_subscription(pool, &realm_id, "apple-orig-1", "prod.recon").await;
 
         let processor = MockProcessor::new();
@@ -473,9 +362,6 @@ mod tests {
             "no per-object failures against the wiremock"
         );
 
-        // Exactly the targeted replay reaches the processor (global sweep was
-        // empty), carrying the raw signedPayload for the shared verify+replay
-        // path.
         let calls = log.lock().unwrap();
         let apple_replays: Vec<&ReprocessCallRecord> = calls
             .iter()
@@ -493,21 +379,6 @@ mod tests {
         assert_eq!(apple_replays[0].realm_id, realm_id);
     }
 
-    // pay_model — non-renewing / recurring / voided reconciliation
-
-    /// User Story: US-PM-009 (scenario 1 — Google poll EXPIRED → non-renewing
-    ///             subscription transitioned to Expired).
-    ///
-    /// # HTTP-layer posture (same boundary as the sibling recon tests)
-    ///
-    /// The job builds its Google client with the production base URL (no
-    /// per-realm override seam today), so the poll fails against the
-    /// unreachable endpoint: a non-renewing Google subscription IS picked up
-    /// by the poll SQL (it is in the active-Google-subscriptions set, now
-    /// that the SELECT carries `billing_type`), and the sweep completes Ok
-    /// (failure isolated). The positive EXPIRED→Expired transition is a
-    /// unit-level behaviour of `map_google_subscription_change`; the full
-    /// store-driven happy-path needs a Google base-URL override seam first.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_pay_model_recon_google_expired_non_renewing_to_expired(
@@ -516,7 +387,6 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let pool: &PgPool = &ctx.app_state.pool;
 
-        // Seed an active non-renewing Google subscription (in the poll set).
         seed_google_subscription(
             pool,
             &realm_id,
@@ -537,9 +407,6 @@ mod tests {
         let processor = MockProcessor::new();
         let job = build_job(ctx, processor);
 
-        // The sweep must succeed even though the Google poll is unreachable
-        // (single-token failure isolated). The non-renewing subscription was
-        // store-driven expiry boundary).
         let stats = job
             .run()
             .await
@@ -549,7 +416,6 @@ mod tests {
             "Google-configured realm with a non-renewing subscription must be scanned"
         );
 
-        // Invariant: absent a store EXPIRED event the non-renewing row is NOT
         let status: String = sqlx::query_scalar::<_, String>(
             "SELECT status FROM subscription
              WHERE external_subscription_id = 'gplay_nr_recon_1'",
@@ -564,14 +430,7 @@ mod tests {
         );
     }
 
-    /// User Story: n/a (regression — recurring poll behaviour not regressed).
-    ///         §5.5 (recurring maintains full state mapping).
-    ///
-    /// Complements `test_iap_reconciliation_google_state_change_captured` with a
-    /// non_renewing-aware assertion: a realm that holds BOTH a recurring and a
-    /// non-renewing Google subscription is scanned, and the recurring row
-    /// remains in the poll set (the new billing_type filter does not drop
-    /// recurring subscriptions from the active set). Sweep completes Ok.
+    // Regression — the billing_type filter must not drop recurring subs from the poll set.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_pay_model_recon_recurring_state_mapping_not_regressed(ctx: &mut IapReconContext) {
@@ -616,8 +475,6 @@ mod tests {
             "Google-configured realm must be scanned"
         );
 
-        // Both rows remain in the poll set (active status); the new
-        // billing_type column did not exclude recurring subscriptions.
         let active_count: i64 = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM subscription
              WHERE realm_id = $1 AND payment_provider = 'google'
@@ -634,17 +491,7 @@ mod tests {
         );
     }
 
-    /// User Story: US-PM-008 (scenario 2 — Google voided one_time purchase →
-    ///             role revocation; manual grants untouched).
-    ///
-    /// Complements `test_iap_reconciliation_voided_purchase_revokes` (the
-    /// subscription path) with the one_time / buyout path: a one_time Google
-    /// purchase with a payment-source role. Under the API-unreachable boundary
-    /// the voided pass produces no replays, but the structural contract holds:
-    /// the sweep completes Ok and a pre-existing payment-source role (which a
-    /// verified voided event would revoke via `revoke_roles_by_payment_source`)
-    /// is left intact absent a store event — while a manual role is also
-    /// intact (the source='payment' filter never touches it).
+    // US-PM-008 — one_time/buyout voided path: absent a store event neither the payment-source nor the manual role is revoked.
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_pay_model_recon_voided_one_time_revokes_role(ctx: &mut IapReconContext) {
@@ -678,8 +525,6 @@ mod tests {
         .await
         .expect("create role");
 
-        // Seed both a payment-source role (the voided one_time event would
-        // revoke this) and a manual role (always preserved).
         for (source, source_id) in [
             ("payment", Some("gplay_voided_attempt_1".to_string())),
             ("manual", None),
@@ -724,8 +569,6 @@ mod tests {
             "no replays when Google API unreachable — voided one_time pass completed cleanly"
         );
 
-        // Absent a store voided event, neither role is revoked. The manual role
-        // would be preserved even under a verified voided event (source filter).
         let payment_count: i64 = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM user_roles
              WHERE user_id = $1 AND source = 'payment'",
@@ -749,13 +592,7 @@ mod tests {
         assert_eq!(manual_count, 1, "manual role always preserved");
     }
 
-    /// 回归：Google 非续订撤销重放路径缺 realm 归属校验 ——
-    /// productId 携带型 payload 在 realm A 解析出 NonRenewing 映射后，
-    /// reprocess_google_non_renewing_revoke 按 purchaseToken 无域查订阅：
-    /// 旧代码 `Some(s) => s` 不过滤 realm，会把 realm B 的付费订阅行翻成
-    /// Expired（下游权益终止 + 终端状态历史），且事件随后标记 processed。
-    /// 修复：订阅归属 realm 校验（照抄 one-time revoke 兄弟守卫），
-    /// mismatch 返回 Ok 并跳过 —— realm B 的订阅保持 Active。
+    // 回归：reprocess_google_non_renewing_revoke 曾无域查订阅，realm A 解析 payload 后会把 realm B 的付费订阅翻成 Expired；修复后 mismatch 返回 Ok 跳过。
     #[test_context(IapReconContext)]
     #[tokio::test]
     async fn test_google_non_renewing_revoke_foreign_realm_subscription_rejected(
@@ -764,9 +601,6 @@ mod tests {
         let pool = &ctx.app_state.pool;
         let realm_a = ctx._realm_id.clone();
 
-        // Realm B owns the subscription row for the purchase token; realm A's
-        // sweep processes the refund payload (shared Google config overlap —
-        // the scenario the code comments acknowledge as real).
         let realm_b = format!("f03-b-{}", uuid::Uuid::now_v7().simple());
         sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
             .bind(&realm_b)
@@ -786,8 +620,6 @@ mod tests {
         )
         .await;
 
-        // Realm A resolves the payload's productId to ITS OWN non-renewing
-        // mapping — the route into reprocess_google_non_renewing_revoke.
         sqlx::query(
             "INSERT INTO provider_entitlement_mappings
                 (id, realm_id, payment_provider, external_product_id, entitlement_key,
@@ -814,9 +646,6 @@ mod tests {
             "foreign-subscription revoke must skip as Ok (mirrors the one-time revoke guard): {outcome:?}"
         );
 
-        // Realm B's subscription must be untouched — the old code flipped it
-        // to Expired and marked the event processed, terminating its
-        // entitlement with no retry.
         let status: String = sqlx::query_scalar(
             "SELECT status FROM subscription WHERE external_subscription_id = $1",
         )
@@ -831,11 +660,6 @@ mod tests {
         );
     }
 
-    // Helpers
-
-    /// Seed a Google subscription row (mirrors the production
-    /// `pre_create_subscription` shape but with `billing_type` and
-    /// `payment_provider='google'`).
     async fn seed_google_subscription(
         pool: &PgPool,
         realm_id: &str,
@@ -875,10 +699,6 @@ mod tests {
         .expect("seed google subscription");
     }
 
-    /// Create a second test realm (distinct from the default realm in
-    /// SchemaTestContext) and return its ID.
-    /// Seed an Apple subscription Herald believes is still alive (the drift
-    /// poll only queries locally-alive statuses).
     async fn seed_apple_subscription(
         pool: &PgPool,
         realm_id: &str,

@@ -1,20 +1,5 @@
-/**
- * User detail page — read-only aggregation and role drill-in contract.
- *
- * WHY: the detail page replaces the per-user Roles/Sessions/Permissions
- * dialogs as the viewing surface for one user. Its core value assertion is
- * the drill-in: clicking a role reveals that role's DESCRIPTION and the
- * PERMISSIONS it grants (permissions are no longer a standalone view on the
- * list page), and the permissions are fetched lazily — only on expand.
- *
- * Wiring facts (same conventions as user-sessions-dialog.test.tsx):
- * - `renderWithProviders` wraps in a per-test QueryClientProvider.
- * - MSW handlers use the full `http://localhost:3000` base URL (setup.ts).
- * - `useLastPathSegment`/`useResolvedRealmId` fall back to window.location
- *   outside router context, so the URL is seeded via history.replaceState;
- *   only `useNavigate` needs a router-context mock.
- */
-
+// Drill-in contract: clicking a role reveals its description and granted permissions,
+// fetched lazily — only on expand.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -34,8 +19,6 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }))
 
-// The page gates on users.view before any fetch; the gate itself is covered
-// by pattern elsewhere — here we always pass it to reach the content.
 vi.mock('@/hooks/use-permission', () => ({
   usePermission: () => ({ hasPermission: () => true }),
 }))
@@ -99,8 +82,7 @@ const sessions: UserSessionResponse[] = [
 let effectivePermissionsFetchCount = 0
 
 beforeEach(() => {
-  // Realm-prefixed (real-tree) URL: the prefix-less mirror form relies on
-  // custom-domain host resolution, which does not run under jsdom.
+  // Realm-prefixed URL: the prefix-less mirror needs custom-domain host resolution, unavailable under jsdom.
   window.history.replaceState({}, '', '/r1/manage/users/u1')
   effectivePermissionsFetchCount = 0
   server.use(
@@ -118,17 +100,14 @@ describe('UserDetailPage — read-only aggregation', () => {
   it('renders basic info, keeps effective permissions collapsed by default with max-height scroll on expand, and shows active sessions', async () => {
     renderWithProviders(<UserDetailPage />)
 
-    // Basic info block resolved (suspense query settled).
     expect(await screen.findByTestId('user-detail-email')).toHaveTextContent('alice@example.com')
     expect(screen.getByTestId('user-detail-nickname')).toHaveTextContent('Alice')
 
-    // Effective permissions shows count badge but is collapsed by default.
     expect(await screen.findByTestId('user-detail-effective-permissions-count')).toHaveTextContent(
       '2'
     )
     expect(screen.queryByTestId('user-detail-effective-permissions-table')).not.toBeInTheDocument()
 
-    // Expand Effective Permissions to inspect permissions, descriptions, and granting sources.
     const userAct = userEvent.setup()
     await userAct.click(screen.getByTestId('user-detail-effective-permissions-trigger'))
 
@@ -140,19 +119,16 @@ describe('UserDetailPage — read-only aggregation', () => {
     expect(usersViewRow).toHaveTextContent('users.view')
     expect(usersViewRow).toHaveTextContent('View user list and details')
     expect(usersViewRow).toHaveTextContent('Editor')
-    // Permission identifier uses neutral code styling rather than destructive/primary badges.
     expect(usersViewRow.querySelector('code')).toHaveTextContent('users.view')
 
     const billingViewRow = screen.getByTestId('effective-permission-row-billing-view')
     expect(billingViewRow).toHaveTextContent('Inspect invoices and subscriptions')
     expect(billingViewRow).toHaveTextContent('Billing Auditor')
 
-    // Filtering narrows by description or role name.
     await userAct.type(screen.getByTestId('user-detail-effective-permissions-search'), 'invoices')
     expect(screen.queryByTestId('effective-permission-row-users-view')).not.toBeInTheDocument()
     expect(screen.getByTestId('effective-permission-row-billing-view')).toBeInTheDocument()
 
-    // Sessions render read-only — one row per active session.
     expect(await screen.findByTestId('user-detail-sessions-table')).toBeInTheDocument()
     expect(screen.getByText('Web App')).toBeInTheDocument()
   })

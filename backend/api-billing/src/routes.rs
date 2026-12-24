@@ -94,9 +94,7 @@ pub fn billing_routes() -> Router<AppState> {
             "/api/bill/feature-availability",
             get(get_feature_availability),
         )
-        // NOTE: `/overview` is registered BEFORE `/{bucketId}` so the static
-        // segment is matched unambiguously (Axum matchit prefers static over
-        // dynamic, but explicit ordering keeps the intent legible).
+        // /overview before /{bucketId}: explicit static-over-dynamic ordering.
         .route(
             "/api/bill/credit-buckets",
             get(list_credit_buckets_handler).post(create_credit_bucket_handler),
@@ -120,8 +118,7 @@ pub fn billing_routes() -> Router<AppState> {
             "/api/bill/entitlement-mappings/sync",
             post(sync_provider_products),
         )
-        // Static `batch` segment is registered BEFORE `/{mappingId}` so it is
-        // matched unambiguously (same convention as `/overview` above).
+        // Static `batch` before /{mappingId} (same convention as /overview).
         .route(
             "/api/bill/entitlement-mappings/batch",
             put(batch_update_entitlement_mappings),

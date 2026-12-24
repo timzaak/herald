@@ -29,7 +29,7 @@ export function PaymentMethodSelector({
     <div data-testid="payment-method-selector" className="grid grid-cols-1 gap-4 md:grid-cols-3">
       {availableProviders.map((provider) => {
         const isSelected = selectedProvider === provider.platform
-        // All listed providers are configured; there is no per-provider enable flag.
+        // All listed providers are configured; no per-provider enable flag exists.
         const isAvailable = true
 
         return (

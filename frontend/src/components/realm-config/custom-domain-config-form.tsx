@@ -14,28 +14,17 @@ import { formatDateTimeShort } from '@/lib/date-utils'
 import { m } from '@/paraglide/messages'
 
 export interface CustomDomainConfigFormProps {
-  /** Initial form values. Use `emptyCustomDomainConfig()` when nothing is configured yet. */
   initialConfig: CustomDomainConfigFormValues
-  /** Disables all inputs + action buttons (e.g. missing `settings.manage`). */
   disabled?: boolean
 
-  /** Herald-owned hostname tenants CNAME their custom login domain to (GET response field). */
+  /** Herald-owned hostname tenants CNAME their custom login domain to. */
   cnameTarget: string
-  /** Live CNAME/TLS status of the configured hostname (GET response field, may be null). */
   status: CustomDomainStatus | null
 
-  /**
-   * Persist the current form values (writes the host→realm mapping + settings
-   * in one step). Receives the already-normalized PUT request body. Returns a
-   * promise so the form can track in-flight state; rejections surface as the
-   * save error (e.g. 409 conflict) via the parent mutation.
-   */
   onSave: (config: CustomDomainConfigFormValues) => void | Promise<void>
 
-  /** Manually re-fetch the CNAME/TLS status of the configured hostname. */
   onRefreshStatus?: () => void
 
-  /** In-flight flags driven by the parent's mutations. */
   isSaving?: boolean
   isRefreshing?: boolean
 }
@@ -58,12 +47,8 @@ export function CustomDomainConfigForm({
     },
   })
 
-  // Keep the form in sync with the persisted source. `initialConfig` is the
-  // published config from the backend, so it only changes value when the
-  // backend state changes externally (e.g. after save). We compare by value
-  // (not reference) because the parent rebuilds the object on every render,
-  // and only reseed the form when the source value actually differs from the
-  // last one we applied — so in-flight edits are never wiped.
+  // Reseed by value (the parent rebuilds initialConfig each render) and only when
+  // the source actually changed, so in-flight edits are never wiped.
   const sourceKey = JSON.stringify(initialConfig)
   const lastSyncedSourceRef = useRef(sourceKey)
   useEffect(() => {
@@ -73,8 +58,7 @@ export function CustomDomainConfigForm({
     }
   }, [sourceKey, initialConfig, form])
 
-  // Subscribe to the live form values so the CNAME guidance updates as the
-  // user types without re-rendering on unrelated state changes.
+  // Live form values: CNAME guidance updates as the user types.
   const values = useStore(form.store, (state) => state.values)
 
   const effectiveHostname = values.hostname?.trim() || null

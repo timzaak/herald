@@ -1,23 +1,3 @@
-// =============================================================================
-// API Keys View/Manage Permission Split Scenario Tests
-// =============================================================================
-//
-// Verifies that api_keys.view and api_keys.manage are enforced as distinct
-// permissions for API key management endpoints.
-//
-// User Stories covered:
-// - US-RA-009: Permission hierarchy — manage covers view, view does not cover manage
-//
-// Reference: docs/user-stories/core/realm-admin.md (US-RA-009)
-//
-// Routes:
-//   GET    /api/api-keys              → requires api_keys.view
-//   GET    /api/api-keys/{apiKeyId}   → requires api_keys.view
-//   POST   /api/api-keys              → requires api_keys.manage
-//   DELETE /api/api-keys/{apiKeyId}   → requires api_keys.manage
-//
-// =============================================================================
-
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -28,14 +8,7 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// =============================================================================
-// Helper: grant a single permission to a user via a dedicated role
-// =============================================================================
-
-/// Creates a role with a single permission and assigns it to the user.
-///
-/// This avoids granting the full realm-admin role when we need to test
-/// access with exactly one specific permission.
+/// Grants exactly one permission via a dedicated role (not the full realm-admin).
 async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &str, action: &str) {
     let role_uuid = uuid::Uuid::now_v7();
     sqlx::query(
@@ -89,11 +62,6 @@ async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &st
         .await;
 }
 
-// =============================================================================
-// Helper: seed an API key via direct DB insert
-// =============================================================================
-
-/// Inserts an API key row directly into the database and returns its ID.
 async fn seed_api_key(ctx: &TestContext) -> String {
     let key_id = uuid::Uuid::now_v7().to_string();
     let fake_hash = format!("sha256:{}", uuid::Uuid::now_v7());
@@ -113,27 +81,17 @@ async fn seed_api_key(ctx: &TestContext) -> String {
     key_id
 }
 
-// =============================================================================
-// Scenario 1: api_keys.view grants list access (US-RA-009)
-// =============================================================================
+// US-RA-009
 
-// User Story: docs/user-stories/core/realm-admin.md - Story 9 (US-RA-009)
-// Covers: User with api_keys.view can list API keys
-//
-// Given a user with ONLY api_keys.view permission,
-// When calling GET /api/api-keys,
-// Then response is 200 OK.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_api_keys_view_grants_list(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with api_keys.view permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "apikeys-view-list@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "api_keys", "view").await;
 
-    // When: calling API keys list endpoint
     let req = Request::builder()
         .method("GET")
         .uri("/api/api-keys".to_string())
@@ -143,7 +101,6 @@ async fn test_scenario_api_keys_view_grants_list(ctx: &mut TestContext) {
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 200 OK
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -151,33 +108,22 @@ async fn test_scenario_api_keys_view_grants_list(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
-// Scenario 2: api_keys.view grants get detail (US-RA-009)
-// =============================================================================
+// US-RA-009
 
-// User Story: docs/user-stories/core/realm-admin.md - Story 9 (US-RA-009)
-// Covers: User with api_keys.view can get API key detail
-//
-// Given a user with ONLY api_keys.view permission and an existing API key,
-// When calling GET /api/api-keys/{apiKeyId},
-// Then response is 200 OK.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_api_keys_view_grants_get_detail(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: seed an API key (need realm admin to do this via DB)
     let (_admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "apikeys-detail-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
     let key_id = seed_api_key(ctx).await;
 
-    // Given: a second user with ONLY api_keys.view permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "apikeys-view-detail@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "api_keys", "view").await;
 
-    // When: calling API key detail endpoint
     let req = Request::builder()
         .method("GET")
         .uri(format!("/api/api-keys/{}", key_id))
@@ -187,7 +133,6 @@ async fn test_scenario_api_keys_view_grants_get_detail(ctx: &mut TestContext) {
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 200 OK
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -195,28 +140,18 @@ async fn test_scenario_api_keys_view_grants_get_detail(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
-// Scenario 3: api_keys.view cannot create (US-RA-009)
-// =============================================================================
+// US-RA-009
 
-// User Story: docs/user-stories/core/realm-admin.md - Story 9 (US-RA-009)
-// Covers: User with api_keys.view only cannot create API keys
-//
-// Given a user with ONLY api_keys.view permission,
-// When calling POST /api/api-keys,
-// Then response is 403 Forbidden.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_api_keys_view_cannot_create(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with api_keys.view permission only
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "apikeys-view-nocreate@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "api_keys", "view").await;
 
-    // When: attempting to create an API key (body must be schema-valid so the
-    // rejection observed is the permission denial, not request validation)
+    // Body must be schema-valid so a 403 means permission denial, not validation.
     let body =
         r#"{"name": "should-not-succeed", "clientAppId": "00000000-0000-0000-0000-000000000000"}"#;
     let req = Request::builder()
@@ -229,7 +164,6 @@ async fn test_scenario_api_keys_view_cannot_create(ctx: &mut TestContext) {
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 403 Forbidden
     assert_eq!(
         resp.status(),
         StatusCode::FORBIDDEN,
@@ -237,33 +171,22 @@ async fn test_scenario_api_keys_view_cannot_create(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
-// Scenario 4: api_keys.view cannot delete (US-RA-009)
-// =============================================================================
+// US-RA-009
 
-// User Story: docs/user-stories/core/realm-admin.md - Story 9 (US-RA-009)
-// Covers: User with api_keys.view only cannot delete API keys
-//
-// Given a user with ONLY api_keys.view permission and an existing API key,
-// When calling DELETE /api/api-keys/{apiKeyId},
-// Then response is 403 Forbidden.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_api_keys_view_cannot_delete(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: seed an API key
     let (_admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "apikeys-delseed-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
     let key_id = seed_api_key(ctx).await;
 
-    // Given: a second user with ONLY api_keys.view permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "apikeys-view-nodelete@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "api_keys", "view").await;
 
-    // When: attempting to delete the API key
     let req = Request::builder()
         .method("DELETE")
         .uri(format!("/api/api-keys/{}", key_id))
@@ -273,7 +196,6 @@ async fn test_scenario_api_keys_view_cannot_delete(ctx: &mut TestContext) {
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 403 Forbidden
     assert_eq!(
         resp.status(),
         StatusCode::FORBIDDEN,
@@ -281,27 +203,17 @@ async fn test_scenario_api_keys_view_cannot_delete(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
-// Scenario 5: api_keys.manage covers view (hierarchy) (US-RA-009)
-// =============================================================================
+// US-RA-009
 
-// User Story: docs/user-stories/core/realm-admin.md - Story 9 (US-RA-009)
-// Covers: api_keys.manage hierarchy grants api_keys.view access
-//
-// Given a user with ONLY api_keys.manage permission (no explicit api_keys.view),
-// When calling GET /api/api-keys,
-// Then response is 200 OK (manage hierarchy grants view).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_api_keys_manage_covers_view(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with api_keys.manage permission only (no explicit view)
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "apikeys-manage-hierarchy@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "api_keys", "manage").await;
 
-    // When: calling API keys list endpoint (which requires api_keys.view)
     let req = Request::builder()
         .method("GET")
         .uri("/api/api-keys".to_string())
@@ -311,7 +223,6 @@ async fn test_scenario_api_keys_manage_covers_view(ctx: &mut TestContext) {
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 200 OK — manage hierarchy covers view
     assert_eq!(
         resp.status(),
         StatusCode::OK,

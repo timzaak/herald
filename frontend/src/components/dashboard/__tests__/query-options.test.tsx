@@ -21,7 +21,6 @@ function renderWithQueryClient(ui: React.ReactNode) {
   return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>)
 }
 
-// Minimal component to exercise query options through React Query
 function DashboardStatsTestComponent({ realmId }: { realmId: string }) {
   const { data, isLoading, error } = useQuery({
     ...dashboardStatsQueryOptions(realmId),
@@ -35,8 +34,6 @@ function DashboardStatsTestComponent({ realmId }: { realmId: string }) {
 }
 
 describe('dashboardStatsQueryOptions', () => {
-  // ==================== Query Key Isolation ====================
-
   describe('query key isolation', () => {
     it('should produce a query key containing the dashboard key constant', () => {
       const options = dashboardStatsQueryOptions('realm-1')
@@ -50,8 +47,6 @@ describe('dashboardStatsQueryOptions', () => {
       expect(options1.queryKey).not.toEqual(options2.queryKey)
     })
   })
-
-  // ==================== Error State Tests ====================
 
   describe('error states', () => {
     beforeEach(() => {
@@ -74,7 +69,6 @@ describe('dashboardStatsQueryOptions', () => {
       })
       expect(errorElement).toBeInTheDocument()
     })
-    // 500/network-error variants hit the identical throw→error-state branch
-    // (retry disabled, one error testid), so one representative pins it.
+    // One representative per endpoint pins the identical throw→error-state branch.
   })
 })

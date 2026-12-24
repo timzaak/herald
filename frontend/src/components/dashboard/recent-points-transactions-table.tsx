@@ -29,8 +29,7 @@ const columns: ColumnDef<PointsTransactionResponse>[] = [
     accessorKey: 'amount',
     header: () => m['points.transaction_col_type'](),
     cell: ({ row }) => {
-      // The API carries no explicit type field — recharge/consume is
-      // derived from the amount sign, mirroring TransactionHistoryTable.
+      // API carries no type field; recharge/consume derived from the amount sign.
       const isRecharge = row.original.amount >= 0
       return (
         <div className="flex items-center gap-2">
@@ -87,11 +86,7 @@ interface RecentPointsTransactionsTableProps {
   realmId: string
 }
 
-/** Latest points activity on the manage dashboard — the first 5
- * transactions (backend orders by created_at desc). `points.view` is the
- * read authority (view holders list cross-user; only wallet-less
- * non-view callers get self-scoped). Hidden when the admin lacks the
- * read permission. */
+/** First 5 transactions (backend orders desc); hidden without points.view. */
 export function RecentPointsTransactionsTable({ realmId }: RecentPointsTransactionsTableProps) {
   const { hasPermission } = usePermission()
   const { data: features } = useQuery(featureAvailabilityQueryOptions(realmId))

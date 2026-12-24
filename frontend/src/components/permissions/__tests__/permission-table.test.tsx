@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { PermissionTable } from '../permission-table'
 import type { PermissionResponse } from '@/lib/api-generated'
 
-// Mocks dialog components
 vi.mock('../edit-permission-dialog', () => ({
   EditPermissionDialog: ({
     open,
@@ -106,7 +105,6 @@ describe('PermissionTable', () => {
       <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
     )
 
-    // Builtin permission with id '2' should not have delete button
     const deleteButton = document.querySelector('[data-testid="permission-delete-button-2"]')
     expect(deleteButton).toBeNull()
   })
@@ -135,10 +133,7 @@ describe('PermissionTable', () => {
 
   describe('button-level permission gating (permissions.md §6)', () => {
     it('GIVEN view-only access (canManage false) WHEN rendering THEN edit and delete buttons render but are disabled', () => {
-      // INTENT (permissions.md §6): "仅有 view 权限时管理按钮不可用" — a
-      // delegated admin with only permissions.view must still see the list,
-      // but every write affordance must be inert; the backend 403 is the
-      // backstop, not the only line of defense.
+      // INTENT (permissions.md §6): view-only admins see the list but every write affordance is inert.
       const screen = render(
         <PermissionTable
           permissions={mockPermissions.filter((p) => !p.isBuiltin)}
@@ -193,9 +188,7 @@ describe('PermissionTable', () => {
   })
 
   it('GIVEN table renders WHEN inspecting columns THEN no Actions column header exists', () => {
-    // INTENT: built-in permissions are read-only and dominate the catalog; a
-    // dedicated Actions column leaves an empty right-hand column and collides
-    // semantically with permission `action`.
+    // INTENT: no dedicated Actions column (collides semantically with permission `action`).
     render(
       <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
     )
@@ -206,8 +199,7 @@ describe('PermissionTable', () => {
 
   describe('resource grouping', () => {
     it('GIVEN permissions across resources WHEN rendering THEN each resource collapses into one compact row with its action chips', () => {
-      // INTENT: compressing N permissions per resource into a single row keeps
-      // a 24+ permission catalog scannable in one screen.
+      // INTENT: one compact row per resource keeps a 24+ permission catalog scannable.
       render(
         <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
       )

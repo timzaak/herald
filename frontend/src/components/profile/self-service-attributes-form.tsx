@@ -17,26 +17,12 @@ import {
   type AttributeValuesMap,
 } from '@/lib/schemas/user-attributes'
 
-/**
- * Self-service attributes form for the profile page (user-attributes,
- * US-UA-005). Fully server-driven: only the attributes the server returns
- * (selfEditable ones) render — the component never holds a full list to
- * filter locally. An empty response renders nothing at all: a realm
- * without self-service attributes keeps a pixel-identical profile page.
- * Payload follows the change-key rule: untouched keys are omitted (an
- * untouched, never-set required attribute cannot block the save), an
- * explicit clear submits null.
- *
- * The inner form is keyed on the server state (NicknameEditForm pattern):
- * a refetch after a successful save re-seeds the fields from the
- * persisted echo without an effect-driven state write.
- */
+// Server-driven (US-UA-005): payload omits untouched keys; an explicit clear submits null.
 export function SelfServiceAttributesForm() {
   const { data: entries } = useQuery(myUserAttributesQueryOptions)
 
   if (!entries || entries.length === 0) {
-    // Empty server response = render nothing (US-UA-005 scenario 3: a
-    // non-self-editable attribute never appears on any user-facing view).
+    // Empty response renders nothing: non-self-editable attributes never appear user-facing.
     return null
   }
 
@@ -62,19 +48,16 @@ function SelfServiceAttributesFormInner({ entries }: { entries: UserAttributeEnt
     },
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.myUserAttributes() })
-      // The refetch re-seeds the fields from the persisted echo (key remount).
       setErrors(Object.create(null))
       setSaveError(null)
       toast.success(m['user_attributes.self_saved']())
-      // Guard against a cached refetch returning identical data: re-seed
-      // directly from the response too.
+      // Re-seed directly from the response too (a cached refetch may return identical data).
       setValues(Object.fromEntries(data.attributes.map((entry) => [entry.name, [...entry.values]])))
     },
     onError: (mutationError) => {
       const resolved = resolveApiError(mutationError)
       if (resolved.code === 'attribute_validation_failed') {
-        // Field-level messages from details.errors — the input values stay
-        // editable; nothing was persisted (all-or-nothing).
+        // Field-level messages from details.errors; inputs stay editable (all-or-nothing persistence).
         setErrors(mapAttributeValidationErrors(resolved.details))
         setSaveError(null)
         return
@@ -84,20 +67,16 @@ function SelfServiceAttributesFormInner({ entries }: { entries: UserAttributeEnt
     },
   })
 
-  // One diff scan per render, shared by the save button and the submit —
-  // not recomputed on every keystroke for the disabled state and again in
-  // the handler.
+  // One diff scan per render, shared by the save button and the submit handler.
   const payload = useMemo(() => buildChangedValuesPayload(initial, values), [initial, values])
   const hasChanges = payload !== null
 
   const handleSubmit = () => {
     if (payload === null) {
-      // Nothing changed: no request leaves the page.
       setSaveError(null)
       return
     }
-    // Client mirrors first (field-level instant feedback); the server stays
-    // the authority — its 400 messages land on the same fields.
+    // Client mirrors first for instant feedback; the server stays authoritative (its 400s land on the same fields).
     const schema = buildAttributesRecordSchema(entries)
     const parsed = schema.safeParse(payload)
     if (!parsed.success) {

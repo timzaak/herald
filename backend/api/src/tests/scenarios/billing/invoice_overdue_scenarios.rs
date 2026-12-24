@@ -1,15 +1,4 @@
-// =============================================================================
-// Invoice Overdue Job Scenario Tests
-// =============================================================================
-//
-// Tests for the InvoiceOverdueJob worker: marking past-due issued invoices as
-// overdue, skipping non-eligible invoices, recording history with
-// actor_type = system, batch processing, and idempotency.
-//
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-IV-009 (System marks overdue invoices)
-//
-// =============================================================================
+// US-IV-009
 
 #[cfg(test)]
 mod tests {
@@ -24,11 +13,6 @@ mod tests {
 
     use SchemaTestContext as InvoiceTestContext;
 
-    // ---------------------------------------------------------------------------
-    // Helpers
-    // ---------------------------------------------------------------------------
-
-    /// Create a test account row in the current test schema.
     async fn ensure_test_account(ctx: &InvoiceTestContext, realm_id: &str) -> Uuid {
         let account_id = Uuid::now_v7();
         sqlx::query(
@@ -46,7 +30,6 @@ mod tests {
         account_id
     }
 
-    /// Build a NewInvoice with sensible defaults for overdue testing.
     fn build_new_invoice(
         realm_id: &str,
         account_id: Uuid,
@@ -89,16 +72,7 @@ mod tests {
         }
     }
 
-    // =========================================================================
-    // Test 1: Overdue job marks past-due issued invoices as overdue
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 Scenario 1
-    //
-    // Given: An issued invoice with a past due_date
-    // When:  The overdue job runs
-    // Then:  The invoice status becomes "overdue"
-
+    // US-IV-009 — past-due issued invoice → overdue.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_overdue_job_marks_past_due_issued_invoices(ctx: &mut InvoiceTestContext) {
@@ -106,12 +80,10 @@ mod tests {
         let account_id = ensure_test_account(ctx, &realm_id).await;
         let repo = ctx.app_state.invoice_repository.clone();
 
-        // Create and issue an invoice with a past due_date (5 days ago)
         let past_date = (Utc::now() - Duration::days(5)).date_naive();
         let input = build_new_invoice(&realm_id, account_id, past_date);
         let created = repo.create_invoice(input).await.unwrap();
 
-        // Issue the invoice
         repo.transition_status(InvoiceStatusTransition {
             realm_id: realm_id.clone(),
             invoice_id: created.id,
@@ -126,11 +98,9 @@ mod tests {
         .await
         .unwrap();
 
-        // Run the overdue job
         let job = herald_worker::InvoiceOverdueJob::new(repo.clone());
         let result = job.run().await.unwrap();
 
-        // The job should have found and processed our invoice
         assert!(
             result.candidates >= 1,
             "Expected at least 1 overdue candidate, got {}",
@@ -142,7 +112,6 @@ mod tests {
             result.marked,
         );
 
-        // Verify the invoice status is now overdue
         let detail = repo
             .find_with_items(&realm_id, created.id)
             .await
@@ -155,17 +124,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 2: Overdue job skips non-eligible invoices
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 Scenario 2 (skip non-eligible)
-    //
-    // Verifies that the overdue job does NOT change invoices that are:
-    // - paid (past due_date, but already paid)
-    // - void (past due_date, but voided)
-    // - draft (past due_date, but never issued)
-    // - issued with a future due_date (not yet past due)
+    // US-IV-009 — job must not touch paid/void/draft/future-dated invoices.
 
     struct SkipCase {
         label: &'static str,
@@ -213,7 +172,6 @@ mod tests {
             let input = build_new_invoice(&realm_id, account_id, due_date);
             let created = repo.create_invoice(input).await.unwrap();
 
-            // Transition to the required status (skip draft -- already draft)
             if case.initial_status != InvoiceStatus::Draft {
                 repo.transition_status(InvoiceStatusTransition {
                     realm_id: realm_id.clone(),
@@ -260,11 +218,9 @@ mod tests {
                 }
             }
 
-            // Run the overdue job
             let job = herald_worker::InvoiceOverdueJob::new(repo.clone());
             let _result = job.run().await.unwrap();
 
-            // Verify the invoice status is unchanged
             let detail = repo
                 .find_with_items(&realm_id, created.id)
                 .await
@@ -278,17 +234,7 @@ mod tests {
         }
     }
 
-    // =========================================================================
-    // Test 6: Overdue job records history with actor_type = system
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 Scenario 1 (history entry with actor_type = system)
-    //
-    // Given: An issued invoice with a past due_date
-    // When:  The overdue job runs
-    // Then:  A history entry is recorded with event_type = "overdue" and
-    //        actor_type = "system"
-
+    // US-IV-009 — history entry records event_type=overdue with actor_type=system.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_overdue_job_records_history(ctx: &mut InvoiceTestContext) {
@@ -296,7 +242,6 @@ mod tests {
         let account_id = ensure_test_account(ctx, &realm_id).await;
         let repo = ctx.app_state.invoice_repository.clone();
 
-        // Create and issue an invoice with a past due_date
         let past_date = (Utc::now() - Duration::days(3)).date_naive();
         let input = build_new_invoice(&realm_id, account_id, past_date);
         let created = repo.create_invoice(input).await.unwrap();
@@ -315,11 +260,9 @@ mod tests {
         .await
         .unwrap();
 
-        // Run the overdue job
         let job = herald_worker::InvoiceOverdueJob::new(repo.clone());
         let _result = job.run().await.unwrap();
 
-        // Verify history contains an "overdue" event with actor_type = system
         let detail = repo
             .find_with_items(&realm_id, created.id)
             .await
@@ -346,23 +289,12 @@ mod tests {
             "System overdue event should have no actor_user_id"
         );
 
-        // Verify the changes field records the status transition
         let changes = &event.changes;
         assert_eq!(changes["from"], "issued");
         assert_eq!(changes["to"], "overdue");
     }
 
-    // =========================================================================
-    // Test 7: Overdue job batch processing
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 (batch processing: multiple invoices processed in one run)
-    //
-    // Given: 3 issued invoices with past due_dates and 1 issued with future date
-    // When:  The overdue job runs
-    // Then:  Exactly the 3 past-due invoices are marked overdue;
-    //        the future-dated one remains issued
-
+    // US-IV-009 — batch run marks exactly the past-due set; future-dated skipped.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_overdue_job_batch_processing(ctx: &mut InvoiceTestContext) {
@@ -375,7 +307,6 @@ mod tests {
 
         let mut past_due_ids: Vec<Uuid> = Vec::new();
 
-        // Create 3 issued invoices with past due_dates
         for _ in 0..3 {
             let input = build_new_invoice(&realm_id, account_id, past_date);
             let created = repo.create_invoice(input).await.unwrap();
@@ -397,7 +328,6 @@ mod tests {
             past_due_ids.push(created.id);
         }
 
-        // Create 1 issued invoice with a future due_date (should be skipped)
         let input = build_new_invoice(&realm_id, account_id, future_date);
         let future_inv = repo.create_invoice(input).await.unwrap();
 
@@ -417,11 +347,9 @@ mod tests {
 
         let future_due_id = future_inv.id;
 
-        // Run the overdue job
         let job = herald_worker::InvoiceOverdueJob::new(repo.clone());
         let result = job.run().await.unwrap();
 
-        // Verify batch result
         assert!(
             result.candidates >= 3,
             "Expected at least 3 candidates, got {}",
@@ -434,7 +362,6 @@ mod tests {
         );
         assert_eq!(result.errors, 0, "Expected 0 errors in batch processing");
 
-        // Verify each past-due invoice is now overdue
         for id in &past_due_ids {
             let detail = repo.find_with_items(&realm_id, *id).await.unwrap().unwrap();
             assert_eq!(
@@ -445,7 +372,6 @@ mod tests {
             );
         }
 
-        // Verify the future-dated invoice is still issued
         let future_detail = repo
             .find_with_items(&realm_id, future_due_id)
             .await
@@ -458,18 +384,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 8: Overdue job is idempotent
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 (idempotency: running twice does not cause errors or
-    //         double transitions)
-    //
-    // Given: An issued invoice with a past due_date
-    // When:  The overdue job runs twice
-    // Then:  The first run marks it overdue; the second run finds 0 candidates
-    //        for this invoice (it is no longer status=issued)
-
+    // US-IV-009 — idempotent: the second run must not double-transition or duplicate history.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_overdue_job_idempotent(ctx: &mut InvoiceTestContext) {
@@ -477,7 +392,6 @@ mod tests {
         let account_id = ensure_test_account(ctx, &realm_id).await;
         let repo = ctx.app_state.invoice_repository.clone();
 
-        // Create and issue an invoice with a past due_date
         let past_date = (Utc::now() - Duration::days(7)).date_naive();
         let input = build_new_invoice(&realm_id, account_id, past_date);
         let created = repo.create_invoice(input).await.unwrap();
@@ -496,7 +410,6 @@ mod tests {
         .await
         .unwrap();
 
-        // First run: should mark the invoice as overdue
         let job = herald_worker::InvoiceOverdueJob::new(repo.clone());
         let result1 = job.run().await.unwrap();
         assert!(
@@ -504,7 +417,6 @@ mod tests {
             "First run should mark at least 1 invoice"
         );
 
-        // Verify it is overdue after first run
         let detail1 = repo
             .find_with_items(&realm_id, created.id)
             .await
@@ -512,19 +424,15 @@ mod tests {
             .unwrap();
         assert_eq!(detail1.invoice.status, InvoiceStatus::Overdue);
 
-        // Count overdue history events after first run
         let overdue_events_after_run1 = detail1
             .history
             .iter()
             .filter(|h| h.event_type == InvoiceEventType::Overdue)
             .count();
 
-        // Second run: should find 0 candidates for this invoice (already overdue)
         let result2 = job.run().await.unwrap();
-        // The second run should succeed without errors
         assert_eq!(result2.errors, 0, "Second run should not produce errors");
 
-        // Verify the invoice is still overdue and no duplicate history entries
         let detail2 = repo
             .find_with_items(&realm_id, created.id)
             .await
@@ -547,15 +455,8 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Regression (audit run-1: mark-overdue-by-system-missing-status-precondition)
-    // =========================================================================
-
-    /// Paid/Void 是发票终态：overdue 扫描列出候选（status='issued'）与逐行
-    /// UPDATE 之间的 check-then-act 窗口里，一张已并发提交为 paid 的发票
-    /// 绝不能被系统改写成 overdue。回归：以扫描的期望状态（issued）对一张
-    /// 已 paid 的发票执行 overdue 写入必须 Conflict（旧代码直接覆盖成功），
-    /// 且终态之后 void 也必须被拒。
+    // Paid/Void 是发票终态：sweep 列候选与逐行写入之间的 check-then-act 窗口里，
+    // 已并发变为 paid 的发票绝不能被改写成 overdue（stale 期望必须 Conflict）。
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_overdue_write_rejected_after_paid_terminal_state(ctx: &mut InvoiceTestContext) {
@@ -563,7 +464,6 @@ mod tests {
         let account_id = ensure_test_account(ctx, &realm_id).await;
         let repo = ctx.app_state.invoice_repository.clone();
 
-        // Create + issue an invoice with a past due_date (sweep candidate).
         let past_date = (Utc::now() - Duration::days(5)).date_naive();
         let input = build_new_invoice(&realm_id, account_id, past_date);
         let created = repo.create_invoice(input).await.unwrap();

@@ -1,12 +1,3 @@
-// Flexible Authentication Middleware for Points API
-//
-// This middleware supports Bearer and API key authentication for points endpoints.
-//
-// Priority:
-// 1. First tries API key authentication (X-API-Key header)
-// 2. Falls back to Bearer authentication
-// 3. Returns 401 if neither authentication method succeeds
-
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, StatusCode},
@@ -37,7 +28,6 @@ async fn try_api_key_auth(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Option<Identity>, ApiError> {
-    // Extract X-API-Key header
     let api_key_header = match headers.get("X-API-Key").and_then(|v| v.to_str().ok()) {
         Some(key) => key,
         None => return Ok(None), // No API key, try session auth
@@ -78,15 +68,12 @@ pub async fn flexible_auth_middleware(
     mut req: Request,
     next: Next,
 ) -> Response {
-    // Try API key authentication first
     let api_key_auth_result = try_api_key_auth(&state, req.headers()).await;
 
     match api_key_auth_result {
         Ok(Some(identity)) => {
-            // Insert a synthetic TokenCredentialContext so downstream handlers that
-            // extract it do not fail at the axum extractor layer. API keys are not
-            // browser-token users, so scopes are empty and user-scoped endpoints
-            // will still be rejected by require_token_scope/require_authenticated_user.
+            // Synthetic context: API keys are not browser-token users; scopes
+            // stay empty and user-scoped endpoints still reject downstream.
             req.extensions_mut().insert(identity.clone());
             req.extensions_mut().insert(TokenCredentialContext {
                 client_app_id: Uuid::nil(),
@@ -115,30 +102,17 @@ pub async fn flexible_auth_middleware(
             req.extensions_mut().insert(credential_context);
             next.run(req).await
         }
-        Err(_) => {
-            // Both authentication methods failed
-            ApiError::with_error_code(
-                StatusCode::UNAUTHORIZED,
-                ErrorCode::Unauthorized.as_str(),
-                "Authentication required (API key or Bearer token)",
-            )
-            .into_response()
-        }
+        Err(_) => ApiError::with_error_code(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized.as_str(),
+            "Authentication required (API key or Bearer token)",
+        )
+        .into_response(),
     }
 }
 
-// Governance tests.
-//
-// Covers: points `flexible_auth_middleware` + `try_api_key_auth`
-// (auth_middleware.rs), `grant_points` (grant.rs), `list_transactions`
-// (transactions.rs) instrument skip correctness.
-//
-// WHY: the auth middleware reads API-key or Bearer credentials from
-// request headers — credentials. The grant/transactions handlers carry
-// `identity` (user_id/realm_id) and the request body/query (target user_id).
-// If the `#[instrument]` macro ever stops skipping those, the credential/PII
-// leaks into a span field. Source-scan baseline, anchored per
-// function to the immediately-preceding `#[tracing::instrument(...)]`.
+// Governance test: the points `#[instrument]`s must keep skipping credentials
+// (headers) and identity/request payloads or PII leaks into span fields.
 #[cfg(test)]
 mod instrument_skip_tests {
     const AUTH_SRC: &str = include_str!("auth_middleware.rs");
@@ -154,10 +128,8 @@ mod instrument_skip_tests {
             .rfind("#[tracing::instrument(")
             .unwrap_or_else(|| panic!("no #[tracing::instrument( preceding fn {fn_name}"));
         let body_start = attr_start + "#[tracing::instrument(".len();
-        // Find the attribute close: the first line at/after body_start whose
-        // trimmed content is exactly `)]`. This handles indented closes (e.g.
-        // inside an `impl` block) and ignores inline `))]` sequences such as
-        // `#[validate(length(...))]` that appear on struct fields.
+        // First line at/after body_start whose trimmed content is exactly `)]`;
+        // ignores inline `))]` sequences such as `#[validate(length(...))]`.
         let tail = &src[body_start..];
         let mut consumed = 0usize;
         for line in tail.lines() {

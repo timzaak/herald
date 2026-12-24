@@ -1,62 +1,37 @@
-// Client ID Metadata Document (CIMD) domain port.
-//
-// A CIMD client_id is an https URL: the authorization server fetches the
-// metadata document hosted at that URL's `/.well-known/oauth-authorization-server`
-// insertion, validates it, and treats the https identity as the client — no
-// persistent client_app row. This module owns the request-side
-// classification (`is_cimd_client_id` lives in `client::mod`), the metadata
-// URL derivation, the SSRF egress matrix as a pure function, and the
-// fetcher port implemented by the infra reqwest adapter (replaced by a
-// stub in scenario tests — `LdapAuthenticator` hand-written-future
-// pattern).
+// CIMD (Client ID Metadata Document) domain port: metadata URL derivation, SSRF egress matrix as a
+// pure function, and the fetcher port (infra reqwest adapter / scenario-test stub). A CIMD
+// client_id is an https URL treated as the client identity — no persistent client_app row.
 
 use crate::common::entities::app_errors::CoreError;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 
-/// Deterministic UUID namespace for CIMD client identities. Token families
-/// need a `client_app_id`-shaped key (Redis Lua re-checks and
-/// `bt:client_fams:` sets are Uuid-keyed), but CIMD clients have no local
-/// row, so the id is derived as UUID v5 over `{realm_id}\0{client_id}` —
-/// stable across processes and realms never collide on the same https id.
-/// Fixed, deliberately chosen value (RFC 4122 reserves none for Herald);
-/// changing it would orphan every existing CIMD token family's
-/// `client_app_id` binding.
+/// Deterministic UUID namespace for CIMD client identities (token families need a Uuid-shaped key
+/// but CIMD clients have no local row). Fixed value: changing it would orphan every existing CIMD
+/// token family's `client_app_id` binding.
 pub const CIMD_CLIENT_UUID_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x8f3d_d6a2_5c47_4f3b_9a10_1e2c_34d5_b6a7);
 
-/// Deterministic `client_app_id` for a CIMD client in a realm: UUID v5 of
-/// `"{realm_id}\0{client_id}"` under [`CIMD_CLIENT_UUID_NAMESPACE`].
-/// Determinism (same input → same output) and realm separation are pinned
-/// by unit tests; the NUL separator prevents
-/// `("a\x00b", "c") == ("a", "b\x00c")` concatenation collisions.
+/// Deterministic `client_app_id` for a CIMD client: UUID v5 of `"{realm_id}\0{client_id}"` under
+/// [`CIMD_CLIENT_UUID_NAMESPACE`]. The NUL separator prevents concatenation collisions.
 pub fn cimd_client_uuid(realm_id: &str, client_id: &str) -> uuid::Uuid {
     let material = format!("{realm_id}\x00{client_id}");
     uuid::Uuid::new_v5(&CIMD_CLIENT_UUID_NAMESPACE, material.as_bytes())
 }
 
-/// The well-known metadata document URL for a CIMD client_id: the
-/// `/.well-known/oauth-authorization-server` insertion between host and
-/// path of the https client_id (CIMD §3: "path component, if any" — an
-/// authority-only client_id contributes no path, so no trailing slash).
-/// `None` for anything that is not a well-formed https URL with a host
-/// (the caller treats that as an invalid client before any network I/O).
+/// Well-known metadata URL for a CIMD client_id: the `/.well-known/oauth-authorization-server`
+/// insertion (CIMD §3 — authority-only ids contribute no path). `None` for non-https/hostless ids.
 pub fn cimd_metadata_url(client_id: &str) -> Option<String> {
     let url = url::Url::parse(client_id).ok()?;
     if url.scheme() != "https" || url.host_str().is_none() {
         return None;
     }
     let path = url.path();
-    // `Url::path()` returns "/" for authority-only URLs; the well-known
-    // insertion must not double it into a trailing slash. Non-root paths
-    // keep their exact bytes (the doc client_id comparison is exact).
+    // `Url::path()` returns "/" for authority-only URLs; don't double it into a trailing slash.
     let path = if path == "/" { "" } else { path };
-    // The authority keeps an explicit port: `host_str()` alone drops it,
-    // which would fetch :443 for a `:8443` identity while the fetcher's
-    // DNS pin still resolves the declared port — identity and fetch
-    // anchor must not drift apart (the doc identity check compares
-    // against the client_id string, not the fetch URL).
+    // Keep an explicit port: dropping it would fetch :443 for a `:8443` identity while the
+    // fetcher's DNS pin resolves the declared port — identity and fetch anchor must not drift.
     let authority = match url.port() {
         Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
         None => url.host_str().unwrap_or_default().to_string(),
@@ -66,12 +41,9 @@ pub fn cimd_metadata_url(client_id: &str) -> Option<String> {
     ))
 }
 
-/// Whether the URL's host is a loopback address — the `localhost` domain or
-/// a loopback IP literal (RFC 8252 native-app callback class). Shared by the
-/// CIMD document shape gate, the CIMD loopback-template matcher and the MCP
-/// loopback redirect matcher, so "what counts as loopback" is decided in
-/// exactly one place: a drift would let the same callback be accepted at
-/// fetch time and misclassified at authorize time.
+/// Loopback host check (the `localhost` domain or a loopback IP literal, RFC 8252 callback class),
+/// shared by the CIMD shape gate, the CIMD loopback-template matcher and the MCP redirect matcher
+/// so "loopback" is decided in exactly one place.
 pub fn is_loopback_http_host(url: &url::Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(domain)) => domain == "localhost",
@@ -81,13 +53,10 @@ pub fn is_loopback_http_host(url: &url::Url) -> bool {
     }
 }
 
-/// True when `addr` is a public unicast address CIMD egress may target.
-/// The SSRF matrix: loopback, private, link-local, multicast, unspecified,
-/// documentation, benchmarking and CGNAT ranges are refused on both
-/// stacks, plus IPv4-mapped IPv6 and the `::ffff:0:0/96` translation
-/// range, Teredo `2001::/32`, and everything below the global unicast
-/// floor on IPv6 that is not otherwise classified. Pure so the whole
-/// matrix is unit-testable without network I/O.
+/// True when `addr` is a public unicast address CIMD egress may target. Pure SSRF matrix:
+/// loopback/private/link-local/multicast/unspecified/documentation/benchmarking/CGNAT refused on
+/// both stacks, plus IPv4-mapped and translation embeddings and everything below the IPv6 global
+/// unicast floor. Unit-testable without network I/O.
 pub fn is_public_egress_addr(addr: SocketAddr) -> bool {
     match addr.ip() {
         IpAddr::V4(v4) => is_public_egress_v4(v4),
@@ -234,11 +203,9 @@ impl From<CimdFetchError> for CoreError {
 mod tests {
     use super::*;
 
-    // WHY: this matrix is the SSRF boundary for the only new outbound call
-    // surface Herald gains in this feature. Every refused range is an
-    // internal/infrastructure target a crafted client_id could otherwise
-    // probe or pivot through; each row pins one refusal class so a future
-    // "simplification" that widens egress must visibly break a test.
+    // WHY: this matrix is the SSRF boundary for Herald's outbound CIMD fetch — every refused range
+    // is an internal target a crafted client_id could probe or pivot through; each row pins one
+    // refusal class so widening egress must visibly break a test.
     #[test]
     fn ssrf_matrix_refuses_internal_and_reserved_targets() {
         let refused: Vec<SocketAddr> = [
@@ -311,24 +278,19 @@ mod tests {
                 "{addr} is public and must pass"
             );
         }
-        // 100.64/10 boundary: 100.63 is ordinary private-adjacent public? No —
-        // 100.64.0.0/10 starts at 100.64; 100.63.x is ordinary unallocated
-        // public space, so it passes.
+        // 100.64/10 starts at 100.64; 100.63.x is ordinary unallocated public space
         let below: SocketAddr = "100.63.255.255:443".parse().unwrap();
         assert!(is_public_egress_addr(below));
     }
 
-    // WHY: the derived UUID is the Redis family key identity for CIMD
-    // clients. Determinism keeps refresh bindings stable across processes;
-    // realm separation keeps one tenant's family set invisible to another.
+    // The derived UUID is the Redis family key identity for CIMD clients: determinism keeps refresh
+    // bindings stable across processes, realm separation keeps tenants invisible to each other.
     #[test]
     fn cimd_client_uuid_is_deterministic_and_realm_separated() {
         let a = cimd_client_uuid("acme", "https://mcp.example.com");
         assert_eq!(a, cimd_client_uuid("acme", "https://mcp.example.com"));
         assert_ne!(a, cimd_client_uuid("other", "https://mcp.example.com"));
         assert_ne!(a, cimd_client_uuid("acme", "https://other.example.com"));
-        // The NUL separator prevents plain concatenation collisions:
-        // ("ab", "c") and ("a", "bc") must not share a derived id.
         assert_ne!(cimd_client_uuid("ab", "c"), cimd_client_uuid("a", "bc"));
     }
 
@@ -342,10 +304,8 @@ mod tests {
             cimd_metadata_url("https://mcp.example.com/sub").as_deref(),
             Some("https://mcp.example.com/.well-known/oauth-authorization-server/sub")
         );
-        // WHY: an explicit port is part of the identity `is_cimd_client_id`
-        // accepts; dropping it would fetch :443 while the fetcher's DNS pin
-        // resolves the declared port, so the origin serving the document and
-        // the identity being asserted would be different servers.
+        // WHY: an explicit port is part of the accepted identity — dropping it would fetch :443
+        // while the DNS pin resolves the declared port (different servers asserting one identity).
         assert_eq!(
             cimd_metadata_url("https://mcp.example.com:8443").as_deref(),
             Some("https://mcp.example.com:8443/.well-known/oauth-authorization-server")

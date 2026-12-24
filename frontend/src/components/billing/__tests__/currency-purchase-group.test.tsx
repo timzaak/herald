@@ -6,14 +6,8 @@ import { CurrencyPurchaseGroup } from '../currency-purchase-group'
 import { groupByEntitlement } from '../currency-utils'
 import { makePurchaseOption as makeOption } from '@/test/fixtures/purchase-option'
 
-// Behavior contracts for the per-entitlement currency purchase block:
-//   - The switcher only exists for all-Stripe multi-currency entitlements;
-//     store-priced providers (Creem/IAP/WeChat) and single-currency products
-//     degrade to the plain price list.
-//   - There is no default currency: with multiple currencies no price rows
-//     show until the user explicitly picks one, so purchase can only ever
-//     target a deliberately chosen currency's mapping id. A single currency
-//     is auto-selected because it is the only choice.
+// Switcher only for all-Stripe multi-currency groups; no default currency (single
+// currency auto-selected), purchase can only target a deliberately chosen currency.
 
 function renderGroup(options: PurchaseOptionView[]) {
   const [group] = groupByEntitlement(options)
@@ -50,7 +44,6 @@ describe('currency switcher rendering', () => {
     ])
 
     expect(screen.queryByTestId('purchase-currency-switch-pack')).toBeNull()
-    // The degraded block still renders the price row for purchase.
     expect(screen.getByTestId('purchase-price-card-m-creem')).toBeInTheDocument()
   })
 
@@ -61,8 +54,7 @@ describe('currency switcher rendering', () => {
     ])
 
     expect(screen.queryByTestId('purchase-currency-switch-pro-plan')).toBeNull()
-    // Same-currency billing periods coexist in the group (user still picks
-    // the period inside the currency group).
+    // Same-currency billing periods coexist in the group.
     expect(screen.getByTestId('purchase-price-card-price_m')).toBeInTheDocument()
     expect(screen.getByTestId('purchase-price-card-price_y')).toBeInTheDocument()
   })

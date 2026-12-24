@@ -1,19 +1,5 @@
-/**
- * Multi-Price Live Product Helper
- *
- * Shared utility for LIVE demo tests that need a real Stripe multi-price
- * product ("Herald Live Multi-Price Pro") with two recurring prices sharing
- * the `pro-plan` entitlement key:
- *   - monthly recurring price (1000 = $10.00, 1000 points strategy)
- *   - annual  recurring price (12000 = $120.00, 12000 points strategy)
- *
- * Extracted from `us-em-009-multiple-price-checkout-live.e2e.ts` so migrated
- * non-live→live tests (multiple-price-entitlement-mapping, points-quota-*) can
- * reuse the same create-or-reuse + archive lifecycle.
- *
- * The product/price ids are REAL Stripe ids resolved at runtime — never the
- * placeholder seed ids that were removed from `demo_seed.py`.
- */
+// Create-or-reuse a REAL Stripe multi-price product (monthly 1000 + annual 12000, shared pro-plan key) for
+// live demo tests; ids are runtime-resolved, never the removed placeholder seed ids.
 
 export type PurchasePeriod = 'month' | 'year'
 
@@ -24,22 +10,15 @@ export const MONTHLY_POINTS_STRATEGY = 1000
 export const ANNUAL_POINTS_STRATEGY = 12000
 
 export interface MultiPriceProduct {
-  /** Real Stripe product id (prod_*). */
   productId: string
-  /** Real Stripe monthly recurring price id (price_*). */
   monthlyPriceId: string
-  /** Real Stripe annual recurring price id (price_*). */
   annualPriceId: string
-  /** Whether this run created the product (vs reused an existing one). */
   created: boolean
 }
 
 export interface MetadataProduct {
-  /** Real Stripe product id (prod_*). */
   productId: string
-  /** Real Stripe recurring price id (price_*). */
   priceId: string
-  /** Whether this run created the product (vs reused an existing one). */
   created: boolean
 }
 
@@ -48,15 +27,9 @@ export interface MetadataProductInput {
   priceMetadata: Record<string, string>
 }
 
-/**
- * Verify (via Stripe API) whether a multi-price "pro-plan" product already
- * exists in the test account; if so, reuse its monthly/annual recurring price
- * ids. Otherwise create the product + two recurring prices.
- */
 export async function ensureMultiPriceProduct(
   secretKey: string,
 ): Promise<MultiPriceProduct> {
-  // 1. Look for an existing product of that name.
   const listResp = await fetch('https://api.stripe.com/v1/products?limit=100', {
     headers: { Authorization: `Bearer ${secretKey}` },
   })
@@ -69,11 +42,8 @@ export async function ensureMultiPriceProduct(
   const existing = listBody.data.find((p) => p.name === MULTI_PRICE_PRODUCT_NAME)
 
   if (existing) {
-    // The sibling live test `us-em-009-multiple-price-checkout-live` archives
-    // this product during its own cleanup, and Herald's provider sync only
-    // fetches `active=true` products (see backend/infra/src/billing/
-    // provider_product_api.rs fetch_stripe_products). Re-activate the product
-    // if a prior run archived it, so reuse stays consistent with the sync.
+    // The sibling live test archives this product during cleanup and Herald's provider sync only fetches
+        // active=true products — re-activate so reuse stays consistent with the sync.
     if (!existing.active) {
       const reactivateResp = await fetch(
         `https://api.stripe.com/v1/products/${existing.id}`,
@@ -109,11 +79,8 @@ export async function ensureMultiPriceProduct(
         active: boolean
       }>
     }
-    // Match the backend sync contract (Herald only syncs `active=true`
-    // Stripe prices — see backend/infra/src/billing/provider_product_api.rs
-    // fetch_stripe_products). Picking an inactive price here would let the
-    // helper hand the sync an id it never upserts, so the subsequent mapping
-    // lookup fails.
+    // Herald only syncs active=true Stripe prices; picking an inactive price would hand the sync an id it never
+        // upserts, so the subsequent mapping lookup fails.
     const monthly = pricesBody.data.find(
       (pr) =>
         pr.type === 'recurring' &&
@@ -134,7 +101,6 @@ export async function ensureMultiPriceProduct(
         created: false,
       }
     }
-    // Product exists but missing one price — create the missing one(s) on it.
     const monthlyFinal =
       monthly?.id ??
       (await createRecurringPrice(secretKey, existing.id, 'month', MONTHLY_POINTS_STRATEGY)).id
@@ -149,7 +115,6 @@ export async function ensureMultiPriceProduct(
     }
   }
 
-  // 2. Create the product.
   const productResp = await fetch('https://api.stripe.com/v1/products', {
     method: 'POST',
     headers: {
@@ -398,10 +363,7 @@ function appendMetadata(params: URLSearchParams, metadata: Record<string, string
   }
 }
 
-/**
- * Archive the product (and thereby deactivate its prices) for cleanup. Stripe
- * does not delete products/prices; archiving is the supported cleanup.
- */
+// Stripe does not delete products/prices; archiving is the supported cleanup.
 export async function archiveProduct(secretKey: string, productId: string): Promise<void> {
   const resp = await fetch(`https://api.stripe.com/v1/products/${productId}`, {
     method: 'POST',

@@ -1,55 +1,6 @@
-/**
- * WeChat Pay Native (PC QR) Purchase + Callback Pipeline Demo
- *
- * User Stories (published baselines this WeChat scenario extends):
- * - docs/user-stories/billing/payment-attempt.md:
- *   - US-PA-001..004: payment attempt lifecycle (create/poll/fulfil/close)
- * WeChat-specific acceptance (US-WP-002 PC 扫码 Native 支付; US-WP-004 回调
- * 验签/解密/幂等履约) is draft-stage and tracked in the feature workflow
- * until PRD publish.
- *
- * Coverage:
- *   - US-WP-002 S1: native order → QR + countdown → (simulated WeChat
- *     callback through the REAL webhook endpoint) → succeeded UI.
- *   - US-WP-002 S3: payment failure → failed UI + repay entry.
- *   - US-WP-004 S1: legally signed + encrypted callback fulfils the attempt.
- *   - US-WP-004 S2: invalid signature → 422 FAIL, attempt stays Pending.
- *   - US-WP-004 S3: amount mismatch → 422 FAIL, attempt stays Pending.
- *   - US-WP-004 S4: duplicate callback → idempotent 200, no state regression.
- *
- * Demo mechanism (no real WeChat merchant needed):
- *   - The unified order goes to a local v3 mock (`base_url` realm_config
- *     override seeded via `setupWechatPayRealm`); the mock records the order
- *     (out_trade_no + amount) for the forged callback.
- *   - Callbacks are forged per the WeChat v3 protocol: RSA-SHA256 signature
- *     over `{timestamp}\n{nonce}\n{body}\n` with the platform keypair whose
- *     public half is seeded as the `platform_public_key` override, and an
- *     AES-256-GCM encrypted resource keyed by the APIv3 key — the backend's
- *     real verify/decrypt/idempotency/amount code paths all execute.
- *
- * NOT covered (declared gaps):
- *   - US-WP-002 S2 (QR expiry): the real QR lifetime is hours (≤2h by design);
- *     expiry UI is covered by frontend unit tests. Demo asserts the countdown
- *     renders.
- *   - US-WP-002 S3 literal `Failed` status: no backend path produces Failed
- *     for wechat (the callback only fulfils on trade_state=SUCCESS; failure
- *     discovery relies on WeChat retry + compensation). The
- *     demo drives the REAL abandonment flow instead — user cancel → Cancelled
- *     status, no fulfilment, repurchase available. The failed-status BRANCH
- *     rendering is frontend-owned UI (payment-status-failed testid).
- *   - Points balance visibility: fulfilment correctness is asserted via the
- *     succeeded status (driven by complete_succeeded_payment_attempt); grant
- *     accounting is owned by backend scenario tests.
- *
- * Assertion discipline:
- *   - Persistent state only: QR/status regions, webhook HTTP status + body,
- *     mock-recorded order bodies. No toast assertions.
- *
- * Runner:
- *   uv run scripts/demo-test-runner.py \
- *     "demo/e2e/regular-user/wechat-native-purchase-demo.e2e.ts" \
- *     --run-id <RUN_ID> --no-ngrok
- */
+// US-WP-002 S1/S3 + US-WP-004 S1-4 - Native QR purchase, failure/repay, callback signature/encryption/
+// idempotency. Orders hit a local v3 mock (base_url override); callbacks are forged per the v3 protocol
+// with the seeded platform keypair, so the real verify/decrypt/idempotency paths all execute.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -71,11 +22,6 @@ import type { Page } from '@playwright/test'
 const REALM_ID = TEST_DATA.REALMS.REALM_001
 const USER_EMAIL = TEST_DATA.USERS.USER_REALM_001
 
-/**
- * Lazily-initialized shared env: the mock server and seeded config (base_url
- * port + platform override) are created once for the whole file and reused by
- * every test — the mock must stay alive for the entire file lifetime.
- */
 let env: WechatPayDemoEnv | null = null
 
 test.describe('[Regular User] wechat-support — Native QR purchase + WeChat callback pipeline', () => {
@@ -355,13 +301,6 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
   })
 })
 
-/**
- * Drive the UI to a pending WeChat Native attempt and return its id.
- *
- * Delegates to `initiatePurchaseFlow` pinned to a seeded WeChat demo price
- * card instead of "first card" (realm-001 also has Stripe cards), then waits
- * for the QR pending state specific to the Native scene.
- */
 async function startWechatNativeAttempt(
   page: Page,
   priceId: string = WECHAT_DEMO.PRICE_ID,
@@ -373,11 +312,6 @@ async function startWechatNativeAttempt(
   return attemptId
 }
 
-/**
- * Full membership round-trip: order the seeded non-renewing membership card,
- * fulfil it via a forged signed callback, and wait for the complete step.
- * Throws loudly on any protocol step failing (assertions inside).
- */
 async function completeWechatMembershipPurchase(page: Page): Promise<void> {
   const attemptId = await startWechatNativeAttempt(page, WECHAT_DEMO.MEMBERSHIP_PRICE_ID)
   const material = env!.material

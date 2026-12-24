@@ -62,10 +62,8 @@ pub struct AdminIdentity {
 }
 
 impl AdminIdentity {
-    /// Build the admin identity from the session alone: the realm is the one
-    /// pinned on the bearer token (already cross-checked against the user row
-    /// by the identity middleware), so admin-console routes never need a
-    /// `{realmId}` path parameter.
+    /// Realm is the one pinned on the bearer token (cross-checked by the identity middleware), so
+    /// admin-console routes never need a `{realmId}` path parameter.
     pub fn require(identity: Identity, context: &str) -> Result<Self, ApiError> {
         if !identity.is_user() {
             return Err(ApiError::forbidden(format!(
@@ -85,11 +83,9 @@ impl AdminIdentity {
         })
     }
 
-    /// Build the admin identity and verify it belongs to `realm_id`. Use this
-    /// only when `realm_id` names a *resource's* realm (e.g. loaded from the
-    /// target user/role row), where the mismatch check is real security
-    /// boundary. When the realm is just the caller's own scope, use
-    /// [`AdminIdentity::require`].
+    /// Verifies the identity belongs to `realm_id`. Use only when `realm_id` names a resource's realm
+    /// (e.g. loaded from the target row) where the mismatch check is a real security boundary; for the
+    /// caller's own scope use [`AdminIdentity::require`].
     pub fn require_in_realm(
         identity: Identity,
         realm_id: &str,
@@ -166,10 +162,8 @@ impl AdminIdentity {
     }
 }
 
-/// Record the PermissionDenied audit event for a rejected permission check
-/// (Audit PRD §4.2: denied 403 operations must also produce a failed audit
-/// event). Best-effort — the 403 is already decided and must not fail
-/// because of the audit write.
+/// Audit PRD §4.2: denied 403 operations must also produce a failed audit event. Best-effort — the
+/// 403 is already decided and must not fail because of the audit write.
 pub async fn record_permission_denied_audit(
     state: &AppState,
     realm_id: &str,
@@ -210,27 +204,19 @@ pub async fn record_permission_denied_audit(
 /// Principal state of the Client App a browser token was issued to.
 #[derive(Debug)]
 pub enum TokenClientAppLookup {
-    /// The Client App row exists and is enabled; carries its `client_id` and
-    /// current MCP generation (0 for non-MCP clients — only the MCP face
-    /// compares it).
+    /// Row exists and enabled; `mcp_token_generation` is 0 for non-MCP clients (only the MCP face compares it).
     Active {
         client_id: String,
         mcp_token_generation: i64,
     },
     /// No row for `(client_app_id, realm_id)` — the app was deleted.
     Missing,
-    /// The row exists but `enabled = false`. Disabling a Client App does not
-    /// revoke its token families, so live tokens must be re-checked here.
+    /// Row exists but disabled: disabling does not revoke token families, so live tokens are re-checked here.
     Disabled,
 }
 
-/// Load the Client App a browser token belongs to and classify its principal
-/// state.
-///
-/// Single source for the recheck that governs the same credential on every
-/// Bearer route (`identity_middleware::authenticate_bearer`) and on the ext
-/// permission check's introspection path — the two must reject the same
-/// tokens, so the lookup lives here instead of being mirrored at each site.
+/// Single source for the Client App recheck on every Bearer route and the ext introspection path — the
+/// two must reject the same tokens, so the lookup is not mirrored at each site.
 pub async fn lookup_token_client_app(
     state: &AppState,
     client_app_id: Uuid,
@@ -278,8 +264,7 @@ pub fn require_token_scope(
             Ok(())
         }
         CredentialClass::CustomUserUi => Err(ApiError::forbidden("token scope denied")),
-        // MCP credentials are rejected one layer earlier (the browser-only
-        // Bearer gate); keeping an explicit deny here means a future mount
+        // MCP credentials are rejected one layer earlier; this explicit deny means a future mount
         // mistake cannot silently admit them.
         CredentialClass::Mcp => Err(ApiError::forbidden("token scope denied")),
     }
@@ -324,20 +309,7 @@ pub fn require_authenticated_user_in_realm_with_token(
     }
 }
 
-/// Require an authenticated user identity and verify realm access.
-///
-/// This helper ensures that:
-/// - The identity represents an authenticated user (not a client/API key)
-/// - The user has access to the specified realm
-///
-/// # Arguments
-/// * `identity` - The authenticated identity
-/// * `realm_id` - The realm ID to verify access to
-/// * `context` - Context description for error messages (e.g., "purchase APIs", "WeChat orders")
-///
-/// # Returns
-/// * `Ok(Uuid)` - The parsed user ID if authorized
-/// * `Err(ApiError)` - Forbidden error if unauthorized
+/// Require an authenticated user identity (not a client/API key) with access to the realm.
 pub fn require_authenticated_user_in_realm(
     identity: &Identity,
     realm_id: &str,
@@ -360,19 +332,7 @@ pub fn require_authenticated_user_in_realm(
     Uuid::parse_str(&identity.user_id()).map_err(|_| ApiError::internal("Invalid user ID"))
 }
 
-/// Require realm access for the current identity.
-///
-/// This helper verifies that the identity has access to the specified realm,
-/// preventing cross-realm access attempts.
-///
-/// # Arguments
-/// * `identity` - The authenticated identity
-/// * `realm_id` - The realm ID to verify access to
-/// * `action` - The action being performed (for error messages)
-///
-/// # Returns
-/// * `Ok(())` - If the identity has access to the realm
-/// * `Err(ApiError)` - Forbidden error if cross-realm access attempted
+/// Reject cross-realm access attempts.
 pub fn require_realm_access(
     identity: &Identity,
     realm_id: &str,
@@ -569,7 +529,6 @@ mod tests {
         let identity = Identity::User(user);
         let result = require_authenticated_user_in_realm(&identity, "realm1", "test action");
         assert!(result.is_ok());
-        // Verify we get back the same UUID that was assigned to the user
         assert_eq!(result.unwrap(), expected_id);
     }
 

@@ -1,18 +1,4 @@
-/**
- * Legal Consent Registration Demo Tests
- *
- * User Story: docs/user-stories/core/legal-consent-account-deletion.md [US-RU-011]
- *
- * Scenarios:
- * - US-RU-011 Scenario 1: Registration succeeds with the consent checkbox checked
- *   and the Terms of Service / Privacy Policy links are clickable.
- * - US-RU-011 Scenario 2: Registration is blocked when the consent checkbox is
- *   not checked.
- *
- * - All operations go through the UI (no direct API calls).
- * - Environment configuration is managed by Demo Seed.
- * - Tests focus on user interaction verification.
- */
+// US-RU-011 - registration requires the consent checkbox (blocked without it).
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'

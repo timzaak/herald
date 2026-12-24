@@ -11,8 +11,9 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct UserPermissionsResponse {
-    pub permissions: Vec<String>, // 权限名称列表，如 ["users.manage", "profile.view"]
-    pub has_all: bool,            // 兼容旧字段；当前用户接口不表达后台全量权限
+    pub permissions: Vec<String>,
+    /// Legacy compat field; always false here.
+    pub has_all: bool,
 }
 
 /// Get the current user's permission list

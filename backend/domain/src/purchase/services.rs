@@ -129,7 +129,6 @@ pub struct CompletePaymentAttemptInput {
 }
 
 /// Input for the IAP receipt submission path.
-///
 /// IAP (Apple App Store / Google Play) is a "purchase already happened on the
 /// store -> client submits credential -> Herald verifies + fulfils" reverse
 /// payment semantic. Unlike the Stripe/Creem forward path, IAP never returns a

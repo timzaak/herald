@@ -1,22 +1,5 @@
-/// 场景测试：委派管理员（次管理员）提权路径封堵
-///
-/// 测试目标：持有受限权限（roles.manage / policies.manage）的次管理员
-/// 不能通过任何 RBAC 管理端点获得自己未持有的权限：
-/// - POST /api/permission/roles/{roleId}/policies（add_policy_to_role）
-///   只能附加自己持有的权限
-/// - PUT /api/roles/define/{roleId}/permissions
-///   （assign_permission_to_role）只能附加自己持有的权限
-/// - POST /api/permission/users/{userId}/roles（assign_roles_to_user）
-///   不能授予自己未持有其全部权限的 builtin 角色
-///
-/// 自定义权限例外（permissions.md §4.1 规则 5）：被授予权限的 resource
-/// 不属于内置平台资源清单时，持 `permissions.manage` 的调用者豁免自持
-/// （自定义权限首次授予前无人可能自持，严格自持使其永远无法授予）；
-/// 内置平台资源在任何路径上均不豁免。四条授予路径的正反行为分别由
-/// 下方场景钉死，防止豁免边界（`is_builtin_platform_resource` 白名单）
-/// 漂移时测试照常通过。
-///
-/// 正向对照：realm-admin（持有全部权限）的相同操作必须成功。
+/// 委派管理员提权封堵：受限次管理员（roles.manage/policies.manage）不能经任何 RBAC 端点获得未持有的权限。
+/// 自定义权限例外（permissions.md §4.1 规则 5）：非内置平台资源 + permissions.manage 豁免自持；内置资源任何路径不豁免（is_builtin_platform_resource 白名单）。
 #[cfg(test)]
 mod tests {
     use crate::tests::helpers::*;
@@ -32,10 +15,7 @@ mod tests {
 
     use SchemaTestContext as DelegatedAdminTestContext;
 
-    /// 创建一个只持有 `grants` 中列出的权限的次管理员会话。
-    ///
-    /// 实现：借 realm-admin 之力创建一个自定义角色并按 grants 写入
-    /// role_policies，然后撤销 realm-admin、把自定义角色赋予该用户。
+    /// 创建只持有 grants 所列权限的次管理员会话（借 realm-admin 建自定义角色写入 role_policies 后撤销、再赋予该用户）。
     async fn create_sub_admin_session(
         ctx: &mut DelegatedAdminTestContext,
         email: &str,
@@ -68,7 +48,6 @@ mod tests {
             .expect("Failed to insert sub-admin policy");
         }
 
-        // 撤销 realm-admin，只保留受限自定义角色
         sqlx::query("DELETE FROM user_roles WHERE user_id = $1::uuid AND role_id <> $2")
             .bind(&user_id)
             .bind(role_id)
@@ -94,10 +73,7 @@ mod tests {
         (token, user_id)
     }
 
-    /// **Given**: 次管理员只持有 policies.manage（不持有 users.manage）
-    /// **When**: 向一个自定义角色附加 ("users","manage") 策略
-    /// **Then**: HTTP 403 Forbidden，且 role_policies 无新行
-    /// **And**: realm-admin 执行相同操作返回 201（守卫不阻断合法操作）
+    /// policies.manage-only 次管理员向自定义角色附加 ("users","manage") → 403 且 role_policies 无新行；realm-admin 相同操作 201（守卫不阻断合法操作）。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_add_policy_to_role_requires_holding_the_permission(
@@ -164,10 +140,7 @@ mod tests {
         );
     }
 
-    /// **Given**: 次管理员只持有 roles.manage（不持有 users.manage）
-    /// **When**: 通过角色定义端点把 users.manage 权限定义挂到自定义角色
-    /// **Then**: HTTP 403 Forbidden
-    /// **And**: realm-admin 执行相同操作成功（守卫不阻断合法操作）
+    /// roles.manage-only 经 /define 挂 users.manage → 403；realm-admin 相同操作成功（守卫不阻断合法操作）。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_assign_permission_to_role_requires_holding_the_permission(
@@ -244,11 +217,7 @@ mod tests {
         );
     }
 
-    /// **Given**: 次管理员只持有 roles.manage（不持有 realm-admin 角色的任何权限）
-    /// **When**: 通过 POST /api/permission/users/{userId}/roles
-    /// 把 builtin realm-admin 角色分配给自己
-    /// **Then**: HTTP 403 Forbidden，且 user_roles 无新行
-    /// **And**: realm-admin 执行相同分配返回 201（守卫不阻断合法操作）
+    /// roles.manage-only 给自己分配 builtin realm-admin → 403 且 user_roles 无新行；realm-admin 分配 201。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_assign_roles_to_user_blocks_builtin_self_escalation(
@@ -318,8 +287,7 @@ mod tests {
         );
     }
 
-    /// 在本 realm 插入一个自定义权限定义（resource 不在内置平台资源
-    /// 清单内，is_builtin=false），返回权限定义 id。
+    /// 插入自定义权限定义（resource 不在内置平台资源清单，is_builtin=false），返回权限定义 id。
     async fn create_custom_permission(
         ctx: &DelegatedAdminTestContext,
         resource: &str,
@@ -340,12 +308,7 @@ mod tests {
         .expect("Failed to insert custom permission definition")
     }
 
-    /// **Given**: 次管理员 A 持 roles.manage + permissions.manage，
-    /// 次管理员 B 仅持 roles.manage；两者都不持有自定义权限 reports.view
-    /// **When**: 通过 /api/roles/define/{roleId}/permissions 把 reports.view
-    /// 挂到自定义角色
-    /// **Then**: A 成功（自定义权限豁免自持，permissions.md §4.1 规则 5）；
-    /// B 被拒 403（未持 permissions.manage 时仍须自持，而无人持有过 reports.view）
+    /// 自定义权限豁免对照：A（roles.manage+permissions.manage）挂 reports.view 成功；B（仅 roles.manage）403（无人持有过 reports.view，仍须自持）。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_custom_permission_grant_exempt_with_permissions_manage(
@@ -375,7 +338,6 @@ mod tests {
         .await;
         let custom_perm = create_custom_permission(ctx, "reports", "view").await;
 
-        // B（无 permissions.manage）：拒绝，且不写任何行
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/roles/define/{}/permissions", victim_role))
@@ -390,7 +352,6 @@ mod tests {
             "without permissions.manage the self-hold rule still applies to custom permissions"
         );
 
-        // A（持 permissions.manage）：豁免自持，挂载成功
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/roles/define/{}/permissions", victim_role))
@@ -418,11 +379,7 @@ mod tests {
         );
     }
 
-    /// **Given**: 次管理员持 policies.manage + permissions.manage（不持有 reports.view）
-    /// **When**: 通过 POST /api/permission/roles/{roleId}/policies 附加自定义
-    /// 策略 ("reports","view")
-    /// **Then**: HTTP 201（自定义权限豁免与 /define 路径一致——同一"授予
-    /// 自定义权限"语义不能因入口不同而结果不同）
+    /// policies.manage+permissions.manage 经 /policies 附加自定义策略 → 201（豁免与 /define 路径一致——同一授予语义不得因入口不同而结果不同）。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_add_policy_custom_permission_exempt_with_permissions_manage(
@@ -475,18 +432,14 @@ mod tests {
         assert_eq!(count, 1, "the custom policy row must be written");
     }
 
-    /// **Given**: 次管理员持 policies.manage + permissions.manage（不持有 users.manage）
-    /// **When**: 通过 POST /api/permission/roles/{roleId}/policies 附加内置
-    /// 平台资源策略 ("users","manage")
-    /// **Then**: HTTP 403——permissions.manage 只解锁自定义权限，内置平台
-    /// 资源永不豁免自持；若 `is_builtin_platform_resource` 白名单误纳/漏纳
-    /// 资源，本场景必须失败
+    /// permissions.manage 只解锁自定义权限：附加内置平台资源 ("users","manage") → 403；
+    /// is_builtin_platform_resource 白名单误纳/漏纳资源时本场景必须失败。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_add_policy_builtin_resource_never_exempt_with_permissions_manage(
         ctx: &mut DelegatedAdminTestContext,
     ) {
-        // NOTE: email 拼上 "sub-admin-" 前缀后是角色名，受 max=36 校验约束
+        // NOTE: email 拼上 "sub-admin-" 前缀后是角色名，受 max=36 校验约束。
         let (sub_token, _) = create_sub_admin_session(
             ctx,
             "sub-builtin@test.com",
@@ -534,11 +487,7 @@ mod tests {
         assert_eq!(count, 0, "no policy row may be written for a denied grant");
     }
 
-    /// **Given**: 次管理员 A 持 policies.manage + permissions.manage，
-    /// 次管理员 B 仅持 policies.manage；两者都不持有 reports.view
-    /// **When**: 通过 POST /api/users/{userId}/permissions 直接给用户授予
-    /// ("reports","view")
-    /// **Then**: A 成功（豁免与角色挂载路径一致）；B 被拒 403
+    /// /users/{id}/permissions 直接授予自定义权限：A（+permissions.manage）成功，B 403（豁免与角色挂载路径一致）。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_direct_user_permission_custom_exempt_with_permissions_manage(
@@ -557,7 +506,6 @@ mod tests {
 
         let target_user = create_simple_test_user(ctx, "direct-grant-target@test.com").await;
 
-        // B（无 permissions.manage）：拒绝
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/users/{}/permissions", target_user))
@@ -574,7 +522,6 @@ mod tests {
             "without permissions.manage the self-hold rule still applies to custom permissions"
         );
 
-        // A（持 permissions.manage）：直接授予成功
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/users/{}/permissions", target_user))
@@ -604,11 +551,7 @@ mod tests {
         );
     }
 
-    /// **Given**: 自定义角色的策略含 ("reports","view")（内置平台资源之外）；
-    /// 次管理员 A 持 roles.manage + permissions.manage，B 仅持 roles.manage
-    /// **When**: 通过 POST /api/permission/users/{userId}/roles 把该角色分配给用户
-    /// **Then**: A 成功（角色分配路径的自定义权限豁免，domain
-    /// require_role_grant_hierarchy_for_roles）；B 被拒 403
+    /// 角色分配路径的自定义权限豁免（require_role_grant_hierarchy_for_roles）：A 成功，B 403。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_assign_role_with_custom_permission_exempt_with_permissions_manage(
@@ -629,7 +572,6 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // 角色含一个自定义权限策略（由主管理员经 DB 准备，等价于经豁免路径挂载后的状态）
         let custom_role = create_role(
             ctx,
             &ctx._realm_id,
@@ -651,7 +593,6 @@ mod tests {
 
         let target_user = create_simple_test_user(ctx, "custom-role-target@test.com").await;
 
-        // B（无 permissions.manage）：拒绝
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/permission/users/{}/roles", target_user))
@@ -666,7 +607,6 @@ mod tests {
             "without permissions.manage a role granting an unheld custom permission is rejected"
         );
 
-        // A（持 permissions.manage）：豁免自持，分配成功
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/permission/users/{}/roles", target_user))
@@ -682,10 +622,8 @@ mod tests {
         );
     }
 
-    /// 回归（审计 run-3：api-billing/entitlement-mapping.granted-role-ids.no-grantor-self-hold）：
-    /// 计费权益映射配置 `grantedRoleIds` 等价于角色授予（履约时由 System Actor 直接落库），
-    /// 必须要求 `roles.manage` + grantor self-hold，禁止仅持 `billing.manage` 或未持目标角色
-    /// 全部权限的管理员把高权角色（如内置 realm-admin）绑到商品上。
+    /// 回归：billing 权益映射 grantedRoleIds 等价角色授予（履约时 System Actor 直接落库），必须要求 roles.manage + grantor self-hold；
+    /// 禁止仅持 billing.manage 或未持目标角色全部权限的管理员把高权角色（如内置 realm-admin）绑到商品上。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_billing_mapping_granted_role_ids_blocks_escalation(
@@ -716,7 +654,6 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // 1. billing.manage-only admin cannot set grantedRoleIds via create
         let create_payload = json!({
             "paymentProvider": "stripe",
             "externalProductId": "prod_esc_create",
@@ -742,7 +679,6 @@ mod tests {
             "billing.manage alone must not be able to configure grantedRoleIds on create"
         );
 
-        // 2. billing.manage + roles.manage admin still cannot grant builtin admin role they don't hold
         let batch_payload = json!({
             "paymentProvider": "stripe",
             "externalProductId": "prod_esc_test",
@@ -769,9 +705,7 @@ mod tests {
         );
     }
 
-    /// 回归（审计 run-3：reset_user_password/no-privilege-parity-guard-on-target-takeover）：
-    /// 仅持 `users.manage` 的次管理员不能重置高权账号（如 realm-admin）的密码以套取明文接管账号，
-    /// 但仍可重置普通用户的密码。
+    /// 回归：仅持 users.manage 不能重置高权账号（realm-admin）密码套取接管，普通用户仍可重置。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_reset_user_password_blocks_privilege_escalation(
@@ -786,7 +720,6 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // Delegated admin must be blocked from resetting realm-admin password
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/users/{}/reset-password", admin_user_id))
@@ -803,7 +736,6 @@ mod tests {
             "users.manage-only admin must not reset a higher-privileged account's password"
         );
 
-        // Delegated admin can still reset a regular user's password
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/users/{}/reset-password", regular_user_id))
@@ -821,9 +753,7 @@ mod tests {
         );
     }
 
-    /// 回归（审计 run-3：invalidate-user-role-cache-misses-user-role-policies-cache-key）：
-    /// 撤销用户的直接权限后，必须立即失效 Redis 中以 user_id 为 key 的 `role_policies` 缓存，
-    /// 不能在 600s TTL 内继续放行已撤销权限。
+    /// 回归：撤销直接权限后必须立即失效以 user_id 为 key 的 role_policies 缓存，不得在 600s TTL 内继续放行已撤销权限。
     #[test_context(DelegatedAdminTestContext)]
     #[tokio::test]
     async fn test_scenario_revoke_direct_permission_invalidates_role_policies_cache(
@@ -836,7 +766,6 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // 1. Assign direct permission `billing.view` to target user
         let req = Request::builder()
             .method("POST")
             .uri(format!("/api/users/{}/permissions", target_user_id))
@@ -847,11 +776,9 @@ mod tests {
             ))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
-        // The direct-permission endpoint answers 200 "Permission assigned"
-        // (ApiResult::ok), not 201.
+        // The direct-permission endpoint answers 200 (ApiResult::ok), not 201.
         assert_eq!(resp.status(), StatusCode::OK);
 
-        // 2. Warm the Redis `role_policies:{realm}:{user_id}` and `perm:` caches
         let target_user_id_str = target_user_id.to_string();
         let allowed_before = ctx
             ._app_state
@@ -864,7 +791,6 @@ mod tests {
             "direct permission must authorize before revoke"
         );
 
-        // 3. Revoke the direct permission
         let req = Request::builder()
             .method("DELETE")
             .uri(format!("/api/users/{}/permissions", target_user_id))
@@ -877,7 +803,6 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
-        // 4. Immediately re-check: must be denied (no stale 600s role_policies cache hit)
         let allowed_after = ctx
             ._app_state
             .permission_checker

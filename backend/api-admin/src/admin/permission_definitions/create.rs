@@ -10,7 +10,6 @@ use herald_api_base::application::http::server::api_entities::{ApiError, ApiResu
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::audit::{AuditAction, AuditResult};
 
-/// Create a new permission
 #[utoipa::path(
     post,
     path = "/api/permission/define",
@@ -37,8 +36,6 @@ pub async fn create_permission(
     admin
         .require_permission(&state, "permissions", "manage")
         .await?;
-    // 从 name 中解析 resource 和 action
-    // 格式: "resource.action" (如 "users.manage")
     let parts: Vec<&str> = payload.name.split('.').collect();
     if parts.len() != 2 {
         record_permission_create_failure(
@@ -53,12 +50,10 @@ pub async fn create_permission(
             "Permission name must be in format 'resource.action' (e.g., 'users.manage')",
         ));
     }
-    // Exactly two dot-separated parts (the len()==2 guard above).
     let (Some(resource), Some(action)) = (parts.first().copied(), parts.get(1).copied()) else {
         unreachable!("len()==2 is enforced above")
     };
 
-    // 验证 resource 和 action 都不为空
     if resource.is_empty() || action.is_empty() {
         record_permission_create_failure(
             &state,
@@ -73,7 +68,7 @@ pub async fn create_permission(
         ));
     }
 
-    // Security: wildcard permissions are reserved for the platform.
+    // Wildcard permissions are reserved for the platform.
     if super::super::middleware::is_reserved_wildcard(resource, action) {
         tracing::warn!(
             user_id = %admin.user_id_string(),
@@ -92,7 +87,6 @@ pub async fn create_permission(
         return Err(ApiError::forbidden("Cannot create privileged permissions"));
     }
 
-    // Validate sensitive permissions can only be created in admin realm
     if let Err(e) =
         super::super::middleware::validate_sensitive_permission_creation(&payload.name, &realm_id)
     {
@@ -147,8 +141,7 @@ pub async fn create_permission(
         }
     };
 
-    // Record audit event (mirrors role-definitions create; permissions.md
-    // [US-AU-005] requires permission-definition changes to be audited).
+    // permissions.md [US-AU-005]: permission-definition changes are audited.
     super::record_permission_audit(
         &state,
         &admin,
@@ -163,9 +156,7 @@ pub async fn create_permission(
     Ok(ApiResult::created(row))
 }
 
-/// Record a failed permission-create attempt (audit.md requires failed
-/// writes to be audited alongside successes). Best-effort, like the success
-/// path above.
+/// Failed creates are audited alongside successes (audit.md); best-effort.
 async fn record_permission_create_failure(
     state: &AppState,
     admin: &AdminIdentity,

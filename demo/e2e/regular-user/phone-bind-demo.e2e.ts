@@ -1,4 +1,5 @@
-/** US-PL-001: binding changes require reauth and proof of the new phone. */
+// US-PL-001: binding changes require reauth and proof of the new phone.
+
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { enablePhoneLoginForRealm, disablePhoneLoginAndClearChannel } from '../helpers/login-methods/phone-login-setup'

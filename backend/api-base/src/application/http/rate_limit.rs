@@ -1,27 +1,17 @@
-//! Rate limiting utilities using Redis
-//!
-//! Provides thread-safe, atomic rate limiting using Redis Functions.
-//! Redis Functions (Redis 7.0+) offer better performance and manageability
-//! compared to traditional Lua scripts.
-//!
-//! Rate limiting can be disabled per-environment or per-request configuration.
+//! Atomic Redis-based rate limiting via Redis Functions (7.0+).
 
 use serde::{Deserialize, Serialize};
 
 use crate::application::http::server::api_entities::ApiError;
 use crate::application::http::state::AppState;
 
-/// Rate limit configuration
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct RateLimitConfig {
-    /// Maximum number of requests allowed
     pub max_requests: i64,
 
-    /// Time window in seconds
     pub window_secs: usize,
 
-    /// Whether to enforce rate limiting in non-production environments
-    /// When false (default), rate limiting is skipped in dev/test
+    /// When false (default), rate limiting is skipped in dev/test.
     pub enforce_in_dev: bool,
 }
 
@@ -36,7 +26,6 @@ impl Default for RateLimitConfig {
 }
 
 impl RateLimitConfig {
-    /// Create a new rate limit configuration
     pub fn new(max_requests: i64, window_secs: usize) -> Self {
         Self {
             max_requests,
@@ -45,28 +34,16 @@ impl RateLimitConfig {
         }
     }
 
-    /// Enable enforcement in development/test environments
     pub fn with_enforce_in_dev(mut self) -> Self {
         self.enforce_in_dev = true;
         self
     }
 }
 
-/// Redis Function library name
 const RATE_LIMIT_FUNCTION_LIBRARY: &str = "herald_rate_limit";
 
-/// Redis Function for atomic increment and expiration
-///
-/// This function ensures that INCR and EXPIRE operations are atomic,
-/// preventing race conditions where multiple requests might simultaneously
-/// see count == 1 and compete to set expiration.
-///
-/// Redis Functions (introduced in Redis 7.0) offer several advantages over
-/// traditional Lua scripts:
-/// - Functions are loaded once and can be called multiple times
-/// - Better performance due to persistent function library
-/// - Built-in versioning and management via FUNCTION LIST/DELETE
-/// - Easier to debug and maintain
+/// INCR+EXPIRE run atomically, so concurrent requests cannot all see count == 1 and compete to set
+/// expiration. Loaded once, called repeatedly (Redis Functions, 7.0+).
 const RATE_LIMIT_FUNCTION_CODE: &str = "#!lua name=herald_rate_limit\n\
 \n\
 local function rate_limit_check(keys, args)\n\
@@ -89,18 +66,7 @@ end\n\
 redis.register_function('rate_limit_check', rate_limit_check)\n\
 ";
 
-/// Initialize Redis Function library
-///
-/// This function loads the rate limiting function library into Redis.
-/// It should be called during application startup.
-///
-/// # Returns
-/// * `Ok(())` if the function library was loaded successfully
-/// * `Err(ApiError)` if loading failed
-///
-/// # Note
-/// This function is idempotent - calling it multiple times is safe.
-/// Redis will replace the existing function library if it already exists.
+/// Load the rate-limit function library at startup; idempotent (REPLACE).
 pub async fn init_rate_limit_function(state: &AppState) -> Result<(), ApiError> {
     // Memory mode has no Redis: the Lua library has nothing to load into and
     // the checks run the in-process fixed-window implementation instead.
@@ -113,8 +79,6 @@ pub async fn init_rate_limit_function(state: &AppState) -> Result<(), ApiError> 
         .await
         .map_err(|_| ApiError::internal("Internal server error"))?;
 
-    // Load the function library using FUNCTION LOAD
-    // The 'REPLACE' flag ensures we can update the function if it already exists
     redis::cmd("FUNCTION")
         .arg("LOAD")
         .arg("REPLACE")
@@ -134,35 +98,13 @@ pub async fn init_rate_limit_function(state: &AppState) -> Result<(), ApiError> 
     Ok(())
 }
 
-/// Check if a rate limit should be enforced
-///
-/// Returns an error if the rate limit has been exceeded.
-/// Rate limiting is always enforced when `app_env == "production"`; in
-/// non-production environments it is skipped unless `config.enforce_in_dev`
-/// is set to true.
-///
-/// This function uses Redis Functions (FCALL) for better performance
-/// compared to traditional Lua scripts.
-///
-/// # Arguments
-/// * `state` - Application state containing Redis client
-/// * `key` - Unique key for rate limiting (e.g., "rl:login:ip:1.2.3.4")
-/// * `config` - Rate limit configuration
-///
-/// # Example
-/// ```no_run
-/// use herald_api::application::http::rate_limit::{rate_limit, RateLimitConfig};
-///
-/// let config = RateLimitConfig::new(5, 60); // 5 requests per 60 seconds
-/// rate_limit(&state, "rl:myfeature:user:123".to_string(), config).await?;
-/// ```
+/// Errors when the limit is exceeded. Always enforced in production; skipped in non-production
+/// unless `enforce_in_dev` is set.
 pub async fn rate_limit(
     state: &AppState,
     key: String,
     config: RateLimitConfig,
 ) -> Result<(), ApiError> {
-    // Production always enforces; non-production environments may skip for
-    // local testing unless the call site opted in via `enforce_in_dev`.
     if !herald_core::config::is_production(&state.app_env) && !config.enforce_in_dev {
         return Ok(());
     }
@@ -200,16 +142,6 @@ pub async fn rate_limit(
     Ok(())
 }
 
-/// Check if a rate limit should be enforced (simplified interface)
-///
-/// This is a simplified version that uses default config.
-/// Use `rate_limit` for more control.
-///
-/// # Arguments
-/// * `state` - Application state
-/// * `key` - Unique key for rate limiting
-/// * `limit` - Maximum number of requests
-/// * `window_secs` - Time window in seconds
 pub async fn rate_limit_hit(
     state: &AppState,
     key: String,
@@ -219,15 +151,7 @@ pub async fn rate_limit_hit(
     rate_limit(state, key, RateLimitConfig::new(limit, window_secs)).await
 }
 
-/// Rate limit function that enforces limits even in development/test environments
-///
-/// This is primarily intended for testing purposes.
-///
-/// # Arguments
-/// * `state` - Application state
-/// * `key` - Unique key for rate limiting
-/// * `limit` - Maximum number of requests
-/// * `window_secs` - Time window in seconds
+/// Enforces limits even in dev/test; primarily for testing.
 pub async fn rate_limit_hit_forced(
     state: &AppState,
     key: String,
@@ -323,16 +247,10 @@ mod tests {
             }
         };
         let mut conn = manager.get().await.unwrap();
-
-        // Ensure function library is loaded
         load_function_library(&mut conn).await.unwrap();
 
         let key = format!("test:rl:basic:{}", module_path!());
-
-        // Clean up in case of prior failed run
         let _: () = conn.del(&key).await.unwrap_or(());
-
-        // limit=3, window=60s
         let (allowed, count) = fcall_rate_limit_check(&mut conn, &key, 3, 60)
             .await
             .unwrap();
@@ -351,21 +269,17 @@ mod tests {
         assert_eq!(allowed, 1);
         assert_eq!(count, 3);
 
-        // 4th call should exceed limit
         let (allowed, count) = fcall_rate_limit_check(&mut conn, &key, 3, 60)
             .await
             .unwrap();
         assert_eq!(allowed, 0);
         assert_eq!(count, 4);
 
-        // 5th call continues exceeding
         let (allowed, count) = fcall_rate_limit_check(&mut conn, &key, 3, 60)
             .await
             .unwrap();
         assert_eq!(allowed, 0);
         assert_eq!(count, 5);
-
-        // Cleanup
         let _: () = conn.del(&key).await.unwrap();
     }
 
@@ -384,12 +298,8 @@ mod tests {
 
         let key_a = format!("test:rl:indep_a:{}", module_path!());
         let key_b = format!("test:rl:indep_b:{}", module_path!());
-
-        // Clean up in case of prior failed run
         let _: () = conn.del(&key_a).await.unwrap_or(());
         let _: () = conn.del(&key_b).await.unwrap_or(());
-
-        // Exhaust key_a (limit=2)
         let (a1, _) = fcall_rate_limit_check(&mut conn, &key_a, 2, 60)
             .await
             .unwrap();
@@ -403,14 +313,11 @@ mod tests {
             .unwrap();
         assert_eq!(a3, 0); // exceeded
 
-        // key_b should still be allowed (independent counter)
         let (b1, count_b) = fcall_rate_limit_check(&mut conn, &key_b, 2, 60)
             .await
             .unwrap();
         assert_eq!(b1, 1);
         assert_eq!(count_b, 1);
-
-        // Cleanup
         let _: () = conn.del(&key_a).await.unwrap_or(());
         let _: () = conn.del(&key_b).await.unwrap_or(());
     }
@@ -430,14 +337,11 @@ mod tests {
 
         let key = format!("test:rl:expire:{}", module_path!());
         let _: () = conn.del(&key).await.unwrap_or(());
-
-        // First call should set TTL
         let (allowed, _) = fcall_rate_limit_check(&mut conn, &key, 5, 120)
             .await
             .unwrap();
         assert_eq!(allowed, 1);
 
-        // Verify TTL is set (should be <= 120 seconds, > 0)
         let ttl: i64 = redis::cmd("TTL")
             .arg(&key)
             .query_async(&mut conn)
@@ -448,7 +352,6 @@ mod tests {
             "TTL should be between 1 and 120, got {ttl}"
         );
 
-        // Cleanup
         let _: () = conn.del(&key).await.unwrap();
     }
 }

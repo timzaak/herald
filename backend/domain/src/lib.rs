@@ -1,22 +1,10 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code (test exempt: no clippy allow-in-tests); CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
 
-// Domain layer - business logic and ports
-//
-// This layer contains:
-// - Entities: Core business objects
-// - Value objects: Immutable values
-// - Ports (traits): Repository and service interfaces
-// - Business logic: Domain services
-//
-// IMPORTANT: This layer has ZERO external dependencies
-// - No sea_orm, no redis, no http clients
-// - Only pure Rust and domain types
+// Domain layer: zero external dependencies (no sea_orm, no redis, no http clients)
 
 pub mod audit;
 pub mod authentication;
@@ -48,7 +36,6 @@ pub mod user_passkey;
 pub mod user_totp;
 pub mod webhook_outbound;
 
-// Re-export commonly used types
 pub use audit::{
     ActorType, AuditAction, AuditCategory, AuditContext, AuditEvent, AuditEventFilters,
     AuditEventRepository, AuditResult, AuditTargetType, NewAuditEvent, PaginatedAuditEvents,

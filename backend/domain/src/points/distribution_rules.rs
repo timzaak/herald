@@ -24,7 +24,6 @@ use crate::points::grant_schedule::GrantPeriodType;
 
 /// Owner of a distribution rule. A rule belongs to exactly one owner, and the
 /// owner fixes which triggers and policies are legal.
-///
 /// - [`DistributionRuleOwner::EntitlementMapping`] rules are further
 ///   constrained by the mapping's [`BillingType`].
 /// - [`DistributionRuleOwner::RealmRegistration`] rules only allow the
@@ -234,8 +233,6 @@ fn allowed_triggers_for_billing_type(billing_type: BillingType) -> &'static [Dis
     }
 }
 
-/// Validate a rule against its owner and (for mapping owners) billing type.
-///
 /// Encodes the owner/trigger/policy invariants so a rule cannot be persisted
 /// with an illegal combination. Bucket realm/disabled checks are enforced at
 /// the repository boundary where the bucket row is actually loaded; this
@@ -349,8 +346,6 @@ pub fn validate_rule_for_owner(
     Ok(())
 }
 
-/// Write-side input for one distribution rule within an owner's upsert set.
-///
 /// `id` is `None` for a brand-new rule under this owner and `Some` for an
 /// update to an existing rule owned by the same parent resource. The owner
 /// (`owner_type` + mapping id / realm registration) is fixed by the parent
@@ -439,19 +434,16 @@ pub struct DistributionEvent {
 // `period_start` / `period_number` tokens are the RFC3339 / integer string the
 // caller already has, so the builders never touch the database.
 
-/// Build the topup event key from a payment attempt id.
 pub fn event_key_for_payment(attempt_id: Uuid) -> String {
     format!("payment:{attempt_id}")
 }
 
-/// Build the subscription initial / renewal event key from the subscription id
 /// and the normalized period-start token (RFC3339). Initial and renewal share
 /// the period anchor so a replayed period webhook converges on the same row.
 pub fn event_key_for_subscription_period(subscription_id: Uuid, period_start: &str) -> String {
     format!("subscription:{subscription_id}:period:{period_start}")
 }
 
-/// Build the subscription upgrade event key from the subscription id and the
 /// provider's upgrade event id (unique per upgrade event).
 pub fn event_key_for_subscription_upgrade(
     subscription_id: Uuid,
@@ -460,7 +452,6 @@ pub fn event_key_for_subscription_upgrade(
     format!("subscription:{subscription_id}:upgrade:{provider_event_id}")
 }
 
-/// Build the registration event key. A registration event selects both
 /// `Registration` and `FreePeriodicGrant` rules in one transaction; both rule
 /// sets share this single event row so a new user's whole initial grant set is
 /// atomic.
@@ -468,7 +459,6 @@ pub fn event_key_for_registration(user_id: Uuid) -> String {
     format!("registration:{user_id}")
 }
 
-/// Build the free-periodic-grant event key for a subsequent period of a
 /// scheduled rule. `period_number` is the 1-based schedule period.
 pub fn event_key_for_free_periodic(user_id: Uuid, rule_id: Uuid, period_number: u32) -> String {
     format!("free:{user_id}:{rule_id}:period:{period_number}")
@@ -508,7 +498,6 @@ pub fn credit_pair_for_trigger(trigger: DistributionTrigger) -> (CreditType, Cre
     }
 }
 
-/// Map a trigger to the quota-source-type the
 /// `points_quota_entitlements.source_type` CHECK constraint accepts
 /// (`subscription_*` / `free_periodic_grant`). Quota rules only exist for
 /// subscription and free-periodic triggers, so this is total over the legal
@@ -530,7 +519,6 @@ pub fn quota_source_type_for_trigger(
 }
 
 /// Select and stably order the rules that fire for a trigger.
-///
 /// - Keeps only rules whose `trigger_sources` contain `trigger`.
 /// - Keeps only `enabled` rules (a disabled rule never participates in a NEW
 ///   event; it still participates via captured snapshots / completed events).
@@ -617,13 +605,11 @@ pub struct ReplayResultRows {
 /// Fold the raw replay rows into the logical [`DistributionGrantResult`] set in
 /// the deterministic first-execution order, and validate the logical result
 /// count against the recorded `result_count`.
-///
 /// Order: ledger (Fixed) → entitlement (Quota) → schedule (Schedule), each
 /// group stably sorted by `(display_order, rule_id)` using the order the rows
 /// arrive in (the executor persisted them in first-execution order). A schedule
 /// absorbs its first-ledger: that ledger id is removed from the ledger set
 /// before counting so it is not emitted as a second Fixed result.
-///
 /// Returns `Err(DistributionReplayCorruption)` when the logical count ≠
 /// `result_count` (fail-loud on data corruption).
 pub fn fold_replay_results(
@@ -683,7 +669,6 @@ pub enum DistributionRuleSelection {
     /// Payment attempts snapshot their matched topup / subscription_initial
     /// rules at creation; fulfillment replays that snapshot.
     CapturedPaymentRules(Vec<CapturedRuleRef>),
-    /// Resolve the owner's currently-enabled rules matching the trigger.
     CurrentOwnerRules,
     /// A single schedule-bound rule, used for subsequent free-periodic periods.
     ScheduledRule(Uuid),

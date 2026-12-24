@@ -1,29 +1,3 @@
-/**
- * Standalone TOTP Reset Script
- *
- * This script can be run from the command line to reset TOTP configurations.
- * Useful for quick cleanup during development and testing.
- *
- * Usage:
- *   npx tsx reset-totp.ts [command] [options]
- *
- * Commands:
- *   user <user-id>              Disable TOTP for a specific user
- *   user-email <email>          Disable TOTP for user by email
- *   realm <realm-id>            Disable TOTP for all users in realm
- *   realm-config <realm-id>     Disable realm TOTP settings
- *   admin                       Disable admin TOTP (email: admin@cas.com)
- *   reset <realm-id>            Full reset (disable all users and realm config)
- *   list <realm-id>             List users with TOTP enabled
- *   check <user-id>             Check user TOTP status
- *   status <realm-id>           Check realm TOTP settings
- *
- * Examples:
- *   npx tsx reset-totp.ts admin
- *   npx tsx reset-totp.ts user-email test@example.com
- *   npx tsx reset-totp.ts reset admin
- *   npx tsx reset-totp.ts list admin
- */
 
 import {
   disableUserTOTP,

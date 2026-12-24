@@ -1,9 +1,5 @@
-//! OIDC id_token issuance.
-//!
-//! Signs the minimal fixed claim set (PRD-pinned — nothing added, nothing
-//! removed) with the platform's active RS256 key. Issuance happens at
-//! authorization-code exchange time, so it inherits every gate the code
-//! itself passed through: login consent, second factors, client enablement.
+//! OIDC id_token issuance: signs the minimal fixed claim set (PRD-pinned) with the active RS256
+//! key at code-exchange time, inheriting every gate the code itself passed through.
 
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
@@ -34,28 +30,21 @@ pub struct OidcIdTokenClaims {
     pub nickname: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
-    /// Flat user-attribute claims (user-attributes): only attributes
-    /// declared third-party-visible AND carrying values enter. The map is
-    /// empty for realms without visible attribute values — an empty map
-    /// is skipped at serialization, so those tokens stay byte-identical
-    /// to the pre-attribute issuance. Attribute names are reserved-name
-    /// screened at declaration time, so a flattened claim can never
-    /// collide with the fixed claims above or standard claim names.
+    /// Flat user-attribute claims: only third-party-visible attributes with values enter. An empty
+    /// map is skipped at serialization (pre-attribute tokens stay byte-identical); names are
+    /// reserved-screened at declaration so a flattened claim can never collide with a fixed claim.
     #[serde(flatten, skip_serializing_if = "BTreeMap::is_empty")]
     pub attributes: BTreeMap<String, serde_json::Value>,
 }
 
-/// Only Normal counts as a verified mailbox; WaitVerified users still
-/// authenticate (they may be mid-verification) and must be reported honestly.
-/// Forbidden/Deleted never reach issuance — the exchange rejects them first.
+/// Only Normal counts as a verified mailbox; WaitVerified users still authenticate
+/// (mid-verification) and must be reported honestly. Forbidden/Deleted never reach issuance.
 pub(crate) fn email_verified_from_status(status: &UserStatus) -> bool {
     matches!(status, UserStatus::Normal)
 }
 
-/// The user's nickname, shared by id_token issuance and userinfo so the two
-/// identity surfaces cannot drift. The nickname lives on the profile row and
-/// may be absent; a missing profile omits the claim rather than reporting an
-/// empty nickname.
+/// Shared by id_token and userinfo so the two identity surfaces cannot drift; a missing profile
+/// omits the claim rather than reporting an empty nickname.
 pub(crate) async fn profile_nickname(
     state: &AppState,
     user: &User,
@@ -70,11 +59,8 @@ pub(crate) async fn profile_nickname(
     }
 }
 
-/// The third-party-visible attribute claim map shared by id_token
-/// issuance and userinfo (user-attributes, US-UA-004) — the same read, so
-/// the two identity surfaces cannot drift (same pattern as
-/// [`profile_nickname`]). Only `thirdPartyVisible` attributes with values
-/// are included (DEC-user-attributes-006: passive exposure is opt-in).
+/// Shared by id_token issuance and userinfo (US-UA-004) — the same read so the surfaces cannot
+/// drift. Only `thirdPartyVisible` attributes with values enter (DEC-user-attributes-006: passive exposure is opt-in).
 pub(crate) async fn third_party_attribute_claims(
     state: &AppState,
     user: &User,
@@ -89,9 +75,8 @@ pub(crate) async fn third_party_attribute_claims(
         })
 }
 
-/// Assemble the claims and sign the RS256 JWT with the key id in the header
-/// so clients pick the right JWKS entry. Free of I/O by design: the caller
-/// (`token.rs`) fetches the nickname/key/origin/attribute-claim inputs
+/// Signs the RS256 JWT with the key id in the header so clients pick the right JWKS entry.
+/// Free of I/O by design: the caller fetches the nickname/key/origin/attribute inputs
 /// concurrently before the token family is written.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn issue_id_token(
@@ -169,9 +154,7 @@ pub(crate) async fn audit_id_token_issued(
 mod tests {
     use super::*;
 
-    // WHY: email_verified is an identity assertion other systems trust; the
-    // mapping from the account status machine must stay honest — only a
-    // Normal (post-verification) account may report true.
+    // email_verified is an identity assertion other systems trust; only a Normal (post-verification) account may report true.
     #[test]
     fn email_verified_is_true_only_for_normal_status() {
         assert!(email_verified_from_status(&UserStatus::Normal));
@@ -180,14 +163,9 @@ mod tests {
         assert!(!email_verified_from_status(&UserStatus::Deleted));
     }
 
-    // WHY: the flattened attribute map serializes alongside the fixed
-    // claims — a custom attribute named like a fixed claim would emit
-    // duplicate JSON keys in id_token/userinfo, and strict clients reject
-    // that. Declaration-time screening relies on
-    // RESERVED_ATTRIBUTE_NAMES covering every fixed field; the struct
-    // literals below stop compiling when a fixed claim is added, forcing
-    // the reserved list in herald_core::domain::user_attributes to be
-    // revisited instead of leaving the collision to production.
+    // A custom attribute named like a fixed claim would emit duplicate JSON keys (strict clients
+    // reject that). The struct literals stop compiling when a fixed claim is added, forcing the
+    // reserved list to be revisited instead of leaving the collision to production.
     #[test]
     fn fixed_oidc_claims_are_all_reserved_attribute_names() {
         use herald_core::domain::user_attributes::is_reserved_attribute_name;

@@ -1,54 +1,35 @@
-//! Google Play Developer API thin client (design §5.6).
-//!
-//! Six stable endpoints, one method each, all delegating to a shared
-//! `reqwest::Client` and a [`GoogleServiceAccountAuth`] for Bearer auth.
-//! Error responses are normalized to [`IapError::GoogleApi`] carrying the
-//! HTTP status code so the api layer can map 4xx/5xx uniformly.
+//! Thin client over the six Play Developer API endpoints; errors are
+//! normalized to [`IapError::GoogleApi`] carrying the HTTP status so the api
+//! layer can map 4xx/5xx uniformly.
 
 use crate::error::IapError;
 use crate::google::models::{ProductPurchase, SubscriptionPurchaseV2, VoidedPurchasesList};
 use crate::google::service_account::{GoogleServiceAccountAuth, PLAY_DEV_SCOPE};
 use serde::Serialize;
 
-/// Base URL for the Play Developer API v3.
 const PLAY_DEV_BASE: &str =
     "https://androidpublisher.googleapis.com/androidpublisher/v3/applications";
 
-/// Thin Google Play Developer API client.
-///
-/// Construct once per realm; cloning is cheap (everything inside is `Clone`).
-/// Each method takes the caller-supplied `&GoogleServiceAccountAuth` so a
-/// single auth instance can serve multiple clients (e.g. subscription + voided
-/// polling) and share the same cached access token.
+/// Caller-supplied `&GoogleServiceAccountAuth` per call, so one auth instance
+/// (one cached token) can serve multiple clients.
 #[derive(Clone)]
 pub struct GoogleDeveloperClient {
     http: reqwest::Client,
     base: String,
 }
 
-/// Percent-encode a value interpolated into a single outbound URL path
-/// segment. Receipt tokens are free-form caller input: without encoding, a
-/// '/' or '..' rewrites the request path (traversal out of the purchases
-/// subtree), '?' injects query parameters, and '#' truncates — all against
-/// the fixed Google host while carrying the realm's service-account Bearer
-/// token.
-///
-/// A value that IS a lone dot segment ('.' / '..') is rejected instead of
-/// encoded: WHATWG URL parsing folds dot segments — including their `%2E`
-/// spellings — so escaping cannot prevent the fold into a neighboring
-/// resource path, and no real store identifier has that shape (review
-/// 20260919, path_segment dot finding).
+/// Percent-encodes free-form caller input into ONE URL path segment — a raw
+/// '/'/'?'/'#' from a receipt token would rewrite path/query while carrying
+/// the realm's Bearer token. A lone '.'/'..' is rejected: WHATWG URL parsing
+/// folds dot segments (even `%2E`), and no real store identifier has that shape.
 fn path_segment(raw: &str) -> Result<String, IapError> {
     if raw == "." || raw == ".." {
         return Err(IapError::InvalidPathSegment(raw.to_string()));
     }
-    // urlencoding::encode escapes exactly the non-unreserved bytes
-    // (everything but alphanumerics and `-._~`) as uppercase `%XX`.
     Ok(urlencoding::encode(raw).into_owned())
 }
 
 impl GoogleDeveloperClient {
-    /// Build a client over Herald's shared `reqwest::Client` (rustls).
     pub fn new(http: reqwest::Client) -> Self {
         Self {
             http,
@@ -56,7 +37,7 @@ impl GoogleDeveloperClient {
         }
     }
 
-    /// Build a client with a custom base URL (tests pointing at a mock server).
+    /// Custom base URL (tests pointing at a mock server).
     pub fn with_base_url(http: reqwest::Client, base: String) -> Self {
         Self { http, base }
     }
@@ -165,10 +146,7 @@ impl GoogleDeveloperClient {
     }
 
     /// `purchases.voidedpurchases.list` — refund / chargeback polling.
-    ///
-    /// `page_token` is opaque; pass empty string for the first page. The
-    /// caller reads `page_info` / `token_pagination` from the response for the
-    /// next page.
+    /// `page_token` is opaque; pass empty string for the first page.
     pub async fn list_voided_purchases(
         &self,
         auth: &GoogleServiceAccountAuth,
@@ -185,8 +163,6 @@ impl GoogleDeveloperClient {
         decode_response(resp).await
     }
 
-    /// Shared POST-no-body path for acknowledge / consume (both take an empty
-    /// `{}` JSON body and return 204 on success).
     async fn acknowledge_or_consume(
         &self,
         auth: &GoogleServiceAccountAuth,
@@ -213,12 +189,9 @@ impl GoogleDeveloperClient {
     }
 }
 
-/// Empty `{}` JSON body for acknowledge / consume endpoints.
 #[derive(Debug, Serialize)]
 struct EmptyBody;
 
-/// Deserialize a JSON body response, mapping non-success statuses to
-/// [`IapError::GoogleApi`].
 async fn decode_response<T>(resp: reqwest::Response) -> Result<T, IapError>
 where
     T: serde::de::DeserializeOwned,
@@ -236,13 +209,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    //! Google Developer API client tests (design §6.1).
-    //!
-    //! Covers the six endpoints' serde tolerance (`#[serde(default)]` swallows
-    //! unknown fields and tolerates missing fields) and the HTTP error-status →
-    //! [`IapError::GoogleApi`] mapping. The service-account JWT grant is
-    //! stubbed by mounting a `/token` mock returning a long-TTL access token,
-    //! so the client tests focus on the Developer API surface.
+    //! Covers serde tolerance (`#[serde(default)]`) and error-status → [`IapError::GoogleApi`]
+    //! mapping; the service-account JWT grant is stubbed by a `/token` mock.
 
     use super::*;
     use crate::google::service_account::GoogleServiceAccountAuth;
@@ -252,8 +220,7 @@ mod tests {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// Generate a throwaway 2048-bit RSA private key in PKCS#1 PEM form for the
-    /// service-account JWT grant stub.
+    /// Throwaway RSA private key (PKCS#1 PEM) for the JWT grant stub.
     fn fresh_rsa_pem() -> Vec<u8> {
         let mut rng = OsRng;
         let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate RSA keypair");
@@ -263,8 +230,7 @@ mod tests {
             .to_vec()
     }
 
-    /// Mount a permissive `/token` stub returning a long-TTL access token so
-    /// the developer client's bearer-auth flow succeeds against the mock.
+    /// Permissive `/token` stub returning a long-TTL access token.
     async fn mount_token_stub(server: &MockServer) {
         Mock::given(method("POST"))
             .and(path("/token"))
@@ -289,10 +255,8 @@ mod tests {
         let server = MockServer::start().await;
         mount_token_stub(&server).await;
 
-        // Response carries several unknown / future fields
-        // (`unknownFutureField`, `pausedStateContext`) and omits some declared
-        // optional fields. `#[serde(default)]` must keep the parse succeeding
-        // and surface the declared fields we care about.
+        // Fixture carries unknown fields and omits optional ones; `#[serde(default)]`
+        // must keep the parse succeeding.
         Mock::given(method("GET"))
             .and(path(
                 "/com.herald.app/purchases/subscriptionsv2/tokens/purchase-token-1",
@@ -475,9 +439,7 @@ mod tests {
         let server = MockServer::start().await;
         mount_token_stub(&server).await;
 
-        // The mock matches the `token=page-2` query param, proving the client
-        // forwards the page token; the response carries unknown fields that
-        // `#[serde(default)]` must swallow.
+        // Mock matches `token=page-2`, proving the page token is forwarded.
         Mock::given(method("GET"))
             .and(path("/com.herald.app/purchases/voidedpurchases"))
             .and(query_param("token", "page-2"))
@@ -531,9 +493,6 @@ mod tests {
 
     #[tokio::test]
     async fn developer_api_maps_4xx_error_to_google_api_with_status_and_body() {
-        // Error mapping: a 400 from the Developer API must surface as
-        // IapError::GoogleApi { status: 400, body } so the api layer can map
-        // 4xx uniformly. Covers the "invalid purchase token" failure mode.
         let server = MockServer::start().await;
         mount_token_stub(&server).await;
 
@@ -571,8 +530,6 @@ mod tests {
 
     #[tokio::test]
     async fn developer_api_maps_5xx_error_to_google_api_with_status() {
-        // Error mapping: a 503 (transient backend) must surface as
-        // IapError::GoogleApi { status: 503, .. } so callers can retry.
         let server = MockServer::start().await;
         mount_token_stub(&server).await;
 
@@ -601,22 +558,16 @@ mod tests {
         );
     }
 
-    // Intent (audit run-1: unencoded-purchase-token-interpolation-into-
-    // google-api-url-path): the receipt token is free-form caller input sent
-    // to this client before any provider validation. A token carrying
-    // '/', '..', '?' or '#' must not rewrite the outbound request path/query
-    // — it must travel percent-encoded inside ONE path segment. The mock
-    // asserts the exact encoded path is hit; old code produced
-    // /com.herald.app/purchases/products/p/tokens/a/b (path traversal), and
-    // wiremock's mock (registered on the encoded path) would not match.
+    // Regression (audit: unencoded-purchase-token-interpolation): a token with
+    // '/', '..', '?' or '#' must travel percent-encoded inside ONE path segment,
+    // never rewrite the outbound path/query.
     #[tokio::test]
     async fn hostile_receipt_token_stays_encoded_in_one_path_segment() {
         let server = MockServer::start().await;
         mount_token_stub(&server).await;
 
-        // Permissive stub: assert on the recorded wire path below rather than
-        // a fixed matcher (the url crate normalizes %-encodings of unreserved
-        // chars like '.' back to raw, so an exact-path matcher is brittle).
+        // Permissive stub: assert the recorded wire path below — the url crate
+        // normalizes %-encodings of unreserved chars, so an exact-path matcher is brittle.
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 serde_json::json!({ "consumptionState": 0, "acknowledgementState": 0 }),
@@ -638,10 +589,7 @@ mod tests {
             .expect("request must succeed against the permissive stub");
         assert_eq!(product.consumption_state, Some(0));
 
-        // The wire path carries the hostile token percent-encoded inside ONE
-        // segment: every '/' stays %2F (no traversal out of the purchases
-        // subtree), '?' stays %3F, '#' stays %23. Old code sent /a/b?c#d..
-        // raw: extra path segments plus an injected (empty) query.
+        // Every '/' stays %2F (no traversal), '?' %3F, '#' %23.
         let requests = server.received_requests().await.unwrap();
         let api_request = requests
             .iter()
@@ -667,13 +615,8 @@ mod tests {
         );
     }
 
-    // Intent (review 20260919, path_segment dot finding): a value that is a
-    // lone dot segment cannot be ADDRESSED safely at all — WHATWG URL
-    // parsing folds '.', '..' and even their '%2E' spellings into a
-    // neighboring resource path, so the old pass-through '.' let a crafted
-    // token hit e.g. /purchases/products/{product}/tokens (the collection)
-    // instead of the token resource. No real store identifier has that
-    // shape: reject.
+    // Regression (review 20260919, dot segment): a lone '.' would fold into a
+    // neighboring path (e.g. the collection) instead of the token resource.
     #[test]
     fn lone_dot_segments_are_rejected_not_encoded() {
         assert!(matches!(
@@ -686,8 +629,7 @@ mod tests {
         ));
         // Dots INSIDE a longer identifier are fine (package/product names).
         assert_eq!(path_segment("com.herald.app").unwrap(), "com.herald.app");
-        // A %2e-looking input is double-escaped and stays one literal
-        // segment (not a dot segment on the wire).
+        // %2e-looking input is double-escaped and stays one literal segment.
         assert_eq!(path_segment("%2e%2e").unwrap(), "%252e%252e");
     }
 }

@@ -1,7 +1,3 @@
-// Client App Management API for Third-Party Integration
-//
-// Allows third-party apps to manage client apps within a realm using API Key authentication.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -22,10 +18,6 @@ use uuid::Uuid;
 use crate::authz::{require_principal_permission, require_realm_membership};
 use crate::client_app_scope::{ensure_client_app_scope, is_admin_api_key};
 
-// ============================================================================
-// Request DTOs
-// ============================================================================
-
 /// Request body for creating a client app via the ext API
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -37,10 +29,6 @@ pub struct CreateClientAppExtRequest {
     /// When enabled, redirect_uris may be empty (device flow has no callback).
     pub device_code_grant_enabled: Option<bool>,
 }
-
-// ============================================================================
-// Response DTOs
-// ============================================================================
 
 /// Client app detail response for create/get endpoints
 #[derive(Debug, Serialize, ToSchema)]
@@ -73,10 +61,6 @@ pub struct ClientAppListItem {
 pub struct ClientAppListResponse {
     pub client_apps: Vec<ClientAppListItem>,
 }
-
-// ============================================================================
-// Handlers
-// ============================================================================
 
 /// Create a new client app in a realm
 ///
@@ -111,19 +95,14 @@ pub async fn create_client_app(
     Path(realm_id): Path<String>,
     Json(req): Json<CreateClientAppExtRequest>,
 ) -> Response {
-    // 1. Authorization: requires clients.manage in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "clients", "manage").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "client app creation") {
         return resp.into_response();
     }
-
-    // 3. Validate input
     if req.name.is_empty() {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
@@ -133,11 +112,7 @@ pub async fn create_client_app(
         name = %req.name,
         "Client app creation requested via ext API"
     );
-
-    // 4. Generate client_id using UUID v7
     let client_id = Uuid::now_v7().to_string();
-
-    // 5. Build domain request
     let create_req = CreateClientAppRequest {
         realm_id: realm_id.clone(),
         client_id,
@@ -155,8 +130,6 @@ pub async fn create_client_app(
         turnstile_site_key: None,
         turnstile_secret_key: None,
     };
-
-    // 6. Call domain service
     match state
         .service
         .client_service()
@@ -210,14 +183,11 @@ pub async fn list_client_apps(
     Extension(identity): Extension<Identity>,
     Path(realm_id): Path<String>,
 ) -> Response {
-    // 1. Authorization: requires clients.view in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "clients", "view").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "client app list") {
         return resp.into_response();
     }
@@ -226,8 +196,6 @@ pub async fn list_client_apps(
         realm_id = %realm_id,
         "Client app list requested via ext API"
     );
-
-    // 3. Call domain service
     match state
         .service
         .client_service()
@@ -297,19 +265,14 @@ pub async fn get_client_app(
     Extension(identity): Extension<Identity>,
     Path((realm_id, client_app_id)): Path<(String, String)>,
 ) -> Response {
-    // 1. Authorization: requires clients.view in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "clients", "view").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "client app access") {
         return resp.into_response();
     }
-
-    // 3. Parse client app ID
     let client_app_uuid = match Uuid::parse_str(&client_app_id) {
         Ok(uuid) => uuid,
         Err(_) => {
@@ -326,8 +289,6 @@ pub async fn get_client_app(
         client_app_id = %client_app_uuid,
         "Client app detail requested via ext API"
     );
-
-    // 4. Call domain service
     match state
         .service
         .client_service()
@@ -341,12 +302,8 @@ pub async fn get_client_app(
             );
             Json(client_app_to_response(client_app, false)).into_response()
         }
-        // Cross-realm rows must be indistinguishable from unknown ids on the
-        // ext surface: the domain's post-fetch realm check answers Forbidden
-        // ("client belongs to a different realm") while an unknown id answers
-        // 404, and the 403/404 split is a cross-tenant existence oracle
-        // (audit run-2: cross-realm-existence-oracle-fetch-then-realm-check).
-        // Collapsed here — the admin surface keeps its distinct 403.
+        // The 403/404 split is a cross-tenant existence oracle; collapsed to
+        // 404 here (the admin surface keeps its distinct 403).
         Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound)
         | Err(herald_core::domain::common::entities::app_errors::CoreError::Forbidden(_)) => {
             json_error(StatusCode::NOT_FOUND, ErrorCode::ClientAppNotFound)
@@ -357,10 +314,6 @@ pub async fn get_client_app(
         }
     }
 }
-
-// ============================================================================
-// Mappers
-// ============================================================================
 
 /// Map ClientApp to ClientAppInfoResponse
 fn client_app_to_response(

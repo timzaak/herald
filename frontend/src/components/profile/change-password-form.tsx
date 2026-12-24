@@ -23,8 +23,7 @@ export function ChangePasswordForm() {
 
   const { isSubmitting, mutate } = useFormMutation({
     mutationFn: async (data: ChangePasswordFormData) => {
-      // High-risk op (change_password): obtain a single-use reauth ticket using
-      // the user's current password, then submit the change with it.
+      // High-risk op: single-use reauth ticket from the current password, then submit the change with it.
       const reauthToken = await obtainReauthToken('change_password', data.oldPass)
       return changeUserPassword({
         body: { ...data, reauthToken },

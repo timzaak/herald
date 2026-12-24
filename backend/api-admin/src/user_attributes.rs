@@ -1,11 +1,4 @@
-// User-attribute definition management face (user-attributes, US-UA-001):
-// '/api/user-attributes' — list/create/update/delete of realm-level
-// attribute declarations. Settings-face permissions (settings.view /
-// settings.manage), single-file router + DTO (webhooks.rs precedent).
-// The value surfaces live in admin_users/attributes.rs (admin),
-// api-ext/src/user.rs (ext) and api's user/profile_attributes.rs (self);
-// all of them share the domain service and the ApiError::from
-// UserAttributeError mapping in api-base.
+// US-UA-001
 
 use axum::{
     Json,

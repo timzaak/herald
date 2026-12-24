@@ -1,17 +1,6 @@
-// =============================================================================
-// WeChat Pay v3 callback forging helpers
-// =============================================================================
-//
-// Builds cryptographically-valid WeChat Pay v3 payment-result notifications
-// for the `POST /api/third/pay/{realmId}/wechat/webhooks` scenario tests
-// (`api-billing/src/wechat_webhook_handlers.rs`).
-//
-// Trust model in tests: the realm's `platform_public_key` realm_config override
-// is seeded with the public half of `platform_key()`, and the callback request
-// signature is produced with its private half — so the handler's real
-// `verify_callback_signature` path verifies end-to-end without any network /
-// real-WeChat-certificate dependency. The `resource` ciphertext is produced with
-// the realm's APIv3 Key via the same AES-256-GCM scheme the handler decrypts.
+// Trust model: `platform_public_key` is seeded with the public half of
+// `platform_key()`, callbacks signed with its private half — the handler's
+// real verify path runs offline; resource ciphertext matches its AES-GCM.
 
 #![allow(dead_code)]
 
@@ -27,8 +16,6 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::sync::OnceLock;
 
-/// A generated RSA-2048 keypair standing in for the WeChat platform signing
-/// key during tests. Held behind a `OnceLock` so keygen runs once per process.
 pub struct WechatPlatformKey {
     private: RsaPrivateKey,
     pub public_key_pem: String,
@@ -49,9 +36,8 @@ impl WechatPlatformKey {
         }
     }
 
-    /// Sign the canonical callback message (`{timestamp}\n{nonce}\n{body}\n`)
-    /// with the platform private key (RSA-SHA256), base64-encoded — matches
-    /// what the handler's `verify_callback_signature` checks.
+    /// Canonical message matches what the handler's `verify_callback_signature`
+    /// checks.
     pub fn sign_callback(&self, timestamp: &str, nonce: &str, body: &str) -> String {
         let message = format!("{timestamp}\n{nonce}\n{body}\n");
         let digest = Sha256::digest(message.as_bytes());
@@ -65,25 +51,18 @@ impl WechatPlatformKey {
 
 static PLATFORM_KEY: OnceLock<WechatPlatformKey> = OnceLock::new();
 
-/// The shared test platform keypair. Its public PEM is the value seeded into
-/// the realm's `platform_public_key` override; callbacks are signed with the
-/// private half.
 pub fn platform_key() -> &'static WechatPlatformKey {
     PLATFORM_KEY.get_or_init(WechatPlatformKey::generate)
 }
 
-/// Seed all `config_type='wechat'` rows for a realm. The platform public-key
-/// override is set to `platform_key().public_key_pem` so callback verification
-/// works without a real WeChat certificate download.
 pub async fn insert_wechat_realm_config(pool: &PgPool, realm_id: &str) {
     let notify_url = format!("https://example.com/api/third/pay/{realm_id}/wechat/webhooks");
     let public_key = platform_key().public_key_pem.clone();
     let rows: [(&str, String, bool); 7] = [
         ("app_id", "wxtestappid".to_string(), false),
         ("mch_id", "1230000109".to_string(), false),
-        // The webhook path never uses the merchant private key (it verifies
-        // with the platform key and decrypts with the APIv3 key), so a
-        // non-empty placeholder satisfies `WechatPayClient::new`.
+        // Webhook path never uses the merchant private key; a placeholder
+        // satisfies `WechatPayClient::new`.
         (
             "private_key",
             "-----BEGIN PRIVATE KEY-----\nunused-in-webhook-path\n-----END PRIVATE KEY-----"
@@ -116,16 +95,12 @@ pub async fn insert_wechat_realm_config(pool: &PgPool, realm_id: &str) {
     }
 }
 
-/// APIv3 Key used by `insert_wechat_realm_config` (tests decrypt with the same).
 pub const TEST_V3_KEY: &str = "0123456789abcdef0123456789abcdef";
 
-/// The serial number identifying the test platform cert, sent in the
-/// `Wechatpay-Serial` header (ignored by the handler when the override is set).
+/// Sent as `Wechatpay-Serial`; ignored by the handler when the key override is set.
 pub const TEST_SERIAL: &str = "platform-serial-test";
 
-/// Encrypt `plaintext` with AES-256-GCM (APIv3 Key, 12-byte nonce, AAD =
-/// `associated_data`) and return the base64 ciphertext — the inverse of the
-/// handler's `decrypt_aes_gcm`.
+/// Inverse of the handler's `decrypt_aes_gcm`.
 pub fn encrypt_resource(
     plaintext: &str,
     associated_data: &str,
@@ -145,8 +120,7 @@ pub fn encrypt_resource(
     STANDARD.encode(ct)
 }
 
-/// Build a WeChat v3 notification body whose decrypted `resource` carries the
-/// given payment outcome. `amount_total` is in fen (cents).
+/// `amount_total` is in fen (cents).
 pub fn build_notification(
     event_id: &str,
     out_trade_no: &str,
@@ -179,9 +153,7 @@ pub fn build_notification(
     .to_string()
 }
 
-/// Build the canonical callback message and sign it with the test platform key.
-/// Returns `(timestamp, nonce, signature)`. The timestamp is the current wall
-/// clock so the callback passes the handler's replay window.
+/// Timestamp is the current wall clock so the callback passes the replay window.
 pub fn sign_signed_headers(body: &str) -> (String, String, String) {
     let timestamp = chrono::Utc::now().timestamp().to_string();
     let nonce = "nonce-abc".to_string();
@@ -189,8 +161,6 @@ pub fn sign_signed_headers(body: &str) -> (String, String, String) {
     (timestamp, nonce, signature)
 }
 
-/// Build a `platform_private_key`-signed POST request, or an UNSIGNED one when
-/// `signed = false` (to exercise the signature-rejection path).
 pub fn wechat_webhook_request(
     realm_id: &str,
     body: String,

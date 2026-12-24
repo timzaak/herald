@@ -38,9 +38,7 @@ interface EmailConfigFormProps {
   disabled?: boolean
   emailStatus?: EmailStatusResponse | null
   emailStatusError?: string | null
-  // Email-OTP login config is gated on the email channel above being
-  // configured: the OTP switches stay disabled until `emailStatus.configured`
-  // is true. Passed through from the settings page.
+  // Email-OTP switches stay disabled until the email channel is configured (emailStatus.configured).
   emailOtpInitialConfig?: EmailOtpConfigFormValues
   onSaveEmailOtp?: (config: EmailOtpConfigFormValues) => Promise<void>
 }
@@ -80,11 +78,6 @@ export function EmailConfigForm({
 
   const provider = useStore(form.store, (state) => state.values.provider)
 
-  // Email-OTP login depends on the email channel being configured. When it
-  // isn't, the switches are disabled and the reason is shown as a tooltip on
-  // each switch (mirrors the `emailConfigured` pattern in
-  // registration-config-form). The dependency re-evaluates live because
-  // `emailStatus` is invalidated on email save.
   const emailConfigured = emailStatus?.configured ?? false
   const emailOtpDisabled = disabled || !emailConfigured
   const emailOtpSwitchTooltip = emailConfigured

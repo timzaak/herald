@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use super::event_types::{ActorType, AuditAction, AuditCategory, AuditResult, AuditTargetType};
 
-/// A persisted audit event record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
     pub id: Uuid,
@@ -25,7 +24,6 @@ pub struct AuditEvent {
     pub created_at: DateTime<Utc>,
 }
 
-/// Data needed to create a new audit event (without id and created_at).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewAuditEvent {
     pub realm_id: String,
@@ -44,7 +42,6 @@ pub struct NewAuditEvent {
     pub trace_id: Option<String>,
 }
 
-/// Filters for querying audit events with pagination.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEventFilters {
     pub category: Option<AuditCategory>,
@@ -76,7 +73,6 @@ impl Default for AuditEventFilters {
     }
 }
 
-/// A paginated list of audit events.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaginatedAuditEvents {
     pub items: Vec<AuditEvent>,

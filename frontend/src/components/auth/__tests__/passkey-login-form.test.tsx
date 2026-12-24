@@ -13,17 +13,9 @@ import type {
   LegalAgreementSummary,
 } from '@/lib/api-generated'
 
-/**
- * Passkey first-factor login form (FE-D04). MSW serves the begin-options and
- * verify endpoints; navigator.credentials + window.PublicKeyCredential are
- * stubbed. The form mounts and immediately arms the conditional (autofill) UI,
- * then exposes an explicit "Use Passkey" button that re-arms with mediation
- * 'optional'. Consent interlock re-checks after every verify.
- */
+// MSW serves begin/verify endpoints; navigator.credentials + PublicKeyCredential stubbed.
 
-// The re-consent view renders <Link> (from @tanstack/react-router) via
-// AgreementLinks; without a RouterProvider the router's <Link> throws. Stub a
-// minimal <Link> (matches the pattern used by totp-consent.test.tsx).
+// <Link> throws without a RouterProvider; stub a minimal one (totp-consent pattern).
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')
@@ -96,11 +88,7 @@ function makeAgreementSummary(
   }
 }
 
-/**
- * Success body per the real backend contract (DEC-js-sdk-011): passkey verify
- * answers 200 with a `BrowserTokenResponse`; the SDK applies the token set and
- * the form surfaces completion via `onSuccess`.
- */
+// Real backend contract (DEC-js-sdk-011): verify answers 200 with BrowserTokenResponse.
 function makeSuccessResponse(): BrowserTokenResponse {
   return {
     accessToken: 'at-passkey-1fa',
@@ -170,13 +158,11 @@ describe('PasskeyLoginForm (first factor)', () => {
     verifyResponse = makeSuccessResponse()
     verifyBodies = []
     getMock = vi.fn()
-    // Token state lives in the Herald SDK client now — reset it between cases.
+    // Token state lives in the Herald SDK client — reset between cases.
     getActiveHeraldClient()?.tokens.clear()
 
     stubWebAuthnSupport(true)
-    // Both the conditional UI and the explicit button call navigator.credentials.get.
-    // The conditional call is best-effort; we let it return null (pending) so the
-    // explicit button path is exercised by tests.
+    // Conditional UI call is best-effort; left pending (null) so the explicit button path is exercised.
     getMock.mockResolvedValue(null)
     vi.stubGlobal('navigator', {
       credentials: { get: getMock, create: vi.fn() },
@@ -208,7 +194,6 @@ describe('PasskeyLoginForm (first factor)', () => {
     it('GIVEN browser supports WebAuthn and realm exposes passkey WHEN mounting THEN should render the login button', async () => {
       renderForm()
 
-      // Options resolve → button becomes enabled.
       await screen.findByTestId('passkey-login-button')
       expect(screen.getByTestId('passkey-login-form')).toBeInTheDocument()
     })
@@ -231,22 +216,19 @@ describe('PasskeyLoginForm (first factor)', () => {
       await waitFor(() => {
         expect(onUnavailable).toHaveBeenCalledTimes(1)
       })
-      // No error surfaces — the password form remains usable.
       expect(screen.queryByTestId('passkey-verification-error')).not.toBeInTheDocument()
     })
   })
 
   describe('explicit Use Passkey flow', () => {
     it('GIVEN user clicks Use Passkey WHEN credential selected THEN should GET credential + POST verify with authToken + assertion', async () => {
-      // Keep the conditional (autofill) UI pending (null) so the ONLY verify
-      // comes from the explicit button click — isolates the click path.
+      // Conditional UI left pending so the only verify comes from the explicit click.
       getMock.mockResolvedValueOnce(null)
       getMock.mockResolvedValueOnce(makeMockAssertionCredential())
       const onSuccess = vi.fn()
       renderForm({ onSuccess })
 
-      // Wait for the begin challenge to load (conditional UI arms → getMock is
-      // called) so the explicit button is enabled before clicking.
+      // Wait for the begin challenge to load so the explicit button is enabled.
       await waitFor(() => {
         expect(getMock).toHaveBeenCalledTimes(1)
       })
@@ -258,7 +240,6 @@ describe('PasskeyLoginForm (first factor)', () => {
       await waitFor(() => {
         expect(onSuccess).toHaveBeenCalledTimes(1)
       })
-      // The success branch applied the issued token set inside the Herald SDK.
       expect(getActiveHeraldClient()?.tokens.getAccessToken()).toBe('at-passkey-1fa')
       expect(getActiveHeraldClient()?.storage.getRefreshToken()).toBe('rt-passkey-1fa')
 
@@ -295,14 +276,11 @@ describe('PasskeyLoginForm (first factor)', () => {
       await waitFor(() => {
         expect(getMock).toHaveBeenCalled()
       })
-      // No verification error surfaced for a user-initiated dismissal.
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(screen.queryByTestId('passkey-verification-error')).not.toBeInTheDocument()
     })
 
     it('GIVEN conditional UI is armed on mount WHEN it stays pending (null) THEN should not throw', async () => {
-      // Default getMock resolves null (pending conditional UI). Just assert the
-      // mount + begin does not error and the button remains available.
       renderForm()
       await screen.findByTestId('passkey-login-button')
       expect(screen.queryByTestId('passkey-verification-error')).not.toBeInTheDocument()
@@ -314,14 +292,12 @@ describe('PasskeyLoginForm (first factor)', () => {
       verifyResponse = makeConsentRequiredResponse([
         makeAgreementSummary('terms_of_service', 'tos-v2', 2),
       ])
-      // Keep the conditional (autofill) UI pending (null) so only the explicit
-      // button click resolves a credential — isolates the consent path.
+      // Conditional UI left pending so the only verify comes from the explicit click.
       getMock.mockResolvedValueOnce(null)
       getMock.mockResolvedValueOnce(makeMockAssertionCredential())
       renderForm()
 
-      // Wait for the begin challenge to load (conditional UI arms → getMock is
-      // called) so the explicit button is enabled before clicking.
+      // Wait for the begin challenge to load so the explicit button is enabled.
       await waitFor(() => {
         expect(getMock).toHaveBeenCalledTimes(1)
       })
@@ -337,7 +313,6 @@ describe('PasskeyLoginForm (first factor)', () => {
     })
 
     it('GIVEN user agrees to re-consent WHEN retrying THEN should replay the assertion with agreements and call onSuccess', async () => {
-      // First verify → consent required; second verify → success.
       let verifyCall = 0
       server.use(
         http.post(`${API_BASE_URL}/api/auth/:realmId/login/passkey/verify`, async ({ request }) => {
@@ -350,15 +325,13 @@ describe('PasskeyLoginForm (first factor)', () => {
           return HttpResponse.json(body)
         })
       )
-      // Keep the conditional (autofill) UI pending (null) so only the explicit
-      // button click resolves a credential — isolates the consent path.
+      // Conditional UI left pending so the only verify comes from the explicit click.
       getMock.mockResolvedValueOnce(null)
       getMock.mockResolvedValueOnce(makeMockAssertionCredential())
       const onSuccess = vi.fn()
       renderForm({ onSuccess })
 
-      // Wait for the begin challenge to load (conditional UI arms → getMock is
-      // called) so the explicit button is enabled before clicking.
+      // Wait for the begin challenge to load so the explicit button is enabled.
       await waitFor(() => {
         expect(getMock).toHaveBeenCalledTimes(1)
       })
@@ -370,7 +343,6 @@ describe('PasskeyLoginForm (first factor)', () => {
       await waitFor(() => {
         expect(onSuccess).toHaveBeenCalledTimes(1)
       })
-      // The post-consent success applied the token set inside the Herald SDK.
       expect(getActiveHeraldClient()?.tokens.getAccessToken()).toBe('at-passkey-1fa')
 
       // Second verify must carry the agreements array.

@@ -1,14 +1,4 @@
-// =============================================================================
-// Invoice PDF Endpoint Scenario Tests
-// =============================================================================
-//
-// Tests for PDF download endpoints: admin download, user download, status
-// validation, content-type, content-disposition, and access control.
-//
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-IV-009 (PDF Download) -- all acceptance criteria
-//
-// =============================================================================
+// US-IV-009
 
 #[cfg(test)]
 mod tests {
@@ -26,13 +16,12 @@ mod tests {
 
     use SchemaTestContext as InvoiceTestContext;
 
-    // Helper: parse response body to JSON
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // Helper: create a test account row (invoice FK target)
+    // Invoice rows need an account row as FK target.
     async fn ensure_test_account(ctx: &InvoiceTestContext, realm_id: &str) -> Uuid {
         let account_id = Uuid::now_v7();
         sqlx::query(
@@ -50,7 +39,6 @@ mod tests {
         account_id
     }
 
-    /// Helper: create a draft invoice via API, return the full response JSON
     async fn create_draft_invoice(
         app: &axum::Router,
         token: &str,
@@ -91,8 +79,6 @@ mod tests {
         parse_body(response.into_body()).await
     }
 
-    /// Create a regular user session (no admin role).
-    /// Returns (token, user_id).
     async fn create_regular_user_session(ctx: &InvoiceTestContext, email: &str) -> (String, Uuid) {
         let (token, user_id_str) =
             crate::tests::helpers::create_admin_session_with_user(ctx, email, 1800).await;
@@ -100,8 +86,6 @@ mod tests {
         (token, user_id)
     }
 
-    /// Create a user_application invoice directly in the DB and issue it.
-    /// Returns the invoice ID.
     async fn create_issued_invoice_for_user(
         ctx: &InvoiceTestContext,
         realm_id: &str,
@@ -148,7 +132,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Insert a line item
         sqlx::query(
             "INSERT INTO invoice_line_item (id, invoice_id, sort_order, name, quantity, unit_price, subtotal)
              VALUES ($1, $2, 1, 'Service Fee', '1', 10000, 10000)",
@@ -159,7 +142,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Insert history record
         sqlx::query(
             "INSERT INTO invoice_history (id, invoice_id, event_type, actor_user_id, actor_type, changes, created_at)
              VALUES ($1, $2, 'issued', $3, 'user', '{\"field\":\"status\",\"from\":\"draft\",\"to\":\"issued\"}', NOW())",
@@ -174,17 +156,7 @@ mod tests {
         invoice_id
     }
 
-    // =========================================================================
-    // Admin PDF Download Tests
-    // =========================================================================
-
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 -- admin download issued invoice returns application/pdf
-    //
-    // Given: An admin with billing.view permission and an issued invoice
-    // When: GET /api/bill/invoices/{invoiceId}/pdf
-    // Then: Returns 200 with Content-Type: application/pdf
-
+    // US-IV-009 — admin downloads an issued invoice → 200 application/pdf.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_admin_download_issued_invoice_pdf(ctx: &mut InvoiceTestContext) {
@@ -194,7 +166,6 @@ mod tests {
             setup_billing_admin_session(ctx, "invoice-pdf-admin-issued@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create and issue an invoice
         let line_items = vec![json!({
             "name": "Service Fee",
             "quantity": "1",
@@ -213,7 +184,6 @@ mod tests {
 
         let invoice_id = inv["id"].as_str().unwrap();
 
-        // Issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -229,7 +199,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Download the PDF
         let pdf_response = app
             .clone()
             .oneshot(
@@ -245,7 +214,6 @@ mod tests {
 
         assert_eq!(pdf_response.status(), StatusCode::OK);
 
-        // Verify Content-Type
         let content_type = pdf_response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -258,7 +226,6 @@ mod tests {
             content_type
         );
 
-        // Verify body starts with %PDF
         let body_bytes = axum::body::to_bytes(pdf_response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -266,13 +233,7 @@ mod tests {
         assert_eq!(&body_bytes[0..4], b"%PDF", "PDF body must start with %PDF");
     }
 
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 -- draft invoice PDF download returns 409
-    //
-    // Given: An admin with billing.view permission and a draft invoice
-    // When: GET /api/bill/invoices/{invoiceId}/pdf
-    // Then: Returns 409 Conflict
-
+    // US-IV-009 — draft invoice → 409.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_admin_download_draft_invoice_pdf_rejected(ctx: &mut InvoiceTestContext) {
@@ -301,7 +262,6 @@ mod tests {
         let invoice_id = inv["id"].as_str().unwrap();
         assert_eq!(inv["status"], "draft");
 
-        // Try to download PDF for a draft invoice
         let pdf_response = app
             .clone()
             .oneshot(
@@ -322,13 +282,7 @@ mod tests {
         );
     }
 
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 -- Content-Disposition has correct filename format
-    //
-    // Given: An admin and an issued invoice with number INV-YYYY-NNNN
-    // When: GET /api/bill/invoices/{invoiceId}/pdf
-    // Then: Content-Disposition header contains "attachment; filename=\"INV-YYYY-NNNN.pdf\""
-
+    // US-IV-009 — Content-Disposition must be `attachment; filename="INV-YYYY-NNNN.pdf"`.
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_pdf_content_disposition_filename(ctx: &mut InvoiceTestContext) {
@@ -357,7 +311,6 @@ mod tests {
         let invoice_id = inv["id"].as_str().unwrap();
         let invoice_number = inv["invoiceNumber"].as_str().unwrap();
 
-        // Issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -373,7 +326,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Download PDF and check Content-Disposition
         let pdf_response = app
             .clone()
             .oneshot(
@@ -403,31 +355,17 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // User PDF Download Tests
-    // =========================================================================
-
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 -- user downloads own issued invoice PDF
-    //
-    // Given: A regular user with an issued invoice they own
-    // When: GET /api/bill/my/invoices/{invoiceId}/pdf
-    // Then: Returns 200 with Content-Type: application/pdf
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_user_download_own_invoice_pdf(ctx: &mut InvoiceTestContext) {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Create a regular user
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-pdf-user-own@test.com").await;
 
-        // Create an issued invoice belonging to this user
         let invoice_id = create_issued_invoice_for_user(ctx, &realm_id, user_id).await;
 
-        // User downloads their own PDF
         let pdf_response = app
             .clone()
             .oneshot(
@@ -455,7 +393,6 @@ mod tests {
             content_type
         );
 
-        // Verify body is a valid PDF
         let body_bytes = axum::body::to_bytes(pdf_response.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -463,29 +400,19 @@ mod tests {
         assert_eq!(&body_bytes[0..4], b"%PDF", "PDF body must start with %PDF");
     }
 
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 -- user cannot download other users' invoice PDF
-    //
-    // Given: User A and User B, User B has an issued invoice
-    // When: User A calls GET /api/bill/my/invoices/{user_b_invoice_id}/pdf
-    // Then: Returns 403 Forbidden
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_user_download_others_invoice_pdf_rejected(ctx: &mut InvoiceTestContext) {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Create two regular users
         let (user_a_token, _user_a_id) =
             create_regular_user_session(ctx, "invoice-pdf-user-a@test.com").await;
         let (_user_b_token, user_b_id) =
             create_regular_user_session(ctx, "invoice-pdf-user-b@test.com").await;
 
-        // Create an issued invoice for User B
         let invoice_id = create_issued_invoice_for_user(ctx, &realm_id, user_b_id).await;
 
-        // User A tries to download User B's invoice PDF
         let pdf_response = app
             .clone()
             .oneshot(
@@ -506,13 +433,6 @@ mod tests {
         );
     }
 
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-009 -- user tries to download their own draft invoice PDF
-    //
-    // Given: A regular user with a draft invoice they own
-    // When: GET /api/bill/my/invoices/{invoiceId}/pdf
-    // Then: Returns 409 Conflict
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_user_download_own_draft_invoice_pdf_rejected(ctx: &mut InvoiceTestContext) {
@@ -522,7 +442,6 @@ mod tests {
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-pdf-user-draft@test.com").await;
 
-        // Create a draft invoice directly in the DB
         let invoice_id = Uuid::now_v7();
         let year = chrono::Utc::now().year();
         let seq: i64 = sqlx::query_scalar(
@@ -563,7 +482,6 @@ mod tests {
         .await
         .unwrap();
 
-        // User tries to download PDF for their draft invoice
         let pdf_response = app
             .clone()
             .oneshot(

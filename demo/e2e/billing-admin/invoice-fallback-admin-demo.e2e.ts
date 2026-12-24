@@ -1,23 +1,4 @@
-/**
- * Invoice Fallback Admin Demo Tests
- *
- * User Stories:
- * - US-IF-001: Configure invoice policy (provider_first/manual_only/none)
- *   and per-provider external invoice capability toggle
- * - US-IF-004: Admin views external provider invoices with provider column,
- *   provider filter, and readonly actions
- *
- * User Stories: docs/user-stories/billing/invoice-fallback.md
- *
- * Coverage gaps (accepted, better suited for backend integration tests):
- * - US-IF-001 Scenario 4: Creem MoR override protection
- * - US-IF-001 Scenario 5: Unconfigured provider hidden from policy config
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- * - Logs are saved to demo/test-results/console-logs/
- */
+// US-IF-001 / US-IF-004
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN } from '../helpers/auth'
@@ -38,10 +19,6 @@ import {
   verifyNoProviderBannerInDetail,
 } from './helpers/invoice-fallback-helpers'
 
-/**
- * Compute a future due date string (ISO format YYYY-MM-DD).
- * Returns a date 30 days from now.
- */
 function futureDueDate(): string {
   const d = new Date()
   d.setDate(d.getDate() + 30)
@@ -49,7 +26,6 @@ function futureDueDate(): string {
 }
 
 test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
-  // Verify test environment before each test
   test.beforeEach(async ({ page }) => {
     await verifyTestEnvironment(page, {
       requiredRealms: [DEMO_ADMIN.realmId],
@@ -57,17 +33,12 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
     })
   })
 
-  // Single test.afterEach for cleanup
   test.afterEach(async ({ page, testStartTime }) => {
     await cleanupTestData(page, DEMO_ADMIN.realmId, {
       keepUsers: [DEMO_ADMIN.email],
       timestamp: testStartTime,
     })
   })
-
-  // ============================================================================
-  // User Story US-IF-001: Invoice Policy Configuration
-  // ============================================================================
 
   test.describe('US-IF-001: Invoice Policy Configuration', () => {
     test('should open policy config dialog and display policy options', async ({
@@ -137,17 +108,13 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
       await test.step('And: settings persist after re-opening', async () => {
         await openPolicyConfigDialog(page)
 
-        // Verify Stripe switch is checked
         const stripeSwitch = page.getByTestId('invoice-policy-stripe-switch')
         await expect(stripeSwitch).toBeVisible()
         await expect(stripeSwitch).toBeChecked()
 
-        // Verify the policy select still shows provider_first
-        // The select trigger displays the selected value text
         const policySelect = page.getByTestId('invoice-policy-select')
         await expect(policySelect).toContainText('Provider First')
 
-        // Close dialog
         await page.getByTestId('invoice-policy-cancel-button').click()
         await expect(page.getByTestId('invoice-policy-form-dialog')).toBeHidden({ timeout: 5000 })
       })
@@ -179,7 +146,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
         const policySelect = page.getByTestId('invoice-policy-select')
         await expect(policySelect).toContainText('Manual Only')
 
-        // Close dialog
         await page.getByTestId('invoice-policy-cancel-button').click()
         await expect(page.getByTestId('invoice-policy-form-dialog')).toBeHidden({ timeout: 5000 })
       })
@@ -212,7 +178,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
         // The i18n key for 'none' renders as "Disabled"
         await expect(policySelect).toContainText('Disabled')
 
-        // Close dialog
         await page.getByTestId('invoice-policy-cancel-button').click()
         await expect(page.getByTestId('invoice-policy-form-dialog')).toBeHidden({ timeout: 5000 })
       })
@@ -220,10 +185,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
       await demoLogger.testCode.log('None (disabled) policy verified')
     })
   })
-
-  // ============================================================================
-  // User Story US-IF-004: Admin External Invoice Viewing
-  // ============================================================================
 
   test.describe('US-IF-004: Admin External Invoice Viewing', () => {
     test('should display provider column in invoice table', async ({
@@ -243,7 +204,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
       })
 
       await test.step('And: a manual invoice and a Stripe external invoice exist', async () => {
-        // Create a manual invoice via UI
         await createInvoice(page, DEMO_ADMIN.realmId, {
           accountId: userId,
           billingName,
@@ -253,7 +213,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
         })
         await verifyInvoiceInTable(page, billingName, 'draft')
 
-        // Seed an external Stripe invoice via DB
         externalInvoice = seedExternalInvoice(DEMO_ADMIN.realmId, {
           provider: 'stripe',
           total: 2000,
@@ -322,7 +281,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
         const stripeRow = page.locator('tr').filter({ hasText: externalInvoice!.invoiceNumber }).first()
         await expect(stripeRow).toBeVisible({ timeout: 10000 })
 
-        // Manual invoice should be hidden
         const manualRow = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(manualRow).not.toBeVisible()
       })
@@ -338,7 +296,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
         const manualRow = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(manualRow).toBeVisible({ timeout: 10000 })
 
-        // Stripe invoice should be hidden
         const stripeRow = page.locator('tr').filter({ hasText: externalInvoice!.invoiceNumber }).first()
         await expect(stripeRow).not.toBeVisible()
       })
@@ -384,7 +341,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
       })
 
       await test.step('Then: external invoice shows only View action (readonly)', async () => {
-        // Verify the external invoice is visible in the table first
         const stripeRow = page.locator('tr').filter({ hasText: externalInvoice!.invoiceNumber }).first()
         await expect(stripeRow).toBeVisible({ timeout: 10000 })
 
@@ -421,7 +377,6 @@ test.describe('[Billing Admin] Invoice Fallback Admin Demo Tests', () => {
         const stripeRow = page.locator('tr').filter({ hasText: externalInvoice!.invoiceNumber }).first()
         await expect(stripeRow).toBeVisible({ timeout: 10000 })
 
-        // Open action menu and click View
         await page.getByTestId(`invoice-actions-menu-${externalInvoice!.id}`).click()
         await page.getByTestId(`invoice-view-${externalInvoice!.id}`).click()
       })

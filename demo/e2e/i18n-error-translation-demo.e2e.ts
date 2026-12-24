@@ -1,44 +1,14 @@
-/**
- * i18n Error Message Translation Demo Tests
- *
- * Covers US-I18N-002: Verify error messages follow current language
- *
- * Test Cases:
- * - Scenario 1: Chinese UI shows Chinese validation errors
- * - Scenario 2: English UI shows English validation errors
- * - Mid-session: Error language follows locale switch mid-session
- *
- * Trigger: Zod validation error from roles.name_required key
- * - English: "Role name is required"
- * - Chinese: "角色名称为必填项"
- *
- * @see docs/user-stories/core/i18n.md (US-I18N-002)
- */
+// US-I18N-002
 
 import { test, expect } from './fixtures/demo-page.fixtures'
 import { switchToLocale } from './helpers/i18n-helpers'
 import { RolesPage } from './pages/roles-page'
 
-/**
- * Locator for validation error messages rendered inside the dialog.
- *
- * CreateResourceDialog renders Zod validation errors as:
- *   <p className="text-sm text-destructive" role="alert">
- *
- * Using role="alert" as the primary selector — it targets persistent
- * form validation errors, NOT toast/Sonner auto-dismiss notifications.
- */
+// role="alert" targets persistent Zod validation errors, NOT auto-dismissing toasts.
 const validationErrorLocator = (page: import('@playwright/test').Page) =>
   page.locator('[data-testid="dialog"] [role="alert"]')
 
 test.describe('[i18n] US-I18N-002: Error Message Translation', () => {
-  /**
-   * US-I18N-002 Scenario 1: Chinese UI shows Chinese validation error
-   *
-   * After switching locale to zh-CN, submitting an empty role creation
-   * form must show the Chinese Zod validation message:
-   * "角色名称为必填项" (zh-CN.json roles.name_required)
-   */
   test('US-I18N-002 Scenario 1: Chinese UI shows Chinese validation error', async ({
     page,
     loginPage,
@@ -67,13 +37,6 @@ test.describe('[i18n] US-I18N-002: Error Message Translation', () => {
     await expect(errorElement).toContainText('角色名称为必填项')
   })
 
-  /**
-   * US-I18N-002 Scenario 2: English UI shows English validation error
-   *
-   * With the default English locale, submitting an empty role creation
-   * form must show the English Zod validation message:
-   * "Role name is required" (en.json roles.name_required)
-   */
   test('US-I18N-002 Scenario 2: English UI shows English validation error', async ({
     page,
     loginPage,
@@ -99,13 +62,6 @@ test.describe('[i18n] US-I18N-002: Error Message Translation', () => {
     await expect(errorElement).toContainText('Role name is required')
   })
 
-  /**
-   * US-I18N-002: Error language follows locale switch mid-session
-   *
-   * Proves error messages dynamically follow the current locale, not the
-   * initial one. Starts in English, triggers an error, switches to Chinese,
-   * then triggers the error again and verifies it is now in Chinese.
-   */
   test('US-I18N-002: Error language follows locale switch mid-session', async ({
     page,
     loginPage,

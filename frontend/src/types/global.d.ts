@@ -1,20 +1,11 @@
-/**
- * Global type declarations
- *
- * Extends the global Window interface with custom properties used for
- * debugging and testing.
- */
+/** Global Window extensions for debugging and testing. */
 
 import type { QueryClient } from '@tanstack/react-query'
 import type { Router } from '@tanstack/react-router'
 
 declare global {
   interface Window {
-    /**
-     * React Router instance exposed for debugging in development
-     *
-     * @see frontend/src/main.tsx
-     */
+    /** React Router instance exposed for debugging in development. @see frontend/src/main.tsx */
     router?: Router
 
     /**

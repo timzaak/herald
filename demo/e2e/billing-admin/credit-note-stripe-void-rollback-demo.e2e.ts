@@ -1,17 +1,4 @@
-/**
- * Stripe Credit Note Void Rollback Demo Test
- *
- * User Story:
- * - US-IF-011: Stripe Credit Note void rollback via mock webhook.
- *
- * Covers:
- * - Seeding a paid Stripe external invoice.
- * - Delivering a mock `credit_note.created` webhook and verifying refund summary
- *   and active credit note row.
- * - Delivering a mock `credit_note.voided` webhook and verifying the refund
- *   summary disappears, the credit note row shows a voided test id, and the
- *   refund chip is removed from the admin table.
- */
+// US-IF-011
 
 import { execSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -33,9 +20,6 @@ import {
 
 const POSTGRES_CONTAINER = 'cas-demo-postgres'
 
-/**
- * Query the UUID of a local Stripe credit note by its external Stripe id.
- */
 function getCreditNoteIdByExternalId(realmId: string, externalCreditNoteId: string): string {
   const id = execSync(
     `docker exec -i ${POSTGRES_CONTAINER} psql -U postgres -d herald_demo -t -A --set ON_ERROR_STOP=on`,

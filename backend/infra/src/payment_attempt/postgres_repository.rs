@@ -1,5 +1,3 @@
-// PostgreSQL implementation for Payment Attempt repository
-
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -15,7 +13,6 @@ use herald_domain::payment_attempt::{
 };
 use herald_entity::payment_attempt as payment_attempt_entity;
 
-/// PostgreSQL implementation of PaymentAttempt repository
 pub struct PostgresPaymentAttemptRepository {
     db: Arc<DatabaseConnection>,
     pool: PgPool,
@@ -50,10 +47,7 @@ impl PostgresPaymentAttemptRepository {
         })
     }
 
-    /// The distribution trigger a purchase billing type resolves to at attempt
-    /// creation: `OneTime` -> `topup`, `Recurring`/`NonRenewing` ->
-    /// `subscription_initial`. This trigger selects which of the mapping's
-    /// rules are snapshotted onto the attempt.
+    /// `OneTime` -> `topup`; `Recurring`/`NonRenewing` -> `subscription_initial`.
     fn trigger_for_billing_type(billing_type: BillingType) -> &'static str {
         match billing_type {
             BillingType::OneTime => "topup",
@@ -61,9 +55,6 @@ impl PostgresPaymentAttemptRepository {
         }
     }
 
-    /// Within an open transaction, insert the attempt row and return its
-    /// domain representation. Mirrors the columns the legacy SeaORM ActiveModel
-    /// wrote, minus the removed `bucket_id`.
     async fn insert_attempt_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         input: &CreatePaymentAttemptInput,
@@ -107,8 +98,6 @@ impl PostgresPaymentAttemptRepository {
         Self::row_to_payment_attempt(&row)
     }
 
-    /// Build a `PaymentAttempt` from a raw sqlx row carrying all
-    /// `payment_attempts` columns.
     fn row_to_payment_attempt(row: &sqlx::postgres::PgRow) -> Result<PaymentAttempt, CoreError> {
         use sqlx::Row;
         let target_type: String = row.get("target_type");
@@ -134,12 +123,8 @@ impl PostgresPaymentAttemptRepository {
         })
     }
 
-    /// Within an open transaction, snapshot the distribution rules matched at
-    /// purchase creation onto `payment_attempt_point_rules`. Selects the
-    /// target mapping's enabled rules whose `trigger_sources` contain the
-    /// billing-type trigger, in stable `(display_order, rule_id)` order, and
-    /// captures each rule's `bucket_id`. Zero matched rules is valid (an empty
-    /// snapshot; first fulfillment then completes a zero-result event).
+    /// Snapshots the mapping's enabled rules matching the billing-type trigger;
+    /// zero matched rules is a valid empty snapshot.
     async fn snapshot_matched_rules_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         payment_attempt_id: uuid::Uuid,
@@ -183,10 +168,8 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
             .expect("now + 2 hours fits the DateTime range");
         let trigger = Self::trigger_for_billing_type(input.billing_type);
 
-        // Atomically write the attempt row AND its rule/bucket snapshot in one
-        // transaction. The snapshot is the contract for first fulfillment: a
-        // rule disabled after this point still fires for this already-initiated
-        // purchase.
+        // The snapshot is the contract for first fulfillment: a rule disabled
+        // after this point still fires for this already-initiated purchase.
         let mut tx = self
             .pool
             .begin()
@@ -216,12 +199,8 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         &self,
         input: RecordRenewalAttemptInput,
     ) -> Result<PaymentAttempt, CoreError> {
-        // Renewal attempt: already-Succeeded charge, no expiry semantics.
-        // expires_at = completed_at (NOT NULL column; already-succeeded has no real expiry).
-        // Renewals do NOT snapshot rules: a renewal is a subscription lifecycle
-        // event whose fulfillment resolves the mapping's CURRENT enabled rules
-        // via the `CurrentOwnerRules` executor selection at renewal time
-        // when the renewal event is fulfilled.
+        // Renewals: expires_at = completed_at (NOT NULL column); no rule snapshot —
+        // fulfillment resolves the mapping's CURRENT rules via `CurrentOwnerRules`.
         let now = chrono::Utc::now();
 
         let mut tx = self
@@ -238,8 +217,6 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
                 payment_provider: input.payment_provider,
                 target_type: "entitlement_mapping".to_string(),
                 target_id: input.target_id,
-                // Unused for renewal (no snapshot written); Recurring is the
-                // only subscription shape that renews.
                 billing_type: BillingType::Recurring,
                 amount: input.amount,
                 currency: input.currency,
@@ -328,10 +305,7 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         let result = payment_attempt_entity::Entity::find()
             .filter(payment_attempt_entity::Column::PaymentProvider.eq(provider))
             .filter(payment_attempt_entity::Column::ProviderReference.eq(reference))
-            // Recovery re-runs (dead-zone / failed-attempt) insert a second
-            // attempt under the same provider_reference; the newest row is the
-            // live one, and an unordered LIMIT 1 could answer with the stale
-            // failed attempt.
+            // Recovery re-runs share the provider_reference; the newest row is live.
             .order_by_desc(payment_attempt_entity::Column::CreatedAt)
             .one(self.db.as_ref())
             .await
@@ -465,7 +439,6 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         let start_filter = start_date.unwrap_or("");
         let end_filter = end_date.unwrap_or("");
 
-        // Count query
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_attempts pa \
              WHERE pa.realm_id = $1 AND ($2::uuid IS NULL OR pa.user_id = $2) \
@@ -483,7 +456,6 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to count purchase history: {e}")))?;
 
-        // Data query
         let rows = sqlx::query(
             "SELECT pa.id AS attempt_id, pa.user_id, pa.target_id AS target_mapping_id, \
              pem.provider_product_info, \
@@ -549,9 +521,7 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         user_id: uuid::Uuid,
         target_id: uuid::Uuid,
     ) -> Result<bool, CoreError> {
-        // `status` is stored as the PascalCase string ("Succeeded"), matching
-        // `PaymentAttemptStatus::Succeeded`'s `to_string()` and the renewal
-        // insert path. `target_id` is the entitlement mapping id.
+        // `status` stored as PascalCase, matching `to_string()` and the renewal insert path.
         let row: Option<(i32,)> = sqlx::query_as(
             "SELECT 1 FROM payment_attempts \
              WHERE user_id = $1 AND target_id = $2 AND status = 'Succeeded' \
@@ -571,8 +541,7 @@ impl PaymentAttemptRepository for PostgresPaymentAttemptRepository {
         realm_id: &str,
         attempt_id: uuid::Uuid,
     ) -> Result<Vec<herald_domain::points::CapturedRuleRef>, CoreError> {
-        // Frozen at capture: read the snapshot rows directly, ignoring the
-        // rule's current `enabled` state (a disabled-after-capture rule still
+        // Frozen at capture: a disabled-after-capture rule still
         // fires for this attempt). The bucket is the captured snapshot bucket.
         let rows: Vec<(uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
             "SELECT s.rule_id, s.bucket_id \

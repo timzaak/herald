@@ -5,15 +5,6 @@ import { WhiteLabelConfigForm, type WhiteLabelConfigFormProps } from '../white-l
 import { emptyWhiteLabelConfig } from '@/lib/realm-config-utils'
 import type { WhiteLabelConfigForm as WhiteLabelConfigFormValues } from '@/lib/schemas/realm-config'
 
-/**
- * White-label config form (FE-D04).
- *
- * The form is a presentational editor: it owns field rendering, the live
- * preview, the contrast warning, and the draft/publish/discard/restore
- * action entry points, but performs no data access — every action is surfaced
- * via a callback so FE-D05 can wire up the queries/mutations. These tests
- * assert the contract FE-D05 will rely on.
- */
 describe('WhiteLabelConfigForm', () => {
   const mockOnSaveDraft = vi.fn()
   const mockOnPublish = vi.fn()
@@ -46,21 +37,17 @@ describe('WhiteLabelConfigForm', () => {
   it('GIVEN form is rendered WHEN no initial config THEN should display all brand fields with empty values', async () => {
     const screen = render(<WhiteLabelConfigForm {...defaultProps} />)
 
-    // Core brand fields
     expect(screen.getByTestId('white-label-logo-url')).toHaveValue('')
     expect(screen.getByTestId('white-label-accent-color')).toHaveValue('')
     expect(screen.getByTestId('white-label-background-type')).toBeInTheDocument()
     expect(screen.getByTestId('white-label-footer-text')).toHaveValue('')
 
-    // Login copy
     expect(screen.getByTestId('white-label-login-title')).toHaveValue('')
     expect(screen.getByTestId('white-label-login-subtitle')).toHaveValue('')
 
-    // Register copy
     expect(screen.getByTestId('white-label-register-title')).toHaveValue('')
     expect(screen.getByTestId('white-label-register-subtitle')).toHaveValue('')
 
-    // Action buttons
     expect(screen.getByTestId('white-label-save-draft')).toBeInTheDocument()
     expect(screen.getByTestId('white-label-publish')).toBeInTheDocument()
     expect(screen.getByTestId('white-label-discard-draft')).toBeInTheDocument()
@@ -97,9 +84,8 @@ describe('WhiteLabelConfigForm', () => {
   it('GIVEN user types into fields WHEN editing THEN should call onSaveDraft with the new values on submit', async () => {
     const screen = render(<WhiteLabelConfigForm {...defaultProps} />)
 
-    // Long values go in as single change events: per-keystroke typing against
-    // this live-preview form drops characters when the worker is CPU-starved,
-    // which scrambles the asserted payload.
+    // Single change events, not per-keystroke typing: per-keystroke input drops
+    // characters on a CPU-starved worker against this live-preview form.
     fireEvent.change(screen.getByTestId('white-label-logo-url'), {
       target: { value: 'https://cdn.example.com/logo.svg' },
     })
@@ -134,13 +120,11 @@ describe('WhiteLabelConfigForm', () => {
     const screen = render(<WhiteLabelConfigForm {...defaultProps} initialConfig={initialConfig} />)
 
     expect(screen.getByTestId('white-label-accent-warning')).toBeInTheDocument()
-    // The warning must NOT block the action buttons.
     expect(screen.getByTestId('white-label-save-draft')).not.toBeDisabled()
     expect(screen.getByTestId('white-label-publish')).not.toBeDisabled()
   })
 
   it('GIVEN accent color meets contrast WHEN rendering THEN should not show the warning', async () => {
-    // #000000 vs white = 21 — well above threshold.
     const initialConfig: WhiteLabelConfigFormValues = {
       ...emptyWhiteLabelConfig(),
       accentColor: '#000000',
@@ -170,8 +154,6 @@ describe('WhiteLabelConfigForm', () => {
 
     const screen = render(<WhiteLabelConfigForm {...defaultProps} initialConfig={initialConfig} />)
 
-    // Single change event — see the draft test above for why long values are
-    // not typed keystroke-by-keystroke.
     fireEvent.change(screen.getByTestId('white-label-login-title'), {
       target: { value: 'New Title' },
     })
@@ -213,7 +195,6 @@ describe('WhiteLabelConfigForm', () => {
     const dialog = await screen.findByTestId('white-label-restore-dialog')
     expect(dialog).toBeInTheDocument()
 
-    // The restore callback must NOT fire until the user confirms.
     expect(mockOnRestore).not.toHaveBeenCalled()
 
     const confirmButton = within(dialog).getByTestId('white-label-restore-confirm')
@@ -230,12 +211,10 @@ describe('WhiteLabelConfigForm', () => {
   })
 
   it('GIVEN hasDraft or form is dirty WHEN rendering THEN should show the draft notice', async () => {
-    // hasDraft flag alone surfaces the notice.
     const screenA = render(<WhiteLabelConfigForm {...defaultProps} hasDraft={true} />)
     expect(screenA.getByTestId('white-label-draft-notice')).toBeInTheDocument()
     screenA.unmount()
 
-    // Editing a field also surfaces the notice (dirty form).
     const screenB = render(<WhiteLabelConfigForm {...defaultProps} hasDraft={false} />)
     expect(screenB.queryByTestId('white-label-draft-notice')).not.toBeInTheDocument()
     await userEvent.type(screenB.getByTestId('white-label-footer-text'), 'Footer')
@@ -248,8 +227,6 @@ describe('WhiteLabelConfigForm', () => {
     expect(screen.getByTestId('white-label-preview-login')).toBeInTheDocument()
     expect(screen.getByTestId('white-label-preview-register')).toBeInTheDocument()
 
-    // The login preview panel is visible by default; the register panel is
-    // rendered once its tab is selected.
     expect(screen.getByTestId('white-label-preview-login-panel')).toBeInTheDocument()
 
     await userEvent.click(screen.getByTestId('white-label-preview-register'))
@@ -266,7 +243,6 @@ describe('WhiteLabelConfigForm', () => {
 
     const screen = render(<WhiteLabelConfigForm {...defaultProps} initialConfig={initialConfig} />)
 
-    // A configured background surfaces the value editor with its value.
     const valueField = screen.getByTestId('white-label-background-value')
     expect(valueField).toBeInTheDocument()
     expect(valueField).toHaveValue('https://cdn.example.com/bg.jpg')
@@ -294,7 +270,6 @@ describe('WhiteLabelConfigForm', () => {
     const screen = render(<WhiteLabelConfigForm {...defaultProps} isPublishing={true} />)
 
     expect(screen.getByTestId('white-label-publish')).toBeDisabled()
-    // Other actions remain usable unless their own flag is set.
     expect(screen.getByTestId('white-label-save-draft')).not.toBeDisabled()
   })
 })

@@ -1,15 +1,8 @@
 /**
- * Auth store + Herald SDK token-model persistence / cleanup boundaries.
- *
- * Uses the REAL `useAuthStore` and the REAL Herald SDK client (no mocks) to
- * assert the post-SDK-migration persistence contract (DEC-js-sdk-013):
- *   - the token family (in-memory AT + persisted RT) lives in the Herald SDK
- *     client's per-realm storage slot (`herald.refreshToken:{realmId}`), NOT
- *     in the Zustand persist
- *   - authentication UI state stays in memory; only a realm-bound PKCE flow
- *     persists in this tab's sessionStorage
- *   - `logout()` / `reset()` / `clearAuthStorage()` purge the store state
- *   - the storage keys stay stable (AUTH_STORAGE_KEY, SDK storage keys)
+ * DEC-js-sdk-013 persistence contract with the REAL store + REAL SDK client:
+ * the token family lives in the SDK's per-realm slot (not Zustand persist);
+ * only a PKCE flow persists in sessionStorage; logout/reset/clearAuthStorage
+ * purge; storage keys stay stable.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'

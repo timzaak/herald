@@ -1,5 +1,3 @@
-// OAuth helper functions for login and callback handlers
-
 use herald_api_base::application::http::auth::error::AuthError;
 use herald_api_base::application::http::auth::util::{is_registration_enabled, normalize_email};
 use herald_api_base::application::http::server::api_entities::ApiError;
@@ -29,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
-/// OAuth state data stored in Redis
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct OAuthStateData {
     realm_id: String,
@@ -47,23 +44,18 @@ struct DownstreamAuthorizationState {
     realm_id: String,
     redirect_uri: String,
     code_challenge: String,
-    // serde(default): states seeded before the OIDC layer existed (or by
-    // non-OIDC authorize requests) carry no scope/nonce/resource keys.
+    // serde(default): pre-OIDC (or non-OIDC authorize) states carry no scope/nonce/resource keys.
     #[serde(default)]
     scope: Option<String>,
     #[serde(default)]
     nonce: Option<String>,
     #[serde(default)]
     resource: Option<String>,
-    // RFC 9207 issuer seeded by authorize. In-flight states from before
-    // the field existed deserialize as None and omit the parameter.
+    // RFC 9207 issuer seeded by authorize; pre-field states deserialize as None and omit the parameter.
     #[serde(default)]
     iss: Option<String>,
-    // CIMD display name seeded by authorize (same ride-along as `iss`):
-    // the social entrances reach this track without ever loading a
-    // client_app row, so the code record's `client_name` can only come
-    // from the state. In-flight states from before the field existed
-    // deserialize as None.
+    // CIMD display name seeded by authorize (same ride-along as `iss`): the social entrances reach
+    // this track without loading a client_app row, so the code record's `client_name` can only come from the state.
     #[serde(default)]
     client_name: Option<String>,
 }
@@ -71,19 +63,14 @@ struct DownstreamAuthorizationState {
 pub struct OAuthCallbackResult {
     pub user_id: Uuid,
     pub client_id: String,
-    /// Pending downstream authorization transaction, unconsumed. The callback
-    /// handlers run the login consent gate / disabled check (see
-    /// `callback::issue_downstream_authorization`) BEFORE the one-time state is
-    /// consumed and a downstream code is issued.
+    /// Unconsumed pending downstream transaction; the callback handlers run the login
+    /// gate BEFORE it is consumed and a code is issued.
     pub downstream_state: Option<String>,
 }
 
-/// Record `auth.login` for an OAuth-family login that produced a session or a
-/// downstream authorization code. The api-auth credential entrances all record
-/// this event; audit.md §2.1 covers "认证事件：用户登录、登出、登录失败" with
-/// no entrance qualifier, so a social/device login minting the same browser
-/// family must be visible in the audit log too (best-effort — never fails the
-/// login). `method` identifies the entrance, e.g. `oauth.google`.
+/// Records `auth.login` for an OAuth-family login: audit.md §2.1 covers login events with no
+/// entrance qualifier, so social/device logins minting the same browser family are audited too
+/// (best-effort). `method` identifies the entrance, e.g. `oauth.google`.
 pub(crate) async fn audit_oauth_login_success(
     state: &AppState,
     realm_id: &str,
@@ -120,8 +107,7 @@ pub(crate) async fn audit_oauth_login_success(
     }
 }
 
-/// Record `auth.login_failed` for an OAuth-family login rejection.
-/// `actor_id` carries the resolved user id when known, else "unknown".
+/// Records `auth.login_failed`; `actor_id` carries the resolved user id when known, else "unknown".
 pub(crate) async fn audit_oauth_login_failure(
     state: &AppState,
     realm_id: &str,
@@ -158,12 +144,9 @@ pub(crate) async fn audit_oauth_login_failure(
     }
 }
 
-/// Map an id_token verification failure (Apple native / Google One Tap) to
-/// its HTTP error. Signature/issuer/audience/expiry validation failure
-/// (BadRequest) is a real failed login attempt and is audited as
-/// `auth.login_failed`; upstream/JWKS errors are infrastructure failures and
-/// are not. `label` names the entrance in diagnostics (e.g. "Apple identity
-/// token").
+/// Maps an id_token verification failure (Apple native / Google One Tap) to its HTTP error.
+/// BadRequest (signature/issuer/audience/expiry) is a real failed login and audited; upstream/JWKS
+/// errors are infrastructure failures and are not. `label` names the entrance in diagnostics.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reject_failed_id_token(
     state: &AppState,
@@ -254,7 +237,6 @@ async fn realm_public_origin_for_oauth(
     }
 }
 
-/// Provider handler enum
 pub enum ProviderHandler {
     Google(GoogleOAuthProvider),
     GitHub(GitHubOAuthProvider),
@@ -284,7 +266,6 @@ impl ProviderHandler {
         }
     }
 
-    /// Get authorization URL for this provider
     fn get_auth_url(&self, state_token: &str, config: &OAuthConfig) -> Result<String, AuthError> {
         match self {
             ProviderHandler::Google(p) => p.get_auth_url(state_token, config).map_err(|e| {
@@ -312,7 +293,6 @@ impl ProviderHandler {
     }
 }
 
-/// JWT claims for session
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct JwtClaims {
     sub: String, // user_id
@@ -321,16 +301,6 @@ struct JwtClaims {
     iat: i64,
 }
 
-/// Generate OAuth authorization URL
-///
-/// # Arguments
-/// * `state` - AppState containing database and Redis connections
-/// * `realm_id` - Realm ID
-/// * `provider_type` - OAuth provider type (google, github, facebook, apple)
-/// * `redirect_uri` - Optional redirect URI after login
-///
-/// # Returns
-/// * (auth_url, state_token) - Authorization URL and state token
 pub async fn generate_oauth_auth_url(
     state: &AppState,
     realm_id: String,
@@ -339,7 +309,6 @@ pub async fn generate_oauth_auth_url(
     redirect_uri: Option<String>,
     downstream_state: Option<String>,
 ) -> Result<(String, String), AuthError> {
-    // Get provider config from database
     let config = state
         .service
         .oauth_config_service()
@@ -358,10 +327,8 @@ pub async fn generate_oauth_auth_url(
         validate_downstream_state_reference(state, &realm_id, downstream_state).await?;
     }
 
-    // Generate state token (UUID v7)
     let state_token = Uuid::now_v7().to_string();
 
-    // Store state data in Redis (5 minutes TTL)
     let state_data = OAuthStateData {
         realm_id: realm_id.clone(),
         client_id,
@@ -384,14 +351,9 @@ pub async fn generate_oauth_auth_url(
         .await
         .map_err(|e| AuthError::InternalServerError(format!("Failed to store state: {}", e)))?;
 
-    // Build OAuth config for provider handler. The optional redirect_uri
-    // override must be EXACTLY the canonical callback URL ({origin}/api/
-    // oauth/{realmId}/{provider}/callback): the bundled frontend never sends
-    // the parameter, so any other value is a caller-chosen redirect target
-    // that would be persisted in the one-time flow state and reused for the
-    // provider authorize URL and the token exchange — an open-redirect /
-    // code-interception primitive against providers that accept
-    // unregistered redirect URIs.
+    // The optional redirect_uri override must be EXACTLY the canonical callback URL: any other
+    // value is a caller-chosen target persisted in the one-time flow state and reused for both
+    // the provider authorize URL and the token exchange — an open-redirect / code-interception primitive.
     let public_origin = realm_public_origin_for_oauth(state, &realm_id).await?;
     let canonical_redirect = format!(
         "{}/api/oauth/{}/{}/callback",
@@ -420,10 +382,7 @@ pub async fn generate_oauth_auth_url(
         scopes: config.scopes.clone(),
     };
 
-    // Get provider handler
     let provider = ProviderHandler::from_str(&provider_type)?;
-
-    // Generate authorization URL
     let auth_url = provider.get_auth_url(&state_token, &oauth_config)?;
 
     Ok((auth_url, state_token))
@@ -495,7 +454,6 @@ async fn validate_state_token(
         AuthError::InternalServerError(format!("Failed to parse state data: {}", e))
     })?;
 
-    // Check expiration (5 minutes)
     let now = chrono::Utc::now().timestamp();
     if now.saturating_sub(state_data.created_at) > OAUTH_STATE_VALIDATION_TIMEOUT_SECONDS {
         return Err(AuthError::BadRequest("State token expired".to_string()));
@@ -504,15 +462,6 @@ async fn validate_state_token(
     Ok(state_data)
 }
 
-/// Exchange authorization code for user info
-///
-/// # Arguments
-/// * `provider_type` - OAuth provider type
-/// * `code` - Authorization code from OAuth provider
-/// * `config` - OAuth provider config
-///
-/// # Returns
-/// * OAuthUserInfo
 pub async fn exchange_code_for_user_info(
     provider_type: &str,
     code: String,
@@ -520,14 +469,11 @@ pub async fn exchange_code_for_user_info(
 ) -> Result<OAuthUserInfo, AuthError> {
     let provider = ProviderHandler::from_str(provider_type)?;
 
-    // Create HTTP client for OAuth providers
     let http_client =
         herald_core::infrastructure::oauth::ReqwestHttpClient::new().map_err(|e| {
             AuthError::InternalServerError(format!("Failed to create HTTP client: {}", e))
         })?;
 
-    // Exchange code for user info using the provider handler
-    // Note: The exchange_code_and_get_user method returns impl Future, so we need to use the provider directly
     let user_info = match provider {
         ProviderHandler::Google(p) => p
             .exchange_code_and_get_user(code, &config, &http_client)
@@ -553,13 +499,9 @@ pub async fn exchange_code_for_user_info(
             .map_err(|e| {
                 AuthError::InternalServerError(format!("Failed to get user info: {}", e))
             })?,
-        // BadRequest keeps its message: the Discord provider emits it only
-        // for diagnosable, self-healable config errors (e.g. a realm scope
-        // list that dropped `email`) — wrapping those as InternalServerError
-        // would turn them into an opaque 500. Everything else (token
-        // exchange, upstream HTTP) already leaves the provider as
-        // InternalServerError and is wrapped here so the 5xx message
-        // sanitization applies, matching the sibling providers above.
+        // BadRequest keeps its message: the Discord provider emits it only for diagnosable
+        // config errors (wrapping as 500 would make them opaque); everything else is
+        // 5xx-sanitized like the sibling providers.
         ProviderHandler::Discord(p) => p
             .exchange_code_and_get_user(code, &config, &http_client)
             .await
@@ -592,33 +534,17 @@ pub async fn exchange_code_for_user_info(
     Ok(user_info)
 }
 
-/// Find or create user from OAuth user info
-///
-/// # Arguments
-/// * `state` - AppState
-/// * `realm_id` - Realm ID
-/// * `user_info` - OAuth user info (email is normalized in place before any
-///   matching/creation)
-///
-/// # Returns
-/// * User ID
+/// Finds or creates a user from OAuth user info; `email` is normalized in place before matching.
 pub async fn find_or_create_user(
     state: &AppState,
     realm_id: &str,
     mut user_info: OAuthUserInfo,
 ) -> Result<Uuid, AuthError> {
-    // Normalize the provider email (trim + lowercase) before ANY matching or
-    // creation, mirroring login/register/OTP: the account email unique index
-    // is case-sensitive, so a provider-supplied mixed-case address would
-    // otherwise match nothing and mint a shadow account beside the existing
-    // lowercase one.
+    // Normalize before ANY matching/creation (mirrors login/register/OTP): the account email
+    // unique index is case-sensitive, so a mixed-case provider address would mint a shadow account.
     user_info.email = normalize_email(&user_info.email);
 
-    // Four-level matching strategy: union_id -> open_id -> email -> create.
-    // Google providers set union_id = None, so they effectively traverse
-    // open_id -> email -> create.
-
-    // Priority 1: Match by union_id if available (cross-app matching)
+    // Matching strategy: union_id → open_id → email → create (Google sets union_id = None).
     if let Some(union_id) = &user_info.union_id {
         match state
             .service
@@ -645,7 +571,6 @@ pub async fn find_or_create_user(
         }
     }
 
-    // Priority 2: Match by open_id (direct provider matching)
     let provider_open_id = user_info
         .open_id
         .as_deref()
@@ -671,7 +596,6 @@ pub async fn find_or_create_user(
         }
     }
 
-    // Priority 3: Match by email
     let user_id = find_or_create_user_by_email(state, realm_id, &user_info).await?;
     ensure_oauth_provider_linked(state, realm_id, user_id, &user_info).await?;
     Ok(user_id)
@@ -729,14 +653,9 @@ async fn ensure_oauth_provider_linked(
                 .await
             {
                 Ok(_) => Ok(()),
-                // The (user_id, type) partial unique index allows exactly one
-                // provider row per user and type. A WeChat union_id match can
-                // arrive with a DIFFERENT open_id (each mini program / official
-                // app under the same open platform account gets its own); the
-                // user is already linked through this provider type via the
-                // union row, so the link this call exists to guarantee is
-                // already present — treat the duplicate as success instead of
-                // failing the login with a 500.
+                // The partial unique index allows one provider row per user+type. A WeChat
+                // union_id match can arrive with a DIFFERENT open_id; the user is already linked
+                // via the union row, so treat the duplicate as success instead of failing the login.
                 Err(herald_core::domain::common::entities::app_errors::CoreError::Conflict(_)) => {
                     tracing::debug!(
                         realm_id = realm_id,
@@ -769,24 +688,15 @@ async fn find_or_create_user_by_email(
 ) -> Result<Uuid, AuthError> {
     use herald_core::domain::user::value_objects::CreateUserRequest;
 
-    // Try to find user by email
     match state
         .user_repository
         .get_user_by_email(realm_id, &user_info.email)
         .await
     {
         Ok(user) => {
-            // Email-based linking grants access to an EXISTING account, so it
-            // must require a provider-verified email. Some providers hand out
-            // addresses the user never confirmed (e.g. GitHub non-primary
-            // emails); linking on those would let an attacker take over a
-            // password account by registering the victim's email upstream.
-            //
-            // The one safe exception is an exact placeholder deterministically
-            // derived from the signed provider subject. This repairs a partial
-            // first-login where account creation committed but the provider
-            // link failed: retrying the same signed identity may reclaim only
-            // its own synthetic address, never an arbitrary account email.
+            // Email linking grants access to an EXISTING account, so it requires a provider-verified
+            // email (unverified = takeover by registering the victim's email upstream). Exception:
+            // an exact placeholder derived from the signed subject, reclaiming only its own address.
             if !user_info.verified && !is_provider_owned_placeholder_email(user_info) {
                 tracing::warn!(
                     realm_id = %realm_id,
@@ -801,13 +711,8 @@ async fn find_or_create_user_by_email(
             Ok(user.id)
         }
         Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {
-            // Creating an account keyed by a provider-UNverified email is the
-            // same defect class as linking one (email squatting + cross-
-            // principal sharing once the real owner shows up) — the address
-            // was never confirmed by the provider. Same gate and same
-            // placeholder exception as the existing-account arm above, so all
-            // entrances (Apple native, Apple web redirect, provider callback)
-            // close together.
+            // Creating an account keyed by a provider-UNverified email is the same defect class
+            // (squatting + cross-principal sharing); same gate and placeholder exception as above.
             if !user_info.verified && !is_provider_owned_placeholder_email(user_info) {
                 tracing::warn!(
                     realm_id = %realm_id,
@@ -818,10 +723,7 @@ async fn find_or_create_user_by_email(
                     "Provider email is not verified; cannot create an account with it".to_string(),
                 ));
             }
-            // Account creation is gated by the realm's registration policy.
-            // Registration-disabled realms must not auto-provision accounts via
-            // OAuth (mirrors the gate in email-otp/register handlers; PRD:
-            // 注册政策优先 — auto-register must not bypass realm policy).
+            // Registration-disabled realms must not auto-provision accounts via OAuth (registration policy wins).
             let registration_enabled =
                 is_registration_enabled(state, realm_id)
                     .await
@@ -855,9 +757,7 @@ async fn find_or_create_user_by_email(
                     "Email domain is not allowed for registration".to_string(),
                 ));
             }
-            // Bundled disposable-domain blocklist (registration/
-            // block_disposable_domains toggle), same response as the allowlist
-            // rejection — no new error surface for OAuth clients.
+            // Disposable-domain blocklist; same response as the allowlist rejection — no new error surface.
             let disposable_blocked =
                 herald_api_base::application::http::auth::util::is_registration_disposable_email_blocked(
                     state,
@@ -876,7 +776,6 @@ async fn find_or_create_user_by_email(
                 ));
             }
 
-            // User not found, create new user
             let create_request = CreateUserRequest {
                 realm_id: realm_id.to_string(),
                 email: user_info.email.clone(),
@@ -896,10 +795,7 @@ async fn find_or_create_user_by_email(
                     _ => AuthError::InternalServerError(format!("Failed to create user: {}", e)),
                 })?;
 
-            // First-login account creation is a registration for points
-            // purposes (mirrors register.rs; idempotent on
-            // `registration:{user_id}`), so a grant failure must not fail
-            // the OAuth login.
+            // First-login creation counts as registration for points (idempotent); grant failure must not fail the login.
             if let Err(e) = state
                 .registration_service
                 .handle_user_registration(user.id, realm_id)
@@ -923,16 +819,13 @@ async fn find_or_create_user_by_email(
 }
 
 fn is_provider_owned_placeholder_email(user_info: &OAuthUserInfo) -> bool {
-    // Shared suffix table: this predicate and the Apple native/web and
-    // Facebook producers resolve the same constants. The WeChat infra
-    // producers still mint `@wechat.placeholder` by literal — until they
-    // adopt the constant, changing these values must be checked against them.
+    // Shared suffix table with the Apple native/web and Facebook producers; WeChat infra
+    // producers still mint `@wechat.placeholder` by literal — check them when changing values.
     let Some(suffix) = placeholder_email_suffix(&user_info.provider_type) else {
         return false;
     };
-    // The subject the placeholder was derived from: WeChat keys on the
-    // cross-app union_id (falling back to open_id) because each app under one
-    // open-platform account gets a different open_id.
+    // WeChat keys on the cross-app union_id (fallback open_id): each app under one open-platform
+    // account gets a different open_id.
     let stable_subject = match user_info.provider_type {
         ProviderType::WeChat | ProviderType::WeChatMiniProgram => user_info
             .union_id
@@ -943,21 +836,10 @@ fn is_provider_owned_placeholder_email(user_info: &OAuthUserInfo) -> bool {
     };
     let expected = format!("{stable_subject}{suffix}");
 
-    // Both sides normalized via the shared helper: the incoming email was
-    // lowercased by find_or_create_user, and stable ids (e.g. WeChat openids)
-    // are themselves case-sensitive mixed-case strings.
+    // Both sides normalized: stable ids (e.g. WeChat openids) are case-sensitive mixed-case strings.
     normalize_email(&user_info.email) == normalize_email(&expected)
 }
 
-/// Generate JWT session token
-///
-/// # Arguments
-/// * `user_id` - User ID
-/// * `realm_id` - Realm ID
-/// * `jwt_secret` - JWT secret key
-///
-/// # Returns
-/// * JWT token string
 pub fn generate_jwt_token(
     user_id: &str,
     realm_id: &str,
@@ -999,21 +881,8 @@ pub fn jwt_expiration_seconds() -> Result<i64, AuthError> {
     }
 }
 
-/// Handle OAuth callback
-///
-/// # Arguments
-/// * `state` - AppState
-/// * `realm_id` - Realm ID
-/// * `provider_type` - OAuth provider type
-/// * `code` - Authorization code
-/// * `state_token` - State token from query params
-///
-/// # Returns
-/// * (user_id, jwt_token)
 #[tracing::instrument(
-    // Governance: code is the provider authorization code,
-    // state_token is the CSRF state — both secrets. state holds handles;
-    // realm_id conservatively skipped. Only the operation type is recorded.
+    // code (provider auth code) and state_token (CSRF) are both secrets; only the operation type is recorded.
     skip(state, realm_id, code, state_token),
     fields(db.operation = "oauth_callback")
 )]
@@ -1024,20 +893,16 @@ pub async fn handle_oauth_callback(
     code: String,
     state_token: String,
 ) -> Result<OAuthCallbackResult, AuthError> {
-    // Validate state token
     let state_data = validate_state_token(&state.cache, &state_token).await?;
 
-    // Verify realm_id matches
     if state_data.realm_id != realm_id {
         return Err(AuthError::BadRequest("Realm mismatch".to_string()));
     }
 
-    // Verify provider_type matches
     if state_data.provider_type != provider_type {
         return Err(AuthError::BadRequest("Provider mismatch".to_string()));
     }
 
-    // Get provider config from database
     let config = state
         .service
         .oauth_config_service()
@@ -1050,7 +915,6 @@ pub async fn handle_oauth_callback(
         .find(|c| c.provider_type.as_str() == provider_type)
         .ok_or_else(|| AuthError::NotFound("OAuth provider not configured".to_string()))?;
 
-    // Build OAuth config
     let redirect_uri = match state_data.redirect_uri {
         Some(uri) => uri,
         None => {
@@ -1069,10 +933,7 @@ pub async fn handle_oauth_callback(
         scopes: config.scopes.clone(),
     };
 
-    // Exchange code for user info
     let user_info = exchange_code_for_user_info(&provider_type, code, oauth_config).await?;
-
-    // Find or create user
     let user_id = find_or_create_user(state, &realm_id, user_info).await?;
 
     Ok(OAuthCallbackResult {
@@ -1082,10 +943,8 @@ pub async fn handle_oauth_callback(
     })
 }
 
-/// Consume the one-time downstream authorization state (`GETDEL`) and decode
-/// it. `Ok(None)` means the state was missing or already used. The realm
-/// binding check stays at the call sites: the success path rejects a
-/// mismatch, the error path treats it as "nothing left to do".
+/// Consumes the one-time downstream state (GETDEL); `Ok(None)` = missing/already used. The realm
+/// check stays at call sites (success rejects a mismatch; the error path treats it as nothing to do).
 async fn consume_downstream_state(
     cache: &CacheBackend,
     downstream_state: &str,
@@ -1131,10 +990,8 @@ pub async fn issue_downstream_authorization_code(
         ));
     }
 
-    // The social entrances reach this shared code-minting point without the
-    // per-entrance MCP enablement re-check the four credential entrances
-    // run; a disabled MCP client must not mint codes from in-flight flows
-    // (the token exchange stays the authoritative backstop).
+    // Social entrances reach code-minting without the per-entrance MCP enablement re-check;
+    // a disabled MCP client must not mint codes (the token exchange stays the backstop).
     if let Err(error) = herald_api_auth::oauth_oidc::ensure_mcp_client_still_enabled(
         state,
         realm_id,
@@ -1142,8 +999,7 @@ pub async fn issue_downstream_authorization_code(
     )
     .await
     {
-        // Preserve the guard's semantics across the error-type boundary:
-        // not-enabled/disabled are 4xx flow outcomes, anything else is 5xx.
+        // Not-enabled/disabled are 4xx flow outcomes; anything else is 5xx.
         return Err(match error.status() {
             axum::http::StatusCode::FORBIDDEN => AuthError::Forbidden(error.to_string()),
             axum::http::StatusCode::BAD_REQUEST => AuthError::BadRequest(error.to_string()),
@@ -1170,10 +1026,8 @@ pub async fn issue_downstream_authorization_code(
         .set_ex(
             &format!("oauth:code:{auth_code}"),
             code_value.into_bytes(),
-            // The same /token endpoint consumes codes written by the
-            // password/TOTP/passkey entrances with this TTL; a shorter
-            // state-shaped TTL here made downstream-login codes expire twice
-            // as fast as every other code of the same kind.
+            // Same TTL as the credential entrances' codes: a shorter state-shaped TTL made
+            // downstream-login codes expire twice as fast as every other code of the same kind.
             DEFAULT_OAUTH_CODE_TTL_SECONDS,
         )
         .await
@@ -1201,24 +1055,15 @@ fn build_downstream_redirect_uri(
         .query_pairs_mut()
         .append_pair(result_pair.0, result_pair.1)
         .append_pair("state", downstream_state);
-    // RFC 9207: the social/One Tap/Apple Native downstream track consumes
-    // the issuer the authorize flow seeded into the state record.
+    // The downstream track consumes the issuer seeded into the state record (RFC 9207).
     herald_api_auth::oauth_oidc::append_iss(&mut redirect_url, iss);
     Ok(redirect_url.into())
 }
 
-/// Handle a provider callback that carries `error` (e.g. `access_denied` after
-/// the user denied consent) instead of an authorization `code`.
-///
-/// The login can never complete through this state again — no code will be
-/// exchanged — so the one-time provider-flow state and any pending downstream
-/// transaction are both consumed. When a downstream authorization was pending,
-/// the caller receives the app redirect URI carrying `error` + `state`
-/// (standard OAuth error propagation, mirroring the success redirect's
-/// shape); otherwise `None` tells the caller to surface a friendly error to
-/// the user directly. A missing/expired/mismatched state is not an error
-/// here: there is nothing left to protect, the user still gets the denial
-/// message.
+/// Handles a provider error callback: consumes the one-time provider state and any pending
+/// downstream transaction. With a pending downstream, returns the app redirect carrying
+/// `error` + `state`; otherwise `None` (surface a friendly error). Missing or mismatched
+/// state is not an error here — there is nothing left to protect.
 pub async fn handle_oauth_callback_error(
     state: &AppState,
     realm_id: &str,
@@ -1261,8 +1106,7 @@ mod downstream_redirect_tests {
 
     #[test]
     fn preserves_existing_query_and_encodes_state_when_returning_to_client() {
-        // WHY: downstream redirect URIs may already contain application query
-        // parameters, and state is opaque client data that must survive exactly.
+        // Downstream URIs may already carry app query params; state is opaque client data that must survive exactly.
         let redirect = build_downstream_redirect_uri(
             "https://client.example/callback?source=herald",
             ("code", "ac_test"),
@@ -1283,8 +1127,7 @@ mod downstream_redirect_tests {
         assert!(!pairs.contains_key("iss"));
     }
 
-    // WHY: RFC 9207 coverage must reach the social-downstream track —
-    // a seeded `iss` rides every redirect built from the state record.
+    // RFC 9207 coverage must reach the social-downstream track.
     #[test]
     fn downstream_redirect_attaches_seeded_iss() {
         let redirect = build_downstream_redirect_uri(
@@ -1304,8 +1147,7 @@ mod downstream_redirect_tests {
 
     #[test]
     fn legacy_broker_state_without_downstream_reference_remains_readable() {
-        // WHY: broker states created just before deployment must still complete
-        // as direct Herald logins after the optional field is introduced.
+        // Broker states created just before deployment must still complete as direct logins.
         let state: OAuthStateData = serde_json::from_str(
             r#"{"realm_id":"realm","client_id":"console","provider_type":"google","redirect_uri":null,"created_at":1}"#,
         )
@@ -1343,8 +1185,7 @@ mod downstream_redirect_tests {
         };
         assert!(is_provider_owned_placeholder_email(&wechat));
 
-        // Facebook (email permission withheld): only its own {id}-derived
-        // placeholder may reclaim an unverified link.
+        // Facebook (email permission withheld): only its own {id}-derived placeholder may reclaim an unverified link.
         let mut facebook = OAuthUserInfo {
             provider_type: ProviderType::Facebook,
             provider_user_id: "fb-id".to_string(),

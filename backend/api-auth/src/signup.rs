@@ -134,9 +134,7 @@ pub struct SignupEmailCodeResponse {
     )
 )]
 #[tracing::instrument(
-    // Governance: payload carries password (credential), turnstile_token, email
-    // (PII); realm_id is low-cardinality; ip is client PII. Only the operation
-    // type is recorded.
+    // Governance: payload carries credentials/PII — only the operation type is recorded.
     skip(state, payload, realm_id, ip),
     fields(db.system = "postgres", db.operation = "signup")
 )]
@@ -153,13 +151,12 @@ pub async fn signup(
     }
 
     let user_agent = user_agent_from_headers(&headers);
-    // Same normalization (trim + lowercase) as every other account entrance:
-    // the account email unique index is case-sensitive and login normalizes
-    // its lookup, so a mixed-case signup email would create an admin that can
-    // never sign in again.
+    // Same trim+lowercase as every entrance: the email unique index is
+    // case-sensitive — a mixed-case signup email would create an admin that
+    // can never sign in again.
     let email = normalize_email(&payload.email);
 
-    // 1. Platform toggle — fail-closed when unset.
+    // Platform toggle — fail-closed when unset.
     if !is_platform_signup_enabled(&state).await? {
         tracing::info!("Self-service signup rejected: platform toggle disabled");
         return Err(ApiError::forbidden(
@@ -167,15 +164,15 @@ pub async fn signup(
         ));
     }
 
-    // 2. Resolve the admin-web-console Client App and enforce Turnstile per its config.
+    // Resolve the admin-web-console Client App and enforce Turnstile per its config.
     let client_app =
         mailflow::require_enabled_client(&state, ADMIN_REALM_ID, ADMIN_WEB_CONSOLE_CLIENT_ID)
             .await?;
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // 3. Same-IP 24h quota. Counted here (after validation + human verification,
-    //    before create_realm) and not rolled back on provisioning failure.
+    // Same-IP 24h quota: counted before create_realm and not rolled back on
+    // provisioning failure.
     rate_limit_hit(
         &state,
         format!("rl:signup:ip:{ip}"),
@@ -184,13 +181,9 @@ pub async fn signup(
     )
     .await?;
 
-    // 4. Mailbox verification, when the admin realm's registration config
-    //    requires it (reuses the register-facing helper, including its
-    //    fail-open-when-no-mail-channel semantics). The code is consumed
-    //    here — atomically and single-use — BEFORE the realm is provisioned:
-    //    a verified signup then proceeds straight to a Normal admin plus an
-    //    immediate session. Consumption must stay below Turnstile and the IP
-    //    quota above so their failures never burn the code.
+    // Mailbox verification when required: the code is consumed atomically and
+    // single-use BEFORE provisioning, and below Turnstile + the IP quota so
+    // their failures never burn the code.
     if is_email_verification_required(&state, ADMIN_REALM_ID).await? {
         let code = payload.email_verification_code.as_deref().ok_or_else(|| {
             ApiError::bad_request("email verification code is required".to_string())
@@ -198,8 +191,8 @@ pub async fn signup(
         consume_signup_email_code(&state, &email, code).await?;
     }
 
-    // 5. Provision the realm via the policy-free self-service entry. The
-    //    admin/ext create_realm paths keep their own permission gates untouched.
+    // Policy-free self-service entry; the admin/ext create_realm paths keep
+    // their own permission gates.
     let request = CreateRealmRequest {
         id: payload.realm_slug.filter(|s| !s.trim().is_empty()),
         name: payload.realm_name,
@@ -223,9 +216,8 @@ pub async fn signup(
         .create_realm_self_service(request, ADMIN_REALM_ID.to_string(), audit_ctx)
         .await?;
 
-    // The provisioning service creates the admin user but does not return it
-    // (the repository's Realm.admin_user is always None). Look the new admin up
-    // by email within the freshly created realm to issue their session.
+    // create_realm does not return the admin user — look it up by email to
+    // issue the session.
     let admin_user = state
         .user_repository
         .get_user_by_email(&realm.id, &email)
@@ -238,7 +230,7 @@ pub async fn signup(
         .await
         .map_err(|_| ApiError::internal("New realm admin-web-console client missing"))?;
 
-    // 6. Issue a first-party admin-console session bound to the NEW realm.
+    // First-party admin-console session bound to the NEW realm.
     let tokens = state
         .browser_token_service
         .create_first_party_token_family(&admin_user, &console, user_agent, Some(ip.clone()))
@@ -248,8 +240,7 @@ pub async fn signup(
             ApiError::internal("Failed to issue session")
         })?;
 
-    // 7. Record consent to the effective ToS + Privacy for the new realm
-    //    admin ("signup = consent"), mirroring the register entrance.
+    // "Signup = consent": record ToS+Privacy consent, mirroring register.
     crate::consent_gate::record_register_consent(
         &state,
         admin_user.id,
@@ -259,8 +250,7 @@ pub async fn signup(
     )
     .await;
 
-    // 7.5 Best-effort welcome email: never blocks or fails the signup. Runs
-    //     before the audit step below because that step consumes `email`.
+    // Best-effort; runs before the audit step, which consumes `email`.
     dispatch_welcome_email(&state, &realm, &email).await;
 
     // Best-effort platform audit record (does not block the response).
@@ -315,8 +305,8 @@ async fn dispatch_welcome_email(state: &AppState, realm: &Realm, email: &str) {
         if !is_welcome_email_enabled(&state).await.unwrap_or(false) {
             return;
         }
-        // Separate log lines: a transient config-read failure must not grep
-        // like a deliberate "not configured" state.
+        // A transient read failure must not grep like a deliberate
+        // not-configured state.
         match is_email_configured(&state, ADMIN_REALM_ID).await {
             Ok(true) => {}
             Ok(false) => {
@@ -376,8 +366,7 @@ async fn dispatch_welcome_email(state: &AppState, realm: &Realm, email: &str) {
     )
 )]
 #[tracing::instrument(
-    // Governance: payload carries email (PII); realm_id is low-cardinality;
-    // ip is client PII. Only the operation type is recorded.
+    // Governance: email is PII — only the operation type is recorded.
     skip(state, payload, realm_id, ip),
     fields(db.system = "postgres", db.operation = "signup_email_code")
 )]
@@ -392,7 +381,7 @@ pub async fn send_email_code(
         return Err(ApiError::not_found("Not found"));
     }
 
-    // 1. Platform toggle — fail-closed when unset, same gate as signup itself.
+    // Platform toggle — fail-closed when unset, same gate as signup itself.
     if !is_platform_signup_enabled(&state).await? {
         tracing::info!("Signup code request rejected: platform toggle disabled");
         return Err(ApiError::forbidden(
@@ -400,14 +389,12 @@ pub async fn send_email_code(
         ));
     }
 
-    // Same normalization (trim + lowercase) as signup: the code row is keyed
-    // on the normalized address and the consume step re-normalizes the
-    // submitted email the same way.
+    // The code row is keyed on the normalized address; consume re-normalizes
+    // the submitted email the same way.
     let email = normalize_email(&payload.email);
 
-    // 2. Per-IP + per-mailbox quota. Runs ahead of the cheaper 400 exit below
-    //    so a realm without a mail channel cannot bypass the limiter by
-    //    spamming the rejection path.
+    // Quotas run before the cheaper 400 exit — rejection spam must not bypass
+    // the limiter.
     rate_limit_hit(
         &state,
         format!("rl:signup:code:ip:{ip}"),
@@ -423,17 +410,15 @@ pub async fn send_email_code(
     )
     .await?;
 
-    // 3. A code without a mail channel is a dead end: the mail would never
-    //    arrive and the send would be silently skipped into a fake success.
-    //    Reject before any code is issued (same precedence as change_email).
+    // Without a mail channel the code is a dead end (fake success) — reject
+    // before any code is issued.
     if !is_email_configured(&state, ADMIN_REALM_ID).await? {
         return Err(ApiError::bad_request(
             "Email is not configured for this realm".to_string(),
         ));
     }
 
-    // 4. Issue the code (newest-wins) and mail it through the template
-    //    system's {{code}} family, like the OTP login mail.
+    // Newest-wins issuance; mailed via the template system like the OTP mail.
     let code = issue_signup_email_code(&state, &email).await?;
     EmailService::send_signup_verify_email(&state.pool, ADMIN_REALM_ID, &email, &code, None)
         .await
@@ -502,16 +487,14 @@ async fn consume_signup_email_code(
     email: &str,
     code: &str,
 ) -> Result<(), ApiError> {
-    // Codes older than the TTL are rejected — an emailed code must not stay
-    // usable forever (shared email_verification_code TTL).
+    // TTL cutoff — an emailed code must not stay usable forever.
     let cutoff = chrono::Utc::now()
         .checked_sub_signed(chrono::Duration::seconds(
             EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
         ))
         .expect("TTL cutoff fits the DateTime range");
-    // Digest-first match; the plaintext arm only matches rows written by the
-    // pre-digest implementation (they expire within the TTL, so the arm is
-    // transient — see the verification repository's same contract).
+    // The plaintext arm only matches rows written by the pre-digest
+    // implementation; transient — they expire within the TTL.
     let consumed: Option<String> = sqlx::query_scalar(
         "DELETE FROM email_verification_code
          WHERE realm_id = $1 AND type = 'signup'
@@ -559,12 +542,9 @@ pub async fn get_signup_status(
     if realm_id != ADMIN_REALM_ID {
         return Err(ApiError::not_found("Not found"));
     }
-    // Both flags are independent reads — run them concurrently instead of
-    // paying two serial DB round trips on this unauthenticated endpoint.
-    // `?` order keeps enabled's error precedence when both fail. The email
-    // flag uses the same helper the signup handler gates on, so the flag the
-    // frontend reads can never disagree with the check that enforces it (the
-    // helper's fail-open-when-no-mail-channel semantics included).
+    // Concurrent reads (unauthenticated endpoint); the email flag uses the
+    // same helper the signup handler gates on, so flag and check can never
+    // disagree.
     let (enabled, email_verification_required) = tokio::join!(
         is_platform_signup_enabled(&state),
         is_email_verification_required(&state, ADMIN_REALM_ID)

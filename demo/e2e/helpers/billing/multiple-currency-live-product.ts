@@ -1,29 +1,10 @@
-/**
- * Multi-Currency Live Product Helper
- *
- * Shared utility for demo tests that need a real Stripe product spanning
- * MULTIPLE CURRENCIES on one entitlement ("Herald Live Multi-Currency Pro"):
- *   - USD monthly recurring price (1000 = $10.00)
- *   - USD annual  recurring price (12000 = $120.00)
- *   - EUR monthly recurring price (1000 = €10.00)
- *   - CNY monthly recurring price (6800 = ¥68.00)
- *
- * The USD month + USD year pair reproduces the "same currency, multiple
- * billing periods" catalog shape (a currency narrows candidates but never
- * uniquely identifies a price row), while EUR/CNY provide the alternative
- * currency groups for switcher/highlight assertions.
- *
- * Mirrors `multi-price-live-product.ts` (create-or-reuse + reactivate
- * lifecycle); kept as a separate file so the single-currency USD-only helper
- * stays untouched. The product/price ids are REAL Stripe ids resolved at
- * runtime — never placeholder seed ids.
- */
+// Create-or-reuse a REAL Stripe product spanning multiple currencies on one entitlement (USD month/year pair =
+// same-currency multi-period catalog shape; EUR/CNY for switcher assertions). Mirrors multi-price-live-product.ts.
 
 export type PurchasePeriod = 'month' | 'year'
 
 export const MULTI_CURRENCY_PRODUCT_NAME = 'Herald Live Multi-Currency Pro'
 
-/** Stable key for each (currency, interval) price slot of the product. */
 export type MultiCurrencyPriceSlot = 'usd-month' | 'usd-year' | 'eur-month' | 'cny-month'
 
 interface PriceSpec {
@@ -33,10 +14,7 @@ interface PriceSpec {
   unitAmount: number
 }
 
-/**
- * Design-pinned price matrix (NOT seed ids). Currency codes are lowercase
- * because Stripe stores/returns lowercase currency codes on Price objects.
- */
+// Currency codes are lowercase — Stripe stores/returns lowercase codes on Price objects.
 export const MULTI_CURRENCY_PRICE_SPECS: readonly PriceSpec[] = [
   { slot: 'usd-month', currency: 'usd', interval: 'month', unitAmount: 1000 },
   { slot: 'usd-year', currency: 'usd', interval: 'year', unitAmount: 12000 },
@@ -45,11 +23,8 @@ export const MULTI_CURRENCY_PRICE_SPECS: readonly PriceSpec[] = [
 ]
 
 export interface MultiCurrencyProduct {
-  /** Real Stripe product id (prod_*). */
   productId: string
-  /** Real Stripe price id (price_*) per (currency, interval) slot. */
   priceIds: Record<MultiCurrencyPriceSlot, string>
-  /** Whether this run created the product (vs reused an existing one). */
   created: boolean
 }
 
@@ -105,11 +80,6 @@ async function listPrices(secretKey: string, productId: string): Promise<StripeP
   return body.data
 }
 
-/**
- * Verify (via Stripe API) whether the multi-currency product already exists in
- * the test account; if so, reuse its per-slot price ids (creating any missing
- * price). Otherwise create the product + all four prices.
- */
 export async function ensureMultiCurrencyProduct(
   secretKey: string,
 ): Promise<MultiCurrencyProduct> {
@@ -121,8 +91,6 @@ export async function ensureMultiCurrencyProduct(
   let created: boolean
 
   if (existing) {
-    // Herald's provider sync only fetches `active=true` products (see
-    // `multi-price-live-product.ts` for the same reactivate-on-reuse rule).
     if (!existing.active) {
       const reactivate = await stripeFormPost(
         secretKey,
@@ -150,8 +118,6 @@ export async function ensureMultiCurrencyProduct(
     created = true
   }
 
-  // Match the backend sync contract: Herald only syncs `active=true` Stripe
-  // prices, so slot lookups must pick active prices or create missing ones.
   const prices = await listPrices(secretKey, productId)
   const priceIds = {} as Record<MultiCurrencyPriceSlot, string>
   for (const spec of MULTI_CURRENCY_PRICE_SPECS) {

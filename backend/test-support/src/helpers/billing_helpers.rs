@@ -1,9 +1,3 @@
-//
-// Shared helpers for billing-related API tests.
-// Adapted for product_reduce: subscription uses entitlement_key instead of
-// plan_id/tier/billing_period; Product/Plan helpers removed.
-//
-
 #![allow(dead_code)]
 
 use crate::schema_test_context::SchemaTestContext as TestContext;
@@ -11,24 +5,15 @@ use herald_core::domain::authentication::Identity;
 use herald_core::domain::user::entities::{User, UserStatus};
 use uuid::Uuid;
 
-/// Billing Test Setup Helpers
-///
-/// Setup admin session for billing tests
 pub async fn setup_billing_admin_session(ctx: &mut TestContext, email: &str) -> String {
     let (admin_token, user_id) =
         crate::helpers::create_admin_session_with_user(ctx, email, 1800).await;
 
-    // Grant Realm Admin role
     crate::helpers::grant_realm_admin_role(ctx, &user_id).await;
 
     admin_token
 }
 
-/// Entitlement Mapping Test Data Creation Helpers
-///
-/// Create a test entitlement mapping via direct SQL insertion.
-///
-/// Returns the mapping ID.
 pub async fn setup_test_entitlement_mapping(
     ctx: &mut TestContext,
     realm_id: &str,
@@ -56,9 +41,6 @@ pub async fn setup_test_entitlement_mapping(
     mapping_id
 }
 
-/// Create a test entitlement mapping with full points policy via direct SQL insertion.
-///
-/// Returns the mapping ID.
 #[allow(clippy::too_many_arguments)]
 pub async fn setup_test_entitlement_mapping_with_points(
     ctx: &mut TestContext,
@@ -93,12 +75,8 @@ pub async fn setup_test_entitlement_mapping_with_points(
     mapping_id
 }
 
-/// Ensure the realm has a legacy credit bucket and return its id.
-///
-/// `subscription.bucket_id` is NOT NULL (eager binding), so direct-SQL
-/// subscription inserts must bind a real bucket. This find-or-creates the
-/// realm's legacy test bucket (deterministic slug, idempotent). Mirrors
-/// `points_helpers::ensure_test_bucket_for_realm` in the api crate, which
+/// Find-or-create the realm's legacy test bucket (deterministic slug, idempotent). Needed because
+/// `subscription.bucket_id` is NOT NULL. Mirrors the api crate's `points_helpers` copy, which
 /// test-support cannot depend on.
 pub(crate) async fn ensure_test_bucket_for_realm(pool: &sqlx::PgPool, realm_id: &str) -> Uuid {
     use sqlx::Row;
@@ -132,14 +110,8 @@ pub(crate) async fn ensure_test_bucket_for_realm(pool: &sqlx::PgPool, realm_id: 
     row.get::<Uuid, _>("id")
 }
 
-/// Create a test entitlement mapping at **price granularity** via direct SQL.
-///
-/// Binds `external_price_id` and `enabled`. Grant configuration is NOT set
-/// here: it lives on `points_distribution_rule` rows owned by the mapping.
-///
-/// `points_per_period`, `grant_on_subscribe` and `bucket_id` are accepted for
-/// call-site stability but intentionally ignored (grant config moved to
-/// distribution rules); do not pass values expecting them to take effect.
+/// Price-granularity mapping via direct SQL. Grant config lives on `points_distribution_rule`
+/// rows; the grant-config parameters are accepted for call-site stability but ignored.
 #[allow(clippy::too_many_arguments)]
 pub async fn setup_test_price_mapping(
     ctx: &mut TestContext,
@@ -153,8 +125,7 @@ pub async fn setup_test_price_mapping(
     enabled: bool,
     bucket_id: Uuid,
 ) -> Uuid {
-    // Vestigial grant-config inputs; columns removed by the distribution-rules
-    // refactor. Bound to `_` to fail loud if accidentally re-referenced.
+    // Vestigial inputs; bound to `_` to fail loud if accidentally re-referenced.
     let _ = (points_per_period, grant_on_subscribe, bucket_id);
 
     let mapping_id = Uuid::now_v7();
@@ -179,11 +150,7 @@ pub async fn setup_test_price_mapping(
     mapping_id
 }
 
-/// Create a test subscription with entitlement_key via direct SQL insertion.
-/// Uses the new schema (entitlement_key, external_price_id, provider_metadata).
-/// `subscription.bucket_id` was removed by the distribution-rules refactor, so
-/// no bucket is bound here (grant routing is configured via distribution rules).
-/// Returns the subscription ID.
+/// Active subscription bound to `(entitlement_key, external_price_id)` via direct SQL.
 pub async fn create_test_subscription_with_entitlement(
     ctx: &mut TestContext,
     realm_id: &str,
@@ -228,17 +195,8 @@ pub async fn create_test_subscription_with_entitlement(
     subscription_id
 }
 
-/// Ensure the realm has a dedicated credit bucket (key `registration-pool`) and
-/// return its id.
-///
-/// Historically this flagged the bucket with `receives_registration_credits` so
-/// the (now-removed) `RegistrationPoolResolver` could bind draft mappings'
-/// `bucket_id` to it. That model is gone: `provider_entitlement_mappings.
-/// bucket_id` is nullable for drafts, and registration grant routing is
-/// configured via `RealmRegistration` distribution rules. The helper now just
-/// materializes a stable realm bucket that callers reuse to bind price mappings
-/// and subscriptions (whose `subscription.bucket_id` is NOT NULL). The name is
-/// kept for call-site stability; it no longer implies a registration-pool flag.
+/// Materializes a stable realm bucket (key `registration-pool`) used to bind price mappings and
+/// subscriptions; the name is kept for call-site stability and carries no registration-pool flag.
 pub async fn ensure_registration_pool_bucket(ctx: &mut TestContext, realm_id: &str) -> Uuid {
     sqlx::query(
         r#"INSERT INTO credit_buckets
@@ -264,13 +222,8 @@ pub async fn ensure_registration_pool_bucket(ctx: &mut TestContext, realm_id: &s
     row.get::<Uuid, _>("id")
 }
 
-/// Build an `Identity::User` for the given user id + the context's realm.
-///
-/// Used by scenario tests that drive a domain service directly (bypassing the
-/// HTTP layer) and therefore need a real `Identity` for the policy + realm
-/// access checks. `status = Normal` and a placeholder email keep it valid; the
-/// load-bearing field is `realm_id` (must equal the test realm so
-/// `has_access_to_realm` passes).
+/// `Identity::User` for scenario tests driving domain services directly; the load-bearing field is
+/// `realm_id` (must equal the test realm so `has_access_to_realm` passes).
 pub fn build_admin_identity(ctx: &TestContext, user_id: Uuid) -> Identity {
     Identity::User(User {
         id: user_id,
@@ -286,16 +239,8 @@ pub fn build_admin_identity(ctx: &TestContext, user_id: Uuid) -> Identity {
     })
 }
 
-/// Create an `active` subscription bound to a SPECIFIC price mapping's
-/// `(realm, provider, external_product_id, external_price_id)` triple.
-///
-///
-/// `bucket_id` is VESTIGIAL: `subscription.bucket_id` was removed by the
-/// distribution-rules refactor (a subscription no longer carries a bucket; grant
-/// routing is configured via distribution rules). It is accepted for call-site
-/// stability and intentionally ignored.
-///
-/// Returns the subscription ID.
+/// Active subscription bound to a price mapping's `(realm, provider, external_product_id,
+/// external_price_id)` triple; `bucket_id` is accepted for call-site stability but ignored.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_active_subscription_for_price_mapping(
     ctx: &mut TestContext,
@@ -306,9 +251,7 @@ pub async fn create_active_subscription_for_price_mapping(
     entitlement_key: &str,
     bucket_id: Uuid,
 ) -> Uuid {
-    // Vestigial: subscription.bucket_id was removed; grant routing is on
-    // distribution rules now.
-    let _ = bucket_id;
+    let _ = bucket_id; // vestigial since the distribution-rules refactor
 
     let subscription_id = Uuid::now_v7();
     let external_subscription_id = format!("sub_protected_{}", subscription_id);
@@ -348,7 +291,6 @@ pub async fn create_active_subscription_for_price_mapping(
     subscription_id
 }
 
-/// Delete a subscription via SQL (for cleanup)
 pub async fn delete_test_subscription(ctx: &mut TestContext, subscription_id: Uuid) {
     sqlx::query("DELETE FROM subscription WHERE id = $1")
         .bind(subscription_id)
@@ -357,9 +299,6 @@ pub async fn delete_test_subscription(ctx: &mut TestContext, subscription_id: Uu
         .unwrap();
 }
 
-/// Client App Creation Helper
-///
-/// JSON payload for creating a basic client app
 pub fn client_app_create_json(client_id: &str, name: &str, redirect_uris: &[&str]) -> String {
     use serde_json::json;
 

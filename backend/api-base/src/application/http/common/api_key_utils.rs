@@ -1,11 +1,3 @@
-// Shared API Key Authentication Utilities
-//
-// The single home of API-key validation for every HTTP surface that
-// authenticates Client API Keys (api-ext, api-points, api-mcp): the leaf
-// status checks below plus the `validate_api_key` orchestration (cache → DB
-// → status → Client App cascade → usage stats → cache write). Surfaces only
-// decide how the credential is extracted and how failures are rendered.
-
 use super::error_codes::ErrorCode;
 use axum::http::StatusCode;
 use chrono::Utc;
@@ -19,12 +11,9 @@ use uuid::Uuid;
 
 use crate::application::http::state::AppState;
 
-/// Cache TTL for API keys in seconds (5 minutes). The admin mutation paths
-/// (update/delete/rotate) cache post-administration truth with the same TTL
-/// so the constant is shared.
+/// 5-minute cache TTL; admin mutation paths write post-administration truth with the same TTL.
 pub const API_KEY_CACHE_TTL_SECONDS: u64 = 300;
 
-/// Status result from validating an API key
 #[derive(Debug, PartialEq)]
 enum ApiKeyValidationStatus {
     Valid,
@@ -43,14 +32,12 @@ impl ApiKeyValidationStatus {
     }
 }
 
-/// Typed failure of the validation orchestration; each surface renders it
-/// into its own response shape (axum `json_error` or `ApiError`).
+/// Typed failure of the validation orchestration; each surface renders it into its own response shape.
 #[derive(Debug, Clone, Copy)]
 pub enum ApiKeyAuthError {
-    /// 401 with the specific key-related error code (missing/invalid key,
-    /// disabled/expired, or disabled Client App).
+    /// 401 with the specific key-related error code.
     Unauthorized(ErrorCode),
-    /// 500 InternalError (Redis/DB/conversion failure).
+    /// 500 (Redis/DB/conversion failure).
     Internal,
 }
 
@@ -70,8 +57,6 @@ impl ApiKeyAuthError {
     }
 }
 
-/// Check if a cached API key is valid (enabled and not expired)
-/// Returns detailed validation status for better error messages
 fn check_cached_key_status(cached: &ApiKeyCacheValue) -> ApiKeyValidationStatus {
     if !cached.enabled {
         return ApiKeyValidationStatus::Disabled;
@@ -91,8 +76,6 @@ fn check_cached_key_status(cached: &ApiKeyCacheValue) -> ApiKeyValidationStatus 
     }
 }
 
-/// Check if a domain entity is valid (enabled and not expired)
-/// Returns detailed validation status for better error messages
 fn check_entity_status(api_key: &ClientApiKey) -> ApiKeyValidationStatus {
     if !api_key.enabled {
         return ApiKeyValidationStatus::Disabled;
@@ -103,26 +86,14 @@ fn check_entity_status(api_key: &ClientApiKey) -> ApiKeyValidationStatus {
     }
 }
 
-/// Convert cached value to domain entity
 fn cached_to_entity(cached: ApiKeyCacheValue) -> Result<ClientApiKey, String> {
     cached.try_into()
 }
 
-/// Validate a Client API key and return its domain entity.
-///
-/// Flow:
-/// 1. Compute the SHA-256 digest of the key — the cache and DB are both
-///    keyed by digest, never the plaintext credential
-/// 2. Check the Redis cache (first layer)
-/// 3. Fall back to PostgreSQL (find by hash)
-/// 4. Validate enabled and expiration (shared status checks above)
-/// 5. Live-check the bound Client App on EVERY path (cache and DB) so
-///    disabling an app immediately blocks its keys
-/// 6. Update usage stats asynchronously (fire-and-forget)
-/// 7. On DB success, write the cache entry for the next request
-///
-/// Callers keep: credential extraction, error rendering, rate limiting,
-/// and identity injection.
+/// Validate a Client API key and return its domain entity (cache → DB → status → Client App
+/// cascade → usage stats → cache write). Both stores are keyed by the SHA-256 digest, never
+/// plaintext; the bound Client App is live-checked on every path so disabling an app immediately
+/// blocks its keys.
 pub async fn validate_api_key(
     state: &AppState,
     api_key: &str,
@@ -184,14 +155,11 @@ pub async fn validate_api_key(
 
     record_usage_stats(state, &record.id);
 
-    // The bound app (if any) is verified enabled above, so the cached flag
-    // is always true here.
+    // The bound app (if any) is verified enabled above, so the cached flag is always true here.
     let mut cache_value: ApiKeyCacheValue = (&record).into();
     cache_value.client_app_enabled = true;
-    // Write only-if-absent — this row snapshot may predate an
-    // admin disable/rotate that already wrote post-administration truth to
-    // the cache; an unconditional overwrite would resurrect the stale state
-    // for the full TTL.
+    // Write only-if-absent: this snapshot may predate an admin disable/rotate that already wrote
+    // post-administration truth; an unconditional overwrite would resurrect stale state for the full TTL.
     if let Err(e) = state
         .api_key_cache
         .set_if_absent(&api_key_hash, &cache_value, API_KEY_CACHE_TTL_SECONDS)
@@ -207,8 +175,7 @@ pub async fn validate_api_key(
     Ok(record)
 }
 
-/// Check that the Client App bound to the key (if any) is still enabled.
-/// A missing app counts as disabled (its key must not work).
+/// Check that the Client App bound to the key (if any) is still enabled; a missing app counts as disabled.
 async fn ensure_client_app_enabled(state: &AppState, app_id: Uuid) -> Result<(), ApiKeyAuthError> {
     match client_app::Entity::find_by_id(app_id)
         .one(state.db.as_ref())

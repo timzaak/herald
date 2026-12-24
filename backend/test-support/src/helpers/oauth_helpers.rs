@@ -5,32 +5,6 @@ use crate::schema_test_context::SchemaTestContext as TestContext;
 use serde_json::json;
 use uuid::Uuid;
 
-/// 创建测试用的OAuth提供者配置
-///
-/// 在测试数据库中启用指定类型的OAuth提供者。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `provider_type` - 提供者类型 (google, github, facebook, apple, discord, wechat, wechat_miniprogram)
-/// * `client_id` - OAuth客户端ID
-/// * `client_secret` - OAuth客户端密钥
-/// * `scopes` - OAuth权限范围列表
-///
-/// # Returns
-/// 提供者配置的UUID
-///
-/// # Example
-/// ```no_run
-/// # async fn test(ctx: &mut TestContext) {
-/// let provider_id = create_mock_oauth_provider_config(
-///     ctx,
-///     "google",
-///     "test-client-id",
-///     "test-client-secret",
-///     vec!["openid".to_string(), "email".to_string()]
-/// ).await;
-/// # }
-/// ```
 pub async fn create_mock_oauth_provider_config(
     ctx: &TestContext,
     provider_type: &str,
@@ -40,7 +14,6 @@ pub async fn create_mock_oauth_provider_config(
 ) -> String {
     let provider_uuid = Uuid::now_v7();
 
-    // 验证provider_type是否有效
     let valid_types = [
         "google",
         "github",
@@ -88,15 +61,6 @@ pub async fn create_mock_oauth_provider_config(
     provider_uuid.to_string()
 }
 
-/// 创建Google OAuth提供者配置（预设配置）
-///
-/// 使用预设的测试配置创建Google OAuth提供者。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-///
-/// # Returns
-/// 提供者配置的UUID
 pub async fn create_google_oauth_provider_config(ctx: &TestContext) -> String {
     create_mock_oauth_provider_config(
         ctx,
@@ -112,15 +76,6 @@ pub async fn create_google_oauth_provider_config(ctx: &TestContext) -> String {
     .await
 }
 
-/// 创建GitHub OAuth提供者配置（预设配置）
-///
-/// 使用预设的测试配置创建GitHub OAuth提供者。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-///
-/// # Returns
-/// 提供者配置的UUID
 pub async fn create_github_oauth_provider_config(ctx: &TestContext) -> String {
     create_mock_oauth_provider_config(
         ctx,
@@ -132,15 +87,6 @@ pub async fn create_github_oauth_provider_config(ctx: &TestContext) -> String {
     .await
 }
 
-/// 创建WeChat OAuth提供者配置（预设配置）
-///
-/// 使用预设的测试配置创建WeChat OAuth提供者。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-///
-/// # Returns
-/// 提供者配置的UUID
 pub async fn create_wechat_oauth_provider_config(ctx: &TestContext) -> String {
     create_mock_oauth_provider_config(
         ctx,
@@ -152,15 +98,6 @@ pub async fn create_wechat_oauth_provider_config(ctx: &TestContext) -> String {
     .await
 }
 
-/// 创建WeChat Mini Program提供者配置（预设配置）
-///
-/// 使用预设的测试配置创建WeChat Mini Program提供者。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-///
-/// # Returns
-/// 提供者配置的UUID
 pub async fn create_wechat_miniprogram_provider_config(ctx: &TestContext) -> String {
     create_mock_oauth_provider_config(
         ctx,
@@ -172,18 +109,6 @@ pub async fn create_wechat_miniprogram_provider_config(ctx: &TestContext) -> Str
     .await
 }
 
-///
-/// 生成OAuth授权URL请求体
-///
-/// 构造标准OAuth授权请求，适用于测试验证。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `provider_type` - 提供者类型
-/// * `redirect_uri` - 重定向URI（可选，默认使用测试服务器回调）
-///
-/// # Returns
-/// 请求URL和JSON体
 pub fn generate_oauth_auth_url_request(
     ctx: &TestContext,
     provider_type: &str,
@@ -202,17 +127,6 @@ pub fn generate_oauth_auth_url_request(
     (url, body)
 }
 
-///
-/// 验证OAuth用户已创建
-///
-/// 检查数据库中是否存在指定邮箱的用户。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `email` - 用户邮箱
-///
-/// # Returns
-/// 如果用户存在则返回用户ID，否则返回None
 pub async fn verify_oauth_user_created(ctx: &TestContext, email: &str) -> Option<String> {
     let user_id: Option<String> =
         sqlx::query_scalar("SELECT id::text FROM account WHERE email = $1 AND realm_id = $2")
@@ -238,16 +152,6 @@ pub async fn verify_oauth_user_created(ctx: &TestContext, email: &str) -> Option
     user_id
 }
 
-/// 验证OAuth用户信息
-///
-/// 检查用户的详细信息（状态、创建时间等）。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `user_id` - 用户ID
-///
-/// # Returns
-/// 用户信息元组 (email, status, created_at)
 pub async fn verify_oauth_user_details(
     ctx: &TestContext,
     user_id: &str,
@@ -271,23 +175,9 @@ pub async fn verify_oauth_user_details(
     row
 }
 
-///
-/// 从Beeceptor响应中提取授权码
-///
-/// 解析Mock服务器的响应，提取授权码用于OAuth回调测试。
-///
-/// # Arguments
-/// * `response_body` - 响应体（HTML或JSON）
-///
-/// # Returns
-/// 提取的授权码
-///
-/// # Note
-/// Beeceptor Mock Server的响应格式：
-/// - HTML格式: `<a href="/callback?code=AUTH_CODE&state=STATE">...</a>`
-/// - JSON格式: `{"code": "AUTH_CODE", "state": "STATE"}`
+/// Extracts the auth code from a Beeceptor mock response. Formats:
+/// HTML `<a href="/callback?code=AUTH_CODE&state=STATE">`, or JSON `{"code": ...}`.
 pub fn extract_mock_auth_code(response_body: &str) -> Option<String> {
-    // 尝试从HTML中提取
     if response_body.contains("<a href")
         && let Some(start) = response_body.find("code=")
     {
@@ -299,7 +189,6 @@ pub fn extract_mock_auth_code(response_body: &str) -> Option<String> {
         }
     }
 
-    // 尝试从JSON中提取
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(response_body)
         && let Some(code) = json.get("code").and_then(|c| c.as_str())
     {
@@ -309,17 +198,8 @@ pub fn extract_mock_auth_code(response_body: &str) -> Option<String> {
     None
 }
 
-/// 从Beeceptor响应中提取state参数
-///
-/// 解析Mock服务器的响应，提取state参数用于CSRF验证。
-///
-/// # Arguments
-/// * `response_body` - 响应体（HTML或JSON）
-///
-/// # Returns
-/// 提取的state参数
+/// Extracts the state parameter from a Beeceptor mock response (HTML or JSON).
 pub fn extract_mock_state(response_body: &str) -> Option<String> {
-    // 尝试从HTML中提取
     if response_body.contains("<a href")
         && let Some(start) = response_body.find("state=")
     {
@@ -329,7 +209,6 @@ pub fn extract_mock_state(response_body: &str) -> Option<String> {
         }
     }
 
-    // 尝试从JSON中提取
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(response_body)
         && let Some(state) = json.get("state").and_then(|s| s.as_str())
     {
@@ -339,17 +218,6 @@ pub fn extract_mock_state(response_body: &str) -> Option<String> {
     None
 }
 
-///
-/// 生成Google OAuth Mock用户信息
-///
-/// 创建模拟的Google OAuth用户信息，用于测试验证。
-///
-/// # Arguments
-/// * `email` - 用户邮箱
-/// * `name` - 用户姓名（可选）
-///
-/// # Returns
-/// Google用户信息JSON
 pub fn generate_mock_google_user_info(email: &str, name: Option<&str>) -> serde_json::Value {
     let google_id = uuid::Uuid::now_v7().to_string();
 
@@ -362,16 +230,6 @@ pub fn generate_mock_google_user_info(email: &str, name: Option<&str>) -> serde_
     })
 }
 
-/// 生成GitHub OAuth Mock用户信息
-///
-/// 创建模拟的GitHub OAuth用户信息，用于测试验证。
-///
-/// # Arguments
-/// * `email` - 用户邮箱
-/// * `login` - GitHub用户名（可选）
-///
-/// # Returns
-/// GitHub用户信息JSON
 pub fn generate_mock_github_user_info(email: &str, login: Option<&str>) -> serde_json::Value {
     let github_id = uuid::Uuid::now_v7().to_string();
 
@@ -384,14 +242,6 @@ pub fn generate_mock_github_user_info(email: &str, login: Option<&str>) -> serde
     })
 }
 
-///
-/// 清理测试用的OAuth提供者配置
-///
-/// 删除测试创建的OAuth提供者配置，避免干扰其他测试。
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `provider_id` - 提供者配置ID
 pub async fn cleanup_oauth_provider_config(ctx: &TestContext, provider_id: &str) {
     let result = sqlx::query("DELETE FROM oauth_providers WHERE id = $1 AND realm_id = $2")
         .bind(provider_id)

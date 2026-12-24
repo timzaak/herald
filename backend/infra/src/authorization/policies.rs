@@ -447,10 +447,7 @@ impl PointsPolicy for PermissionBasedPointsPolicy {
 
             let realm_id = identity.realm_id();
 
-            // Authenticated users can always view their own points data.
-            // - Explicit self-view: target_user_id matches the caller.
-            // - Implicit self-view: target_user_id is None for list endpoints that
-            //   the service layer hard-scopes to the caller.
+            // Self-view: explicit match, or None target (list endpoints hard-scoped by the service layer).
             let current_user_id = user_id.parse::<Uuid>().ok();
             let is_own_data = match (target_user_id, current_user_id) {
                 (Some(target), Some(current)) => target == current,
@@ -466,10 +463,8 @@ impl PointsPolicy for PermissionBasedPointsPolicy {
                 return true;
             }
 
-            // For cross-user views, `points.view` is the read authority.
-            // `points.manage` is write-only; managers keep read access via the
-            // MANAGE_IMPLIES hierarchy in policy_semantics, so no extra check
-            // is needed here.
+            // Cross-user reads: `points.view` is the authority; `points.manage` implies it
+            // via MANAGE_IMPLIES, so no extra check is needed.
             let has_permission_result = checker
                 .check_permission(&realm_id, &user_id, "points", "view")
                 .await;

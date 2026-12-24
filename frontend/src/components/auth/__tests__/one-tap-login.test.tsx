@@ -3,26 +3,11 @@ import { render, screen, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { OneTapDirectResponse } from '@/lib/api-generated'
 
-/**
- * Google One Tap login entry.
- *
- * These tests encode the WHY of the integration, not just its mechanics:
- *
- *  - Google's GIS SDK cannot run under jsdom, so we stub `useScript` and the
- *    `window.google` surface. The tests therefore verify the *contract* between
- *    our code and GIS, not GIS itself.
- *  - The direct-session mode is the design invariant: the request MUST carry
- *    `clientId = FIRST_PARTY_CLIENT_ID` and MUST NOT carry `downstreamState`.
- *    A regression to the downstream-code mode would mint the wrong token
- *    family on the first-party login page.
- *  - Silent degradation is a product requirement (PRD §7): a script-load
- *    failure must never block the password/OAuth buttons. We assert
- *    `onUnavailable` fires and no error is thrown.
- */
+// GIS SDK cannot run under jsdom — useScript/window.google are stubbed, so these
+// tests verify the contract with GIS, not GIS itself. Direct-session invariant:
+// clientId = FIRST_PARTY_CLIENT_ID, no downstreamState (else wrong token family).
 
-// ---- Stub `useScript` with a controllable status. --------------------------
-// vi.hoisted so the stubs exist before vi.mock factories (which are hoisted
-// above imports) execute.
+// vi.hoisted so stubs exist before the hoisted vi.mock factories execute.
 const { mockScriptStatusHolder, mockGoogleOneTap } = vi.hoisted(() => ({
   mockScriptStatusHolder: { current: 'idle' as 'idle' | 'loading' | 'ready' | 'error' },
   mockGoogleOneTap: vi.fn(),
@@ -45,9 +30,7 @@ vi.mock('@/lib/api-generated/sdk.gen', async (importOriginal) => {
 
 import { OneTapLogin } from '../one-tap-login'
 
-// ---- Minimal GIS stub ------------------------------------------------------
-// The component touches only `accounts.id.{initialize, prompt}`; the registered
-// callback is captured so a test can fire it to simulate a user pick.
+// Minimal GIS stub; the registered callback is captured so tests can fire it.
 type InitializeConfig = {
   client_id: string
   callback: (response: { credential: string }) => void
@@ -121,13 +104,12 @@ describe('OneTapLogin', () => {
     await waitFor(() => {
       expect(mockInitialize).toHaveBeenCalledTimes(1)
     })
-    // The GIS client_id MUST be the realm's Google client_id (from publicConfig),
-    // NOT the Herald Client App id — that distinction is the core contract.
+    // GIS client_id is the realm's Google client_id, NOT the Herald Client App id.
     expect(mockInitialize).toHaveBeenCalledWith(
       expect.objectContaining({ client_id: 'google-client-123' })
     )
     expect(mockPrompt).toHaveBeenCalledTimes(1)
-    // initialize/prompt must run exactly once per page load even across re-renders.
+    // initialize/prompt run exactly once per page load, even across re-renders.
     expect(screen.getByTestId('one-tap-container')).toBeInTheDocument()
   })
 
@@ -139,7 +121,7 @@ describe('OneTapLogin', () => {
   })
 
   it('reports onUnavailable and renders nothing when the script fails to load', async () => {
-    // PRD §7: script-load failure must degrade silently — no toast, no throw.
+    // PRD §7: script-load failure degrades silently — no toast, no throw.
     setScriptStatus('error')
     const onUnavailable = vi.fn()
     renderOneTap({ onUnavailable })
@@ -152,7 +134,7 @@ describe('OneTapLogin', () => {
   })
 
   it('reports onUnavailable when window.google is absent despite ready status', async () => {
-    // Defensive: a ready signal without the global means GIS is unusable.
+    // Defensive: ready signal without the global means GIS is unusable.
     clearGoogleStub()
     setScriptStatus('ready')
     const onUnavailable = vi.fn()
@@ -166,9 +148,7 @@ describe('OneTapLogin', () => {
 
   describe('GIS credential callback → backend request', () => {
     it('posts the credential in direct-session mode (clientId = FIRST_PARTY_CLIENT_ID, no downstreamState)', async () => {
-      // This is the design invariant for the first-party login page. If the
-      // request ever carries downstreamState or a non-first-party clientId, the
-      // backend would take the wrong branch and mint the wrong token family.
+      // Design invariant: downstreamState or a non-first-party clientId would mint the wrong token family.
       setScriptStatus('ready')
       mockGoogleOneTap.mockResolvedValueOnce({ data: SAMPLE_TOKEN_RESPONSE })
       const { onSuccess } = renderOneTap()
@@ -184,7 +164,7 @@ describe('OneTapLogin', () => {
         body: {
           credential: 'id-token-jwt',
           clientId: 'user-account-center',
-          // downstreamState MUST be absent → direct-session branch.
+          // downstreamState must be absent → direct-session branch.
         },
       })
       expect(onSuccess).toHaveBeenCalledWith(SAMPLE_TOKEN_RESPONSE)
@@ -203,8 +183,7 @@ describe('OneTapLogin', () => {
       })
 
       await waitFor(() => expect(mockGoogleOneTap).toHaveBeenCalledTimes(1))
-      // onError maps through getErrorMessage → toast.error. onSuccess must NOT
-      // fire on failure (otherwise a partial session would be written).
+      // onSuccess must NOT fire on failure, or a partial session would be written.
       expect(onSuccess).not.toHaveBeenCalled()
     })
   })

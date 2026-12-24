@@ -1,25 +1,5 @@
-/**
- * SmsOtpLoginForm component test.
- *
- * Covers the state machine branches the route/Demo cannot cheaply reach
- * (the Demo only walks the happy path):
- *   - phone step renders + send success advances to the code step with the
- *     backend-derived masked number and a countdown
- *   - 409 `phone_not_registered` → guidance + register link, and NO consent
- *     branch (SMS has no auto-register, DEC-phone-login-001)
- *   - send 502 → localized channel-failure fallback (explicit, never fake
- *     success)
- *   - verify 429 → localized rate-limit copy
- *   - verify 401 (wrong code) → backend message verbatim, retry enabled
- *   - verify success → `onSuccess()` (the Herald SDK applied the token set)
- *
- * The Herald SDK client is mocked with `vi.mock('@/lib/herald-client')`
- * exposing controllable `loginWithSmsOtp.send` / `.verify` mocks. The phone
- * input is deliberately loose (non-empty only): the server is the format
- * authority, so there is intentionally NO client-side format rejection to
- * assert — a "too strict here" regression would surface as divergent error
- * copy vs the server's uniform invalid_phone (DEC-phone-login-004).
- */
+// SDK client mocked via '@/lib/herald-client'. Phone input is deliberately loose
+// (DEC-phone-login-004): intentionally NO client-side format rejection to assert.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, within } from '@testing-library/react'
@@ -43,17 +23,13 @@ vi.mock('@/lib/herald-client', () => ({
   bindHeraldClientId: vi.fn(),
 }))
 
-// Token counter for the widget mock. Auto-incrementing (instead of a constant)
-// is deliberate: the verify path must carry the token issued by the CURRENT
-// widget mount — a constant token would pass even if the form submitted a
-// stale/consumed one, so the tests below could not lock the freshness rule.
+// Auto-incrementing (not constant) so submitting a stale/consumed token becomes observable.
 let mockTokenCounter = 0
 
 vi.mock('../turnstile-widget', () => ({
   TurnstileWidget: ({ onTokenChange }: { onTokenChange: (t: string | null) => void }) => (
     <div data-testid="turnstile-widget-mock">
-      {/* type="button": the widget sits inside the login <form>; a default
-      submit button here would fire the form submit as a side effect. */}
+      {/* type="button": default submit would fire the login form. */}
       <button type="button" onClick={() => onTokenChange(`turnstile-token-${++mockTokenCounter}`)}>
         arm
       </button>
@@ -180,8 +156,7 @@ describe('SmsOtpLoginForm', () => {
     await typePhoneAndSend(user)
 
     expect(await screen.findByTestId('phone-otp-code-input')).toBeInTheDocument()
-    // The masked number comes from the backend; the form displays it verbatim
-    // and never derives or echoes the raw input.
+    // Masked number is backend-derived, displayed verbatim.
     expect(screen.getByText(/138\*\*\*\*8000/)).toBeInTheDocument()
     expect(screen.getByTestId('phone-otp-verify-btn')).toBeInTheDocument()
     expect(screen.getByTestId('phone-otp-resend-countdown')).toBeInTheDocument()
@@ -207,8 +182,7 @@ describe('SmsOtpLoginForm', () => {
     const guidance = await screen.findByTestId('phone-otp-not-registered-message')
     expect(guidance).toHaveTextContent(/not registered/i)
     expect(screen.getByTestId('phone-otp-register-link')).toBeInTheDocument()
-    // No code step, and explicitly no agreement/consent UI (DEC-001: no
-    // auto-register branch exists for SMS).
+    // No consent UI: SMS has no auto-register branch (DEC-001).
     expect(screen.queryByTestId('phone-otp-code-input')).not.toBeInTheDocument()
     expect(screen.queryByTestId('phone-otp-agreement-terms_of_service')).not.toBeInTheDocument()
   })
@@ -219,8 +193,7 @@ describe('SmsOtpLoginForm', () => {
     renderForm()
     await typePhoneAndSend(user)
 
-    // A dead channel must read as an explicit failure — never a silent
-    // success or a raw English upstream message.
+    // A dead channel reads as an explicit localized failure, never silent success.
     expect(await screen.findByTestId('phone-otp-error-message')).toHaveTextContent(
       /SMS sending failed/i
     )
@@ -269,7 +242,6 @@ describe('SmsOtpLoginForm', () => {
     expect(await screen.findByTestId('phone-otp-error-message')).toHaveTextContent(
       /Invalid or expired verification code/i
     )
-    // The dead code was cleared so a retry types a fresh one; verify stays usable.
     expect(screen.getByTestId('phone-otp-verify-btn')).toBeInTheDocument()
     expect((codeRegion.querySelector('input') as HTMLInputElement).value).toBe('')
   })
@@ -297,10 +269,7 @@ describe('SmsOtpLoginForm', () => {
   })
 
   it('hands the second-factor step to the route when verify answers requires-second-factor', async () => {
-    // A user with TOTP/passkey enabled must complete the second factor before
-    // a session is issued; the OTP alone must never complete the login
-    // (US-PL-002). The form surfaces it via the callback
-    // instead of treating it as success or an error.
+    // OTP alone must never complete a login that needs 2FA (US-PL-002).
     sendMock.mockResolvedValue({
       kind: 'sent',
       message: 'sent',
@@ -324,20 +293,14 @@ describe('SmsOtpLoginForm', () => {
       expect(onSecondFactorRequired).toHaveBeenCalledTimes(1)
     })
     expect(onSecondFactorRequired).toHaveBeenCalledWith('temp-token-1', ['totp'])
-    // The mutation must resolve the branch INSTEAD of the success completion:
-    // a TanStack hook-level onSuccess firing here would run the route's
-    // login completion (toast + hydration + navigation) on top of the 2FA
-    // step and drop the temp token, breaking 2FA logins entirely.
+    // Hook-level onSuccess must not fire here: it would run login completion on
+    // top of the 2FA step and drop the temp token.
     expect(onSuccess).not.toHaveBeenCalled()
-    // No success, no error region: the route swaps in the second-factor step.
     expect(screen.queryByTestId('phone-otp-error-message')).not.toBeInTheDocument()
   })
 
   it('sends a fresh Turnstile token with verify when the widget is enabled', async () => {
-    // Turnstile tokens are single-use and the backend enforces the check on
-    // verify as well: the code step renders its own widget
-    // and the verify call must carry the token from THAT mount — the
-    // auto-incrementing mock makes a stale token observable.
+    // Verify must carry the token from the code-step widget mount (single-use tokens).
     sendMock.mockResolvedValue({
       kind: 'sent',
       message: 'sent',
@@ -354,8 +317,7 @@ describe('SmsOtpLoginForm', () => {
     await typePhoneAndSend(user)
     await screen.findByTestId('phone-otp-code-input')
 
-    // Code step: fresh widget → arm issues token-2; verify must send token-2,
-    // not the consumed token-1 and not a constant.
+    // Code step: arm issues token-2; verify must send token-2, not consumed token-1.
     await user.click(
       within(screen.getByTestId('turnstile-widget-mock')).getByRole('button', { name: 'arm' })
     )
@@ -375,9 +337,7 @@ describe('SmsOtpLoginForm', () => {
   })
 
   it('issues a fresh Turnstile token after a resend so the retry verify carries the new mount token', async () => {
-    // Resend consumes the code-step token too;
-    // the widget is keyed by send attempt and must remount, otherwise the
-    // solved widget never issues another token and verify 400s forever.
+    // Resend consumes the code-step token; the widget must remount or verify 400s forever.
     sendMock.mockResolvedValue({
       kind: 'sent',
       message: 'sent',
@@ -394,7 +354,6 @@ describe('SmsOtpLoginForm', () => {
     await typePhoneAndSend(user)
     await screen.findByTestId('phone-otp-code-input')
 
-    // Code step arm → token-2; resend consumes it and remounts the widget.
     await user.click(
       within(screen.getByTestId('turnstile-widget-mock')).getByRole('button', { name: 'arm' })
     )
@@ -402,13 +361,11 @@ describe('SmsOtpLoginForm', () => {
     await waitFor(() => {
       expect(sendMock).toHaveBeenCalledTimes(2)
     })
-    // Resend sent the still-valid code-step token, not a cleared one.
     expect(sendMock).toHaveBeenLastCalledWith({
       phone: '13800138000',
       turnstileToken: 'turnstile-token-2',
     })
 
-    // Fresh widget after resend: arm → token-3; verify must carry it.
     await user.click(
       within(screen.getByTestId('turnstile-widget-mock')).getByRole('button', { name: 'arm' })
     )

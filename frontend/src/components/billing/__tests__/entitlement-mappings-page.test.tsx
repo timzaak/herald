@@ -11,9 +11,7 @@ vi.mock('@/hooks/use-permission', () => ({
   usePermission: () => ({ hasPermission }),
 }))
 
-// The page's Create Mapping button navigates via TanStack Router. Mock
-// useNavigate + realm routing so the component renders without a router
-// provider (mirrors the client-app-form-page test).
+// Mock useNavigate + realm routing so the component renders without a router provider.
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')
@@ -145,8 +143,7 @@ function renderPage(
   )
 }
 
-// WeChat rows price by hand (no hosted catalog to sync from): the stored
-// manual price lives in the same provider_product_info JSONB keys sync writes.
+// WeChat rows price by hand; the manual price lives in the same provider_product_info keys sync writes.
 const wechatMapping: EntitlementMappingResponse = {
   ...mapping,
   id: 'mapping-wechat',
@@ -282,8 +279,6 @@ describe('EntitlementMappingsPage header tooltip', () => {
     hasPermission.mockReturnValue(true)
   })
 
-  // "Entitlement" is billing-domain jargon; the header must let an admin who
-  // has never worked with Stripe/RevenueCat learn what the term means here.
   it('defines what an entitlement is next to the page title', async () => {
     const user = userEvent.setup()
     renderPage()
@@ -334,13 +329,11 @@ describe('EntitlementMappingsPage WeChat manual price', () => {
     renderPage(wechatMapping)
 
     const priceInput = await screen.findByTestId('price-manual-price-mapping-wechat')
-    // Unchanged value on blur → no request.
     await user.click(priceInput)
     await user.tab()
     expect(updateMutate).not.toHaveBeenCalled()
 
-    // Malformed input on blur → no request (the editor keeps the text; the
-    // stored value is untouched until a valid price replaces it).
+    // Malformed input on blur → no request; the editor keeps the text.
     await user.clear(priceInput)
     await user.type(priceInput, 'abc')
     await user.tab()

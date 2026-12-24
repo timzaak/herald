@@ -1,15 +1,4 @@
-/**
- * Points Admin Comprehensive Demo Tests
- *
- * User Stories:
- * - US-PO-002: View All User Wallets
- * - US-PO-003: View User Points Transaction History
- * - US-PO-006: Configure Realm Registration and Free Periodic Rules
- *
- * User story sources:
- * - docs/user-stories/billing/points-admin.md
- * - docs/user-stories/billing/multi-wallet-grant-rules.md
- */
+// US-PO-002 / US-PO-003 / US-PO-006
 
 import type { APIRequestContext } from '@playwright/test'
 
@@ -101,10 +90,6 @@ test.describe('[Points Admin] Comprehensive Demo Tests', () => {
     demoLogger.testCode.log('[Test] ✓ Test data cleaned up')
   })
 
-  // ============================================================================
-  // User Story US-PO-002: View All User Wallets
-  // ============================================================================
-
   test.describe('US-PO-002: View All User Wallets', () => {
     test('should view and search user points accounts', async ({ page, loginPage }) => {
       await test.step('Given: 管理员已登录', async () => {
@@ -119,8 +104,6 @@ test.describe('[Points Admin] Comprehensive Demo Tests', () => {
       await test.step('When: 查看用户积分账户列表', async () => {
         await expect(page.locator(SELECTORS.pointsAdmin.accountsSection)).toBeVisible()
         await expect(page.locator(SELECTORS.pointsAdmin.accountsTable)).toBeVisible()
-        // Note: There may be no accounts in the database, which is fine
-        // The test verifies the UI is accessible and functional
       })
 
       await test.step('When: 按邮箱搜索用户', async () => {
@@ -129,7 +112,6 @@ test.describe('[Points Admin] Comprehensive Demo Tests', () => {
       })
 
       await test.step('When: 查看账户状态', async () => {
-        // Verify the accounts section is still visible after search
         await expect(page.locator(SELECTORS.pointsAdmin.accountsSection)).toBeVisible()
       })
 
@@ -138,10 +120,6 @@ test.describe('[Points Admin] Comprehensive Demo Tests', () => {
       })
     })
   })
-
-  // ============================================================================
-  // User Story US-PO-003: View User Points Transaction History
-  // ============================================================================
 
   test.describe('US-PO-003: View User Points Transaction History', () => {
     test('should view and filter user transaction history', async ({ page, loginPage }) => {
@@ -155,20 +133,15 @@ test.describe('[Points Admin] Comprehensive Demo Tests', () => {
       })
 
       await test.step('When: 查看交易历史页面', async () => {
-        // Note: If there are no accounts, we can't click on one to view transactions
-        // This test verifies the UI is accessible and the page structure is correct
         await expect(page.locator(SELECTORS.pointsAdmin.accountsSection)).toBeVisible()
       })
 
       await test.step('When: 验证筛选器可用', async () => {
-        // Verify filter elements are present and accessible
         const filterType = page.locator(SELECTORS.pointsAdmin.filterType)
         const filterStartTime = page.locator(SELECTORS.pointsAdmin.filterStartTime)
         const filterEndTime = page.locator(SELECTORS.pointsAdmin.filterEndTime)
         const applyButton = page.locator(SELECTORS.pointsAdmin.applyFiltersButton)
 
-        // Check if filters are visible (they may be in a different section if no account is selected)
-        // For now, just verify the accounts page is functional
         await expect(page.locator(SELECTORS.pointsAdmin.accountsTable)).toBeVisible()
       })
 

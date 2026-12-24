@@ -1,19 +1,5 @@
-/**
- * ClientAppFormPage Turnstile fields component test (FE-D03, design §4.3.2 /
- * §5.2 / §8 D-PROTECT-01).
- *
- * Mirrors `passkey-config-form.test.tsx` / `email-otp-login-form.test.tsx`:
- * the generated SDK functions `createClientApp` / `updateClientApp` are mocked
- * with `vi.mock`. Covers the branches the route/Demo cannot cheaply reach:
- *   - create mode renders the three Turnstile fields with defaults off/empty
- *   - toggling `turnstileEnabled` reveals site/secret inputs; filling them
- *     composes the correct submit payload (secret included when non-empty)
- *   - create mode with an empty secret OMITS `turnstileSecretKey`
- *   - edit mode pre-fills `turnstileEnabled` + `turnstileSiteKey` from the
- *     `clientApp` prop but NEVER pre-fills the secret (write-only)
- *   - edit mode with an empty secret OMITS `turnstileSecretKey` (leaves the
- *     stored secret untouched)
- */
+// Generated SDK create/updateClientApp mocked. Turnstile secret is write-only:
+// empty always omits turnstileSecretKey; the stored secret is never echoed.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
@@ -22,10 +8,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ClientAppFormPage } from '../client-app-form-page'
 import type { ClientAppItem } from '@/lib/api-generated'
 
-// --- Mocks ---------------------------------------------------------------
-
-// `createClientApp` / `updateClientApp` are the only generated SDK functions
-// the form invokes. Each returns the hey-api response shape `{ data, error }`.
 const createClientAppMock = vi.fn()
 const updateClientAppMock = vi.fn()
 
@@ -34,8 +16,7 @@ vi.mock('@/lib/api-generated', () => ({
   updateClientApp: (...args: unknown[]) => updateClientAppMock(...args),
 }))
 
-// The form uses TanStack Router's `useNavigate`. Mock it with a no-op so the
-// component renders without a router provider (mirrors the email-otp test).
+// Mock useNavigate so the form renders without a router provider.
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')
@@ -45,14 +26,11 @@ vi.mock('@tanstack/react-router', async () => {
   }
 })
 
-// The form derives its cancel/return path from `realmPath` +
-// `useResolvedRealmContext`. Mock both to avoid depending on the URL/router.
+// Mock realm routing to avoid URL/router dependence.
 vi.mock('@/lib/realm-routing', () => ({
   realmPath: (_ctx: unknown, path: string) => path,
   useResolvedRealmContext: () => ({ realmId: 'test-realm', mode: 'default' }),
 }))
-
-// --- Helpers -------------------------------------------------------------
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -96,11 +74,7 @@ function makeClientApp(overrides: Partial<ClientAppItem> = {}): ClientAppItem {
   }
 }
 
-// Fill the minimal required fields so the Zod schema accepts the submit.
-// The redirect URIs live on their own tab (`redirect-uris`), so we switch to
-// it, add one URI via the RedirectUrisInput (input testid
-// `redirect-uris-input-field`, add button `redirect-uris-input-add-button`),
-// then return to the Basic tab context.
+// Minimal required fields; redirect URIs live on their own tab and must be added there.
 async function fillRequiredCreateFields(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByTestId('client-id-input'), 'turnstile-app')
   await user.type(screen.getByTestId('client-app-name-input'), 'Turnstile App')
@@ -133,7 +107,6 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
 
     const enabledSwitch = screen.getByTestId('client-app-turnstile-enabled-switch')
     expect(enabledSwitch).not.toBeChecked()
-    // Site/secret inputs are only rendered when Turnstile is enabled.
     expect(screen.queryByTestId('client-app-turnstile-site-key-input')).not.toBeInTheDocument()
     expect(screen.queryByTestId('client-app-turnstile-secret-key-input')).not.toBeInTheDocument()
   })
@@ -145,7 +118,6 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
     await openSecurityTab(user)
 
     await user.click(screen.getByTestId('client-app-turnstile-enabled-switch'))
-    // Revealing is driven by form state via form.Subscribe.
     const siteInput = (await screen.findByTestId(
       'client-app-turnstile-site-key-input'
     )) as HTMLInputElement
@@ -174,13 +146,11 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
     await fillRequiredCreateFields(user)
     await openSecurityTab(user)
 
-    // Enable Turnstile but leave the secret blank, set a site key only.
     await user.click(screen.getByTestId('client-app-turnstile-enabled-switch'))
     const siteInput = (await screen.findByTestId(
       'client-app-turnstile-site-key-input'
     )) as HTMLInputElement
     await user.type(siteInput, 'site-key-abc')
-    // Leave the secret input empty (its default).
 
     await user.click(screen.getByTestId('submit-button'))
 
@@ -190,7 +160,6 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
     const body = (createClientAppMock.mock.calls[0][0] as { body: Record<string, unknown> }).body
     expect(body.turnstileEnabled).toBe(true)
     expect(body.turnstileSiteKey).toBe('site-key-abc')
-    // Secret must not be sent when empty (write-only: empty ⇒ not set).
     expect(body).not.toHaveProperty('turnstileSecretKey')
   })
 
@@ -208,8 +177,7 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
       'client-app-turnstile-site-key-input'
     )) as HTMLInputElement
     expect(siteInput.value).toBe('stored-site-key')
-    // The secret input is empty by default — ClientAppItem omits the secret
-    // (write-only), so the form must never echo a stored secret back.
+    // Write-only: the form must never echo a stored secret back.
     const secretInput = screen.getByTestId(
       'client-app-turnstile-secret-key-input'
     ) as HTMLInputElement
@@ -224,7 +192,6 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
     renderForm({ mode: 'edit', clientApp })
     await openSecurityTab(user)
 
-    // Turnstile is enabled (from prop); leave the secret input empty.
     await screen.findByTestId('client-app-turnstile-secret-key-input')
     await user.click(screen.getByTestId('submit-button'))
 
@@ -238,7 +205,6 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
     expect(call.path.clientAppId).toBe('app-uuid-1')
     expect(call.body.turnstileEnabled).toBe(true)
     expect(call.body.turnstileSiteKey).toBe('stored-site-key')
-    // Empty secret ⇒ omit, so the server leaves the stored secret untouched.
     expect(call.body).not.toHaveProperty('turnstileSecretKey')
   })
 

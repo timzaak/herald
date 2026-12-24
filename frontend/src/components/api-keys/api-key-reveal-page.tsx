@@ -26,8 +26,7 @@ export function ApiKeyRevealPage({ realmId }: ApiKeyRevealPageProps) {
         | undefined,
   })
 
-  // Carried over from the create flow when the post-creation role binding failed.
-  // Shown persistently here instead of a fleeting toast so the failure isn't swallowed.
+  // Carried from the create flow; shown persistently (not a toast) so the failure isn't swallowed.
   const roleBindingError = useRouterState({
     select: (s) =>
       (s.location.state as unknown as Record<string, unknown> | undefined)?.roleBindingError as

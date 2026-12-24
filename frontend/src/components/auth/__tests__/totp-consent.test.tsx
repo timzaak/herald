@@ -96,11 +96,7 @@ function makeConsentRequiredResponse(agreements: LegalAgreementSummary[]): Verif
   }
 }
 
-/**
- * Success body per the real backend contract (DEC-js-sdk-011): verify-totp
- * answers 200 with a `BrowserTokenResponse`; the SDK applies the token set and
- * the form surfaces completion via `onSuccess`.
- */
+// Real backend contract (DEC-js-sdk-011): verify-totp answers 200 with BrowserTokenResponse.
 function makeSuccessResponse(): BrowserTokenResponse {
   return {
     accessToken: 'at-totp',
@@ -119,7 +115,7 @@ describe('TotpVerificationForm consent-required branch', () => {
   beforeEach(() => {
     requestBodies = []
     currentResponse = makeSuccessResponse()
-    // Token state lives in the Herald SDK client now — reset it between cases.
+    // Token state lives in the Herald SDK client — reset between cases.
     getActiveHeraldClient()?.tokens.clear()
     server.resetHandlers()
     server.use(
@@ -150,14 +146,12 @@ describe('TotpVerificationForm consent-required branch', () => {
     )
     expect(screen.queryByTestId('totp-verification-code-input')).not.toBeInTheDocument()
 
-    // Switch to the success response before agreeing
     currentResponse = makeSuccessResponse()
     await user.click(screen.getByTestId('totp-agree-and-continue-button'))
 
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalledTimes(1)
     })
-    // The post-consent success applied the token set inside the Herald SDK.
     expect(getActiveHeraldClient()?.tokens.getAccessToken()).toBe('at-totp')
 
     expect(requestBodies).toHaveLength(2)

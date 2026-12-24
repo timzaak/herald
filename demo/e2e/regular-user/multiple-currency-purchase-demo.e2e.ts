@@ -1,32 +1,6 @@
-/**
- * Multiple-currency purchase demo — user-side main chain
- *
- * User stories: US-MC-003 (purchase page currency grouping with explicit
- * selection — no default currency), US-MC-004 S1 display side (explicit
- * price-row checkout in the manually-selected currency, no cross-currency
- * order), US-MC-006 degrade semantics (single-currency groups render no
- * switcher). The US-MC-00x stories extend the published multi-price baseline
- * in docs/user-stories/billing/entitlement-mapping.md.
- *
- * The multi-currency catalog is a REAL Stripe product ensured in beforeAll via
- * {@link ensureMultiCurrencyCatalog} (create-or-reuse + provider sync + batch
- * enable): one product, four recurring prices (USD/month, USD/year, EUR/month,
- * CNY/month) sharing one entitlement key — the grouping substrate.
- *
- * Assertion discipline: selection is asserted via the VISIBLE price-card set
- * (a switchable group renders only the active currency's cards — persistent
- * page state, not transient styling or toasts). Until the user picks a
- * currency, NO cards render (explicit-selection contract). The US-MC-004
- * load-bearing assertion retrieves the real Stripe checkout session and
- * verifies line_items[0].price (id + currency + unit_amount) matches the EUR
- * row the user selected — the "charged currency equals displayed currency"
- * invariant.
- *
- * Data lifecycle: catalog rows are disabled in afterAll, so this demo leaves
- * the realm's purchase page unpolluted for other demos.
- *
- * Run: uv run scripts/demo-test-runner.py demo/e2e/regular-user/multiple-currency-purchase-demo.e2e.ts
- */
+// US-MC-003/004/006 - currency grouping with explicit selection, checkout in the selected currency,
+// single-currency degrade. beforeAll ensures a REAL Stripe multi-currency catalog; US-MC-004 asserts the
+// checkout session line_items[0].price matches the selected EUR row (charged == displayed currency).
 
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -48,16 +22,11 @@ const REALM_ID = 'realm-001'
 const USER_EMAIL = 'user@realm-001.com'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
 
-// Resolved in beforeAll (worker scope). Empty until the multi-currency product
+// Module-scope catalog (worker scope). Empty until the multi-currency product
 // is ensured + synced + enabled.
 let catalog: MultiCurrencyCatalog | null = null
-/** kebab-case slug of the catalog's entitlement key (per-entitlement testids). */
 let entitlementSlug = ''
 
-/**
- * `[Regular User] 多货币显式选择购买 (US-MC-003/004)` — the describe
- * title the runner targets via `--grep`.
- */
 test.describe('[Regular User] 多货币显式选择购买 (US-MC-003/004)', () => {
   test.beforeAll(async () => {
     // Skip gracefully when Stripe credentials are absent (live dependency).
@@ -84,7 +53,6 @@ test.describe('[Regular User] 多货币显式选择购买 (US-MC-003/004)', () =
         catalog,
       })
     } catch (error) {
-      // Cleanup failure must be loud but must not mask test failures.
       console.error('[multiple-currency-purchase] afterAll cleanup failed:', error)
     }
   })
@@ -259,7 +227,6 @@ test.describe('[Regular User] 多货币显式选择购买 (US-MC-003/004)', () =
         `https://api.stripe.com/v1/checkout/sessions/${match![1]}?expand[]=line_items`,
         { headers: { Authorization: `Bearer ${secrets.stripe.secretKey}` } },
       )
-      // Read the body exactly once before asserting.
       const sessionText = await sessionResp.text()
       expect(
         sessionResp.ok,

@@ -4,10 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { ApiKeyTable } from '../api-key-table'
 import type { ApiKeyListItem } from '@/lib/api-generated'
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 function makeKey(overrides: Partial<ApiKeyListItem> & { id: string }): ApiKeyListItem {
   return {
     createdAt: '2026-01-01T00:00:00Z',
@@ -19,10 +15,6 @@ function makeKey(overrides: Partial<ApiKeyListItem> & { id: string }): ApiKeyLis
     ...overrides,
   }
 }
-
-// ---------------------------------------------------------------------------
-// Scenario 1: Badge count at boundaries (0, 1, 2)
-// ---------------------------------------------------------------------------
 
 describe('ApiKeyTable roles column', () => {
   it('shows the bound Client App name when present', () => {
@@ -38,9 +30,7 @@ describe('ApiKeyTable roles column', () => {
     expect(screen.getByTestId('api-key-client-app')).toHaveTextContent('Mobile App')
   })
 
-  // WHY: a key whose bound app is disabled cannot authenticate (the app is
-  // the kill switch). Without the warning the admin sees a healthy-looking
-  // key and hunts for the cause in the wrong place.
+  // A disabled bound app is the kill switch; without the warning the admin hunts the cause in the wrong place.
   it('warns when the bound Client App is disabled', () => {
     const key = makeKey({
       id: 'k-client-app-disabled',
@@ -101,23 +91,19 @@ describe('ApiKeyTable roles column', () => {
         const cell = screen.getByTestId('api-key-roles-cell')
 
         if (expectEmDash) {
-          // Em-dash for empty roles
           expect(cell).toHaveTextContent('—')
         } else {
-          // Each role name should appear as badge text
           for (const role of roles) {
             expect(cell).toHaveTextContent(role.name)
           }
         }
 
-        // No overflow badge should exist
         expect(screen.queryByTestId('api-key-roles-overflow')).not.toBeInTheDocument()
       }
     )
 
     it('with undefined roles: renders em-dash (absent field treated as empty)', () => {
       const key = makeKey({ id: 'k-undef', name: 'Key Undefined' })
-      // Explicitly remove the roles field to test the undefined path
       delete (key as Record<string, unknown>).roles
 
       render(<ApiKeyTable data={[key]} onManageRoles={vi.fn()} canManageRoles={true} />)
@@ -128,9 +114,7 @@ describe('ApiKeyTable roles column', () => {
     })
   })
 
-  // -------------------------------------------------------------------------
   // Scenario 2: Overflow badge when more than 2 roles
-  // -------------------------------------------------------------------------
 
   describe('shows overflow badge when more than 2 roles', () => {
     it('renders first 2 badges and "+N more" overflow', () => {
@@ -147,24 +131,19 @@ describe('ApiKeyTable roles column', () => {
 
       const cell = screen.getByTestId('api-key-roles-cell')
 
-      // First 2 role names should appear
       expect(cell).toHaveTextContent('Admin')
       expect(cell).toHaveTextContent('User')
 
-      // Remaining role names should NOT appear
       expect(cell).not.toHaveTextContent('Editor')
       expect(cell).not.toHaveTextContent('Viewer')
       expect(cell).not.toHaveTextContent('Custom')
 
-      // Overflow badge: +3 more
       const overflow = screen.getByTestId('api-key-roles-overflow')
       expect(overflow).toHaveTextContent('+3 more')
     })
   })
 
-  // -------------------------------------------------------------------------
   // Scenario 3: Roles button hidden when canManageRoles is false
-  // -------------------------------------------------------------------------
 
   describe('roles button permission gating', () => {
     it('hides Roles button when canManageRoles is false', () => {
@@ -174,10 +153,6 @@ describe('ApiKeyTable roles column', () => {
 
       expect(screen.queryByTestId('manage-api-key-roles-button')).not.toBeInTheDocument()
     })
-
-    // -----------------------------------------------------------------------
-    // Scenario 4: Roles button visible and functional when canManageRoles is true
-    // -----------------------------------------------------------------------
 
     it('shows Roles button and calls onManageRoles when clicked', async () => {
       const onManageRoles = vi.fn()

@@ -9,7 +9,6 @@ pub struct Model {
     pub realm_id: String,
     /// External event ID from payment provider (unique per provider)
     pub external_event_id: String,
-    /// Payment provider type (creem, stripe, etc.)
     #[sea_orm(default_value = "creem")]
     pub payment_provider: String,
     pub event_type: String,
@@ -20,8 +19,7 @@ pub struct Model {
     pub processed: bool,
     #[sea_orm(nullable)]
     pub processing_started_at: Option<DateTimeWithTimeZone>,
-    /// Backoff-scheduled retry time for the processed=false sweep job
-    /// (PaymentEventRetryJob, design §5.5.1). NULL = eligible for immediate retry.
+    /// Backoff retry time for the processed=false sweep (PaymentEventRetryJob); NULL = eligible for immediate retry
     #[sea_orm(nullable)]
     pub next_retry_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

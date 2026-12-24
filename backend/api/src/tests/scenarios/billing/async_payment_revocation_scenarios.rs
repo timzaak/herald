@@ -1,14 +1,6 @@
-// Async Payment Revocation Scenario Tests
-//
-// Tests for async_payment_succeeded idempotency and async_payment_failed
-// revocation logic under the async payment points toggle feature:
-// - US-AP-002: Idempotent async_payment_succeeded (skip when already Succeeded)
-// - US-AP-003: Points revocation on async_payment_failed
-//   - One-time: revoke TopupCredit
-//   - Subscription: cancel + revoke SubscriptionCredit
-// - US-AP-004: Debt recording when insufficient balance
-//
-// User Story: US-AP-002, US-AP-003, US-AP-004
+// US-AP-002, US-AP-003, US-AP-004 — async payment lifecycle: idempotent
+// async_payment_succeeded, revocation on async_payment_failed (one-time +
+// subscription), debt recording on partial consumption.
 
 #[cfg(test)]
 mod tests {
@@ -30,12 +22,6 @@ mod tests {
 
     use SchemaTestContext as RevocationTestContext;
 
-    // Revocation-Specific Helpers
-
-    /// Create a payment attempt that is already Succeeded (simulating eager fulfillment).
-    /// Sets status to Succeeded directly via SQL, bypassing the production status machine.
-    /// Also creates a TopupCredit ledger entry and updates wallet balance.
-    /// Returns the attempt ID.
     async fn create_succeeded_payment_attempt_with_topup(
         ctx: &RevocationTestContext,
         realm_id: &str,
@@ -43,10 +29,8 @@ mod tests {
         mapping_id: Uuid,
         points: i64,
     ) -> Uuid {
-        // Create the attempt in Pending first
         let attempt_id = create_pending_payment_attempt(ctx, realm_id, user_id, mapping_id).await;
 
-        // Bypass status machine: set directly to Succeeded
         sqlx::query(
             "UPDATE payment_attempts SET status = 'Succeeded', completed_at = NOW(), updated_at = NOW() WHERE id = $1",
         )
@@ -55,7 +39,6 @@ mod tests {
         .await
         .expect("Failed to set payment attempt to Succeeded");
 
-        // Create TopupCredit ledger entry
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             realm_id,
@@ -78,7 +61,6 @@ mod tests {
         .await
         .expect("Failed to create topup credit ledger entry");
 
-        // Update wallet lifetime analytics (derived balance comes from ledger)
         sqlx::query(
             "UPDATE points_wallets
              SET total_topup_granted = total_topup_granted + $1,
@@ -95,8 +77,6 @@ mod tests {
         attempt_id
     }
 
-    /// Simulate point consumption by updating wallet and ledger.
-    /// Reduces topup_balance and marks the consumed amount as used in the ledger.
     async fn consume_topup_points(
         ctx: &RevocationTestContext,
         user_id: Uuid,
@@ -104,7 +84,6 @@ mod tests {
         attempt_id: Uuid,
         consume_amount: i64,
     ) {
-        // Update wallet lifetime analytics (derived balance comes from ledger)
         sqlx::query(
             "UPDATE points_wallets SET total_consumed = total_consumed + $1, updated_at = NOW()
              WHERE user_id = $2 AND realm_id = $3",
@@ -116,7 +95,6 @@ mod tests {
         .await
         .expect("Failed to consume topup points from wallet");
 
-        // Update ledger used_amount to reflect consumption
         sqlx::query(
             "UPDATE points_credit_ledger SET used_amount = used_amount + $1, updated_at = NOW()
              WHERE realm_id = $2 AND user_id = $3 AND source_id = $4 AND credit_type = 'topup_credit'",
@@ -130,7 +108,6 @@ mod tests {
         .expect("Failed to update credit ledger for consumption");
     }
 
-    /// Create a quota-entitlement-backed subscription credit entry.
     async fn create_subscription_credit_with_ledger(
         ctx: &RevocationTestContext,
         user_id: Uuid,
@@ -186,8 +163,6 @@ mod tests {
         .expect("Failed to update wallet balance");
     }
 
-    /// Pre-create a subscription via SQL with the given fields.
-    /// Returns the subscription ID (internal UUID).
     async fn pre_create_subscription(
         ctx: &RevocationTestContext,
         realm_id: &str,
@@ -200,9 +175,6 @@ mod tests {
     ) -> Uuid {
         let subscription_id = Uuid::now_v7();
 
-        // `subscription.bucket_id` was removed by the distribution-rules
-        // refactor (grant routing is configured via distribution rules).
-        // `billing_type` is NOT NULL (0011_pay_model).
         sqlx::query(
             "INSERT INTO subscription
                 (id, realm_id, user_id, external_subscription_id, external_product_id,
@@ -229,7 +201,6 @@ mod tests {
         subscription_id
     }
 
-    /// Get subscription status by internal ID.
     async fn get_subscription_status(ctx: &RevocationTestContext, subscription_id: Uuid) -> String {
         sqlx::query_scalar::<_, String>("SELECT status FROM subscription WHERE id = $1")
             .bind(subscription_id)
@@ -238,7 +209,6 @@ mod tests {
             .expect("Subscription not found")
     }
 
-    /// Count credit ledger entries for a given user, realm, and source.
     async fn count_credit_ledger_entries(
         ctx: &RevocationTestContext,
         user_id: Uuid,
@@ -259,8 +229,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Check if a debt record exists in points_revocation_records with a debt: prefix
-    /// and matching reference_id.
     async fn find_debt_record(
         ctx: &RevocationTestContext,
         user_id: Uuid,
@@ -278,8 +246,6 @@ mod tests {
         .await
         .unwrap_or(None)
     }
-
-    // Payload Builders
 
     fn build_stripe_async_payment_succeeded(
         event_id: &str,
@@ -336,16 +302,6 @@ mod tests {
         })
     }
 
-    // Test 1: async_succeeded skips when attempt already Succeeded (US-AP-002)
-
-    /// User Story: US-AP-002
-    ///
-    /// Given: A realm with eager strategy, a one-time mapping (500 points), a user + wallet,
-    ///        and a payment attempt already Succeeded from eager fulfillment (topup_balance = 500)
-    /// When: checkout.session.async_payment_succeeded arrives
-    /// Then: No double fulfillment — balance stays at 500, no duplicate credit ledger entry.
-    /// Why: The core idempotency guarantee: eager strategy fulfills immediately on checkout.completed,
-    ///      and when async_payment_succeeded arrives later, it must be a no-op.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_async_succeeded_skips_when_attempt_already_succeeded(
@@ -356,19 +312,16 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "rev-idemp-skip";
 
-        // Setup: Stripe config + eager strategy
         setup_stripe_config(ctx, &realm_id, "sk_test_rev_skip", webhook_secret).await;
         set_async_points_strategy(ctx, &realm_id, "eager").await;
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "rev-idemp-skip@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Simulate eager fulfillment: create a Succeeded attempt with 500 topup points
         let attempt_id =
             create_succeeded_payment_attempt_with_topup(ctx, &realm_id, user_id, mapping_id, 500)
                 .await;
 
-        // Verify pre-condition: topup_balance = 500, attempt is Succeeded
         let topup_before = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(topup_before, 500, "Pre-condition: topup should be 500");
         let status_before = get_payment_attempt_status(ctx, attempt_id)
@@ -387,21 +340,18 @@ mod tests {
         )
         .await;
 
-        // Exercise: send async_payment_succeeded for the already-Succeeded attempt
         let event_id = generate_test_event_id();
         let payload = build_stripe_async_payment_succeeded(&event_id, &realm_id, attempt_id);
         let response =
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_eq!(response.status(), StatusCode::OK, "Expected 200 OK");
 
-        // Verify: balance unchanged (no double grant)
         let topup_after = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 500,
             "Balance should stay at 500 — no double grant"
         );
 
-        // Verify: no new ledger entry created
         let ledger_count_after = count_credit_ledger_entries(
             ctx,
             user_id,
@@ -416,17 +366,6 @@ mod tests {
         );
     }
 
-    // Test 2: async_succeeded fulfills when attempt Pending (regression)
-
-    /// User Story: US-AP-002
-    ///
-    /// Given: A realm with conservative strategy (no eager config), a one-time mapping (500 points),
-    ///        a user + wallet, and a Pending payment attempt
-    /// When: checkout.session.async_payment_succeeded arrives
-    /// Then: Normal fulfillment — attempt becomes Succeeded, topup_balance = 500.
-    /// Why: Regression guard: without eager strategy, async_payment_succeeded must still
-    ///      perform normal fulfillment. Ensures the idempotency skip logic does not
-    ///      accidentally block the conservative path.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_async_succeeded_fulfills_when_attempt_pending(ctx: &mut RevocationTestContext) {
@@ -435,15 +374,12 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "rev-pending";
 
-        // Setup: Stripe config only (conservative = no async_points_strategy set)
         setup_stripe_config(ctx, &realm_id, "sk_test_rev_pending", webhook_secret).await;
-        // Do NOT set eager strategy — default conservative
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "rev-pending@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Verify pre-condition: attempt is Pending, balance is 0
         let status_before = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -454,14 +390,12 @@ mod tests {
         let topup_before = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(topup_before, 0, "Pre-condition: balance should be 0");
 
-        // Exercise: send async_payment_succeeded for the Pending attempt
         let event_id = generate_test_event_id();
         let payload = build_stripe_async_payment_succeeded(&event_id, &realm_id, attempt_id);
         let response =
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_eq!(response.status(), StatusCode::OK, "Expected 200 OK");
 
-        // Verify: attempt becomes Succeeded
         let status_after = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -470,7 +404,6 @@ mod tests {
             "Attempt should be Succeeded after async payment succeeded"
         );
 
-        // Verify: topup_balance = 500 (normal fulfillment)
         let topup_after = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 500,
@@ -478,16 +411,6 @@ mod tests {
         );
     }
 
-    // Test 3: async_failed marks Pending attempt Failed, no revocation (regression)
-
-    /// User Story: US-AP-003
-    ///
-    /// Given: A realm with conservative strategy, a one-time mapping, a user + wallet,
-    ///        and a Pending payment attempt
-    /// When: checkout.session.async_payment_failed arrives
-    /// Then: Attempt becomes Failed, no points are revoked, balance stays at 0.
-    /// Why: Regression guard: under conservative strategy, no points were ever granted,
-    ///      so async_payment_failed must NOT trigger revocation. Only the attempt status changes.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_async_failed_marks_pending_attempt_failed_no_revocation(
@@ -498,14 +421,12 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "rev-no-revoke";
 
-        // Setup: Stripe config only (conservative = no async_points_strategy)
         setup_stripe_config(ctx, &realm_id, "sk_test_rev_no_revoke", webhook_secret).await;
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "rev-no-revoke@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Verify pre-condition
         let status_before = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -514,7 +435,6 @@ mod tests {
             "Pre-condition: attempt should be Pending"
         );
 
-        // Exercise: send async_payment_failed for the Pending attempt
         let event_id = generate_test_event_id();
         let payload =
             build_stripe_async_payment_failed(&event_id, &realm_id, attempt_id, "payment");
@@ -522,7 +442,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_eq!(response.status(), StatusCode::OK, "Expected 200 OK");
 
-        // Verify: attempt becomes Failed
         let status_after = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -531,7 +450,6 @@ mod tests {
             "Attempt should be Failed after async payment failed"
         );
 
-        // Verify: no revocation — balance stays at 0
         let topup_after = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 0,
@@ -539,17 +457,6 @@ mod tests {
         );
     }
 
-    // Test 4: async_failed revokes TopupCredit for Succeeded one-time (US-AP-003)
-
-    /// User Story: US-AP-003
-    ///
-    /// Given: A realm with eager strategy, a one-time mapping (500 points), a user + wallet,
-    ///        and a payment attempt already Succeeded from eager fulfillment (topup_balance = 500)
-    /// When: checkout.session.async_payment_failed arrives with mode=payment
-    /// Then: Attempt becomes Failed, topup_balance = 0 (points revoked).
-    /// Why: The core revocation path for one-time purchases under eager strategy.
-    ///      When the async payment ultimately fails, the points granted during eager
-    ///      fulfillment must be fully revoked.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_async_failed_revokes_topup_for_succeeded_one_time(
@@ -560,23 +467,19 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "rev-topup";
 
-        // Setup: Stripe config + eager strategy
         setup_stripe_config(ctx, &realm_id, "sk_test_rev_topup", webhook_secret).await;
         set_async_points_strategy(ctx, &realm_id, "eager").await;
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "rev-topup@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Simulate eager fulfillment: Succeeded attempt with 500 topup points
         let attempt_id =
             create_succeeded_payment_attempt_with_topup(ctx, &realm_id, user_id, mapping_id, 500)
                 .await;
 
-        // Verify pre-condition: topup_balance = 500
         let topup_before = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(topup_before, 500, "Pre-condition: topup should be 500");
 
-        // Exercise: send async_payment_failed with mode=payment
         let event_id = generate_test_event_id();
         let payload =
             build_stripe_async_payment_failed(&event_id, &realm_id, attempt_id, "payment");
@@ -584,7 +487,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_eq!(response.status(), StatusCode::OK, "Expected 200 OK");
 
-        // Verify: attempt becomes Failed
         let status_after = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -593,14 +495,12 @@ mod tests {
             "Attempt should be Failed after async payment failed revocation"
         );
 
-        // Verify: topup_balance = 0 (all points revoked)
         let topup_after = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 0,
             "topup_balance should be 0 — all TopupCredit revoked"
         );
 
-        // Verify: no debt record (full revocation, no shortfall)
         let debt = find_debt_record(ctx, user_id, &realm_id, &attempt_id.to_string()).await;
         assert!(
             debt.is_none(),
@@ -608,17 +508,6 @@ mod tests {
         );
     }
 
-    // Test 5: async_failed cancels subscription and revokes for Succeeded recurring (US-AP-003)
-
-    /// User Story: US-AP-003
-    ///
-    /// Given: A realm with eager strategy, a recurring mapping (500 points), a user + wallet,
-    ///        a payment attempt already Succeeded, an active subscription, and subscription_balance = 500
-    /// When: checkout.session.async_payment_failed arrives with mode=subscription
-    /// Then: Attempt becomes Failed, subscription status = "canceled", subscription_balance = 0.
-    /// Why: The subscription revocation path: under eager strategy, when async payment fails
-    ///      for a subscription purchase, both the subscription must be canceled and
-    ///      subscription credits revoked.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_async_failed_cancels_subscription_and_revokes_for_succeeded_recurring(
@@ -629,14 +518,12 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "rev-sub";
 
-        // Setup: Stripe config + eager strategy
         setup_stripe_config(ctx, &realm_id, "sk_test_rev_sub", webhook_secret).await;
         set_async_points_strategy(ctx, &realm_id, "eager").await;
         let mapping_id = create_recurring_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "rev-sub@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Pre-create an active subscription
         let ext_sub_id = format!("sub_stripe_{}", Uuid::now_v7());
         let sub_id = pre_create_subscription(
             ctx,
@@ -650,7 +537,6 @@ mod tests {
         )
         .await;
 
-        // Create the payment attempt in Pending, then set to Succeeded via SQL
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
         sqlx::query(
             "UPDATE payment_attempts SET status = 'Succeeded', completed_at = NOW(), updated_at = NOW() WHERE id = $1",
@@ -660,11 +546,9 @@ mod tests {
         .await
         .expect("Failed to set payment attempt to Succeeded");
 
-        // Grant subscription credits via ledger + wallet
         create_subscription_credit_with_ledger(ctx, user_id, &realm_id, 500, &sub_id.to_string())
             .await;
 
-        // Verify pre-conditions
         let sub_status_before = get_subscription_status(ctx, sub_id).await;
         assert_eq!(
             sub_status_before, "active",
@@ -676,7 +560,6 @@ mod tests {
             "Pre-condition: subscription_balance should be 500"
         );
 
-        // Exercise: send async_payment_failed with mode=subscription
         let event_id = generate_test_event_id();
         let payload =
             build_stripe_async_payment_failed(&event_id, &realm_id, attempt_id, "subscription");
@@ -684,7 +567,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_eq!(response.status(), StatusCode::OK, "Expected 200 OK");
 
-        // Verify: attempt becomes Failed
         let attempt_status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -693,14 +575,12 @@ mod tests {
             "Attempt should be Failed after async payment failed"
         );
 
-        // Verify: subscription status = "canceled"
         let sub_status_after = get_subscription_status(ctx, sub_id).await;
         assert_eq!(
             sub_status_after, "canceled",
             "Subscription should be canceled after async payment failed"
         );
 
-        // Verify: subscription_balance = 0 (credits revoked)
         let sub_balance_after = get_subscription_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             sub_balance_after, 0,
@@ -708,20 +588,6 @@ mod tests {
         );
     }
 
-    // Test 6: async_failed records debt when insufficient balance (US-AP-004)
-
-    /// User Story: US-AP-004
-    ///
-    /// Given: A realm with eager strategy, a one-time mapping (500 points), a user + wallet,
-    ///        a payment attempt already Succeeded (topup_balance = 500), but the user
-    ///        has consumed 300 of 500 points (topup_balance = 200)
-    /// When: checkout.session.async_payment_failed arrives with mode=payment
-    /// Then: Attempt becomes Failed, topup_balance = 0, a debt record exists in
-    ///       points_revocation_records with reason containing "debt:" prefix,
-    ///       reference_id = attempt_id, and debt amount = 300 (500 original - 200 recovered).
-    /// Why: The partial consumption debt scenario: when a user has spent some of the eagerly
-    ///      granted points and the async payment fails, the system can only revoke what remains.
-    ///      The unrecoverable portion must be recorded as debt for later reconciliation.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_async_failed_records_debt_when_insufficient_balance(
@@ -732,29 +598,24 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "rev-debt";
 
-        // Setup: Stripe config + eager strategy
         setup_stripe_config(ctx, &realm_id, "sk_test_rev_debt", webhook_secret).await;
         set_async_points_strategy(ctx, &realm_id, "eager").await;
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "rev-debt@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Simulate eager fulfillment: Succeeded attempt with 500 topup points
         let attempt_id =
             create_succeeded_payment_attempt_with_topup(ctx, &realm_id, user_id, mapping_id, 500)
                 .await;
 
-        // Simulate point consumption: user spent 300 of 500 points
         consume_topup_points(ctx, user_id, &realm_id, attempt_id, 300).await;
 
-        // Verify pre-condition: topup_balance = 200 (500 - 300 consumed)
         let topup_before = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_before, 200,
             "Pre-condition: topup should be 200 after consuming 300 of 500"
         );
 
-        // Exercise: send async_payment_failed with mode=payment
         let event_id = generate_test_event_id();
         let payload =
             build_stripe_async_payment_failed(&event_id, &realm_id, attempt_id, "payment");
@@ -762,7 +623,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_eq!(response.status(), StatusCode::OK, "Expected 200 OK");
 
-        // Verify: attempt becomes Failed
         let status_after = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -771,25 +631,21 @@ mod tests {
             "Attempt should be Failed after async payment failed"
         );
 
-        // Verify: topup_balance = 0 (revoked to zero)
         let topup_after = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 0,
             "topup_balance should be 0 — revoked remaining 200"
         );
 
-        // Verify: debt record exists with debt: prefix
         let debt = find_debt_record(ctx, user_id, &realm_id, &attempt_id.to_string())
             .await
             .expect("Debt record should exist when insufficient balance for full revocation");
 
-        // Verify: debt amount is 300 (500 original - 200 recovered)
         assert_eq!(
             debt.0, 300,
             "Debt amount should be 300 (500 original - 200 recovered)"
         );
 
-        // Verify: reason contains debt: prefix and key fields
         assert!(
             debt.1.starts_with("debt:"),
             "Debt reason should start with 'debt:' prefix, got: {}",
@@ -817,13 +673,6 @@ mod tests {
         );
     }
 
-    // pay_model — Stripe one_time refund / async-failed role revocation
-
-    /// Create a one-time entitlement mapping that grants `role_ids` (and
-    /// optional `points`) under the Stripe provider. Mirrors
-    /// `paywall_w1_m2_grant_scenarios::create_one_time_mapping_with_role` — the
-    /// shared `async_payment_helpers::create_one_time_mapping` helper does not
-    /// bind `granted_role_ids`, which the role-revocation tests require.
     async fn create_one_time_mapping_with_role(
         ctx: &RevocationTestContext,
         realm_id: &str,
@@ -837,7 +686,6 @@ mod tests {
             realm_id,
         )
         .await;
-        // Distribution-rules model: the mapping row carries no grant columns.
         sqlx::query(
             "INSERT INTO provider_entitlement_mappings
                 (id, realm_id, payment_provider, external_product_id, entitlement_key,
@@ -875,10 +723,6 @@ mod tests {
         mapping_id
     }
 
-    /// Create a Stripe `payment_attempts` snapshot in the Succeeded state with
-    /// `provider_reference = charge_id` so the Stripe refund handler can resolve
-    /// the attempt + routing bucket (mirrors the Creem
-    /// `create_payment_attempt_snapshot` but for `payment_provider='stripe'`).
     async fn create_stripe_succeeded_attempt(
         ctx: &RevocationTestContext,
         realm_id: &str,
@@ -906,9 +750,6 @@ mod tests {
         .execute(&ctx.app_state.pool)
         .await
         .expect("Failed to create Stripe succeeded payment_attempt snapshot");
-        // Mirror production: snapshot the mapping's enabled `topup` rules so
-        // `captured_bucket_ids` resolves the routing bucket for the
-        // async-payment-failed / charge.refunded revocation paths.
         crate::tests::helpers::points_helpers::snapshot_attempt_rules_for_mapping(
             &ctx.app_state.pool,
             attempt_id,
@@ -920,8 +761,6 @@ mod tests {
         attempt_id
     }
 
-    /// Count `user_roles` rows for a user with `source='payment'` and a given
-    /// `source_id`. Mirrors `paywall_m4_revoke_sweep_scenarios`.
     async fn count_payment_roles_by_source_id(
         ctx: &RevocationTestContext,
         user_id: Uuid,
@@ -966,14 +805,6 @@ mod tests {
         event
     }
 
-    /// User Story: US-PM-008 (Stripe one_time refund → permanent role revoked;
-    ///             points revoked; manual grants untouched).
-    ///
-    /// A Succeeded one_time (buyout) payment grants a permanent payment-source
-    /// role + topup points. A `charge.refunded` webhook (refundType=topup) must
-    /// channel role clawback), while a manual grant for the same role survives
-    /// (source='payment' filter). This is the regression anchor for the new
-    /// role-revocation behaviour that previously leaked the role on refund.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_pay_model_stripe_one_time_refund_revokes_role(ctx: &mut RevocationTestContext) {
@@ -984,7 +815,6 @@ mod tests {
 
         setup_stripe_config(ctx, &realm_id, "sk_test_pm_refund_role", webhook_secret).await;
 
-        // Buyout role in this realm.
         let token = crate::tests::helpers::billing_helpers::setup_billing_admin_session(
             ctx,
             "pm-stripe-refund-role-admin@test.com",
@@ -999,7 +829,6 @@ mod tests {
         )
         .await;
 
-        // One-time mapping: grants the role + 500 points.
         let mapping_id = create_one_time_mapping_with_role(
             ctx,
             &realm_id,
@@ -1011,15 +840,11 @@ mod tests {
         let user_id = create_test_user(ctx, &realm_id, "pm-stripe-refund-role@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Seed a Succeeded Stripe attempt with provider_reference = charge_id.
         let charge_id = format!("ch_pm_refund_{}", Uuid::now_v7());
         let attempt_id =
             create_stripe_succeeded_attempt(ctx, &realm_id, user_id, mapping_id, &charge_id, 500)
                 .await;
 
-        // Seed the payment-source role grant (source_id = attempt.id) exactly as
-        // the one_time fulfillment path would, plus a topup_credit ledger entry
-        // (500) the proportional revocation will claw back.
         sqlx::query(
             "INSERT INTO user_roles
                 (id, user_id, role_id, realm_id, client_id, principal_type, principal_id,
@@ -1048,14 +873,12 @@ mod tests {
             )
             .await;
 
-        // Pre-condition: 1 payment role grant.
         assert_eq!(
             count_payment_roles_by_source_id(ctx, user_id, &attempt_id.to_string()).await,
             1,
             "pre-condition: payment role grant present"
         );
 
-        // Exercise: charge.refunded (topup).
         let event_id = generate_test_event_id();
         let payload =
             build_stripe_charge_refunded_topup(&event_id, &realm_id, user_id, &charge_id, 500);
@@ -1069,7 +892,6 @@ mod tests {
             "Stripe one_time refund must revoke the permanent payment-source role (DEC-pay_model-004)"
         );
 
-        // And: the topup points were also revoked (decoupled revocation).
         let topup_after = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 0,
@@ -1077,13 +899,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-PM-008 (Stripe async_payment_failed one_time → permanent
-    ///             role revoked; points revoked).
-    ///
-    /// Under the eager async-points strategy a one_time (buyout) attempt is
-    /// fulfilled eagerly (role + points granted). A subsequent
-    /// `checkout.session.async_payment_failed` webhook (mode=payment) must
-    /// async-failed counterpart to the charge.refunded role-clawback test.
     #[test_context(RevocationTestContext)]
     #[tokio::test]
     async fn test_pay_model_stripe_async_failed_one_time_revokes_role(
@@ -1111,7 +926,6 @@ mod tests {
         )
         .await;
 
-        // One-time mapping: grants the role + 500 points.
         let mapping_id = create_one_time_mapping_with_role(
             ctx,
             &realm_id,
@@ -1123,7 +937,6 @@ mod tests {
         let user_id = create_test_user(ctx, &realm_id, "pm-async-fail-role@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Simulate eager fulfillment: Succeeded attempt with role + 500 topup.
         let attempt_id =
             create_succeeded_payment_attempt_with_topup(ctx, &realm_id, user_id, mapping_id, 500)
                 .await;
@@ -1143,14 +956,12 @@ mod tests {
         .await
         .expect("seed payment role grant");
 
-        // Pre-condition: 1 payment role grant + 500 topup.
         assert_eq!(
             count_payment_roles_by_source_id(ctx, user_id, &attempt_id.to_string()).await,
             1
         );
         assert_eq!(get_topup_balance(ctx, user_id, &realm_id).await, 500);
 
-        // Exercise: async_payment_failed with mode=payment.
         let event_id = generate_test_event_id();
         let payload =
             build_stripe_async_payment_failed(&event_id, &realm_id, attempt_id, "payment");
@@ -1163,7 +974,6 @@ mod tests {
             0,
             "Stripe async_payment_failed one_time must revoke the permanent payment-source role (DEC-pay_model-004)"
         );
-        // And: points revoked.
         assert_eq!(
             get_topup_balance(ctx, user_id, &realm_id).await,
             0,

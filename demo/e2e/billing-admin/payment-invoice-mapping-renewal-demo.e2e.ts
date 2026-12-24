@@ -1,93 +1,6 @@
-/**
- * [Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-001/002/003
- *
- * Drives the subscription *renewal* write paths with signed synthetic webhooks
- * (Creem `subscription.paid` renewal branch + Stripe `invoice.payment_succeeded`
- * subscription renewal branch) and asserts on PERSISTENT business state only:
- * invoice rows, attempt attribution, the attribution-anomalies API response,
- * and admin UI badges / detail blocks. No assertion relies on ephemeral toasts.
- *
- * User stories (docs/user-stories/billing/payment-invoice-mapping.md):
- * - US-PM-001: every amount>0 renewal produces one succeeded payment_attempt.
- * - US-PM-002: every Creem renewal cycle produces one Paid invoice (tran_-keyed),
- *              aligned with Stripe renewal coverage.
- * - US-PM-003: external invoices carry non-null local attribution
- *              (subscription_id + payment_attempt_id); gaps are discoverable.
- *
- * Design contract (docs/user-stories/billing/payment-invoice-mapping.md): renewal attempt,
- * provider_reference idempotency keys, Creem renewal invoice,
- * Stripe renewal attribution.
- *
- * Backend assertion targets (verified):
- * - Renewal attempt: payment_attempts row status=succeeded,
- *   target_type=entitlement_mapping, provider_reference =
- *     `creem_renewal:{ext_sub_id}:{tran_}` / `stripe_renewal:{sub_}:{in_}`.
- *   Surfaced to the test via `invoice.paymentAttemptId` (the only API-exposed
- *   handle; there is no list endpoint for payment_attempts).
- * - Invoice: external_invoice_id = tran_ (Creem) / in_ (Stripe),
- *   subscription_id + payment_attempt_id non-null (camelCase in the API DTO:
- *   `externalInvoiceId` / `subscriptionId` / `paymentAttemptId`).
- * - Anomaly discovery:
- *     GET /api/bill/{realmId}/invoices?attribution=missing
- *       → provider<>'manual' AND subscription_id IS NULL AND payment_attempt_id IS NULL
- *     GET /api/bill/{realmId}/invoice-attribution/anomalies
- *       → { unattributed_invoices[], payments_without_invoice[] }
- *   (backend/api-billing/src/invoice_handlers.rs:449,498; invoice_types.rs:521-554)
- *
- * Frontend testids (verified in source):
- * - invoice-admin-page.tsx: page `invoice-admin-page` (:488);
- *   attribution Select `invoice-attribution-filter` (:390, options all/missing
- *   :314-318); row badge `invoice-unattributed-badge-{id}` (:138, rendered when
- *   provider!=='manual' && !subscriptionId && !paymentAttemptId).
- * - invoice-detail-dialog.tsx: section `invoice-attribution-section` (:350,
- *   hidden when both attribution fields null); subscription link
- *   `invoice-attribution-subscription-link` (:360, tanstack/router Link to
- *   /$realmId/manage/billing/subscriptions with search={paymentProvider});
- *   payment-attempt span `invoice-attribution-payment-attempt` (:370, font-mono).
- *
- * STEP 0 — Establishing a renewable external subscription (recoverability
- * hard-prerequisite). Method chosen: **(a) synthetic first-period chain**,
- * provider-specific (documented loudly below). The seed has NO subscription
- * rows, and the slot forbids subscription-creation.helpers.ts /
- * api-test-data.helpers.ts / db-test-data.helpers.ts.
- *
- *   - Creem: the renewal handler calls `sync_creem_subscription` (find-or-create)
- *     AFTER resolving the entitlement mapping. So the FIRST renewal event
- *     delivered with `metadata.herald_user_id = <realm admin uuid>` bootstraps
- *     the subscription row as a side effect; every later event (fresh tran_)
- *     renews it. No checkout.completed chain is needed for Creem because
- *     `sync_creem_subscription` creates the row when it is absent.
- *
- *   - Stripe: the renewal handler resolves the entitlement mapping from the
- *     EXISTING subscription's external_product_id/external_price_id BEFORE
- *     `sync_stripe_subscription_with_history_in_txn` runs, so a bare renewal
- *     event cannot bootstrap the row (resolver miss → BadRequest). To establish
- *     the Stripe subscription we first deliver a signed
- *     `checkout.session.completed` (mode=subscription, no attemptId) which
- *     resolves the mapping from `display_items[0].price.{product,id}` and
- *     creates the subscription via `sync_stripe_subscription_with_history_*`.
- *     Subsequent `invoice.payment_succeeded` events then renew it.
- *
- * Establishment runs in `beforeEach` (not `beforeAll`) because the unified
- * fixture model provides `page`/`request` per-test, not in `beforeAll`. The
- * establishment deliveries are IDEMPOTENT: the renewal webhook dedups by
- * `payment_event.external_event_id` and the renewal attempt is find-or-create by
- * `provider_reference`, so re-establishing each test is safe. The bootstrapped
- * subscription persists across tests (the renewable anchor); per-test renewal
- * events use FRESH tran_/in_/sub_ ids from the DE-D01 factories so they never
- * collide.
- *
- * Creem delivery note: `buildCreemSubscriptionPaidRenewalPayload`
- * (helpers/billing/webhook-renewal-simulation.ts) already emits the top-level `id`,
- * `eventType`, and `type` that `handle_creem_webhook`
- * (backend/api-billing/src/webhook_handlers.rs) requires (it 400s without
- * `event.id` + `event.eventType`). `deliverCreemRenewal` therefore only
- * injects metadata — it must NOT overwrite `id`, or re-delivering the same
- * payload would bypass the payment_event-level idempotency dedup.
- *
- * ngrok: NOT needed. The synthetic webhooks are posted directly to the local
- * backend; no real provider callback is involved.
- */
+// US-PM-001 / US-PM-002 / US-PM-003
+// STEP 0: Creem's first renewal (with herald_user_id) bootstraps the subscription via sync_creem_subscription;
+// Stripe renewals require a pre-existing subscription, established by a signed checkout.session.completed first.
 
 import { randomUUID } from 'crypto'
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
@@ -112,24 +25,16 @@ import { navigateToInvoiceAdminPage } from './helpers/invoice-helpers'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-/**
- * Realm hosting BOTH Creem and Stripe entitlement mappings + provider configs
- * in the demo seed (`scripts/lib/demo_seed.py::_ensure_points_package_payment_demo_data`).
- * Renewal webhook resolution needs a matching (realm, provider, product) mapping;
- * only realm-001 qualifies for Creem, so the whole suite runs here.
- */
+// realm-001 is the only seeded realm with both Creem and Stripe mappings (webhook resolution needs the match).
 const REALM_ID = 'realm-001'
 
-// Real Stripe product/price ids resolved lazily on first Stripe setup
-// (replaces the removed placeholder ids prod_stripe_multi_pro /
-// price_stripe_pro_monthly). Populated by ensureStripeRenewalCatalog().
+// Real Stripe product/price ids resolved lazily on first Stripe setup.
 let STRIPE_RENEWAL_PRODUCT_ID = ''
 let STRIPE_RENEWAL_PRICE_ID = ''
 
 /** Polling cap (ms) for backend write propagation after a webhook delivery. */
 const WRITE_PROPAGATION_TIMEOUT = 12_000
 
-// Local types (API DTO shapes — camelCase per backend serde rename_all)
 
 interface InvoiceApiResponse {
   total: number
@@ -163,9 +68,7 @@ interface AttributionAnomaliesResponse {
   }>
 }
 
-// Id generators — keep event-level ids unique across the suite run so the
-// backend `payment_event.external_event_id` idempotency dedup never collapses
-// distinct logical deliveries.
+// Unique per-run event ids: the backend dedups by payment_event.external_event_id and must not collapse distinct deliveries.
 
 const RUN_TAG = `${Date.now().toString(36)}-${process.pid.toString(36)}`
 function nextCheckoutEventId(): string {
@@ -199,14 +102,10 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     await demoLogger.testCode.log('Test data cleanup requested (webhook secret not deleted)')
   })
 
-  // US-PM-001/002 — Creem multi-period renewal: each tran_ → 1 Paid invoice +
-  // 1 succeeded attempt, attribution non-null.
   test('Creem multi-period renewal', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
     try {
-      // 3 distinct renewal cycles (fresh tran_/sub_ per factory call). All three
-      // must produce exactly one Paid invoice + one attributed attempt each.
       const cycles = [
         makeCreemRenewalScenario(creemProductId, { amount: 1000 }),
         makeCreemRenewalScenario(creemProductId, { amount: 1500 }),
@@ -235,7 +134,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
           expect(invoice!.status).toBe('paid')
           expect(invoice!.provider).toBe('creem')
           expect(invoice!.externalInvoiceId).toBe(c.expectedExternalInvoiceId)
-          // US-PM-003: attribution must be back-filled (subscription + attempt).
           expect(invoice!.subscriptionId, 'subscriptionId must be non-null').not.toBeNull()
           expect(invoice!.paymentAttemptId, 'paymentAttemptId must be non-null').not.toBeNull()
         }
@@ -265,8 +163,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-001/002 — Creem same tran_ idempotent: re-delivery does not duplicate
-  // the invoice row and does not create a second attempt.
   test('Creem same tran_ idempotent', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -279,8 +175,7 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
         const r1 = await deliverCreemRenewal(apiContext, REALM_ID, scenario.payload, adminUserId)
         expect(r1.ok, `first delivery failed: ${r1.status}`).toBe(true)
         const r2 = await deliverCreemRenewal(apiContext, REALM_ID, scenario.payload, adminUserId)
-        // Second delivery of the SAME event id is deduped at the payment_event
-        // layer → backend returns 200 (idempotent), no duplicate write.
+        // Same event id re-delivery is deduped at the payment_event layer -> 200, no duplicate write.
         expect(r2.status, 'repeat delivery must be accepted (idempotent)').toBe(200)
       })
 
@@ -296,7 +191,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
         attemptIdAfterFirst = invoice!.paymentAttemptId
         expect(attemptIdAfterFirst, 'attempt id must be present').not.toBeNull()
 
-        // Count invoice rows matching this external_invoice_id — must be exactly 1.
         const count = await countInvoicesByExternalId(
           apiContext,
           REALM_ID,
@@ -323,17 +217,12 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-002/003 — Stripe renewal aligned with Creem: invoice.payment_succeeded
-  // (with subscription) → 1 Paid Stripe invoice, attribution non-null, same
-  // coverage shape as Creem.
   test('Stripe renewal aligned with Creem', async ({ loginPage, demoLogger }) => {
     const { adminUserId, clientAppId, apiContext } = await setupRealmAndEstablishStripeSubscription(
       loginPage,
       demoLogger,
     )
     try {
-      // Establish the Stripe subscription first via a synthetic checkout, then
-      // deliver a renewal against it.
       const stripeSubId = `sub_stripe_demo_${RUN_TAG}_${randomUUID().slice(0, 8)}`
       await test.step('Given: a renewable Stripe subscription exists (checkout.session.completed)', async () => {
         const result = await establishStripeSubscription(
@@ -350,13 +239,9 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
       })
 
       const scenario = makeStripeRenewalScenario({ amount: 2500 })
-      // Pin the scenario to the established subscription so the renewal resolves
-      // the existing row (Stripe renewal requires an existing subscription).
+      // Pin to the established subscription — Stripe renewal requires a pre-existing row.
       ;(scenario.payload.data.object as Record<string, unknown>).subscription = stripeSubId
-      // Keep the scenario's expected identifiers consistent with the pinned
-      // subscription (provider_reference = `stripe_renewal:{sub}:{in_}`). Without
-      // this they still point at the factory's discarded random sub_ and would
-      // mislead any future assertion against the recorded subscription/reference.
+      // Keep expected ids consistent with the pinned sub_, or they'd reference the factory's discarded random sub_.
       scenario.expectedSubscriptionId = stripeSubId
       scenario.expectedProviderReference = `stripe_renewal:${stripeSubId}:${scenario.expectedExternalInvoiceId}`
 
@@ -389,8 +274,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-003 — Stripe same in_ idempotent: re-delivery does not duplicate the
-  // invoice and does NOT null-out attribution (COALESCE on ON CONFLICT UPDATE).
   test('Stripe same in_ idempotent', async ({ loginPage, demoLogger }) => {
     const { adminUserId, clientAppId, apiContext } = await setupRealmAndEstablishStripeSubscription(
       loginPage,
@@ -458,20 +341,14 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-001 §5.1 — Zero-amount period skipped: amount=0 renewal produces no
-  // new attempt and no invoice (CHECK(amount>0) at the write side).
   test('Zero-amount period skipped', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
     try {
-      // Build the renewal payload manually because the DE-D01 builder throws on
-      // amount<=0 by design (it guards the caller). The backend skip path is
-      // what we are asserting, so we must bypass the guard here.
+      // The factory builder throws on amount<=0 by design; mutate the built payload to reach the backend skip branch.
       const zeroScenario = makeCreemRenewalScenario(creemProductId, {
         amount: 100,
       })
-      // Force the amount to 0 on the already-built payload to exercise the
-      // backend's amount==0 skip branch (design §5.2 / §5.1).
       ;(zeroScenario.payload.object as Record<string, unknown>).amount = 0
       const zeroTran = zeroScenario.expectedExternalInvoiceId
 
@@ -482,8 +359,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
           zeroScenario.payload,
           adminUserId,
         )
-        // Backend accepts the event (200) but skips the renewal attempt + invoice
-        // write because amount is not > 0.
         expect(res.ok, `zero-amount delivery unexpectedly failed: ${res.status} ${res.body}`).toBe(
           true,
         )
@@ -500,20 +375,13 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-002 §5.2 — First-period attempt_id not duplicated: a Creem
-  // subscription.paid carrying an attempt_id takes the first-period branch and
-  // must NOT enter the renewal invoice logic (no tran_ invoice, no renewal
-  // attempt). This is the P0 first/renewal de-dup guard.
+  // P0 first/renewal de-dup guard: attempt_id in metadata routes to the first-period branch, never the renewal write.
   test('First-period attempt_id not duplicated', async ({ loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
     try {
-      // Build a renewal-shaped payload, then attach a (non-nil) attempt_id in the
-      // object metadata so the backend routes it through the FIRST-PERIOD branch
-      // (early return), not the renewal invoice write. The backend reads the
-      // camelCase key `attemptId` (metadata_keys::ATTEMPT_ID,
-      // backend/domain/src/purchase/services.rs:17) — snake_case variants are
-      // ignored and the renewal invoice write would fire.
+      // Backend reads only the camelCase attemptId metadata key (snake_case ignored) — that is what routes this to
+      // the first-period branch.
       const scenario = makeCreemRenewalScenario(creemProductId, {
         amount: 3000,
       })
@@ -526,13 +394,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
 
       await test.step('When: deliver a Creem subscription.paid WITH attempt_id (first-period)', async () => {
         const res = await deliverCreemRenewal(apiContext, REALM_ID, scenario.payload, adminUserId)
-        // The first-period branch fires whenever `attemptId` is present in
-        // metadata (webhook_handlers.rs:1021). It calls complete_succeeded_payment_attempt,
-        // which 404s because the synthetic attemptId has no payment_attempt row
-        // (this test deliberately does not create one — its purpose is purely to
-        // prove the renewal invoice write is NOT reached). Accept 404 as proof
-        // the first-period branch was selected; the load-bearing assertion is the
-        // absence of a renewal invoice below.
+        // Synthetic attemptId has no payment_attempt row, so the first-period branch 404s — accepted as proof that
+        // branch was taken; the load-bearing assertion is the absence of a renewal invoice below.
         expect(
           res.status === 200 || res.status === 404,
           `first-period delivery should hit the attempt branch (200 ok, or 404 for ` +
@@ -559,15 +422,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-003 — Unattributed invoice discoverable: when an externally-synced
-  // invoice lacks both subscription_id and payment_attempt_id, it is surfaced
-  // by the `attribution=missing` filter AND the anomalies endpoint, and the
-  // admin UI renders the per-row unattributed badge.
   test('Unattributed invoice discoverable', async ({ page, loginPage, demoLogger }) => {
-    // A Stripe one-time invoice (no subscription, no renewal) arrives via
-    // invoice.payment_succeeded WITHOUT a subscription field → the backend
-    // delegates to handle_stripe_invoice_event which upserts the invoice with
-    // NULL attribution. That row is the unattributed fixture for this scenario.
+    // Omitting `subscription` routes the event to the one-time branch -> upsert with NULL attribution (the fixture).
     await loginPage.loginAsAdmin(
       REALM_ADMINS[REALM_ID].email,
       REALM_ADMINS[REALM_ID].password,
@@ -577,8 +433,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     try {
       await seedStripeWebhookConfig(apiContext)
 
-      // One-time Stripe invoice: omit `subscription` so the handler takes the
-      // one-time branch (no renewal attempt, no attribution back-fill).
       const oneTime = makeStripeRenewalScenario({ amount: 900 })
       delete (oneTime.payload.data.object as Record<string, unknown>).subscription
 
@@ -593,7 +447,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
           'stripe',
         )
         expect(inv, 'one-time invoice must be written').not.toBeNull()
-        // Sanity: this row should indeed be unattributed.
         expect(inv!.subscriptionId).toBeNull()
         expect(inv!.paymentAttemptId).toBeNull()
         unattributedInvoiceId = inv!.id
@@ -618,7 +471,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
       })
 
       await test.step('And: admin UI renders the unattributed badge + missing filter narrows to it', async () => {
-        // Login fresh as the realm admin and open the invoice admin page.
         await loginPage.loginAsAdmin(
           REALM_ADMINS[REALM_ID].email,
           REALM_ADMINS[REALM_ID].password,
@@ -626,15 +478,10 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
         )
         await navigateToInvoiceAdminPage(page, REALM_ID)
 
-        // Select the "missing" attribution filter. The option label is the
-        // localized "Unattributed" (frontend/messages/en.json:944
-        // invoice_attribution_missing = "Unattributed"); the value sent to the
-        // server is `missing`.
         await page.getByTestId('invoice-attribution-filter').click()
         await page.getByRole('option', { name: /unattributed/i }).click()
         await page.waitForLoadState('networkidle')
 
-        // The unattributed badge for our invoice must be visible in the filtered list.
         const badge = page.getByTestId(`invoice-unattributed-badge-${unattributedInvoiceId}`)
         await expect(
           badge,
@@ -652,9 +499,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
     }
   })
 
-  // US-PM-003 — Invoice detail attribution block: opening a RENEWAL invoice in
-  // the admin detail dialog renders the attribution section + subscription
-  // link + payment-attempt span (font-mono UUID).
   test('Invoice detail attribution block', async ({ page, loginPage, demoLogger }) => {
     const { adminUserId, creemProductId, apiContext } =
       await setupRealmAndEstablishCreemSubscription(loginPage, demoLogger)
@@ -693,10 +537,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
         )
         await navigateToInvoiceAdminPage(page, REALM_ID)
 
-        // The invoice row renders `invoiceNumber` (NOT the raw UUID) as visible
-        // text, so hasText-matching on the id never finds it. The row's actions
-        // menu carries the id in its data-testid (invoice-admin-page.tsx:189),
-        // which is the stable per-row anchor.
+        // Rows render invoiceNumber, not the UUID, so hasText(id) never matches; the actions-menu testid is the
+        // stable per-row anchor.
         const actionsMenu = page.getByTestId(`invoice-actions-menu-${attributedInvoiceId}`)
         await expect(actionsMenu, 'attributed invoice row must be visible in the list').toBeVisible(
           {
@@ -721,7 +563,6 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
 
         const subLink = page.getByTestId('invoice-attribution-subscription-link')
         await expect(subLink, 'subscription link must render').toBeVisible()
-        // The link targets the subscriptions route with the invoice's provider.
         await expect(subLink).toHaveAttribute('href', new RegExp(`/manage/billing/subscriptions`))
 
         const attemptSpan = page.getByTestId('invoice-attribution-payment-attempt')
@@ -749,21 +590,8 @@ test.describe('[Billing][Payment-Invoice-Mapping] Simulated renewal — US-PM-00
   })
 })
 
-/**
- * Realm setup shared by every Creem scenario:
- *   1. login as realm-001 admin and create a Bearer API context.
- *   2. seed Creem webhook config from demo/.env.demo (must match the signing
- *      secret used by deliverCreemRenewal, else backend returns 400).
- *   3. discover the seeded Creem product id (runtime lookup — robust against
- *      CREEM_PRODUCT_ID drift between seed-time and .env.demo).
- *
- * Step-0 establishment itself is folded into the first renewal delivery of each
- * test (see the STEP-0 comment atop this file): `sync_creem_subscription`
- * bootstraps the subscription when the first renewal event lands. We do not
- * pre-deliver here; each scenario's first `deliverCreemRenewal` with a fresh
- * sub_ id establishes + renews in one shot. This keeps the subscription anchor
- * unique per scenario (no cross-test coupling) while staying idempotent.
- */
+// No pre-delivery here: each scenario's first deliverCreemRenewal bootstraps + renews in one shot (see STEP 0),
+// keeping the subscription anchor unique per scenario.
 async function setupRealmAndEstablishCreemSubscription(
   loginPage: import('../pages/login-page').LoginPage,
   demoLogger: import('playwright-unified-logger').UnifiedLogger,
@@ -772,8 +600,6 @@ async function setupRealmAndEstablishCreemSubscription(
   creemProductId: string
   apiContext: import('@playwright/test').APIRequestContext
 }> {
-  // LoginPage.loginAsAdmin returns the userId from the login API response —
-  // the authoritative admin persona id (no separate /me lookup needed).
   const adminUserId = await loginPage.loginAsAdmin(
     REALM_ADMINS[REALM_ID].email,
     REALM_ADMINS[REALM_ID].password,
@@ -782,8 +608,6 @@ async function setupRealmAndEstablishCreemSubscription(
   const apiContext = await createBearerApiContext(loginPage.getAccessToken())
   try {
     await seedCreemWebhookConfig(apiContext)
-    // Pull the real Creem catalog into Herald (replaces the removed placeholder
-    // seed). discoverCreemProductId then resolves the first synced product.
     await syncCreemCatalog(apiContext)
     const creemProductId = await discoverCreemProductId(apiContext)
     await demoLogger.testCode.log(
@@ -796,11 +620,6 @@ async function setupRealmAndEstablishCreemSubscription(
   }
 }
 
-/**
- * Trigger a Creem provider sync for realm-001 so the real Creem product(s)
- * materialize as entitlement mappings. No-op safe to call per-test (idempotent
- * server-side). Throws if sync fails.
- */
 async function syncCreemCatalog(
   request: import('@playwright/test').APIRequestContext,
 ): Promise<void> {
@@ -814,14 +633,6 @@ async function syncCreemCatalog(
   }
 }
 
-/**
- * Realm setup shared by every Stripe scenario:
- *   1. login as realm-001 admin.
- *   2. seed Stripe webhook config from demo/.env.demo.
- * The actual Stripe subscription is established per-test via
- * `establishStripeSubscription` because each scenario needs its own sub_ id
- * (and the Stripe renewal handler REQUIRES a pre-existing row).
- */
 async function setupRealmAndEstablishStripeSubscription(
   loginPage: import('../pages/login-page').LoginPage,
   demoLogger: import('playwright-unified-logger').UnifiedLogger,
@@ -838,9 +649,7 @@ async function setupRealmAndEstablishStripeSubscription(
   const apiContext = await createBearerApiContext(loginPage.getAccessToken())
   try {
     await seedStripeWebhookConfig(apiContext)
-    // Resolve the real multi-price Stripe catalog (replaces the removed
-    // placeholder seed). Sync pulls the product into Herald so the renewal
-    // resolver can match (realm, provider, product, price).
+    // Sync pulls the product into Herald so the renewal resolver can match (realm, provider, product, price).
     if (!STRIPE_RENEWAL_PRODUCT_ID) {
       const catalog = await ensureMultiPriceCatalog(apiContext, {
         baseUrl: BASE_URL,
@@ -864,14 +673,8 @@ async function setupRealmAndEstablishStripeSubscription(
   }
 }
 
-/**
- * Deliver a Creem renewal. The factory payload already carries the top-level
- * `id` + `eventType` the backend requires, so this wrapper only injects
- * `adminUserId` into `object.metadata` as `herald_user_id`/`userId` for the
- * renewal resolver to route the grant + bootstrap the subscription on the
- * first delivery of a given sub_. The event `id` is left untouched so that
- * re-delivering the same payload exercises payment_event-level idempotency.
- */
+// Injects only metadata (herald_user_id/userId); the factory's event id is left untouched so re-delivery of the
+// same payload exercises payment_event-level idempotency.
 async function deliverCreemRenewal(
   request: import('@playwright/test').APIRequestContext,
   realmId: string,
@@ -893,16 +696,8 @@ async function deliverCreemRenewal(
   return { ok: result.ok, status: result.status, body: result.body }
 }
 
-/**
- * Deliver a Stripe renewal (invoice.payment_succeeded WITH subscription),
- * augmenting the DE-D01 factory payload with the metadata the backend renewal
- * parser requires. `parse_invoice_paid_payload`
- * (stripe_webhook_handlers.rs:643-650) reads `herald_user_id`/`userId` from
- * `data.object.metadata` and 400s with "Missing or invalid userId" if absent.
- * `adminUserId` is injected so the renewal resolver routes the grant to the
- * realm admin persona. (The one-time branch used by the unattributed-invoice
- * test omits `subscription` and does NOT call this wrapper — it needs no user.)
- */
+// Backend requires herald_user_id/userId in data.object.metadata (400s otherwise); the one-time branch (no
+// subscription) bypasses this wrapper since it needs no user.
 async function deliverStripeRenewal(
   request: import('@playwright/test').APIRequestContext,
   realmId: string,
@@ -927,14 +722,6 @@ async function deliverStripeRenewal(
   return { ok: result.ok, status: result.status, body: result.body }
 }
 
-/**
- * Establish a renewable Stripe subscription by delivering a signed
- * checkout.session.completed (mode=subscription, no attemptId). The backend
- * resolves the entitlement from display_items[0].price.{product,id} and creates
- * the subscription via `sync_stripe_subscription_with_history_*`.
- *
- * This is the Stripe half of step-0 method (a) — see the STEP-0 comment.
- */
 async function establishStripeSubscription(
   request: import('@playwright/test').APIRequestContext,
   realmId: string,
@@ -953,11 +740,8 @@ async function establishStripeSubscription(
         payment_status: 'paid',
         status: 'complete',
         subscription: stripeSubscriptionId,
-        // No attemptId metadata → backend skips fulfill-via-attempt and creates
-        // the subscription via the subscription checkout branch.
-        // herald_client_app_id is REQUIRED by parse_checkout_completed_payload
-        // (stripe_webhook_handlers.rs:456-459) — without it the handler 400s
-        // with "Missing or invalid clientAppId".
+        // No attemptId metadata -> the subscription-checkout branch (not fulfill-via-attempt); herald_client_app_id is
+        // required by parse_checkout_completed_payload — the handler 400s without it.
         metadata: {
           herald_user_id: adminUserId,
           userId: adminUserId,
@@ -983,8 +767,7 @@ async function establishStripeSubscription(
       'content-type': 'application/json',
       'stripe-signature': signature,
     },
-    // Pass a Buffer so Playwright does not re-serialize the body (signature
-    // is over these exact bytes — see DE-D01 BYTE-CONSISTENCY CAVEAT).
+    // Buffer keeps the body byte-exact — the signature is computed over these exact bytes.
     data: rawBody,
     timeout: 10_000,
   })
@@ -1023,14 +806,8 @@ async function seedStripeWebhookConfig(
   })
 }
 
-/**
- * Discover the realm-001 client app id at runtime. The Stripe checkout
- * establishment webhook REQUIRES metadata.herald_client_app_id (a UUID) — see
- * parse_checkout_completed_payload (stripe_webhook_handlers.rs:456-459). The
- * seeded `points-demo-app` client app gets a fresh uuidv7 DB id on every seed
- * run, so we resolve it via the admin client-apps list rather than hardcoding.
- * Route: GET /api/client (client_apps/list.rs:18).
- */
+// herald_client_app_id is required by the checkout webhook and the seeded app's uuid changes per seed run,
+// so resolve it live via the client-apps list.
 async function discoverClientAppId(
   request: import('@playwright/test').APIRequestContext,
 ): Promise<string> {
@@ -1046,7 +823,6 @@ async function discoverClientAppId(
       : Array.isArray(body)
         ? body
         : []
-  // Prefer the seeded points-demo-app; fall back to the first enabled app.
   const seedApp = rows.find((r) => {
     const row = r as Record<string, unknown>
     return row?.clientId === 'points-demo-app' || row?.client_id === 'points-demo-app'
@@ -1061,10 +837,7 @@ async function discoverClientAppId(
     return id
   }
 
-  // No client app exists in this realm yet (the points-demo seed is not always
-  // present). Create one — the Stripe checkout handler only needs A valid
-  // client_app_id to attach to the subscription; it does not have to be the
-  // seeded points-demo-app. Mirrors stripe-payment-comprehensive-demo.e2e.ts.
+  // The checkout handler only needs A valid client_app_id; create one when the seeded app is absent.
   const clientId = `renewal-demo-app-${RUN_TAG}`
   const createResp = await request.post(`${BASE_URL}/api/client`, {
     data: {
@@ -1089,12 +862,7 @@ async function discoverClientAppId(
   return createdId
 }
 
-/**
- * Discover the seeded Creem product id in realm-001 at runtime. The seed
- * inserts the Creem mapping with whatever CREEM_PRODUCT_ID was at seed-time;
- * hardcoding the current .env.demo value would silently break if the seed ran
- * under a different value. Querying the mappings API is the robust contract.
- */
+// CREEM_PRODUCT_ID can drift between seed-time and .env.demo, so resolve via the mappings API.
 async function discoverCreemProductId(
   request: import('@playwright/test').APIRequestContext,
 ): Promise<string> {
@@ -1107,9 +875,6 @@ async function discoverCreemProductId(
     )
   }
   const body = await resp.json()
-  // EntitlementMappingListResponse shape: { items: EntitlementMappingResponse[], total }
-  // (backend/api-billing/src/entitlement_mapping_handlers.rs:104). Each item
-  // exposes externalProductId (camelCase via serde rename_all).
   const rows: unknown[] = Array.isArray(body?.items)
     ? body.items
     : Array.isArray(body?.data)
@@ -1135,11 +900,8 @@ async function listInvoices(
   realmId: string,
   filters: Record<string, string>,
 ): Promise<InvoiceApiResponse> {
-  // Page through the FULL result set. Webhook-written renewal invoices
-  // accumulate in the shared demo realm across runs and are not removed by
-  // cleanupTestData, so capping at a single page=1&pageSize=100 would miss a
-  // target invoice once the table grows past 100 rows and cause a spurious
-  // waitForInvoiceByExternalId timeout.
+  // Renewal invoices accumulate in the shared demo realm (cleanupTestData won't remove them), so a single
+  // page would miss the target once the table passes 100 rows.
   const pageSize = 100
   const base = { pageSize: String(pageSize), ...filters }
   const merged: InvoiceRow[] = []
@@ -1171,10 +933,6 @@ async function getInvoiceByExternalId(
   )
 }
 
-/**
- * Poll until the invoice for `externalInvoiceId` appears (write propagation
- * after a webhook delivery can take a moment), then return it.
- */
 async function waitForInvoiceByExternalId(
   request: import('@playwright/test').APIRequestContext,
   realmId: string,

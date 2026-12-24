@@ -15,7 +15,6 @@ pub struct ListRolesQuery {
     pub client_id: Option<String>,
 }
 
-/// List roles by realm_id (omit clientId to list roles from all clients)
 #[utoipa::path(
     get,
     path = "/api/roles/define",
@@ -40,8 +39,7 @@ pub async fn list_roles(
     let admin = AdminIdentity::require(identity, "role definitions")?;
     let realm_id = admin.realm_id().to_string();
     admin.require_permission(&state, "roles", "view").await?;
-    // Absent/blank clientId = no client filter (all clients in the realm).
-    // No magic values: a client literally named "all" filters like any other.
+    // Absent/blank clientId = no client filter; a client named "all" is no magic value.
     let client_filter = query
         .client_id
         .as_deref()

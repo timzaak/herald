@@ -1,6 +1,5 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: both lints fixed to zero in non-test code (clippy has no
+// allow-in-tests switch); CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)

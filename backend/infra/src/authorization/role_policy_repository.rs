@@ -7,7 +7,6 @@ use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::rbac_init::{CreateRolePolicyRequest, RolePolicyRepository};
 use herald_entity::role_policies;
 
-/// PostgreSQL implementation of RolePolicyRepository
 pub struct PostgresRolePolicyRepository {
     db: Arc<DatabaseConnection>,
     permission_checker: Arc<CachedPermissionChecker>,
@@ -37,7 +36,6 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
                 request.resource,
                 request.action
             );
-            // Still invalidate cache to ensure consistency
             self.permission_checker
                 .invalidate_realm_cache(&request.realm_id)
                 .await
@@ -60,7 +58,6 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
             CoreError::InternalServerError(format!("Failed to create policy: {}", e))
         })?;
 
-        // Invalidate cache after creating policy
         self.permission_checker
             .invalidate_realm_cache(&request.realm_id)
             .await

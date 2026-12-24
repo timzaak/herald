@@ -3,8 +3,6 @@ import { CheckIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-// ==================== Progress Indicator ====================
-
 export interface Step {
   id: string
   title?: string
@@ -55,7 +53,6 @@ function StepItem({ step, index, status }: StepItemProps) {
       data-testid={`progress-step-${step.id}`}
       data-status={status}
     >
-      {/* Circle indicator */}
       <div
         className={cn(
           'flex size-9 items-center justify-center rounded-full border-2 transition-colors duration-200',
@@ -72,7 +69,6 @@ function StepItem({ step, index, status }: StepItemProps) {
         )}
       </div>
 
-      {/* Step title */}
       {step.title && (
         <span
           className={cn(

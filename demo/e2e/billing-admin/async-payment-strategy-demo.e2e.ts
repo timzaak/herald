@@ -1,15 +1,4 @@
-/**
- * Async Payment Strategy Demo Tests
- *
- * User Story:
- * - docs/user-stories/billing/async-payment-points.md:
- *   - US-AP-001: Configure Async Payment Points Strategy
- *     - Scenario 1: View default conservative strategy
- *     - Scenario 2: Switch to eager with confirmation dialog
- *     - Scenario 3: Switch back to conservative (no confirmation dialog)
- *
- * Traceability: US-AP-001 scenarios 1-3
- */
+// US-AP-001
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -36,10 +25,6 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // ============================================================================
-  // US-AP-001 Scenario 1: View default conservative strategy
-  // ============================================================================
-
   test('US-AP-001 S1: should display default conservative strategy on Stripe config page', async ({ page, loginPage, demoLogger }) => {
     await test.step('Given: admin is logged in and Stripe is configured', async () => {
       await loginPage.loginAsAdmin(DEMO_ADMIN.email, 'password', DEMO_ADMIN.realmId)
@@ -56,17 +41,12 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
       await expect(page.getByTestId('async-strategy-card')).toBeVisible()
       await demoLogger.testCode.log('Async strategy card visible')
 
-      // Verify conservative radio is checked (default)
       const conservativeRadio = page.getByTestId('async-strategy-conservative-radio')
       await expect(conservativeRadio).toBeVisible()
       await expect(conservativeRadio).toBeChecked()
       await demoLogger.testCode.log('Conservative strategy is checked by default')
     })
   })
-
-  // ============================================================================
-  // US-AP-001 Scenario 2: Switch to eager with confirmation dialog
-  // ============================================================================
 
   test('US-AP-001 S2: should switch to eager strategy with confirmation dialog', async ({ page, loginPage, demoLogger }) => {
     await test.step('Given: admin is logged in and Stripe is configured with conservative strategy', async () => {
@@ -79,10 +59,8 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
       await navigateToStripeConfigEdit(page, demoLogger)
       await demoLogger.testCode.log('Stripe config edit page loaded')
 
-      // Verify conservative is selected before switch
       await expect(page.getByTestId('async-strategy-conservative-radio')).toBeChecked()
 
-      // Click eager radio
       await page.getByTestId('async-strategy-eager-radio').click()
       await demoLogger.testCode.log('Eager radio clicked')
     })
@@ -115,17 +93,12 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
     })
   })
 
-  // ============================================================================
-  // US-AP-001 Scenario 3: Switch back to conservative (no confirmation dialog)
-  // ============================================================================
-
   test('US-AP-001 S3: should switch back to conservative without confirmation dialog', async ({ page, loginPage, demoLogger }) => {
     await test.step('Given: admin is logged in and Stripe is configured with eager strategy', async () => {
       await loginPage.loginAsAdmin(DEMO_ADMIN.email, 'password', DEMO_ADMIN.realmId)
       await configureStripe(page, testStartTime, 'eager', demoLogger)
       await demoLogger.testCode.log('Stripe configured')
 
-      // Navigate to config and ensure eager strategy is active.
       // Eager may already be persisted from S2, so only set it if needed.
       await navigateToStripeConfigEdit(page, demoLogger)
       const eagerRadio = page.getByTestId('async-strategy-eager-radio')
@@ -137,7 +110,6 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
         await saveStripeConfigAndReturn(page, demoLogger)
         await navigateToStripeConfigEdit(page, demoLogger)
       }
-      // Verify eager is now the active strategy before proceeding
       await expect(eagerRadio).toBeChecked()
       await demoLogger.testCode.log('Eager strategy is active')
     })
@@ -146,10 +118,8 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
       await navigateToStripeConfigEdit(page, demoLogger)
       await demoLogger.testCode.log('Stripe config edit page loaded')
 
-      // Verify eager is selected before switch
       await expect(page.getByTestId('async-strategy-eager-radio')).toBeChecked()
 
-      // Click conservative radio
       await page.getByTestId('async-strategy-conservative-radio').click()
       await demoLogger.testCode.log('Conservative radio clicked')
     })
@@ -176,17 +146,6 @@ test.describe('[Billing Admin] Async Payment Strategy (US-AP-001)', () => {
   })
 })
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/**
- * Configure Stripe payment provider with test credentials.
- *
- * Navigates to payment-providers, clicks add/edit Stripe button,
- * fills test credentials, saves, and waits for redirect back.
- * Follows the same pattern as stripe-payment-comprehensive-demo.e2e.ts.
- */
 async function configureStripe(
   page: import('@playwright/test').Page,
   timestamp: number,
@@ -236,12 +195,6 @@ async function configureStripe(
   await demoLogger.testCode.log('Stripe configuration saved')
 }
 
-/**
- * Navigate to Stripe config page in edit mode.
- *
- * Goes to payment-providers list, clicks edit-stripe-button,
- * and waits for the Stripe config form page to load.
- */
 async function navigateToStripeConfigEdit(
   page: import('@playwright/test').Page,
   demoLogger: UnifiedLogger
@@ -254,9 +207,6 @@ async function navigateToStripeConfigEdit(
   await demoLogger.testCode.log('Navigated to Stripe config edit page')
 }
 
-/**
- * Save the Stripe config form and wait for redirect back to payment-providers list.
- */
 async function saveStripeConfigAndReturn(
   page: import('@playwright/test').Page,
   demoLogger: UnifiedLogger

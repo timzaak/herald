@@ -27,8 +27,7 @@ export function PointsConsumptionPanel({ realmId, days }: PointsConsumptionPanel
   )
 
   const totalConsumedPoints = data?.totalConsumedPoints ?? 0
-  // Revoked/refunded points never offset these figures — the backend counts
-  // consume transactions only, so zero here means no consumption in-window.
+  // Backend counts consume transactions only (revoked/refunded never offset).
   const hasConsumption = totalConsumedPoints > 0
   const effectiveDays = data?.windowDays ?? days
 

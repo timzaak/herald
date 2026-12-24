@@ -1,15 +1,7 @@
-// Stripe Webhook Mode Dispatch Scenario Tests
-//
-// Tests that verify the Stripe checkout.session.completed webhook handler
-// correctly dispatches based on data.object.mode:
-// - mode=payment + attemptId -> fulfills one-time payment attempt
-// - mode=payment without attemptId -> logs only, no fulfillment
-// - mode=subscription -> existing subscription logic (unchanged)
-// - duplicate checkout.session.completed -> no double fulfillment
-// - payment_intent.succeeded after checkout -> no double grant
-//
-// User Story: US-PA-003, US-PU-006
-// Covers: Design section 5.1
+// US-PA-003, US-PU-006 — checkout.session.completed dispatches on
+// data.object.mode (payment+attemptId fulfills; no attemptId logs only;
+// subscription uses existing logic); duplicates and late
+// payment_intent.succeeded must not double-grant.
 
 #[cfg(test)]
 mod tests {
@@ -27,10 +19,6 @@ mod tests {
 
     use SchemaTestContext as StripeWebhookModeTestContext;
 
-    // Helpers
-
-    /// Create a one-time entitlement mapping with points_per_period.
-    /// Returns the mapping ID.
     async fn create_one_time_mapping_with_points(
         ctx: &mut SchemaTestContext,
         realm_id: &str,
@@ -61,7 +49,6 @@ mod tests {
         .await
     }
 
-    /// Create a test user in the test realm and return their UUID.
     async fn create_test_user_and_wallet(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -103,15 +90,9 @@ mod tests {
         user_id
     }
 
-    /// Create a pending payment attempt targeting the given mapping.
-    /// Returns the attempt ID.
-    ///
-    /// This bypasses production `create_payment_attempt`, which writes the
-    /// `payment_attempt_point_rules` snapshot that fulfillment reads to route
-    /// the grant. Every caller pairs this with a one_time mapping (`topup`
-    /// trigger), so capture that mapping's enabled `topup` rule into the
-    /// snapshot here — otherwise the subsequent webhook fulfillment grants 0
-    /// points.
+    /// Manual INSERT bypasses production create_payment_attempt, which writes
+    /// the point-rule snapshot fulfillment reads; capture the topup rule here
+    /// or the webhook fulfillment grants 0 points.
     async fn create_pending_payment_attempt(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -146,7 +127,6 @@ mod tests {
         attempt_id
     }
 
-    /// Get the topup_balance for a user's wallet.
     async fn get_topup_balance(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) -> i64 {
         sqlx::query_scalar::<_, i64>(
             "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
@@ -167,7 +147,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Get the subscription_balance for a user's wallet.
     async fn get_subscription_balance(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -192,7 +171,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Count ledger entries for a user with a specific credit_type.
     async fn count_ledger_entries(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -208,7 +186,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Build a checkout.session.completed payload with mode=payment and attemptId.
     fn build_stripe_checkout_completed_payment_mode(
         event_id: &str,
         realm_id: &str,
@@ -251,7 +228,6 @@ mod tests {
         })
     }
 
-    /// Build a checkout.session.completed payload with mode=payment but NO attemptId.
     fn build_stripe_checkout_completed_payment_no_attempt(
         event_id: &str,
         realm_id: &str,
@@ -292,7 +268,6 @@ mod tests {
         })
     }
 
-    /// Build a checkout.session.completed payload with mode=subscription.
     fn build_stripe_checkout_completed_subscription_mode(
         event_id: &str,
         realm_id: &str,
@@ -334,7 +309,6 @@ mod tests {
         })
     }
 
-    /// Build a payment_intent.succeeded payload with attemptId in metadata.
     fn build_stripe_payment_intent_succeeded(
         event_id: &str,
         attempt_id: Uuid,
@@ -359,7 +333,6 @@ mod tests {
         })
     }
 
-    /// Get payment attempt status by ID.
     async fn get_payment_attempt_status(
         ctx: &SchemaTestContext,
         attempt_id: Uuid,
@@ -370,8 +343,6 @@ mod tests {
             .await
             .unwrap_or(None)
     }
-
-    // Test 1: mode=payment + attemptId fulfills one-time
 
     /// User Story: US-PA-003, US-PU-006
     /// Covers: Design 5.1 "checkout.session.completed(mode=payment) + attemptId -> fulfill"
@@ -385,6 +356,7 @@ mod tests {
     /// And: User's topup_balance increases by 1000
     /// And: subscription_balance remains 0
     /// And: Points credit ledger has 1 entry with topup_credit type
+    // US-PA-003, US-PU-006 — mode=payment + attemptId fulfills the one-time attempt.
     #[test_context(StripeWebhookModeTestContext)]
     #[tokio::test]
     async fn test_stripe_webhook_payment_mode_with_attempt_fulfills_one_time(
@@ -396,20 +368,15 @@ mod tests {
         let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "mode-fulfill-onetime";
 
-        // Setup: Stripe config
         setup_stripe_config(ctx, &realm_id, "sk_test_mode", webhook_secret).await;
 
-        // Setup: one-time mapping with 1000 points
         let mapping_id =
             create_one_time_mapping_with_points(ctx, &realm_id, entitlement_key, 1000).await;
 
-        // Setup: user + wallet
         let user_id = create_test_user_and_wallet(ctx, &realm_id, "mode-fulfill@test.com").await;
 
-        // Setup: pending payment attempt
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Exercise: send checkout.session.completed with mode=payment + attemptId
         let event_id = generate_test_event_id();
         let payload = build_stripe_checkout_completed_payment_mode(
             &event_id,
@@ -429,7 +396,6 @@ mod tests {
             response.status()
         );
 
-        // Verify: payment attempt status becomes Succeeded
         let attempt_status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -438,11 +404,9 @@ mod tests {
             "Payment attempt should be Succeeded"
         );
 
-        // Verify: topup_balance increased by 1000
         let topup = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(topup, 1000, "topup_balance should be 1000, got {}", topup);
 
-        // Verify: subscription_balance remains 0
         let sub_balance = get_subscription_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             sub_balance, 0,
@@ -450,7 +414,6 @@ mod tests {
             sub_balance
         );
 
-        // Verify: exactly 1 topup_credit ledger entry
         let ledger_count = count_ledger_entries(ctx, user_id, "topup_credit").await;
         assert_eq!(
             ledger_count, 1,
@@ -458,8 +421,6 @@ mod tests {
             ledger_count
         );
     }
-
-    // Test 2: mode=payment without attemptId logs only
 
     /// User Story: US-PA-003
     /// Covers: Design 5.1 "no attemptId -> log only, no fulfillment"
@@ -471,6 +432,7 @@ mod tests {
     /// And: No payment attempt is modified
     /// And: No points are granted to any user
     /// And: Payment event is recorded (audit)
+    // US-PA-003 — mode=payment without attemptId logs only; no fulfillment, no grants.
     #[test_context(StripeWebhookModeTestContext)]
     #[tokio::test]
     async fn test_stripe_webhook_payment_mode_without_attempt_logs_only(
@@ -482,13 +444,10 @@ mod tests {
         let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "mode-no-attempt";
 
-        // Setup: Stripe config
         setup_stripe_config(ctx, &realm_id, "sk_test_no_att", webhook_secret).await;
 
-        // Setup: user + wallet (so we can verify no points are granted)
         let user_id = create_test_user_and_wallet(ctx, &realm_id, "mode-no-attempt@test.com").await;
 
-        // Exercise: send checkout.session.completed with mode=payment, no attemptId
         let event_id = generate_test_event_id();
         let payload = build_stripe_checkout_completed_payment_no_attempt(
             &event_id,
@@ -507,11 +466,9 @@ mod tests {
             response.status()
         );
 
-        // Verify: no topup points granted
         let topup = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(topup, 0, "topup_balance should remain 0, got {}", topup);
 
-        // Verify: no topup_credit ledger entries
         let ledger_count = count_ledger_entries(ctx, user_id, "topup_credit").await;
         assert_eq!(
             ledger_count, 0,
@@ -519,7 +476,6 @@ mod tests {
             ledger_count
         );
 
-        // Verify: payment event was recorded (audit trail)
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event WHERE external_event_id = $1 AND payment_provider = 'stripe'",
         )
@@ -534,8 +490,6 @@ mod tests {
         );
     }
 
-    // Test 3: mode=subscription unchanged (existing subscription logic)
-
     /// User Story: US-PA-003
     /// Covers: Design 5.1 "mode=subscription -> existing subscription logic"
     ///
@@ -544,6 +498,7 @@ mod tests {
     /// When: Receiving checkout.session.completed with mode=subscription
     /// Then: Response is OK
     /// And: Existing subscription creation logic runs (no crash, no one-time fulfillment)
+    // US-PA-003 — mode=subscription keeps existing subscription logic.
     #[test_context(StripeWebhookModeTestContext)]
     #[tokio::test]
     async fn test_stripe_webhook_subscription_mode_unchanged(
@@ -555,10 +510,8 @@ mod tests {
         let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "mode-sub-unchanged";
 
-        // Setup: Stripe config
         setup_stripe_config(ctx, &realm_id, "sk_test_sub", webhook_secret).await;
 
-        // Setup: recurring entitlement mapping
         setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -581,10 +534,8 @@ mod tests {
         )
         .await;
 
-        // Setup: user (no wallet needed, subscription flow does not require it here)
         let user_id = create_test_user_and_wallet(ctx, &realm_id, "mode-sub@test.com").await;
 
-        // Exercise: send checkout.session.completed with mode=subscription
         let event_id = generate_test_event_id();
         let stripe_sub_id = format!("sub_test_{}", Uuid::now_v7());
         let payload = build_stripe_checkout_completed_subscription_mode(
@@ -605,9 +556,6 @@ mod tests {
             response.status()
         );
 
-        // Verify: no topup_credit granted (subscription flow grants subscription_credit,
-        // but checkout.session.completed alone does not grant points - that happens
-        // via customer.subscription.created event)
         let topup = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup, 0,
@@ -615,8 +563,8 @@ mod tests {
             topup
         );
 
-        // Old checkout metadata reused one app/mapping UUID across purchasers.
-        // A second sale must leave the first buyer's local subscription intact.
+        // Old checkout metadata reused one app/mapping UUID across purchasers;
+        // a second sale must leave the first buyer's subscription intact.
         let second = create_test_user_and_wallet(ctx, &realm_id, "second-owner@test.com").await;
         let second_id = format!("sub_test_{}", Uuid::now_v7());
         let payload = build_stripe_checkout_completed_subscription_mode(
@@ -637,8 +585,7 @@ mod tests {
             assert_eq!(owners, vec![owner]);
         }
 
-        // Two writers for the same external identity must converge, even if
-        // Checkout and the lifecycle webhook both observed an absent row.
+        // Two writers for the same external identity must converge even if both observed an absent row.
         use herald_core::domain::billing::BillingRepository;
         let repo = &ctx.app_state.billing_repository;
         let mut first = repo
@@ -670,10 +617,7 @@ mod tests {
         assert_eq!((stored.realm_id, stored.user_id), (realm_id, user_id));
     }
 
-    // Test 4: duplicate checkout.session.completed -> no double fulfillment
-
-    /// Build an invoice.payment_succeeded payload for a one-time payment invoice
-    /// (no subscription field).
+    /// Builds an invoice.payment_succeeded payload for a one-time payment invoice (no subscription field).
     fn build_stripe_one_time_invoice_payment_succeeded(
         event_id: &str,
         stripe_invoice_id: &str,
@@ -709,8 +653,6 @@ mod tests {
         })
     }
 
-    // Test 6: one-time invoice.payment_succeeded creates invoice record
-
     /// User Story: US-PA-003, US-PU-006
     /// Covers: one-time Stripe payment produces an invoice record
     ///
@@ -725,6 +667,7 @@ mod tests {
     /// And: An invoice record exists with provider=stripe, external_invoice_id
     ///      matching ^in_, status=paid, total > 0
     /// And: external_hosted_url and external_pdf_url are truthy
+    // US-PA-003, US-PU-006 — one-time invoice.payment_succeeded (no subscription field) persists an invoice row.
     #[test_context(StripeWebhookModeTestContext)]
     #[tokio::test]
     async fn test_stripe_webhook_one_time_invoice_payment_succeeded_creates_invoice(
@@ -734,13 +677,10 @@ mod tests {
         let webhook_secret = "whsec_test_one_time_invoice";
         let realm_id = ctx._realm_id.clone();
 
-        // Setup: Stripe config
         setup_stripe_config(ctx, &realm_id, "sk_test_inv", webhook_secret).await;
 
-        // Setup: user (needed for metadata.userId in the invoice event)
         let user_id = create_test_user_and_wallet(ctx, &realm_id, "one-time-inv@test.com").await;
 
-        // Exercise: send invoice.payment_succeeded for a one-time payment invoice
         let event_id = generate_test_event_id();
         let stripe_invoice_id = format!("in_onetime_{}", Uuid::now_v7());
         let payload = build_stripe_one_time_invoice_payment_succeeded(
@@ -760,7 +700,6 @@ mod tests {
             response.status()
         );
 
-        // Verify: invoice record exists with correct fields
         type InvoiceRow = (String, String, i64, Option<String>, Option<String>);
         let invoice: Option<InvoiceRow> = sqlx::query_as(
             "SELECT provider, status, total, external_hosted_url, external_pdf_url
@@ -787,8 +726,6 @@ mod tests {
         );
     }
 
-    // Test 5: payment_intent.succeeded after checkout -> no double grant
-
     /// User Story: US-PA-003
     /// Covers: Design 5.1 "payment_intent.succeeded after checkout.session.completed
     ///         -> no double-grant"
@@ -799,6 +736,7 @@ mod tests {
     /// And: Then sending payment_intent.succeeded for the same payment attempt
     /// Then: User has exactly 750 topup points (not 1500)
     /// And: Only 1 ledger entry exists
+    // US-PA-003 — payment_intent.succeeded after checkout must not double-grant.
     #[test_context(StripeWebhookModeTestContext)]
     #[tokio::test]
     async fn test_stripe_webhook_payment_intent_after_checkout_no_double_grant(
@@ -810,20 +748,15 @@ mod tests {
         let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
         let entitlement_key = "mode-pi-onetime";
 
-        // Setup: Stripe config
         setup_stripe_config(ctx, &realm_id, "sk_test_pi", webhook_secret).await;
 
-        // Setup: one-time mapping with 750 points
         let mapping_id =
             create_one_time_mapping_with_points(ctx, &realm_id, entitlement_key, 750).await;
 
-        // Setup: user + wallet
         let user_id = create_test_user_and_wallet(ctx, &realm_id, "mode-pi@test.com").await;
 
-        // Setup: pending payment attempt
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Exercise: send checkout.session.completed with mode=payment + attemptId
         let checkout_event_id = generate_test_event_id();
         let checkout_payload = build_stripe_checkout_completed_payment_mode(
             &checkout_event_id,
@@ -844,16 +777,12 @@ mod tests {
             checkout_response.status()
         );
 
-        // Exercise: send payment_intent.succeeded for the same attempt
         let pi_event_id = generate_test_event_id();
         let pi_payload = build_stripe_payment_intent_succeeded(&pi_event_id, attempt_id);
 
         let pi_response =
             send_stripe_webhook_with_signature(&app, &realm_id, pi_payload, webhook_secret).await;
-        // payment_intent.succeeded attempts to complete the attempt again.
-        // Since the attempt is already Succeeded, the fulfill_one_time_purchase path
-        // checks the ledger and returns the existing fulfillment (idempotent).
-        // The response should be OK regardless.
+        // Attempt already Succeeded: fulfillment is ledger-idempotent, response stays OK.
         assert_eq!(
             pi_response.status(),
             StatusCode::OK,
@@ -861,7 +790,6 @@ mod tests {
             pi_response.status()
         );
 
-        // Verify: user has exactly 750 topup points (not 1500)
         let topup = get_topup_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup, 750,
@@ -869,7 +797,6 @@ mod tests {
             topup
         );
 
-        // Verify: exactly 1 topup_credit ledger entry
         let ledger_count = count_ledger_entries(ctx, user_id, "topup_credit").await;
         assert_eq!(
             ledger_count, 1,

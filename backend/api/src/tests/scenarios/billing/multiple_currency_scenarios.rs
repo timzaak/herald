@@ -1,23 +1,5 @@
-// =============================================================================
-// Multiple-Currency Resolution Scenario Tests
-// =============================================================================
-//
-// Backend contract for the multiple-currency feature:
-// 1. api-ext exposes per-entitlement currency sets and by-currency default
-//    price resolution (hit / 404 no-match / 409 ambiguous), fail-loud without
-//    secondary-currency fallback; stored provider codes are lowercase Stripe
-//    codes and resolution matches them ASCII-case-insensitively.
-// 2. Purchase creation against a mapping row whose product info has no
-//    price/currency fails loud (422) instead of falling back to a fabricated
-//    amount/currency.
-//
-// User Story: docs/user-stories/billing/payment-attempt.md (US-PA-001,
-//             purchase attempt creation baseline),
-//             docs/user-stories/billing/entitlement-mapping.md (US-EM-008,
-//             multi-price purchase resolution baseline)
-// Covers: currency resolution behavior extending those baselines
-//
-// =============================================================================
+// US-PA-001, US-EM-008 — currency resolution fails loud without fallback:
+// stored codes are lowercase Stripe codes matched ASCII-case-insensitively.
 
 #[cfg(test)]
 mod tests {
@@ -34,11 +16,6 @@ mod tests {
     use test_context::test_context;
     use tower::ServiceExt;
 
-    // =========================================================================
-    // Helpers
-    // =========================================================================
-
-    /// Create an API key for the context realm with billing.view permission.
     async fn create_api_key_with_billing_view(ctx: &TestContext) -> String {
         let (api_key_plaintext, api_key_entity) =
             create_test_api_key(ctx, "multiple-currency-test-key", true, None).await;
@@ -86,14 +63,7 @@ mod tests {
         (status, body_json)
     }
 
-    // =========================================================================
-    // api-ext: entitlement currency set + by-currency default price
-    // =========================================================================
-
-    /// Currency aggregation reflects enabled Stripe rows across billing types
-    /// (deduped, uppercase-normalized) and excludes Creem rows; resolution
-    /// returns the unique row, 404 on no match (no fallback to another
-    /// currency), 409 on same-currency multiple periods until narrowed.
+    // 404 on no match (no cross-currency fallback); 409 on same-currency multi-period.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_currency_set_and_default_price_resolution(ctx: &mut TestContext) {
@@ -196,8 +166,6 @@ mod tests {
         )
         .await;
 
-        // Currency set: USD + EUR only (creem/disabled excluded, deduped,
-        // uppercase).
         let (status, body) = send_json(
             &app,
             "GET",
@@ -216,7 +184,6 @@ mod tests {
             "got {codes:?}"
         );
 
-        // Same currency with two billing periods → ambiguous (409)
         let (status, body) = send_json(
             &app,
             "GET",
@@ -235,7 +202,6 @@ mod tests {
             "same-currency multi-period must be 409, got {status}: {body}"
         );
 
-        // Narrowed by billing period → unique row
         let (status, body) = send_json(
             &app,
             "GET",
@@ -255,7 +221,6 @@ mod tests {
         assert_eq!(body["billingType"], "recurring");
         assert_eq!(body["externalPriceId"], "price_mc_month");
 
-        // Single EUR row resolves without extra filters
         let (status, body) = send_json(
             &app,
             "GET",
@@ -271,7 +236,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "got {status}: {body}");
         assert_eq!(body["amount"], 500);
 
-        // No match → 404, never a fallback to another currency
         let (status, _body) = send_json(
             &app,
             "GET",
@@ -286,7 +250,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 
-        // Malformed currency param → 400
+        // Lowercase query param is rejected — callers must send uppercase codes.
         let (status, _body) = send_json(
             &app,
             "GET",
@@ -306,8 +270,6 @@ mod tests {
         );
     }
 
-    /// The currency endpoints stay realm-scoped: an API key from another
-    /// realm gets 403, not the other realm's data.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_currency_endpoints_cross_realm_forbidden(ctx: &mut TestContext) {
@@ -323,16 +285,7 @@ mod tests {
         }
     }
 
-    // =========================================================================
-    // resolve_target fail-loud on missing price info
-    // =========================================================================
-
-    /// User Story: US-PA-001
-    /// Covers: purchase creation must refuse mappings without price/currency
-    ///
-    /// A mapping row without readable price/currency must NOT produce a
-    /// fabricated "usd"/amount-0 attempt (previously the silent fallback);
-    /// it fails 422 and no payment_attempts row is written.
+    // US-PA-001 — price-less mapping must fail 422, not fabricate usd/amount-0 (the old silent fallback).
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_without_price_info_fails_loud(ctx: &mut TestContext) {

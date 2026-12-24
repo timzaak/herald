@@ -1,32 +1,21 @@
-// Payment Attempt-specific error types
-
 use crate::common::entities::app_errors::CoreError;
 
-/// Trait for PaymentAttempt-specific error extensions
 pub trait PaymentAttemptErrorExt {
-    /// Payment attempt not found
     fn attempt_not_found(attempt_id: &str) -> Self;
 
-    /// Payment attempt expired
     fn attempt_expired(attempt_id: &str) -> Self;
 
-    /// Payment attempt already completed
     fn already_completed(attempt_id: &str) -> Self;
 
-    /// Invalid payment attempt status transition
     fn invalid_status_transition(from: &str, to: &str) -> Self;
 
-    /// Purchasable target not found
     fn target_not_found(target_type: &str, target_id: &str) -> Self;
 
-    /// Payment provider not configured for target
     fn provider_not_configured(provider: &str) -> Self;
 
-    /// Fulfillment failed
     fn fulfillment_failed(reason: &str) -> Self;
 }
 
-/// PaymentAttempt-specific error variants that extend CoreError
 impl PaymentAttemptErrorExt for CoreError {
     fn attempt_not_found(attempt_id: &str) -> Self {
         tracing::debug!("Payment attempt not found: {}", attempt_id);
@@ -78,5 +67,4 @@ impl PaymentAttemptErrorExt for CoreError {
     }
 }
 
-/// Result type for PaymentAttempt operations
 pub type PaymentAttemptResult<T> = Result<T, CoreError>;

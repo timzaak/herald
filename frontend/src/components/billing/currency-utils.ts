@@ -3,13 +3,7 @@ import { m } from '@/paraglide/messages'
 import { normalizeCurrencyCode } from '@/lib/currency-utils'
 import { isNonRenewingMapping, normalizeBillingPeriod } from './provider-product-info'
 
-/**
- * Currency selection helpers for the purchase page.
- *
- * Catalog rows synced from Stripe carry lowercase currency codes in
- * `provider_product_info` ("usd"). Every grouping key below is
- * case-insensitive and normalized to uppercase.
- */
+// Stripe-synced rows carry lowercase currency codes ("usd"); grouping keys normalize to uppercase.
 
 export function billingTerms(
   option: Pick<PurchaseOptionView, 'billingType' | 'billingPeriod'>
@@ -39,15 +33,9 @@ export interface EntitlementOptionGroup {
   displayName: string
   options: PurchaseOptionView[]
   currencyGroups: CurrencyOptionGroup[]
-  /** Uppercase currency keys that actually carry rows, in first-seen order. */
   currencies: string[]
 }
 
-/**
- * Group an entitlement's price rows by currency. Rows are bucketed under the
- * uppercase-normalized code (so "usd" and "USD" land in the same group) and
- * groups keep first-seen order. Rows without a currency form the `''` group.
- */
 export function groupByCurrency(options: PurchaseOptionView[]): CurrencyOptionGroup[] {
   const groups = new Map<string, PurchaseOptionView[]>()
   for (const option of options) {
@@ -65,11 +53,6 @@ export function groupByCurrency(options: PurchaseOptionView[]): CurrencyOptionGr
   }))
 }
 
-/**
- * Split the purchase page's flat price-row list into per-entitlement groups.
- * The display name is the first non-empty `displayName` in the group (rows of
- * one entitlement share the synced product name).
- */
 export function groupByEntitlement(options: PurchaseOptionView[]): EntitlementOptionGroup[] {
   const byKey = new Map<string, PurchaseOptionView[]>()
   for (const option of options) {
@@ -92,13 +75,6 @@ export function groupByEntitlement(options: PurchaseOptionView[]): EntitlementOp
   })
 }
 
-/**
- * Whether the currency switcher applies to an entitlement: only when every row
- * is Stripe-priced (the sole provider whose prices Herald resolves) AND the
- * rows span at least two currencies. Creem / Apple / Google / WeChat rows are
- * store-priced and degrade to a flat single-price list; a single-currency
- * Stripe product has nothing to switch between.
- */
 export function isCurrencySwitchable(group: EntitlementOptionGroup): boolean {
   const allStripe = group.options.every((o) => o.paymentProvider === 'stripe')
   return allStripe && group.currencies.length >= 2

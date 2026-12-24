@@ -16,12 +16,11 @@ pub struct UserCreateRequest {
     pub password: String,
     #[validate(length(max = 50))]
     pub nickname: Option<String>,
-    // Admin writes cover PRD users.md §2.1 "启用/禁用" only — WaitVerified is
-    // self-service and Deleted the anonymization terminal state.
+    // Admin status writes are enable/disable only (PRD users.md §2.1);
+    // WaitVerified is self-service, Deleted is the anonymization terminal state.
     pub status: Option<UserStatus>,
-    // PRD users.md §4.1: the create dialog may submit no role assignment; the
-    // domain layer accepts an empty role set. A min=1 here would force every
-    // admin-created user into a role.
+    // PRD users.md §4.1: an empty role set is valid (create dialog may submit
+    // none) — no min=1 here.
     pub role_ids: Vec<Uuid>,
 }
 
@@ -96,8 +95,8 @@ pub struct ResetPasswordResponse {
 #[derive(Debug, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct UserRoleDetail {
-    pub id: Uuid,     // UUID
-    pub name: String, // role name
+    pub id: Uuid,
+    pub name: String,
     pub description: Option<String>,
     /// Grant origin: 'manual' (hand-assigned) or 'payment' (granted on payment success).
     pub source: String,

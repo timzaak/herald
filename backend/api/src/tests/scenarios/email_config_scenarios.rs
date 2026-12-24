@@ -1,18 +1,3 @@
-// =============================================================================
-// Email Config CRUD & Status API Scenarios
-// =============================================================================
-//
-// Scenario tests for per-realm email configuration, covering:
-// - Email status endpoint when unconfigured
-// - Email status endpoint with complete Resend config
-// - Email status endpoint with complete SMTP config
-// - Email status endpoint with partial config (missing fields detection)
-// - Batch upsert of email config followed by status verification
-//
-// User Stories: US-RA-013 (Configure Email Service), US-RA-014 (Send Test Email)
-// PRD: docs/prd/core/realm-settings.md Section 2.2.4
-// =============================================================================
-
 use crate::tests::helpers::email_config_helpers::*;
 use crate::tests::helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -24,24 +9,19 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-013
-// Covers: US-RA-013 Scenario 1 pre-condition — no email config means status shows unconfigured
+// US-RA-013
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_status_unconfigured_returns_not_configured(ctx: &mut TestContext) {
-    // Given: a realm admin with no email configuration
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-unconfigured@test.com", 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
 
-    // Ensure clean slate
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: requesting email status
     let body = get_email_status(&app, &ctx._realm_id, &token).await;
 
-    // Then: configured is false, provider is null, missing_fields is non-empty
     assert_eq!(body["configured"], false, "should not be configured");
     assert!(
         body["provider"].is_null(),
@@ -60,22 +40,18 @@ async fn test_scenario_email_status_unconfigured_returns_not_configured(ctx: &mu
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-013
-// Covers: US-RA-013 Scenario 1 — Resend config shows configured=true with provider details
+// US-RA-013
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_status_resend_configured_returns_complete(ctx: &mut TestContext) {
-    // Given: a realm admin with complete Resend email configuration
     let app = ctx.create_unified_test_router();
     let (token, user_id) = create_admin_session_with_user(ctx, "email-resend@test.com", 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
 
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: requesting email status
     let body = get_email_status(&app, &ctx._realm_id, &token).await;
 
-    // Then: configured=true, provider="resend", fromAddress set, missingFields empty
     assert_eq!(body["configured"], true, "should be configured with Resend");
     assert_eq!(body["provider"], "resend", "provider should be resend");
     assert_eq!(
@@ -92,22 +68,18 @@ async fn test_scenario_email_status_resend_configured_returns_complete(ctx: &mut
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-013
-// Covers: US-RA-013 Scenario 2 — SMTP config shows configured=true with provider details
+// US-RA-013
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_status_smtp_configured_returns_complete(ctx: &mut TestContext) {
-    // Given: a realm admin with complete SMTP email configuration
     let app = ctx.create_unified_test_router();
     let (token, user_id) = create_admin_session_with_user(ctx, "email-smtp@test.com", 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
 
     insert_smtp_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: requesting email status
     let body = get_email_status(&app, &ctx._realm_id, &token).await;
 
-    // Then: configured=true, provider="smtp", fromAddress set, missingFields empty
     assert_eq!(body["configured"], true, "should be configured with SMTP");
     assert_eq!(body["provider"], "smtp", "provider should be smtp");
     assert_eq!(
@@ -124,12 +96,10 @@ async fn test_scenario_email_status_smtp_configured_returns_complete(ctx: &mut T
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-013
-// Covers: US-RA-013 Scenario 3 — partial config shows configured=false with specific missing fields
+// US-RA-013
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_status_partial_config_returns_missing_fields(ctx: &mut TestContext) {
-    // Given: a realm admin with partial SMTP config (missing username and password)
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-partial@test.com", 1800).await;
@@ -137,10 +107,8 @@ async fn test_scenario_email_status_partial_config_returns_missing_fields(ctx: &
 
     insert_partial_smtp_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: requesting email status
     let body = get_email_status(&app, &ctx._realm_id, &token).await;
 
-    // Then: configured=false, provider="smtp", missingFields lists username and password
     assert_eq!(
         body["configured"], false,
         "should not be configured with partial SMTP"
@@ -170,12 +138,10 @@ async fn test_scenario_email_status_partial_config_returns_missing_fields(ctx: &
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-013
-// Covers: US-RA-013 Scenario 1 — save Resend config via batch upsert API, then verify status
+// US-RA-013
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_config_save_via_batch_upsert(ctx: &mut TestContext) {
-    // Given: a realm admin with no email config
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-batch-upsert@test.com", 1800).await;
@@ -183,7 +149,6 @@ async fn test_scenario_email_config_save_via_batch_upsert(ctx: &mut TestContext)
 
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: saving Resend config via batch upsert API
     let batch_payload = json!({
         "configs": [
             {
@@ -225,7 +190,6 @@ async fn test_scenario_email_config_save_via_batch_upsert(ctx: &mut TestContext)
         "batch upsert should return 200"
     );
 
-    // Then: email status shows configured=true with Resend provider
     let body = get_email_status(&app, &ctx._realm_id, &token).await;
     assert_eq!(
         body["configured"], true,
@@ -245,9 +209,7 @@ async fn test_scenario_email_config_save_via_batch_upsert(ctx: &mut TestContext)
         missing
     );
 
-    // SMTP/Resend writes are "关键配置变更" (audit PRD): every persisted email
-    // row (including the credential) must leave a `realm_config.update` audit
-    // trail — the non-payment counterpart of `payment_config.update`.
+    // SMTP/Resend writes are "关键配置变更" (audit PRD): every persisted email row (including the credential) must leave a realm_config.update audit trail.
     let audited_keys: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM audit_events
          WHERE realm_id = $1 AND action = 'realm_config.update'
@@ -265,28 +227,14 @@ async fn test_scenario_email_config_save_via_batch_upsert(ctx: &mut TestContext)
     );
 }
 
-// =============================================================================
-// Feature Switch Validation & Regression Scenarios
-// =============================================================================
-//
-// Scenario tests for email-dependent feature switches and regression coverage:
-// - Enabling email verification rejected when no email config
-// - Enabling email verification succeeds when email is configured
-// - Auto-disable: registration succeeds as active when verification required but no email config
-// - Regression: registration without email config succeeds
-// - Regression: password reset without email config does not error
-//
-// User Stories: US-RA-015 (email-dependent feature switch), US-RU-001 (registration)
-// =============================================================================
+// Email-dependent feature switches (US-RA-015) + regressions (US-RU-001).
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-015
-// Covers: US-RA-015 scenario 1 -- cannot enable email verification without email config
+// US-RA-015
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_enable_email_verification_without_email_config_rejected(
     ctx: &mut TestContext,
 ) {
-    // Given: no email config, registration enabled = true via SQL
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "switch-no-email@test.com", 1800).await;
@@ -305,7 +253,6 @@ async fn test_scenario_enable_email_verification_without_email_config_rejected(
     .await
     .expect("Failed to enable registration");
 
-    // When: batch upsert with require_email_verification = true
     let payload = json!({
         "configs": [{
             "configType": "registration",
@@ -326,7 +273,6 @@ async fn test_scenario_enable_email_verification_without_email_config_rejected(
 
     let resp = app.oneshot(req).await.unwrap();
 
-    // Then: 400 Bad Request with message about missing email configuration
     assert_eq!(
         resp.status(),
         StatusCode::BAD_REQUEST,
@@ -343,11 +289,7 @@ async fn test_scenario_enable_email_verification_without_email_config_rejected(
     );
 }
 
-// The read side (/api/public-config) treats "1"/"yes" as true via parse_bool,
-// so the write-side prerequisite guard must normalize through the same
-// parser. A literal-only "true" check let non-canonical spellings enable
-// verification without email config — the registration flow only survived
-// via the read-side fallback.
+// Read side treats "1"/"yes" as true via parse_bool — the write-side prerequisite guard must normalize through the same parser (a literal-only "true" check let non-canonical spellings enable verification without email config).
 
 #[test_context(TestContext)]
 #[tokio::test]
@@ -361,7 +303,6 @@ async fn test_scenario_enable_email_verification_non_canonical_truth_without_ema
 
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: single upsert with the non-canonical truthy spelling "1"
     let payload = json!({
         "configType": "registration",
         "configKey": "require_email_verification",
@@ -380,7 +321,6 @@ async fn test_scenario_enable_email_verification_non_canonical_truth_without_ema
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 400 — the guard must see "1" as enabling verification
     assert_eq!(
         resp.status(),
         StatusCode::BAD_REQUEST,
@@ -396,7 +336,6 @@ async fn test_scenario_enable_email_verification_non_canonical_truth_without_ema
         body
     );
 
-    // And: the batch path normalizes the same way ("yes")
     let payload = json!({
         "configs": [{
             "configType": "registration",
@@ -424,12 +363,10 @@ async fn test_scenario_enable_email_verification_non_canonical_truth_without_ema
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-015
-// Covers: US-RA-015 scenario 2 -- can enable after email is configured
+// US-RA-015
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_enable_email_verification_with_email_config_succeeds(ctx: &mut TestContext) {
-    // Given: complete Resend email config, registration enabled = true
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "switch-with-email@test.com", 1800).await;
@@ -448,7 +385,6 @@ async fn test_scenario_enable_email_verification_with_email_config_succeeds(ctx:
     .await
     .expect("Failed to enable registration");
 
-    // When: batch upsert with require_email_verification = true
     let payload = json!({
         "configs": [{
             "configType": "registration",
@@ -469,7 +405,6 @@ async fn test_scenario_enable_email_verification_with_email_config_succeeds(ctx:
 
     let resp = app.oneshot(req).await.unwrap();
 
-    // Then: 200 OK
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -477,15 +412,12 @@ async fn test_scenario_enable_email_verification_with_email_config_succeeds(ctx:
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-015
-// Covers: US-RA-015 scenario 3 -- auto-disable when no email config;
-//         require_email_verification=true in DB but no email config means user registered as active
+// US-RA-015
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_is_email_verification_required_returns_false_without_config(
     ctx: &mut TestContext,
 ) {
-    // Given: require_email_verification = true via SQL, BUT no email config
     let app = ctx.create_unified_test_router();
 
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
@@ -512,7 +444,6 @@ async fn test_scenario_is_email_verification_required_returns_false_without_conf
     .await
     .expect("Failed to set require_email_verification=true");
 
-    // When: register with valid email/password (Turnstile skipped in test)
     let email = "auto-disable-verif@test.com";
     let payload = json!({
         "clientId": ctx._client_id,
@@ -531,7 +462,6 @@ async fn test_scenario_is_email_verification_required_returns_false_without_conf
 
     let resp = app.oneshot(req).await.unwrap();
 
-    // Then: 200 OK, user created with status active (1), not pending verification
     assert_eq!(resp.status(), StatusCode::OK, "registration should succeed");
 
     let body: serde_json::Value = crate::tests::response_json(resp).await;
@@ -553,7 +483,6 @@ async fn test_scenario_is_email_verification_required_returns_false_without_conf
         "user should be active (status=1), not pending verification"
     );
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -561,12 +490,10 @@ async fn test_scenario_is_email_verification_required_returns_false_without_conf
         .unwrap();
 }
 
-// User Story: docs/user-stories/03-regular-user-user-stories.md US-RU-001
-// Covers: US-RU-001 scenario 1a -- registration without email verification (regression)
+// US-RU-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_registration_without_email_config_succeeds(ctx: &mut TestContext) {
-    // Given: registration enabled = true, no email config, no require_email_verification
     let app = ctx.create_unified_test_router();
 
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
@@ -582,7 +509,6 @@ async fn test_scenario_registration_without_email_config_succeeds(ctx: &mut Test
     .await
     .expect("Failed to enable registration");
 
-    // When: register with valid email/password
     let email = "regression-reg@test.com";
     let payload = json!({
         "clientId": ctx._client_id,
@@ -601,7 +527,6 @@ async fn test_scenario_registration_without_email_config_succeeds(ctx: &mut Test
 
     let resp = app.oneshot(req).await.unwrap();
 
-    // Then: 200 OK, user is active
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -618,7 +543,6 @@ async fn test_scenario_registration_without_email_config_succeeds(ctx: &mut Test
 
     assert_eq!(status, 1, "user should be active (status=1)");
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -626,17 +550,14 @@ async fn test_scenario_registration_without_email_config_succeeds(ctx: &mut Test
         .unwrap();
 }
 
-// Regression: reset_password.rs affected by AppState.resend removal
-// Covers: best-effort email sending should not error when email not configured
+// Regression: reset_password best-effort email sending must not error when email is not configured.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_password_reset_without_email_config_does_not_error(ctx: &mut TestContext) {
-    // Given: a registered user with no email config on the realm
     let app = ctx.create_unified_test_router();
 
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // Enable registration and create a user
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'enabled', 'true', true)
@@ -671,7 +592,6 @@ async fn test_scenario_password_reset_without_email_config_does_not_error(ctx: &
         "user registration should succeed"
     );
 
-    // When: POST reset_password/request with the user's email
     let reset_payload = json!({
         "clientId": ctx._client_id,
         "email": email,
@@ -691,7 +611,6 @@ async fn test_scenario_password_reset_without_email_config_does_not_error(ctx: &
 
     let resp = app.oneshot(req).await.unwrap();
 
-    // Then: 200 OK, response body contains "message": "ok"
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -700,7 +619,6 @@ async fn test_scenario_password_reset_without_email_config_does_not_error(ctx: &
     let body: serde_json::Value = crate::tests::response_json(resp).await;
     assert_eq!(body["message"], "ok", "response message should be 'ok'");
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -708,25 +626,12 @@ async fn test_scenario_password_reset_without_email_config_does_not_error(ctx: &
         .unwrap();
 }
 
-// =============================================================================
-// Email Test API Scenarios
-// =============================================================================
-//
-// Scenario tests for the email test endpoint:
-// - Test email rejected when email not configured
-// - Test email rejected with invalid recipient
-// - Test email returns response when configured (dummy key causes send failure)
-// - Test email rate limiting (3 per 60 seconds)
-//
-// User Stories: US-RA-014 (Send Test Email)
-// =============================================================================
+// Email test endpoint (US-RA-014): rejection when unconfigured / invalid recipient / dummy-key send failure / rate limit (3 per 60s).
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-014
-// Covers: US-RA-014 scenario 2 -- email not configured, cannot send test email
+// US-RA-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_test_unconfigured_returns_400(ctx: &mut TestContext) {
-    // Given: no email config, admin session
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-test-noconfig@test.com", 1800).await;
@@ -734,10 +639,8 @@ async fn test_scenario_email_test_unconfigured_returns_400(ctx: &mut TestContext
 
     delete_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: POST /api/configs/email/test with valid recipient
     let resp = send_test_email(&app, &ctx._realm_id, &token, "test@example.com").await;
 
-    // Then: 400 Bad Request (email not configured)
     assert_eq!(
         resp.status(),
         StatusCode::BAD_REQUEST,
@@ -745,12 +648,10 @@ async fn test_scenario_email_test_unconfigured_returns_400(ctx: &mut TestContext
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-014
-// Covers: Email test API validation -- invalid recipient email
+// US-RA-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_test_invalid_recipient_returns_400(ctx: &mut TestContext) {
-    // Given: complete Resend email config via direct SQL
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-test-invalid@test.com", 1800).await;
@@ -758,10 +659,8 @@ async fn test_scenario_email_test_invalid_recipient_returns_400(ctx: &mut TestCo
 
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: POST /api/configs/email/test with invalid recipient
     let resp = send_test_email(&app, &ctx._realm_id, &token, "not-an-email").await;
 
-    // Then: 400 Bad Request (invalid recipient format)
     assert_eq!(
         resp.status(),
         StatusCode::BAD_REQUEST,
@@ -769,25 +668,19 @@ async fn test_scenario_email_test_invalid_recipient_returns_400(ctx: &mut TestCo
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-014
-// Covers: US-RA-014 scenario 1 (test email with configured service)
-//         and scenario 3 (send failure handling with dummy key)
+// US-RA-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_test_configured_returns_response(ctx: &mut TestContext) {
-    // Given: complete Resend config with dummy API key
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-test-ok@test.com", 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
 
-    // Insert config with dummy API key that will cause Resend send failure
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: POST /api/configs/email/test with valid recipient
     let resp = send_test_email(&app, &ctx._realm_id, &token, "test@example.com").await;
 
-    // Then: 200 OK, body has success=false and message field present
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -802,19 +695,16 @@ async fn test_scenario_email_test_configured_returns_response(ctx: &mut TestCont
         body.get("message").is_some(),
         "response should contain 'message' field"
     );
-    // Dummy key means send will fail, so success should be false
     assert_eq!(
         body["success"], false,
         "success should be false because dummy key cannot authenticate with Resend"
     );
 }
 
-// User Story: docs/user-stories/02-realm-admin-user-stories.md US-RA-014
-// Covers: Rate limiting on email test endpoint (3 per 60 seconds)
+// US-RA-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_test_rate_limited(ctx: &mut TestContext) {
-    // Given: complete email config
     let app = ctx.create_unified_test_router();
     let (token, user_id) =
         create_admin_session_with_user(ctx, "email-test-ratelimit@test.com", 1800).await;
@@ -822,7 +712,6 @@ async fn test_scenario_email_test_rate_limited(ctx: &mut TestContext) {
 
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
-    // When: send 4 test email requests rapidly
     for i in 0..3 {
         let resp = send_test_email(&app, &ctx._realm_id, &token, "test@example.com").await;
         assert_eq!(
@@ -835,7 +724,6 @@ async fn test_scenario_email_test_rate_limited(ctx: &mut TestContext) {
 
     let resp = send_test_email(&app, &ctx._realm_id, &token, "test@example.com").await;
 
-    // Then: 4th returns 429 Too Many Requests
     assert_eq!(
         resp.status(),
         StatusCode::TOO_MANY_REQUESTS,

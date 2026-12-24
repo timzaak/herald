@@ -1,36 +1,8 @@
-//! Shared provider-fulfillment dispatch (design support-iap §5.3).
-//!
-//! Single function used by the Stripe, Creem, Apple and Google webhook / receipt
-//! paths to complete a succeeded payment attempt. Extracted from the previously
-//! duplicated inline `complete_succeeded_payment_attempt` + `BillingType` match
-//! that lived in `stripe_webhook_handlers.rs` (local `fulfill_payment_attempt`)
-//! and `webhook_handlers.rs` (Creem inline match).
-//!
-//! ## Extraction boundary (hard regression constraint)
-//!
-//! The extraction is **strictly limited** to the
-//! `complete_succeeded_payment_attempt` call plus the `BillingType` decision
-//! that the caller already supplies via `billing_type_override`. It does NOT
-//! touch:
-//!
-//! - webhook signature verification,
-//! - provider metadata extraction,
-//! - status projection / subscription sync logic.
-//!
-//! The Stripe / Creem call sites were refactored to delegate here **line-by-line
-//! equivalent** (same `provider_status`, `provider_transaction_id`, `completed_at`
-//! and `billing_type_override` values, same `PaymentCompletionSource::ProviderWebhook`
-//! source). Full regression of the Stripe/Creem webhook behaviour is covered by
-//! the test slot (design §6.3).
-//!
-//! ## Signature note
-//!
-//! Design §5.3 sketches the signature without a `provider_status` parameter.
-//! The existing Stripe/Creem call sites, however, pass a per-event
-//! `provider_status` (e.g. `"succeeded"`) into `CompletePaymentAttemptInput`,
-//! and the extraction must stay line-equivalent. We therefore keep
-//! `provider_status` as an explicit parameter; this is a faithful refinement of
-//! the design, not a behavioural deviation.
+//! Shared provider-fulfillment dispatch (support-iap §5.3): completes a
+//! succeeded payment attempt for all provider webhook / receipt paths. The
+//! boundary is strictly the complete_succeeded_payment_attempt call plus the
+//! caller-supplied billing_type_override — signature verification, metadata
+//! extraction and status projection stay with the callers.
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;

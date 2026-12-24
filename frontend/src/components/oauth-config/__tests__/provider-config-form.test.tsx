@@ -4,7 +4,6 @@ import { userEvent } from '@testing-library/user-event'
 import { ProviderConfigForm } from '../provider-config-form'
 import type { OAuthConfigResponse } from '@/lib/api-generated'
 
-// Mock the dependencies
 vi.mock('@/lib/api-generated', () => ({
   createOAuthConfig: vi.fn(),
   updateOAuthConfig: vi.fn(),
@@ -28,7 +27,6 @@ describe('ProviderConfigForm - Create Mode', () => {
 
     const { rerender } = render(<ProviderConfigForm {...defaultProps} />)
 
-    // First, create a Google provider
     const clientIdInput1 = screen.getByTestId('oauth-client-id-input')
     await user.clear(clientIdInput1)
     await user.type(clientIdInput1, 'google-client-id')
@@ -40,7 +38,6 @@ describe('ProviderConfigForm - Create Mode', () => {
     const saveButton1 = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton1)
 
-    // Verify first submission
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -51,13 +48,10 @@ describe('ProviderConfigForm - Create Mode', () => {
       )
     })
 
-    // Reset mock for second submission
     mockOnSubmit.mockClear()
 
-    // Rerender the form (simulating dialog reopening for second provider)
     rerender(<ProviderConfigForm {...defaultProps} />)
 
-    // Now create a GitHub provider
     const clientIdInput2 = screen.getByTestId('oauth-client-id-input')
     await user.clear(clientIdInput2)
     await user.type(clientIdInput2, 'github-client-id')
@@ -66,17 +60,14 @@ describe('ProviderConfigForm - Create Mode', () => {
     await user.clear(clientSecretInput2)
     await user.type(clientSecretInput2, 'github-secret')
 
-    // Change provider type to GitHub
     const providerSelect = screen.getByTestId('oauth-provider-type-select')
     await user.click(providerSelect)
-    // Use role="option" to specifically target the SelectItem, not other elements
     const githubOption = await screen.findByRole('option', { name: 'GitHub' })
     await user.click(githubOption)
 
     const saveButton2 = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton2)
 
-    // Verify second submission
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -94,7 +85,6 @@ describe('ProviderConfigForm - Create Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} />)
 
-    // Fill in required fields
     const clientIdInput = screen.getByTestId('oauth-client-id-input')
     await user.clear(clientIdInput)
     await user.type(clientIdInput, 'test-client-id')
@@ -103,11 +93,9 @@ describe('ProviderConfigForm - Create Mode', () => {
     await user.clear(clientSecretInput)
     await user.type(clientSecretInput, 'test-secret')
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 
-    // Verify submission
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -125,11 +113,9 @@ describe('ProviderConfigForm - Create Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} />)
 
-    // Uncheck enabled checkbox
     const enabledCheckbox = screen.getByTestId('oauth-enabled-checkbox')
     await user.click(enabledCheckbox)
 
-    // Fill in required fields
     const clientIdInput = screen.getByTestId('oauth-client-id-input')
     await user.clear(clientIdInput)
     await user.type(clientIdInput, 'test-client-id')
@@ -138,11 +124,9 @@ describe('ProviderConfigForm - Create Mode', () => {
     await user.clear(clientSecretInput)
     await user.type(clientSecretInput, 'test-secret')
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 
-    // Verify submission with enabled: false
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -170,7 +154,6 @@ describe('ProviderConfigForm - Create Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} />)
 
-    // Fill in required fields
     const clientIdInput = screen.getByTestId('oauth-client-id-input')
     await user.clear(clientIdInput)
     await user.type(clientIdInput, 'test-client-id')
@@ -179,16 +162,13 @@ describe('ProviderConfigForm - Create Mode', () => {
     await user.clear(clientSecretInput)
     await user.type(clientSecretInput, 'test-secret')
 
-    // Set custom scopes
     const scopesInput = screen.getByTestId('oauth-scopes-input')
     await user.clear(scopesInput)
     await user.type(scopesInput, 'scope1, scope2, scope3')
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 
-    // Verify submission with array of scopes
     await waitFor(() => {
       expect(mockOnSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -203,22 +183,18 @@ describe('ProviderConfigForm - Create Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} />)
 
-    // Select WeChat provider type
     const providerSelectTrigger = screen.getByTestId('oauth-provider-type-select')
     await user.click(providerSelectTrigger)
 
-    // Wait for options to appear and select WeChat
     const wechatOptions = await screen.findAllByText('WeChat')
     const wechatOption =
       wechatOptions.find((element) => element.tagName !== 'OPTION') ?? wechatOptions[0]
     await user.click(wechatOption)
 
-    // Verify scopes field is automatically filled with snsapi_login
     const scopesInput = screen.getByTestId('oauth-scopes-input') as HTMLInputElement
     expect(scopesInput.value).toBe('snsapi_login')
     expect(scopesInput).toBeDisabled()
 
-    // Verify helper text about fixed scope is shown
     expect(screen.getByText('(Fixed: snsapi_login)')).toBeInTheDocument()
   })
 
@@ -245,18 +221,15 @@ describe('ProviderConfigForm - Create Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} />)
 
-    // Select WeChat Mini Program provider type
     const providerSelectTrigger = screen.getByTestId('oauth-provider-type-select')
     await user.click(providerSelectTrigger)
 
-    // Wait for options to appear and select WeChat Mini Program
     const wechatMiniProgramOptions = await screen.findAllByText('WeChat Mini Program')
     const wechatMiniProgramOption =
       wechatMiniProgramOptions.find((element) => element.tagName !== 'OPTION') ??
       wechatMiniProgramOptions[0]
     await user.click(wechatMiniProgramOption)
 
-    // Verify scopes field is not displayed for wechat_miniprogram
     await waitFor(() => {
       expect(screen.queryByTestId('oauth-scopes-input')).not.toBeInTheDocument()
     })
@@ -289,23 +262,18 @@ describe('ProviderConfigForm - Edit Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} editingConfig={editingConfig} />)
 
-    // Verify client ID is pre-filled
     const clientIdInput = screen.getByTestId('oauth-client-id-input') as HTMLInputElement
     expect(clientIdInput.value).toBe('wx1234567890')
 
-    // Verify client secret is cleared (should be empty in edit mode)
     const clientSecretInput = screen.getByTestId('oauth-client-secret-input') as HTMLInputElement
     expect(clientSecretInput.value).toBe('')
 
-    // Verify scopes is read-only with correct value for wechat
     const scopesInput = screen.getByTestId('oauth-scopes-input') as HTMLInputElement
     expect(scopesInput.value).toBe('snsapi_login')
     expect(scopesInput).toBeDisabled()
 
-    // Verify helper text about fixed scope
     expect(screen.getByText('(Fixed: snsapi_login)')).toBeInTheDocument()
 
-    // Verify helper text about optional client secret
     expect(screen.getByText('(Leave empty to keep existing)')).toBeInTheDocument()
 
     // Verify enabled checkbox is checked
@@ -327,10 +295,8 @@ describe('ProviderConfigForm - Edit Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} editingConfig={editingConfig} />)
 
-    // Verify scopes field is not displayed for wechat_miniprogram
     expect(screen.queryByTestId('oauth-scopes-input')).not.toBeInTheDocument()
 
-    // Verify helper text about optional client secret
     expect(screen.getByText('(Leave empty to keep existing)')).toBeInTheDocument()
   })
 
@@ -431,7 +397,6 @@ describe('ProviderConfigForm - Edit Mode', () => {
     await user.clear(clientSecretInput)
     await user.type(clientSecretInput, 'new-secret-456')
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 
@@ -463,7 +428,6 @@ describe('ProviderConfigForm - Edit Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} editingConfig={editingConfig} />)
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 
@@ -496,7 +460,6 @@ describe('ProviderConfigForm - Edit Mode', () => {
 
     render(<ProviderConfigForm {...defaultProps} editingConfig={editingConfig} />)
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 
@@ -555,7 +518,6 @@ describe('ProviderConfigForm - Validation', () => {
     await user.clear(scopesInput)
     await user.type(scopesInput, 'email, profile')
 
-    // Submit form
     const saveButton = screen.getByTestId('oauth-save-provider-button')
     await user.click(saveButton)
 

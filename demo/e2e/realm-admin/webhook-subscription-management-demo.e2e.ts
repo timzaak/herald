@@ -1,44 +1,6 @@
-/**
- * Webhook Subscription Management Demo Tests
- *
- * Covers the admin-side management line of outbound webhooks, mapped onto
- * US-WEP-001 (配置 Webhook 事件订阅):
- *
- *   - US-WEP-001 scenario 1 (new subscription succeeds; secret shown once):
- *     Test 1.
- *   - US-WEP-001 scenario 2 (private callback URL rejected): Test 4.
- *   - US-WEP-001 scenario 3 (disable and re-enable): Test 3 — the status
- *     transitions only; "no events while disabled, no backfill after
- *     re-enabling" is delivery behavior asserted by the backend scenario tests.
- *   - US-WEP-001 scenario 4 (no permission, no management): Test 7.
- *   - The remaining abilities the story's intent names — edit, rotate the
- *     signing secret, delete — plus the PRD's confirmation and one-time-reveal
- *     interactions: Tests 2, 5 and 6.
- *
- * User story: US-WEP-001 (docs/user-stories/integration/webhook-event-push.md).
- *
- * Callback URLs use the RFC 5737 documentation address 192.0.2.1: registration
- * requires a public address and rejects private/loopback ones, and an IP
- * literal needs no DNS. The address is unroutable, so nothing can receive an
- * event even if one were emitted — and none is: managing subscriptions is
- * outside the event catalogue.
- *
- * Acceptance assertions land on the list (the persisted subscription state)
- * and on API responses, never on auto-dismissing toasts.
- *
- * NOT-COVERED (explicitly declared):
- *   - US-WEP-002/003/004 (signed delivery, retries, auto-pause, consumer-side
- *     verification). Delivery needs a receiver reachable on a public address,
- *     which the demo environment cannot expose; these are asserted by the
- *     backend webhook scenario tests and the SDK signature-verification tests.
- *   - The paused state and its "View reason" popover: `paused` is system-set
- *     only, so no management action reaches it without a failing delivery.
- *   - Server-side rejection of a hostname that resolves into a private
- *     address (needs external DNS); Test 4 covers the inline check.
- *
- * @see frontend/src/routes/$realmId/manage/webhooks.index.tsx (list wiring)
- * @see frontend/src/components/webhooks/ (demo-pinned testids)
- */
+// US-WEP-001 - webhook subscription CRUD + private-URL rejection + disable/re-enable.
+// Callback URLs use RFC 5737 192.0.2.1 (registration requires a public address; unroutable by design).
+// US-WEP-002/003/004 (signed delivery/retries/auto-pause) are NOT covered - delivery needs a public receiver.
 
 import { expect, test, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import type { APIRequestContext, Page, Request } from '@playwright/test'
@@ -423,10 +385,6 @@ test.describe('[Realm Admin] Webhook Subscription Management Demo Tests', () => 
   })
 })
 
-/**
- * Log in as the realm admin, drop subscriptions an earlier run left behind,
- * and open Webhooks through the sidebar.
- */
 async function loginAdminAndOpenWebhooks(
   loginPage: LoginPage,
   page: Page,
@@ -441,10 +399,6 @@ async function loginAdminAndOpenWebhooks(
   return { webhooksPage, adminApi }
 }
 
-/**
- * Create a subscription through the management page and return the secret
- * the reveal page showed.
- */
 async function createSubscriptionViaUi(
   webhooksPage: WebhooksPage,
   endpointUrl: string,

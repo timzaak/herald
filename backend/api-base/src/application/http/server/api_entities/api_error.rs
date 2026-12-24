@@ -29,8 +29,7 @@ pub struct ErrorResponse {
 }
 
 impl Serialize for ErrorResponse {
-    /// Custom serialize to include both `message` and `error` fields for
-    /// backward compatibility with API consumers that read `error`.
+    /// Serializes both `message` and `error` for backward compatibility with API consumers reading `error`.
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -91,9 +90,7 @@ impl ApiError {
         Self::with_error_code(status, Self::status_error_code(status), message)
     }
 
-    /// The HTTP status this error will render with. Callers that branch on
-    /// the error class (e.g. request-input 4xx vs configuration 5xx) read it
-    /// here instead of matching on message text.
+    /// The HTTP status this error renders with; branch on this instead of message text.
     pub fn status(&self) -> StatusCode {
         self.status
     }
@@ -106,11 +103,8 @@ impl ApiError {
         Self::with_error_code_details(status, code, message, None)
     }
 
-    /// Standard-body error with a structured details payload — the single
-    /// error shape every surface sees (legacy error field and requestId
-    /// included, unlike with_json's custom body). Used by the
-    /// user-attribute surfaces for attribute_validation_failed /
-    /// attribute_conflict / attribute_undeclared details.
+    /// Standard-body error with structured details — the single error shape every surface sees
+    /// (legacy `error` field and requestId included, unlike `with_json`'s custom body).
     pub fn with_error_code_details(
         status: StatusCode,
         code: impl Into<String>,
@@ -302,8 +296,7 @@ impl From<herald_core::domain::common::entities::app_errors::CoreError> for ApiE
                 "entitlement_mapping_not_found",
                 "Entitlement mapping not found",
             ),
-            // Credit-bucket routing errors.
-            // These surface from consume / grant / fulfillment write paths.
+            // Credit-bucket routing errors from consume/grant/fulfillment write paths.
             CoreError::EntitlementMappingNotAttachedToBucket { mapping_id } => Self::bad_request(
                 format!("Entitlement mapping {mapping_id} is not attached to a credit bucket"),
             ),
@@ -319,9 +312,8 @@ impl From<herald_core::domain::common::entities::app_errors::CoreError> for ApiE
                 "grant_bucket_required",
                 "Points grant requires an explicit target bucket",
             ),
-            // Purchase resolution refuses to charge when the mapping row has
-            // no readable price/currency; surfacing as 422 keeps it a client
-            // visible data error rather than a 500.
+            // Refuse to charge when the mapping has no readable price/currency; 422 keeps it a
+            // client-visible data error rather than a 500.
             CoreError::PriceInfoMissing { entitlement_key } => Self::with_error_code(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "price_info_missing",

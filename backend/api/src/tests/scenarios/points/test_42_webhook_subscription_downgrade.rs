@@ -1,19 +1,5 @@
-// =============================================================================
-// Test: Subscription Downgrade Webhook
-// =============================================================================
-//
-// Tests for subscription.update webhook events (downgrades) under the
-// window-quota model.
-//
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-010 (Subscription downgrade takes effect next period)
-//
-// Under the quota model, handle_subscription_downgrade does NOT revoke the
-// active entitlement. The user keeps their current window quota until
-// effective_until; the next renewal webhook grants a fresh entitlement from the
-// new mapping's quota_windows.
-//
-// =============================================================================
+// subscription.update (downgrade) webhook tests (US-BI-010: takes effect next period).
+// Quota model: downgrade does NOT revoke the active entitlement — it survives until effective_until; the next renewal grants from the new mapping's quota_windows.
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::helpers::webhook_helpers::*;
@@ -24,16 +10,10 @@ use herald_core::domain::points::entities::{CreditType, QuotaEntitlementStatus, 
 use test_context::test_context;
 use uuid::Uuid;
 
-// ============================================================================
-// Test 1: Downgrade Takes Effect Next Period (No Immediate Revoke)
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-010 场景 1 - 降级下周期生效，不回收当前积分
+// US-BI-010
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_downgrade_no_immediate_revoke(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user1@example.com").await;
     let premium_plan_id = Uuid::now_v7();
@@ -42,16 +22,13 @@ async fn test_subscription_downgrade_no_immediate_revoke(ctx: &mut SchemaTestCon
     let event_id = generate_test_event_id();
     let period_end = Utc::now() + Duration::days(30);
 
-    // Configure Creem webhook for this realm
     ctx.with_creem_config(&realm_id, None, None, None).await;
 
-    // Setup plan configs for the test
     setup_test_plan_config_with_points(ctx, &realm_id, premium_plan_id, 10000).await;
     setup_test_plan_config_with_points(ctx, &realm_id, basic_plan_id, 5000).await;
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // User currently has Premium Plan (10000 points) as a window-quota entitlement
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
     grant_quota_entitlement_for_test(
         ctx,
@@ -67,10 +44,6 @@ async fn test_subscription_downgrade_no_immediate_revoke(ctx: &mut SchemaTestCon
     )
     .await;
 
-    // When: User downgrades to Basic Plan (5000 points)
-    // Use the new plan's own external_product_id so the price-aware webhook
-    // resolver lands on the basic mapping instead of colliding on the shared
-    // prod_test_monthly product.
     let mut event = build_subscription_updated_event_with_product(
         event_id,
         user_id,
@@ -84,10 +57,8 @@ async fn test_subscription_downgrade_no_immediate_revoke(ctx: &mut SchemaTestCon
     let app = ctx.create_unified_test_router();
     let response = send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
 
-    // Then
     assert_webhook_success(&response);
 
-    // Existing entitlement should remain untouched
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(

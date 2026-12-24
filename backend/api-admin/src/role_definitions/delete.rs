@@ -13,7 +13,6 @@ use herald_core::domain::audit::{
 use herald_core::domain::authentication::Identity;
 use uuid::Uuid;
 
-/// Delete role
 #[utoipa::path(
     delete,
     path = "/api/roles/define/{roleId}",
@@ -40,7 +39,6 @@ pub async fn delete_role(
     let admin = AdminIdentity::require_in_realm(identity.clone(), &realm_id, "role definitions")?;
     admin.require_permission(&state, "roles", "manage").await?;
 
-    // 3. Check if role is built-in
     let role: Option<(bool, String)> =
         sqlx::query_as("SELECT is_builtin, name FROM roles WHERE id = $1 AND realm_id = $2")
             .bind(id)
@@ -114,9 +112,8 @@ pub async fn delete_role(
         }
     };
 
-    // A role referenced by org_memberships is in use as an organization
-    // tier: the FK holds it (NO ACTION), and this check turns that into a
-    // structured conflict instead of a raw database error on delete.
+    // org_memberships holds the role as an org tier (FK NO ACTION); this
+    // turns that into a structured conflict instead of a raw DB error.
     let role_in_use: Option<(bool,)> = sqlx::query_as(
         "SELECT EXISTS(SELECT 1 FROM user_roles WHERE role_id = $1 AND realm_id = $2) \
          OR EXISTS(SELECT 1 FROM org_memberships WHERE role_id = $1)",
@@ -158,7 +155,6 @@ pub async fn delete_role(
         ));
     }
 
-    // 4. Execute deletion
     let result = sqlx::query("DELETE FROM roles WHERE id = $1 AND realm_id = $2")
         .bind(id)
         .bind(&realm_id)
@@ -195,7 +191,6 @@ pub async fn delete_role(
         return Err(ApiError::not_found("Role not found"));
     }
 
-    // Record audit event (failure does not fail the operation)
     if let Err(e) = state
         .audit_event_repository
         .create(NewAuditEvent {

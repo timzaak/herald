@@ -13,9 +13,6 @@ mod performance_tests {
     use tokio::sync::RwLock;
     use std::time::Instant;
 
-    /// Helper to create a test permission checker
-    /// Note: This requires actual DB and Redis connections
-    /// In a real benchmark, you'd use a dedicated test database
     async fn setup_test_checker() -> CachedPermissionChecker {
         let cache = Arc::new(RwLock::new(
             PermissionCache::new("redis://localhost:6379/1")
@@ -29,11 +26,7 @@ mod performance_tests {
         CachedPermissionChecker::new(db, cache)
     }
 
-    /// Benchmark 1: Permission Check P95 Latency
     ///
-    /// **Given**: 1000 permission checks
-    /// **When**: Execute permission checks sequentially
-    /// **Then**: P95 latency < 50ms
     #[tokio::test]
     #[ignore] // Run with: cargo test --release -- --ignored
     async fn bench_permission_check_p95_latency() {
@@ -52,7 +45,6 @@ mod performance_tests {
             latencies.push(latency);
         }
 
-        // Calculate P95
         latencies.sort();
         let p95_index = (latencies.len() as f64 * 0.95) as usize;
         let p95 = latencies[p95_index];
@@ -61,11 +53,7 @@ mod performance_tests {
         println!("P95 latency: {}ms", p95);
     }
 
-    /// Benchmark 2: Cache Hit Rate
-    ///
-    /// **Given**: 1000 repeated permission checks (same parameters)
-    /// **When**: Execute permission checks
-    /// **Then**: Cache hit rate > 90%
+    /// Target: cache hit rate > 90% over 1000 repeated checks.
     #[tokio::test]
     #[ignore] // Run with: cargo test --release -- --ignored
     async fn bench_cache_hit_rate() {
@@ -75,7 +63,6 @@ mod performance_tests {
         let resource = "users";
         let action = "view";
 
-        // First check to populate cache
         let _ = checker.check_permission(realm_id, user_id, resource, action).await;
 
         let mut cache_hits = 0;
@@ -86,7 +73,7 @@ mod performance_tests {
             let _ = checker.check_permission(realm_id, user_id, resource, action).await;
             let elapsed = start.elapsed();
 
-            // If latency < 1ms, likely a cache hit (DB access is slower)
+            // Latency < 1ms is treated as a cache hit (DB access is slower).
             if elapsed.as_millis() < 1 {
                 cache_hits += 1;
             }
@@ -101,11 +88,7 @@ mod performance_tests {
         println!("Cache hit rate: {:.2}%", hit_rate);
     }
 
-    /// Benchmark 3: Concurrent Permission Checks
-    ///
-    /// **Given**: 100 concurrent permission checks
-    /// **When**: Execute permission checks simultaneously
-    /// **Then**: No errors, P95 < 50ms
+    /// Target: 100 concurrent checks, no errors, P95 < 50ms.
     #[tokio::test]
     #[ignore] // Run with: cargo test --release -- --ignored
     async fn bench_concurrent_permission_checks() {
@@ -147,7 +130,6 @@ mod performance_tests {
 
         assert_eq!(errors, 0, "Concurrent checks had {} errors", errors);
 
-        // Calculate P95
         latencies.sort();
         let p95_index = (latencies.len() as f64 * 0.95) as usize;
         let p95 = latencies[p95_index];
@@ -156,11 +138,7 @@ mod performance_tests {
         println!("Concurrent P95 latency: {}ms", p95);
     }
 
-    /// Benchmark 4: Cache Invalidation Performance
-    ///
-    /// **Given**: User with cached permissions
-    /// **When**: Invalidate cache (role change)
-    /// **Then**: Cache invalidated in < 10ms
+    /// Target: cache invalidated in < 10ms.
     #[tokio::test]
     #[ignore] // Run with: cargo test --release -- --ignored
     async fn bench_cache_invalidation() {
@@ -168,12 +146,10 @@ mod performance_tests {
         let realm_id = "test-realm";
         let user_id = "test-user";
 
-        // Populate cache
         let _ = checker
             .check_permission(realm_id, user_id, "users", "view")
             .await;
 
-        // Measure cache invalidation time
         let start = Instant::now();
         let _ = checker
             .invalidate_user_cache(realm_id, user_id)
@@ -188,11 +164,7 @@ mod performance_tests {
         println!("Cache invalidation time: {}ms", invalidation_time);
     }
 
-    /// Benchmark 5: Sustained Load (1000 QPS)
-    ///
-    /// **Given**: 10 seconds of sustained load
-    /// **When**: Execute permission checks at 1000 QPS
-    /// **Then**: System maintains P95 < 50ms
+    /// Target: 10s sustained load at 1000 QPS, P95 < 50ms.
     #[tokio::test]
     #[ignore] // Run with: cargo test --release -- --ignored
     async fn bench_sustained_load_1000_qps() {
@@ -210,7 +182,6 @@ mod performance_tests {
         let mut handles = Vec::new();
         let mut latencies = Vec::new();
 
-        // Spawn tasks to achieve target QPS
         for i in 0..total_requests {
             let checker_clone = checker.clone();
             let realm_id = format!("test-realm-{}", i % 10); // 10 different realms
@@ -226,11 +197,9 @@ mod performance_tests {
                 req_start.elapsed().as_millis()
             }));
 
-            // Throttle to maintain target QPS (1ms between requests)
             tokio::time::sleep(tokio::time::Duration::from_millis(1)).await;
         }
 
-        // Collect results
         for handle in handles {
             if let Ok(latency) = handle.await {
                 latencies.push(latency);
@@ -240,7 +209,6 @@ mod performance_tests {
         let total_time = start.elapsed().as_secs_f64();
         let actual_qps = total_requests as f64 / total_time;
 
-        // Calculate P95
         latencies.sort();
         let p95_index = (latencies.len() as f64 * 0.95) as usize;
         let p95 = latencies[p95_index];
@@ -261,11 +229,7 @@ mod performance_tests {
         );
     }
 
-    /// Benchmark 6: Permission Check Throughput
-    ///
-    /// **Given**: Max concurrent requests
-    /// **When**: Execute as many permission checks as possible in 1 second
-    /// **Then**: Achieve > 1000 QPS
+    /// Target: > 1000 QPS with max concurrency.
     #[tokio::test]
     #[ignore] // Run with: cargo test --release -- --ignored
     async fn bench_permission_check_throughput() {
@@ -276,7 +240,6 @@ mod performance_tests {
         let mut request_count = 0;
         let mut handles = Vec::new();
 
-        // Spawn as many requests as possible
         while start.elapsed() < duration {
             let checker_clone = checker.clone();
             let realm_id = format!("test-realm-{}", request_count % 10);
@@ -291,7 +254,6 @@ mod performance_tests {
             request_count += 1;
         }
 
-        // Wait for all requests to complete
         for handle in handles {
             let _ = handle.await;
         }

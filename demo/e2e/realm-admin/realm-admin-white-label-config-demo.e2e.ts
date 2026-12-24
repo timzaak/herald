@@ -1,36 +1,6 @@
-/**
- * Realm Admin 综合演示测试 - White-label 配置
- *
- * 用户故事（docs/user-stories/core/white-label.md）：
- * - [US-WL-001] 配置 Realm 品牌资产（logo、主色、背景、页脚、登录/注册文案）
- * - [US-WL-002] 终端用户看到品牌化 auth 流页面（草稿不生效、发布后生效、失效回退）
- * - [US-WL-003] 主色 WCAG AA 对比度安全提示（仅警告不拦截）
- * - [US-WL-004] 资产 URL 引用与失效时的可见回退
- *
- * 覆盖场景：
- * - 草稿不生效、发布后登录页呈现新品牌（draft→publish 生命周期 + 公共登录页渲染）
- * - 跨 Realm 隔离（config 仅作用于本 Realm）
- * - 恢复上一版（draft→publish→restore 生命周期）
- * - logo/background 失效回退
- * - WCAG AA 对比度警告（仅警告不拦截）
- *
- * Teardown 策略（restore-balanced）：
- * White-label 没有现成的 DB 端 demo 清理 helper，因此在 afterEach 中对每个被触及
- * 的 realm（admin/realm1/realm2）通过 UI 驱动 `SettingsPage.resetWhiteLabelConfig()`
- * 发布一份空白的 baseline config：清除所有文本字段、背景类型置为 none、然后 publish。
- * 这样既不遗留 published brand 跨 run 泄漏，也不留下 dangling draft。该 helper 在
- * SettingsPage 内部对所有失败做了兜底（catch + warn），不会硬失败测试运行。
- *
- * 断言策略：
- * - 关键断言落在持久业务状态（公共登录页的 logo src、页脚文案、登录标题/副标题、
- *   草稿提示可见性、背景/主色渲染），而非 sonner/toast 等自动消失提示。
- * - 主色通过 wrapper 根元素的 `--primary` CSS 变量断言（auth-page-wrapper l.144 的
- *   inline style），而非 Tailwind class。
- * - logo 失效回退通过断言 `auth-brand-text`（Herald）可见且 `auth-brand-logo` 不存在
- *   来验证，不依赖破损图标 paint。
- *
- * @see docs/user-stories/core/white-label.md
- */
+// US-WL-001/002/003/004 - white-label draft->publish/restore lifecycle, cross-realm isolation,
+// WCAG AA warning, asset fallback. Teardown republishes a blank baseline per touched realm (no DB cleanup
+// helper exists); assertions land on persisted state / the --primary var, never toasts.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -41,37 +11,10 @@ import { SELECTORS } from '../selectors'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-/**
- * A reliably-loadable SVG logo URL used as `logoUrl` for the "brand renders"
- * scenarios (US-WL-002 场景1, cross-realm positive). The file is served by the
- * Vite dev server from `frontend/public/wl-demo-logo.svg` (a real `image/svg+xml`
- * asset, not an SPA-fallback HTML page), so:
- *  - the backend accepts it (`logoUrl must be an http:// or https:// URL`);
- *  - the `<img>` loads → the `auth-page-wrapper` keeps `auth-brand-logo` mounted
- *    AND visible (no `onError` → Herald-text fallback).
- * Contrast with the asset-fallback test (US-WL-002 场景3 / US-WL-004 场景2),
- * which deliberately uses an un-loadable `https://invalid.invalid/...` URL.
- */
 const LOADABLE_LOGO_URL = `${BASE_URL}/wl-demo-logo.svg`
 
-/**
- * Realms touched by this demo suite (all restore-balanced in afterEach).
- *
- * Cross-realm isolation uses `admin` + `realm-001` — the two realms the demo
- * seed (`scripts/lib/demo_seed.py`) provisions WITH the `admin-web-console`
- * client app. Realms created via the admin UI at runtime do NOT receive
- * `admin-web-console`, so their admins cannot log in (login returns 400
- * "Client app ... not found"). Using the two seeded realms keeps the
- * cross-realm test self-contained against the seeded environment.
- */
 const TOUCHED_REALMS = ['admin', 'realm-001'] as const
 
-/**
- * Open a realm's public login route as an UNAUTHENTICATED viewer.
- *
- * Clears cookies + storage so the page renders the public white-label config
- * (draft config must NOT leak; only published config is served to end users).
- */
 async function openPublicLoginPage(page: import('@playwright/test').Page, realmId: string): Promise<void> {
   await page.context().clearCookies()
   try {
@@ -83,17 +26,9 @@ async function openPublicLoginPage(page: import('@playwright/test').Page, realmI
     // ignore: storage access may be blocked pre-navigation
   }
   await page.goto(`${BASE_URL}/${realmId}/auth/login`, { waitUntil: 'domcontentloaded' })
-  // Wait for the auth brand element to render (either logo or Herald text).
   await expect(page.locator(SELECTORS.authBrand.wrapper)).toBeVisible({ timeout: 15000 })
 }
 
-/**
- * Read the configured `--primary` CSS variable from the auth-page wrapper root.
- *
- * The wrapper root (auth-page-wrapper.tsx l.144) carries inline style with
- * `--primary` set to the accent color when valid. We read it off the parent of
- * the brand element (the wrapper root is the direct parent of auth-brand-*).
- */
 async function getAuthAccentPrimary(page: import('@playwright/test').Page): Promise<string> {
   const brand = page.locator(SELECTORS.authBrand.wrapper).first()
   const value = await brand.evaluate((el) => {
@@ -109,8 +44,8 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
   let settingsPage: SettingsPage
 
   test.afterEach(async ({ page }) => {
-    // Restore-balance every realm touched by this suite. resetWhiteLabelConfig
-    // is best-effort (catches + warns internally) so teardown never hard-fails.
+    // resetWhiteLabelConfig per touched realm is best-effort (catches + warns
+    // internally) so teardown never hard-fails.
     for (const realm of TOUCHED_REALMS) {
       try {
         const realmSettings = new SettingsPage(page, undefined, realm)
@@ -130,11 +65,8 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
   })
 
-  // ==========================================================================
-  // Test 1 — 草稿不生效、发布后登录页呈现新品牌
   // 映射: [US-WL-001]（配置品牌资产）、[US-WL-002] 场景1（登录页呈现 Realm 品牌）
   // 来源: docs/user-stories/core/white-label.md
-  // ==========================================================================
 
   test('草稿不生效、发布后登录页呈现新品牌', async ({ page, demoLogger }) => {
     // [US-WL-001] / [US-WL-002] 场景1 — 来源: docs/user-stories/core/white-label.md
@@ -168,9 +100,7 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
       await settingsPage.switchToWhiteLabelTab()
     })
 
-    // ----------------------------------------------------------------------
     // Step A [US-WL-001]: 填写全部品牌资产并保存草稿 → 草稿提示可见
-    // ----------------------------------------------------------------------
     await test.step('Step A [US-WL-001]: 填写全部品牌资产并保存草稿', async () => {
       await settingsPage.fillWhiteLabelForm(draftValues)
       await settingsPage.saveDraft()
@@ -180,9 +110,7 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
       demoLogger.testCode.log('草稿已保存，draft notice 可见')
     })
 
-    // ----------------------------------------------------------------------
     // Step B [US-WL-002] 场景1 (draft-not-published): 草稿不得泄漏到公共登录页
-    // ----------------------------------------------------------------------
     await test.step('Step B [US-WL-002] 场景1: 草稿未发布，公共登录页仍为旧/默认品牌', async () => {
       await openPublicLoginPage(page, realmId)
 
@@ -209,11 +137,8 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
       demoLogger.testCode.log('草稿未泄漏到公共登录页（仍为旧/默认品牌）')
     })
 
-    // ----------------------------------------------------------------------
     // Step C [US-WL-002] 场景1 (publish): 发布后公共登录页呈现新品牌
-    // ----------------------------------------------------------------------
     await test.step('Step C [US-WL-002] 场景1: 发布后公共登录页呈现新品牌', async () => {
-      // 回到 Settings 重新登录并发布
       await loginAsAdmin(page, { realmId, forceRelogin: true })
       await settingsPage.goto()
       await settingsPage.waitForReady()
@@ -260,15 +185,12 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
   })
 
-  // ==========================================================================
-  // Test 2 — 跨 Realm 隔离
   // 映射: [US-WL-001] 场景1（config 仅作用于本 Realm）、[US-WL-002] 场景1
   // 来源: docs/user-stories/core/white-label.md
-  // ==========================================================================
 
   test('跨 Realm 隔离', async ({ page, demoLogger }) => {
     // [US-WL-001] 场景1 / [US-WL-002] 场景1 — 来源: docs/user-stories/core/white-label.md
-    // 使用 demo seed 提供的 admin + realm-001 两个 realm（均含 admin-web-console
+    // 种子提供的 admin + realm-001 两个 realm（均含 admin-web-console
     // client app，可登录）；通过 UI 运行时创建的 realm 不带 admin-web-console，
     // 其 admin 无法登录（400 Client app not found）。
     testStartTime = Date.now()
@@ -323,7 +245,6 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
         const src = await logo.getAttribute('src')
         expect(src).not.toContain('wl-demo-logo.svg')
       } else {
-        // 默认 Herald 文字回退也是合法的（otherRealm 未配置/已清空品牌）。
         await expect(page.getByTestId('auth-brand-text')).toBeVisible()
       }
 
@@ -352,11 +273,8 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
   })
 
-  // ==========================================================================
-  // Test 3 — 恢复上一版
   // 映射: [US-WL-001]（draft→publish→restore 生命周期）、[US-WL-002] 场景1
   // 来源: docs/user-stories/core/white-label.md
-  // ==========================================================================
 
   test('恢复上一版', async ({ page, demoLogger }) => {
     // [US-WL-001] / [US-WL-002] 场景1 — 来源: docs/user-stories/core/white-label.md
@@ -407,7 +325,6 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
 
     await test.step('发布「错误的」品牌 B', async () => {
-      // 重新切到 white-label tab，填充并发布品牌 B（刺眼主色 + 错误页脚）。
       await settingsPage.fillWhiteLabelForm(brandB)
       await settingsPage.publish()
       demoLogger.testCode.log('品牌 B 已发布（当前版本）')
@@ -422,7 +339,6 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
 
     await test.step('执行 restore，恢复上一版（品牌 A）', async () => {
-      // 回到 Settings 重新登录，驱动 restore 对话框 → 确认。
       await loginAsAdmin(page, { realmId, forceRelogin: true })
       await settingsPage.goto()
       await settingsPage.waitForReady()
@@ -443,11 +359,8 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
   })
 
-  // ==========================================================================
-  // Test 4 — logo/background 失效回退
   // 映射: [US-WL-002] 场景3（logo 加载失败回退）、[US-WL-004] 场景2（URL 失效可见回退）
   // 来源: docs/user-stories/core/white-label.md
-  // ==========================================================================
 
   test('logo/background 失效回退', async ({ page, demoLogger }) => {
     // [US-WL-002] 场景3 / [US-WL-004] 场景2 — 来源: docs/user-stories/core/white-label.md
@@ -526,11 +439,8 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
   })
 
-  // ==========================================================================
-  // Test 5 — WCAG AA 对比度警告
   // 映射: [US-WL-003] 场景1（达标不警告）、场景2（不达标仅警告不拦截）
   // 来源: docs/user-stories/core/white-label.md
-  // ==========================================================================
 
   test('WCAG AA 对比度警告', async ({ page, demoLogger }) => {
     // [US-WL-003] 场景1/场景2 — 来源: docs/user-stories/core/white-label.md
@@ -586,7 +496,6 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
     })
 
     await test.step('场景1 [US-WL-003]: 高对比度主色 → 不显示警告', async () => {
-      // 回到 Settings，填入高对比度主色（#1d4ed8 对白字对比度 > 4.5:1），警告应消失。
       await loginAsAdmin(page, { realmId, forceRelogin: true })
       await settingsPage.goto()
       await settingsPage.waitForReady()

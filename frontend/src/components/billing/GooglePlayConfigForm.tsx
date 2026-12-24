@@ -60,9 +60,7 @@ export function GooglePlayConfigFormPage({
         )
       )
         return
-      // The mutation's `onError` surfaces the failure toast. Swallow the rejected
-      // promise so it doesn't propagate as an unhandled rejection (sibling forms
-      // share this pattern). See CreemConfigForm handoff note.
+      // onError already toasts; swallow the rejection so it isn't unhandled.
       await saveMutation.mutateAsync(value).catch(() => {})
       toast.info(m['billing.google_service_account_hint']())
     },

@@ -14,8 +14,6 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Create a normal user with a bcrypt-hashed password, a username, provider_ids
-/// and a profile nickname. Returns (user_id, email).
 async fn seed_normal_user_with_password(
     ctx: &TestContext,
     realm_id: &str,
@@ -53,8 +51,6 @@ async fn seed_normal_user_with_password(
     .await
     .expect("Failed to create test profile");
 
-    // The helper resolves the current effective versions (realm custom if any,
-    // otherwise the platform default templates) and writes one row per type.
     let tos_id = ctx
         .app_state
         .legal_service
@@ -89,7 +85,6 @@ async fn seed_normal_user_with_password(
     (user_id, email)
 }
 
-/// Insert a TOTP config (plus one backup code) for the user.
 async fn seed_totp_config(ctx: &TestContext, user_id: Uuid) {
     let config_id = Uuid::now_v7();
 
@@ -116,7 +111,6 @@ async fn seed_totp_config(ctx: &TestContext, user_id: Uuid) {
     .expect("Failed to seed TOTP backup code");
 }
 
-/// Insert an in-effect subscription row bound to the test realm's bucket.
 async fn seed_active_subscription(
     ctx: &TestContext,
     realm_id: &str,
@@ -148,7 +142,6 @@ async fn seed_active_subscription(
     sub_id
 }
 
-/// Insert a succeeded one-time points-package purchase row.
 async fn seed_one_time_purchase(ctx: &TestContext, realm_id: &str, user_id: Uuid) -> Uuid {
     let attempt_id = Uuid::now_v7();
 
@@ -170,7 +163,6 @@ async fn seed_one_time_purchase(ctx: &TestContext, realm_id: &str, user_id: Uuid
     attempt_id
 }
 
-/// Perform a password login and return the raw response.
 async fn login_with_credentials(
     ctx: &TestContext,
     realm_id: &str,
@@ -196,7 +188,6 @@ async fn login_with_credentials(
     app.oneshot(req).await.unwrap()
 }
 
-/// Login and extract the Bearer access token.
 async fn login_and_get_token(
     ctx: &TestContext,
     realm_id: &str,
@@ -215,7 +206,6 @@ async fn login_and_get_token(
         .to_owned()
 }
 
-/// Call DELETE /api/user with the given Bearer token and reauthentication token.
 async fn call_delete_account(
     ctx: &TestContext,
     token: &str,
@@ -235,7 +225,6 @@ async fn call_delete_account(
     app.oneshot(req).await.unwrap()
 }
 
-/// Create an additional FirstParty browser-token family for the user.
 async fn create_extra_session(ctx: &TestContext, user_id: Uuid) -> String {
     let user = ctx
         .app_state
@@ -259,7 +248,6 @@ async fn create_extra_session(ctx: &TestContext, user_id: Uuid) -> String {
         .access_token
 }
 
-/// Read the account row fields that matter for anonymization assertions.
 async fn read_account_row(
     ctx: &TestContext,
     user_id: Uuid,
@@ -281,7 +269,6 @@ async fn read_account_row(
     )
 }
 
-/// Read the profile nickname (None if profile row is absent).
 async fn read_profile_nickname(ctx: &TestContext, user_id: Uuid) -> Option<String> {
     sqlx::query_scalar::<_, Option<String>>("SELECT nickname FROM profile WHERE id = $1")
         .bind(user_id)
@@ -291,7 +278,6 @@ async fn read_profile_nickname(ctx: &TestContext, user_id: Uuid) -> Option<Strin
         .flatten()
 }
 
-/// True if a TOTP config still exists for the user.
 async fn read_totp_exists(ctx: &TestContext, user_id: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM user_totp_config WHERE user_id = $1)",
@@ -302,7 +288,6 @@ async fn read_totp_exists(ctx: &TestContext, user_id: Uuid) -> bool {
     .unwrap()
 }
 
-/// Read current subscription status.
 async fn read_subscription_status(ctx: &TestContext, sub_id: Uuid) -> Option<String> {
     sqlx::query_scalar("SELECT status FROM subscription WHERE id = $1")
         .bind(sub_id)
@@ -311,7 +296,6 @@ async fn read_subscription_status(ctx: &TestContext, sub_id: Uuid) -> Option<Str
         .unwrap()
 }
 
-/// Read all audit events where the user is actor or target.
 async fn read_audit_events_for(
     ctx: &TestContext,
     user_id: Uuid,
@@ -330,7 +314,6 @@ async fn read_audit_events_for(
     .collect()
 }
 
-/// Hit a protected endpoint with a token and return the status.
 async fn protected_endpoint_status(ctx: &TestContext, token: &str) -> StatusCode {
     let app = ctx.create_unified_test_router();
     let req = Request::builder()
@@ -343,7 +326,7 @@ async fn protected_endpoint_status(ctx: &TestContext, token: &str) -> StatusCode
     app.oneshot(req).await.unwrap().status()
 }
 
-/// User Story: US-RU-014
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_wrong_password_returns_401(ctx: &mut TestContext) {
@@ -354,9 +337,6 @@ async fn test_delete_account_wrong_password_returns_401(ctx: &mut TestContext) {
 
     let before = read_account_row(ctx, user_id).await;
 
-    // Under the reauth-ticket model a wrong password is rejected at the
-    // reauth/verify stage: no delete_account ticket is issued, so the account
-    // must stay untouched.
     let resp = attempt_reauth_verify(ctx, &token, "delete_account", "wrong-password").await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
@@ -375,11 +355,10 @@ async fn test_delete_account_wrong_password_returns_401(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-014
-///         account is rejected. Because self-delete revokes ALL sessions
-///         (including the caller's), the reused token is invalidated by the
-///         auth layer before the endpoint can observe the account state, so the
-///         observable status is 401 rather than 409.
+/// US-RU-014
+///
+/// 401 not 409: self-delete revokes all sessions, so the reused token dies at
+/// the auth layer before the endpoint can observe account state.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_already_deleted_returns_401(ctx: &mut TestContext) {
@@ -392,9 +371,6 @@ async fn test_delete_account_already_deleted_returns_401(ctx: &mut TestContext) 
     let first = call_delete_account(ctx, &token, &reauth_token).await;
     assert_eq!(first.status(), StatusCode::NO_CONTENT);
 
-    // The reauth ticket is one-time and the first delete revokes the session,
-    // so the second attempt (reusing the spent ticket) must be rejected by the
-    // auth layer before reauth is even checked.
     let second = call_delete_account(ctx, &token, &reauth_token).await;
     assert_eq!(
         second.status(),
@@ -406,9 +382,7 @@ async fn test_delete_account_already_deleted_returns_401(ctx: &mut TestContext) 
     assert_eq!(status, 3, "Account must remain Deleted");
 }
 
-/// User Story: US-RU-014
-///         derived email, NULL password/username, empty provider_ids,
-///         NULL profile nickname)
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_success_anonymizes_pii(ctx: &mut TestContext) {
@@ -438,7 +412,7 @@ async fn test_delete_account_success_anonymizes_pii(ctx: &mut TestContext) {
     assert!(nickname_after.is_none(), "Profile nickname must be NULL");
 }
 
-/// User Story: US-RU-014
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_deletes_totp(ctx: &mut TestContext) {
@@ -451,9 +425,7 @@ async fn test_delete_account_deletes_totp(ctx: &mut TestContext) {
         "TOTP config must exist before delete"
     );
 
-    // Create a session directly: this test covers TOTP deletion, not the login
-    // flow with TOTP enabled (which is explicitly out of scope for the consent
-    // gate item and would return `requires_totp` without a session cookie).
+    // Direct session: a TOTP-enabled login would return requires_totp (out of scope here).
     let token = create_extra_session(ctx, user_id).await;
     let reauth_token = obtain_reauth_token(ctx, &token, "delete_account", password).await;
     let resp = call_delete_account(ctx, &token, &reauth_token).await;
@@ -465,7 +437,7 @@ async fn test_delete_account_deletes_totp(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-014
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_cancels_active_subscriptions(ctx: &mut TestContext) {
@@ -493,8 +465,7 @@ async fn test_delete_account_cancels_active_subscriptions(ctx: &mut TestContext)
     );
 }
 
-/// User Story: US-RU-014
-///         current session and any other session for the user
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_revokes_all_sessions(ctx: &mut TestContext) {
@@ -505,7 +476,6 @@ async fn test_delete_account_revokes_all_sessions(ctx: &mut TestContext) {
     let current_token = login_and_get_token(ctx, &realm_id, &email, password).await;
     let extra_token = create_extra_session(ctx, user_id).await;
 
-    // Sanity: both tokens can access a protected endpoint before deletion.
     assert_eq!(
         protected_endpoint_status(ctx, &current_token).await,
         StatusCode::OK
@@ -531,8 +501,7 @@ async fn test_delete_account_revokes_all_sessions(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-014
-///         and anonymized=true is recorded under Compliance category
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_writes_audit_self_service(ctx: &mut TestContext) {
@@ -560,7 +529,7 @@ async fn test_delete_account_writes_audit_self_service(ctx: &mut TestContext) {
     assert_eq!(details["anonymized"], true);
 }
 
-/// User Story: US-RU-014
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_login_fails_after_delete(ctx: &mut TestContext) {
@@ -574,9 +543,8 @@ async fn test_login_fails_after_delete(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
     let login_resp = login_with_credentials(ctx, &realm_id, &email, password).await;
-    // 401 (not 403): a deleted account must be indistinguishable from a
-    // never-registered email, otherwise the login error shape becomes a
-    // "was this email ever registered" oracle (anti-enumeration).
+    // 401 not 403: deleted account must be indistinguishable from a
+    // never-registered email (anti-enumeration oracle).
     assert_eq!(
         login_resp.status(),
         StatusCode::UNAUTHORIZED,
@@ -587,8 +555,7 @@ async fn test_login_fails_after_delete(ctx: &mut TestContext) {
     assert_eq!(status, 3);
 }
 
-/// User Story: US-RU-014
-///         self-delete (no refund audit, no change to payment attempt)
+/// US-RU-014
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_does_not_refund_one_time_purchase(ctx: &mut TestContext) {
@@ -602,14 +569,12 @@ async fn test_delete_account_does_not_refund_one_time_purchase(ctx: &mut TestCon
     let resp = call_delete_account(ctx, &token, &reauth_token).await;
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
 
-    // No refund-related audit event should be recorded for this user.
     let events = read_audit_events_for(ctx, user_id).await;
     let refund_audit = events
         .iter()
         .any(|(_, action, _)| action.contains("refund"));
     assert!(!refund_audit, "No refund audit event must be written");
 
-    // The original payment attempt must remain unchanged.
     let attempt: Option<(String, i64)> =
         sqlx::query_as("SELECT status, amount FROM payment_attempts WHERE id = $1")
             .bind(attempt_id)
@@ -622,13 +587,10 @@ async fn test_delete_account_does_not_refund_one_time_purchase(ctx: &mut TestCon
     assert_eq!(amount, 999);
 }
 
-/// User attribute purge on self-deletion (user-attributes, DEC-user-attributes-009)
+/// User attribute purge on self-deletion (DEC-user-attributes-009)
 ///
-/// Custom attributes may carry personal data; the anonymization
-/// transaction must purge EVERY stored value — including hidden values of
-/// already-deleted definitions (no FK: hidden rows survive definition
-/// deletes). A surviving row would be identifiable personal-data residue
-/// in a "deleted" account.
+/// Hidden values of already-deleted definitions have no FK and would survive
+/// as personal-data residue in a "deleted" account, so the purge must cover them.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_account_purges_user_attribute_values(ctx: &mut TestContext) {
@@ -640,7 +602,6 @@ async fn test_delete_account_purges_user_attribute_values(ctx: &mut TestContext)
     let password = "CorrectPassword123!";
     let (user_id, email) = seed_normal_user_with_password(ctx, &realm_id, password).await;
 
-    // Visible attribute with a value…
     declare_user_attribute(
         ctx,
         "ua_del_note",
@@ -656,8 +617,7 @@ async fn test_delete_account_purges_user_attribute_values(ctx: &mut TestContext)
     )
     .await;
     seed_user_attribute_value(ctx, user_id, "ua_del_note", &["personal data"]).await;
-    // …and a HIDDEN value whose definition was deleted (DEC-005 lifecycle):
-    // the row must be purged just the same.
+    // Hidden value whose definition was already deleted (no FK): must be purged too.
     seed_user_attribute_value(ctx, user_id, "ua_del_hidden", &["hidden residue"]).await;
 
     let token = login_and_get_token(ctx, &realm_id, &email, password).await;

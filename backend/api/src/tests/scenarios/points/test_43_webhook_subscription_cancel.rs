@@ -1,13 +1,4 @@
-// =============================================================================
-// Test: Subscription Cancel Webhook
-// =============================================================================
-//
-// Tests for subscription.canceled webhook events under the window-quota model.
-//
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-011 (Subscription cancel behavior)
-//
-// =============================================================================
+// subscription.canceled webhook tests (US-BI-011) under the window-quota model.
 
 use crate::tests::helpers::points_helpers::{
     assert_derived_balance, create_points_wallet, ensure_test_bucket_for_realm,
@@ -26,11 +17,7 @@ use serde_json::json;
 use test_context::test_context;
 use uuid::Uuid;
 
-/// Seed a subscription row that the cancel webhook can resolve and update in place.
-///
-/// `subscription_id` is used both as the row primary key and as the `source_id`
-/// for the quota entitlement so that `handle_subscription_cancel` can locate the
-/// entitlement to revoke.
+/// Seeds a subscription row usable by the cancel webhook (subscription_id is both the row PK and the entitlement source_id so cancel can locate it).
 async fn seed_test_subscription(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -84,16 +71,10 @@ fn build_cancel_event_for_subscription(
     event
 }
 
-// ============================================================================
-// Test 1: Default Cancel (Period End) - Retain Points
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-011 场景 1 - 默认取消保留积分到周期结束
+// US-BI-011
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_cancel_default_retains_points(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user1@example.com").await;
     let plan_id = Uuid::now_v7();
@@ -131,7 +112,6 @@ async fn test_subscription_cancel_default_retains_points(ctx: &mut SchemaTestCon
     )
     .await;
 
-    // When: Cancel with cancel_at_period_end = true
     let event = build_cancel_event_for_subscription(
         event_id,
         user_id,
@@ -143,7 +123,6 @@ async fn test_subscription_cancel_default_retains_points(ctx: &mut SchemaTestCon
     let app = ctx.create_unified_test_router();
     let response = send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
 
-    // Then
     assert_webhook_success(&response);
 
     let entitlements =
@@ -176,16 +155,10 @@ async fn test_subscription_cancel_default_retains_points(ctx: &mut SchemaTestCon
     .await;
 }
 
-// ============================================================================
-// Test 2: Immediate Cancel - Revoke Unused Points
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-011 场景 2 - 立即取消回收未使用会员积分
+// US-BI-011
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_cancel_immediate_revokes_unused(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user2@example.com").await;
     let plan_id = Uuid::now_v7();
@@ -223,7 +196,6 @@ async fn test_subscription_cancel_immediate_revokes_unused(ctx: &mut SchemaTestC
     )
     .await;
 
-    // When: Cancel immediately (cancel_at_period_end = false)
     let event = build_cancel_event_for_subscription(
         event_id,
         user_id,
@@ -235,7 +207,6 @@ async fn test_subscription_cancel_immediate_revokes_unused(ctx: &mut SchemaTestC
     let app = ctx.create_unified_test_router();
     let response = send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
 
-    // Then
     assert_webhook_success(&response);
 
     let entitlements =
@@ -256,16 +227,10 @@ async fn test_subscription_cancel_immediate_revokes_unused(ctx: &mut SchemaTestC
     assert_derived_balance(ctx, user_id, &realm_id, CreditType::SubscriptionCredit, 0).await;
 }
 
-// ============================================================================
-// Test 3: Cancel Event Idempotency
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-011 场景 4 - 取消事件幂等性
+// US-BI-011
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_cancel_idempotency(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user3@example.com").await;
     let plan_id = Uuid::now_v7();
@@ -313,17 +278,14 @@ async fn test_subscription_cancel_idempotency(ctx: &mut SchemaTestContext) {
 
     let app = ctx.create_unified_test_router();
 
-    // When: First processing
     let response1 =
         send_webhook_with_signature(&app, &realm_id, event.clone(), "test_webhook_secret").await;
     assert_webhook_success(&response1);
 
-    // When: Second processing (same event_id)
     let response2 =
         send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
     assert_webhook_success(&response2);
 
-    // Then: Entitlement should still be revoked and there should be exactly one row
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(

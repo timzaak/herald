@@ -1,27 +1,7 @@
-// Scenario tests: Email OTP login (send + verify + status)
-//
-// Exercises the email-OTP login flow end-to-end through the HTTP layer:
-//   POST /api/auth/{realmId}/login/email-otp/send
-//   POST /api/auth/{realmId}/login/email-otp/verify
-//   GET  /api/auth/{realmId}/email-otp/status
-//
-// Coverage focus: US-EO-001 (existing user login), US-EO-002 (auto-register),
-// the consent / not-registered 409 branches, code lifecycle (wrong-code
-// attempts, expiry, one-time reuse), account/client-app/realm guards, the
-// Client-App-level Turnstile behaviour (D-PROTECT-01), and enumeration
-// resistance.
-//
-// Notes on environment behaviour:
-// - The test Realm has NO email provider configured, so `EmailService::send_email`
-//   is a silent no-op (`Ok(())`). `send` therefore returns 200 and the code is
-//   still stored in Redis for `verify`.
-// - `RateLimitConfig.enforce_in_dev` defaults to `false`, so `rate_limit_hit`
-//   is skipped in the test context. The two `*_rate_limited` scenarios below
-//   assert the *actual* (non-429) behaviour with a comment and MUST NOT be
-//   strengthened to assert 429 by this item or the runner.
-// - `verify` flows inject a *known* code via `helpers::otp_helpers::inject_otp_code`
-//   (test-only) so the scenarios don't have to read the emailed code out of Redis.
-//
+// Email OTP login scenarios (US-EO-001, US-EO-002): send/verify/status, consent & not-registered 409 branches, code lifecycle, guards, Turnstile (D-PROTECT-01), enumeration resistance.
+// Test realm has NO email provider: EmailService::send_email is a silent no-op — send returns 200 and the code is still stored in Redis for verify.
+// RateLimitConfig.enforce_in_dev defaults false: the *_rate_limited scenarios assert the ACTUAL (non-429) behaviour and MUST NOT be strengthened to assert 429.
+// verify flows inject a known code via helpers::otp_helpers::inject_otp_code (test-only).
 
 use crate::tests::helpers::otp_helpers::{inject_otp_code, read_otp_attempts, read_otp_code};
 use crate::tests::helpers::test_setup_helpers::record_test_user_consent;
@@ -34,18 +14,11 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// OTP constants mirrored from `herald_core::domain::security_constants`.
-/// Kept local so the scenarios stay readable; if they drift the runner will
-// surface it as a failing assertion, not a compile error.
+/// OTP constants mirrored from security_constants; drift surfaces as a failing assertion, not a compile error.
 const OTP_MAX_ATTEMPTS: i64 = 5;
 const OTP_CODE_TTL_SECONDS: u64 = 300;
 
-// Local request helpers
-
-/// Enable Realm registration so the email-otp auto-register path is not
-/// rejected by the Realm registration policy (email-otp-login PRD §4.1
-/// "注册政策优先"). Only the auto-register scenarios need this; the realm
-/// defaults to registration-disabled.
+/// Enables realm registration so the email-otp auto-register path is not rejected (PRD §4.1 注册政策优先); realm defaults to registration-disabled.
 async fn enable_registration(ctx: &TestContext) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -58,8 +31,7 @@ async fn enable_registration(ctx: &TestContext) {
     .expect("failed to enable registration");
 }
 
-/// Enable Email OTP login for the test Realm. `auto_register` defaults to
-/// `false`; callers that need the auto-register path pass `true`.
+/// Enables Email OTP login for the test realm; auto_register defaults to false.
 async fn enable_email_otp(ctx: &TestContext, auto_register: bool) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, is_secret, enabled, metadata, created_at, updated_at)
@@ -77,7 +49,6 @@ async fn enable_email_otp(ctx: &TestContext, auto_register: bool) {
     .expect("failed to enable email_otp config");
 }
 
-/// POST /api/auth/{realmId}/login/email-otp/send. Caller owns the response.
 async fn send_otp(
     ctx: &TestContext,
     email: &str,
@@ -189,9 +160,7 @@ async fn current_effective_agreements(ctx: &TestContext) -> Vec<serde_json::Valu
 
 // Scenarios
 
-/// User Story: US-EO-001
-/// Covers: existing active user send → verify →
-/// receives a Bearer access/refresh token family.
+/// US-EO-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_send_then_verify_login_success(ctx: &mut TestContext) {
@@ -237,10 +206,7 @@ async fn test_scenario_email_otp_send_then_verify_login_success(ctx: &mut TestCo
     );
 }
 
-/// User Story: US-EO-002
-/// Covers: unregistered email + auto-register ON +
-/// agreements expressed → verify creates + activates an account and issues a
-/// Bearer token.
+/// US-EO-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_send_unregistered_with_consent_then_auto_register(
@@ -263,7 +229,6 @@ async fn test_scenario_email_otp_send_unregistered_with_consent_then_auto_regist
     .await;
 
     let email = format!("eo002-{}@test.com", uuid::Uuid::now_v7());
-    // Sanity: the email is NOT registered.
     let pre_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
@@ -350,10 +315,7 @@ async fn test_scenario_email_otp_send_unregistered_with_consent_then_auto_regist
     );
 }
 
-/// User Story: US-EO-002 (negative branch)
-/// Covers: unregistered email + auto-register ON but
-/// missing agreements → 409 `consent_required` with the current effective
-/// agreement list; no code is sent.
+/// US-EO-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_send_unregistered_without_consent_returns_consent_required(
@@ -405,9 +367,7 @@ async fn test_scenario_email_otp_send_unregistered_without_consent_returns_conse
     );
 }
 
-/// User Story: US-EO-002 (negative branch)
-/// Covers: unregistered email + auto-register OFF →
-/// 409 `email_not_registered`; no code is sent.
+/// US-EO-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_send_unregistered_auto_register_disabled_returns_not_registered(
@@ -441,10 +401,7 @@ async fn test_scenario_email_otp_send_unregistered_auto_register_disabled_return
     );
 }
 
-/// User Story: US-EO-001
-/// Covers: consecutive wrong codes increment `attempts`;
-/// once `attempts >= max_attempts` the code is invalidated (deleted) and
-/// further verification reports the code as expired.
+/// US-EO-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_verify_wrong_code_increments_attempts_then_invalidates(
@@ -510,8 +467,7 @@ async fn test_scenario_email_otp_verify_wrong_code_increments_attempts_then_inva
     );
 }
 
-/// User Story: US-EO-001
-/// Covers: a missing / expired code → 401 (已失效).
+/// US-EO-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_verify_expired_code(ctx: &mut TestContext) {
@@ -556,9 +512,7 @@ async fn test_scenario_email_otp_verify_expired_code(ctx: &mut TestContext) {
     let _: serde_json::Value = crate::tests::response_json(resp).await;
 }
 
-/// User Story: US-EO-001
-/// Covers: a successfully matched code is consumed
-/// (deleted); reusing the same code immediately afterwards is 401.
+/// US-EO-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_verify_reused_code_after_success(ctx: &mut TestContext) {
@@ -601,15 +555,8 @@ async fn test_scenario_email_otp_verify_reused_code_after_success(ctx: &mut Test
     let _: serde_json::Value = crate::tests::response_json(resp).await;
 }
 
-/// User Story: US-EO-001
-/// Covers: IP/email send rate limiting.
-///
-/// P2 NOTE: `RateLimitConfig.enforce_in_dev` defaults to `false`, and the OTP
-/// handlers use `rate_limit_hit` (NOT `rate_limit_hit_forced`). In the test
-/// context the limit is therefore skipped and `send` does NOT return 429. This
-/// test asserts the *actual* behaviour (send stays 200 across many calls) and
-/// MUST NOT be strengthened to assert 429. To force a 429, the test context
-/// would need to opt into `enforce_in_dev` (see existing rate-limit scenarios).
+/// US-EO-001 (send rate limiting)
+/// P2 NOTE: enforce_in_dev=false + rate_limit_hit (NOT forced) skips the limit in tests — asserts actual behaviour (200s); MUST NOT be strengthened to assert 429 (forcing needs an enforce_in_dev opt-in, see rate-limit scenarios).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_send_rate_limited(ctx: &mut TestContext) {
@@ -632,12 +579,8 @@ async fn test_scenario_email_otp_send_rate_limited(ctx: &mut TestContext) {
     }
 }
 
-/// User Story: US-EO-001
-/// Covers: IP/email verify rate limiting.
-///
-/// P2 NOTE: as above, `enforce_in_dev=false` skips the limit in the test
-/// context, so verify returns 401 (invalid code) rather than 429. This test
-/// asserts the actual behaviour and MUST NOT be strengthened to assert 429.
+/// US-EO-001 (verify rate limiting)
+/// P2 NOTE: enforce_in_dev=false skips the limit in tests → 401, not 429; asserts actual behaviour, MUST NOT be strengthened to assert 429.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_verify_rate_limited(ctx: &mut TestContext) {
@@ -669,9 +612,7 @@ async fn test_scenario_email_otp_verify_rate_limited(ctx: &mut TestContext) {
     }
 }
 
-/// User Story: US-EO-001
-/// Covers: a disabled (non-active) account cannot
-/// complete verify even with a correct code → 401.
+/// US-EO-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_disabled_account_rejected(ctx: &mut TestContext) {
@@ -717,10 +658,7 @@ async fn test_scenario_email_otp_disabled_account_rejected(ctx: &mut TestContext
     );
 }
 
-/// User Story: US-EO-001
-/// Covers: when OTP login is not enabled for the Realm,
-/// both send and verify return 400; the public `status` endpoint reports
-/// `enabled: false`.
+/// US-EO-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_realm_otp_disabled_returns_400(ctx: &mut TestContext) {
@@ -758,17 +696,9 @@ async fn test_scenario_email_otp_realm_otp_disabled_returns_400(ctx: &mut TestCo
     let _: serde_json::Value = crate::tests::response_json(verify_resp).await;
 }
 
-/// User Story: US-EO-001
-/// Covers: a disabled Client App is rejected before a
-/// code is issued.
-///
-/// BEHAVIOUR NOTE: the OTP handlers resolve the Client App via
-/// `mailflow::require_enabled_client`, which returns `bad_request` (400 —
-/// "Client app is disabled") for a disabled client. This differs from the
-/// originally specified "401 Client App 禁用", but it is the actual
-/// production behaviour shared by every mailflow-bound auth endpoint. This
-/// test asserts the real (400) behaviour and documents the divergence. It
-/// MUST NOT be weakened or silently flipped to 401.
+/// US-EO-001 (disabled Client App)
+/// BEHAVIOUR NOTE: handlers resolve the Client App via mailflow::require_enabled_client → 400 "Client app is disabled" — the actual production behaviour shared by every mailflow-bound auth endpoint (diverges from the specified 401).
+/// Asserts the real behaviour — MUST NOT be weakened or silently flipped to 401.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_client_app_disabled_returns_401(ctx: &mut TestContext) {
@@ -815,11 +745,7 @@ async fn test_scenario_email_otp_client_app_disabled_returns_401(ctx: &mut TestC
     let _: serde_json::Value = crate::tests::response_json(resp).await;
 }
 
-/// User Story: US-EO-001
-/// Covers: D-PROTECT-01 — when the bound Client App has
-/// Turnstile enabled, a send without a turnstile token is rejected (the
-/// production `verify_turnstile_for_client_app` returns 400
-/// "turnstile token is required").
+/// US-EO-001（D-PROTECT-01：Client App 开启 Turnstile 后，无 token 的 send 被拒 400 "turnstile token is required"）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_turnstile_required_when_client_app_enabled(ctx: &mut TestContext) {
@@ -875,10 +801,7 @@ async fn test_scenario_email_otp_turnstile_required_when_client_app_enabled(ctx:
     .unwrap();
 }
 
-/// User Story: US-EO-001
-/// Covers: D-PROTECT-01 — when the bound Client App has
-/// Turnstile NOT enabled, verification is skipped (not blocking) and send
-/// proceeds even without a turnstile token.
+/// US-EO-001（D-PROTECT-01：Turnstile 未启用时验证跳过不阻塞，无 token 的 send 照常）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_turnstile_skipped_when_not_configured(ctx: &mut TestContext) {
@@ -899,11 +822,8 @@ async fn test_scenario_email_otp_turnstile_skipped_when_not_configured(ctx: &mut
     assert_eq!(body["expiresInSeconds"], OTP_CODE_TTL_SECONDS);
 }
 
-/// User Story: US-EO-001
-/// Covers: send returns the same 200 for a non-active
-/// (disabled) account as for a successful send, and crucially does NOT store a
-/// code (enumeration resistance: an attacker cannot distinguish existing-but-
-/// disabled from a successful send by behaviour).
+/// US-EO-001
+/// Same 200 as a successful send and NO code stored for a disabled account — enumeration resistance (existing-but-disabled indistinguishable from success by behaviour).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_anti_enumeration_non_active_returns_200(ctx: &mut TestContext) {
@@ -941,13 +861,8 @@ async fn test_scenario_email_otp_anti_enumeration_non_active_returns_200(ctx: &m
     );
 }
 
-/// User Story: US-EO-001 (second-factor coexistence, email-otp-login PRD
-/// §4.1 "不得绕过现有 TOTP 二因素" / D-COEXIST-01)
-/// Covers: an existing user with an ENABLED TOTP config verifying a valid OTP
-/// code must NOT receive a Bearer token family — the OTP is only the first
-/// factor. The response carries the same second-factor branch shape as
-/// password login (`secondFactors` + `tempToken`), and completing verify-totp
-/// with the temp token issues the session.
+/// US-EO-001 / D-COEXIST-01（PRD §4.1 不得绕过现有 TOTP 二因素）
+/// ENABLED TOTP 用户以有效 OTP 通过验证不得拿到 Bearer token 族——OTP 只是第一因子；响应与密码登录同形（secondFactors + tempToken），verify-totp 完成后才签发会话。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_verify_totp_user_requires_second_factor(ctx: &mut TestContext) {
@@ -1025,11 +940,8 @@ async fn enable_disposable_domain_block(ctx: &TestContext) {
     .expect("failed to enable block_disposable_domains");
 }
 
-/// User Story: block_disposable_domains 在 OTP 自动注册入口同样生效
-///
-/// 开启拦截后，一次性域名邮箱走 OTP send 时不发码、不建号，返回与
-/// allowlist 拒绝相同的 `email_not_registered` 409（OTP 入口不区分具体
-/// 是哪道域名闸拒绝，避免成为探测出口）。
+/// block_disposable_domains 在 OTP 自动注册入口同样生效：开启拦截后一次性域名不发码、不建号，
+/// 返回与 allowlist 拒绝相同的 email_not_registered 409（不区分具体是哪道闸拒绝，避免成为探测出口）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_auto_register_disposable_domain_blocked(ctx: &mut TestContext) {
@@ -1081,12 +993,8 @@ async fn set_legal_consent_switch(ctx: &TestContext, enabled: bool) {
     .expect("failed to set legal consent switch");
 }
 
-/// User Story: US-RA-022 (switch off → send-phase consent gate inert)
-/// Covers: legal-consent PRD 租户级开关规则 — with the switch off, the
-/// email-OTP send entrance must not answer `consent_required`: the
-/// verify-side recorder skips while disabled, so a 409 here would demand
-/// an expression that is never stored, and API clients without a
-/// 409-retry flow would be locked out of auto-register entirely.
+/// US-RA-022：开关关闭时 send 侧 consent 门禁失效（不得 409 consent_required）——
+/// verify 侧记录器关闭时跳过，此处 409 会要求一个永不被存储的表达，无 409 重试流程的客户端将被完全锁死。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_email_otp_send_switch_off_skips_consent_409(ctx: &mut TestContext) {

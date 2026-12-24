@@ -47,10 +47,7 @@ pub async fn reset_user_password(
         "Resetting user password"
     );
 
-    // Get admin_user_service
     let admin_user_service = &state.admin_user_service;
-
-    // Call service layer
     let new_password = admin_user_service
         .reset_user_password(
             admin.identity().clone(),

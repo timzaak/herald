@@ -1,6 +1,4 @@
-// User Stories: US-MSA-001 ~ US-MSA-004
-// Tests are independent: each seeds its own entries/users under its own
-// schema-isolated context.
+// US-MSA-001 ~ US-MSA-004; tests are independent (schema-isolated contexts).
 
 use axum::{
     body::Body,
@@ -168,7 +166,7 @@ async fn ensure_signing_key(ctx: &TestContext) {
         .expect("Failed to bootstrap OIDC signing key for test schema");
 }
 
-// User Story: US-MSA-003 场景 1（零注册首次授权成功）
+// US-MSA-003 场景1
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_whitelist_hit_full_cimd_chain(ctx: &mut TestContext) {
@@ -227,7 +225,7 @@ async fn external_whitelist_hit_full_cimd_chain(ctx: &mut TestContext) {
     );
 }
 
-// User Story: US-MSA-003 场景 7 + US-MSA-002 场景 1
+// US-MSA-003 场景7, US-MSA-002 场景1
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_whitelist_miss_and_disabled_reject(ctx: &mut TestContext) {
@@ -335,7 +333,7 @@ async fn external_whitelist_miss_and_disabled_reject(ctx: &mut TestContext) {
     );
 }
 
-// User Story: US-MSA-001 场景 2/5 + US-MSA-003 场景 3
+// US-MSA-001 场景2/5, US-MSA-003 场景3
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_scope_subset_matrix(ctx: &mut TestContext) {
@@ -350,8 +348,6 @@ async fn external_scope_subset_matrix(ctx: &mut TestContext) {
 
     let code_challenge = compute_code_challenge(&generate_code_verifier());
 
-    // The entry carries read+write so the subset/intersection hops below can
-    // request both.
     let resource = notes_resource();
     seed_external_resource(
         ctx,
@@ -386,8 +382,6 @@ async fn external_scope_subset_matrix(ctx: &mut TestContext) {
         Some("invalid_scope")
     );
 
-    // openid is refused outright — the identity layer never couples to an
-    // external resource.
     let state = generate_state();
     let response = cimd_authorize_external(
         &app,
@@ -484,7 +478,7 @@ async fn external_scope_subset_matrix(ctx: &mut TestContext) {
     );
 }
 
-// User Story: US-MSA-004 场景 1/2
+// US-MSA-004 场景1/2
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_jwt_verifies_via_jwks_and_survives_rotation(ctx: &mut TestContext) {
@@ -538,8 +532,6 @@ async fn external_jwt_verifies_via_jwks_and_survives_rotation(ctx: &mut TestCont
     assert_eq!(key["kty"].as_str(), Some("RSA"));
     assert_eq!(key["alg"].as_str(), Some("RS256"));
 
-    // Verify from the JWKS-published components only — exactly what an
-    // external server can do.
     {
         use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
         let decoding_key = DecodingKey::from_rsa_components(
@@ -647,7 +639,7 @@ async fn external_jwt_verifies_via_jwks_and_survives_rotation(ctx: &mut TestCont
     }
 }
 
-// User Story: US-MSA-002 场景 1/2 + US-MSA-003 场景 5
+// US-MSA-002 场景1/2, US-MSA-003 场景5
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_refresh_family_kill_switches(ctx: &mut TestContext) {
@@ -738,7 +730,6 @@ async fn external_refresh_family_kill_switches(ctx: &mut TestContext) {
         "disabled entry cuts refresh off"
     );
 
-    // Re-enabling does not restore the family (US-MSA-002 scenario 2).
     set_entry_enabled(ctx, entry, true).await;
     let response = mcp_refresh_request(ctx, &realm_id, &refresh, &client_id, &resource, None).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -749,8 +740,6 @@ async fn external_refresh_family_kill_switches(ctx: &mut TestContext) {
     );
 }
 
-// Absolute family expiry: rotation refuses once absolute_expires_at_ts has
-// passed; direct Redis surgery rewinds the clock (no API surface for it).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_refresh_absolute_expiry_refuses(ctx: &mut TestContext) {
@@ -877,8 +866,6 @@ async fn cimd_matrix_rejections_caching_and_limits(ctx: &mut TestContext) {
         "the negative cache must absorb the retry (no fetch amplification)"
     );
 
-    // A different client_id fetches independently (negative cache is
-    // per-identity).
     let other_id = unique_client_id("also-broken");
     let fetcher2 = std::sync::Arc::new(MapCimdFetcher::new().with_failure(
         &other_id,
@@ -901,9 +888,6 @@ async fn cimd_matrix_rejections_caching_and_limits(ctx: &mut TestContext) {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(fetcher2.call_count(), 1);
 
-    // Success path via the one-shot document server: the first authorize
-    // pulls wire bytes, the repeat is served from the positive cache (a
-    // fixed identity would hit the leftover cache on reruns and hang).
     let wire_client_id = unique_client_id("wire-client");
     let document = json!({
         "client_id": wire_client_id,
@@ -935,8 +919,6 @@ async fn cimd_matrix_rejections_caching_and_limits(ctx: &mut TestContext) {
     );
     server.await.expect("document server task");
 
-    // Any re-fetch would fail outright — the one-shot server above is
-    // already shut down.
     let state = generate_state();
     let response = cimd_authorize_external(
         &wire_app,
@@ -957,9 +939,7 @@ async fn cimd_matrix_rejections_caching_and_limits(ctx: &mut TestContext) {
     );
 }
 
-// Per-IP fetch budget: rate limits are skipped in the test env
-// (enforce_in_dev=false), so the 11th same-window identity authorizes rather
-// than 429ing; the production 429 rides the shared rate-limit machinery.
+// Rate limits skipped in test env (enforce_in_dev=false): the 11th same-window identity authorizes rather than 429ing; the production 429 rides the shared machinery.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn cimd_fetch_per_ip_limit(ctx: &mut TestContext) {
@@ -1074,8 +1054,6 @@ async fn iss_attaches_to_all_redirect_tracks(ctx: &mut TestContext) {
         Some("access_denied")
     );
 
-    // The login entrance completes the flow itself, so its own redirect is
-    // the asserted surface.
     let state = generate_state();
     cimd_authorize_external(
         &app,
@@ -1143,8 +1121,6 @@ async fn iss_attaches_to_all_redirect_tracks(ctx: &mut TestContext) {
         "the approve redirect carries the issuer"
     );
 
-    // Browser flow (no resource): the login redirect still attaches iss; the
-    // social-downstream data source is unit-covered in helper.rs.
     let (admin_token, admin_user) =
         create_admin_session_with_user(ctx, "ext-iss-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user).await;
@@ -1242,8 +1218,6 @@ async fn metadata_union_tracks_enabled_entries(ctx: &mut TestContext) {
         "AS metadata and OIDC discovery advertise the same union (single source function)"
     );
 
-    // The PRM describes the OWN resource only (RFC 9728 semantics) — no
-    // entry scopes.
     let prm_response = fetch_mcp_protected_resource_metadata(ctx, &realm_id).await;
     assert_eq!(prm_response.status(), StatusCode::OK);
     let prm: Value = response_json(prm_response).await;
@@ -1277,9 +1251,8 @@ async fn metadata_union_tracks_enabled_entries(ctx: &mut TestContext) {
     );
 }
 
-// 受众隔离 (PRD §5.2) three ways: (a) an external JWT is structurally
-// unusable on Herald faces, (b) an own opaque credential is never a JWT,
-// (c) a resource-B JWT names B and refresh retargeting is refused.
+// 受众隔离 (PRD §5.2): (a) an external JWT is structurally unusable on Herald faces (no opaque record to resolve),
+// (b) an own opaque credential is never a JWT, (c) a resource-B JWT names B and refresh retargeting is refused.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn audience_isolation_three_ways(ctx: &mut TestContext) {
@@ -1311,8 +1284,6 @@ async fn audience_isolation_three_ways(ctx: &mut TestContext) {
         .expect("jwt a")
         .to_string();
 
-    // (a) Isolation by construction: the external JWT has no opaque record
-    // for Herald faces to resolve.
     let token_service = ctx._app_state.browser_token_service.clone();
     let resolved = token_service
         .lookup_access_token(&jwt_a)
@@ -1358,7 +1329,7 @@ async fn audience_isolation_three_ways(ctx: &mut TestContext) {
     assert_eq!(body["error"], "invalid_target");
 }
 
-// User Story: US-MSA-003 场景 1/2/3/4
+// US-MSA-003 场景1/2/3/4
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_consent_memory_dimensions(ctx: &mut TestContext) {
@@ -1443,8 +1414,6 @@ async fn external_consent_memory_dimensions(ctx: &mut TestContext) {
     )
     .await;
     assert_eq!(decision.status(), StatusCode::OK);
-    // The grant row is persisted by the exchange, not the decision —
-    // complete the chain before counting.
     let decision_body: Value = response_json(decision).await;
     let code = extract_auth_code_from_redirect(decision_body["redirect_to"].as_str().expect("rt"))
         .expect("code");
@@ -1578,9 +1547,7 @@ async fn external_consent_memory_dimensions(ctx: &mut TestContext) {
     );
 }
 
-// A prior browser-flow approval never transfers across resources: the first
-// authorization on a new external resource re-confirms (user_client_grant is
-// boolean; PRD §4.1, US-MSA-003 scenario 3).
+// A prior browser-flow approval never transfers across resources: the first authorization on a new resource re-confirms (user_client_grant boolean; PRD §4.1, US-MSA-003 场景3).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn external_consent_registered_client_reconfirms_new_resource(ctx: &mut TestContext) {
@@ -1682,7 +1649,7 @@ async fn external_consent_registered_client_reconfirms_new_resource(ctx: &mut Te
     assert_eq!(probe_body["grantedScopes"], Value::Null);
 }
 
-// User Story: US-MSA-003 场景 1 + PRD §5.2 统一资格
+// US-MSA-003 场景1 + PRD §5.2 统一资格
 #[test_context(TestContext)]
 #[tokio::test]
 async fn unified_eligibility_cimd_own_resource_and_manual_client(ctx: &mut TestContext) {
@@ -1824,7 +1791,7 @@ async fn unified_eligibility_cimd_own_resource_and_manual_client(ctx: &mut TestC
     );
 }
 
-// User Story: US-MSA-001 场景 1/3/4 + US-MSA-002 场景 1/2/4
+// US-MSA-001 场景1/3/4, US-MSA-002 场景1/2/4
 #[test_context(TestContext)]
 #[tokio::test]
 async fn management_endpoints_crud_permissions_and_generation(ctx: &mut TestContext) {
@@ -1905,7 +1872,6 @@ async fn management_endpoints_crud_permissions_and_generation(ctx: &mut TestCont
     .await;
     assert_eq!(non_https.status(), StatusCode::BAD_REQUEST);
 
-    // deny_unknown_fields refuses resourceUri at the DTO layer (422, not 400).
     let immutable_response = mcp_resources_admin_request(
         ctx,
         &admin_token,
@@ -2002,9 +1968,6 @@ async fn management_endpoints_crud_permissions_and_generation(ctx: &mut TestCont
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 }
 
-// Flow branching: ① a browser-class client with a whitelisted resource
-// authorizes (unified eligibility), ② herald-mcp without a resource still
-// reads invalid_target via the redirect.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn flow_branching_regression_faces(ctx: &mut TestContext) {
@@ -2012,7 +1975,6 @@ async fn flow_branching_regression_faces(ctx: &mut TestContext) {
     ensure_mcp_client_enabled(ctx).await;
     ensure_signing_key(ctx).await;
 
-    // ② herald-mcp without resource → invalid_target redirect.
     let verifier = generate_code_verifier();
     let state = generate_state();
     let response = oauth_authorize_with_mcp(
@@ -2039,8 +2001,6 @@ async fn flow_branching_regression_faces(ctx: &mut TestContext) {
         Some("invalid_target")
     );
 
-    // ① A browser-class client carrying its own whitelisted resource enters
-    // the resource flow (unified eligibility, not a 400).
     let (admin_token, branch_admin_user) =
         create_admin_session_with_user(ctx, "ext-branch-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &branch_admin_user).await;

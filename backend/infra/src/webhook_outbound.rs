@@ -1,7 +1,3 @@
-// Postgres repositories for outbound webhooks: subscription management +
-// fan-out persistence. Raw sqlx over the shared pool (flat-module style,
-// same as the payment-event lease repository).
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -331,8 +327,7 @@ impl PostgresOutboundEventRepository {
 }
 
 impl OutboundEventRepository for PostgresOutboundEventRepository {
-    /// One transaction: the event row plus every delivery row, so a partial
-    /// fan-out snapshot can never exist.
+    /// Event + every delivery row in one transaction — no partial fan-out snapshot.
     async fn insert_event_with_deliveries(
         &self,
         event_id: Uuid,

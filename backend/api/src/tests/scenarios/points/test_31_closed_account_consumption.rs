@@ -1,25 +1,4 @@
-// =============================================================================
-// Points System Scenario Test 31: Closed Account Consumption
-// =============================================================================
-//
-// **User Story**: Account state management
-// **Priority**: P2
-//
-// **Scenario**: Closed Account Cannot Be Consumed
-//
-// **Given**:
-// - A valid API Key
-// - A user with closed points account
-//
-// **When**:
-// - The third party calls `POST /api/{realmId}/points/consume`
-//
-// **Then**:
-// - HTTP status is 403 Forbidden or 400 Bad Request
-// - Error indicates account is closed
-// - No transaction is created
-//
-// =============================================================================
+// Points Test 31: closed account cannot consume (403/400, error indicates closed, no transaction).
 
 use crate::tests::scenarios::points::fixtures::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -44,7 +23,6 @@ async fn test_scenario_closed_account_cannot_consume(ctx: &mut TestContext) {
 
     let wallet_id = create_test_points_wallet(&ctx._app_state.pool, user_id, balance).await;
 
-    // Set account status to closed
     sqlx::query("UPDATE points_wallets SET status = 'closed' WHERE id = $1")
         .bind(wallet_id)
         .execute(&ctx._app_state.pool)

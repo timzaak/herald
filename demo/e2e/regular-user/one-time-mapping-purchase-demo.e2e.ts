@@ -1,15 +1,4 @@
-/**
- * One-Time Mapping Purchase Flow Demo (P0)
- *
- * User Stories: US-PU-006 S7
- * Coverage: mapping card display on purchase page
- *
- * Payment initiation tests (Stripe redirect, state recovery) require
- * real third-party provider integration and are located at:
- *   demo/e2e/live/billing/one-time-mapping-purchase/us-pu-006-one-time-purchase-live.e2e.ts
- *
- * Uses Demo Seed data (realm-001 with pre-configured one-time entitlement mappings).
- */
+// US-PU-006 S7 - mapping card display; real-provider initiation tests live in live/billing/one-time-mapping-purchase/.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'

@@ -7,20 +7,10 @@ import { USER_ACCOUNT_CENTER_CLIENT_ID } from '@/lib/constants/auth-constants'
 import { useAuthStore } from '@/stores/auth-store'
 
 /**
- * The __root loader's placeholder-email completion gate, pinned at the loader
- * level.
- *
- * Accounts created by third-party sign-ins that return no address hold a
- * deterministic `*.placeholder` mailbox; until a real one is bound they must
- * be kept on the bind page (non-skippable progressive profiling). Only this
- * file runs the real root loader for those paths, so the gate cannot regress
- * silently:
- * - any business page redirects a placeholder user to /user/bind-email;
- * - the bind page itself and the mailed-link confirm page stay reachable
- *   (otherwise the flow dead-ends on its own guard);
- * - /auth/consent stays reachable (downstream authorization completion is
- *   deliberately NOT gated — frontend-only interception for now);
- * - real-mailbox users are untouched.
+ * The __root loader's placeholder-email completion gate, pinned at loader
+ * level: placeholder users are kept on the bind page until a real address is
+ * bound (bind/confirm/consent stay reachable; real mailboxes untouched). Only
+ * this file runs the real root loader for those paths.
  */
 
 const mockInitializeAuth = vi.fn()

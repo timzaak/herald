@@ -1,5 +1,3 @@
-// WeChat Mini Program OAuth handlers (code2session)
-
 use axum::{
     Json,
     extract::{Path, State},
@@ -26,9 +24,7 @@ use herald_core::domain::user::UserRepository;
 pub struct WeChatMiniProgramLoginRequest {
     #[validate(length(min = 1))]
     pub code: String,
-    /// Accepted legal agreements, submitted on the re-consent
-    /// login after the mini program surfaced the gate's summaries. Mirrors
-    /// the password login's re-consent contract.
+    /// Accepted agreements submitted on the re-consent login; mirrors the password login contract.
     #[serde(default)]
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
@@ -42,10 +38,8 @@ pub struct WeChatMiniProgramLoginResponse {
     pub user_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in: Option<i64>,
-    /// Consent gate — mirrors the password login's 200-flag
-    /// contract. When `true`, no token is issued and `agreements` carries the
-    /// current effective summaries the mini program must surface and accept,
-    /// then re-submit login with them.
+    /// Mirrors the password login's 200-flag contract: `true` ⇒ no token issued;
+    /// `agreements` carries the summaries to surface, accept, and re-submit with.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub consent_required: Option<bool>,
@@ -76,13 +70,11 @@ pub async fn wechat_miniprogram_login(
     ClientIp(ip): ClientIp,
     Json(payload): Json<WeChatMiniProgramLoginRequest>,
 ) -> Result<Json<WeChatMiniProgramLoginResponse>, ApiError> {
-    // Validate request
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {}", e)))?;
 
-    // Per-IP cap before any upstream call: code2session hits WeChat's API,
-    // so unthrottled requests amplify into outbound traffic.
+    // Per-IP cap before any upstream call: code2session hits WeChat's API.
     rate_limit_hit(
         &state,
         format!("rl:oauth-wechat-miniprogram:ip:{ip}"),
@@ -96,7 +88,6 @@ pub async fn wechat_miniprogram_login(
         "WeChat Mini Program login request"
     );
 
-    // Get WeChat Mini Program provider config
     let config = state
         .service
         .oauth_config_service()
@@ -114,8 +105,7 @@ pub async fn wechat_miniprogram_login(
             )
         })?;
 
-    // Convert OAuthConfig from domain to value object
-    // Note: redirect_uri and scopes are not used for mini program
+    // redirect_uri and scopes are unused for the mini program.
     let oauth_config = OAuthConfig {
         client_id: config.client_id.clone(),
         client_secret: config.client_secret.clone(),
@@ -123,7 +113,6 @@ pub async fn wechat_miniprogram_login(
         scopes: vec![],
     };
 
-    // Exchange code for user info
     let user_info =
         exchange_code_for_user_info("wechat_miniprogram", payload.code, oauth_config).await?;
 
@@ -132,14 +121,11 @@ pub async fn wechat_miniprogram_login(
         "WeChat Mini Program user authenticated"
     );
 
-    // Find or create user
     let user_id = find_or_create_user(&state, &realm_id, user_info).await?;
     let user = match state.user_repository.get_user_by_id(user_id).await {
         Ok(user) => user,
         Err(_) => {
-            // Same pre-issuance login-policy audit convention as
-            // load_gated_oauth_user's user_not_found arm: the provider identity
-            // resolved but the account vanished before token issuance.
+            // Provider identity resolved but the account vanished before token issuance.
             audit_oauth_login_failure(
                 &state,
                 &realm_id,
@@ -167,12 +153,8 @@ pub async fn wechat_miniprogram_login(
         return Err(ApiError::unauthorized("Account is disabled"));
     }
 
-    // The legal consent gate every sibling login entry
-    // (callback / device_confirm / device_token / consent) already runs —
-    // this path was the only one minting an unverified HS256 JWT without it.
-    // Contract mirrors the password login: 200 + consent_required=true +
-    // current effective summaries, NO token issued; the mini program surfaces
-    // the agreements, records acceptance, and re-submits login with them.
+    // The legal consent gate every sibling login entry already runs; contract mirrors the
+    // password login: 200 + consent_required=true + summaries, NO token issued.
     if let Some(summaries) = evaluate_login_consent_gate(
         &state,
         &user,
@@ -192,7 +174,6 @@ pub async fn wechat_miniprogram_login(
         }));
     }
 
-    // Generate JWT token
     let jwt_secret = crate::helper::jwt_secret(&state)?;
     let jwt_token = crate::helper::generate_jwt_token(&user_id.to_string(), &realm_id, jwt_secret)?;
 
@@ -207,7 +188,7 @@ pub async fn wechat_miniprogram_login(
     )
     .await;
 
-    // Return JSON response directly (B-class exception: OAuth protocol)
+    // JSON response (B-class exception: OAuth protocol).
     Ok(Json(WeChatMiniProgramLoginResponse {
         access_token: Some(jwt_token),
         user_id: Some(user_id),

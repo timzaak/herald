@@ -17,8 +17,7 @@ interface ClientAppOption {
   id: string
   name: string
   clientId: string
-  /** Present when the caller surfaces the app's enabled state; disabled
-   * apps are marked so keys are not unknowingly bound to a dead gate. */
+  // Disabled apps are marked so keys are not unknowingly bound to a dead gate.
   enabled?: boolean
 }
 

@@ -1,5 +1,3 @@
-//! `SeaORM` Entity for points_distribution_events table
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +12,6 @@ pub struct Model {
     pub trigger: String,
     /// Stable business event key; unique per (realm, user, trigger)
     pub event_key: String,
-    /// Payment / subscription / registration source locator
     pub source_id: String,
     /// `entitlement_mapping` or `realm_registration`
     pub owner_type: String,

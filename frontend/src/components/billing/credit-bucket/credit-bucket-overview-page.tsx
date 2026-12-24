@@ -44,16 +44,8 @@ interface CreditBucketOverviewPageProps {
 }
 
 /**
- * Bucket × Credit-type overview matrix audit page.
- *
- * Rows = buckets; columns = per-credit-type balance + `bucketTotal`. A final
- * dedicated row renders the top-level `grandTotal` (cross-bucket aggregate).
- * `grandTotal` is rendered as a separate row, NOT mixed into `rows`
- * (it's a distinct top-level field on `BucketOverviewResponse`).
- *
- * Filtering (creditTypes multi-select + enabledOnly) is client-side and driven
- * from URL search params — it never triggers a refetch. Disabled buckets render
- * at `opacity-50` with their residual amounts retained.
+ * `grandTotal` renders as a separate row (distinct top-level field, not mixed
+ * into rows). Filtering is client-side from URL params and never refetches.
  */
 export function CreditBucketOverviewPage({
   realmId,
@@ -103,7 +95,6 @@ export function CreditBucketOverviewPage({
         headingTestId="credit-bucket-overview-heading"
       />
 
-      {/* Toolbar: credit-type multi-select + enabled-only switch */}
       <div
         className="flex flex-wrap items-center gap-6"
         data-testid="credit-bucket-overview-toolbar"

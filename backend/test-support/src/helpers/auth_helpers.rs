@@ -43,7 +43,6 @@ pub async fn create_admin_session_with_user(
 ) -> (String, String) {
     use uuid::Uuid;
 
-    // 检查用户是否已存在
     let existing_user: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM account WHERE email = $1 AND realm_id = $2")
             .bind(email)
@@ -55,7 +54,6 @@ pub async fn create_admin_session_with_user(
     let user_uuid = if let Some(uuid) = existing_user {
         uuid
     } else {
-        // 创建新用户
         let new_user_uuid = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO account (id, realm_id, email, password, status) VALUES ($1, $2, $3, $4, 1)"
@@ -106,43 +104,9 @@ pub async fn create_admin_session(ctx: &TestContext, email: &str, ttl_seconds: u
     token
 }
 
-/// 授予 Realm Admin 角色（通过 user_roles 表）
-///
-/// 将用户加入 realm-admin 角色，自动获得标准权限：
-/// - realm.view, dashboard.view, audit.view
-/// - users.view, users.manage
-/// - clients.view, clients.manage
-/// - roles.view, roles.manage
-/// - permissions.view, permissions.manage
-/// - policies.view, policies.manage
-/// - settings.view, settings.manage
-/// - api_keys.view, api_keys.manage
-/// - billing.view, billing.manage
-/// - points.view, points.manage
-///
-/// **特殊权限（仅 admin realm）**：
-/// - realm.manage (仅当 realm_id == "admin" 时授予)
-///
-/// **参数**:
-/// - `ctx`: 测试上下文
-/// - `user_id`: 用户 ID
-///
-/// **参考**:
-/// - RBAC 初始化: `core/src/domain/rbac_init/services.rs` 第 75-265 行
-/// - 权限标准文档: `docs/permission-standard.md` 第 52-66 行
-///
-/// **示例**:
-/// ```no_run
-/// # use crate::tests::helpers::auth_helpers::grant_realm_admin_role;
-/// # async fn test(ctx: &mut TestContext) {
-/// let (token, user_id) = create_admin_session_with_user(ctx, "admin@test.com", 1800).await;
-/// grant_realm_admin_role(ctx, &user_id).await;
-/// // 用户现在拥有 Realm Admin 的所有权限
-/// // （如果是 admin realm，还包括创建 Realm 的权限）
-/// # }
-/// ```
+/// Adds the user to the realm-admin role, creating the role (with the standard permission set;
+/// realm.manage only in the admin realm) and its policies when absent.
 pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
-    // 检查 realm-admin 角色是否存在，不存在则创建
     let realm_admin_role_id: String = match sqlx::query_scalar(
         "SELECT id::text FROM roles WHERE realm_id = $1 AND name = 'realm-admin'",
     )
@@ -157,7 +121,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
         }
         None => {
             tracing::debug!(realm_id = %ctx._realm_id, "realm-admin role not found, creating it");
-            // 创建 realm-admin 角色
             let role_uuid = uuid::Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO roles (id, name, description, realm_id, client_id, is_builtin)
@@ -171,8 +134,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
             .expect("Failed to create realm-admin role");
             let role_id = role_uuid.to_string();
 
-            // 为 realm-admin 角色添加标准权限（统一 action: view, manage）
-            // 注意：只有 admin realm 才有 realm.manage 权限
             let mut permissions = vec![
                 ("realm", "view"),
                 ("dashboard", "view"),
@@ -197,12 +158,11 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
                 ("points", "manage"),
             ];
 
-            // 只有 admin realm 才有管理 Realm 的权限
+            // Only the admin realm may manage realms.
             if ctx._realm_id == "admin" {
                 permissions.push(("realm", "manage"));
             }
 
-            // 为每个权限添加策略到 role_policies 表
             for (resource, action) in &permissions {
                 let policy_id = uuid::Uuid::now_v7();
                 let role_uuid =
@@ -234,7 +194,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
         }
     };
 
-    // 通过 user_roles 表将用户加入角色
     let user_role_id = uuid::Uuid::now_v7();
     let user_uuid = uuid::Uuid::parse_str(user_id).expect("Failed to parse user_id as UUID");
     let role_uuid =
@@ -254,7 +213,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
     .await
     .expect("Failed to add user to realm-admin role");
 
-    // Invalidate cache
     let _ = ctx
         .app_state
         .permission_checker

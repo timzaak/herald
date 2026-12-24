@@ -35,11 +35,7 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// Record legal consent for a realm admin user created via the realm API.
-///
-/// Realm creation bypasses the normal registration-time consent recording, so
-/// tests that log in as the newly-created admin must mirror it here to avoid
-/// being blocked by the legal-consent gate (BE-D08).
+/// Records legal consent for a realm admin created via the realm API — realm creation bypasses registration-time consent, so logins would hit the BE-D08 consent gate otherwise.
 async fn record_consent_for_email(ctx: &TestContext, email: &str, realm_id: &str) {
     let user_id = sqlx::query_scalar::<_, uuid::Uuid>(
         "SELECT id FROM account WHERE email = $1 AND realm_id = $2",
@@ -148,8 +144,7 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
 
     println!("[Step 3] 为 realm1 管理员铸造 FirstParty token 并访问 realm1 用户列表");
 
-    // /api/users 路由要求 FirstParty token；领域服务 create_realm 已把
-    // admin-web-console 置为 first-party，此处防御性再确认一次（幂等）。
+    // /api/users 需要 FirstParty token；领域服务 create_realm 已把 admin-web-console 置为 first-party，此处防御性再确认（幂等）。
     sqlx::query(
         "UPDATE client_app SET is_first_party = true WHERE realm_id = $1 AND client_id = 'admin-web-console'",
     )
@@ -190,7 +185,6 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
         .access_token;
     println!("[Step 3] ✓ realm1 管理员 FirstParty token 铸造成功");
 
-    // Access realm1 users
     let req = Request::builder()
         .method("GET")
         .uri("/api/users?page=0&pageSize=20".to_string())
@@ -285,14 +279,12 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
 async fn test_scenario_admin_list_realms_paginated_includes_all_realms(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Setup: super-admin session in the admin realm
     println!("[Setup] 创建 Admin realm 管理员会话");
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "admin-paginated@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
     println!("[Setup] ✓ Admin realm 管理员会话创建成功");
 
-    // Step 1: create a new realm
     println!("[Step 1] 创建新 Realm");
     let timestamp = chrono::Utc::now().timestamp_millis();
     let new_realm_id = format!("paglist_{}", timestamp % 1000000000);
@@ -322,7 +314,6 @@ async fn test_scenario_admin_list_realms_paginated_includes_all_realms(ctx: &mut
     println!("[Step 1] ✓ 新 Realm 创建成功: {}", new_realm_id);
     record_consent_for_email(ctx, &format!("admin@{}.com", new_realm_id), &new_realm_id).await;
 
-    // Step 2: call the paginated realm list as the admin identity
     println!("[Step 2] 调用 GET /api/realms/paginated");
     let req = Request::builder()
         .method("GET")
@@ -337,9 +328,6 @@ async fn test_scenario_admin_list_realms_paginated_includes_all_realms(ctx: &mut
     let body: serde_json::Value = crate::tests::response_json(resp).await;
     let total = body["total"].as_i64().expect("响应应包含 total");
 
-    // Intent: a super-admin must see every realm, not be scoped to its own.
-    // With the bug, `accessible_realm_id = "admin"` scopes the SQL to a single
-    // row, so `total` would be exactly 1 and the new realm would be missing.
     assert!(
         total >= 2,
         "admin 应至少看到 admin realm 与新建 realm 共 {} 个 (total >= 2)，实际 total = {}",
@@ -360,7 +348,6 @@ async fn test_scenario_admin_list_realms_paginated_includes_all_realms(ctx: &mut
     );
     println!("[Step 2] ✓ 分页列表 total = {}, 包含新建 realm", total);
 
-    // Cleanup
     println!("[Cleanup] 删除测试 Realm");
     sqlx::query("DELETE FROM realm WHERE id::text = $1")
         .bind(&new_realm_id)

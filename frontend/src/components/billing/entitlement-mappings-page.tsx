@@ -99,18 +99,14 @@ export function EntitlementMappingsPage({
 
   const [selectedProductKey, setSelectedProductKey] = useState<string | null>(null)
 
-  // Protected-price 409 confirmation state: surfaces the active-sub count for
-  // the rejected batch (the backend rolls back the whole transaction; there is
-  // no "force" action, so only the count is retained).
+  // Protected-price 409: backend rolls back the whole batch (no "force" action), only the count is retained.
   const [protectedConfirm, setProtectedConfirm] = useState<{
     activeSubscriptions: number
   } | null>(null)
 
-  // Post-sync guidance: synced mappings land as disabled drafts. If, right
-  // after a sync, every refetched mapping is still disabled, surface a
-  // "next step" dialog once. Decided synchronously in the sync-complete
-  // callback (after awaiting the refetch) rather than via an effect, to
-  // comply with the no-setState-in-effect rule.
+  // Synced mappings land as disabled drafts; if all mappings are still disabled
+  // right after a sync, surface the "next step" dialog once (decided in the
+  // sync-complete callback, not an effect).
   const [nextStepOpen, setNextStepOpen] = useState(false)
 
   const { data, isLoading, isError, refetch } = useQuery(entitlementMappingsQueryOptions(realmId))
@@ -130,9 +126,7 @@ export function EntitlementMappingsPage({
         ...g.prices.flatMap((price) => [price.entitlementKey, price.externalPriceId]),
       ].some((value) => value?.toLowerCase().includes(term))
   )
-  // Product-groups readiness over the (unbounded) catalog — memoized so
-  // search-box typing and unrelated re-renders don't re-run productIssues
-  // for every mapping on each keystroke.
+  // Memoized so search-box typing doesn't re-run productIssues for every mapping per keystroke.
   const checks = useMemo(
     () => new Map(allMappings.map((price) => [price.id, productIssues(price, providers)])),
     [allMappings, providers]
@@ -151,10 +145,8 @@ export function EntitlementMappingsPage({
     [providers, allMappings, configured]
   )
 
-  // Derive the EFFECTIVE selected product key without a setState effect:
-  // if the user's selection still exists in the list, keep it; otherwise
-  // fall back to the first product (or null when empty). This avoids
-  // cascading renders from a setState-in-effect.
+  // Effective selection derived in render (kept if still present, else first
+  // product) — avoids cascading renders from a setState-in-effect.
   const effectiveSelectedProductKey: string | null = useMemo(() => {
     if (productGroups.length === 0) return null
     const exists = productGroups.some((g) => productKeyOf(g) === selectedProductKey)
@@ -170,10 +162,6 @@ export function EntitlementMappingsPage({
   )
 
   const handleSyncComplete = async () => {
-    // Refetch the mappings, then decide synchronously whether to surface the
-    // "next step" guidance: if every mapping is still disabled (the default
-    // draft state for freshly synced products), tell the admin what to do.
-    // Done in the callback (not an effect) to avoid setState-in-effect.
     await queryClient.refetchQueries({
       queryKey: queryKeys.entitlementMappings(realmId, {}),
     })
@@ -191,8 +179,6 @@ export function EntitlementMappingsPage({
     <div className="space-y-6" data-testid="entitlement-mappings-page">
       <PageHeader
         title={m['billing.entitlement_mappings_title']()}
-        // "Entitlement" is billing-domain jargon (Stripe/RevenueCat term);
-        // the tooltip defines it for admins who haven't worked with those.
         titleTooltip={m['billing.entitlement_mappings_tooltip']()}
         subtitle={m['billing.entitlement_mappings_subtitle']()}
         headingTestId="entitlement-mappings-heading"
@@ -407,15 +393,11 @@ function DetailPanel({
 }: DetailPanelProps) {
   const batchMutation = useBatchUpdateEntitlementMappings(realmId)
 
-  // Realm-scoped and cached (staleTime 2min). Hoisted out of PriceEditRow so the
-  // detail panel mounts a single observer instead of one per price row.
+  // Hoisted out of PriceEditRow so the panel mounts one observer instead of one per price row.
   const { data: buckets = [] } = useQuery(creditBucketsListQueryOptions(realmId))
 
-  // Re-seed saved fields after sync. Only the selected product participates in a save.
   const [edits, setEdits] = useState<Record<string, Partial<PriceMappingUpdateFormData>>>({})
-  // Rebuild rows only when the stored prices or the edit patches change, so
-  // unrelated parent re-renders (e.g. sidebar search typing) don't re-seed
-  // and re-clone every row of the selected product.
+  // Row rebuild keyed only on stored prices + edit patches, so unrelated parent re-renders don't re-seed every row.
   const rows = useMemo(
     () => seedRows(group.prices).map((row) => ({ ...row, ...edits[row.mappingId] })),
     [group.prices, edits]
@@ -442,9 +424,7 @@ function DetailPanel({
     }
     const parsed = batchEntitlementMappingsSchema.safeParse(request)
     if (!parsed.success) {
-      // Surface the first validation issue via toast through the mutation's
-      // generic error path is not appropriate; alert is simplest for now.
-      // The backend will re-validate authoritatively on submit.
+      // Local toast; the backend re-validates authoritatively on submit.
       const firstError = parsed.error.issues[0]
       toast.error(firstError ? String(firstError.message) : 'Validation failed')
       return
@@ -592,31 +572,21 @@ function PriceEditRow({
 }: PriceEditRowProps) {
   const editDisabled = !canManage
   const pointsDisabled = !canManage || !canManagePoints
-  // Billing type controls which trigger sources are legal for point rules.
-  // Non-renewing mappings additionally expose their service duration.
   const isOneTime = isOneTimeMapping(row.billingType)
   const isNonRenewing = isNonRenewingMapping(row.billingType)
 
-  // Instantiated per-row because the hook signature is
-  // (realmId, mappingId) and only non-renewing rows trigger it. Decoupled from
-  // the batch save (`save-mapping-button`): independent failure / toast /
+  // Per-row single-field PUT (serviceDurationDays / manual price), decoupled from the batch save.
   const updateMappingMutation = useUpdateEntitlementMapping(realmId, row.mappingId)
 
-  // Per-price synced provider info (JSONB typed `unknown` upstream) — narrowed
-  // ONLY here via `readProviderProductInfo` (the single narrowing point).
   const info = readProviderProductInfo(price.providerProductInfo)
   const metadataEntries = buildMetadataEntries(info.productMetadata, info.priceMetadata)
 
-  // WeChat rows price by hand (no catalog to sync from): editable major-unit
-  // price + currency, saved through the same single-row PUT path as
-  // serviceDurationDays (decoupled from the batch save).
+  // WeChat rows price by hand (no catalog to sync from); saved via the single-row PUT.
   const isWechat = providerRequiresManualPrice(price.paymentProvider)
   const [wechatPriceText, setWechatPriceText] = useState(() => minorToMajorUnits(info.price))
   const [wechatCurrency, setWechatCurrency] = useState(info.currency ?? 'CNY')
-  // Resync the editors when a refetch lands a new stored value (e.g. after a
-  // save round-trip or an external change). Adjust-during-render (with a
-  // tracked snapshot of the stored value) instead of an effect, so the reset
-  // happens before paint rather than as a cascading post-render update.
+  // Adjust-during-render (tracked snapshot) to resync editors when a refetch
+  // lands a new stored value — resets before paint, no effect cascade.
   const [syncedPrice, setSyncedPrice] = useState({
     price: info.price,
     currency: info.currency,
@@ -627,9 +597,7 @@ function PriceEditRow({
     setWechatCurrency(info.currency ?? 'CNY')
   }
 
-  // `RoleResponse[]` directly (not a paged envelope); builtin roles are filtered
-  // out so only admin-defined roles are assignable — mirrors the API-key roles
-  // dialog usage. The query is realm-scoped and cached (staleTime 5min).
+  // Direct RoleResponse[] (not paged); builtin roles filtered out below.
   const { data: rolesData } = useQuery(adminRolesQueryOptions(realmId))
   const assignableRoles = (rolesData ?? []).filter((r) => !r.isBuiltin)
   const triggers = pointRuleTriggersForBillingType(row.billingType)
@@ -793,9 +761,7 @@ function PriceEditRow({
         ) : (
           <Field
             label={m['billing.field_price']()}
-            // `== null` (not `!info.price`): a synced $0.00 free price is a real
-            // value, not an unsynced state — only show the sync hint when price
-            // is genuinely absent. Mirrors the value-rendering `price != null` check.
+            // `== null` (not falsy): a synced $0.00 price is real, not unsynced.
             hint={info.price == null ? m['billing.field_billing_type_sync_hint']() : undefined}
           >
             <Input
@@ -837,9 +803,7 @@ function PriceEditRow({
                 })
               }
               onBlur={() => {
-                // positive integer; empty/invalid input does not fire and the
-                // edit-row local state is left as-is. Decoupled from the batch
-                // save button — independent failure / toast / invalidation.
+                // Only a positive integer fires the PUT; invalid input leaves local state as-is.
                 const v = row.serviceDurationDays
                 if (typeof v === 'number' && v >= 1 && Number.isInteger(v)) {
                   updateMappingMutation.mutate({ serviceDurationDays: v })
@@ -852,10 +816,8 @@ function PriceEditRow({
           </Field>
         )}
 
-        {/* Role-grant dimension. Orthogonal to billing_type
-            and points: empty = no role grant (pure credit / payment record);
-            selected = roles auto-granted on successful payment. A realm-scoped
-            query supplies the assignable (non-builtin) roles. */}
+        {/* Role grant is orthogonal to billing_type/points: empty = no grant,
+            selected = roles auto-granted on successful payment. */}
         <div
           className="sm:col-span-2"
           data-testid={`price-granted-roles-${price.externalPriceId ?? price.id}`}
@@ -893,9 +855,7 @@ function PriceEditRow({
               {row.enabled ? m['billing.price_enabled']() : m['billing.price_disabled']()}
             </span>
           </div>
-          {/* Protected-price active-subs note: surfaced only after a 409 (the
-              backend is the source of truth for the active-subscription lock);
-              no client field pre-disables the toggle. */}
+          {/* Active-subs note surfaced only after a 409; the backend owns the lock. */}
         </Field>
       </div>
 
@@ -914,12 +874,7 @@ function PriceEditRow({
         />
       </div>
 
-      {/* Provider metadata block (read-only). Rendered per price row: the
-          backend attaches productMetadata to every price row of a product
-          (there is no product-level UI node separate from the price rows) and
-          priceMetadata is genuinely per-price, so productMetadata will visually
-          repeat across the price rows of the same product — this is ACCEPTED.
-          Omitted entirely (no placeholder text) when both maps are empty. */}
+      {/* productMetadata repeats across a product's price rows (no product-level node) — accepted. */}
       {metadataEntries.length > 0 && (
         <div
           className="mt-3 rounded-md border border-border/60 bg-muted/30 p-3"
@@ -1014,16 +969,7 @@ function LoadingSkeleton() {
   )
 }
 
-/**
- * Flatten the (optional) `productMetadata` + `priceMetadata` maps from the
- * synced provider product info into a flat list of display entries for the
- * read-only metadata block. Returns `[]` when both are absent/empty, which
- * the caller uses to omit the whole block (no placeholder text).
- *
- * Values are already display strings (the backend coerces metadata to a
- * strict string→string map at sync time); long values truncate visually via
- * the `title` tooltip on the `<dd>`.
- */
+/** Values are display strings (backend coerces metadata to string→string at sync time). */
 function buildMetadataEntries(
   productMetadata: Record<string, string> | null | undefined,
   priceMetadata: Record<string, string> | null | undefined
@@ -1048,13 +994,10 @@ function seedRows(prices: EntitlementMappingResponse[]): PriceMappingUpdateFormD
     billingType: p.billingType ?? null,
     billingPeriod: p.billingPeriod ?? null,
     enabled: p.enabled,
-    // Local state only; persisted via a separate single-row PUT onBlur, never enters
-    // batch DTO `PriceMappingUpdate` has no such field).
+    // Local state only; persisted via the single-row PUT onBlur, never enters the batch DTO.
     serviceDurationDays: p.serviceDurationDays ?? null,
     pointRules: p.pointRules.map(toPointDistributionRuleFormData),
-    // GET response carries the granted role list as a required array (empty when
-    // none configured). Seed as an editable array so the multi-select can mutate
-    // it directly; the save path forwards the array verbatim ([] ⟺ clear).
+    // Editable array forwarded verbatim on save ([] ⟺ clear).
     grantedRoleIds: p.grantedRoleIds ?? [],
   }))
 }

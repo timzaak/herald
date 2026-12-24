@@ -31,9 +31,7 @@ export function ApplyInvoiceFormPage({
   const invoicePath = realmPath({ ...realmContext, realmId }, '/user/invoices')
   const applyMutation = useApplyInvoice(realmId)
   const { mutate: apply, isPending: isSubmitting } = applyMutation
-  // The legacy `creem_merchant_of_record` code is kept for the rename deploy
-  // window (an older backend may still reject with it); drop it once no
-  // pre-rename backend can serve this page.
+  // Legacy `creem_merchant_of_record` kept while older backends may serve this page; drop once only post-migration backends remain.
   const rejectionCode = resolveApiError(applyMutation.error).code
   const isMorRejection =
     rejectionCode === 'mor_provider_invoice_blocked' || rejectionCode === 'creem_merchant_of_record'
@@ -57,9 +55,7 @@ export function ApplyInvoiceFormPage({
   })
 
   const handleCancel = () => {
-    // Accept the return target in either URL form (realm-prefixed on the main
-    // domain, bare on a custom domain) by normalizing through the shared
-    // realm-relative helper before matching the whitelist.
+    // Normalize either URL form (realm-prefixed vs custom-domain) before matching the whitelist.
     const returnPath = realmRelativePath({ ...realmContext, realmId }, returnTo ?? '')
     if (returnPath === '/user/points') {
       navigate({

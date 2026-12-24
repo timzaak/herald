@@ -1,21 +1,4 @@
-/**
- * API Key Role Assignment Demo Test
- *
- * User Story: US-RA-016 — API Key Role Management (covers scenarios 1/2/3)
- * - Create API Key without roles, verify em-dash badge
- * - Explicitly select the admin-api-client Client App in the create form
- * - Create role with realm.view permission, assign to API Key via Roles dialog
- * - Verify role badge updates in table
- * - Verify ext API access granted with role permission
- * - Remove role, verify badge reverts to em-dash
- * - Verify ext API returns 403 after role removal
- *
- * NOT-COVERED: US-RA-017 (bind roles at API Key creation) — no demo asserts
- * role selection in the create form; roles are only assigned post-creation
- * via the Roles dialog here.
- *
- * @see ../../../docs/user-stories/core/realm-admin.md
- */
+// US-RA-016 scenarios 1-3; US-RA-017 (bind roles at creation) is NOT covered by any demo.
 
 import { test, cleanupTestData, expect } from "../fixtures/demo-page.fixtures";
 import { RolesPage } from "../pages/roles-page";
@@ -23,11 +6,6 @@ import { callExtApiWithApiKey } from "../helpers/ext-api-helper";
 
 const REALM_ID = "admin";
 
-/**
- * Extract role ID from the roles workspace list by role name.
- *
- * Role list items use data-testid="role-list-item-{roleId}" pattern.
- */
 async function getRoleIdFromTable(
   rolesPage: RolesPage,
   roleName: string,
@@ -53,7 +31,6 @@ async function getRoleIdFromTable(
 
 test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
   test.afterEach(async ({ page, apiKeyPage, demoLogger, testStartTime }) => {
-    // Clean up: delete test API key (if it exists)
     try {
       const exists = await apiKeyPage.apiKeyExists(
         `Test-API-Key-${testStartTime}`,
@@ -69,7 +46,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       );
     }
 
-    // Clean up: delete test role (if it exists)
     try {
       const cleanupRolesPage = new RolesPage(page, demoLogger);
       await cleanupRolesPage.goto(REALM_ID);
@@ -117,7 +93,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
       revealedApiKey = await apiKeyPage.getRevealedKeyValue();
       expect(revealedApiKey.length).toBeGreaterThan(0);
 
-      // Return to list page
       await apiKeyPage.smartClick(apiKeyPage.doneButton);
       await expect(apiKeyPage.container).toBeVisible({ timeout: 5000 });
       await apiKeyPage.waitForApiKeyByName(TEST_API_KEY_NAME);
@@ -141,10 +116,8 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
     });
 
     await test.step("When: Create test role with realm.view and assign to API Key", async () => {
-      // Close roles dialog to navigate away
       await apiKeyPage.closeRolesDialog();
 
-      // Navigate to Roles page and create a test role
       const rolesPage = new RolesPage(page, demoLogger);
       await rolesPage.goto(REALM_ID);
 
@@ -153,25 +126,19 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
         description: "Test role for API Key assignment",
       });
 
-      // Assign realm.view permission to the test role
       await rolesPage.clickPermissionsButton(TEST_ROLE_NAME);
       await rolesPage.setPermission("realm.view", true);
       await rolesPage.savePermissions();
 
-      // Extract the roleId from the table (needed for selectRoleInDialog)
       testRoleId = await getRoleIdFromTable(rolesPage, TEST_ROLE_NAME);
 
-      // Navigate back to API Keys page
       await apiKeyPage.goto(REALM_ID);
       await apiKeyPage.waitForApiKeyByName(TEST_API_KEY_NAME);
 
-      // Open roles dialog for the API Key
       await apiKeyPage.openRolesDialog(TEST_API_KEY_NAME);
 
-      // Select the test role (immediate save via PUT)
       await apiKeyPage.selectRoleInDialog(TEST_ROLE_NAME, testRoleId);
 
-      // Verify the role name appears in the dialog (as a badge in the selector trigger area)
       await expect(apiKeyPage.roleSelectorTrigger).toContainText(
         TEST_ROLE_NAME,
       );
@@ -205,7 +172,6 @@ test.describe("[Realm Admin] API Key Role Assignment Demo", () => {
     });
 
     await test.step("Then: Verify ext API returns 403 after role removal", async () => {
-      // Wait for backend cache invalidation to propagate and retry
       let status = 200;
       for (let i = 0; i < 5; i++) {
         await page.waitForTimeout(500);

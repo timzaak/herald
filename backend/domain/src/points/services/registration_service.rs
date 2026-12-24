@@ -23,7 +23,6 @@ where
         Self { repository }
     }
 
-    /// Execute the Realm's registration and free-periodic rules as one
     /// idempotent transaction. An empty rule set is still persisted as a
     /// completed event, so points configuration never changes registration
     /// success semantics.

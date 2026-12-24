@@ -1,26 +1,9 @@
-/**
- * Realm seed utilities for injecting third-party credentials via API.
- *
- * These functions require an authenticated APIRequestContext. Under the browser
- * Bearer model, callers must provide a context with an Authorization header.
- *
- * Usage:
- *   import { seedOAuthConfig, seedCreemConfig, seedStripeConfig } from '../secrets/realm-seed'
- *
- *   test('demo', async ({ page }) => {
- *     await loginAsAdmin(page, { realmId: 'admin' })
- *     await seedOAuthConfig(page, 'admin', { providerType: 'github', clientId: '...', clientSecret: '...' })
- *   })
- */
+// Seed third-party credentials via API. Requires an authenticated APIRequestContext with an
+// Authorization header (browser Bearer model).
 
 import { type APIRequestContext } from '@playwright/test'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
-
-// ---------------------------------------------------------------------------
-// OAuth
-// POST /api/oauth/{realmId}/configs  (camelCase body)
-// ---------------------------------------------------------------------------
 
 export interface OAuthSeedInput {
   providerType: string
@@ -49,7 +32,6 @@ export async function seedOAuthConfig(
   )
 
   if (response.status() === 409) {
-    // Already exists -- update via PUT instead
     console.log(
       `[realm-seed] OAuth config for "${input.providerType}" already exists in realm "${realmId}", updating...`,
     )
@@ -83,11 +65,6 @@ export async function seedOAuthConfig(
 
   console.log(`[realm-seed] OAuth config for "${input.providerType}" seeded in realm "${realmId}"`)
 }
-
-// ---------------------------------------------------------------------------
-// Realm Config batch
-// POST /api/configs/{realmId}/batch  (camelCase body, array of configs)
-// ---------------------------------------------------------------------------
 
 interface BatchConfigItem {
   configType: string
@@ -129,10 +106,6 @@ async function seedBatchConfigs(
   )
 }
 
-// ---------------------------------------------------------------------------
-// Creem
-// ---------------------------------------------------------------------------
-
 export interface CreemSeedInput {
   apiKey: string
   webhookSecret: string
@@ -148,10 +121,6 @@ export async function seedCreemConfig(
     { configType: 'creem', configKey: 'webhook_secret', configValue: input.webhookSecret, isSecret: true },
   ])
 }
-
-// ---------------------------------------------------------------------------
-// Stripe
-// ---------------------------------------------------------------------------
 
 export interface StripeSeedInput {
   publishableKey: string
@@ -171,13 +140,8 @@ export async function seedStripeConfig(
   ])
 }
 
-// ---------------------------------------------------------------------------
-// WeChat Pay
-// Key set mirrors `backend/infra/src/wechatpay/mod.rs::REQUIRED_KEYS` plus the
-// two optional keys: `base_url` (points the v3 client at a local mock) and
-// `platform_public_key` (callback-verification override).
-// ---------------------------------------------------------------------------
-
+// Key set mirrors backend/infra/src/wechatpay/mod.rs::REQUIRED_KEYS plus the two optional keys:
+// base_url (points the v3 client at a local mock) and platform_public_key (callback-verification override)
 export interface WechatSeedInput {
   appId: string
   mchId: string
@@ -218,15 +182,10 @@ export async function seedWechatConfig(
   await seedBatchConfigs(request, realmId, configs)
 }
 
-// ---------------------------------------------------------------------------
-// Email (SMTP)
-// POST /api/configs/{realmId}/batch  (config_type='email', snake_case keys)
-// Key set mirrors herald_core::third::email::read_email_config expectations.
-// ---------------------------------------------------------------------------
-
+// Key set mirrors herald_core::third::email::read_email_config expectations
 export interface EmailSmtpSeedInput {
   smtpHost: string
-  smtpPort: string // note: string, parsed to u16 by backend
+  smtpPort: string // string, parsed to u16 by backend
   smtpUsername: string
   smtpPassword: string
   smtpEncryption: string // "ssl" | "starttls"

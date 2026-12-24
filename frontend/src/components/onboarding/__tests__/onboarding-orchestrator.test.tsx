@@ -7,10 +7,7 @@ import { useOnboardingUiStore } from '@/stores/onboarding-store'
 import { onboardingCompletionKey } from '../onboarding-storage'
 import { OnboardingOrchestrator } from '../onboarding-orchestrator'
 
-// Router stub: the orchestrator resolves the marker-key realm through the
-// shared realm-routing hook, which reads the current pathname via useLocation,
-// and moves to the dashboard via useNavigate. Hoisted so each test can point
-// it at a different realm's console.
+// Router stub (hoisted) so each test can point it at a different realm's console.
 const routerState = vi.hoisted(() => ({ pathname: '/admin/manage' }))
 const navigateMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/realm-routing', async (importOriginal) => ({
@@ -31,9 +28,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   }
 })
 
-// Tour stand-in (driver.js never loads here): records the running tour's
-// finish/cancel callbacks so tests can simulate "walked to the end", "exited
-// mid-way" and "the page navigated under the tour".
+// Tour stand-in records finish/cancel callbacks (walk to end / exit mid-way / navigation).
 const tourStub = vi.hoisted(() => ({
   onFinish: null as null | (() => void),
   onCancel: null as null | (() => void),
@@ -58,9 +53,8 @@ function setUser(userId: string) {
   })
 }
 
-// First-login guidance turns on the completion marker alone (per realm +
-// user), finishes or dismissals record it, and replays never touch it. Any
-// storage failure must degrade to rendering nothing — never block the console.
+// First-login guidance keys on the completion marker alone; replays never touch it;
+// storage failure degrades to rendering nothing.
 describe('OnboardingOrchestrator first-login guidance', () => {
   beforeEach(() => {
     window.localStorage.clear()
@@ -92,8 +86,7 @@ describe('OnboardingOrchestrator first-login guidance', () => {
   })
 
   it('GIVEN the pending signup signal belongs to another realm WHEN this realm console mounts THEN the generic variant renders and the signal is left for its own realm', () => {
-    // A signal stranded by a signup whose navigation never reached the new
-    // realm must not flavor an unrelated realm's welcome.
+    // A stranded signal must not flavor an unrelated realm's welcome.
     window.sessionStorage.setItem('herald.onboarding.signup-signal', 'acme')
     setUser('user-1')
     render(<OnboardingOrchestrator />)
@@ -143,8 +136,7 @@ describe('OnboardingOrchestrator first-login guidance', () => {
 
     await user.click(screen.getByTestId('onboarding-tour-start-button'))
     expect(await screen.findByTestId('console-tour-stub')).toBeInTheDocument()
-    // The tour presents from the dashboard overview; starting there must not
-    // navigate.
+    // Starting from the dashboard must not navigate.
     expect(navigateMock).not.toHaveBeenCalled()
 
     act(() => {
@@ -166,9 +158,7 @@ describe('OnboardingOrchestrator first-login guidance', () => {
     await user.click(screen.getByTestId('onboarding-tour-start-button'))
     expect(await screen.findByTestId('console-tour-stub')).toBeInTheDocument()
 
-    // The tour presents from the dashboard overview; a welcome opened on a
-    // deeper page must move there first instead of touring the visitor's
-    // current page.
+    // A welcome opened on a deeper page must move to the dashboard first.
     expect(navigateMock).toHaveBeenCalledWith({
       to: '/$realmId/manage',
       params: { realmId: 'acme' },
@@ -199,8 +189,7 @@ describe('OnboardingOrchestrator first-login guidance', () => {
       tourStub.onCancel?.()
     })
 
-    // A cancelled run is neither finished nor dismissed: the marker stays
-    // unwritten so the guidance can be offered again.
+    // A cancelled run stays unwritten so the guidance can be offered again.
     expect(window.localStorage.getItem(onboardingCompletionKey('admin', 'user-1'))).toBeNull()
     expect(screen.queryByTestId('console-tour-stub')).not.toBeInTheDocument()
   })
@@ -212,8 +201,7 @@ describe('OnboardingOrchestrator first-login guidance', () => {
     render(<OnboardingOrchestrator />)
     setItemSpy.mockClear()
 
-    // Completed marker does not block a replay (the request flag is the only
-    // input), and no welcome appears on mount.
+    // Completed marker does not block a replay; no welcome on mount.
     expect(screen.queryByTestId('onboarding-welcome-dialog')).not.toBeInTheDocument()
 
     act(() => {
@@ -235,8 +223,7 @@ describe('OnboardingOrchestrator first-login guidance', () => {
   })
 
   it('GIVEN localStorage is unavailable WHEN the console mounts THEN the guidance degrades to nothing and the console tree is unaffected', () => {
-    // jsdom exposes the storage methods on Storage.prototype; an instance-level
-    // spyOn silently fails to intercept, so target the prototype.
+    // jsdom storage methods live on Storage.prototype; instance-level spyOn silently fails.
     const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage blocked')
     })

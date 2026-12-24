@@ -12,8 +12,7 @@ pub struct CreateClientAppRequest {
     pub name: String,
     pub description: Option<String>,
 
-    // New fields for Client App settings
-    // redirect_uris is optional during creation (can be added later)
+    // redirect_uris optional on creation (can be added later)
     pub redirect_uris: Option<Vec<String>>,
     pub allowed_origins: Option<Vec<String>>,
     pub email_verify_return_url: Option<String>,

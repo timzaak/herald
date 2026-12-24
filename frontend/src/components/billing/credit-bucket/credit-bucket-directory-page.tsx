@@ -15,20 +15,11 @@ import { DeleteBucketConfirmDialog, type BucketInUseError } from './delete-bucke
 
 interface CreditBucketsDirectoryPageProps {
   realmId: string
-  /** Selected bucket id from the URL (`validateSearch`). */
+  /** Selected bucket id from the URL. */
   selectedId?: string
-  /** Sync selection back to the URL. */
   onSelect: (bucketId: string | undefined) => void
 }
 
-/**
- * Bucket directory Master-Detail.
- *
- * Left column: search + "New Bucket" + Bucket list. Right column: editor for
- * the selected bucket (or the create form when `selectedId === 'new'`, or an
- * empty-state when nothing is selected). Deletion goes through a destructive
- * AlertDialog that surfaces 409 `bucket_in_use`. NO isDefault control.
- */
 export function CreditBucketsDirectoryPage({
   realmId,
   selectedId,
@@ -105,7 +96,6 @@ export function CreditBucketsDirectoryPage({
       />
 
       <div className="grid gap-6 md:grid-cols-[20rem_1fr]">
-        {/* Left column: search + list */}
         <div className="space-y-3">
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -136,7 +126,6 @@ export function CreditBucketsDirectoryPage({
           )}
         </div>
 
-        {/* Right column: editor or empty / create placeholder */}
         <div className="space-y-4">
           {selectedId === 'new' ? (
             <CreditBucketEditor

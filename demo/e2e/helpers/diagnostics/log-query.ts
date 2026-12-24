@@ -1,27 +1,7 @@
-/**
- * Unified Log Query Interface for Demo Diagnostics
- *
- * Provides structured querying capabilities for:
- * - Network logs (API requests)
- * - Console logs (browser errors)
- * - Backend logs (from file)
- * - Aggregated queries by timestamp
- *
- * Usage in demo-diagnose:
- * ```typescript
- * import { LogQuery } from '../helpers/diagnostics/log-query'
- * const query = new LogQuery(networkLogs, consoleLogs, backendLogs)
- * const logs = query.aggregateByTimestamp('Test Name')
- * console.log(logs)
- * ```
- */
 
 import { ApiRequestLog } from 'playwright-unified-logger'
 import { ConsoleLogEntry } from 'playwright-unified-logger'
 
-/**
- * Aggregated log entry with timestamp correlation
- */
 export interface AggregatedLogEntry {
   timestamp: string
   type: 'network' | 'console' | 'backend' | 'test'
@@ -30,9 +10,6 @@ export interface AggregatedLogEntry {
   details?: any
 }
 
-/**
- * Backend log entry parsed from log file
- */
 export interface BackendLogEntry {
   timestamp: string
   level: 'INFO' | 'WARN' | 'ERROR' | 'DEBUG'
@@ -42,9 +19,6 @@ export interface BackendLogEntry {
   duration?: number
 }
 
-/**
- * Log aggregation result
- */
 export interface AggregatedLogs {
   byTimestamp: AggregatedLogEntry[]
   byRequestId: Map<string, AggregatedLogEntry[]>
@@ -55,25 +29,14 @@ export interface AggregatedLogs {
   timeRange: { start: string; end: string }
 }
 
-/**
- * Query options
- */
 export interface QueryOptions {
-  /** Filter by timestamp range */
   timeRange?: { start: Date; end: Date }
-  /** Filter by log type */
   type?: 'network' | 'console' | 'backend' | 'test'
-  /** Filter by request ID */
   requestId?: string
-  /** Filter by error level */
   errorLevel?: 'ERROR' | 'WARN' | 'INFO'
-  /** Limit number of results */
   limit?: number
 }
 
-/**
- * Log query result
- */
 export interface LogQueryResult {
   entries: AggregatedLogEntry[]
   count: number
@@ -82,9 +45,6 @@ export interface LogQueryResult {
   timeRange?: { start: string; end: string }
 }
 
-/**
- * Unified log query interface
- */
 export class LogQuery {
   private networkLogs: ApiRequestLog[]
   private consoleLogs: ConsoleLogEntry[]
@@ -103,16 +63,9 @@ export class LogQuery {
     this.testLogs = testLogs
   }
 
-  /**
-   * Query logs by request ID
-   *
-   * @param requestId The request ID to search for
-   * @returns Array of log entries matching the request ID
-   */
   findByRequestId(requestId: string): AggregatedLogEntry[] {
     const entries: AggregatedLogEntry[] = []
 
-    // Find matching network logs
     const networkEntries = this.networkLogs.filter(log => log.requestId === requestId)
     for (const log of networkEntries) {
       entries.push({
@@ -131,7 +84,6 @@ export class LogQuery {
       })
     }
 
-    // Find matching backend logs
     const backendEntries = this.backendLogs.filter(log => log.requestId === requestId)
     for (const log of backendEntries) {
       entries.push({
@@ -146,26 +98,17 @@ export class LogQuery {
       })
     }
 
-    // Sort by timestamp
     entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
 
     return entries
   }
 
-  /**
-   * Query logs by time range
-   *
-   * @param start Start time
-   * @param end End time
-   * @returns Array of log entries within time range
-   */
   findByTimeRange(start: Date, end: Date): AggregatedLogEntry[] {
     const entries: AggregatedLogEntry[] = []
 
     const startTime = start.getTime()
     const endTime = end.getTime()
 
-    // Add network logs
     for (const log of this.networkLogs) {
       const timestamp = new Date(log.timestamp).getTime()
       if (timestamp >= startTime && timestamp <= endTime) {
@@ -182,7 +125,6 @@ export class LogQuery {
       }
     }
 
-    // Add console logs
     for (const log of this.consoleLogs) {
       const timestamp = new Date(log.timestamp).getTime()
       if (timestamp >= startTime && timestamp <= endTime) {
@@ -198,7 +140,6 @@ export class LogQuery {
       }
     }
 
-    // Add backend logs
     for (const log of this.backendLogs) {
       const timestamp = new Date(log.timestamp).getTime()
       if (timestamp >= startTime && timestamp <= endTime) {
@@ -215,19 +156,11 @@ export class LogQuery {
       }
     }
 
-    // Sort by timestamp
     entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
 
     return entries
   }
 
-  /**
-   * Aggregate logs by timestamp for a test scenario
-   *
-   * @param testName Test scenario name
-   * @param options Optional aggregation options
-   * @returns Aggregated logs with correlation
-   */
   aggregateByTimestamp(
     testName: string,
     options: { includeTestLogs?: boolean } = {}
@@ -235,7 +168,6 @@ export class LogQuery {
     const { includeTestLogs = false } = options
     const allEntries: AggregatedLogEntry[] = []
 
-    // Add network logs
     for (const log of this.networkLogs) {
       allEntries.push({
         timestamp: log.timestamp,
@@ -250,7 +182,6 @@ export class LogQuery {
       })
     }
 
-    // Add console logs
     for (const log of this.consoleLogs) {
       allEntries.push({
         timestamp: log.timestamp,
@@ -263,7 +194,6 @@ export class LogQuery {
       })
     }
 
-    // Add backend logs
     for (const log of this.backendLogs) {
       allEntries.push({
         timestamp: log.timestamp,
@@ -277,7 +207,6 @@ export class LogQuery {
       })
     }
 
-    // Add test logs
     if (includeTestLogs) {
       for (const log of this.testLogs) {
         allEntries.push({
@@ -289,14 +218,11 @@ export class LogQuery {
       }
     }
 
-    // Sort by timestamp
     allEntries.sort((a, b) => a.timestamp.localeCompare(b.timestamp))
 
-    // Calculate time range
     const startTime = allEntries.length > 0 ? allEntries[0].timestamp : ''
     const endTime = allEntries.length > 0 ? allEntries[allEntries.length - 1].timestamp : ''
 
-    // Build request ID index
     const requestIdIndex = new Map<string, AggregatedLogEntry[]>()
     for (const entry of allEntries) {
       if (entry.details?.requestId) {
@@ -322,17 +248,10 @@ export class LogQuery {
     }
   }
 
-  /**
-   * Query logs with filters
-   *
-   * @param options Query options
-   * @returns Filtered log entries
-   */
   query(options: QueryOptions = {}): LogQueryResult {
     const entries: AggregatedLogEntry[] = []
 
     for (const log of this.aggregateByTimestamp('query').byTimestamp) {
-      // Apply filters
       if (options.type && log.type !== options.type) {
         continue
       }
@@ -361,12 +280,10 @@ export class LogQuery {
       entries.push(log)
     }
 
-    // Apply limit
     const limitedEntries = options.limit
       ? entries.slice(0, options.limit)
       : entries
 
-    // Calculate statistics
     const errorCount = limitedEntries.filter(
       entry =>
         entry.type === 'console' && entry.details?.level === 'error' ||
@@ -382,41 +299,20 @@ export class LogQuery {
     }
   }
 
-  /**
-   * Get failed requests only
-   *
-   * @returns Array of failed API requests
-   */
   getFailedRequests(): ApiRequestLog[] {
     return this.networkLogs.filter(log =>
       log.error || (log.status && log.status >= 400)
     )
   }
 
-  /**
-   * Get console errors only
-   *
-   * @returns Array of console error logs
-   */
   getConsoleErrors(): ConsoleLogEntry[] {
     return this.consoleLogs.filter(log => log.type === 'error')
   }
 
-  /**
-   * Get backend errors only
-   *
-   * @returns Array of backend error logs
-   */
   getBackendErrors(): BackendLogEntry[] {
     return this.backendLogs.filter(log => log.level === 'ERROR')
   }
 
-  /**
-   * Find errors related to a specific request
-   *
-   * @param requestId Request ID
-   * @returns Error entries related to the request
-   */
   findErrorsByRequestId(requestId: string): AggregatedLogEntry[] {
     return this.findByRequestId(requestId).filter(
       entry =>
@@ -426,13 +322,6 @@ export class LogQuery {
     )
   }
 
-  /**
-   * Format aggregated logs for diagnostic report
-   *
-   * @param aggregated Aggregated logs
-   * @param testName Test scenario name
-   * @returns Formatted markdown string
-   */
   formatAggregatedLogs(aggregated: AggregatedLogs, testName: string): string {
     const lines: string[] = []
 
@@ -448,7 +337,6 @@ export class LogQuery {
     lines.push(`- 总计: ${aggregated.byTimestamp.length} 条`)
     lines.push('')
 
-    // Show failed requests
     const failedRequests = this.getFailedRequests()
     if (failedRequests.length > 0) {
       lines.push('### 失败的 API 请求')
@@ -466,7 +354,6 @@ export class LogQuery {
       lines.push('')
     }
 
-    // Show console errors
     const consoleErrors = this.getConsoleErrors()
     if (consoleErrors.length > 0) {
       lines.push('### 控制台错误')
@@ -480,7 +367,6 @@ export class LogQuery {
       lines.push('')
     }
 
-    // Show backend errors
     const backendErrors = this.getBackendErrors()
     if (backendErrors.length > 0) {
       lines.push('### 后端错误')
@@ -497,7 +383,6 @@ export class LogQuery {
       lines.push('')
     }
 
-    // Show recent logs (last 20 entries)
     lines.push('### 最近日志 (最后 20 条)')
     lines.push('')
     for (const entry of aggregated.byTimestamp.slice(-20)) {
@@ -516,12 +401,6 @@ export class LogQuery {
     return lines.join('\n')
   }
 
-  /**
-   * Parse backend logs from file content
-   *
-   * @param content Backend log file content
-   * @returns Array of parsed backend log entries
-   */
   static parseBackendLogs(content: string): BackendLogEntry[] {
     const entries: BackendLogEntry[] = []
     const lines = content.split('\n')
@@ -531,7 +410,6 @@ export class LogQuery {
         continue
       }
 
-      // Try to parse log format: [timestamp] [LEVEL] message [request_id=xxx] [duration=xxxms]
       const match = line.match(
         /\[([^\]]+)\]\s+\[([A-Z]+)\]\s+(.+?)(?:\s+\[request_id=([^\]]+)\])?(?:\s+\[duration=(\d+)ms\])?$/
       )
@@ -551,12 +429,6 @@ export class LogQuery {
     return entries
   }
 
-  /**
-   * Read backend log file
-   *
-   * @param logFilePath Path to backend log file
-   * @returns Array of parsed backend log entries
-   */
   static async readBackendLog(logFilePath: string): Promise<BackendLogEntry[]> {
     try {
       const fs = await import('fs/promises')

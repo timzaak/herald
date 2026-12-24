@@ -1,5 +1,3 @@
-// Realm Passkey configuration handlers
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -34,16 +32,11 @@ const DEFAULT_USER_VERIFICATION: &str = "preferred";
 const DEFAULT_CROSS_PLATFORM_AUTHENTICATOR: bool = true;
 const DEFAULT_FORCE_ENABLED: bool = false;
 
-// ============================================================================
-// Update Realm Passkey Configuration
-// ============================================================================
-
 #[derive(Debug, Deserialize, Serialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRealmPasskeyConfigRequest {
     pub enabled: bool,
-    /// Force mode: guide users without a passkey to register one (frontend
-    /// guidance only — login is never blocked).
+    /// Guidance-only nudge to register a passkey; login is never blocked.
     #[serde(default)]
     pub force_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,9 +158,7 @@ pub async fn handle_update_realm_passkey_config(
             }
         })?;
 
-    // Audit Passkey policy change (PRD §4.1 audit rule: "管理员变更 Passkey 策略").
-    // Resolve the realm name for the target display; best-effort: a lookup
-    // failure must not fail the (already-succeeded) config write.
+    // Best-effort audit: must not fail the already-succeeded config write.
     let target_name = match state
         .service
         .realm_service()
@@ -213,10 +204,6 @@ pub async fn handle_update_realm_passkey_config(
         updated_at: config.updated_at.to_rfc3339(),
     }))
 }
-
-// ============================================================================
-// Get Realm Passkey Configuration
-// ============================================================================
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

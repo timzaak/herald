@@ -1,10 +1,5 @@
-// External MCP resource whitelist repository.
-//
-// Realm-scoped CRUD over `external_mcp_resource` plus the per-user consent
-// memory over `external_resource_grant`. Held as a concrete AppState field
-// (`custom_domain_mapping_repo` pattern) — the api-oauth authorize/token hot
-// path and the api-admin CRUD face share the same queries so the whitelist
-// semantics can never drift between them.
+// Realm-scoped whitelist + per-user consent memory. The api-oauth hot path and
+// the api-admin CRUD face share these queries so whitelist semantics cannot drift.
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
@@ -27,7 +22,6 @@ impl PostgresExternalMcpResourceRepository {
         Self { db }
     }
 
-    /// All whitelist entries of the realm, stable creation order.
     pub async fn list(
         &self,
         realm_id: &str,
@@ -40,9 +34,7 @@ impl PostgresExternalMcpResourceRepository {
         Ok(rows)
     }
 
-    /// The enabled entry matching a resource URI exactly — the single hot
-    /// query authorize/token/probe use to decide a resource flow. Realm
-    /// filtered, so a cross-tenant hit is structurally impossible.
+    /// Single hot query of authorize/token/probe; realm-filtered.
     pub async fn find_enabled_by_uri(
         &self,
         realm_id: &str,
@@ -60,9 +52,6 @@ impl PostgresExternalMcpResourceRepository {
         Ok(row)
     }
 
-    /// The entry with this id in the realm, if any — the single-row read for
-    /// the admin handlers that need a row before writing (404 face, audit
-    /// URI) without pulling the whole whitelist.
     pub async fn find_by_id(
         &self,
         realm_id: &str,
@@ -79,9 +68,6 @@ impl PostgresExternalMcpResourceRepository {
         Ok(row)
     }
 
-    /// Create a whitelist entry. The `(realm_id, resource_uri)` unique
-    /// constraint is the duplicate authority; the caller maps a violation to
-    /// its 400 face.
     pub async fn create(
         &self,
         realm_id: &str,
@@ -113,8 +99,7 @@ impl PostgresExternalMcpResourceRepository {
         Ok(inserted)
     }
 
-    /// Update displayName/scopes. `resourceUri` is deliberately absent — it
-    /// is immutable after creation (change = delete + create).
+    /// `resourceUri` is immutable after creation (change = delete + create).
     pub async fn update_display_or_scopes(
         &self,
         realm_id: &str,
@@ -143,13 +128,9 @@ impl PostgresExternalMcpResourceRepository {
         Ok(updated)
     }
 
-    /// Enable/disable with the monotonic generation bump: a single atomic
-    /// UPDATE derives the increment from the row's pre-update `enabled`
-    /// (`CASE WHEN enabled AND NOT $2`), so a disable bumps in the same
-    /// write that flips the flag and a concurrent re-enable can never lose
-    /// the bump. Re-enables never touch the generation, so families issued
-    /// before a disable stay dead after re-enable (US-MSA-002 scenario 2) —
-    /// the exact semantics of `client_app.mcp_token_generation`.
+    /// Single atomic UPDATE derives the generation bump from the row's
+    /// pre-update `enabled`; re-enables never bump, so token families issued
+    /// before a disable stay dead after re-enable (US-MSA-002 scenario 2).
     pub async fn update_enabled_with_generation(
         &self,
         realm_id: &str,
@@ -180,10 +161,7 @@ impl PostgresExternalMcpResourceRepository {
         Ok(model)
     }
 
-    /// Delete a whitelist row (effect = disable + remove configuration).
-    /// Consent-memory rows are kept: without an enabled entry, authorize
-    /// can no longer seed state for the resource, so stale rows are
-    /// unreachable and history survives re-registration.
+    /// Consent-memory rows are kept so history survives re-registration.
     pub async fn delete(&self, realm_id: &str, id: Uuid) -> Result<(), CoreError> {
         let result = external_mcp_resource::Entity::delete_many()
             .filter(
@@ -199,11 +177,8 @@ impl PostgresExternalMcpResourceRepository {
         Ok(())
     }
 
-    /// All scope lists of the realm's ENABLED entries — the discovery
-    /// documents' `scopes_supported` union source (single query, index on
-    /// `(realm_id, enabled)`). Called per discovery request by design: the
-    /// endpoint is per-IP limited and publicly cached (`max-age=300`), so a
-    /// dedicated cache layer would be complexity without a payoff.
+    /// `scopes_supported` union source for discovery docs; called per request
+    /// by design (endpoint is per-IP limited and publicly cached).
     pub async fn list_enabled_scopes(&self, realm_id: &str) -> Result<Vec<Vec<String>>, CoreError> {
         let rows = external_mcp_resource::Entity::find()
             .filter(
@@ -216,8 +191,6 @@ impl PostgresExternalMcpResourceRepository {
         rows.iter().map(|row| parse_scopes(&row.scopes)).collect()
     }
 
-    /// The remembered grant scopes for (user, client, resource), if any —
-    /// the consent-probe "silent reauthorization" source.
     pub async fn grant_find(
         &self,
         realm_id: &str,
@@ -241,12 +214,9 @@ impl PostgresExternalMcpResourceRepository {
         }
     }
 
-    /// Monotonic union-upsert of the consent memory: the stored set grows to
-    /// include everything the user has ever approved for this (client,
-    /// resource); it never shrinks (US-MSA-003 scenario 3 — a scope-larger
-    /// repeat authorization must re-confirm, which only holds while the
-    /// memory keeps the superset). The union runs in SQL on the conflicting
-    /// row, so concurrent exchanges cannot lose an approval.
+    /// Monotonic union-upsert: the stored set never shrinks (US-MSA-003
+    /// scenario 3), and the SQL-side union means concurrent exchanges cannot
+    /// lose an approval.
     pub async fn grant_upsert_union(
         &self,
         realm_id: &str,
@@ -292,16 +262,14 @@ impl PostgresExternalMcpResourceRepository {
     }
 }
 
-/// Serialize a scope list into the jsonb array shape the two tables store.
 pub fn scopes_json(scopes: &[String]) -> Result<serde_json::Value, CoreError> {
     serde_json::to_value(scopes).map_err(|error| {
         CoreError::InternalServerError(format!("scope list serialization failed: {error}"))
     })
 }
 
-/// Parse a stored jsonb scope array. A non-array (impossible via the CHECK
-/// constraints, but cheap to guard) is an integrity error, not an empty set
-/// — silently treating corruption as "no scopes" would widen authorization.
+/// A non-array value is an integrity error — treating corruption as "no
+/// scopes" would widen authorization.
 pub fn parse_scopes(value: &serde_json::Value) -> Result<Vec<String>, CoreError> {
     serde_json::from_value(value.clone()).map_err(|error| {
         CoreError::InternalServerError(format!("stored scope array is invalid: {error}"))

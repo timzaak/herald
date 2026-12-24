@@ -1,18 +1,9 @@
-/**
- * Dashboard Page Object
- *
- * Encapsulates dashboard page operations including stats cards,
- * auth trend chart, quick navigation, and error state handling.
- *
- */
-
 import { Page, Locator, expect } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { BasePage } from './base-page'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
 export class DashboardPage extends BasePage {
-  // Page-level locators
   readonly heading: Locator
   readonly statsRow: Locator
   readonly totalUsersCard: Locator
@@ -58,10 +49,6 @@ export class DashboardPage extends BasePage {
     ).toBeVisible()
   }
 
-  /**
-   * Extract numeric value from a stats card by its data-testid.
-   * Finds the card, reads its text content, and parses the first number found.
-   */
   async getStatsValue(cardTestId: string): Promise<number> {
     const card = this.page.locator(`[data-testid="${cardTestId}"]`)
     await expect(card).toBeVisible()
@@ -84,11 +71,7 @@ export class DashboardPage extends BasePage {
     return text.includes('No data')
   }
 
-  /**
-   * Follow the "view all" link of a recent-activity card into its management
-   * page (the 6-card QuickNav this page used to render was replaced by these
-   * cards; each one is hidden when the admin lacks its permission).
-   */
+  // Recent cards replaced the old QuickNav; each is hidden when the admin lacks its permission
   async clickRecentCardViewAll(card: Locator): Promise<void> {
     await this.smartClick(card.getByRole('link'))
   }

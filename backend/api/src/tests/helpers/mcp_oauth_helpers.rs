@@ -1,16 +1,5 @@
-// =============================================================================
-// MCP OAuth Test Helpers
-// =============================================================================
-//
-// Drives the full browser-authorized MCP credential chain over the real HTTP
-// routes: authorize (RFC 8707 resource + PKCE + MCP scopes) -> password login
-// -> authorization-code exchange. Every step asserts its wire shape (302
-// login redirect, `ac_` code prefix, snake_case token fields, no-store
-// headers) so a contract drift in any hop fails inside the helper with a
-// precise message instead of surfacing later as an opaque 401.
-//
-// User Story: docs/user-stories/integration/mcp-server.md (US-MCP-001)
-// =============================================================================
+// Drives the full MCP chain over real routes; every hop asserts its wire
+// shape so contract drift fails here, not as an opaque 401. US-MCP-001
 
 #![allow(dead_code)]
 
@@ -25,7 +14,6 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-/// The built-in public MCP client, seeded per realm.
 pub const MCP_CLIENT_ID: &str = "herald-mcp";
 
 /// All four self-face MCP scopes, in the server's stable (sorted) wire order.
@@ -35,11 +23,9 @@ pub const MCP_ALL_SCOPES: &str =
 /// The minimal default scope authorize grants when none is requested.
 pub const MCP_PROFILE_SCOPE: &str = "mcp:profile:read";
 
-/// A loopback callback on the localhost template (port is arbitrary for
-/// authorize; the token exchange repeats the exact same URI).
+/// The token exchange must repeat this exact same URI.
 const MCP_TEST_REDIRECT_URI: &str = "http://localhost:34567/callback";
 
-/// Tokens obtained from one completed MCP authorization chain.
 pub struct McpTokenSet {
     pub access_token: String,
     pub refresh_token: String,
@@ -47,10 +33,8 @@ pub struct McpTokenSet {
     pub scope: String,
 }
 
-/// The realm's canonical MCP resource URI. Derived from the configured
-/// `public_base_url` — the same source the middleware uses — never from the
-/// ephemeral listener a test happens to connect through, because audience
-/// validation only ever sees the configured canonical.
+/// Derived from configured `public_base_url` — audience validation only ever
+/// sees the configured canonical, never the ephemeral test listener.
 pub fn mcp_canonical_resource(ctx: &SchemaTestContext, realm_id: &str) -> String {
     let origin = ctx._app_state.public_base_url.trim_end_matches('/');
     format!("{origin}/mcp/{realm_id}")
@@ -62,15 +46,13 @@ pub fn mcp_prm_url(ctx: &SchemaTestContext, realm_id: &str) -> String {
     format!("{origin}/.well-known/oauth-protected-resource/mcp/{realm_id}")
 }
 
-/// Render a scope set exactly as the token endpoint does: sorted, space-joined.
 pub fn sorted_scope_wire(scope: &str) -> String {
     let mut tokens: Vec<&str> = scope.split_whitespace().collect();
     tokens.sort_unstable();
     tokens.join(" ")
 }
 
-/// The expected token-response scope for an authorize `scope` parameter:
-/// absent defaults to the profile-read minimum (the server-side rule).
+/// An absent authorize `scope` defaults to the profile-read minimum.
 pub fn expected_granted_scope(authorize_scope: Option<&str>) -> String {
     match authorize_scope {
         None => MCP_PROFILE_SCOPE.to_string(),
@@ -78,8 +60,6 @@ pub fn expected_granted_scope(authorize_scope: Option<&str>) -> String {
     }
 }
 
-/// Run the full MCP authorization chain for an existing user:
-/// authorize -> login -> code -> token. Asserts each hop's contract shape.
 pub async fn obtain_mcp_tokens(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -87,11 +67,8 @@ pub async fn obtain_mcp_tokens(
     password: &str,
     scope: Option<&str>,
 ) -> McpTokenSet {
-    // The schema-test template realm predates migration 0011's seed loop
-    // (test-db migrates before the template realm exists), so the built-in
-    // MCP client must be ensured before this chain can authorize — and it
-    // seeds DISABLED by default, so the admin opt-in enable is part of the
-    // precondition for every browser-authorized MCP chain.
+    // The template realm predates migration 0011's seed loop, and the MCP
+    // client seeds DISABLED — the enable here is a precondition of the chain.
     crate::tests::helpers::oauth_pkce_helpers::ensure_mcp_client_enabled(ctx).await;
     let resource = mcp_canonical_resource(ctx, realm_id);
     let redirect_uri = MCP_TEST_REDIRECT_URI;
@@ -99,8 +76,6 @@ pub async fn obtain_mcp_tokens(
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
 
-    // Authorize: MCP requires the canonical resource; success is a 302 to the
-    // realm login page carrying the OAuth client parameters.
     let mut query = format!(
         "/api/oauth/{realm_id}/authorize?client_id={client_id}&redirect_uri={redirect_uri}&state={state}&response_type=code&code_challenge={code_challenge}&code_challenge_method=S256",
         client_id = urlencoding::encode(MCP_CLIENT_ID),
@@ -142,8 +117,8 @@ pub async fn obtain_mcp_tokens(
         "authorize must hand the OAuth context to the consent page, got: {location}"
     );
 
-    // Login with the OAuth context; the pending server-side state (never the
-    // login form) supplies the resource/scope the code will be bound to.
+    // The pending server-side state (never the login form) supplies the
+    // resource/scope the code will be bound to.
     let login_response = ctx
         .create_unified_test_router()
         .oneshot(
@@ -194,8 +169,6 @@ pub async fn obtain_mcp_tokens(
         "authorization codes use the ac_ prefix, got: {code}"
     );
 
-    // Token exchange: JSON body, snake_case fields, resource repeated. The
-    // response must carry the MCP scope wire form and no-store cache headers.
     let token_response = ctx
         .create_unified_test_router()
         .oneshot(
@@ -277,8 +250,7 @@ pub async fn obtain_mcp_tokens(
     }
 }
 
-/// POST the standard MCP refresh grant (the only rotation path for MCP
-/// families). `scope` is optional: absent inherits, explicit must equal.
+/// The only rotation path for MCP families; `scope` absent inherits, explicit must equal.
 pub async fn mcp_refresh_request(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -310,8 +282,7 @@ pub async fn mcp_refresh_request(
         .unwrap()
 }
 
-/// POST the browser refresh endpoint with an arbitrary refresh token — used
-/// to prove MCP refresh tokens are rejected there without being consumed.
+/// Proves MCP refresh tokens are rejected here without being consumed.
 pub async fn browser_refresh_request(
     ctx: &SchemaTestContext,
     refresh_token: &str,

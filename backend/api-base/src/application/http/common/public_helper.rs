@@ -1,8 +1,3 @@
-// Public realm configuration helpers
-//
-// This module provides read-only helper functions for public/unauthenticated endpoints
-// that need to query realm configuration without authentication or policy checks.
-
 use crate::application::http::server::api_entities::ApiError;
 use crate::application::http::state::AppState;
 use sqlx::PgPool;
@@ -11,11 +6,8 @@ fn public_config_query_error(message: &'static str) -> ApiError {
     ApiError::internal(message)
 }
 
-/// Normalize a request/published host for custom-domain lookup.
-///
-/// The publish path stores lowercase hostnames without a trailing dot. Read
-/// paths apply the same canonicalization so `Login.Example.COM.` resolves to
-/// the stored `login.example.com` row.
+/// Publish path stores lowercase hostnames without a trailing dot; read paths apply the same
+/// canonicalization so `Login.Example.COM.` resolves to the stored row.
 pub fn normalize_custom_domain_host(host: &str) -> Option<String> {
     let host = host.trim().to_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host);
@@ -26,11 +18,8 @@ pub fn normalize_custom_domain_host(host: &str) -> Option<String> {
     }
 }
 
-/// Whether the realm row exists. The single existence probe shared by the
-/// unauthenticated discovery/protocol faces — a realm-semantics change
-/// (soft delete, cache) lands here once instead of per-face copies that
-/// would drift. Distinguishes "no such realm" from infrastructure failure;
-/// callers decide which to render as 404 vs 5xx.
+/// Single realm-existence probe shared by the unauthenticated discovery/protocol faces (so a
+/// realm-semantics change lands once); distinguishes "no such realm" from infrastructure failure.
 pub async fn realm_exists(pool: &PgPool, realm_id: &str) -> Result<bool, sqlx::Error> {
     let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM realm WHERE id = $1")
         .bind(realm_id)
@@ -39,12 +28,8 @@ pub async fn realm_exists(pool: &PgPool, realm_id: &str) -> Result<bool, sqlx::E
     Ok(exists.is_some())
 }
 
-/// Build the public web base for a realm and whether realm path prefix is
-/// required in user-facing URLs.
-///
-/// Realms with a published custom domain use `https://{hostname}` and no
-/// `/{realmId}` prefix. Realms without one continue to use
-/// `{public_base_url}/{realmId}` for backward compatibility.
+/// Realms with a published custom domain use `https://{hostname}` with no `/{realmId}` prefix;
+/// realms without one keep `{public_base_url}/{realmId}`.
 pub async fn realm_public_url_parts(
     state: &AppState,
     realm_id: &str,
@@ -77,7 +62,6 @@ pub async fn realm_public_url_parts(
     }
 }
 
-/// Build a user-facing absolute URL for a realm-relative frontend path.
 pub async fn realm_public_url(
     state: &AppState,
     realm_id: &str,
@@ -94,21 +78,7 @@ pub async fn realm_public_url(
     }
 }
 
-/// Query a single config value from realm_config table
-///
-/// This is a lightweight helper for public endpoints that don't require authentication.
-/// For authenticated endpoints, use RealmConfigService instead.
-///
-/// # Arguments
-///
-/// * `pool` - Database connection pool
-/// * `realm_id` - The realm ID
-/// * `config_type` - The config type (e.g., "registration", "turnstile")
-/// * `config_key` - The config key (e.g., "enabled", "secret_key")
-///
-/// # Returns
-///
-/// The config value if found and enabled, None otherwise
+/// Lightweight config read for unauthenticated endpoints; authenticated paths use RealmConfigService.
 pub async fn query_config_value(
     pool: &PgPool,
     realm_id: &str,
@@ -138,20 +108,6 @@ pub async fn query_config_value(
     Ok(value.map(|(v,)| v))
 }
 
-/// Query a single config value with metadata from realm_config table
-///
-/// This is a lightweight helper for public endpoints that need both value and metadata.
-///
-/// # Arguments
-///
-/// * `pool` - Database connection pool
-/// * `realm_id` - The realm ID
-/// * `config_type` - The config type (e.g., "turnstile")
-/// * `config_key` - The config key (e.g., "secret_key")
-///
-/// # Returns
-///
-/// The config value and metadata if found and enabled, None otherwise
 pub async fn query_config_with_metadata(
     pool: &PgPool,
     realm_id: &str,
@@ -181,10 +137,6 @@ pub async fn query_config_with_metadata(
     Ok(row)
 }
 
-/// Parse a string value into a boolean
-///
-/// Supports: true/false, 1/0, yes/no (case-insensitive).
-/// Returns None for unrecognized values.
 pub fn parse_bool(value: &str) -> Option<bool> {
     match value.to_lowercase().as_str() {
         "true" | "1" | "yes" => Some(true),

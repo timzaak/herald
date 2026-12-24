@@ -3,13 +3,8 @@ import { isValidCurrencyCode, normalizeCurrencyCode } from '@/lib/currency-utils
 import { groupByCurrency, groupByEntitlement, isCurrencySwitchable } from '../currency-utils'
 import { makePurchaseOption as makeOption } from '@/test/fixtures/purchase-option'
 
-// Contracts for the currency-selection helpers. The load-bearing rules:
-//   - Stripe-synced catalog rows carry lowercase codes ("usd") — grouping
-//     must be case-insensitive and normalized to uppercase.
-//   - Only all-Stripe multi-currency entitlements get a currency switcher;
-//     store-priced providers and single-currency products degrade.
-//   - There is no default currency: the user explicitly picks one before
-//     price rows show (a single currency is the only choice).
+// Stripe-synced rows carry lowercase codes ("usd"): grouping is case-insensitive,
+// switcher only for all-Stripe multi-currency, no default currency.
 
 describe('isValidCurrencyCode', () => {
   it.each(['USD', 'EUR', 'CNY'])('accepts a real uppercase ISO code (%s)', (code) => {
@@ -50,8 +45,7 @@ describe('groupByCurrency', () => {
       makeOption({ mappingId: 'm-2', currency: 'USD', billingPeriod: 'year' }),
     ])
 
-    // One group with both rows: a "usd" + "USD" split would render two
-    // switcher segments for the same currency.
+    // A "usd" + "USD" split would render two switcher segments for the same currency.
     expect(groups).toHaveLength(1)
     expect(groups[0].currency).toBe('USD')
     expect(groups[0].options.map((o) => o.mappingId)).toEqual(['m-1', 'm-2'])

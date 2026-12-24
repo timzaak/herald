@@ -140,9 +140,7 @@ describe('Sidebar navigation', () => {
   })
 
   it('exposes each expanded group submenu container for tour anchor detection', async () => {
-    // The onboarding tour reads a group's open state from this container
-    // (sidebar-menu-X header ↔ sidebar-submenu-X container) so it can expand
-    // a collapsed group without ever toggling an open one shut.
+    // The onboarding tour reads group open state here (sidebar-menu-X ↔ sidebar-submenu-X).
     currentPath = '/manage/billing?page=0&pageSize=20&status=all'
     const user = userEvent.setup()
     render(
@@ -157,9 +155,7 @@ describe('Sidebar navigation', () => {
   })
 
   it('shows the deployed version and a link to the upstream GitHub repository', () => {
-    // Operators use the footer version to compare their deployment against
-    // upstream releases, so it must track package.json (what release.py bumps)
-    // rather than a hand-maintained string.
+    // Footer version tracks package.json (what release.py bumps), not a hand-maintained string.
     render(
       <LocaleProvider>
         <Sidebar />
@@ -167,13 +163,11 @@ describe('Sidebar navigation', () => {
     )
 
     expect(screen.getByTestId('sidebar-version')).toHaveTextContent(`v${APP_VERSION}`)
-    // Guard against a broken package.json import silently rendering "vundefined".
     expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
 
     const githubLink = screen.getByTestId('sidebar-github-link')
     expect(githubLink).toHaveAttribute('href', GITHUB_REPO_URL)
-    // The link leaves the console, so it must open a new tab instead of
-    // navigating the admin session away.
+    // The link leaves the console — open a new tab, never navigate the admin session away.
     expect(githubLink).toHaveAttribute('target', '_blank')
     expect(githubLink).toHaveAttribute('rel', 'noopener noreferrer')
   })

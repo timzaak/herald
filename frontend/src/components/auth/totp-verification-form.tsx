@@ -109,9 +109,7 @@ export function TotpVerificationForm({
           ...(data.agreements ? { agreements: data.agreements } : {}),
         })
       )
-      // The SDK applies the token set itself on the success branch and throws
-      // on HTTP errors; map the discriminated result back to the legacy branch
-      // shape the route consumes (`completeLoginAfterTotp`).
+      // SDK applies the token set itself; map the multi-branch result to the legacy shape.
       return mapLoginResultToResponse(result) as unknown as VerifyTotpResponse
     },
     onSuccess: (data) => {

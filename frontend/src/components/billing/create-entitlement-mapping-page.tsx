@@ -44,17 +44,11 @@ import { m } from '@/paraglide/messages'
 
 interface CreateEntitlementMappingPageProps {
   realmId: string
-  /** Whether the caller may edit credit-strategy fields (points.manage). */
   canManagePoints: boolean
   canManageRoles: boolean
 }
 
-/**
- * Shared label + required marker + field-error scaffolding for the form's
- * standard fields. The form drives its inputs with local `useState` (not a
- * tanstack form instance), so it can't reuse the shared `TextField`/`PasswordField`
- * wrappers — this local wrapper centralizes the markup those fields repeat.
- */
+/** Local field scaffolding; the useState-driven form can't reuse the shared field wrappers. */
 function Field({
   label,
   htmlFor,
@@ -84,20 +78,6 @@ function Field({
   )
 }
 
-/**
- * Full-page form that hand-builds a single entitlement mapping and POSTs it
- * via `useCreateEntitlementMapping`. Sits at
- * /manage/billing/entitlement-mappings/new (replacing the former create
- * dialog — the provider-conditional fields plus the role multiselect and the
- * points-rule editor outgrew a dialog shell). On success it navigates back
- * to the mappings list (the mutation already invalidates
- * `['entitlement-mappings']` so the list refreshes).
- *
- * - 409 → `billing.create_mapping_duplicate` ("product id already exists").
- * - 23514 / non-4xx → `billing.create_mapping_config_error`
- *   ("configuration error"; DB CHECK / server defense).
- * - other (incl. 400/401/403) → generic toast owned by the mutation.
- */
 export function CreateEntitlementMappingPage({
   realmId,
   canManagePoints,
@@ -125,8 +105,7 @@ export function CreateEntitlementMappingPage({
   const isRecurring = values.billingType === 'recurring'
   const isOneTime = values.billingType === 'one_time'
   const isNonRenewing = values.billingType === 'non_renewing'
-  // Provider-scoped form rules (single decision points in billing-constants):
-  // WeChat prices by hand (no hosted catalog) and cannot be recurring.
+  // Provider-scoped rules: WeChat prices by hand (no catalog) and cannot be recurring.
   const isWechat = providerRequiresManualPrice(values.paymentProvider)
   const showExternalPriceId = providerShowsExternalPriceId(values.paymentProvider)
   const canBeRecurring = providerAllowsRecurringBilling(values.paymentProvider)
@@ -136,7 +115,6 @@ export function CreateEntitlementMappingPage({
     next: CreateEntitlementMappingFormData[K]
   ) => {
     setValues((prev) => ({ ...prev, [key]: next }))
-    // Clear a field-level error as soon as the field is edited.
     setFieldErrors((prev) => {
       if (!prev[key as string]) return prev
       const { [key as string]: _removed, ...rest } = prev
@@ -144,9 +122,7 @@ export function CreateEntitlementMappingPage({
     })
   }
 
-  // Switching provider invalidates provider-scoped selections: recurring is
-  // unreachable for WeChat (no auto-renewal), and a stale manual price must
-  // not silently ride along to a catalog provider.
+  // Provider switch invalidates provider-scoped selections (recurring, stale manual price).
   const updateProvider = (provider: string) => {
     setValues((prev) => ({
       ...prev,
@@ -180,15 +156,10 @@ export function CreateEntitlementMappingPage({
       externalProductId: v.externalProductId,
       entitlementKey: v.entitlementKey,
       billingType: v.billingType as 'recurring' | 'one_time' | 'non_renewing',
-      // externalPriceId: optional; only catalog providers (Stripe/Creem) show it.
       externalPriceId: v.externalPriceId ? v.externalPriceId : null,
       billingPeriod: isRecurring ? (v.billingPeriod ?? null) : null,
       serviceDurationDays: isNonRenewing ? (v.serviceDurationDays ?? null) : null,
-      // Manual WeChat price: the schema's superRefine guarantees a valid
-      // major-unit price string and currency here; convert to integer minor
-      // units for the API. No fallback — if the guarantee ever breaks, the
-      // omitted field fails loud at the backend instead of silently writing
-      // a wrong price.
+      // Schema superRefine guarantees valid price/currency here; no fallback — a broken guarantee fails loud at the backend.
       ...(isWechat ? { price: majorUnitsToMinor(v.priceYuan)!, currency: v.currency! } : {}),
       ...(canManagePoints ? { pointRules: v.pointRules } : {}),
       grantedRoleIds: canManageRoles ? v.grantedRoleIds : [],
@@ -204,23 +175,20 @@ export function CreateEntitlementMappingPage({
         })
       },
       onError: (error) => {
-        // 409 duplicate: the only fix is editing the inputs (provider/product/
-        // price), so surface on the externalProductId field AND as a toast.
+        // 409 duplicate: the only fix is editing the inputs; surface inline + toast.
         if (isCreateMappingDuplicateError(error)) {
           const msg = m['billing.create_mapping_duplicate']()
           setSubmitError(msg)
           toast.error(msg)
           return
         }
-        // 23514 / non-4xx: DB CHECK / server defense — a configuration error,
         if (isCreateMappingConfigError(error)) {
           const msg = m['billing.create_mapping_config_error']()
           setSubmitError(msg)
           toast.error(msg)
           return
         }
-        // Other errors (400 validation, 401/403 authz) are toasted by the
-        // mutation's generic onError. Surface inline too for visibility.
+        // Other errors are toasted by the mutation's generic onError; inline too for visibility.
         setSubmitError(m['billing.create_mapping_failed']())
       },
     })
@@ -297,9 +265,7 @@ export function CreateEntitlementMappingPage({
               </p>
             </Field>
 
-            {/* External Price ID — catalog providers only (Stripe/Creem take it
-                from their dashboard; IAP store ids and WeChat's self-defined
-                product ids have no price-id counterpart). */}
+            {/* Catalog providers only (Stripe/Creem); IAP/WeChat ids have no price-id counterpart. */}
             {showExternalPriceId && (
               <Field
                 label={m['billing.create_mapping_external_price_id']()}

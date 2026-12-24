@@ -1,7 +1,3 @@
-// PostgreSQL Repository for Client API Keys
-//
-// This module provides database operations for client API keys using Sea-ORM.
-
 use chrono::{DateTime, Utc};
 use herald_domain::client_api_keys::entities::ClientApiKey;
 use herald_entity::client_api_key;
@@ -12,7 +8,6 @@ use sea_orm::{
 use std::sync::Arc;
 use thiserror::Error;
 
-/// Error type for client API key repository operations
 #[derive(Debug, Error)]
 pub enum ClientApiKeyRepositoryError {
     #[error("Database error: {0}")]
@@ -25,46 +20,15 @@ pub enum ClientApiKeyRepositoryError {
     AlreadyExists(String),
 }
 
-/// PostgreSQL repository for client API keys
-///
-/// Provides CRUD operations and specialized queries for API key management.
-///
-/// # Example
-/// ```rust,no_run
-/// use herald_core::infrastructure::client_api_keys::postgres_repository::ClientApiKeyRepository;
-///
-/// let repo = ClientApiKeyRepository::new(db.clone());
-///
-/// // Create API key
-/// let api_key = repo.create(&api_key).await?;
-///
-/// // Find by hash (authentication)
-/// let found = repo.find_by_hash(&hash).await?;
-///
-/// // Update usage stats
-/// repo.update_usage_stats(&api_key.id, Utc::now()).await?;
-/// ```
 pub struct ClientApiKeyRepository {
     db: Arc<DatabaseConnection>,
 }
 
 impl ClientApiKeyRepository {
-    /// Create a new repository instance
-    ///
-    /// # Arguments
-    /// * `db` - Database connection
     pub fn new(db: Arc<DatabaseConnection>) -> Self {
         Self { db }
     }
 
-    /// Create a new API key
-    ///
-    /// # Arguments
-    /// * `api_key` - The API key entity to create
-    ///
-    /// # Returns
-    /// * `Ok(created_api_key)` if successful
-    /// * `Err(ClientApiKeyRepositoryError)` if creation fails
     pub async fn create(
         &self,
         api_key: &ClientApiKey,
@@ -86,15 +50,6 @@ impl ClientApiKeyRepository {
         Ok(Self::model_to_entity(inserted))
     }
 
-    /// Find API key by ID
-    ///
-    /// # Arguments
-    /// * `id` - The API key ID
-    ///
-    /// # Returns
-    /// * `Ok(Some(api_key))` if found
-    /// * `Ok(None)` if not found
-    /// * `Err(ClientApiKeyRepositoryError)` if query fails
     pub async fn find_by_id(
         &self,
         id: &str,
@@ -106,21 +61,7 @@ impl ClientApiKeyRepository {
         Ok(result.map(Self::model_to_entity))
     }
 
-    /// Find API key by hash (used for authentication)
-    ///
-    /// This is an O(1) query that uses the hash as a direct lookup key.
-    ///
-    /// # Arguments
-    /// * `hash` - The API key hash
-    ///
-    /// # Returns
-    /// * `Ok(Some(api_key))` if found
-    /// * `Ok(None)` if not found
-    /// * `Err(ClientApiKeyRepositoryError)` if query fails
-    ///
-    /// # Performance Note
-    /// With SHA-256 hashing and deterministic salt, we can perform O(1)
-    /// database lookups using the hash column as an indexed key.
+    /// O(1) indexed lookup by hash (deterministic salt enables this).
     pub async fn find_by_hash(
         &self,
         hash: &str,
@@ -133,16 +74,6 @@ impl ClientApiKeyRepository {
         Ok(result.map(Self::model_to_entity))
     }
 
-    /// List API keys for a realm
-    ///
-    /// # Arguments
-    /// * `realm_id` - The realm ID
-    /// * `offset` - Pagination offset
-    /// * `limit` - Maximum number of results
-    ///
-    /// # Returns
-    /// * `Ok(api_keys)` - List of API keys
-    /// * `Err(ClientApiKeyRepositoryError)` if query fails
     pub async fn list(
         &self,
         realm_id: &str,
@@ -159,20 +90,8 @@ impl ClientApiKeyRepository {
         Ok(results.into_iter().map(Self::model_to_entity).collect())
     }
 
-    /// Update last-used timestamp (called asynchronously after successful auth).
-    ///
-    /// Throttled: the row is written only when `last_used_at` is null or older than
-    /// one minute, so a key authenticating at high frequency causes at most one DB
-    /// write per minute instead of one write per request.
-    ///
-    /// # Arguments
-    /// * `id` - The API key ID
-    /// * `last_used_at` - Timestamp of the current usage
-    ///
-    /// # Returns
-    /// * `Ok(())` always — `rows_affected == 0` means throttled (last_used_at fresh
-    ///   within the last minute) or key absent; the fire-and-forget caller does not
-    ///   distinguish these.
+    /// Throttled write: at most one DB write per minute per key; `Ok(())` always
+    /// (`rows_affected == 0` = throttled or key absent; caller is fire-and-forget).
     pub async fn update_usage_stats(
         &self,
         id: &str,
@@ -180,9 +99,6 @@ impl ClientApiKeyRepository {
     ) -> Result<(), ClientApiKeyRepositoryError> {
         use sea_orm::sea_query::Expr;
 
-        // Throttled conditional UPDATE.
-        // SQL: UPDATE client_api_key SET last_used_at = $1
-        //      WHERE id = $2 AND (last_used_at IS NULL OR last_used_at < $3)
         let threshold = last_used_at
             .checked_sub_signed(chrono::Duration::minutes(1))
             .expect("1-minute lookback fits the DateTime range");
@@ -203,15 +119,6 @@ impl ClientApiKeyRepository {
         Ok(())
     }
 
-    /// Enable or disable an API key
-    ///
-    /// # Arguments
-    /// * `id` - The API key ID
-    /// * `enabled` - Whether to enable or disable
-    ///
-    /// # Returns
-    /// * `Ok(())` if successful
-    /// * `Err(ClientApiKeyRepositoryError)` if update fails
     pub async fn update_enabled(
         &self,
         id: &str,
@@ -230,14 +137,6 @@ impl ClientApiKeyRepository {
         Ok(())
     }
 
-    /// Count API keys for a realm
-    ///
-    /// # Arguments
-    /// * `realm_id` - The realm ID
-    ///
-    /// # Returns
-    /// * `Ok(count)` - Number of API keys in the realm
-    /// * `Err(ClientApiKeyRepositoryError)` if query fails
     pub async fn count(&self, realm_id: &str) -> Result<u64, ClientApiKeyRepositoryError> {
         let count = client_api_key::Entity::find()
             .filter(client_api_key::Column::RealmId.eq(realm_id))
@@ -247,17 +146,7 @@ impl ClientApiKeyRepository {
         Ok(count)
     }
 
-    /// Update an API key's mutable fields
-    ///
-    /// Updates name, enabled, expires_at, and api_key_hash (for rotation).
-    /// Returns the updated entity.
-    ///
-    /// # Arguments
-    /// * `api_key` - The updated API key entity (id must match an existing record)
-    ///
-    /// # Returns
-    /// * `Ok(updated_api_key)` if successful
-    /// * `Err(ClientApiKeyRepositoryError)` if update fails
+    /// Updates name, enabled, expires_at, and api_key_hash (rotation).
     pub async fn update(
         &self,
         api_key: &ClientApiKey,
@@ -277,14 +166,6 @@ impl ClientApiKeyRepository {
         Ok(Self::model_to_entity(updated))
     }
 
-    /// Delete an API key
-    ///
-    /// # Arguments
-    /// * `id` - The API key ID
-    ///
-    /// # Returns
-    /// * `Ok(())` if successful
-    /// * `Err(ClientApiKeyRepositoryError)` if deletion fails
     pub async fn delete(&self, id: &str) -> Result<(), ClientApiKeyRepositoryError> {
         client_api_key::Entity::delete_by_id(id.to_string())
             .exec(self.db.as_ref())
@@ -293,23 +174,7 @@ impl ClientApiKeyRepository {
         Ok(())
     }
 
-    /// List hot keys (most recently used) for cache warmup
-    ///
-    /// # Arguments
-    /// * `limit` - Maximum number of results
-    ///
-    /// # Returns
-    /// * `Ok(api_keys)` - List of most recently used API keys
-    /// * `Err(ClientApiKeyRepositoryError)` if query fails
-    ///
-    /// # Note
-    /// This is used during application startup to warm up the cache:
-    /// ```rust,no_run
-    /// let hot_keys = repo.list_hot_keys(100).await?;
-    /// for key in hot_keys {
-    ///     cache.set(&key.api_key_hash, &key, 300).await?;
-    /// }
-    /// ```
+    /// Most recently used keys, for startup cache warmup.
     pub async fn list_hot_keys(
         &self,
         limit: u64,
@@ -323,7 +188,6 @@ impl ClientApiKeyRepository {
         Ok(results.into_iter().map(Self::model_to_entity).collect())
     }
 
-    /// Convert Sea-ORM model to domain entity
     fn model_to_entity(model: client_api_key::Model) -> ClientApiKey {
         ClientApiKey {
             id: model.id,

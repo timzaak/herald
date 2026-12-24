@@ -6,9 +6,6 @@
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
 
-// Herald API Points Module
-// Points, wallets, transactions, registration rules
-
 pub mod auth_middleware;
 pub mod grant;
 pub mod internal_quota;

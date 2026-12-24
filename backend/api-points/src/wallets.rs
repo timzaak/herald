@@ -217,13 +217,9 @@ async fn group_wallets_by_bucket(
             Some(id) => std::slice::from_ref(id),
             None => &[],
         };
-        // The two repository reads share the predicate and bucket scope, so
-        // they are issued concurrently. Error policies stay per read: the
-        // balance is best-effort (`.unwrap_or_default()`), while an expiry
-        // failure is surfaced — the expiry view is the point of this field
-        // and silently dropping it would reintroduce the "no backend supply
-        // for 即将过期" gap invisibly. Same fail-loud policy as
-        // `compute_bucket_window_view` below.
+        // Independent reads issued concurrently; balance is best-effort but an
+        // expiry failure is surfaced (silently dropping it would reintroduce
+        // the missing 即将过期 supply).
         let (derived, next_expiry) = {
             let balance_fut = state.points_repository.compute_available_balance(
                 realm_id,
@@ -358,14 +354,9 @@ pub async fn list_wallets(
         .await
     {
         Ok(paginated) => {
-            // We discard the PageResponse shape here because the bucket-grouped
-            // view is the contract. Pagination of the
-            // underlying wallet rows is still honoured by the repository; the
-            // grouping collapses the visible page.
-            // Enrich each bucket row with directory `name` / `enabled`. Loaded
-            // once for the realm (not per row) to avoid N+1. Failures degrade
-            // gracefully: rows keep `name`/`enabled` unset rather than 500ing
-            // the balance view (the directory is a display-only enrichment).
+            // Bucket-grouped view is the contract (repository pagination still
+            // applies underneath). Directory name/enabled loaded once per realm
+            // (no N+1); failures degrade — display-only enrichment.
             let bucket_dir = load_bucket_dir(&state, &realm_id).await;
             let (items, cross_bucket_total) =
                 group_wallets_by_bucket(&state, &realm_id, paginated.data, &bucket_dir).await?;
@@ -465,11 +456,8 @@ pub async fn get_wallet(
         .await
     {
         Ok(account) => {
-            // Derived SUM — same predicate as consumption, so
-            // future-effective pre-grant rows are excluded and the visible
-            // balance never leaks un-granted periods. Empty bucket_ids ⟺
-            // aggregate across all the user's buckets (matches the user-total
-            // view returned by get_wallet).
+            // Same predicate as consumption: future-effective rows excluded; empty
+            // bucket_ids = aggregate across all the user's buckets.
             let now = chrono::Utc::now();
             // Derived SUM plus the earliest upcoming pool expiry across the
             // same user-total scope (empty bucket_ids ⟺ all the user's

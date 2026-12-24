@@ -36,23 +36,12 @@ vi.mock('@/lib/realm-routing', async (importOriginal) => {
 })
 
 /**
- * Full-route-tree regression for manage pages shared by BOTH route forms:
- * each page component backs /$realmId/manage/... and the prefix-less mirror
- * /manage/.... Production 0.6.0 showed `/manage/users?email=...` (mirror)
- * coming up unfiltered with a blank search box while the realm-prefixed
- * form filtered correctly — a page-bound Route.useNavigate() hopped mirror
- * visitors across route matches. The realms page carried the same navigate
- * bug (plus a search box that never followed URL changes). The suite boots
- * the REAL route tree (root loader included; only the network auth
- * bootstrap is stubbed) and asserts the user-visible contract on both
- * pages: the search box backfills from the URL, the API request carries
- * the filter, and filter edits stay on the current route match.
- *
- * The statistics page extends the same URL-source-of-truth contract to its
- * view params (tab=payment|points, days=7|30): a fresh boot from the URL —
- * which is exactly what a browser refresh does — must rebuild the selected
- * tab and window, and control edits must patch the current match without
- * dropping the other param.
+ * Full-route-tree regression for manage pages shared by BOTH route forms
+ * (/$realmId/manage/... and the prefix-less /manage/... mirror): the search
+ * box backfills from the URL, the API request carries the filter, and edits
+ * stay on the current match (0.6.0 shipped a page-bound navigate that hopped
+ * mirror visitors across matches). Statistics extends the URL-source-of-truth
+ * contract to tab/days view params across a fresh boot.
  */
 
 // The root loader's real initializeAuth drives the herald SDK (refresh

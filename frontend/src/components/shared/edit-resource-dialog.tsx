@@ -64,7 +64,6 @@ export function EditResourceDialog<TData, TResponse = unknown>({
     },
   })
 
-  // Update form values when resource changes
   useEffect(() => {
     if (currentValues) {
       form.reset(currentValues)

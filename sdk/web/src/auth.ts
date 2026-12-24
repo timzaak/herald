@@ -1,10 +1,7 @@
 /**
- * Authentication orchestration (DEC-js-sdk-008 / DEC-js-sdk-010).
- *
- * Each method calls a generated op through the per-instance transport client
- * (auto Bearer + silent refresh), maps the result to SDK public types, and
- * updates the session/token state. Login-family methods normalize the
- * multi-branch 200 into the `LoginResult` discriminated union.
+ * Authentication orchestration (DEC-js-sdk-008 / DEC-js-sdk-010): each method
+ * calls a generated op through the per-instance transport (auto Bearer + silent
+ * refresh) and normalizes login-family responses into `LoginResult`.
  */
 
 import {
@@ -43,14 +40,11 @@ import type {
 } from './types'
 import type { AssertionResultJSON } from './webauthn'
 
-// --- public payloads ---
-
 export interface RegisterPayload {
   email: string
   password: string
   /** Deprecated: ignored by the backend. Use `nickname` instead. */
   username?: string
-  /** Registration nickname, persisted as the user's profile row. */
   nickname?: string
   turnstileToken?: string
 }
@@ -74,10 +68,8 @@ export interface LoginPayload {
   agreements?: ConsentAgreement[]
   /**
    * Optional OAuth context for host apps that drive an authorization-code flow
-   * themselves (e.g. Herald's own frontend with PKCE). When present the backend
-   * answers with `redirectTo`, surfaced as `{ kind: 'oauth-redirect' }`; the SDK
-   * does NOT perform the token exchange (DEC-js-sdk-008 — that stays with the
-   * caller).
+   * themselves: the backend answers with `redirectTo` (`kind: 'oauth-redirect'`);
+   * the SDK does NOT perform the token exchange (DEC-js-sdk-008).
    */
   oauthClientId?: string
   redirectUri?: string
@@ -109,10 +101,9 @@ export interface PasskeyLoginBeginPayload {
   tempToken?: string
   turnstileToken?: string
   /**
-   * Optional OAuth context for host apps driving an authorization-code flow
-   * (first-party passkey logins from an OAuth-linked login page). Passkey
-   * verify then answers with `redirectTo` (kind: 'oauth-redirect'); the SDK
-   * does NOT perform the exchange (DEC-js-sdk-008).
+   * Optional OAuth context for host apps driving an authorization-code flow;
+   * passkey verify answers with `redirectTo` and the SDK does NOT perform the
+   * exchange (DEC-js-sdk-008).
    */
   oauth?: {
     clientId: string
@@ -154,8 +145,6 @@ export interface SmsOtpVerifyPayload {
   code: string
   turnstileToken?: string
 }
-
-// --- internal helpers ---
 
 export interface AuthDeps {
   realmId: string
@@ -218,8 +207,7 @@ function filterSecondFactors(arr: unknown): SecondFactor[] {
 }
 
 /**
- * Discriminate a multi-branch login 200 body (DEC-js-sdk-010) into a
- * `LoginResult`. Success also stores the token set + emits `authenticated`.
+ * Discriminate a multi-branch login 200 body into a `LoginResult` (DEC-js-sdk-010).
  */
 function toLoginResult(body: unknown, deps: AuthDeps): LoginResult {
   const b = (body ?? null) as Record<string, unknown> | null
@@ -248,8 +236,6 @@ function toLoginResult(body: unknown, deps: AuthDeps): LoginResult {
   }
   throw new HeraldError({ kind: 'api', message: 'Unrecognized login response shape.' })
 }
-
-// --- factory ---
 
 export function createAuth(deps: AuthDeps) {
   const { realmId, client } = deps
@@ -325,10 +311,8 @@ export function createAuth(deps: AuthDeps) {
     },
 
     /**
-     * Corporate-directory (LDAP) login. Mirrors `login()`: the directory
-     * credentials are verified server-side (search-then-bind) and the 200 body
-     * is normalized through the same `toLoginResult` multi-branch handling
-     * (success tokens / second-factor / consent / oauth-redirect).
+     * Corporate-directory (LDAP) login; the 200 body is normalized through the
+     * same `toLoginResult` multi-branch handling as `login()`.
      */
     async loginWithLdap(payload: LdapLoginPayload): Promise<LoginResult> {
       const body = await resolveOp<unknown>(
@@ -420,12 +404,9 @@ export function createAuth(deps: AuthDeps) {
 
     loginWithEmailOtp: {
       /**
-       * Send a passwordless login code. The two 409 control-flow outcomes
-       * (DEC-js-sdk-014) — `consent_required` (auto-register consent gate) and
-       * `email_not_registered` (auto-register off) — resolve as
-       * `{ kind: 'conflict' }` instead of throwing, mirroring the multi-branch
-       * normalization `login()` applies to its 200 bodies. All other HTTP
-       * failures throw `HeraldError`.
+       * Send a passwordless login code. The 409 control-flow outcomes
+       * (DEC-js-sdk-014) `consent_required` and `email_not_registered` resolve
+       * as `{ kind: 'conflict' }` instead of throwing; other failures throw `HeraldError`.
        */
       async send(payload: EmailOtpSendPayload): Promise<EmailOtpSendResult> {
         const { data, error, response } = await send({
@@ -477,12 +458,9 @@ export function createAuth(deps: AuthDeps) {
 
     loginWithSmsOtp: {
       /**
-       * Send a passwordless SMS login code. The single 409 control-flow
-       * outcome — `phone_not_registered` (no account matches; no code is sent
-       * and none is created, DEC-phone-login-001) — resolves as
-       * `{ kind: 'conflict' }` instead of throwing. SMS OTP has no
-       * auto-register consent branch, unlike `loginWithEmailOtp.send`. All
-       * other HTTP failures throw `HeraldError`.
+       * Send a passwordless SMS login code. The 409 `phone_not_registered`
+       * outcome (no code sent/created, DEC-phone-login-001) resolves as
+       * `{ kind: 'conflict' }`; SMS OTP has no auto-register consent branch.
        */
       async send(payload: SmsOtpSendPayload): Promise<SmsOtpSendResult> {
         const { data, error, response } = await smsOtpSend({
@@ -514,12 +492,9 @@ export function createAuth(deps: AuthDeps) {
       },
 
       /**
-       * Verify an SMS login code. On success the issued token set is applied
-       * internally and the result mirrors the other `loginWith*` verify
-       * methods. The documented 409 `phone_not_registered` (the account was
+       * Verify an SMS login code. The 409 `phone_not_registered` (account
        * anonymized between send and verify, backend `sms_otp.rs`) resolves as
-       * `{ kind: 'conflict' }` — the same shape as `send` — instead of
-       * throwing. All other HTTP failures throw `HeraldError`.
+       * `{ kind: 'conflict' }` instead of throwing; other failures throw `HeraldError`.
        */
       async verify(payload: SmsOtpVerifyPayload): Promise<LoginResult | SmsOtpConflict> {
         const { data, error, response } = await smsOtpVerify({
@@ -556,12 +531,9 @@ export function createAuth(deps: AuthDeps) {
     /**
      * Explicitly refresh the Bearer token family (startup restore, proactive
      * refresh). Single-flight: concurrent calls share one HTTP request with the
-     * 401 auto-refresh interceptor. On success both the in-memory access token
-     * and the stored refresh token are rotated.
+     * 401 auto-refresh interceptor.
      *
-     * @throws {HeraldError} `kind: 'session-expired'` when no refresh token is
-     *   stored or the refresh failed (reuse / expiry / family revocation); a
-     *   `session-expired` event is emitted either way.
+     * @throws {HeraldError} `kind: 'session-expired'` when refresh fails; a `session-expired` event is emitted either way.
      */
     async refresh(): Promise<BrowserTokenResponse> {
       const tokens = await deps.refreshTokens()

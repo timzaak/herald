@@ -1,25 +1,7 @@
-/**
- * Common Problem Auto-Detector for Demo Tests
- *
- * Automatically detects common problems based on error patterns
- * Provides pre-defined fix suggestions from the mistake database
- *
- * Usage in demo-diagnose:
- * ```typescript
- * import { detectProblem } from '../helpers/diagnostics/problem-detector'
- * const problem = detectProblem(errorMessage)
- * if (problem) {
- *   console.log(problem.fix)
- * }
- * ```
- */
 
 import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 
-/**
- * Detected problem with fix suggestion
- */
 export interface DetectedProblem {
   pattern: string | RegExp
   severity: 'P0' | 'P1' | 'P2' | 'P3'
@@ -33,18 +15,12 @@ export interface DetectedProblem {
   }
 }
 
-/**
- * Pattern match result with confidence
- */
 export interface PatternMatch {
   problem: DetectedProblem
   confidence: number // 0-1
   matchedText: string
 }
 
-/**
- * Common problem patterns from mistake database
- */
 const COMMON_PROBLEMS: DetectedProblem[] = [
   {
     pattern: /toast.*not.*found|expect.*toast/i,
@@ -286,12 +262,6 @@ expect(page.locator('h1')).toBeVisible()  // ✓`,
   },
 ]
 
-/**
- * Detect common problem from error message
- *
- * @param errorMessage The error message from Playwright
- * @returns Detected problem or null if no pattern matches
- */
 export function detectProblem(errorMessage: string): DetectedProblem | null {
   const errorLower = errorMessage.toLowerCase()
 
@@ -309,12 +279,6 @@ export function detectProblem(errorMessage: string): DetectedProblem | null {
   return null
 }
 
-/**
- * Detect all matching problems (multiple patterns may match)
- *
- * @param errorMessage The error message from Playwright
- * @returns Array of detected problems sorted by severity
- */
 export function detectProblems(errorMessage: string): DetectedProblem[] {
   const detected: DetectedProblem[] = []
   const errorLower = errorMessage.toLowerCase()
@@ -329,7 +293,6 @@ export function detectProblems(errorMessage: string): DetectedProblem[] {
       detected.push(problem)
     }
   }
-
   // Sort by severity (P0 first, then P1, etc.)
   const severityOrder = { P0: 0, P1: 1, P2: 2, P3: 3 }
   detected.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity])
@@ -337,12 +300,6 @@ export function detectProblems(errorMessage: string): DetectedProblem[] {
   return detected
 }
 
-/**
- * Load custom problems from mistake database
- *
- * @param mistakeDbPath Path to mistake database file
- * @returns Array of custom problems
- */
 export function loadProblemsFromMistakeDb(mistakeDbPath: string): DetectedProblem[] {
   if (!existsSync(mistakeDbPath)) {
     return []
@@ -350,7 +307,6 @@ export function loadProblemsFromMistakeDb(mistakeDbPath: string): DetectedProble
 
   try {
     const content = readFileSync(mistakeDbPath, 'utf-8')
-    // This is a simplified parser - full implementation would parse the markdown format
     // and extract problems with patterns and fixes
     return []
   } catch (error) {
@@ -359,12 +315,6 @@ export function loadProblemsFromMistakeDb(mistakeDbPath: string): DetectedProble
   }
 }
 
-/**
- * Get problem statistics for diagnostic report
- *
- * @param detectedProblems Array of detected problems
- * @returns Statistics summary
- */
 export function getProblemStatistics(
   detectedProblems: DetectedProblem[]
 ): {
@@ -383,11 +333,9 @@ export function getProblemStatistics(
   for (const problem of detectedProblems) {
     // Count by category
     stats.byCategory[problem.category] = (stats.byCategory[problem.category] || 0) + 1
-
     // Count by severity
     stats.bySeverity[problem.severity]++
   }
-
   // Determine highest severity
   if (stats.bySeverity.P0 > 0) {
     stats.highestSeverity = 'P0'
@@ -402,13 +350,6 @@ export function getProblemStatistics(
   return stats
 }
 
-/**
- * Format problem detection result for diagnostic report
- *
- * @param detectedProblem Detected problem
- * @param errorMessage Original error message
- * @returns Formatted markdown string
- */
 export function formatDetectedProblem(
   detectedProblem: DetectedProblem,
   errorMessage: string
@@ -451,22 +392,10 @@ export function formatDetectedProblem(
   return lines.join('\n')
 }
 
-/**
- * Check if error matches any known problem pattern
- *
- * @param errorMessage The error message
- * @returns true if a known problem pattern matches
- */
 export function hasKnownProblem(errorMessage: string): boolean {
   return detectProblem(errorMessage) !== null
 }
 
-/**
- * Get the highest priority problem from error message
- *
- * @param errorMessage The error message
- * @returns Highest priority problem or null
- */
 export function getHighestPriorityProblem(errorMessage: string): DetectedProblem | null {
   const problems = detectProblems(errorMessage)
   return problems.length > 0 ? problems[0] : null

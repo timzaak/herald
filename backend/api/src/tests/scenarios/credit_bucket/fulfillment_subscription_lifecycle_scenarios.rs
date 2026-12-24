@@ -1,43 +1,7 @@
-//   - (grant/fulfillment Bucket routing)
-//   - (subscription lifecycle reclamation)
-//   - 履约 / 订阅生命周期
-//   - in-flight attempt is NOT rerouted when the mapping's distribution rule is
-//     re-pointed after purchase.
-//   - routing source = the captured `payment_attempt_point_rules` snapshot
-//     (rule_id + bucket_id pairs frozen at purchase creation); fulfillment
-//     (`execute_captured_payment_rules`) replays that snapshot, ignoring the
-//     mapping's CURRENT rules.
-//   - subscription lifecycle routing (renewal/upgrade/cancel/refund) is now
-//     scoped by the rule-attributed ledger/quota rows joined through
-//     `points_distribution_events.source_id = subscription_id` (and for the
-//     refund path, by the explicit `bucket_id` parameter).
-//
-// Refactor context (commit ad57549f "unify points routing into multi-wallet
-// distribution rules"): the removed columns `payment_attempts.bucket_id`,
-// `subscription.bucket_id`, and the mapping's `points_per_period` /
-// `grant_on_subscribe` / `bucket_id` are replaced by:
-//   - a BARE `provider_entitlement_mappings` row (no points columns), and
-//   - one or more `points_distribution_rules` rows owned by that mapping
-//     (owner_type='entitlement_mapping', entitlement_mapping_id, bucket_id,
-//     trigger_sources, grant_mode='fixed' → a `points_credit_ledger` row with
-//     credit_type='subscription_credit' for the matching subscription trigger).
-//   - `payment_attempt_point_rules` snapshots the matched rule refs at attempt
-//     creation; fulfillment replays that snapshot (`CapturedPaymentRules`).
-//
-// All tests exercise the real production services via `ctx.app_state`:
-//   - `fulfillment_service.fulfill_subscription_purchase(&attempt, …)`
-//   - `subscription_service.handle_subscription_paid / upgrade / cancel /
-//     downgrade`
-//   - `points_service.revoke_points_by_credit_type` (refund path, routed via
-//     the explicit bucket_id argument).
-//
-// grant_mode choice: the assertions here read `points_credit_ledger`
-// (credit_type='subscription_credit') via `count_ledger_in_bucket` /
-// `sum_ledger_granted_in_bucket`. The executor writes a ledger row ONLY for
-// `grant_mode='fixed'` (`DistributionPolicy::Fixed` → `write_rule_ledger_in_tx`,
-// `credit_type` from `credit_pair_for_trigger`). `grant_mode='quota'` writes a
-// `points_quota_entitlement` row instead and would NOT be observed by the
-// ledger helpers, so every rule seeded below uses `grant_mode='fixed'`.
+// Fulfillment / subscription lifecycle bucket routing (US-CB-004, US-CB-008, US-PA-003).
+// Routing source = payment_attempt_point_rules snapshot frozen at purchase creation; fulfillment replays the snapshot, NOT the mapping's current rules.
+// Post-refactor shape: bare provider_entitlement_mappings + points_distribution_rules; lifecycle scope via points_distribution_events.source_id = subscription_id (refund by explicit bucket_id arg).
+// All rules use grant_mode='fixed': only Fixed writes a ledger row (quota writes entitlement rows invisible to the ledger helpers).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -59,13 +23,7 @@ use sqlx::PgPool;
 use test_context::test_context;
 use uuid::Uuid;
 
-/// Resolve the price-level EntitlementMapping for a key in these scenarios.
-///
-/// The price-level mapping refactor changed `subscription_service.handle_subscription_*` to consume the
-/// price-level mapping directly. These lifecycle scenarios seed a
-/// single mapping per entitlement_key (no shared-key ambiguity), so resolving
-/// by key is identity-equivalent to the price-level mapping the webhook path
-/// would resolve.
+/// Resolves the price-level EntitlementMapping for a key (scenarios seed one mapping per key, so key→mapping is identity-equivalent to the webhook path).
 async fn mapping_for_key(
     ctx: &TestContext,
     realm_id: &str,
@@ -80,29 +38,10 @@ async fn mapping_for_key(
         .unwrap_or_else(|| panic!("mapping for key '{key}' should be Some"))
 }
 
-// Local SQL helpers — direct row construction for fulfillment scenarios.
-//
-// Every helper below targets the post-refactor schema: BARE
-// `provider_entitlement_mappings` (no points columns), points routing via
-// `points_distribution_rules`, and the frozen `payment_attempt_point_rules`
-// snapshot consumed by `execute_captured_payment_rules`.
+// Local SQL helpers — post-refactor schema: bare provider_entitlement_mappings, points_distribution_rules routing, frozen payment_attempt_point_rules snapshot.
 
-/// Seed a BARE `provider_entitlement_mappings` row (`billing_type='recurring'`,
-/// `billing_period='monthly'`, NO points columns — those were removed by the
-/// distribution-rules refactor) plus the matching `points_distribution_rules`
-/// needed by both fulfillment and the lifecycle events:
-///   - a `subscription_initial` fixed rule (so first fulfillment
-///     `execute_captured_payment_rules` snapshots a rule that grants
-///     `subscription_credit` to `bucket_id`), and
-///   - a `subscription_renewal` fixed rule (so
-///     `handle_subscription_paid(is_renewal=true)` — which reads CURRENT owner
-///     rules with the renewal trigger — grants the renewal period into the same
-///     bucket).
-///
-/// Both rules carry `points_amount = points_per_period` and use
-/// `grant_mode='fixed'` so the grant lands in `points_credit_ledger` with
-/// `credit_type='subscription_credit'` (matching the ledger helpers). Returns
-/// the mapping_id.
+/// Seeds a BARE provider_entitlement_mappings row (no points columns) plus subscription_initial + subscription_renewal fixed rules granting subscription_credit into bucket_id.
+/// Renewal reads CURRENT owner rules (handle_subscription_paid is_renewal=true); points_amount = points_per_period; grant_mode='fixed' lands in points_credit_ledger. Returns mapping_id.
 async fn create_subscription_mapping_in_bucket(
     pool: &PgPool,
     realm_id: &str,
@@ -125,8 +64,6 @@ async fn create_subscription_mapping_in_bucket(
     .await
     .expect("Failed to insert subscription entitlement mapping");
 
-    // subscription_initial fixed rule — captured by the payment attempt snapshot
-    // and replayed by first fulfillment.
     let initial_rule_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -145,9 +82,6 @@ async fn create_subscription_mapping_in_bucket(
     .await
     .expect("Failed to seed subscription_initial distribution rule");
 
-    // subscription_renewal fixed rule — read by handle_subscription_paid renewal
-    // (CurrentOwnerRules selection). Same bucket + amount so renewal grants land
-    // in the same pool the snapshot pointed at.
     let renewal_rule_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -169,10 +103,7 @@ async fn create_subscription_mapping_in_bucket(
     mapping_id
 }
 
-/// Seed a `subscription_upgrade` fixed rule on an existing mapping (used by the
-/// upgrade scenario: `handle_subscription_upgrade` selects CURRENT owner rules
-/// with the upgrade trigger after revoking the old source's results). Same
-/// grant_mode/bucket convention as the initial/renewal rules.
+/// Seeds a subscription_upgrade fixed rule on an existing mapping (handle_subscription_upgrade selects CURRENT owner rules with the upgrade trigger).
 async fn add_subscription_upgrade_rule(
     pool: &PgPool,
     realm_id: &str,
@@ -199,14 +130,7 @@ async fn add_subscription_upgrade_rule(
     .expect("Failed to seed subscription_upgrade distribution rule");
 }
 
-/// Insert a BARE `payment_attempts` row (no `bucket_id` column — removed by the
-/// refactor) with `target_type = 'entitlement_mapping'` (the only value allowed
-/// by the migration `chk_target_type`) and `status = 'Succeeded'` (so
-/// fulfillment can proceed without another status transition), then snapshot
-/// the mapping's matching rules into `payment_attempt_point_rules` exactly as
-/// production `create_payment_attempt` does. Returns the attempt_id; use
-/// [`load_attempt`] to materialize the `PaymentAttempt` for the fulfillment
-/// service.
+/// Inserts a BARE payment_attempts row (target_type='entitlement_mapping', status='Succeeded') and snapshots the mapping's rules into payment_attempt_point_rules as production does; returns attempt_id.
 async fn insert_attempt_with_bucket_snapshot(
     pool: &PgPool,
     realm_id: &str,
@@ -233,10 +157,7 @@ async fn insert_attempt_with_bucket_snapshot(
     .await
     .expect("Failed to insert payment_attempts row");
 
-    // Snapshot the mapping's subscription_initial rule into
-    // payment_attempt_point_rules (production `create_payment_attempt` writes
-    // this atomically; raw-SQL test setup must replicate it or fulfillment
-    // resolves zero captured rules and grants nothing).
+    // Snapshot must be replicated by raw-SQL setup: without it fulfillment resolves zero captured rules and grants nothing.
     snapshot_attempt_rules_for_mapping(
         pool,
         attempt_id,
@@ -249,7 +170,6 @@ async fn insert_attempt_with_bucket_snapshot(
     attempt_id
 }
 
-/// Load a `PaymentAttempt` from the DB via the real service.
 async fn load_attempt(ctx: &TestContext, attempt_id: Uuid) -> PaymentAttempt {
     ctx.app_state
         .payment_attempt_service
@@ -258,28 +178,14 @@ async fn load_attempt(ctx: &TestContext, attempt_id: Uuid) -> PaymentAttempt {
         .expect("payment attempt not found after insert")
 }
 
-/// Resolve the routing bucket a subscription's credits actually landed in.
 ///
-/// `subscription.bucket_id` was removed by the distribution-rules refactor, so
-/// there is no single column to read. The faithful new-model equivalent is the
-/// `bucket_id` of the rule-attributed `points_credit_ledger` row whose
-/// `distribution_event` belongs to this subscription. Production keys the
-/// FIRST purchase grant on the payment attempt (`payment:{attempt_id}` — see
-/// `fulfill_subscription_purchase`, which anchors the initial grant on the
-/// attempt id so a replayed fulfillment cannot mint a second period key),
-/// while renewals/upgrades key on `subscription:{subscription_id}:...` (the
-/// cancel/refund revoke matches that prefix). This helper accepts the purchase
-/// attempt id and matches BOTH key shapes to find the granted ledger's bucket.
-/// Returns the most-recent such bucket, panicking if no attributed grant
-/// exists (in these scenarios a subscription with no grant is always a
-/// test-setup bug, not a runtime state).
+/// subscription.bucket_id was removed; the faithful read is the bucket of the rule-attributed ledger row. Initial grant keys on payment:{attempt_id}, renewals/upgrades on subscription:{id}:...
+/// Matches BOTH key shapes; panics if no attributed grant exists (a subscription with no grant is a test-setup bug, not runtime state).
 async fn read_subscription_routing_bucket(
     pool: &PgPool,
     subscription_id: Uuid,
     purchase_attempt_id: Option<Uuid>,
 ) -> Uuid {
-    // '' never matches an event_key, so a renewal-only caller (no purchase
-    // attempt) simply skips the initial-grant branch.
     let initial_key = purchase_attempt_id
         .map(|id| format!("payment:{id}"))
         .unwrap_or_default();
@@ -300,13 +206,7 @@ async fn read_subscription_routing_bucket(
     .expect("subscription has no attributed grant — test-setup bug")
 }
 
-/// Create a `subscription` row directly (NO `bucket_id` / `billing_type`
-/// columns — both were removed from `subscription` by the refactor; the
-/// subscription's routing bucket now lives on its distribution rules). Bypasses
-/// fulfillment (used by lifecycle scenarios that start from an already-existing
-/// subscription). `bucket_id` is accepted for call-site stability and is
-/// intentionally ignored — the test seeds the routing rule separately via
-/// [`create_subscription_mapping_in_bucket`] before this call.
+/// Creates a subscription row directly (bucket_id/billing_type columns removed — routing lives on its distribution rules); bucket_id arg accepted for call-site stability and ignored.
 async fn insert_subscription_in_bucket(
     pool: &PgPool,
     realm_id: &str,
@@ -339,27 +239,9 @@ async fn insert_subscription_in_bucket(
     subscription_id
 }
 
-// Scenario 1 (REMOVED): mapping with bucket_id=NULL rejects purchase creation
-// `provider_entitlement_mappings.bucket_id` was removed by the distribution-rules
-// refactor; points routing now lives on `points_distribution_rules`. A
-// bucket-less mapping can therefore no longer be expressed as a column value,
-// and the purchase-time runtime check — CoreError::EntitlementMappingNotAttachedToBucket
-// — was removed from `resolve_target`. The invariant this
-// scenario guarded ("a mapping without a credit bucket cannot be purchased") is
-// now enforced structurally: no `points_distribution_rules` row ⟹ fulfillment
-// resolves zero captured rules and grants nothing (scenario 10 below).
+// provider_entitlement_mappings.bucket_id removed; the "mapping without bucket cannot be purchased" invariant is now structural: no points_distribution_rules row ⟹ fulfillment grants nothing (scenario 10).
 
-// Scenario 2: fulfillment grants to the attempt-snapshot Bucket
-
-/// User Story: US-CB-004 (purchase Bucket plan), US-PA-003 (payment success
-/// fulfillment).
-/// Covers:
-///   - `fulfill_subscription_purchase` → `execute_captured_payment_rules`
-///     replays the `payment_attempt_point_rules` snapshot (rule_id + bucket_id
-///     captured at attempt creation), NOT the live mapping rule, and grants
-///     initial subscription credits to that snapshot Bucket's pool.
-///   - DB check: the new `points_credit_ledger.bucket_id` equals the snapshot
-///     Bucket, and no ledger row leaks to any other Bucket.
+/// US-CB-004, US-PA-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn fulfillment_grants_to_attempt_snapshot_bucket(ctx: &mut TestContext) {
@@ -431,19 +313,8 @@ async fn fulfillment_grants_to_attempt_snapshot_bucket(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 3: first fulfillment freezes the subscription's routing bucket
-
-/// User Story: US-CB-008 (subscription lifecycle by Bucket).
-/// Covers:
-///   - After the first `fulfill_subscription_purchase`, the captured rule's
-///     `bucket_id` is the subscription's routing target — the grant attributed
-///     to `subscription_id` lands in that bucket. This is the freeze event
-///     that makes the subscription's lifecycle resolve deterministically to
-///     one pool (subsequent renewals read CURRENT owner rules, but the rule's
-///     bucket is stable; cancel/refund scope via `source_id` resolves the same
-///     pool).
-///   - `subscription.bucket_id` no longer exists (removed by the refactor); the
-///     equivalent new-model read is the granted ledger row's bucket.
+/// US-CB-008
+/// The captured rule's bucket_id is the subscription's routing target: renewals read CURRENT owner rules (stable bucket), cancel/refund scope via source_id resolves the same pool.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn fulfillment_freezes_subscription_bucket_on_first_renewal(ctx: &mut TestContext) {
@@ -480,8 +351,6 @@ async fn fulfillment_freezes_subscription_bucket_on_first_renewal(ctx: &mut Test
 
     let subscription_id = result.subscription_id.expect("subscription_id present");
 
-    // The captured rule's bucket_id is the subscription's routing target. The
-    // first grant attributed to subscription_id must land in that bucket.
     let frozen = read_subscription_routing_bucket(pool, subscription_id, Some(attempt_id)).await;
     assert_eq!(
         frozen, bucket,
@@ -493,19 +362,8 @@ async fn fulfillment_freezes_subscription_bucket_on_first_renewal(ctx: &mut Test
     );
 }
 
-// Scenario 4: regression — mapping rule re-point after purchase does not
-// reroute an in-flight attempt
-
-/// User Story: US-CB-003 (coverage-set / mapping changes affect only future
-/// purchases); 覆盖集变更不回溯.
-/// Covers:
-///   - Purchase attempt is created with its rules snapshotted to Bucket A.
-///   - The mapping's distribution rule is then re-pointed to Bucket B (a new
-///     rule row targeting B; the original A rule is disabled).
-///   - Fulfilling the in-flight attempt STILL grants to Bucket A — the captured
-///     `payment_attempt_point_rules` snapshot (rule_id + bucket_id frozen at
-///     creation) is replayed, NOT the live mapping rules.
-///   - No credit leaks to Bucket B from this in-flight attempt.
+/// US-CB-003
+/// Coverage-set change affects only future purchases: an in-flight attempt replays its frozen snapshot (still grants to A), no leak to the re-pointed B.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mapping_bucket_change_after_purchase_does_not_reroute_inflight_attempt(
@@ -539,7 +397,6 @@ async fn mapping_bucket_change_after_purchase_does_not_reroute_inflight_attempt(
     .await;
 
     let entitlement_key = format!("cb-t02-a7-{}", Uuid::now_v7());
-    // Mapping starts with its subscription_initial rule targeting Bucket A.
     let mapping_id =
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket_a, 800)
             .await;
@@ -548,10 +405,6 @@ async fn mapping_bucket_change_after_purchase_does_not_reroute_inflight_attempt(
         insert_attempt_with_bucket_snapshot(pool, &realm_id, user_id, mapping_id, Some(bucket_a))
             .await;
 
-    // Re-point the mapping's points routing to Bucket B AFTER the attempt was
-    // captured: disable the original A rules and add a new initial rule
-    // targeting B. Production achieves the same effect (a different bucket on
-    // the active rule); the snapshot taken above must remain frozen on A.
     sqlx::query(
         "UPDATE points_distribution_rules
          SET enabled = false, updated_at = NOW()
@@ -580,7 +433,6 @@ async fn mapping_bucket_change_after_purchase_does_not_reroute_inflight_attempt(
     .await
     .expect("seed re-pointed initial rule targeting B");
 
-    // Sanity: the live initial rule now targets B.
     let live_initial_bucket: Option<Uuid> = sqlx::query_scalar(
         "SELECT bucket_id FROM points_distribution_rules
           WHERE entitlement_mapping_id = $1 AND realm_id = $2
@@ -598,7 +450,6 @@ async fn mapping_bucket_change_after_purchase_does_not_reroute_inflight_attempt(
         "live mapping initial rule now targets B"
     );
 
-    // Reload the attempt so we read what fulfillment will see.
     let attempt = load_attempt(ctx, attempt_id).await;
     let result = ctx
         .app_state
@@ -625,15 +476,8 @@ async fn mapping_bucket_change_after_purchase_does_not_reroute_inflight_attempt(
     assert_eq!(balance_a, 800, "granted amount to snapshot bucket A");
 }
 
-// Scenario 5: renewal grant lands in the subscription's routing bucket pool
-
-/// User Story: US-CB-008 (subscription lifecycle by Bucket), US-PU subscription
-/// renewal.
-/// Covers:
-///   - `handle_subscription_paid(is_renewal=true)` selects the mapping's CURRENT
-///     `subscription_renewal` rules (`CurrentOwnerRules`) and grants to the
-///     rule's bucket. The grant ledger row's `bucket_id` matches the
-///     subscription's bound bucket; no leak.
+/// US-CB-008
+/// Renewal grants via the mapping's CURRENT subscription_renewal rule; ledger bucket matches, no leak.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn subscription_paid_renews_to_same_bucket_pool(ctx: &mut TestContext) {
@@ -653,8 +497,6 @@ async fn subscription_paid_renews_to_same_bucket_pool(ctx: &mut TestContext) {
     )
     .await;
     let entitlement_key = format!("cb-t02-renew-{}", Uuid::now_v7());
-    // Mapping owns a subscription_renewal rule targeting this bucket (seeded by
-    // create_subscription_mapping_in_bucket); the renewal path reads it.
     let _mapping_id =
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket, 750).await;
 
@@ -701,15 +543,8 @@ async fn subscription_paid_renews_to_same_bucket_pool(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 6: upgrade revokes old + grants new within the same Bucket
-
-/// User Story: US-CB-008 (subscription lifecycle by Bucket), US-PU upgrade.
-/// Covers:
-///   - `handle_subscription_upgrade` → `replace_distribution_source_atomic`
-///     revokes the old plan's rule-attributed subscription credits (matched via
-///     `points_distribution_events.source_id = subscription_id`) and grants the
-///     new plan's credits via the new mapping's `subscription_upgrade` rule,
-///     both routed to the same Bucket. No cross-pool leak.
+/// US-CB-008
+/// Upgrade: replace_distribution_source_atomic revokes the old plan's rule-attributed credits and grants via the new mapping's subscription_upgrade rule — same bucket, no cross-pool leak.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn subscription_upgrade_revokes_old_and_grants_new_within_same_bucket(ctx: &mut TestContext) {
@@ -731,12 +566,8 @@ async fn subscription_upgrade_revokes_old_and_grants_new_within_same_bucket(ctx:
 
     let old_key = format!("cb-t02-upg-old-{}", Uuid::now_v7());
     let new_key = format!("cb-t02-upg-new-{}", Uuid::now_v7());
-    // Both mappings live in the same Bucket (upgrade is a same-pool swap).
     let _old_mapping =
         create_subscription_mapping_in_bucket(pool, &realm_id, &old_key, bucket, 400).await;
-    // The new mapping owns the renewal + initial rules (same bucket) AND a
-    // subscription_upgrade rule the upgrade path selects (`new_mapping.id` is
-    // the rule owner for the upgrade event).
     let new_mapping_id =
         create_subscription_mapping_in_bucket(pool, &realm_id, &new_key, bucket, 1_200).await;
     add_subscription_upgrade_rule(pool, &realm_id, new_mapping_id, bucket, 1_200).await;
@@ -744,11 +575,6 @@ async fn subscription_upgrade_revokes_old_and_grants_new_within_same_bucket(ctx:
     let subscription_id =
         insert_subscription_in_bucket(pool, &realm_id, user_id, &old_key, bucket).await;
 
-    // Seed the user with old-plan subscription credits attributed to THIS
-    // subscription (so the upgrade revoke finds something). The renewal path
-    // (is_renewal=true) selects the mapping's subscription_renewal rule and
-    // writes a ledger row attributed to subscription_id via the
-    // `subscription:{subscription_id}:period:{...}` event key.
     let period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let period_start = period_end - chrono::Duration::days(30);
     let seed_event = format!("evt_upg_seed_{}", Uuid::now_v7());
@@ -802,15 +628,8 @@ async fn subscription_upgrade_revokes_old_and_grants_new_within_same_bucket(ctx:
     );
 }
 
-// Scenario 7: cancel revokes only the subscription bucket pool
-
-/// User Story: US-CB-008, US-PU cancel.
-/// Covers:
-///   - `handle_subscription_cancel` (ImmediateCancel) →
-///     `revoke_distribution_source_atomic` revokes only the subscription's
-///     rule-attributed credits (matched via
-///     `points_distribution_events.source_id = subscription_id`); an unrelated
-///     Bucket's balance is untouched (no cross-pool revoke).
+/// US-CB-008
+/// ImmediateCancel revokes only the subscription's rule-attributed credits (source_id = subscription_id); unrelated buckets untouched.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut TestContext) {
@@ -848,9 +667,6 @@ async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut Tes
     let subscription_id =
         insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket_sub).await;
 
-    // Seed subscription credits in the subscription bucket (attributed to THIS
-    // subscription via the renewal event key) AND unrelated granted credits in
-    // another bucket. The cancel must only touch the subscription bucket pool.
     let period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let period_start = period_end - chrono::Duration::days(30);
     let seed_event = format!("evt_cancel_seed_{}", Uuid::now_v7());
@@ -870,8 +686,6 @@ async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut Tes
         .await
         .expect("seed sub grant should succeed");
 
-    // Grant 5_000 of GrantedCredit into the OTHER bucket — cancel must not
-    // touch this.
     crate::tests::helpers::credit_bucket_helpers::admin_grant_to_bucket(
         ctx,
         &realm_id,
@@ -923,15 +737,8 @@ async fn subscription_cancel_revokes_only_subscription_bucket_pool(ctx: &mut Tes
     );
 }
 
-// Scenario 8: refund revokes only the subscription bucket pool
-
-/// User Story: US-CB-008, US-PU refund.
-/// Covers:
-///   - Refund (revoke by credit type) routed to the subscription's routing
-///     bucket only ("退款同上"); the bucket is passed explicitly to
-///     `revoke_points_by_credit_type` (the caller resolves it from the
-///     grant's bucket).
-///   - An unrelated Bucket's balance is NOT touched (no cross-pool leak).
+/// US-CB-008
+/// Refund revoke is routed to the subscription's bucket only, passed explicitly to revoke_points_by_credit_type; no cross-pool leak.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn subscription_refund_revokes_only_subscription_bucket_pool(ctx: &mut TestContext) {
@@ -969,9 +776,6 @@ async fn subscription_refund_revokes_only_subscription_bucket_pool(ctx: &mut Tes
     let subscription_id =
         insert_subscription_in_bucket(pool, &realm_id, user_id, &entitlement_key, bucket_sub).await;
 
-    // Seed: subscription credits in bucket_sub (renewal path) + GrantedCredit in
-    // bucket_other. Both attributed to their respective buckets so the
-    // bucket-scoped refund revoke only touches bucket_sub.
     let period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let period_start = period_end - chrono::Duration::days(30);
     let seed_event = format!("evt_refund_seed_{}", Uuid::now_v7());
@@ -1038,16 +842,8 @@ async fn subscription_refund_revokes_only_subscription_bucket_pool(ctx: &mut Tes
     );
 }
 
-// Scenario 9: downgrade preserves current cycle; next cycle same pool
-
-/// User Story: US-CB-008, US-PU downgrade.
-/// Covers:
-///   - `handle_subscription_downgrade` does NOT revoke any current-cycle
-///     balance; it only persists the intent (the new mapping's rules apply at
-///     the next renewal, read via `CurrentOwnerRules`). The next-cycle renewal
-///     (routed via the new mapping's `subscription_renewal` rule) uses the new
-///     entitlement amount but the same routing bucket.
-///   - The current-cycle balance is unchanged immediately after the downgrade.
+/// US-CB-008
+/// Downgrade revokes nothing; persists intent (new rules apply at next renewal with the new amount, same bucket). Current-cycle balance unchanged immediately after.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
@@ -1077,8 +873,6 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
     let subscription_id =
         insert_subscription_in_bucket(pool, &realm_id, user_id, &old_key, bucket).await;
 
-    // Seed current-cycle credits at the old-plan amount (renewal path, attributed
-    // to the subscription).
     let period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let period_start = period_end - chrono::Duration::days(30);
     let seed_event = format!("evt_dg_seed_{}", Uuid::now_v7());
@@ -1131,9 +925,6 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
         "downgrade did not leak outside the subscription bucket"
     );
 
-    // The subscription's routing bucket is unchanged (the next-cycle renewal
-    // rule still targets this bucket); the grant attributed to the
-    // subscription confirms the bucket.
     assert_eq!(
         read_subscription_routing_bucket(pool, subscription_id, None).await,
         bucket,
@@ -1141,36 +932,11 @@ async fn subscription_downgrade_preserves_current_cycle(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 10: entitlement-mapping missing fails loud (graceful skip)
-// History: this scenario originally forced `subscription.bucket_id = NULL` and
-// asserted `CoreError::SubscriptionBucketNotResolved`. After the eager-binding
-// migration `subscription.bucket_id` became NOT NULL (webhook path
-// `resolve_bucket_id_for_entitlement` resolves the bucket at subscription
-// creation), so the None-bucket fail-loud case can no longer be constructed.
-// The column-level NOT NULL constraint now enforces the invariant this test
-// used to guard at the service layer; the runtime fail-loud path
-// (`SubscriptionBucketNotResolved`) is dead code that the production signature
-// change has made unreachable.
-// To preserve the test's underlying intent — "a renewal that cannot be resolved
-// is rejected loudly and credits nothing" — the scenario now exercises the
-// analogous graceful-skip precondition that the service STILL checks before
-// any grant: a missing entitlement-mapping points policy. The Creem webhook
-// handler relies on this `EntitlementMappingNotFound` result to skip the event
-// without retrying or crediting any implicit pool (see `handle_subscription_paid`
-// inline comment in `subscription_service.rs`).
+// History: originally forced subscription.bucket_id = NULL expecting SubscriptionBucketNotResolved; the column is now NOT NULL (eager binding) and that fail-loud path is unreachable dead code.
+// Preserved intent — "an unresolvable renewal is rejected loudly, crediting nothing" — now exercised via the still-checked graceful-skip precondition: missing entitlement-mapping points policy (EntitlementMappingNotFound).
 
-/// User Story: US-CB-008 — fail-loud contract for an unresolvable renewal.
-///
-/// RUNTIME GAP: the fail-loud boundary for an unmapped entitlement lives in
-/// the webhook resolution layer: `resolve_entitlement_mapping` fails loud
-/// (`NoMapping`/`AmbiguousPrice` → HTTP 400) BEFORE the domain method is
-/// reached, and `handle_subscription_paid` takes a `&EntitlementMapping` it
-/// trusts. So "missing mapping → EntitlementMappingNotFound" cannot be
-/// expressed at the `handle_subscription_paid` boundary — it must be tested at
-/// the webhook resolution layer (`points_strategy_is_price_specific_under_shared_key`).
-///
-/// This test is `#[ignore]` until the assertion is relocated to the
-/// resolution layer. It is retained (not deleted) so the contract is not lost.
+/// US-CB-008 — fail-loud contract for an unresolvable renewal.
+/// RUNTIME GAP: the boundary lives in webhook resolve_entitlement_mapping (NoMapping/AmbiguousPrice → 400); #[ignore] until the assertion is relocated there.
 #[test_context(TestContext)]
 #[tokio::test]
 #[ignore = "BE-D05: fail-loud boundary moved to webhook resolution layer; BE-T03 to relocate"]
@@ -1180,7 +946,6 @@ async fn subscription_with_unresolved_bucket_fails_loud(ctx: &mut TestContext) {
 
     let user_id = create_test_user(pool, &realm_id, "cb_t02_unresolved@example.com").await;
 
-    // A real, enabled Bucket — the subscription IS bound (eager binding contract).
     let bucket = create_test_credit_bucket(
         pool,
         &realm_id,
@@ -1192,10 +957,6 @@ async fn subscription_with_unresolved_bucket_fails_loud(ctx: &mut TestContext) {
     )
     .await;
 
-    // Deliberately NO `create_subscription_mapping_in_bucket` call: the
-    // entitlement_key below has no points policy. Under the price-level
-    // mapping refactor this is caught upstream by `resolve_entitlement_mapping`,
-    // not by `handle_subscription_paid`.
     let entitlement_key = format!("cb-t02-unresolved-{}", Uuid::now_v7());
 
     let subscription_id =
@@ -1213,9 +974,6 @@ async fn subscription_with_unresolved_bucket_fails_loud(ctx: &mut TestContext) {
         "precondition: subscription row exists (routing bucket now lives on its distribution rules, not a column)"
     );
 
-    // The domain method now requires a resolved mapping; with no mapping row
-    // we cannot construct one, so the assertion below is the historical
-    // contract preserved for the resolution-layer relocation.
     let _period_end = chrono::Utc::now() + chrono::Duration::days(30);
     let _period_start = _period_end - chrono::Duration::days(30);
     let _event_id = format!("evt_unresolved_{}", Uuid::now_v7());
@@ -1269,8 +1027,6 @@ async fn dream_check_disabled_mapping_does_not_grant(ctx: &mut TestContext) {
     )
     .await;
     let entitlement_key = format!("cb-t02-renew-{}", Uuid::now_v7());
-    // Mapping owns a subscription_renewal rule targeting this bucket (seeded by
-    // create_subscription_mapping_in_bucket); the renewal path reads it.
     let _mapping_id =
         create_subscription_mapping_in_bucket(pool, &realm_id, &entitlement_key, bucket, 750).await;
 
@@ -1371,9 +1127,6 @@ async fn dream_check_realm_history_lists_all_users_but_self_history_stays_scoped
             "only the authorized admin endpoint may omit the user filter"
         );
     }
-    // Cross-realm READ isolation is enforced by construction: the realm
-    // comes from the session token, so a caller cannot ask for another
-    // realm's purchase history at all (no realm segment left in the path).
 }
 
 #[test_context(TestContext)]

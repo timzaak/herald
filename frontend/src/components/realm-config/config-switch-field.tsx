@@ -25,17 +25,10 @@ interface ConfigSwitchFieldProps {
   disabled?: boolean
   errorTestId?: string
   checked?: boolean
-  /**
-   * Reason the switch cannot be enabled, shown as a tooltip on the switch
-   * (e.g. a missing prerequisite such as email configuration).
-   */
+  /** Reason the switch cannot be enabled, shown as a tooltip (e.g. missing prerequisite). */
   switchTooltip?: string
 }
 
-/**
- * Reusable switch field component for config forms.
- * Provides consistent layout and styling for boolean configuration options.
- */
 export function ConfigSwitchField({
   field,
   form,
@@ -84,7 +77,6 @@ export function ConfigSwitchField({
           switchElement
         )}
       </div>
-      {/* Form validation error display */}
       {(field.state.meta.isTouched || form?.state.isSubmitted) &&
         field.state.meta.errors.length > 0 && (
           <p className="text-sm text-destructive" data-testid={errorTestId}>

@@ -1,13 +1,7 @@
 /**
- * WebAuthn passkey LOGIN assertion helper.
- *
- * Only `navigator.credentials.get` (assertion) — no registration/create. The
- * SDK never manages authenticators (DEC-js-sdk-001). The integrator passes the
- * server-provided options to `performPasskeyAssertion` and submits the returned
- * assertion to `passkey.loginFinish`.
- *
- * base64url encode/decode is implemented on native `ArrayBuffer` ↔ `string`
- * (no dependency).
+ * WebAuthn passkey LOGIN assertion helper (assertion only — the SDK never
+ * manages authenticators, DEC-js-sdk-001): pass the server options to
+ * `performPasskeyAssertion` and submit the result to `passkey.loginFinish`.
  */
 
 /** Server-provided WebAuthn request options, JSON-encoded (base64url fields). */
@@ -37,12 +31,9 @@ export interface AssertionResultJSON {
   clientExtensionResults?: Record<string, unknown>
 }
 
-// --- base64url codec (exported for unit testing) ---
-
 /** Decode an unpadded base64url string to an `ArrayBuffer`. */
 export function base64urlToBuffer(input: string): ArrayBuffer {
   const b64 = input.replace(/-/g, '+').replace(/_/g, '/')
-  // Re-pad to a multiple of 4.
   const padded = b64 + '==='.slice((b64.length + 3) % 4)
   const binary = atob(padded)
   const bytes = new Uint8Array(binary.length)
@@ -108,9 +99,8 @@ export async function performPasskeyAssertion(
     },
   }
 
-  // `getClientExtensionResults` is synchronous per the WebAuthn spec. The
-  // result is serialized opaquely to the backend (the verify body holds the
-  // assertion as `unknown`), so cast to the JSON record shape here.
+  // `getClientExtensionResults` is synchronous per the WebAuthn spec; the
+  // result is serialized opaquely to the backend, so cast to the JSON record shape.
   if (typeof credential.getClientExtensionResults === 'function') {
     result.clientExtensionResults =
       credential.getClientExtensionResults() as unknown as Record<string, unknown>

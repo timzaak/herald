@@ -1,37 +1,15 @@
 /**
- * Pure WebAuthn / passkey helpers.
- *
- * No React dependency — independently unit-testable. These functions bridge the
- * gap between the backend's JSON-serialised WebAuthn options (base64url strings)
- * and the browser's `navigator.credentials` API (ArrayBuffer fields), and back
- * again when serialising the resulting credential for the server.
- *
- * The backend endpoints serialise WebAuthn challenge / credential objects to
- * camelCase JSON (matching the W3C WebAuthn JSON encoding that `webauthn-rs`
- * uses), with binary fields encoded as **unpadded** base64url strings.
- *
- * NOTE: request timeout wrapping is NOT redefined here. Call sites that need a
- * timeout around a generated API call should import `withTimeout` from
- * `@/lib/totp-utils` (see design §5.2 — passkey-utils reuses the shared helper).
+ * Pure WebAuthn / passkey helpers (no React dependency). Bridge between the
+ * backend's JSON-serialised WebAuthn options (camelCase, unpadded base64url
+ * binary fields — webauthn-rs W3C JSON encoding) and `navigator.credentials`.
  */
 
-/**
- * SSR-safe detection of WebAuthn / `navigator.credentials` support.
- *
- * Returns `true` only when running in a browser that exposes
- * `window.PublicKeyCredential`. During SSR / non-browser contexts it returns
- * `false` so callers can hide passkey entry points without crashing.
- */
+/** SSR-safe: `false` off-browser so callers can hide passkey UI without crashing. */
 export function isWebAuthnSupported(): boolean {
   return typeof window !== 'undefined' && 'PublicKeyCredential' in window
 }
 
-/**
- * Decode an **unpadded** base64url string into an `ArrayBuffer`.
- *
- * WebAuthn challenge / id fields are transmitted as base64url without `=`
- * padding; this restores the padding before delegating to `atob`.
- */
+/** Decode unpadded base64url (WebAuthn wire format) into an ArrayBuffer. */
 export function base64urlToBuffer(value: string): ArrayBuffer {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/')
   const padded = base64.length % 4 === 0 ? base64 : base64 + '='.repeat(4 - (base64.length % 4))
@@ -43,10 +21,7 @@ export function base64urlToBuffer(value: string): ArrayBuffer {
   return bytes.buffer
 }
 
-/**
- * Encode an `ArrayBuffer` (or `Uint8Array` view) as an **unpadded** base64url
- * string suitable for the backend's WebAuthn request DTOs.
- */
+/** Encode as unpadded base64url for the backend's WebAuthn request DTOs. */
 export function bufferToBase64url(value: ArrayBuffer | Uint8Array): string {
   const bytes = value instanceof Uint8Array ? value : new Uint8Array(value)
   let binary = ''
@@ -57,11 +32,8 @@ export function bufferToBase64url(value: ArrayBuffer | Uint8Array): string {
 }
 
 /**
- * Narrow an unknown server options object to its inner `publicKey` payload.
- *
- * `webauthn-rs` returns the `PublicKeyCredentialCreationOptionsJSON` /
- * `PublicKeyCredentialRequestOptionsJSON` directly, but some flows wrap it under
- * a `publicKey` key. This normalises both shapes to the inner object.
+ * `webauthn-rs` returns the options JSON directly, but some flows wrap it under
+ * a `publicKey` key — normalise both shapes to the inner object.
  */
 function unwrapPublicKey(serverOptions: unknown): Record<string, unknown> {
   if (
@@ -81,12 +53,8 @@ function cloneJSON<T>(value: T): T {
 }
 
 /**
- * Convert the backend's registration options (`BeginRegistrationResponse.options`)
- * into the argument shape expected by `navigator.credentials.create`.
- *
- * Deep-clones the input (never mutates the caller's object) and decodes the
- * base64url fields (`challenge`, `user.id`, `excludeCredentials[].id`) into
- * `ArrayBuffer` values the browser requires.
+ * Registration options → `navigator.credentials.create` argument shape: deep-clone
+ * (never mutates the caller's object) and decode base64url fields to ArrayBuffer.
  */
 export function prepareCreationOptions(serverOptions: unknown): CredentialCreationOptions {
   const source = cloneJSON(unwrapPublicKey(serverOptions))
@@ -113,14 +81,9 @@ export function prepareCreationOptions(serverOptions: unknown): CredentialCreati
 }
 
 /**
- * Convert the backend's authentication options (`PasskeyOptionsResponse.options`
- * / `Passkey2FaOptionsResponse.options`) into the argument shape expected by
- * `navigator.credentials.get`.
- *
- * Deep-clones the input (never mutates the caller's object) and decodes the
- * base64url fields (`challenge`, `allowCredentials[].id`) into `ArrayBuffer`.
- * `mediation` is forwarded verbatim when provided (e.g. `'conditional'` for
- * usernameless autofill UI, `'optional'` for an explicit button press).
+ * Authentication options → `navigator.credentials.get` argument shape: deep-clone,
+ * decode base64url fields to ArrayBuffer; `mediation` forwarded verbatim when
+ * provided (e.g. 'conditional' for usernameless autofill).
  */
 export function prepareRequestOptions(
   serverOptions: unknown,
@@ -151,13 +114,9 @@ export function prepareRequestOptions(
 }
 
 /**
- * Serialise the result of `navigator.credentials.create` into the JSON shape
- * expected by `FinishRegistrationRequest.attestation` (camelCase, base64url
- * binary fields — matches `webauthn-rs` proto wire format).
- *
- * Includes `response.transports` when the browser exposes
- * `getTransports()` so the server can persist transport hints for future
- * conditional-UI prompts.
+ * `credentials.create` result → `FinishRegistrationRequest.attestation` JSON
+ * (camelCase, base64url — webauthn-rs wire format). Includes `transports` when
+ * available so the server can persist conditional-UI hints.
  */
 export function serializeAttestation(cred: PublicKeyCredential): unknown {
   const response = cred.response as AuthenticatorAttestationResponse
@@ -182,12 +141,8 @@ export function serializeAttestation(cred: PublicKeyCredential): unknown {
 }
 
 /**
- * Serialise the result of `navigator.credentials.get` into the JSON shape
- * expected by `PasskeyVerifyRequest.assertion` /
- * `Passkey2FaVerifyRequest.assertion` (camelCase, base64url binary fields —
- * matches `webauthn-rs` proto wire format).
- *
- * `userHandle` is included only when the authenticator returned one.
+ * `credentials.get` result → passkey assertion request JSON (camelCase, base64url
+ * — webauthn-rs wire format); `userHandle` only when the authenticator returned one.
  */
 export function serializeAssertion(cred: PublicKeyCredential): unknown {
   const response = cred.response as AuthenticatorAssertionResponse

@@ -1,9 +1,3 @@
-/**
- * Points System Test Helpers
- *
- * Helper functions for Points System demo tests.
- * All operations go through the UI.
- */
 
 import { Page, expect } from '@playwright/test'
 import { SELECTORS } from '../../selectors'
@@ -58,7 +52,6 @@ export async function withRetry<T>(
   throw lastError || new Error('Retry failed')
 }
 
-/** Wait for an element to reach the expected state, retrying on timeout. */
 export async function waitForStableElement(
   page: Page,
   selector: string,
@@ -284,7 +277,6 @@ export async function verifyConfigValidation(
 ): Promise<void> {
   await page.locator(selector).clear()
   await page.locator(selector).fill(invalidValue)
-  // Client-side Zod validation shows the error immediately and disables save.
   await expect(page.getByText(expectedErrorPattern)).toBeVisible()
   await expect(page.locator(SELECTORS.points.saveButton)).toBeDisabled()
 }
@@ -315,8 +307,7 @@ export async function registerUser(
 
   await page.getByTestId('register-email-input').waitFor({ state: 'visible', timeout: 5000 })
   await page.getByTestId('register-email-input').fill(email)
-  // Nickname is required on the register form; derive it from the email local
-  // part so points demos don't need an extra parameter.
+  // Nickname is required on the register form; derive from the email local part to avoid an extra parameter.
   await page
     .getByTestId('register-nickname-input')
     .fill(email.split('@')[0] || 'points-user')

@@ -1,9 +1,5 @@
-//! Organization authorization domain: Herald-hosted organizations mapping
-//! app-side groupings (workspace/team) with per-organization membership and
-//! tier roles. The tier vocabulary reuses the flat `roles`/`role_policies`
-//! metadata (a tier = a `(realm, client_id)` roles row); membership and
-//! checks are a separate runtime surface that never reads or writes flat
-//! `user_roles`.
+//! Organization authorization: tiers reuse the flat `roles`/`role_policies` metadata (a tier = a
+//! `(realm, client_id)` roles row); membership/checks never read or write flat `user_roles`.
 
 pub mod services;
 
@@ -19,9 +15,8 @@ use uuid::Uuid;
 
 use crate::common::entities::app_errors::CoreError;
 
-/// Built-in organization tier names, seeded lazily per `(realm, client_id)`
-/// on first organization creation. The `org-` prefix keeps them from
-/// colliding with app-defined flat role names under the same client_id.
+/// Seeded lazily per `(realm, client_id)` on first org creation; the `org-` prefix avoids collision
+/// with app-defined flat role names.
 pub const ORG_TIER_OWNER: &str = "org-owner";
 pub const ORG_TIER_ADMIN: &str = "org-admin";
 pub const ORG_TIER_MEMBER: &str = "org-member";
@@ -40,30 +35,23 @@ pub struct Organization {
     pub updated_at: DateTime<Utc>,
 }
 
-/// A tier (organization role) resolved to its defining `roles` row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OrgTier {
     pub role_id: Uuid,
     pub name: String,
 }
 
-/// One `resource.action` policy entry of a tier's vocabulary.
 pub type OrgPolicy = (String, String);
 
-/// Who initiated an organization operation: the application itself (its
-/// bound API key), or a user the application acts on behalf of. The
-/// application is the trust anchor for its own organizations and holds full
-/// management rights; passing an actor is the application voluntarily
-/// narrowing itself to that user's in-org authority.
+/// The application is the trust anchor with full management rights; passing an actor voluntarily
+/// narrows it to that user's in-org authority.
 #[derive(Debug, Clone)]
 pub enum OrgActorOrigin {
     ClientCredential,
     OnBehalfOfUser { user_id: Uuid },
 }
 
-/// Caller scope every organization operation runs under: the bound Client
-/// App of the API key plus the initiating origin. All repository queries are
-/// scoped to `(realm_id, client_app_id)`.
+/// All repository queries are scoped to `(realm_id, client_app_id)`.
 #[derive(Debug, Clone)]
 pub struct OrgCallerScope {
     pub realm_id: String,
@@ -74,7 +62,6 @@ pub struct OrgCallerScope {
     pub origin: OrgActorOrigin,
 }
 
-/// Cached membership view used by the check path and the management gate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrgMemberRole {
     pub role_id: Uuid,
@@ -82,19 +69,14 @@ pub struct OrgMemberRole {
     pub is_owner: bool,
 }
 
-/// Result shape of an organization permission check. `MemberDenied` keeps
-/// `member: true` semantics distinct from `NonMember` (a disabled account is
-/// a member whose checks must read as denied).
+/// `MemberDenied` keeps `member: true` distinct from `NonMember` (a disabled account is a member
+/// whose checks read as denied).
 #[derive(Debug, Clone, PartialEq)]
 pub enum OrgCheckOutcome {
     NonMember,
     MemberDenied,
     Member { allowed: bool, tier: OrgTier },
 }
-
-// ============================================================================
-// DTOs
-// ============================================================================
 
 #[derive(Debug, Clone)]
 pub struct CreateOrgDto {
@@ -126,8 +108,6 @@ pub struct OrgMembershipView {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Membership row joined with the account display fields, for member lists
-/// and single-member queries.
 #[derive(Debug, Clone)]
 pub struct OrgMemberDetail {
     pub user_id: Uuid,
@@ -150,10 +130,6 @@ pub struct UserOrgDetail {
     pub created_at: DateTime<Utc>,
 }
 
-// ============================================================================
-// Repository ports
-// ============================================================================
-
 /// Transactional inputs for `OrgMembershipRepository::upsert_member`. The
 /// tier ids are resolved by the domain service; the repository re-evaluates
 /// the protection predicates under the organization row lock using
@@ -164,15 +140,12 @@ pub struct MemberUpsertPlan {
     pub user_id: Uuid,
     pub target_role_id: Uuid,
     /// Canonical tier name as resolved by the domain service; the repository
-    /// returns it instead of re-reading the roles row inside the lock.
     pub target_role_name: String,
     pub admin_tier_role_ids: Vec<Uuid>,
     pub owner_tier_role_id: Uuid,
-    /// Tier the previous owner is demoted to on an ownership transfer
-    /// (always the built-in `org-admin` tier).
+    /// Previous owner is demoted to the built-in `org-admin` tier
     pub admin_fallback_role_id: Uuid,
-    /// `Some` when the caller acts on behalf of a user: the ownership
-    /// transfer gate is re-verified against the locked owner row.
+    /// `Some` = acting on behalf of a user; the transfer gate re-verifies against the locked owner row
     pub acting_user_id: Option<Uuid>,
 }
 
@@ -207,10 +180,8 @@ pub struct CreateOrgRepoRequest {
 }
 
 pub trait OrganizationRepository: Send + Sync {
-    /// Scoped point lookup by `(realm_id, client_app_id, org_id)`. A miss is
-    /// `CoreError::NotFound` — the single implementation point of the
-    /// existence-probing guard (out-of-scope callers get the same 404 as a
-    /// missing organization).
+    /// A miss is `CoreError::NotFound` — out-of-scope callers get the same 404 as a missing org
+    /// (single implementation point of the existence-probing guard).
     fn find_by_id_in_scope(
         &self,
         realm_id: &str,
@@ -218,18 +189,14 @@ pub trait OrganizationRepository: Send + Sync {
         org_id: Uuid,
     ) -> impl Future<Output = Result<Organization, CoreError>> + Send;
 
-    /// Idempotent create in one transaction: seed the built-in tiers for the
-    /// `(realm, client_id)` (first time only), insert the organization and
-    /// the owner membership. Returns `(org, created)`; a replay of the same
-    /// `(client_app_id, external_id)` returns the existing organization with
-    /// `created = false` and does not apply the replayed payload.
+    /// One transaction: seed built-in tiers (first time only), insert org + owner membership.
+    /// A replayed `(client_app_id, external_id)` returns the existing org with `created = false`
+    /// and does not apply the replayed payload.
     fn create_org(
         &self,
         req: CreateOrgRepoRequest,
     ) -> impl Future<Output = Result<(Organization, bool), CoreError>> + Send;
 
-    /// Delete the organization; memberships cascade via FK. Zero rows
-    /// affected is `CoreError::NotFound`.
     fn delete_org(
         &self,
         realm_id: &str,
@@ -261,17 +228,13 @@ pub trait OrgMembershipRepository: Send + Sync {
         page_size: u64,
     ) -> impl Future<Output = Result<(Vec<UserOrgDetail>, i64), CoreError>> + Send;
 
-    /// Transactional upsert: lock the organization row, re-evaluate the
-    /// protection predicates on locked facts, then write the membership (and
-    /// the ownership transfer writes when the target tier is the owner
-    /// tier).
+    /// Locks the org row and re-evaluates protection predicates on locked facts before writing.
     fn upsert_member(
         &self,
         org: &Organization,
         plan: MemberUpsertPlan,
     ) -> impl Future<Output = Result<AppliedMemberChange, OrgError>> + Send;
 
-    /// Transactional removal under the organization row lock.
     fn remove_member(
         &self,
         org: &Organization,
@@ -279,11 +242,9 @@ pub trait OrgMembershipRepository: Send + Sync {
     ) -> impl Future<Output = Result<AppliedRemoval, OrgError>> + Send;
 }
 
-/// Organization permission checking with its own short-lived cache
-/// (`org_membership:*` / `org_role_policies:*`), fully isolated from the
-/// flat `principal_perm:*` cache family. Account status is read per request
-/// (never cached). Invalidation is best-effort: the 60s TTL bounds staleness
-/// if a DEL fails.
+/// Check path with its own short-lived cache family (`org_membership:*` / `org_role_policies:*`),
+/// isolated from `principal_perm:*`. Account status never cached; the 60s TTL bounds staleness if
+/// a DEL fails.
 pub trait OrgAuthorizationChecker: Send + Sync {
     fn check(
         &self,
@@ -292,7 +253,6 @@ pub trait OrgAuthorizationChecker: Send + Sync {
         rules: &[OrgPolicy],
     ) -> impl Future<Output = Result<OrgCheckOutcome, CoreError>> + Send;
 
-    /// Cached membership read used by the management gate.
     fn member_role(
         &self,
         realm_id: &str,
@@ -300,9 +260,7 @@ pub trait OrgAuthorizationChecker: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = Result<Option<OrgMemberRole>, CoreError>> + Send;
 
-    /// Uncached tier-vocabulary read for the self-hold grant gate: the
-    /// granting decision must judge fresh data, never the check path's
-    /// short-lived cache.
+    /// Uncached: the granting decision must judge fresh data, never the check path's cache
     fn role_policies(
         &self,
         realm_id: &str,
@@ -318,10 +276,6 @@ pub trait OrgAuthorizationChecker: Send + Sync {
 
     fn invalidate_org(&self, realm_id: &str, org_id: Uuid) -> impl Future<Output = ()> + Send;
 }
-
-// ============================================================================
-// Errors
-// ============================================================================
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrgError {

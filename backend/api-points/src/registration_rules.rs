@@ -1,12 +1,3 @@
-//! Realm registration distribution rules handlers.
-//!
-//! Registration / free-periodic points routing is expressed as a rule
-//! set owned by the Realm's registration config (`owner_type =
-//! realm_registration`). Rules are read/written as an array with atomic upsert
-//! semantics (DEC-005): rules in the set with `id = None` are created,
-//! `id = Some(existing)` are updated, and rules absent from the set are left
-//! untouched (disabling requires explicit `enabled = false`).
-
 use axum::{
     Json,
     extract::{Extension, State},

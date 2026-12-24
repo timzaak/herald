@@ -1,5 +1,3 @@
-// Points Grant Handler (Admin)
-
 use axum::{
     Json,
     extract::{Extension, State},
@@ -47,9 +45,7 @@ fn grant_bucket_required_error() -> ApiError {
     tag = "points"
 )]
 #[tracing::instrument(
-    // Governance: identity carries user_id/realm_id; request
-    // body carries the target user_id; realm_id is conservatively skipped.
-    // Only the low-cardinality operation type is recorded.
+    // Governance: identity/body carry user ids; realm_id skipped.
     skip_all,
     fields(db.operation = "grant_points")
 )]
@@ -68,8 +64,7 @@ pub async fn grant_points(
         .parse::<Uuid>()
         .map_err(|_| ApiError::bad_request("Invalid user ID"))?;
 
-    // bucketId is REQUIRED: every grant must target an
-    // explicit Credit Bucket. Missing or malformed → 400 grant_bucket_required.
+    // bucketId REQUIRED (400 grant_bucket_required when missing or malformed).
     let bucket_id = match request.bucket_id.as_deref().map(str::trim) {
         Some(s) if !s.is_empty() => match s.parse::<Uuid>() {
             Ok(parsed) => parsed,
@@ -107,9 +102,7 @@ pub async fn grant_points(
         source_id: admin.user_id_string(),
     };
 
-    // Echo the resolved target bucket back to the caller.
-    // `GrantPointsOutput` does not carry `bucket_id`, so the input
-    // value is reused — it is the authoritative routing target.
+    // Echo the input bucket_id (GrantPointsOutput doesn't carry it).
     let response_bucket_id = input.bucket_id;
 
     match state

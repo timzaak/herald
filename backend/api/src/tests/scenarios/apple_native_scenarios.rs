@@ -1,40 +1,3 @@
-// Scenario tests: Apple native login.
-//
-// Exercises the Apple native login endpoint end-to-end through the HTTP layer:
-//   POST /api/oauth/{realmId}/apple/native-login
-//
-// Coverage focus:
-//   - direct-session mode: new-user creation + token family
-//   - account linkage by open_id and by email
-//   - downstream mode: downstream authorization code + PKCE exchange
-//   - rejections: invalid signature / expired token / audience mismatch
-//   - provider config: realm without Apple provider → 404
-//   - JWKS unreachable → 503 "Upstream service unavailable"
-//   - DEC-005 email handling: placeholder on empty email + first-create,
-//     open_id match on empty email + returning user, privaterelay as real email
-//
-// Framework alignment: mirrors `google_one_tap_scenarios.rs`:
-//   - `use crate::tests::helpers::*;` family imports
-//   - `SchemaTestContext as TestContext`
-//   - `#[test_context(TestContext)]` + `#[tokio::test]`
-//   - `ctx.create_unified_test_router_with_state(...)` + `tower::ServiceExt::oneshot`
-//   - Function names use the `apple_native_` prefix — the runner locates the
-//     module by its unique module name.
-//
-// User stories: docs/user-stories/auth/support-mobile-apple-login.md
-//   US-AL-001 — in-app Apple login, auto-create, hidden-email, cancel
-//   US-AL-002 — integration: verification, dual mode, rejections, not-configured
-//   US-AL-003 — account linkage by Apple sub / email; empty-email first login
-//
-// JWKS INJECTION (dependency injection via AppState)
-// `verify_apple_id_token` accepts a `jwks_url` parameter. The production Apple
-// native handler reads it from `state.apple_jwks_url`, which is wired from the
-// `[apple_oauth]` config section (default = the real Apple endpoint). Scenario
-// tests override that one field on a private owned `AppState` copy via
-// `ctx.create_unified_test_router_with_state(...)` — no process-wide env var,
-// so the scenarios are safe under parallel nextest runs without
-// `--test-threads=1`.
-
 use crate::tests::helpers::apple_native_helpers::{
     MintAppleIdTokenOpts, full_apple_jwks_url, mint_test_apple_id_token, spawn_apple_default_jwks,
     spawn_apple_wiremock_jwks, test_kid, wrong_keypair,
@@ -53,13 +16,11 @@ use serde_json::{Value, json};
 use test_context::test_context;
 use tower::ServiceExt;
 
-// Mirrored from `herald_core::domain::security_constants::OAUTH_STATE_TTL_SECONDS`
+// Mirrors OAUTH_STATE_TTL_SECONDS so the seeded downstream state matches production TTL semantics.
 // so the downstream-state seed below matches production TTL semantics.
 const OAUTH_STATE_TTL_SECONDS: u64 = 300;
 
-// Local setup helpers
-
-/// Insert an enabled Apple provider config for the test Realm (mirrors the
+/// Seeds an enabled Apple provider config; client_id is apple-test-client-id so test-minted tokens' aud validates.
 /// `google_one_tap_scenarios.rs` direct-SQL seeding pattern). `client_id`
 /// is `apple-test-client-id` so test identity tokens minted with the same
 /// `aud` will validate.
@@ -81,7 +42,7 @@ async fn enable_apple_provider(ctx: &TestContext) {
     .expect("failed to seed enabled Apple provider config");
 }
 
-/// Enable the realm registration policy so OAuth auto-provisioning of new
+/// Enables realm registration policy; without it OAuth auto-provisioning is rejected with 409.
 /// accounts is permitted (mirrors `email_otp_send_verify_scenarios.rs` /
 /// `client_app_turnstile_scenarios.rs`). Without this, `find_or_create_user`
 /// rejects new-account creation with HTTP 409.
@@ -98,7 +59,7 @@ async fn enable_registration(ctx: &TestContext) {
     .expect("failed to enable registration");
 }
 
-/// POST /api/oauth/{realmId}/apple/native-login with the given body fields.
+/// POST apple/native-login; jwks_url overrides the JWKS source on a private owned AppState copy (ctx.app_state untouched).
 ///
 /// `jwks_url` overrides the Apple native handler's JWKS source on a private
 /// owned `AppState` copy (via `create_unified_test_router_with_state`) so the
@@ -134,7 +95,7 @@ async fn post_apple_native(
     .unwrap()
 }
 
-/// Seed `oauth:state:{downstream_state}` in Redis with a valid
+/// Seeds oauth:state:{state} in Redis with the production DownstreamAuthorizationState shape; returns the matching PKCE code_verifier.
 /// `DownstreamAuthorizationState` JSON shape (mirrors production
 /// `backend/api-oauth/src/helper.rs` + the `issue_downstream_authorization_code`
 /// reader). Returns the PKCE `code_verifier` that matches the stored
@@ -167,7 +128,7 @@ async fn seed_downstream_state(
     code_verifier
 }
 
-/// Return the number of `provider` rows linked to the given open_id (Apple
+/// Production table is `provider` with columns `type`/`open_id` (migration 0001_core.sql:63).
 /// `sub`) for the test Realm. The production table is `provider` with column
 /// `type` (not `provider_type`) and `open_id` — see migration 0001_core.sql:63.
 async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &str) -> i64 {
@@ -182,26 +143,16 @@ async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &s
     .unwrap_or(0)
 }
 
-// Scenarios
-
-/// direct-session mode, brand-new Apple `sub` → user auto-created → response
-/// is `AppleNativeDirectResponse`-shaped with a non-empty `accessToken`; DB
-/// gains exactly one user + one Apple provider link.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-001
-/// (in-app Apple login + auto-create).
+/// US-AL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_creates_new_user_and_returns_token_family(ctx: &mut TestContext) {
     enable_apple_provider(ctx).await;
     enable_registration(ctx).await;
-    // This scenario asserts user creation + token family. A brand-new OAuth
     // user has no consent rows, but the social entrance deems consent at the
     // callback (covered by the One Tap deemed-consent scenario), so the
     // platform-default agreements can stay deployed without gating this
     // session.
-    // Start the wiremock JWKS serving the default keypair under `test_kid()`,
-    // and point the Apple native handler at it via the AppState override.
     let jwks = spawn_apple_default_jwks().await;
     let jwks_url = full_apple_jwks_url(&jwks.0.uri());
 
@@ -238,7 +189,6 @@ async fn apple_native_creates_new_user_and_returns_token_family(ctx: &mut TestCo
         .expect("response must include userId");
     let user_id = uuid::Uuid::parse_str(user_id_str).expect("userId must be a valid UUID");
 
-    // DB: a new active account exists under this realm with an Apple link.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND id = $2")
             .bind(&ctx._realm_id)
@@ -258,11 +208,7 @@ async fn apple_native_creates_new_user_and_returns_token_family(ctx: &mut TestCo
     );
 }
 
-/// second login with the same Apple `sub` reuses the same Herald `user_id`;
-/// no duplicate account or link.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-003
-/// (account linkage by Apple sub, scenario 1).
+/// US-AL-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
@@ -274,7 +220,6 @@ async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
     let apple_sub = format!("apple-returning-{}", uuid::Uuid::now_v7());
     let email = format!("apple-return-{}@test.com", uuid::Uuid::now_v7());
 
-    // First Apple native login → creates the account.
     let first_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: Some(email.clone()),
@@ -288,7 +233,6 @@ async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
         .expect("first login must return userId")
         .to_string();
 
-    // Second Apple native login with the same `sub` must reuse the same user_id.
     let second_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: Some(email.clone()),
@@ -310,7 +254,6 @@ async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
         "Apple native must reuse the same user_id for the same Apple sub"
     );
 
-    // No duplicate account or provider link.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
@@ -330,12 +273,7 @@ async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
     );
 }
 
-/// `open_id → email → create` chain: a pre-existing email/password user is
-/// re-used when the same email arrives via Apple native (linked under the
-/// Apple provider, same account, no duplicate).
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-003
-/// (account linkage by email, scenario 2).
+/// US-AL-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_matches_existing_user_by_email(ctx: &mut TestContext) {
@@ -343,7 +281,6 @@ async fn apple_native_matches_existing_user_by_email(ctx: &mut TestContext) {
     let jwks = spawn_apple_default_jwks().await;
     let jwks_url = full_apple_jwks_url(&jwks.0.uri());
 
-    // Pre-existing email/password account.
     let email = format!("apple-email-{}@test.com", uuid::Uuid::now_v7());
     let existing_user_id = uuid::Uuid::now_v7();
     sqlx::query(
@@ -381,7 +318,6 @@ async fn apple_native_matches_existing_user_by_email(ctx: &mut TestContext) {
         "Apple native must bind to the pre-existing email/password account, not create a new one"
     );
 
-    // Exactly one account, plus an Apple provider link on the existing account.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
@@ -398,15 +334,8 @@ async fn apple_native_matches_existing_user_by_email(ctx: &mut TestContext) {
     );
 }
 
-/// downstream / Code+PKCE: `downstreamState` present (valid Redis
-/// `oauth:state:{ds}`) → the entrance records deemed consent for the fresh
-/// user (zero consent records) and issues `AppleNativeCodeResponse` with
-/// `redirectUri` containing `?code=ac_...&state=...` in the SAME response —
-/// no consentRequired detour; the issued `ac_*` code then exchanges via
-/// `/token` with the matching PKCE `verifier`.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-002
-/// (integration, downstream Code+PKCE mode, scenario 2).
+/// Downstream mode: records deemed consent for the fresh user and issues the ac_* code in the SAME response (no consentRequired detour).
+/// US-AL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_downstream_mode_issues_authorization_code(ctx: &mut TestContext) {
@@ -421,11 +350,8 @@ async fn apple_native_downstream_mode_issues_authorization_code(ctx: &mut TestCo
         ..Default::default()
     });
 
-    // Seed a valid downstream state. The downstream OAuth client_id must be a
-    // registered, enabled Herald ClientApp — reusing the pre-seeded first-party
-    // app (ctx._client_id). The redirect_uri must satisfy the first-party
-    // redirect gate, which requires exactly
-    // `<public_base_url>/callback` = http://localhost:8080/callback.
+    // Downstream client_id must be a registered enabled ClientApp (reuse the pre-seeded first-party app);
+    // redirect_uri must satisfy the first-party gate: exactly http://localhost:8080/callback.
     let downstream_oauth_client_id = ctx._client_id.clone();
     let redirect_uri = "http://localhost:8080/callback";
     let downstream_state = format!("ds-{}", uuid::Uuid::now_v7());
@@ -462,7 +388,6 @@ async fn apple_native_downstream_mode_issues_authorization_code(ctx: &mut TestCo
         .as_str()
         .expect("downstream mode must return redirectUri directly");
 
-    // Extract the `ac_*` authorization code from the redirect URI.
     let auth_code = extract_auth_code_from_redirect(redirect_uri_resp)
         .expect("redirectUri must carry an authorization code");
     assert!(
@@ -470,7 +395,6 @@ async fn apple_native_downstream_mode_issues_authorization_code(ctx: &mut TestCo
         "downstream auth code must use the ac_ prefix; got {auth_code}"
     );
 
-    // Exchange the code via /token with the matching PKCE verifier.
     let token_resp = oauth_token_exchange(
         ctx,
         &ctx._realm_id,
@@ -493,11 +417,7 @@ async fn apple_native_downstream_mode_issues_authorization_code(ctx: &mut TestCo
     );
 }
 
-/// rejection: identity token signed by a different RSA private key (not
-/// matching the JWKS served under `kid`) → 401.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-002
-/// (reject tampered/invalid-signature credential, scenario 3).
+/// US-AL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_rejects_invalid_signature(ctx: &mut TestContext) {
@@ -505,9 +425,7 @@ async fn apple_native_rejects_invalid_signature(ctx: &mut TestContext) {
     let jwks = spawn_apple_default_jwks().await;
     let jwks_url = full_apple_jwks_url(&jwks.0.uri());
 
-    // Sign with the *wrong* keypair, but keep the `kid` pointing at the JWKS
-    // served from the *default* keypair — so `verify_apple_id_token` finds
-    // the JWK but signature verification fails.
+    // Sign with the wrong keypair but keep kid pointing at the served JWKS: JWK is found, signature fails.
     let wrong_pem = wrong_keypair().private_key_pem.clone();
     let id_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: format!("apple-badsig-{}", uuid::Uuid::now_v7()),
@@ -524,10 +442,7 @@ async fn apple_native_rejects_invalid_signature(ctx: &mut TestContext) {
     let _: Value = response_json(resp).await;
 }
 
-/// rejection: `exp` in the past → 401.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-002
-/// (reject expired credential, scenario 4).
+/// US-AL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_rejects_expired_token(ctx: &mut TestContext) {
@@ -555,10 +470,7 @@ async fn apple_native_rejects_expired_token(ctx: &mut TestContext) {
     let _: Value = response_json(resp).await;
 }
 
-/// rejection: `aud` set to a different client_id → 401.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-002
-/// (reject audience-mismatch credential, scenario 5).
+/// US-AL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_rejects_audience_mismatch(ctx: &mut TestContext) {
@@ -568,7 +480,6 @@ async fn apple_native_rejects_audience_mismatch(ctx: &mut TestContext) {
 
     let id_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: format!("apple-badaud-{}", uuid::Uuid::now_v7()),
-        // Token is for a different audience than the realm's Apple client_id.
         aud: "some-other-apple-client-id".to_string(),
         ..Default::default()
     });
@@ -582,17 +493,10 @@ async fn apple_native_rejects_audience_mismatch(ctx: &mut TestContext) {
     let _: Value = response_json(resp).await;
 }
 
-/// rejection: realm with NO Apple provider configured/enabled → 404
-/// `"Apple provider not configured or not enabled"`.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-002
-/// (reject when Apple provider not configured, scenario 6).
+/// US-AL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_rejects_when_apple_provider_not_configured(ctx: &mut TestContext) {
-    // Ensure NO enabled apple provider exists for this fresh realm.
-    // (The schema clone seeds no oauth_provider_config rows; we delete
-    // defensively in case a prior shared-realm row exists.)
     sqlx::query(
         "DELETE FROM oauth_provider_config
          WHERE realm_id = $1 AND provider_type = 'apple'",
@@ -602,9 +506,7 @@ async fn apple_native_rejects_when_apple_provider_not_configured(ctx: &mut TestC
     .await
     .unwrap();
 
-    // Token content and JWKS URL are irrelevant — the handler returns 404
-    // before identity token verification when no Apple provider is configured.
-    // The JWKS mock is spawned only to satisfy `post_apple_native`'s signature.
+    // Handler returns 404 before token verification when no provider is configured; the JWKS mock only satisfies the helper signature.
     let jwks = spawn_apple_default_jwks().await;
     let jwks_url = full_apple_jwks_url(&jwks.0.uri());
     let id_token = mint_test_apple_id_token(&MintAppleIdTokenOpts::default());
@@ -623,23 +525,14 @@ async fn apple_native_rejects_when_apple_provider_not_configured(ctx: &mut TestC
     );
 }
 
-/// Apple JWKS endpoint returns HTTP 500 → 503 `"Upstream service unavailable"`.
-/// The handler must NOT silently downgrade this to 401 or skip signature
-/// verification.
-///
-/// Covers: PRD docs/prd/auth/support-mobile-apple-login.md §4.2 / §6 (JWKS
-/// unreachable must surface as 503, not silently skip verification).
+/// JWKS endpoint 500 -> 503; must not silently downgrade to 401 or skip signature verification (PRD §4.2/§6).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_returns_503_when_jwks_unreachable(ctx: &mut TestContext) {
     enable_apple_provider(ctx).await;
 
-    // Spawn a JWKS mock that returns HTTP 500. We use the default keypair's
-    // public components (irrelevant for an unreachable response, but keeps
-    // the helper signature uniform).
+    // JWKS mock returns HTTP 500.
     let jwks = spawn_apple_wiremock_jwks(test_kid(), "", "", 500).await;
-    // Point the Apple native handler at the unreachable (HTTP 500) wiremock so
-    // the 503 branch is exercised.
     let jwks_url = full_apple_jwks_url(&jwks.uri());
 
     let id_token = mint_test_apple_id_token(&MintAppleIdTokenOpts::default());
@@ -658,13 +551,8 @@ async fn apple_native_returns_503_when_jwks_unreachable(ctx: &mut TestContext) {
     );
 }
 
-/// Identity token with no email + an open_id with no existing provider
-/// record → account created with placeholder email `{sub}@apple.placeholder`
-/// and `verified=false`. This is what lets existing Apple users succeed on
-/// their first native login (Apple omits email after the first authorization).
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-003
-/// (empty-email first login, scenario 3).
+/// No email claim + no provider record -> placeholder email {sub}@apple.placeholder (Apple omits email after first authorization).
+/// US-AL-003, DEC-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_empty_email_creates_with_placeholder(ctx: &mut TestContext) {
@@ -674,7 +562,6 @@ async fn apple_native_empty_email_creates_with_placeholder(ctx: &mut TestContext
     let jwks_url = full_apple_jwks_url(&jwks.0.uri());
 
     let apple_sub = format!("apple-noemail-{}", uuid::Uuid::now_v7());
-    // No email claim, no email_verified — mirrors a non-first Apple authorization.
     let id_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: None,
@@ -694,12 +581,8 @@ async fn apple_native_empty_email_creates_with_placeholder(ctx: &mut TestContext
         .expect("placeholder-email creation must return userId");
     let user_id = uuid::Uuid::parse_str(user_id_str).expect("userId must be a valid UUID");
 
-    // The account is stored with the DEC-005 placeholder email. (The handler
-    // builds `verified=false` in the `OAuthUserInfo`, but `find_or_create_user`
-    // does not persist that flag onto the account — OAuth-created accounts
-    // always start at `status=0` (wait-verified), so there is no distinct
-    // `verified` column to assert here. The business guarantee under test is
-    // the placeholder email + successful creation.)
+    // Handler builds verified=false but find_or_create_user does not persist it; OAuth accounts start status=0 (wait-verified).
+    // Business guarantee under test: placeholder email + successful creation.
     let stored_email: String =
         sqlx::query_scalar("SELECT email FROM account WHERE realm_id = $1 AND id = $2")
             .bind(&ctx._realm_id)
@@ -717,13 +600,7 @@ async fn apple_native_empty_email_creates_with_placeholder(ctx: &mut TestContext
     assert_eq!(link_count, 1, "an Apple provider link must be created");
 }
 
-/// DEC-005: a returning user (existing Apple provider record) whose identity
-/// token carries no email is still matched by `open_id` — empty email does not
-/// block them and produces no duplicate account. This is the steady-state
-/// Apple native login path.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-003
-/// (empty-email returning user) + DEC-005.
+/// DEC-005: returning user (existing provider record) with no email is matched by open_id; no duplicate. US-AL-003.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_empty_email_existing_user_matches_by_open_id(ctx: &mut TestContext) {
@@ -733,7 +610,6 @@ async fn apple_native_empty_email_existing_user_matches_by_open_id(ctx: &mut Tes
     let jwks_url = full_apple_jwks_url(&jwks.0.uri());
 
     let apple_sub = format!("apple-relapse-{}", uuid::Uuid::now_v7());
-    // First login: with email, creates the account + provider record.
     let first_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: Some(format!("apple-relapse-{}@test.com", uuid::Uuid::now_v7())),
@@ -747,8 +623,6 @@ async fn apple_native_empty_email_existing_user_matches_by_open_id(ctx: &mut Tes
         .expect("first login must return userId")
         .to_string();
 
-    // Second login: no email at all — must still match by open_id, reusing the
-    // same account, no duplicate.
     let second_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: None,
@@ -777,13 +651,7 @@ async fn apple_native_empty_email_existing_user_matches_by_open_id(ctx: &mut Tes
     );
 }
 
-/// DEC-005: Apple's private relay address
-/// (`@privaterelay.appleid.apple.com`) is a real, deliverable mailbox and must
-/// be stored as the user's real email (not the placeholder). This preserves
-/// email-based account linkage for users who chose Apple's hide-my-email.
-///
-/// Covers: docs/user-stories/auth/support-mobile-apple-login.md US-AL-001
-/// (hidden/relay email still creates the account) + DEC-005.
+/// DEC-005: @privaterelay.appleid.com is a real deliverable mailbox — store as real email (not placeholder) to preserve email linkage. US-AL-001.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_privaterelay_email_treated_as_real(ctx: &mut TestContext) {
@@ -815,8 +683,6 @@ async fn apple_native_privaterelay_email_treated_as_real(ctx: &mut TestContext) 
         .expect("relay-email creation must return userId");
     let user_id = uuid::Uuid::parse_str(user_id_str).expect("userId must be a valid UUID");
 
-    // The relay address is stored verbatim as the real email — NOT replaced by
-    // a placeholder.
     let stored_email: String =
         sqlx::query_scalar("SELECT email FROM account WHERE realm_id = $1 AND id = $2")
             .bind(&ctx._realm_id)
@@ -830,14 +696,8 @@ async fn apple_native_privaterelay_email_treated_as_real(ctx: &mut TestContext) 
     );
 }
 
-/// 回归（审计 run-1：find_or_create_user_by_email:
-/// unverified-email-account-creation）：Apple 原生登录携带 email 但
-/// `email_verified=false` 时，不得以该未验证邮箱自动建号 —— 未验证邮箱建号
-/// 构成邮箱抢注（真实持有者之后注册撞 UNIQUE 409）与跨主体账号共享
-/// （持有者后续以验证断言进入时按邮箱匹配到攻击者共建的账号）。三个入口
-/// （Apple native、Apple web redirect、通用 provider callback）共用
-/// find_or_create_user_by_email，此门在建号臂一并关闭。占位符邮箱
-/// （`{sub}@apple.placeholder`）不受影响（上一测试已钉）。
+/// 回归：email_verified=false 的邮箱不得自动建号（邮箱抢注/跨主体共享风险，三个入口共用 find_or_create_user_by_email）。
+/// 占位符邮箱（{sub}@apple.placeholder）不受影响。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn apple_native_unverified_email_rejected_no_account_created(ctx: &mut TestContext) {
@@ -862,8 +722,6 @@ async fn apple_native_unverified_email_rejected_no_account_created(ctx: &mut Tes
         "unverified provider email must not auto-create an account"
     );
 
-    // Neither the account nor the provider link may exist: the login had no
-    // lasting effect.
     let account_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)

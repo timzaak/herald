@@ -1,5 +1,3 @@
-// WeChat Mini Program OAuth provider implementation (code2session)
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::{
     entities::ProviderType,
@@ -22,7 +20,6 @@ struct WeChatMiniProgramSession {
     pub openid: String,
     pub session_key: String,
     pub unionid: Option<String>,
-    // Error fields - only present when API returns error
     #[serde(default)]
     pub errcode: Option<i32>,
     #[serde(default)]
@@ -39,8 +36,6 @@ impl OAuthProviderHandler for WeChatMiniProgramProvider {
     }
 
     fn get_auth_url(&self, _state: &str, _config: &OAuthConfig) -> Result<String, CoreError> {
-        // Mini programs use wx.login() in the frontend to get the code
-        // This method is not used for mini programs
         Err(CoreError::BadRequest(
             "WeChat Mini Program does not use authorization URL. Use wx.login() in the mini program to get the code.".to_string(),
         ))
@@ -57,7 +52,6 @@ impl OAuthProviderHandler for WeChatMiniProgramProvider {
         H: HttpClient + Send + Sync,
     {
         async move {
-            // Call jscode2session API
             let url = format!(
                 "{}?appid={}&secret={}&js_code={}&grant_type=authorization_code",
                 Self::CODE2SESSION_URL,
@@ -80,7 +74,6 @@ impl OAuthProviderHandler for WeChatMiniProgramProvider {
                     CoreError::InternalServerError(format!("Failed to parse session data: {}", e))
                 })?;
 
-            // Check for WeChat API errors
             if let Some(errcode) = session_data.errcode {
                 let error_msg = session_data
                     .errmsg
@@ -96,8 +89,7 @@ impl OAuthProviderHandler for WeChatMiniProgramProvider {
                 });
             }
 
-            // Generate placeholder email (WeChat doesn't provide real email)
-            // Priority: unionid > openid
+            // Placeholder email: unionid > openid.
             let id_for_email = session_data
                 .unionid
                 .as_ref()

@@ -7,13 +7,10 @@ import { useAuthStore } from '@/stores/auth-store'
 import { m } from '@/paraglide/messages'
 
 /**
- * FirstParty OAuth callback landing route (`FIRST_PARTY_CALLBACK_PATH`). The
- * social-login buttons seed a downstream PKCE transaction before redirecting
- * to the provider, so the provider callback answers the top-level navigation
- * with a 302 to `/callback?code=...&state=...` instead of a JSON session
- * body. This route completes the exchange in the browser and routes to the
- * authenticated landing page; a provider denial (`?error=...`) or a failed /
- * expired exchange bounces back to the login page of the originating realm.
+ * FirstParty OAuth callback route: the provider answers the top-level nav
+ * with a 302 to `/callback?code=...&state=...` (social login seeded a
+ * downstream PKCE transaction first). Completes the exchange and routes to
+ * the landing page; denial or failed/expired exchange bounces back to login.
  */
 export function FirstPartyCallbackPage() {
   const router = useNavigate()
@@ -33,11 +30,9 @@ export function FirstPartyCallbackPage() {
     const pkceRealm = useAuthStore.getState().getPkceState()?.realmId
 
     if (url.searchParams.has('error')) {
-      // The user denied the authorization (or the provider failed); the
-      // backend already consumed the pending downstream state, so the local
-      // PKCE transaction is dead too. Clear it now or the next social-login
-      // attempt would reuse the spent state and keep failing until the TTL
-      // lapses.
+      // Provider denial/failure: the backend already consumed the downstream
+      // state, so the local PKCE transaction is dead — clear it now or the
+      // next attempt reuses the spent state and keeps failing until TTL.
       useAuthStore.getState().setPkceState(null)
       toast.error(m['auth.login.oauth_callback_error']())
       void router({ href: loginHref(pkceRealm), replace: true })

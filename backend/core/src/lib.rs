@@ -1,6 +1,4 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code; tests exempt (no allow-in-tests switch); CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
@@ -8,20 +6,17 @@
 // Inline #[cfg(test)] modules legitimately println! diagnostics.
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr))]
 
-// Core modules
-pub mod admin; // Only admin::user module remains, admin::api moved to api crate
+pub mod admin;
 pub mod config;
 #[cfg(test)]
 mod tests;
 pub mod third;
 
-// Hexagonal architecture modules
 pub mod application;
 pub use herald_domain as domain;
 pub use herald_entity as entity;
 pub use herald_infra as infrastructure;
 
-// Re-export commonly used types
 pub use config::PermissionConfig;
 pub use infrastructure::billing::{
     IronPressInvoicePdfGenerator, PostgresBillingRepository, PostgresInvoiceRepository,

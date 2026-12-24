@@ -1,17 +1,9 @@
-// Billing Test Helpers
-//
-// Test helpers for billing-related tests.
-//
-
 use crate::billing::entities::BillingType;
 use crate::billing::{PaymentEvent, Subscription, SubscriptionStatus};
 use chrono::Utc;
 use serde_json;
 use uuid::Uuid;
 
-// Builders
-
-/// Builder for creating test Subscription instances
 #[derive(Debug, Clone)]
 pub struct SubscriptionBuilder {
     id: Option<Uuid>,
@@ -178,7 +170,6 @@ impl SubscriptionBuilder {
     }
 }
 
-/// Builder for creating test PaymentEvent instances
 #[derive(Debug, Clone)]
 pub struct PaymentEventBuilder {
     id: Option<Uuid>,
@@ -291,14 +282,10 @@ impl PaymentEventBuilder {
     }
 }
 
-// Convenience Functions
-
-/// Create a basic test subscription with the given realm_id
 pub fn test_subscription(realm_id: impl Into<String>) -> Subscription {
     SubscriptionBuilder::new().with_realm_id(realm_id).build()
 }
 
-/// Create a test payment event with the given realm_id and event_id
 pub fn test_payment_event(
     realm_id: impl Into<String>,
     external_event_id: impl Into<String>,
@@ -310,9 +297,6 @@ pub fn test_payment_event(
         .build()
 }
 
-// Assertion Helpers
-
-/// Assert that a subscription has the expected status
 pub fn assert_subscription_status(subscription: &Subscription, expected: SubscriptionStatus) {
     assert_eq!(
         subscription.status, expected,

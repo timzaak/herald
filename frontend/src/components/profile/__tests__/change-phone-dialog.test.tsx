@@ -1,20 +1,5 @@
 /**
  * @vitest-environment jsdom
- *
- * Change-phone dialog flow tests: the reauth → phone → code step machine and
- * the error classes the Demo cannot cheaply reach (it injects codes via Redis
- * and only walks the happy path):
- *   - reauth success advances to the phone step; the ticket rides the bind
- *     send payload
- *   - send success advances to the code step with the backend masked number
- *   - 409 `phone_already_in_use` → localized in-use message, flow does NOT
- *     advance, and a fresh reauth begin fires (the ticket was consumed
- *     before the occupancy precheck)
- *   - ticket-class 409/401 → restart reauth
- *   - confirm success → done panel + userPhoneStatus invalidation
- *
- * The Playwright demo covers the full bind/rebind/unbind story; these tests
- * pin the dialog's branch contracts.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
@@ -66,14 +51,12 @@ function renderDialog(currentMaskedPhone: string | null = null) {
   )
 }
 
-/** Drive the dialog from mount through password verification to the phone step. */
 async function advanceToPhoneStep(user: ReturnType<typeof userEvent.setup>) {
   await user.type(await screen.findByTestId('phone-bind-password-input'), 'correct-password')
   await user.click(screen.getByTestId('phone-bind-verify-button'))
   await screen.findByTestId('phone-bind-phone-input')
 }
 
-/** Drive from the phone step through a successful send to the code step. */
 async function advanceToCodeStep(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByTestId('phone-bind-phone-input'), '+8613800138000')
   await user.click(screen.getByTestId('phone-bind-send-btn'))
@@ -128,8 +111,7 @@ describe('ChangePhoneDialog', () => {
     await user.click(screen.getByTestId('phone-bind-confirm-btn'))
 
     expect(await screen.findByTestId('phone-bind-done-panel')).toBeInTheDocument()
-    // Confirm binds the phone the code was actually sent to — the snapshot at
-    // send time, not whatever the input holds now.
+    // Confirm binds the phone the code was sent to (send-time snapshot), not the current input value.
     expect(mockBindConfirm).toHaveBeenCalledWith({
       body: { phone: '+8613800138000', code: '123456' },
     })
@@ -153,9 +135,8 @@ describe('ChangePhoneDialog', () => {
     expect(await screen.findByTestId('phone-bind-error-message')).toHaveTextContent(
       'This phone number is already in use.'
     )
-    // The binding never advanced to a code step…
+    // Flow never advanced to a code step; the consumed ticket forces a fresh reauth begin.
     expect(screen.queryByTestId('phone-bind-code-input')).not.toBeInTheDocument()
-    // …and the consumed ticket forces a fresh reauth begin.
     await waitFor(() => expect(mockBeginReauth).toHaveBeenCalledTimes(2))
   })
 

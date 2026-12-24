@@ -1,4 +1,5 @@
-/** US-PL-002: SMS login authenticates bound users and never registers unknown phones. */
+// US-PL-002: SMS login authenticates bound users and never registers unknown phones.
+
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { enablePhoneLoginForRealm, disablePhoneLoginAndClearChannel } from '../helpers/login-methods/phone-login-setup'

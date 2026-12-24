@@ -16,17 +16,9 @@ pub struct OverdueMarkResult {
     pub errors: usize,
 }
 
-/// Validate whether a status transition is allowed and return an error if not.
-///
-/// Rules:
-/// - `draft -> issued`: requires at least 1 line item, total > 0
-/// - `draft -> void`: allowed
-/// - `issued -> paid`: allowed
-/// - `issued -> void`: allowed (with reason)
-/// - `issued -> overdue`: system-only, requires due_date < today
-/// - `overdue -> paid`: allowed
-/// - `overdue -> void`: allowed
-/// - `paid` and `void` are terminal states — reject any transition
+/// Allowed transitions: draft→issued (≥1 line item, total > 0), draft→void, issued→paid,
+/// issued→void (reason required), issued→overdue (system-only, due date passed), overdue→paid/void;
+/// `paid` and `void` are terminal — any other transition is rejected.
 pub fn validate_status_transition(
     current: InvoiceStatus,
     target: InvoiceStatus,
@@ -90,18 +82,14 @@ pub fn validate_status_transition(
     }
 }
 
-/// Calculate a single line item subtotal: `round(quantity * unit_price)`.
-///
-/// `quantity` is a decimal string (e.g. "1.5", "2.000").
-/// `unit_price` is in the smallest currency unit (e.g. cents).
-/// Returns the subtotal in the smallest currency unit.
+/// Line item subtotal `round(quantity * unit_price)`; `quantity` is a decimal string, amounts in
+/// the smallest currency unit.
 pub fn calculate_line_item_subtotal(quantity: &str, unit_price: i64) -> Result<i64, CoreError> {
     let qty: f64 = quantity
         .parse()
         .map_err(|_| CoreError::BadRequest(format!("Invalid quantity value: {}", quantity)))?;
-    // Reject non-finite (parse accepts "inf"/"NaN") and non-positive values
-    // here so the request fails 400 at the API layer instead of tripping the
-    // invoice_line_items DB CHECK after the fact (which surfaces as 500).
+    // Reject non-finite (parse accepts "inf"/"NaN") and non-positive values here — 400 at the API
+    // layer instead of tripping the invoice_line_items DB CHECK after the fact (which surfaces as 500).
     if !qty.is_finite() || qty <= 0.0 {
         return Err(CoreError::BadRequest(format!(
             "Quantity must be a positive number: {}",
@@ -112,10 +100,7 @@ pub fn calculate_line_item_subtotal(quantity: &str, unit_price: i64) -> Result<i
     Ok(result.round() as i64)
 }
 
-/// Calculate all derived amounts for an invoice from line items and adjustment inputs.
-///
-/// Returns `(subtotal, discount_amount, tax_amount, shipping_amount, total)`.
-/// All values are in the smallest currency unit.
+/// Derived amounts `(subtotal, discount_amount, tax_amount, shipping_amount, total)`, smallest currency unit
 pub fn calculate_invoice_amounts(
     line_items: &[NewLineItem],
     discount_mode: Option<AdjustmentMode>,
@@ -162,11 +147,7 @@ pub struct InvoiceAmounts {
     pub total: i64,
 }
 
-/// Calculate an adjustment amount based on mode and value.
-///
-/// - `Fixed` mode: the value is the amount directly (in smallest currency unit).
-/// - `Percent` mode: the value is a percentage of the subtotal, rounded to the
-///   smallest currency unit.
+/// `Fixed` = amount directly; `Percent` = percentage of subtotal, rounded
 fn calculate_adjustment(
     mode: Option<AdjustmentMode>,
     value: Option<&str>,
@@ -199,10 +180,7 @@ pub fn format_invoice_number(year: i32, seq: i64) -> String {
     format!("INV-{}-{:04}", year, seq)
 }
 
-/// Reject write operations on externally-managed invoices.
-///
-/// Returns `Ok(())` for Manual provider (self-managed invoices).
-/// Returns `Forbidden` for any external provider (Stripe, Creem, etc.).
+/// `Ok(())` for Manual (self-managed); `Forbidden` for external providers
 pub fn validate_external_invoice_readonly(provider: InvoiceProvider) -> Result<(), CoreError> {
     if provider != InvoiceProvider::Manual {
         return Err(CoreError::Forbidden(
@@ -212,11 +190,8 @@ pub fn validate_external_invoice_readonly(provider: InvoiceProvider) -> Result<(
     Ok(())
 }
 
-/// Reject manual invoice creation for Merchant-of-Record (MoR) transactions.
-///
-/// Creem, Apple (App Store) and Google (Google Play) act as Merchant of
-/// Record, so Herald must not create a competing invoice — regardless of the
-/// realm's invoice_policy (support-iap PRD §4.1: invoice_policy 不影响该约束).
+/// Creem/Apple/Google act as Merchant of Record — Herald must not create a competing invoice,
+/// regardless of the realm's invoice_policy (support-iap PRD §4.1).
 pub fn validate_not_mor_provider(payment_provider: Option<&str>) -> Result<(), CoreError> {
     if matches!(
         payment_provider,
@@ -264,10 +239,7 @@ pub fn parse_invoice_policy_config(config_value: &str) -> Result<InvoicePolicyCo
     })
 }
 
-/// Check whether the current invoice policy allows creating invoices.
-///
-/// Returns `Ok(())` for "provider_first" and "manual_only".
-/// Returns `Forbidden` for "none".
+/// `Ok(())` for provider_first/manual_only; `Forbidden` for "none"
 pub fn validate_invoice_policy_allows_creation(
     config: &InvoicePolicyConfig,
 ) -> Result<(), CoreError> {
@@ -279,13 +251,10 @@ pub fn validate_invoice_policy_allows_creation(
     Ok(())
 }
 
-/// Read-path policy filter for the list endpoints (PRD invoice.md 行为矩阵
-/// "发票列表"): `manual_only` lists only self-developed invoices, `none` only
-/// externally-synced ones, `provider_first` (and unknown values) everything.
-/// The policy overrides a request filter that would widen the visible set —
-/// under `manual_only` an explicit `provider=stripe` still yields manual rows
-/// only. Read-time only: existing invoices are never mutated by a policy
-/// switch (Provider 切换兼容).
+/// Read-path list filter (PRD invoice.md 行为矩阵 "发票列表"): `manual_only` lists only
+/// self-developed invoices, `none` only externally-synced ones, `provider_first`/unknown everything.
+/// The policy overrides any request filter that would widen the visible set; read-time only —
+/// existing invoices are never mutated by a policy switch (Provider 切换兼容).
 pub fn apply_invoice_policy_list_filter(
     config: &InvoicePolicyConfig,
     filters: &mut InvoiceListFilters,
@@ -297,11 +266,9 @@ pub fn apply_invoice_policy_list_filter(
     }
 }
 
-/// Read-path policy gate for the PDF endpoints (PRD invoice.md 行为矩阵
-/// "PDF 下载"): under `manual_only` externally-synced invoices are out of
-/// scope (no Herald-side PDF), and under `none` the realm has no self-developed
-/// invoice entrance, so manual invoices are blocked while external ones still
-/// resolve through the provider dual-track.
+/// Read-path PDF gate (PRD invoice.md 行为矩阵 "PDF 下载"): `manual_only` blocks external PDFs
+/// (no Herald-side PDF), `none` blocks manual invoices while external ones still resolve through
+/// the provider dual-track.
 pub fn validate_pdf_allowed_by_policy(
     config: &InvoicePolicyConfig,
     provider: InvoiceProvider,
@@ -318,11 +285,8 @@ pub fn validate_pdf_allowed_by_policy(
     }
 }
 
-/// Whether the provider's external-invoice capability is enabled
-/// (`provider_capabilities.{provider}.externalInvoiceEnabled`). An absent or
-/// malformed entry means enabled — the pre-switch provider_first behaviour.
-/// With the capability off, the provider's resources degrade to manual
-/// fallback (PRD invoice.md §4.3).
+/// `provider_capabilities.{provider}.externalInvoiceEnabled`; absent/malformed = enabled (pre-switch
+/// provider_first behavior). Off → provider degrades to manual fallback (PRD invoice.md §4.3).
 pub fn external_invoice_capability_enabled(config: &InvoicePolicyConfig, provider: &str) -> bool {
     config
         .provider_capabilities
@@ -335,14 +299,8 @@ pub fn external_invoice_capability_enabled(config: &InvoicePolicyConfig, provide
         .unwrap_or(true)
 }
 
-/// Map a Stripe invoice status string to the Herald `InvoiceStatus` enum.
-///
-/// Mapping:
-/// - "draft" -> Draft
-/// - "open" -> Issued
-/// - "paid" -> Paid
-/// - "void" / "voided" -> Void
-/// - "uncollectible" -> Void (simplified; original status preserved in external_status)
+/// "draft"→Draft, "open"→Issued, "paid"→Paid, "void"/"voided"/"uncollectible"→Void
+/// (simplified; the original status stays in `external_status`)
 pub fn map_stripe_invoice_status(stripe_status: &str) -> Result<InvoiceStatus, CoreError> {
     match stripe_status {
         "draft" => Ok(InvoiceStatus::Draft),
@@ -357,11 +315,7 @@ pub fn map_stripe_invoice_status(stripe_status: &str) -> Result<InvoiceStatus, C
     }
 }
 
-/// Domain service for invoice operations.
-///
-/// Orchestrates status transitions, amount calculation, and invoice number
-/// generation. Accepts a repository through generic parameter for dependency
-/// inversion.
+/// Orchestrates status transitions, amount calculation, and invoice number generation
 pub struct InvoiceService<R> {
     repo: R,
 }
@@ -371,22 +325,13 @@ impl<R: InvoiceRepository> InvoiceService<R> {
         Self { repo }
     }
 
-    /// Create a draft invoice (admin manual creation).
-    ///
-    /// Generates an invoice number via repository counter, then delegates
-    /// persistence to repository. The repository is responsible for storing
-    /// line items and recording history.
+    /// Create a draft invoice (admin manual creation)
     pub async fn create_invoice(&self, input: NewInvoice) -> Result<Invoice, CoreError> {
-        // The repository handles invoice number generation, line items, and history.
         self.repo.create_invoice(input).await
     }
 
-    /// Update a draft invoice.
-    ///
-    /// Validates that the invoice is still in draft status, then delegates to
-    /// repository for update. Amounts are recalculated server-side.
+    /// Update a draft invoice; amounts recalculated server-side
     pub async fn update_draft(&self, input: UpdateInvoiceDraft) -> Result<Invoice, CoreError> {
-        // Verify the invoice exists and is in draft status
         let detail = self
             .repo
             .find_with_items(&input.realm_id, input.invoice_id)
@@ -404,10 +349,7 @@ impl<R: InvoiceRepository> InvoiceService<R> {
         Ok(invoice)
     }
 
-    /// Issue a draft invoice (transition draft -> issued).
-    ///
-    /// Validates that the invoice has at least 1 line item and total > 0,
-    /// then transitions status via repository.
+    /// Issue a draft invoice (draft -> issued)
     pub async fn issue(
         &self,
         realm_id: &str,
@@ -427,7 +369,7 @@ impl<R: InvoiceRepository> InvoiceService<R> {
             detail.line_items.len(),
             detail.invoice.total,
             actor_type,
-            false, // not relevant for draft->issued
+            false,
             None,
         )?;
 
@@ -446,10 +388,7 @@ impl<R: InvoiceRepository> InvoiceService<R> {
             .await
     }
 
-    /// Void an invoice (transition to void status).
-    ///
-    /// Validates the transition is allowed. For issued invoices, a void_reason
-    /// is required.
+    /// Void an invoice; `void_reason` required for issued invoices
     pub async fn void(
         &self,
         realm_id: &str,
@@ -489,7 +428,7 @@ impl<R: InvoiceRepository> InvoiceService<R> {
             .await
     }
 
-    /// Mark an invoice as paid (transition issued/overdue -> paid).
+    /// Mark an invoice as paid (issued/overdue -> paid)
     pub async fn mark_paid(
         &self,
         realm_id: &str,
@@ -528,10 +467,7 @@ impl<R: InvoiceRepository> InvoiceService<R> {
             .await
     }
 
-    /// Mark invoices as overdue by system (batch processing).
-    ///
-    /// Queries invoices with `status = 'issued'` and `due_date < now`,
-    /// then transitions each to `overdue`.
+    /// Batch-mark overdue by system: `status = 'issued'` + `due_date < now` → overdue
     pub async fn mark_overdue_by_system(
         &self,
         now: chrono::DateTime<Utc>,
@@ -549,9 +485,8 @@ impl<R: InvoiceRepository> InvoiceService<R> {
                     realm_id: invoice.realm_id.clone(),
                     invoice_id: invoice.id,
                     target_status: InvoiceStatus::Overdue,
-                    // Candidates were listed as status='issued'; guard every
-                    // write on that state so a concurrently committed
-                    // Paid/Void can never be overwritten.
+                    // Candidates were listed as status='issued'; guard every write on that state so
+                    // a concurrently committed Paid/Void can never be overwritten.
                     expected_current_status: InvoiceStatus::Issued,
                     actor_user_id: None,
                     actor_type: ActorType::System,
@@ -563,8 +498,7 @@ impl<R: InvoiceRepository> InvoiceService<R> {
 
             match result {
                 Ok(_) => marked = marked.saturating_add(1),
-                // Conflict means the invoice changed state after listing
-                // (e.g. it was paid): skip it, exactly like the sibling
+                // Conflict = state changed after listing (e.g. paid): skip, like the sibling
                 // payment-attempt expiry sweep.
                 Err(CoreError::Conflict(_)) => continue,
                 Err(_) => errors = errors.saturating_add(1),
@@ -588,7 +522,7 @@ mod tests {
         let result = validate_status_transition(
             InvoiceStatus::Draft,
             InvoiceStatus::Issued,
-            2,    // line items
+            2,
             1000, // total
             ActorType::User,
             false,
@@ -602,7 +536,7 @@ mod tests {
         let result = validate_status_transition(
             InvoiceStatus::Draft,
             InvoiceStatus::Issued,
-            0,    // no line items
+            0,
             1000, // total
             ActorType::User,
             false,
@@ -622,8 +556,8 @@ mod tests {
         let result = validate_status_transition(
             InvoiceStatus::Draft,
             InvoiceStatus::Issued,
-            1, // has line items
-            0, // but total is 0
+            1,
+            0,
             ActorType::User,
             false,
             None,
@@ -735,7 +669,7 @@ mod tests {
             1,
             1000,
             ActorType::System,
-            true, // due_date has passed
+            true,
             None,
         );
         assert!(result.is_ok());
@@ -748,7 +682,7 @@ mod tests {
             InvoiceStatus::Overdue,
             1,
             1000,
-            ActorType::User, // not system
+            ActorType::User,
             true,
             None,
         );
@@ -769,7 +703,7 @@ mod tests {
             1,
             1000,
             ActorType::System,
-            false, // due_date not passed
+            false,
             None,
         );
         assert!(result.is_err());
@@ -861,7 +795,6 @@ mod tests {
 
     #[test]
     fn invalid_transitions_rejected() {
-        // draft -> paid is not a valid transition
         let result = validate_status_transition(
             InvoiceStatus::Draft,
             InvoiceStatus::Paid,
@@ -879,7 +812,6 @@ mod tests {
             _ => panic!("Expected Conflict error"),
         }
 
-        // draft -> overdue is not valid
         let result = validate_status_transition(
             InvoiceStatus::Draft,
             InvoiceStatus::Overdue,
@@ -906,7 +838,6 @@ mod tests {
 
     #[test]
     fn calculate_line_item_subtotal_rounding_up() {
-        // 2.667 * 1000 = 2667.0
         let result = calculate_line_item_subtotal("2.667", 1000).unwrap();
         assert_eq!(result, 2667);
     }
@@ -937,7 +868,7 @@ mod tests {
         let amounts =
             calculate_invoice_amounts(&line_items, None, None, None, None, None, None).unwrap();
 
-        assert_eq!(amounts.subtotal, 4000); // 2*1000 + 1*2000
+        assert_eq!(amounts.subtotal, 4000);
         assert_eq!(amounts.discount_amount, 0);
         assert_eq!(amounts.tax_amount, 0);
         assert_eq!(amounts.shipping_amount, 0);
@@ -950,13 +881,13 @@ mod tests {
             name: "Item A".to_string(),
             description: None,
             quantity: "1".to_string(),
-            unit_price: 10000, // 100.00 in cents
+            unit_price: 10000,
         }];
 
         let amounts = calculate_invoice_amounts(
             &line_items,
             Some(AdjustmentMode::Percent),
-            Some("10"), // 10%
+            Some("10"),
             None,
             None,
             None,
@@ -965,7 +896,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(amounts.subtotal, 10000);
-        assert_eq!(amounts.discount_amount, 1000); // 10% of 10000 = 1000
+        assert_eq!(amounts.discount_amount, 1000);
         assert_eq!(amounts.total, 9000);
     }
 
@@ -981,7 +912,7 @@ mod tests {
         let amounts = calculate_invoice_amounts(
             &line_items,
             Some(AdjustmentMode::Fixed),
-            Some("500"), // 5.00 in cents
+            Some("500"),
             None,
             None,
             None,
@@ -1008,14 +939,14 @@ mod tests {
             None,
             None,
             Some(AdjustmentMode::Percent),
-            Some("8.5"), // 8.5% tax
+            Some("8.5"),
             None,
             None,
         )
         .unwrap();
 
         assert_eq!(amounts.subtotal, 10000);
-        assert_eq!(amounts.tax_amount, 850); // 10000 * 8.5 / 100 = 850
+        assert_eq!(amounts.tax_amount, 850);
         assert_eq!(amounts.total, 10850);
     }
 
@@ -1035,7 +966,7 @@ mod tests {
             None,
             None,
             Some(AdjustmentMode::Fixed),
-            Some("300"), // 3.00 shipping
+            Some("300"),
         )
         .unwrap();
 
@@ -1051,36 +982,31 @@ mod tests {
                 name: "Pro Plan".to_string(),
                 description: None,
                 quantity: "1".to_string(),
-                unit_price: 9900, // 99.00
+                unit_price: 9900,
             },
             NewLineItem {
                 name: "Extra seats".to_string(),
                 description: None,
                 quantity: "2".to_string(),
-                unit_price: 500, // 5.00 each
+                unit_price: 500,
             },
         ];
 
         let amounts = calculate_invoice_amounts(
             &line_items,
             Some(AdjustmentMode::Percent),
-            Some("5"), // 5% discount
+            Some("5"),
             Some(AdjustmentMode::Percent),
-            Some("10"), // 10% tax
+            Some("10"),
             Some(AdjustmentMode::Fixed),
-            Some("200"), // 2.00 shipping
+            Some("200"),
         )
         .unwrap();
 
-        // subtotal = 9900 + 1000 = 10900
         assert_eq!(amounts.subtotal, 10900);
-        // discount = 10900 * 5 / 100 = 545
         assert_eq!(amounts.discount_amount, 545);
-        // tax = 10900 * 10 / 100 = 1090
         assert_eq!(amounts.tax_amount, 1090);
-        // shipping = 200
         assert_eq!(amounts.shipping_amount, 200);
-        // total = 10900 - 545 + 1090 + 200 = 11645
         assert_eq!(amounts.total, 11645);
     }
 
@@ -1108,7 +1034,6 @@ mod tests {
 
     #[test]
     fn calculate_adjustment_percent_rounding() {
-        // 1000 * 33.333 / 100 = 333.33 -> rounds to 333
         let result =
             calculate_adjustment(Some(AdjustmentMode::Percent), Some("33.333"), 1000).unwrap();
         assert_eq!(result, 333);
@@ -1116,13 +1041,11 @@ mod tests {
 
     #[test]
     fn calculate_adjustment_percent_rounding_up() {
-        // 1000 * 66.667 / 100 = 666.67 -> rounds to 667
         let result =
             calculate_adjustment(Some(AdjustmentMode::Percent), Some("66.667"), 1000).unwrap();
         assert_eq!(result, 667);
     }
 
-    // Fixed tax — verify AdjustmentMode::Fixed for tax adds directly
     #[test]
     fn calculate_invoice_amounts_with_fixed_tax() {
         let line_items = vec![NewLineItem {
@@ -1148,18 +1071,16 @@ mod tests {
         assert_eq!(amounts.total, 10750);
     }
 
-    // total_cannot_be_negative — large discount can produce negative total,
-    // and issue() must reject it via validate_status_transition(total <= 0).
+    // A large discount can produce a negative total; calculation allows it, issue must reject (total <= 0)
     #[test]
     fn calculate_invoice_amounts_total_can_be_negative_and_issue_rejects() {
         let line_items = vec![NewLineItem {
             name: "Item A".to_string(),
             description: None,
             quantity: "1".to_string(),
-            unit_price: 1000, // subtotal = 1000
+            unit_price: 1000,
         }];
 
-        // discount 2000 > subtotal 1000 => total = -1000
         let amounts = calculate_invoice_amounts(
             &line_items,
             Some(AdjustmentMode::Fixed),
@@ -1173,14 +1094,13 @@ mod tests {
 
         assert_eq!(amounts.subtotal, 1000);
         assert_eq!(amounts.discount_amount, 2000);
-        assert_eq!(amounts.total, -1000); // calculation allows negative
+        assert_eq!(amounts.total, -1000);
 
-        // But issuing with a negative total must be rejected
         let result = validate_status_transition(
             InvoiceStatus::Draft,
             InvoiceStatus::Issued,
             1,
-            -1000, // negative total
+            -1000,
             ActorType::User,
             false,
             None,
@@ -1220,22 +1140,16 @@ mod tests {
 
     #[test]
     fn test_validate_not_mor_provider_ok() {
-        // None (no payment provider) should pass
         assert!(validate_not_mor_provider(None).is_ok());
-        // Stripe should pass (not an MoR provider)
         assert!(validate_not_mor_provider(Some("stripe")).is_ok());
-        // WeChat should pass (Herald-side merchant, manual fallback allowed)
         assert!(validate_not_mor_provider(Some("wechat")).is_ok());
-        // Empty string should pass
         assert!(validate_not_mor_provider(Some("")).is_ok());
     }
 
     #[test]
     fn test_validate_not_mor_provider_mor_rejected() {
-        // WHY: Creem, Apple App Store and Google Play are all Merchant of
-        // Record — a Herald manual invoice would compete with the store's own
-        // invoice/receipt, and invoice_policy must NOT override this
-        // (support-iap PRD §4.1).
+        // WHY: MoR stores' own invoice/receipt would be competed by a Herald manual invoice;
+        // invoice_policy must not override this (support-iap PRD §4.1)
         for provider in ["creem", "apple", "google"] {
             let result = validate_not_mor_provider(Some(provider));
             assert!(result.is_err(), "{provider} must be rejected");
@@ -1285,14 +1199,12 @@ mod tests {
 
     #[test]
     fn test_validate_invoice_policy_allows_creation_ok() {
-        // provider_first should pass
         let config_pf = InvoicePolicyConfig {
             policy: "provider_first".to_string(),
             provider_capabilities: serde_json::Value::Null,
         };
         assert!(validate_invoice_policy_allows_creation(&config_pf).is_ok());
 
-        // manual_only should pass
         let config_mo = InvoicePolicyConfig {
             policy: "manual_only".to_string(),
             provider_capabilities: serde_json::Value::Null,
@@ -1343,7 +1255,6 @@ mod tests {
             InvoiceStatus::Void
         );
 
-        // Unknown status should error
         let result = map_stripe_invoice_status("unknown_status");
         assert!(result.is_err());
         match result {

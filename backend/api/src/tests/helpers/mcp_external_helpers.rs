@@ -397,10 +397,8 @@ pub async fn exchange_external_code(
         .unwrap()
 }
 
-/// Full CIMD external chain: authorize → consent probe → approve → exchange.
-/// The user must already hold a session: a password login with OAuth
-/// context completes the flow (GETDEL + direct mint), leaving nothing for
-/// the probe to read.
+/// Full CIMD chain: authorize → probe → approve → exchange. The user must
+/// already hold a session — an in-flow login would consume the state.
 #[allow(clippy::too_many_arguments)]
 pub async fn obtain_external_cimd_tokens(
     ctx: &SchemaTestContext,

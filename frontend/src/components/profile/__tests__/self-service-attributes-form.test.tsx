@@ -9,16 +9,6 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { SelfServiceAttributesForm } from '../self-service-attributes-form'
 
-/**
- * FE tests for the profile self-service attributes form (US-UA-005).
- *
- * WHY: the empty-response-renders-nothing rule is the privacy invariant —
- * a non-self-editable attribute must never appear on any user-facing view,
- * and the server filter is the enforcement (the client hiding is the
- * double layer). The change-key payload rule keeps an untouched, never-set
- * required attribute from blocking the save of everything else (DEC-007).
- */
-
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -94,7 +84,6 @@ describe('SelfServiceAttributesForm', () => {
     server.use(
       http.put(BASE + '/api/user/profile/attributes', async ({ request }) => {
         putBody = (await request.json()) as Record<string, unknown>
-        // The server echoes the persisted state; the form re-seeds from it.
         return HttpResponse.json({
           attributes: SELF_ATTRIBUTES.map((entry) =>
             entry.name === 'birthday' ? { ...entry, values: ['2000-01-01'] } : entry
@@ -110,8 +99,7 @@ describe('SelfServiceAttributesForm', () => {
     await waitFor(() => {
       expect(putBody).toBeDefined()
     })
-    // Only the touched key is in the payload — 'level' (required, never
-    // touched, never set) is omitted, so it cannot block this save.
+    // Untouched required 'level' is omitted from the payload so it cannot block the save (DEC-007).
     expect(Object.keys(putBody?.attributes as object)).toEqual(['birthday'])
     expect((putBody?.attributes as Record<string, unknown>).birthday).toBe('2000-01-01')
   })
@@ -147,8 +135,7 @@ describe('SelfServiceAttributesForm', () => {
     await user.click(screen.getByTestId('self-service-attributes-save-button'))
 
     expect(await screen.findByTestId('my-attribute-birthday-error')).toHaveTextContent('pattern')
-    // Nothing was persisted (all-or-nothing): the input keeps the value so
-    // the user can fix it in place.
+    // Nothing persisted (all-or-nothing): the input keeps the value for an in-place fix.
     expect(screen.getByTestId('my-attribute-birthday-input')).toHaveValue('not-a-date')
   })
 })

@@ -1,13 +1,9 @@
-// LDAP enterprise-directory login (design support-ldap).
-//
-// The realm_config `ldap/settings` row shape, the write-path validation, the
-// search-filter rendering, and the `LdapAuthenticator` port implemented by
-// the infra ldap3 adapter and replaced by a mock in scenario tests.
+// LDAP enterprise-directory login (design support-ldap): config row shape, write-path validation,
+// search-filter rendering, and the `LdapAuthenticator` port (infra ldap3 adapter / test mock).
 
 use crate::common::entities::app_errors::CoreError;
 
-/// realm_config `ldap/settings` config_value JSON shape, shared by the login
-/// path and the configs-CRUD write validation.
+/// realm_config `ldap/settings` config_value JSON shape, shared by the login path and the configs-CRUD write validation
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LdapDirectorySettings {
@@ -23,61 +19,48 @@ pub struct LdapDirectorySettings {
     pub user_filter: String,
     /// Directory attribute carrying the mail value. Defaults to `mail`.
     pub mail_attribute: String,
-    /// Optional directory attribute carrying the display name (e.g.
-    /// `displayName` / `cn`). When set, its value seeds the JIT-created
-    /// account's nickname; entries without it simply get no nickname.
-    /// `None` = no display-name mapping configured.
+    /// Optional directory attribute carrying the display name (`displayName`/`cn`); when set its
+    /// value seeds the JIT-created account's nickname. `None` = no mapping configured.
     pub display_name_attribute: Option<String>,
-    /// Optional PEM certificate bundle (the directory's private CA) to trust
-    /// for this realm's LDAP TLS connections, ADDITIVE on top of the system
-    /// trust store. A CA certificate is public material — no secret handling.
+    /// Optional PEM bundle (the directory's private CA) trusted for this realm's LDAP TLS, ADDITIVE
+    /// on top of the system trust store. Public material — no secret handling.
     pub ca_cert_pem: Option<String>,
 }
 
 impl LdapDirectorySettings {
-    /// Fail-closed runtime check for legacy rows written before the
-    /// write-path validation existed: a plaintext `ldap://` URL with
-    /// `starttls=false` must be treated as not enabled (design §7).
+    /// Fail-closed check for legacy rows written before write validation existed: plaintext `ldap://`
+    /// with `starttls=false` is treated as not enabled (design §7).
     pub fn is_credential_channel_secure(&self) -> bool {
         self.url.starts_with("ldaps://") || self.starttls
     }
 }
 
-/// Full authentication input assembled per request: the settings row plus the
-/// separately-stored service-account password (never part of the settings
-/// JSON).
+/// Per-request auth input: the settings row plus the separately-stored service-account password (never part of the settings JSON)
 #[derive(Debug, Clone)]
 pub struct LdapLoginConfig {
     pub settings: LdapDirectorySettings,
     pub bind_password: Option<String>,
 }
 
-/// Successful directory authentication result.
 #[derive(Debug, Clone)]
 pub struct LdapAuthenticatedUser {
     pub dn: String,
-    /// Value of the configured mail attribute; raw (not normalized).
+    /// Value of the configured mail attribute; raw (not normalized)
     pub email: Option<String>,
-    /// Value of the configured display-name attribute (when
-    /// `display_name_attribute` is set and the entry carries it).
+    /// Value of the configured display-name attribute, when set and present on the entry
     pub display_name: Option<String>,
 }
 
-/// Error classification for the LDAP authentication port.
 #[derive(Debug)]
 pub enum LdapAuthError {
-    /// Zero search hits, multiple hits, or the user bind was rejected —
-    /// always generalized to 401 invalid credentials (anti-enumeration).
+    /// Zero search hits, multiple hits, or rejected user bind — always generalized to 401 invalid credentials (anti-enumeration)
     InvalidCredentials,
-    /// Connection failure / timeout / protocol error — 503; the payload
-    /// carries the adapter error detail for tracing only, never the response.
+    /// Connection failure / timeout / protocol error — 503; adapter detail for tracing only, never the response
     Unavailable(String),
 }
 
-/// Port for directory authentication (search-then-bind). Object-safe via
-/// boxed futures (same pattern as `billing::WebhookEventProcessor`) so
-/// `Arc<dyn LdapAuthenticator>` can be injected into AppState and swapped
-/// for a mock in scenario tests.
+/// Directory authentication port (search-then-bind). Object-safe via boxed futures so
+/// `Arc<dyn LdapAuthenticator>` injects into AppState and swaps for a mock in scenario tests.
 pub trait LdapAuthenticator: Send + Sync {
     fn authenticate<'a>(
         &'a self,
@@ -93,10 +76,8 @@ pub trait LdapAuthenticator: Send + Sync {
     >;
 }
 
-/// Validate an admin-submitted `ldap/settings` JSON payload (design §4.2.3).
-///
-/// Err carries a field-specific message — this is the admin configuration
-/// surface, so no anti-enumeration generalization applies.
+/// Validate an admin-submitted `ldap/settings` JSON payload (design §4.2.3). Err is field-specific —
+/// admin configuration surface, no anti-enumeration generalization.
 pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, CoreError> {
     let mut settings: LdapDirectorySettings = serde_json::from_str(raw)
         .map_err(|e| CoreError::BadRequest(format!("invalid LDAP settings JSON: {e}")))?;
@@ -121,8 +102,7 @@ pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, C
             "LDAP url must include a host".to_string(),
         ));
     }
-    // Userinfo, query, and fragment are rejected: they smuggle credentials or
-    // extra parameters past the dedicated fields (bind_dn / bind_password).
+    // Userinfo/query/fragment smuggle credentials or extra params past the dedicated fields (bind_dn/bind_password)
     if !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.query().is_some()
@@ -133,8 +113,7 @@ pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, C
         ));
     }
 
-    // Credential-channel hard rule: the enterprise password only travels on
-    // an encrypted channel (US-LD-003 scenario 5).
+    // Credential-channel hard rule: the enterprise password only travels on an encrypted channel
     match (parsed.scheme(), settings.starttls) {
         ("ldaps", false) => {}
         ("ldaps", true) => {
@@ -194,8 +173,7 @@ pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, C
         ));
     }
     if settings.mail_attribute.is_empty() {
-        // Deserialize with `default` yields "" when the field is absent; the
-        // canonical default is `mail`.
+        // `default` deserialization yields "" when the field is absent; the canonical default is `mail`
         settings.mail_attribute = "mail".to_string();
     }
     if settings.mail_attribute.len() > 64
@@ -209,10 +187,8 @@ pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, C
         ));
     }
 
-    // Optional display-name mapping (seeds the JIT account nickname).
-    // Whitespace-only input is normalized to None; same attribute-name shape
-    // as mailAttribute (an attribute name is never an injection vector, it
-    // only selects which directory value to read).
+    // Whitespace-only normalizes to None; same attribute-name shape as mailAttribute (an attribute
+    // name is never an injection vector — it only selects which directory value to read)
     settings.display_name_attribute = settings
         .display_name_attribute
         .take()
@@ -226,9 +202,8 @@ pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, C
         ));
     }
 
-    // Optional private-CA trust. Whitespace-only input is normalized to None;
-    // anything else must at least look like a PEM certificate bundle. Full
-    // parsing happens in the infra adapter when the trust store is built.
+    // Whitespace-only normalizes to None; otherwise must look like a PEM bundle — full parsing
+    // happens in the infra adapter when the trust store is built
     let ca_pem = settings
         .ca_cert_pem
         .take()
@@ -251,18 +226,16 @@ pub fn validate_ldap_settings_json(raw: &str) -> Result<LdapDirectorySettings, C
     Ok(settings)
 }
 
-/// Render the user search filter by replacing the single `{login}` placeholder
-/// with the already-escaped username. This crate does not depend on ldap3;
-/// escaping is performed by the caller (infra adapter) via `ldap3::ldap_escape`.
+/// Replace the single `{login}` placeholder with the already-escaped username. This crate does not
+/// depend on ldap3; escaping is the caller's job (infra adapter, `ldap3::ldap_escape`).
 pub fn render_user_filter(template: &str, escaped_username: &str) -> Result<String, CoreError> {
     if template.matches("{login}").count() != 1 {
         return Err(CoreError::BadRequest(
             "user filter template must contain exactly one {login} placeholder".to_string(),
         ));
     }
-    // ldap3::ldap_escape covers the filter metacharacters but NUL cannot
-    // appear in a valid filter literal at all; refuse it here so a bypass of
-    // the adapter-side escaping cannot smuggle one in.
+    // ldap_escape covers filter metacharacters but NUL cannot appear in a valid filter literal;
+    // refuse it so a bypass of adapter-side escaping cannot smuggle one in
     if escaped_username.contains('\0') {
         return Err(CoreError::BadRequest(
             "username contains a NUL character".to_string(),
@@ -369,8 +342,7 @@ mod tests {
 
     #[test]
     fn rejects_plaintext_ldap_without_starttls() {
-        // WHY: the enterprise password must never travel on a plaintext
-        // channel; this is the rule-level assertion for US-LD-003 scenario 5.
+        // US-LD-003 scenario 5: the enterprise password must never travel on a plaintext channel
         let raw = serde_json::json!({
             "enabled": true,
             "url": "ldap://ldap.example.com",
@@ -413,7 +385,6 @@ mod tests {
 
     #[test]
     fn rejects_filter_without_parentheses() {
-        // A single placeholder outside any parentheses is not a valid filter.
         let raw = serde_json::json!({
             "enabled": true,
             "url": "ldaps://ldap.example.com",
@@ -490,7 +461,6 @@ mod tests {
                 "mailAttribute": mail_attribute,
             })
             .to_string();
-            // "" is normalized to the default and accepted.
             if mail_attribute.is_empty() {
                 let settings = validate_ldap_settings_json(&raw).unwrap();
                 assert_eq!(settings.mail_attribute, "mail");
@@ -505,8 +475,7 @@ mod tests {
 
     #[test]
     fn runtime_secure_channel_check_is_fail_closed() {
-        // WHY: rows written before write-path validation existed (or by a
-        // direct DB write) must not silently re-enable a plaintext channel.
+        // Rows written before write validation existed (or by direct DB write) must not silently re-enable plaintext
         let mut settings = validate_ldap_settings_json(&valid_settings_json()).unwrap();
         assert!(settings.is_credential_channel_secure());
         settings.url = "ldap://ldap.example.com".to_string();
@@ -524,12 +493,9 @@ mod tests {
 
     #[test]
     fn render_user_filter_keeps_filter_structure_under_escaped_input() {
-        // WHY: LDAP injection defense. ldap3::ldap_escape (called by the
-        // infra adapter before this function) turns every filter metacharacter
-        // into a backslash escape, so even an attacker-controlled username
-        // cannot open/close the surrounding filter structure. This pins the
-        // passthrough contract: escaped input must not shift the template's
-        // parenthesis balance.
+        // WHY: LDAP injection defense — ldap_escape (adapter-side) escapes every filter
+        // metacharacter so an attacker-controlled username cannot shift the template's
+        // parenthesis balance; this pins the passthrough contract.
         let escaped_evil = r"\2a\29\28|\28uid=\2a\29"; // ldap_escape("*)(|(uid=*)")
         let rendered = render_user_filter("(uid={login})", escaped_evil).unwrap();
         assert_eq!(rendered, r"(uid=\2a\29\28|\28uid=\2a\29)");

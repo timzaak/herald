@@ -1,48 +1,5 @@
-/**
- * Credit Bucket — User Balance + Transaction History (US-CB-005/006)
- *
- * Role: regular-user (the seeded demo points user `user@realm-001.com` in
- * realm-001). Navigates to `/user/points`.
- *
- * User Stories (docs/user-stories/billing/credit-bucket.md):
- * - US-CB-005 场景1 — user holds ≥2 bucket wallets → one balance card per
- *   bucket + cross-bucket total equals sum of card totals.
- * - US-CB-005 场景2 — the registration-pool bucket (primary-pool) renders as
- *   its own balance card alongside others.
- * - US-CB-005 cross-bucket-total condition (≥2 vs <2) — asserted at ≥2; the
- *   <2 branch is loud-noted (covered by the ≥2 assertion + a code-read of
- *   `deriveUserPointsView::showTotalBar = cards.length >= 2`). See LOUD NOTES
- *   at the bottom of this file.
- * - US-CB-006 场景1 — transaction rows expose a per-row bucket cell; the
- *   Bucket Select filters the row set to a single bucket; clear-filters
- *   returns the full row set.
- *
- * Test Setup (sanctioned — see DE-D01 handoff):
- * The seed grants the demo user balance ONLY in `primary-pool`. To establish
- * the ≥2-bucket wallet state required by US-CB-005 场景1, `beforeAll` logs in
- * as the realm-001 admin and grants the demo user points into promo-pool via
- * the REAL admin Grant Points dialog (selecting promo-pool in the required
- * `grant-points-bucket-select`). This is real test-data setup through the
- * production grant path — NOT faked DB state. Re-grants are additive
- * (idempotent for the test's purpose: the promo-pool card just needs a
- * non-zero balance so the card renders). See LOUD NOTES for why the admin UI
- * grant was chosen over the ext-API grant.
- *
- * Frontend contract verified against:
- * - frontend/src/components/points/UserPointsPage.tsx (cross-bucket-total bar
- *   renders only when `showTotalBar` = cards.length >= 2).
- * - frontend/src/components/points/PointsBalanceCard.tsx (per-bucket card
- *   testid = `points-balance-card-${bucketId}` where bucketId is the bucket
- *   UUID; per-type chip testid = `points-balance-type-${bucketId}-${typeKey}`).
- * - frontend/src/components/points/TransactionHistoryTable.tsx (per-row bucket
- *   cell testid = `transaction-bucket-${row.index}`; NO header testid).
- * - frontend/src/components/points/TransactionFilters.tsx (Bucket Select
- *   testid = `filter-bucket`, options keyed by bucket UUID; apply/clear
- *   buttons `apply-filters-button` / `clear-filters-button`).
- *
- * Assertion discipline: all assertions land on persistent list/detail/filter
- * state (card values, row cells, filtered row set). No toast-only assertions.
- */
+// US-CB-005/006 - per-bucket balance cards, cross-bucket total, per-row bucket cell + bucket filter.
+// Seed grants balance only in primary-pool; beforeAll grants promo-pool points via the real admin dialog.
 
 import { expect, type Page } from '@playwright/test'
 
@@ -73,28 +30,15 @@ const POINTS_USER_PASSWORD = 'password'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
 const REALM_ADMIN_PASSWORD = 'password'
 
-/**
- * Amount granted into promo-pool in `beforeAll`. Arbitrary non-zero value;
- * the test only needs the promo-pool card to render with a non-zero total so
- * the ≥2-bucket assertion is load-bearing. Re-grants accumulate (additive),
- * which is fine — the assertion reads the live card total after grant.
- */
 const PROMO_POOL_GRANT_AMOUNT = 250
 const PROMO_POOL_GRANT_REASON =
   'DE-D03 test setup: establish >=2-bucket wallet state for US-CB-005 scenario 1'
 
 interface SetupContext {
-  /** UUID of the seeded `primary-pool` (registration pool) bucket. */
   primaryPoolBucketId: string
-  /** UUID of the seeded `promo-pool` (secondary) bucket. */
   promoPoolBucketId: string
 }
 
-/**
- * Lazily-resolved setup context. `beforeAll` populates this; individual tests
- * read from it. Throws if accessed before `beforeAll` has run (defensive —
- * catches accidental re-ordering).
- */
 let setupCtx: SetupContext | null = null
 
 // beforeAll — establish the >=2-bucket wallet state via the real admin grant UI
@@ -112,7 +56,6 @@ test.beforeAll(async ({ browser }) => {
     })
 
     // 2. Resolve the seeded bucket directory (primary-pool + promo-pool UUIDs).
-    //    Used both to verify the seed and to populate setupCtx for the tests.
     const buckets = await listBucketsViaApi(page, TEST_REALM)
     const primary = buckets.find(
       (b) => b.bucketKey === CREDIT_BUCKET_KEYS.PRIMARY_POOL,
@@ -132,9 +75,8 @@ test.beforeAll(async ({ browser }) => {
     // 3. Grant points into promo-pool via the REAL admin Grant Points dialog.
     //    The seed gives the demo user balance ONLY in primary-pool; this grant
     //    establishes the >=2-bucket wallet state required by US-CB-005 场景1.
-    //    Uses the production admin grant path (the realm-001 admin has
-    //    points.manage). Re-grants are additive — the test asserts the live
-    //    card total after grant, so accumulation across re-runs is fine.
+    //    Re-grants are additive — the test asserts the live card total after
+    //    grant, so accumulation across re-runs is fine.
     //
     //    WHY THE ADMIN UI GRANT (not the ext-API grant):
     //    The shared `createTestApiKeyWithPermission` helper hardcodes
@@ -201,7 +143,6 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     )
 
     await test.step('Verify: 每个持有的 bucket 渲染为独立的余额卡片', async () => {
-      // Wait for wallet data to load (loading skeleton uses the bucket-less
       // `points-balance-card` testid; once loaded, per-bucket cards appear).
       await expect(primaryCard).toBeVisible({ timeout: 15000 })
       await expect(promoCard).toBeVisible({ timeout: 15000 })
@@ -347,7 +288,6 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     // (from CREDIT_BUCKET_NAMES) for both cell matching and Select option
     // selection, so the bucket UUIDs are not destructured here.
 
-    // Wait for transactions to load.
     await expect(page.locator(SELECTORS.pointsUser.transactionsTable)).toBeVisible({
       timeout: 15000,
     })
@@ -381,7 +321,7 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
     })
 
     await test.step('When: 打开 filter-bucket Select 选择 promo-pool 并应用筛选', async () => {
-      // Open the Bucket Select. The option list shows each bucket's display
+      // The option list shows each bucket's display
       // name (e.g. "Promo Pool"); select by visible name — the established
       // pattern across the demo suite (see the billing-admin
       // subscription-history helpers).
@@ -449,17 +389,6 @@ test.describe('[Regular User] 按 Bucket 分组的积分余额与交易历史 (U
   })
 })
 
-/**
- * Parse a numeric amount from a card/cell textContent.
- *
- * Card totals are rendered via `.toLocaleString()` (e.g. "4,900"), so commas
- * and whitespace must be stripped before parsing. The cross-bucket-total bar
- * lives on a Card whose textContent ALSO includes a localized label prefix
- * (e.g. "跨桶合计"), so parsing from the start with `parseInt` would hit the
- * non-digit prefix and return NaN. Extracting the contiguous digit run after
- * stripping commas/whitespace makes parsing robust to that prefix while still
- * handling the value-only balance-total cells. Returns 0 for empty/null.
- */
 function parseAmount(raw: string | null): number {
   if (!raw) return 0
   const cleaned = raw.replace(/[,\s]/g, '')
@@ -468,23 +397,6 @@ function parseAmount(raw: string | null): number {
   return Number.isFinite(n) ? n : 0
 }
 
-/**
- * Grant points into `promo-pool` for the demo user via the admin Grant Points
- * dialog — the REAL production admin grant path (no faked state).
- *
- * Flow (all via shared selectors in SELECTORS.grantPoints):
- *  1. Open the wallets page + grant dialog (`openGrantDialog`).
- *  2. Search the user by email + fill amount/permanent/reason AND select the
- *     promo-pool bucket (`fillGrantForm` now performs the bucket Select
- *     itself — credit-bucket made `bucketId` REQUIRED on
- *     `GrantFormOptions`, so the manual select that used to live here is
- *     redundant and was removed during DE-D07 reconciliation).
- *  3. Submit + confirm (`confirmGrantDialog`).
- *
- * Used in `beforeAll` to establish the >=2-bucket wallet state required by
- * US-CB-005 场景1. Re-runs are additive (each call grants again), which is
- * fine because the test asserts the live card total after grant.
- */
 async function grantPromoPoolBalanceViaAdminUI(
   page: Page,
   realmId: string,
@@ -508,13 +420,6 @@ async function grantPromoPoolBalanceViaAdminUI(
   await confirmGrantDialog(page)
 }
 
-/**
- * Count visible transaction rows on the user points page.
- *
- * Uses the shared `transactionRow(i)` selector up to the first absent index.
- * Avoids hardcoded `[data-testid^="transaction-row-"]` prefix strings — the
- * shared selector is the single source of truth for the row testid format.
- */
 async function countTransactionRows(page: import('@playwright/test').Page): Promise<number> {
   let count = 0
   // Cap at a sane upper bound to avoid an unbounded loop if the DOM is broken.
@@ -529,11 +434,6 @@ async function countTransactionRows(page: import('@playwright/test').Page): Prom
   return count
 }
 
-/**
- * Read the text content of a row's bucket cell via the shared selector.
- *
- * @param rowIndex - 0-based transaction row index (matches `row.index`).
- */
 async function readBucketCell(
   page: import('@playwright/test').Page,
   rowIndex: number,

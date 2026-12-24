@@ -11,8 +11,6 @@ use oauth2::{
 };
 use serde::Deserialize;
 
-// Auth and token endpoints set; the optional endpoints (device auth,
-// introspection, revocation) left unset.
 type EndpointConfiguredClient =
     BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 
@@ -43,9 +41,7 @@ struct DiscordUser {
 }
 
 impl DiscordUser {
-    /// Avatar CDN URL. An `a_`-prefixed hash is animated (`.gif`), any other
-    /// hash is static (`.png`); a null avatar returns None — the default
-    /// avatar is deliberately not materialized.
+    /// `a_`-prefixed hash = animated; null avatar → None (default not materialized).
     fn avatar_url(&self) -> Option<String> {
         self.avatar.as_ref().map(|hash| {
             let ext = if hash.starts_with("a_") { "gif" } else { "png" };
@@ -58,14 +54,8 @@ impl DiscordUser {
 
     fn into_user_info(self) -> Result<OAuthUserInfo, CoreError> {
         let avatar = self.avatar_url();
-        // Discord only returns email/verified under the `email` scope, but
-        // every Discord account is registered with a bound address — a missing
-        // email therefore means the realm's scopes are misconfigured. An
-        // empty or blank string is the same contract anomaly, not a usable
-        // address (the account-creation path never runs #[validate(email)]),
-        // so both are rejected identically and explicitly (no placeholder
-        // mailbox): the message names the cause so the admin can fix the
-        // config and the login self-heals.
+        // Missing/blank email = realm scopes misconfigured (every Discord account
+        // has a bound address) — rejected explicitly, no placeholder mailbox.
         let email = self
             .email
             .filter(|e| !e.trim().is_empty())
@@ -75,11 +65,7 @@ impl DiscordUser {
                         .to_string(),
                 )
             })?;
-        // `verified` is the input to the email-verified gate in
-        // find_or_create_user_by_email; Discord exposes a real per-email flag,
-        // so it passes through untouched, and an absent field next to a
-        // present email is a contract anomaly that fails closed — never
-        // assert a proof the provider did not give.
+        // Absent `verified` next to a present email fails closed — never assert an ungiven proof.
         let verified = self.verified.unwrap_or(false);
         Ok(OAuthUserInfo {
             provider_type: ProviderType::Discord,
@@ -150,11 +136,8 @@ impl OAuthProviderHandler for DiscordOAuthProvider {
                     ))
                 })?;
 
-            // Token-endpoint failures (network, upstream 5xx, expired or
-            // replayed code) are server-side faults: they must leave here as
-            // InternalServerError so the callback emits a sanitized 500 —
-            // BadRequest is reserved for the diagnosable missing-email config
-            // error in into_user_info, which alone reaches the client as 400.
+            // Token-endpoint faults → InternalServerError (sanitized 500); BadRequest
+            // is reserved for the diagnosable missing-email config error.
             let token_result = client
                 .exchange_code(AuthorizationCode::new(code))
                 .request_async(&oauth_http_client)

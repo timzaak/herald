@@ -1,81 +1,5 @@
-/**
- * Point-Time — Pre-granted future-effective credits are invisible and
- * non-consumable to a regular user (US-PU-010).
- *
- * Role: regular-user (the seeded demo points user `user@realm-001.com` in
- * realm-001) + an ext-API key minted in realm-001 with `points.manage`.
- *
- * User Story (docs/user-stories/billing/points-user.md):
- * - US-PU-010 滚动窗口额度与充值余额的可用性体验 (scenario 5: the user sees the
- *   balance that is actually available) — the invariant tested here:
- *   a credit row whose `effective_at` is in the future is NOT part of the
- *   regular user's visible balance and is NOT consumable until `effective_at
- *   <= NOW()`. `effective_at` is admin/audit-only.
- *
- * Feature backend design (story US-PU-010, docs/user-stories/billing/points-user.md): pure backend, zero
- * frontend changes (PRD §7/§8). Both the derived balance and the consumption
- * selection predicate gate on
- *   (effective_at IS NULL OR effective_at <= NOW())
- *   AND (expires_at IS NULL OR expires_at > NOW())
- * So a pre-granted ledger row with a far-future `effective_at` is excluded
- * from BOTH surfaces through the SAME predicate. This test fails if that
- * predicate regresses (e.g. the consume path or the balance derivation drops
- * the `effective_at` clause).
- *
- * Seeded data (scripts/lib/demo_seed.py::_seed_points_data, NOT modified by
- * this task): for `user@realm-001.com` in realm-001, primary-pool bucket, a
- * pre-granted ledger row:
- *   credit_type = granted_credit, source_id = demo-pregrant-future-effective
- *   granted_amount = 1000, used_amount = 0, expires_at = NULL, status = active
- *   effective_at = NOW() + INTERVAL '365 days' (far future → excluded)
- * The user also holds effective primary-pool ledgers: topup_credit 3000
- * (none used) + subscription_credit 2000 (100 used → 1900 remaining), and
- * MAY have registration_credit / free_periodic_credit from registration +
- * read-path realization. The effective available balance E is therefore
- * read at test time (NOT hardcoded); E >= 4900. The pregrant 1000 is NOT
- * part of E.
- *
- * Assertion surface:
- * - Assertion 1 (deterministic): regular-user balance page — the `granted`
- *   per-type chip for primary-pool is ABSENT, because PointsBalanceCard
- *   renders a chip only when `value` is truthy (`if (!value) return null`),
- *   and the derived `granted` balance is 0 (the only granted_credit row is
- *   the excluded pregrant). This is the cleanest assertion.
- * - Assertion 2 (deterministic, isolates the pregrant): SDK ext-API consume
- *   of amount E + 500 → 409 `insufficient_points`. The 500 gap is < the 1000
- *   pregrant but > any plausible per-test free-periodic drift (~50), so:
- *     if the pregrant were consumable → available E + 1000 >= E + 500 → success;
- *     since it is NOT consumable      → available E < E + 500 → insufficient.
- *   The consume must FAIL (insufficient), so it spends nothing — still, the
- *   test follows the cleanup convention.
- * - Assertion 3 (DEFERRED): admin/audit visibility of `effective_at`. The
- *   design exposes `effective_at` only on `PointsTransactionResponse`
- *   (`points.manage`), but the seed inserts the pregrant as a LEDGER row
- *   only (no `points_transactions` row), and `effective_at` lives on the
- *   ledger — there is no admin UI/API surface today that surfaces a raw
- *   ledger row's `effective_at` to an admin. A clean admin-side assertion
- *   would require either (a) adding a transaction row to the seed for the
- *   pregrant, or (b) a new admin ledger view. Both are out of scope for
- *   this task (no seed changes, zero new frontend). Assertions 1 & 2 are
- *   the load-bearing user-observable coverage; assertion 3 is loud-noted
- *   here rather than faked.
- *
- * Frontend contract verified against:
- * - frontend/src/components/points/PointsBalanceCard.tsx (per-type chip
- *   testid = `points-balance-type-${bucketId}-${typeKey}`; chip renders ONLY
- *   when `value` is truthy — `if (!value) return null`).
- * - frontend/src/components/points/UserPointsPage.tsx (per-bucket card +
- *   `points-balance-total-${bucketId}`).
- *
- * Backend contract verified against:
- * - backend/api-ext/src/points.rs (consume 409 `insufficient_points` body
- *   shape: { code, message, have, need }).
- * - docs/user-stories/billing/points-user.md US-PU-010 (derived balance + consume predicate
- *   both gate on effective_at).
- *
- * Assertion discipline: assertions 1 & 2 land on persistent UI state
- * (chip presence/absence) and the HTTP 409 body. No toast-only assertions.
- */
+// US-PU-010 S5 - pre-granted future-effective credits are invisible and non-consumable; balance derivation
+// and consume selection must both gate on effective_at <= NOW() (fails if either drops the clause).
 
 import { expect } from '@playwright/test'
 
@@ -99,31 +23,10 @@ const POINTS_USER_PASSWORD = 'password'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
 const REALM_ADMIN_PASSWORD = 'password'
 
-/**
- * The client app covered by BOTH seeded buckets in realm-001
- * (`scripts/lib/demo_seed.py::_ensure_credit_buckets` binds `points-demo-app`
- * to primary-pool + promo-pool). Resolved to its UUID in `beforeAll` (consume
- * takes the client app UUID, not the client_id string).
- */
 const POINTS_DEMO_APP_CLIENT_ID = 'points-demo-app'
 
-/**
- * Per-type key the PointsBalanceCard uses for `granted_credit`
- * (`BALANCES_BY_TYPE_KEYS` includes 'granted'). Matches the frontend contract
- * verified above.
- */
 const GRANTED_TYPE_KEY = 'granted'
 
-/**
- * Gap added on top of the live effective balance E for the consume
- * insufficient_points assertion. Must be:
- *   - < 1000 (the pregrant amount), so that IF the pregrant were consumable
- *     the request would succeed (E + 1000 >= E + GAP);
- *   - > ~50 (plausible per-test free-periodic drift between the balance read
- *     and the consume), so a small drift cannot accidentally make E + GAP
- *     satisfiable from E alone.
- * 500 satisfies both bounds with margin.
- */
 const PREGRANT_ISOLATION_GAP = 500
 
 //
@@ -133,7 +36,6 @@ const PREGRANT_ISOLATION_GAP = 500
 // helper shape already established by
 // credit-bucket-purchase-consume-demo.e2e.ts.
 
-/** Request body for `POST /api/ext/points/{realmId}/consume`. */
 interface ConsumePointsExtApiBody {
   userId: string
   amount: number
@@ -150,13 +52,6 @@ interface ConsumeErrorBody {
   need?: number
 }
 
-/**
- * Consume points via the External API.
- *
- * Calls `POST /api/ext/points/{realmId}/consume` using API Key auth.
- *
- * @see backend/api-ext/src/points.rs::consume_points_ext
- */
 async function consumePointsViaExtApi(
   apiKey: string,
   realmId: string,
@@ -172,14 +67,6 @@ async function consumePointsViaExtApi(
   return { status, body: responseBody }
 }
 
-/**
- * Response body for `GET /api/ext/points/{realmId}/balance?userId=...`
- * (`ExtPointsBalanceResponse` in backend/api-ext/src/points.rs). `balance` is
- * the backend's effective consumable total (topup + subscription + granted +
- * registration + free_periodic), gated on the same availability predicate
- * (effective_at/expires_at) the consume path uses → excludes the
- * future-effective pregrant.
- */
 interface ExtPointsBalanceBody {
   balance: number
   topup_balance: number
@@ -189,23 +76,6 @@ interface ExtPointsBalanceBody {
   free_periodic_balance: number
 }
 
-/**
- * Read the user's effective consumable balance E via the External API.
- *
- * Calls `GET /api/ext/points/{realmId}/balance?userId={userId}` using API Key
- * auth. Returns `body.balance` — the SAME effective consumable total the
- * consume path gates on, so E read here is exactly what assertion 2's consume
- * predicate sees. The `points.manage` key covers this endpoint via the
- * permission hierarchy (manage > view).
- *
- * Used INSTEAD of the FE-D04 pool-only UI total: PointsBalanceCard now renders
- * only the pool model (topup/registration/granted) and excludes subscription,
- * so the UI cell under-reports E. The ext-API `balance` includes subscription
- * (topup 3000 + subscription 1900 = 4900) and is the authoritative source the
- * consume path consults.
- *
- * @see backend/api-ext/src/points.rs::get_balance_ext
- */
 async function readEffectiveBalanceViaExtApi(
   apiKey: string,
   realmId: string,
@@ -234,25 +104,14 @@ async function readEffectiveBalanceViaExtApi(
 }
 
 interface SetupContext {
-  /** UUID of the seeded `primary-pool` bucket (holds the pregrant ledger row). */
   primaryPoolBucketId: string
-  /** UUID of the demo regular user (`user@realm-001.com`). */
   demoUserId: string
-  /** UUID of the `points-demo-app` client app (covered by primary-pool). */
   coveredClientAppId: string
-  /** API key with `points.manage` in realm-001 (for SDK consume calls). */
   apiKey: ApiKeyWithPermission
 }
 
-/**
- * Lazily-resolved setup context. `beforeAll` populates this; individual tests
- * read from it. Throws if accessed before `beforeAll` has run (defensive).
- */
 let setupCtx: SetupContext | null = null
 
-/**
- * Per-run suffix for cleanup-able resource names (API key + client app).
- */
 let setupStartTime = 0
 
 // beforeAll — resolve ids + mint a realm-001 points.manage API key bound to
@@ -390,8 +249,6 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     )
   })
 
-  // Assertion 1 — pregrant excluded from the regular user's visible balance
-
   test('US-PU-010 断言1: 预发积分不计入普通用户可见余额 (granted 类型芯片不渲染)', async ({
     page,
   }) => {
@@ -456,7 +313,6 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     let effectiveTotal = 0
 
     await test.step('Given: 读取普通用户当前有效总余额 E (跨所有持有的桶)', async () => {
-      // Read E from the SAME source the consume path uses — the ext-API
       // `balance` — NOT the FE-D04 UI card. After the FE-D04 refactor,
       // PointsBalanceCard renders ONLY the pool model (topup/registration/
       // granted) and excludes subscription, so summing the per-bucket UI cells
@@ -521,8 +377,6 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     })
   })
 
-  // Assertion 3 — admin/audit visibility of effective_at (DEFERRED)
-
   test('US-PU-010 断言3: 管理员/审计 effective_at 可见性 (loud-noted, deferred)', async ({
     page,
   }) => {
@@ -547,7 +401,6 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
     //   (b) a new admin ledger/audit view exposing raw ledger `effective_at`
     //       (out of scope — zero new frontend, PRD §7).
     //
-    // Assertions 1 & 2 are the load-bearing USER-OBSERVABLE coverage for
     // US-PU-010 (the pregrant is invisible to the regular user and not
     // consumable). Assertion 3 is admin/audit-only and is loud-noted here
     // rather than faked. This test.step exists only to document the gap.
@@ -573,12 +426,6 @@ test.describe('[Regular User / SDK] 预发未来生效积分对普通用户不�
   })
 })
 
-/**
- * Parse a localized numeric string (e.g. "1,234" or "4,900") into a number.
- *
- * The balance-total cell renders the integer balance via `.toLocaleString()`.
- * Strip everything that is not a digit or minus before parsing.
- */
 function parseAmount(text: string | null): number {
   if (!text) return 0
   const cleaned = text.replace(/[^\d-]/g, '')

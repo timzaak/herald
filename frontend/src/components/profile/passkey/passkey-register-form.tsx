@@ -37,69 +37,47 @@ const step2Schema = z.object({
   nickname: z.string().min(1).max(128),
 })
 
-/**
- * Two-step Passkey registration form.
- *
- * Step 1 (confirm): verify current password → call registration/begin to get
- *   the WebAuthn creation options → invoke `navigator.credentials.create` →
- *   serialise the resulting attestation.
- * Step 2 (name): let the user name the device → call registration/finish with
- *   the regToken + attestation → invalidate the passkey list query.
- *
- * All generated API calls are wrapped in `withTimeout`. Errors are mapped to a
- * generic "registration failed" message — backend details are never surfaced.
- * A user-initiated cancellation of the browser prompt is treated silently.
- */
 export function PasskeyRegisterForm({ onSuccess, onCancel }: PasskeyRegisterFormProps) {
   const webAuthnSupported = isWebAuthnSupported()
   const [step, setStep] = useState<RegisterStep>('confirm')
   const [regToken, setRegToken] = useState<string>('')
   const [attestation, setAttestation] = useState<unknown>(null)
-  // The user's current password is carried from the confirm step to the name
-  // step so the finish call can obtain its OWN single-use reauth ticket. The
-  // backend consumes the ticket on BOTH begin and finish (one ticket each), so
-  // a ticket obtained for begin CANNOT be reused for finish (design §4.2.2).
+  // Password carried to the name step so finish obtains its OWN single-use ticket:
+  // the backend consumes one ticket on BOTH begin and finish (design §4.2.2).
   const [password, setPassword] = useState<string>('')
 
   const beginMutation = useFormMutation({
     mutationFn: async (data: { password: string }) => {
-      // Bind-authenticator reauth: obtain a single-use ticket with the user's
-      // password, then begin passkey registration with it.
+      // Single-use reauth ticket from the user's password, then begin registration with it.
       const token = await obtainReauthToken('bind_authenticator', data.password)
       const response = await withTimeout(
         handleBeginPasskeyRegistration({ body: { reauthToken: token } })
       )
       if (response.error) {
-        // Map every backend failure (401 bad password, 422, 409, …) to a single
-        // generic message — never surface backend details.
+        // Never surface backend details (401 bad password, 422, 409, ...).
         throw new Error(m['profile.passkey_register_failed']())
       }
       return response.data as BeginRegistrationResponse
     },
-    // Suppress the default success toast here — the credential prompt is silent
-    // and a premature "success" would be confusing. Finish shows the real one.
+    // No success toast yet: the credential prompt is silent; finish shows the real one.
     getSuccessMessage: () => '',
     onSuccess: async (data) => {
       try {
         const credential = await navigator.credentials.create(prepareCreationOptions(data.options))
         if (!credential) {
-          // No credential returned — treat like a silent cancellation.
           return
         }
         setRegToken(data.regToken)
         setAttestation(serializeAttestation(credential as PublicKeyCredential))
         setStep('name')
       } catch {
-        // User cancelled the browser prompt (or it was otherwise aborted).
-        // Swallow silently per US-PK-004 — do not surface an error.
+        // User cancelled the browser prompt; swallow silently per US-PK-004.
       }
     },
   })
 
   const finishMutation = useFormMutation({
     mutationFn: async (data: { regToken: string; attestation: unknown }) => {
-      // Finish obtains its OWN fresh single-use ticket — the begin ticket was
-      // already consumed by the backend's begin handler.
       const token = await obtainReauthToken('bind_authenticator', password)
       const response = await withTimeout(
         handleFinishPasskeyRegistration({
@@ -211,7 +189,6 @@ export function PasskeyRegisterForm({ onSuccess, onCancel }: PasskeyRegisterForm
     )
   }
 
-  // Step 2: name the passkey, then finish.
   return (
     <div className="space-y-4" data-testid="passkey-register-form">
       <h2 className="text-base font-semibold">{m['profile.passkey_register_step2']()}</h2>

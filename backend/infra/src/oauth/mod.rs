@@ -1,5 +1,3 @@
-// OAuth infrastructure
-
 pub mod config_repository;
 pub mod http_client;
 pub mod provider_handler;

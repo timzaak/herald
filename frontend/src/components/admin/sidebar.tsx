@@ -40,7 +40,6 @@ interface MenuItem {
   id: string
   name: string
   path?: string
-  /** Additional paths that should also highlight this menu item as active. */
   matchPaths?: string[]
   icon: LucideIcon
   permission: string | string[] | null
@@ -63,7 +62,6 @@ export function Sidebar() {
   const [openMenus, setOpenMenus] = useState<Set<string>>(new Set(['Authorization']))
   const adminFeatures = features?.admin
 
-  /** Maps menu item id to its translated display label. */
   const getNavLabel = useCallback((id: string): string => {
     const map: Record<string, () => string> = {
       dashboard: m['nav.dashboard'],

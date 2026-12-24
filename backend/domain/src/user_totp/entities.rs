@@ -12,7 +12,6 @@ pub struct UserTotpConfig {
     /// Encrypted TOTP secret key (AES-256-GCM)
     pub secret_hash: String,
     /// Version of realm TOTP key used for encryption
-    ///
     /// Note: Key rotation is NOT implemented. This field is reserved for future extension.
     /// Currently fixed at 1 for all user TOTP configurations.
     pub key_version: i32,

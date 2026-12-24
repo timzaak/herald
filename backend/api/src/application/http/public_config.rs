@@ -1,5 +1,3 @@
-// Public configuration endpoint for realm settings
-
 use axum::{
     extract::{ConnectInfo, Path, State},
     http::HeaderMap,
@@ -190,17 +188,14 @@ pub async fn get_public_config(
 pub async fn resolve_custom_domain(
     State(state): State<AppState>,
     ClientIp(client_ip): ClientIp,
-    // The trusted-proxy config and socket peer are read from the request
-    // extensions (the same way the `ClientIp` extractor does) so the handler
-    // also mounts on scenario-test routers that lack the connect-info layer;
-    // absent extensions mean "no trusted proxy signal", which fails closed
-    // below (no status write).
+    // Proxy config/peer come from request extensions (like `ClientIp`) so the
+    // handler also mounts on test routers without the connect-info layer;
+    // absent extensions fail closed below (no status write).
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ApiError> {
-    // Throttle unauthenticated host probing (60 req/min per client IP in
-    // production; bypassed in dev/test via standard `rate_limit_hit` semantics).
-    // Deployments serving custom domains must still front Herald with a
-    // TLS/SNI-binding reverse proxy and keep plain-HTTP port 3000 non-public.
+    // Throttle anonymous host probing (60/min/IP; dev/test bypassed).
+    // Custom-domain deployments must still front Herald with a TLS reverse
+    // proxy and keep plain-HTTP port 3000 non-public.
     rate_limit_hit(
         &state,
         format!("rl:custom_domain_resolve:ip:{client_ip}"),
@@ -217,10 +212,8 @@ pub async fn resolve_custom_domain(
         .get::<ConnectInfo<std::net::SocketAddr>>()
         .map(|connect_info| connect_info.0);
     let headers = request.headers();
-    // Bind the lookup to the host the request actually arrived on. There is
-    // deliberately no `?host=` override: arbitrary host-to-realm probing of
-    // the custom-domain registry is available only through the shared-secret
-    // ask endpoint.
+    // No `?host=` override by design: host→realm probing is restricted to the
+    // shared-secret ask endpoint.
     let raw_host = headers
         .get(axum::http::header::HOST)
         .and_then(|value| value.to_str().ok())
@@ -243,13 +236,8 @@ pub async fn resolve_custom_domain(
         })?
         .ok_or_else(|| ApiError::not_found("Custom domain not found"))?;
 
-    // TLS-status observation. The old gate was tautological (request_host ==
-    // host always holds — host is derived from the same Host header) and the
-    // X-Forwarded-Proto value is client-forgeable on direct reachability, so
-    // ANY anonymous request could flip cname_verified/tls_ready. The
-    // forwarded proto is honored only when the socket peer is a configured
-    // trusted proxy — an operator-declared ingress that terminates TLS and is
-    // the only party allowed to speak forwarded headers.
+    // X-Forwarded-Proto is client-forgeable on direct reachability: honor it
+    // only when the socket peer is a configured trusted proxy.
     let https_via_trusted_proxy = matches!((real_ip, peer), (Some(real_ip), Some(peer)) if real_ip.trusts(peer.ip()))
         && headers
             .get("x-forwarded-proto")
@@ -266,11 +254,8 @@ pub async fn resolve_custom_domain(
 
     let public_config = load_public_config(&state, &mapping.realm_id).await?;
 
-    // The entire response body is keyed by the Host header (the sole varying
-    // request input since the ?host= override was removed). A shared cache
-    // that keys on the URL would store one tenant's config and replay it for
-    // every other host hitting the same path — forbid storage and pin the
-    // variance.
+    // Body is keyed by Host: a shared URL-keyed cache would replay one
+    // tenant's config for other hosts — no-store + Vary: Host.
     let mut response =
         axum::response::IntoResponse::into_response(ApiResult::ok(ResolveCustomDomainResponse {
             realm_id: mapping.realm_id,

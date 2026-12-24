@@ -29,9 +29,6 @@ interface ProviderConfigFormProps {
   onCancel: () => void
 }
 
-/**
- * Get default values for the form based on editing config
- */
 function getFormDefaultValues(editingConfig?: OAuthConfigResponse) {
   if (editingConfig) {
     return {
@@ -59,11 +56,8 @@ export function ProviderConfigForm({
 }: ProviderConfigFormProps) {
   const isEditing = !!editingConfig
 
-  // Use dynamic schema based on edit mode
   const schema = useMemo(() => getOAuthConfigSchema(isEditing), [isEditing])
 
-  // Compute default values based on editing config
-  // This ensures the form is initialized with correct values
   const defaultValues = useMemo(() => getFormDefaultValues(editingConfig), [editingConfig])
 
   const form = useAppForm({
@@ -82,9 +76,6 @@ export function ProviderConfigForm({
       await onSubmit(value)
     },
   })
-
-  // Use form.Subscribe to get the current provider type from form state
-  // This ensures the provider type is always in sync with the form field
 
   return (
     <AppForm>
@@ -108,7 +99,6 @@ export function ProviderConfigForm({
 
             return (
               <div className="space-y-4">
-                {/* Provider Type Field */}
                 <form.Field name="providerType">
                   {(field) => (
                     <div className="space-y-2">
@@ -117,7 +107,6 @@ export function ProviderConfigForm({
                         value={field.state.value}
                         onValueChange={(value: ProviderType) => {
                           field.handleChange(value)
-                          // Auto-update scopes for new configs
                           if (!isEditing && value) {
                             const newScopes = DEFAULT_SCOPES[value] || []
                             form.setFieldValue('scopes', newScopes)
@@ -146,7 +135,6 @@ export function ProviderConfigForm({
                   )}
                 </form.Field>
 
-                {/* clientId Field */}
                 <form.Field name="clientId">
                   {(field) => (
                     <div className="space-y-2">
@@ -168,7 +156,6 @@ export function ProviderConfigForm({
                   )}
                 </form.Field>
 
-                {/* clientSecret Field */}
                 <form.Field name="clientSecret">
                   {(field) => (
                     <div className="space-y-2">
@@ -200,7 +187,6 @@ export function ProviderConfigForm({
                   )}
                 </form.Field>
 
-                {/* Scopes Field - Conditionally render based on provider type */}
                 {activeProviderType !== 'wechat_miniprogram' && (
                   <form.Field name="scopes">
                     {(field) => (
@@ -243,7 +229,6 @@ export function ProviderConfigForm({
                   </form.Field>
                 )}
 
-                {/* Enabled Field */}
                 <form.Field name="enabled">
                   {(field) => (
                     <div className="flex items-center space-x-2">
@@ -258,7 +243,6 @@ export function ProviderConfigForm({
                   )}
                 </form.Field>
 
-                {/* Actions */}
                 <div className="flex justify-end space-x-2 pt-4">
                   <Button
                     type="button"

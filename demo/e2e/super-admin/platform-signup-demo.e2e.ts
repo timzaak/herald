@@ -1,63 +1,5 @@
-/**
- * Platform Self-Service Realm Signup Demo Tests
- *
- * Covers the P0 main-story acceptance path for the realm-create feature's
- * self-service signup entry, as specified in design §6.2 (Demo / E2E):
- *
- *   - US-SR-001 / US-SR-002: a visitor opens the admin-realm-hosted public
- *     signup page, fills in the form and submits → the platform provisions a
- *     NEW realm, issues a first-party session for the new realm, and lands the
- *     visitor in that realm's management console as its realm-admin
- *     (DEC-realm-create-002/004/012).
- *   - US-SR-004 scenario 1: an Admin Realm admin disables the platform
- *     self-service toggle → a visitor opening the signup page sees the
- *     fail-closed notice and cannot submit (DEC-realm-create-009/013).
- *
- * User stories:
- *   docs/user-stories/core/realm-create.md
- *   - US-SR-001: 自助注册开通新 Realm
- *   - US-SR-002: 开通后立即管理新 Realm
- *   - US-SR-004: 平台自助开通开关控制
- *
- * Single browser session with multiple steps, following the "one browser
- * session" principle from the demo testing spec. Acceptance assertions land on
- * persistent observable results (URL navigation to /manage, sidebar management
- * entries, the disabled-notice card), NOT on auto-dismissing sonner/toast.
- *
- * NOT-COVERED (explicitly declared): design §6.2 lists a third demo item —
- * "同 IP 第 3 次 → 断言限额提示" (US-SR-001 scenario 4, the 2-per-24h same-IP
- * quota, DEC-realm-create-007/011). This CANNOT be demonstrated in the demo
- * environment: the signup handler calls `rate_limit_hit` (NOT
- * `rate_limit_hit_forced`), and `RateLimitConfig.enforce_in_dev` defaults to
- * `false`, so the quota is skipped entirely in non-production/demo contexts —
- * the 3rd attempt provisions successfully instead of returning 429. The
- * backend scenario test `test_signup_ip_limit_24h`
- * (backend/api/src/tests/scenarios/signup_scenarios.rs) documents and asserts
- * exactly this actual (non-429) behavior. Forcing the quota in the demo would
- * require switching the signup handler to `rate_limit_hit_forced`, which
- * changes production security throttling behavior to satisfy a demo and is
- * rejected by the demo / accept contracts (do not alter prod code to make a
- * test pass). The live 429 path is exercised in environments that opt into
- * enforce_in_dev.
- *
- * Also not covered here:
- *   - US-SR-001 scenario 3 (realmSlug conflict) and scenario 5 (Turnstile).
- *     Slug-conflict status semantics (400 vs 409, DEC-realm-create-014) are
- *     verified by the backend signup scenarios; Turnstile is off by default in
- *     the demo seed (DEC-realm-create-008), so the signup form renders no
- *     human-verification widget during these runs.
- *   - US-SR-002 scenario 2 (cross-realm isolation). Realm isolation is
- *     enforced server-side and covered by the backend signup scenarios
- *     (`test_signup_isolation`). On the frontend, an authenticated non-admin
- *     hitting /admin/manage is redirected to /user/profile by the root loader
- *     (frontend/src/routes/__root.tsx) before any manage data loads — that is
- *     generic routing behavior, not specific to the signup feature, so it is
- *     not asserted here.
- *
- * @see docs/user-stories/core/realm-create.md
- * @see backend/api-auth/src/signup.rs
- * @see frontend/src/routes/$realmId/auth/signup.tsx
- */
+// US-SR-001/002 + US-SR-004 S1 - self-service realm signup; assertions land on persistent results, not toasts.
+// US-SR-001 S4 (2-per-24h same-IP quota) is NOT demonstrable: rate_limit_hit is not enforced in dev by default.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -71,22 +13,6 @@ const ADMIN_REALM = 'admin'
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const SIGNUP_URL = `${BASE_URL}/${ADMIN_REALM}/auth/signup`
 
-/**
- * Navigate directly to the session-scoped settings page and wait for it ready.
- *
- * SettingsPage.goto() navigates via a sidebar-menu click. After the signup
- * success scenario, the in-memory React Query cache can hold a 403 from the
- * admin-web-console credential-switch race (documented in demo-page.fixtures.ts
- * dashboardPage fixture): a stale cached error on the settings query prevents
- * the `settings-page` container from rendering within the 10s timeout. The
- * fix — same as RealmsPage.goto() (direct URL) — is to navigate directly to
- * the realm-prefixed /{realmId}/manage/settings URL: a full-page goto remounts
- * the SPA with a fresh cache.
- *
- * The cache must NOT be cleared through `__REACT_QUERY_CLIENT__.clear()`
- * before a reload: doing so drops the session (the refresh token is removed
- * from storage) and the reload lands on the login page.
- */
 async function navigateToSettings(settingsPage: SettingsPage): Promise<void> {
   const page = settingsPage.page
   await page.goto(`${BASE_URL}/${ADMIN_REALM}/manage/settings`, {
@@ -119,8 +45,8 @@ test.describe('[Super Admin] Platform Self-Service Realm Signup Demo', () => {
     //    Config is internally try/catch'd and never hard-fails the run.
     if (settingsPage) {
       try {
-        // Re-login to admin realm (the success scenario leaves the session on
-        // the session-scoped /manage in the NEWLY created realm). forceRelogin
+        // The success scenario leaves the session on
+        // the session-scoped /manage in the just-created realm). forceRelogin
         // is REQUIRED: loginAsAdmin short-circuits when already on a /manage
         // URL, and the success flow lands on session-scoped /manage — without
         // forceRelogin it would skip login and stay in the wrong realm.
@@ -151,18 +77,14 @@ test.describe('[Super Admin] Platform Self-Service Realm Signup Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-SR-001 + US-SR-002: visitor self-signs up and is immediately landed in
   // the new realm's management console as its realm-admin.
-  // ===========================================================================
   test('US-SR-001/002: visitor self-signs up and lands in the new realm console', async ({
     page,
     demoLogger,
   }) => {
-    // -------------------------------------------------------------------------
-    // Setup: enable the platform self-service toggle (the demo seed ships it
+    // Enable the platform self-service toggle (the demo seed ships it
     // enabled, so this is an idempotent, self-contained setup step).
-    // -------------------------------------------------------------------------
     await test.step('Enable the platform self-service signup toggle', async () => {
       await loginAsAdmin(page, { realmId: ADMIN_REALM })
       settingsPage = new SettingsPage(page, demoLogger, ADMIN_REALM)
@@ -177,13 +99,11 @@ test.describe('[Super Admin] Platform Self-Service Realm Signup Demo', () => {
       }).toBe(true)
     })
 
-    // -------------------------------------------------------------------------
     // Act: a fresh, unauthenticated visitor opens the public signup page and
     // submits the form. An explicit per-run realm slug makes the provisioned
     // realm deterministic and identifiable in the realms list. (The success
     // redirect URL is /{realmId}/manage with the realm id equal to the slug, so
     // the explicit slug is the only handle needed.)
-    // -------------------------------------------------------------------------
     const stamp = testStartTime
     const realmSlug = `signup-demo-${stamp}`
     const realmName = `Signup Demo Realm ${stamp}`
@@ -212,14 +132,12 @@ test.describe('[Super Admin] Platform Self-Service Realm Signup Demo', () => {
       await page.locator(SELECTORS.platformSignup.submitButton).click()
     })
 
-    // -------------------------------------------------------------------------
     // Assert (US-SR-001 + US-SR-002): a NEW realm was provisioned and the
     // visitor is landed in that realm's management console as realm-admin. The
     // success token is issued for the NEW realm (DEC-012) and the frontend's
     // completeSignup → redirectPathForPermissions yields DEFAULT_ADMIN_REDIRECT
     // = '/manage', which the signup page navigates to through realmPath(): on
     // the main domain the URL is /{realmId}/manage (see realm-routing.ts).
-    // -------------------------------------------------------------------------
     await test.step('Provisioned realm: landed in the management console', async () => {
       // The success URL carries the NEW realm id, which is the submitted slug.
       await page.waitForURL((url) => url.pathname === `/${realmSlug}/manage`, {
@@ -237,10 +155,8 @@ test.describe('[Super Admin] Platform Self-Service Realm Signup Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-SR-004 scenario 1: with the toggle disabled, the signup page shows the
   // fail-closed notice and submission is unavailable.
-  // ===========================================================================
   test('US-SR-004: disabled toggle shows the signup-disabled notice', async ({
     page,
     demoLogger,

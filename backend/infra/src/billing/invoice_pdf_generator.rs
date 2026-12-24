@@ -5,8 +5,6 @@ use herald_domain::common::entities::app_errors::CoreError;
 
 use crate::billing::invoice_pdf_template::render_invoice_html;
 
-/// PDF generator that uses IronPress to convert rendered HTML into PDF bytes.
-/// Stateless -- can be created inline without any configuration.
 pub struct IronPressInvoicePdfGenerator;
 
 impl InvoicePdfGenerator for IronPressInvoicePdfGenerator {

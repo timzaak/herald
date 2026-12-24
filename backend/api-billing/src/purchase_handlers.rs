@@ -223,8 +223,7 @@ fn validate_payment_flow(flow: &str) -> Result<(), validator::ValidationError> {
     }
 }
 
-// `validate_payment_provider_value` (provider_common_types) covers the
-// payment_provider whitelist; the IAP-query-path rationale is documented there.
+// payment_provider whitelist: see validate_payment_provider_value.
 
 /// Map a purchase-path `CoreError` to an `ApiError`.
 ///
@@ -326,12 +325,10 @@ pub async fn create_payment_attempt(
     let flow = PaymentFlow::parse(input.flow.as_deref())
         .map_err(|e| ApiError::bad_request(format!("Invalid request: {e}")))?;
 
-    // Reserved provenance is local to the attempt. Never trust a caller's
-    // value or propagate this field into provider subscription metadata.
+    // Reserved provenance is local to the attempt; never propagated to the provider.
     let mut metadata = input.metadata.unwrap_or_else(|| serde_json::json!({}));
     let Some(fields) = metadata.as_object_mut() else {
-        // Metadata is object-shaped by contract; a non-object value would
-        // silently drop the reserved provenance marker entirely.
+        // Non-object metadata would silently drop the provenance marker.
         return Err(ApiError::bad_request(
             "Invalid request: metadata must be a JSON object".to_string(),
         ));
@@ -526,10 +523,8 @@ pub async fn fulfill_payment(
             completed_at,
             source: PaymentCompletionSource::InternalApi,
             billing_type_override: None,
-            // Demo/test payment simulation behind the INTERNAL_API_KEY gate.
-            // The endpoint has no path realm, so the caller must state the
-            // realm in the body and the domain layer rejects an attempt from
-            // any other realm.
+            // Demo simulation behind INTERNAL_API_KEY; no path realm, so the
+            // body realm is validated by the domain layer.
             expected_realm_id: Some(input.realm_id),
         })
         .await

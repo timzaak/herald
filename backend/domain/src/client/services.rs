@@ -12,15 +12,10 @@ use crate::client::{
 };
 
 fn is_development_env() -> bool {
-    // Defaults to NOT-development when `ENV` is unset. None of
-    // the repo's deployment artifacts (docker/deploy compose, Dockerfile,
-    // .env.example) ever set `ENV`, so the old default of "development"
-    // silently classified every deployment — production included — as
-    // development and disabled the write-side loopback-only guard below.
-    // The authoritative production signal is `app_env` (is_production),
-    // which this low-level check cannot see; only an explicit
-    // `ENV=development` opts a deployment into development-mode redirect
-    // validation.
+    // Defaults to NOT-development when `ENV` is unset: no deployment artifact sets `ENV`, and the
+    // old "development" default silently disabled the loopback-only guard in production. Only an
+    // explicit `ENV=development` opts in (the authoritative production signal `app_env` is not
+    // visible to this low-level check).
     std::env::var("ENV").is_ok_and(|env| env == "development")
 }
 
@@ -77,30 +72,26 @@ where
         identity: Identity,
         mut request: CreateClientAppRequest,
     ) -> Result<ClientApp, CoreError> {
-        // Policy check（使用具体方法 + ensure_policy）
         ensure_policy(
             self.policy.can_create_client(identity.clone()).await,
             "Insufficient permissions to create client",
         )?;
 
-        // CRITICAL: Realm boundary check - prevent cross-realm client creation
         if !identity.has_access_to_realm(&request.realm_id) {
             return Err(CoreError::Forbidden(
                 "Access denied: cannot create client in a different realm".to_string(),
             ));
         }
 
-        // Reserved client IDs are not available to realm admins. The MCP
-        // client joins the two UI ids and the API Key client: each is seeded
-        // per realm and must not be shadowable through the public create path.
+        // Reserved client ids are seeded per realm and must not be shadowable through the public create path
         if is_system_builtin_client(&request.client_id) {
             return Err(CoreError::Forbidden(
                 "Reserved client id cannot be used".to_string(),
             ));
         }
 
-        // Field-level guards mirror the admin request validators so the ext
-        // endpoint (which has no Valid<> layer) enforces the same bounds.
+        // Field-level guards mirror the admin request validators so the ext endpoint (no Valid<>
+        // layer) enforces the same bounds
         if request.name.trim().is_empty() || request.name.len() > 100 {
             return Err(CoreError::BadRequest(
                 "Client app name must be 1-100 characters".to_string(),
@@ -116,7 +107,6 @@ where
             ));
         }
 
-        // Validate redirect URIs if provided
         if let Some(ref redirect_uris) = request.redirect_uris {
             let skip_empty =
                 request.device_code_grant_enabled.unwrap_or(false) && redirect_uris.is_empty();
@@ -153,16 +143,13 @@ where
     }
 
     async fn get_client_app(&self, identity: Identity, id: Uuid) -> Result<ClientApp, CoreError> {
-        // Policy check
         ensure_policy(
             self.policy.can_read_client(identity.clone()).await,
             "Insufficient permissions to read client",
         )?;
 
-        // Get client and check realm boundary
         let client = self.client_repository.get_client_app_by_id(id).await?;
 
-        // CRITICAL: Realm boundary check - prevent cross-realm access
         if !identity.has_access_to_realm(&client.realm_id) {
             return Err(CoreError::Forbidden(
                 "Access denied: client belongs to a different realm".to_string(),
@@ -177,7 +164,7 @@ where
         realm_id: &str,
         client_id: &str,
     ) -> Result<ClientApp, CoreError> {
-        // Direct repository call without permission check (used in auth/login for client validation)
+        // No permission check: used in auth/login for client validation
         self.client_repository
             .get_client_app_by_client_id(realm_id, client_id)
             .await
@@ -188,13 +175,11 @@ where
         identity: Identity,
         realm_id: String,
     ) -> Result<Vec<ClientApp>, CoreError> {
-        // Policy check
         ensure_policy(
             self.policy.can_list_clients(identity.clone()).await,
             "Insufficient permissions to list clients",
         )?;
 
-        // CRITICAL: Realm boundary check - prevent cross-realm access
         if !identity.has_access_to_realm(&realm_id) {
             return Err(CoreError::Forbidden(
                 "Access denied: cannot list clients from a different realm".to_string(),
@@ -211,13 +196,11 @@ where
         page: u64,
         page_size: u64,
     ) -> Result<(Vec<ClientApp>, u64), CoreError> {
-        // Policy check
         ensure_policy(
             self.policy.can_list_clients(identity.clone()).await,
             "Insufficient permissions to list clients",
         )?;
 
-        // CRITICAL: Realm boundary check - prevent cross-realm access
         if !identity.has_access_to_realm(&realm_id) {
             return Err(CoreError::Forbidden(
                 "Access denied: cannot list clients from a different realm".to_string(),
@@ -235,38 +218,31 @@ where
         id: Uuid,
         mut request: UpdateClientAppRequest,
     ) -> Result<ClientApp, CoreError> {
-        // Policy check
         ensure_policy(
             self.policy.can_update_client(identity.clone()).await,
             "Insufficient permissions to update client",
         )?;
 
-        // Get client and check realm boundary
         let client = self
             .client_repository
             .get_client_app_by_id(id)
             .await
             .map_err(|e| {
-                // If client not found, we still want to validate realm for new creation
-                // But for update, client must exist, so we can check its realm
                 if matches!(e, CoreError::NotFound) {
                     return CoreError::NotFound;
                 }
                 e
             })?;
 
-        // CRITICAL: Realm boundary check - prevent cross-realm access
         if !identity.has_access_to_realm(&client.realm_id) {
             return Err(CoreError::Forbidden(
                 "Access denied: cannot update client from a different realm".to_string(),
             ));
         }
 
-        // The built-in MCP client is administrable through `enabled` only:
-        // its redirect whitelist, PKCE public-client shape, and absence of a
-        // secret are the MCP authorization contract, not tenant
-        // configuration. The repository guard below re-checks this so a
-        // bypassed service path cannot rewrite the callbacks either.
+        // The built-in MCP client is administrable through `enabled` only — its redirect whitelist,
+        // PKCE public shape and no-secret are the MCP authorization contract, not tenant config.
+        // The repository guard re-checks so a bypassed service path cannot rewrite callbacks either.
         if client.client_id == MCP_CLIENT_ID {
             let only_enabled = request.name.is_none()
                 && request.description.is_none()
@@ -293,7 +269,6 @@ where
                 .await;
         }
 
-        // Validate redirect URIs if provided
         if let Some(ref redirect_uris) = request.redirect_uris {
             validate_redirect_uris_if_needed(redirect_uris)?;
         }
@@ -325,16 +300,13 @@ where
     }
 
     async fn delete_client_app(&self, identity: Identity, id: Uuid) -> Result<(), CoreError> {
-        // Policy check
         ensure_policy(
             self.policy.can_delete_client(identity.clone()).await,
             "Insufficient permissions to delete client",
         )?;
 
-        // Get client and check realm boundary
         let client = self.client_repository.get_client_app_by_id(id).await?;
 
-        // CRITICAL: Realm boundary check - prevent cross-realm access
         if !identity.has_access_to_realm(&client.realm_id) {
             return Err(CoreError::Forbidden(
                 "Access denied: cannot delete client from a different realm".to_string(),

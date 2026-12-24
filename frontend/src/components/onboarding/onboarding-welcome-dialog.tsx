@@ -10,16 +10,11 @@ import { Button } from '@/components/ui/button'
 import { m } from '@/paraglide/messages'
 
 interface OnboardingWelcomeDialogProps {
-  /** Fresh self-service signup vs an existing admin entering the console. */
   freshSignup: boolean
   onStartTour: () => void
   onDismiss: () => void
 }
 
-/**
- * Marketing-style first-login welcome. Every dismiss path (skip button, X,
- * Esc, overlay click) funnels to `onDismiss`.
- */
 export function OnboardingWelcomeDialog({
   freshSignup,
   onStartTour,

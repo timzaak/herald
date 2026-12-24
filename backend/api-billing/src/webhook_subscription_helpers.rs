@@ -17,21 +17,16 @@ use herald_core::domain::webhook_outbound::{
 };
 use herald_core::infrastructure::billing::PostgresBillingRepository;
 
-/// Post-commit outbound subscription lifecycle events for a persisted sync:
-/// `subscription.activated` on any entry into the has_access set (first
-/// purchase, incomplete→active, trial start, dispute recovery — consumers
-/// deduplicate by eventId), `subscription.expired` on the flip into
-/// expired. Callers MUST invoke this only after the write committed
-/// (in-txn callers emit at their commit boundary) — a rolled-back sync
-/// must never produce events.
+/// Post-commit lifecycle events: `subscription.activated` on any entry into the
+/// has_access set, `subscription.expired` on the flip out. Callers MUST call
+/// only after commit — a rolled-back sync must never produce events.
 pub(crate) async fn emit_subscription_lifecycle(
     app_state: &AppState,
     subscription: &Subscription,
     previous: Option<&Subscription>,
 ) {
-    // Dispute itself is a has_access state, so plain set-membership never
-    // sees a Dispute-to-Active resolution - dispute recovery must re-emit
-    // activated as documented.
+    // Dispute itself is has_access, so set-membership never sees a
+    // Dispute→Active resolution; recovery must re-emit activated explicitly.
     let entered_access = match previous {
         None => subscription.status.has_access(),
         Some(prev) => {
@@ -135,8 +130,7 @@ pub(crate) struct SyncSubscriptionInput {
     pub current_period_end: Option<DateTime<Utc>>,
     pub cancel_at_period_end: bool,
     pub cancel_at: Option<DateTime<Utc>>,
-    /// Pre-fetched subscription to avoid a redundant DB lookup.
-    /// When provided, `sync_subscription` skips the `find_by_external_subscription_id` query.
+    /// Pre-fetched subscription: skips the external-id lookup.
     pub existing_subscription: Option<Subscription>,
 }
 
@@ -275,23 +269,14 @@ impl From<ResolveError> for CoreError {
     }
 }
 
-/// Price-aware webhook entitlement resolution (US-EM-008).
-///
-/// Resolution chain (encodes WHY each branch matters):
-/// 1. `projection_key` candidate := metadata `herald_entitlement_key` (if non-empty).
-/// 2. Look up mapping by `(realm, provider, product, price)`:
-///    - Stripe: `Some(price_id)` extracted from `items[0].price.id`.
-///    - Creem : `None` (price-less; repository maps to `IS NULL`).
-/// 3. Decide:
-///    - a) Unique hit: projection_key = metadata key OR mapping.entitlement_key;
-///      strategy/billing_type from this mapping (price-level, kills shared-key ambiguity).
-///    - b) Miss + metadata has key: re-locate strategy mapping by
-///      `(entitlement_key, webhook price)`; hit use it, miss `AmbiguousPrice`.
-///      Step-2 used webhook (product, price); on miss the product may be
-///      mis-derived, so we re-anchor on the authoritative metadata key + price.
-///    - c) Miss + no metadata: if `(provider, product)` has exactly 1 row use it;
-///      >1 row `AmbiguousPrice` (fail loud); 0 rows `NoMapping`.
-/// 4. Errors are logged as diagnostics; never silently degrades.
+/// Price-aware webhook entitlement resolution (US-EM-008):
+/// 1. projection_key candidate := metadata herald_entitlement_key.
+/// 2. Mapping lookup by (realm, provider, product, price) — Stripe Some(price),
+///    Creem None (IS NULL).
+/// 3. Unique hit → price-level strategy (kills shared-key ambiguity). Miss +
+///    metadata key → re-locate by (key, price) [webhook product may be
+///    mis-derived]; miss + no metadata → single (provider, product) row or
+///    AmbiguousPrice/NoMapping. Errors are diagnostics, never silent.
 pub(crate) async fn resolve_entitlement_mapping(
     app_state: &AppState,
     realm_id: &str,

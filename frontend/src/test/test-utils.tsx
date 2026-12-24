@@ -1,17 +1,12 @@
 import { render } from 'vitest-browser-react'
 import { userEvent } from '@testing-library/user-event'
 
-/**
- * Test wrapper component with required context providers.
- * Currently minimal - expand as needed for tests.
- */
 export function TestWrapper({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
 /**
- * Custom render function with test wrapper.
- * Provides consistent test setup across all component tests.
+ * Custom render with the shared wrapper.
  *
  * @example
  * const screen = await render(<MyComponent />, { wrapper: TestWrapper })
@@ -21,8 +16,7 @@ export const customRender = async (ui: React.ReactNode) => {
 }
 
 /**
- * Setup user event with consistent configuration.
- * Uses `{ delay: null }` to avoid unnecessary delays in tests.
+ * User event setup with `{ delay: null }`.
  *
  * @example
  * const user = setupUserEvent()
@@ -31,9 +25,6 @@ export function setupUserEvent() {
   return userEvent.setup({ delay: null })
 }
 
-/**
- * Test timeout constants for consistent test configuration.
- */
 export const TEST_TIMEOUTS = {
   DEFAULT: 5000,
   SLOW_TEST: 10000,

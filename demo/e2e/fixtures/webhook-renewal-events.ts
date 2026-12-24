@@ -1,24 +1,5 @@
-/**
- * Webhook Renewal Event Fixtures
- *
- * Reusable factories for synthetic renewal webhook payloads. Each call
- * generates FRESH `tran_` / `in_` / `sub_` / `evt_` identifiers so that
- * `provider_reference` idempotency keys (design §5.1) never collide across
- * tests or across renewal cycles within a single test:
- *
- *   - Creem  provider_reference = `creem_renewal:{sub}:{tran}`
- *   - Stripe provider_reference = `stripe_renewal:{sub}:{in_}`
- *
- * The factories are thin wrappers over the payload builders in
- * `helpers/billing/webhook-renewal-simulation.ts`; they exist so DE-D02 scenario
- * tests can call one factory and get a fully-formed, signed-deliverable
- * payload without re-specifying boilerplate fields every time.
- *
- * The factories do NOT deliver the webhook — that is the helper's job.
- * The factories are pure functions and do not touch Playwright fixtures;
- * the CALLING test is responsible for going through the demo-page fixture
- * (per the demo-dev gate).
- */
+// Factories generate FRESH tran_/in_/sub_/evt_ ids per call so provider_reference idempotency keys never collide;
+// they build payloads only (delivery is the helper's job) and are pure functions.
 
 import {
   buildCreemSubscriptionPaidRenewalPayload,
@@ -27,11 +8,8 @@ import {
   type StripeInvoicePaymentSucceededPayload,
 } from '../helpers/billing/webhook-renewal-simulation'
 
-//
-// `process.pid` + a monotonic counter keep ids unique within a single test
-// worker run; `workers:1` (demo-fast) means there is no cross-worker risk.
-// A coarse timestamp is folded in so ids also differ across runs, which
-// matters for `payment_event.external_event_id` event-level idempotency.
+// process.pid + monotonic counters keep ids unique per worker run; the timestamp folded into RUN_TAG also makes
+// ids differ across runs (payment_event.external_event_id idempotency).
 
 const RUN_TAG = `${Date.now().toString(36)}-${process.pid.toString(36)}`
 let tranSeq = 0
@@ -73,55 +51,28 @@ function nextPaymentIntentId(): string {
   return `pi_demo_${RUN_TAG}_${piSeq}`
 }
 
-/**
- * A fully-resolved Creem renewal scenario: the payload to deliver PLUS the
- * stable identifiers the test will later assert against (invoice list/detail,
- * admin UI). Tests should read `expectedExternalInvoiceId` /
- * `expectedSubscriptionId` from this object instead of re-deriving them.
- */
 export interface CreemRenewalScenario {
   payload: CreemSubscriptionPaidRenewalPayload
-  /** `last_transaction_id` — the external_invoice_id the backend will store. */
   expectedExternalInvoiceId: string
-  /** Creem subscription id used in the event. */
   expectedSubscriptionId: string
-  /** `provider_reference` the backend will derive: `creem_renewal:{sub}:{tran}`. */
   expectedProviderReference: string
-  /** Amount in minor currency units (echoed for assertion convenience). */
   expectedAmount: number
-  /** ISO 4217 currency code (echoed for assertion convenience). */
   expectedCurrency: string
 }
 
 export interface StripeRenewalScenario {
   payload: StripeInvoicePaymentSucceededPayload
-  /** Invoice id (`in_`) — the external_invoice_id the backend will store. */
   expectedExternalInvoiceId: string
-  /** Stripe subscription id used in the event. */
   expectedSubscriptionId: string
-  /** `provider_reference` the backend will derive: `stripe_renewal:{sub}:{in_}`. */
   expectedProviderReference: string
-  /** Amount in minor currency units (echoed for assertion convenience). */
   expectedAmount: number
-  /** ISO 4217 currency code (echoed for assertion convenience). */
   expectedCurrency: string
 }
 
 export interface RenewalScenarioOptions {
-  /**
-   * Amount in minor currency units (e.g. cents). MUST be > 0 — zero-amount
-   * cycles must NOT produce renewal invoices/attempts (design §5.1/§5.2/§5.3;
-   * backend CHECK(amount > 0)). Defaults to 1000 (= $10.00 / 1000 minor).
-   */
+  // Amount in minor units; MUST be > 0 (backend CHECK — zero-amount cycles produce no invoice/attempt).
   amount?: number
-  /** ISO 4217 currency. Defaults to "USD" (Creem) / "usd" (Stripe). */
   currency?: string
-  /**
-   * RFC3339 timestamp for the new period start. Defaults to "now". Used as
-   * the external_invoice_id fallback when the transaction id is missing
-   * (it is never missing for these fixtures, but the field is still required
-   * by the backend parse chain).
-   */
   currentPeriodStart?: string
 }
 
@@ -135,16 +86,7 @@ function defaultAmount(opts: RenewalScenarioOptions | undefined): number {
   return amount
 }
 
-/**
- * Build a fresh Creem `subscription.paid` renewal scenario.
- *
- * Generates new `tran_`, `sub_`, `cus_` ids on every call so repeated
- * invocations (across tests or across renewal cycles) produce distinct
- * `provider_reference` idempotency keys.
- *
- * The returned payload intentionally OMITS `attempt_id` so the backend
- * routes it through the renewal branch (design §5.2 / assumption A2).
- */
+// Payload intentionally OMITS attempt_id so the backend routes it through the renewal branch.
 export function makeCreemRenewalScenario(
   productId: string,
   options?: RenewalScenarioOptions,
@@ -176,16 +118,7 @@ export function makeCreemRenewalScenario(
   }
 }
 
-/**
- * Build a fresh Stripe `invoice.payment_succeeded` renewal scenario.
- *
- * Generates new `in_`, `sub_`, `cus_`, `pi_`, `evt_` ids on every call so
- * repeated invocations produce distinct `provider_reference` idempotency
- * keys and distinct event-level ids.
- *
- * The payload always carries `subscription` so the backend routes it through
- * the subscription renewal branch (design §5.3).
- */
+// Payload always carries `subscription` so the backend routes it through the subscription renewal branch.
 export function makeStripeRenewalScenario(
   options?: RenewalScenarioOptions,
 ): StripeRenewalScenario {
@@ -217,11 +150,7 @@ export function makeStripeRenewalScenario(
   }
 }
 
-// Reset (test isolation helper)
-//
-// Not required for correctness (ids are run-scoped), but exposed so a test
-// suite that wants deterministic sequence numbers within a run can reset
-// between describe blocks.
+// Not required for correctness (ids are run-scoped); exposed for deterministic sequences within a run.
 
 export function __resetRenewalEventSequences(): void {
   tranSeq = 0

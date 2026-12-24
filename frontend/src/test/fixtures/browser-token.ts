@@ -1,14 +1,7 @@
 /**
- * Test fixtures for the Bearer browser-token model (design §4.4).
- *
- * Shared token-set factories used by the FE-D01 (Bearer migration) Vitest
- * suites: PKCE exchange, refresh rotation, and the API client 401 interceptor.
- *
- * `BrowserTokenResponse` is the shared camelCase token-set contract consumed by
- * the auth store and the API client. The OAuth `/token` endpoint returns the
- * RFC 6749 snake_case `TokenResponse` shape, which `performPkceTokenExchange`
- * normalizes to `BrowserTokenResponse` — `makeTokenResponse()` mirrors the raw
- * wire shape, `makeBrowserTokenResponse()` mirrors the normalized shape.
+ * Token-set factories for the FE-D01 suites (design §4.4). `makeTokenResponse()`
+ * mirrors the raw RFC 6749 snake_case wire shape; `makeBrowserTokenResponse()`
+ * mirrors the normalized camelCase contract.
  */
 
 import type { BrowserTokenResponse, TokenResponse } from '@/lib/api-generated'
@@ -27,10 +20,7 @@ export const TOKEN_FIXTURE = {
   clientId: 'admin-web-console',
 } as const
 
-/**
- * Build a normalized (camelCase) `BrowserTokenResponse` — the shape returned by
- * the Herald SDK's token family operations and `performPkceTokenExchange`.
- */
+/** Normalized (camelCase) `BrowserTokenResponse` as the SDK and PKCE exchange return. */
 export function makeBrowserTokenResponse(
   overrides?: Partial<BrowserTokenResponse>
 ): BrowserTokenResponse {

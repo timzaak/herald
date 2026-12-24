@@ -1,12 +1,6 @@
-// Credit Bucket domain entities
-//
-// The Credit Bucket is the unit of points-pool isolation. This module defines
-// the domain DTOs returned by the infra-layer bucket directory CRUD and
-// consumed by api-billing handlers. There is intentionally NO `is_default`
-// field; registration routing is
-// now expressed by `realm_registration` distribution rules, and a bucket is
-// referenced by zero or more rules (surfaced on the management views as
-// `rule_references`).
+// Credit Bucket domain DTOs (infra bucket-directory CRUD → api-billing). Intentionally NO
+// `is_default` field: registration routing is expressed by `realm_registration` rules; a bucket is
+// referenced by zero or more rules (surfaced as `rule_references`).
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,10 +9,7 @@ use uuid::Uuid;
 use crate::common::entities::app_errors::CoreError;
 use crate::points::DistributionRuleReference;
 
-/// Credit Bucket catalog row.
-///
-/// Mirrors `credit_buckets` table columns (minus audit timestamps which are not
-/// surfaced to API consumers in list/shape).
+/// Mirrors `credit_buckets` columns minus audit timestamps
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreditBucket {
     pub id: Uuid,
@@ -31,10 +22,7 @@ pub struct CreditBucket {
     pub enabled: bool,
 }
 
-/// Input for creating a Credit Bucket.
-///
-/// The coverage set (`client_app_ids`) MUST be non-empty (handler enforces 400 on
-/// empty).
+/// Coverage set (`client_app_ids`) MUST be non-empty (handler enforces 400 on empty)
 #[derive(Debug, Clone)]
 pub struct CreateCreditBucketInput {
     pub realm_id: String,
@@ -47,11 +35,8 @@ pub struct CreateCreditBucketInput {
     pub client_app_ids: Vec<Uuid>,
 }
 
-/// Input for updating a Credit Bucket.
-///
-/// All provided fields replace the stored state (coverage set is fully
-/// replaced, not merged — "coverage-set changes do not retroactively reclaim
-/// balances" still holds: only future routing is affected).
+/// All provided fields replace stored state; the coverage set is fully replaced, not merged.
+/// Coverage changes don't retroactively reclaim balances — only future routing is affected.
 #[derive(Debug, Clone)]
 pub struct UpdateCreditBucketInput {
     pub realm_id: String,
@@ -64,10 +49,8 @@ pub struct UpdateCreditBucketInput {
     pub client_app_ids: Vec<Uuid>,
 }
 
-/// Detail view: bucket plus explicit client app ids plus the rules referencing
-/// it. `rule_references` aggregates both `entitlement_mapping` and
-/// `realm_registration` owners; an empty vec means no rule currently targets
-/// this bucket.
+/// Bucket + client app ids + referencing rules; `rule_references` aggregates `entitlement_mapping`
+/// and `realm_registration` owners — empty = no rule targets this bucket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreditBucketDetail {
     #[serde(flatten)]
@@ -76,7 +59,6 @@ pub struct CreditBucketDetail {
     pub rule_references: Vec<DistributionRuleReference>,
 }
 
-/// List-item view with aggregate counts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreditBucketListItem {
     #[serde(flatten)]
@@ -85,9 +67,7 @@ pub struct CreditBucketListItem {
     pub rule_reference_count: i64,
 }
 
-/// Per-credit-type balance totals for a single bucket (overview / wallets).
-///
-/// Keys follow the `credit_type` DB enum values; missing types default to 0.
+/// Per-credit-type balance totals for a bucket; keys follow the `credit_type` DB enum values, missing types default to 0
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BucketByCreditType {
     pub topup: i64,
@@ -117,34 +97,23 @@ pub struct CreditBucketOverviewRow {
     pub bucket_total: i64,
 }
 
-/// Result of `list_bucket_overview`: rows per bucket (residual rows kept for
-/// disabled buckets) + a SEPARATE grand total across all buckets.
-///
-/// `grand_total` is intentionally a sibling field of `rows`, NOT mixed into the
-/// rows array.
+/// Rows per bucket (disabled buckets kept) plus a SEPARATE `grand_total` — intentionally a sibling
+/// field, not mixed into `rows`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreditBucketOverview {
     pub rows: Vec<CreditBucketOverviewRow>,
     pub grand_total: BucketByCreditType,
 }
 
-/// Credit Bucket directory operation errors.
-///
-/// These carry structured bodies so api-billing handlers can emit
-/// the exact error contracts. Convertible to `CoreError` for uniform
-/// propagation through the repository layer; handlers translate back via
-/// `ApiError::conflict_json` with the structured payload.
+/// Structured bodies for api-billing error contracts; convertible to `CoreError` for uniform
+/// propagation, handlers translate back via `ApiError::conflict_json`.
 #[derive(Debug, Clone, Error)]
 pub enum CreditBucketError {
-    /// `bucket_key` collides with another bucket in the same realm (unique index
-    /// `uq_credit_buckets_realm_key`). HTTP 400 `bucket_key_duplicate`.
+    /// Unique index `uq_credit_buckets_realm_key` collision → HTTP 400 `bucket_key_duplicate`
     #[error("bucket_key_duplicate: bucketKey already exists in realm {realm_id}")]
     BucketKeyDuplicate { realm_id: String },
 
-    /// Delete refused: bucket is in use by in-flight subscriptions, wallets
-    /// with remaining balance, distribution rules / quota entitlements, or any
-    /// historical wallet/transaction/ledger rows. HTTP 409 `bucket_in_use`
-    /// with structured body.
+    /// Delete refused: bucket in use (subscriptions / wallets with balance / rules / history) → 409 `bucket_in_use`
     #[error(
         "credit bucket {bucket_id} is in use ({active_subscriptions} active subscriptions, {holders_with_balance} wallets with balance, {rule_references} rule/quota references, {history_references} historical references)"
     )]
@@ -156,8 +125,7 @@ pub enum CreditBucketError {
         history_references: i64,
     },
 
-    /// Transparent passthrough for non-structured errors (not-found, DB errors).
-    /// Handlers map this back to the wrapped `CoreError` for status selection.
+    /// Passthrough for non-structured errors; handlers map back to the wrapped `CoreError`
     #[error(transparent)]
     Other(#[from] CoreError),
 }
@@ -166,13 +134,11 @@ impl From<CreditBucketError> for CoreError {
     fn from(err: CreditBucketError) -> Self {
         match err {
             CreditBucketError::Other(inner) => inner,
-            // BucketKeyDuplicate is a 400 (bad request), not a 409 conflict —
-            // mirror api-billing's structured-body mapping for generic propagation.
+            // BucketKeyDuplicate is 400, not 409 — mirrors api-billing's structured-body mapping
             CreditBucketError::BucketKeyDuplicate { realm_id: _ } => {
                 CoreError::BadRequest(err.to_string())
             }
-            // Preserve the structured message; handlers that need the structured
-            // body should match on CreditBucketError directly before converting.
+            // Preserve the structured message; handlers needing the body match on CreditBucketError first
             other => CoreError::Conflict(other.to_string()),
         }
     }
@@ -182,9 +148,8 @@ impl From<CreditBucketError> for CoreError {
 mod tests {
     use super::*;
 
-    /// `BucketByCreditType::total()` must sum all five credit-type balances.
-    /// This is the value surfaced as `bucketTotal` and aggregated into
-    /// `grand_total` — a wrong sum would mislead admin overview / user balances.
+    /// total() is the value surfaced as `bucketTotal` and aggregated into `grand_total` — a wrong
+    /// sum misleads the admin overview and user balances.
     #[test]
     fn bucket_by_credit_type_total_sums_all_types() {
         let by_type = BucketByCreditType {
@@ -195,14 +160,10 @@ mod tests {
             granted: 20,
         };
         assert_eq!(by_type.total(), 400);
-
-        // Default (all zero) must report zero, not None/panic.
         assert_eq!(BucketByCreditType::default().total(), 0);
     }
 
-    /// Saturating add guards against i64 overflow when summing across many wallets
-    /// in `list_bucket_overview`. A naive `+` would panic in debug / wrap in
-    /// release; saturating caps at i64::MAX.
+    /// Saturating add guards i64 overflow when summing across many wallets (naive `+` would panic/wrap)
     #[test]
     fn bucket_by_credit_type_total_saturates_on_overflow() {
         let by_type = BucketByCreditType {
@@ -215,9 +176,7 @@ mod tests {
         assert_eq!(by_type.total(), i64::MAX);
     }
 
-    /// `CreditBucketError::Other` preserves the wrapped `CoreError` on round-trip
-    /// through `From<CreditBucketError> for CoreError`, so not-found / DB errors
-    /// retain their original status mapping when propagated generically.
+    /// `Other` preserves the wrapped `CoreError` on round-trip so not-found/DB errors keep their status mapping
     #[test]
     fn credit_bucket_error_other_round_trips_core_error() {
         let original = CoreError::NotFound;
@@ -226,8 +185,7 @@ mod tests {
         assert_eq!(back, original);
     }
 
-    /// The structured conflict variant must NOT collapse to `CoreError::NotFound`
-    /// — `BucketInUse` is a 409 so handlers can map it to a `bucket_in_use` body.
+    /// `BucketInUse` must stay a 409 so handlers can map it to a `bucket_in_use` body
     #[test]
     fn structured_bucket_errors_map_to_conflict_status() {
         let in_use = CreditBucketError::BucketInUse {
@@ -241,9 +199,7 @@ mod tests {
         assert!(matches!(core, CoreError::Conflict(_)));
     }
 
-    /// `BucketKeyDuplicate` must map to a 400 (bad request), not a 409 — it is a
-    /// validation-style conflict on the requested `bucket_key`, surfaced as
-    /// `bucket_key_duplicate`.
+    /// `BucketKeyDuplicate` must map to 400, not 409
     #[test]
     fn bucket_key_duplicate_maps_to_bad_request() {
         let dup = CreditBucketError::BucketKeyDuplicate {

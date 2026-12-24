@@ -35,15 +35,8 @@ import {
 import { resolveApiError } from '@/lib/error-utils'
 import { invalidateUserAttributeCaches } from '@/data/query-options'
 
-/**
- * Create / edit attribute definition dialog (user-attributes, US-UA-001).
- * One component, two modes: edit keeps the name read-only — the name is the
- * identity of stored values and immutable (rename = delete + re-declare).
- * A 409 attribute_conflict renders the conflicting-user count and the
- * server's samples (up to 5) INSIDE the dialog so the admin can decide:
- * cancel, widen the rules, or fix the stored values first.
- */
-
+// Edit keeps the name read-only: it is the identity of stored values and immutable.
+// A 409 attribute_conflict renders the conflicting-user count + samples in-dialog.
 interface ConflictInfo {
   attribute: string
   conflictingUsers: number
@@ -155,9 +148,8 @@ export function AttributeDefinitionDialog({
       return response.data
     },
     onSuccess: () => {
-      // Value faces embed definition fields — a created/reshaped definition
-      // must appear in the per-user value caches without waiting out the
-      // staleTime window.
+      // A created/reshaped definition must appear in the per-user value caches
+      // without waiting out the staleTime window.
       invalidateUserAttributeCaches(queryClient, realmId)
       toast.success(
         isEdit
@@ -170,8 +162,7 @@ export function AttributeDefinitionDialog({
     },
     onError: (error) => {
       const resolved = resolveApiError(error)
-      // 409 conflict keeps the dialog open with the count + samples; every
-      // other failure shows the server's authoritative message.
+      // 409 keeps the dialog open with count + samples; other failures show the server message.
       if (resolved.code === 'attribute_conflict') {
         setConflict(extractConflict(resolved.details))
         setErrorMessage(resolved.message ?? m['user_attributes.definition_save_failed']())
@@ -182,18 +173,15 @@ export function AttributeDefinitionDialog({
     },
   })
 
-  // One schema for both modes: the edit form keeps the name value
-  // (read-only input, never submitted — the request takes the name from
-  // the path), so the form value shape stays a single type.
+  // One schema for both modes: the read-only name stays in the form (never submitted —
+  // the request takes the name from the path) so the form shape is a single type.
   const form = useAppForm({
     schema: attributeDefinitionSchema,
     defaultValues: isEdit && definition ? valuesFromDefinition(definition) : emptyValues(),
     onSubmit: async ({ value }) => {
       setErrorMessage(null)
       setConflict(null)
-      // The mutation's onError renders the message/conflict in-dialog;
-      // swallow the rethrow so the form does not surface an unhandled
-      // rejection on top of the field-level feedback.
+      // onError renders in-dialog; swallow the rethrow (no unhandled rejection on top).
       await mutation.mutateAsync(value).catch(() => undefined)
     },
   })
@@ -204,8 +192,6 @@ export function AttributeDefinitionDialog({
       setErrorMessage(null)
       setConflict(null)
     }
-    // reset is stable; mode/definition identity changes re-seed via the key
-    // the parent attaches.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, definition])
 

@@ -1,5 +1,3 @@
-// Numeric error code constants used by API responses.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     Unauthorized,
@@ -139,5 +137,4 @@ impl std::fmt::Display for ErrorCode {
     }
 }
 
-/// Unit constant for points balances
 pub const POINTS_UNIT: &str = "points";

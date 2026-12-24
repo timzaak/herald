@@ -11,12 +11,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { m } from '@/paraglide/messages'
 
-/**
- * Shape of a 409 `bucket_in_use` error body (generated
- * `BucketInUseErrorBody`). Surfaced by `useDeleteCreditBucket` when the
- * backend refuses deletion due to in-flight subscriptions or residual
- * balances.
- */
+/** Shape of the 409 `bucket_in_use` error body (generated BucketInUseErrorBody). */
 export interface BucketInUseError {
   code?: string
   activeSubscriptions?: number
@@ -28,19 +23,14 @@ interface DeleteBucketConfirmDialogProps {
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
   bucketName: string
-  /** Populated when the delete attempt returned 409 `bucket_in_use`. */
+  /** Set when the delete attempt returned 409 `bucket_in_use`. */
   inUseError?: BucketInUseError | null
   isDeleting?: boolean
 }
 
 /**
- * Destructive-confirm AlertDialog for deleting a Credit Bucket.
- *
- * - When `inUseError` is null/absent → normal confirm (name + destructive action).
- * - When `inUseError` is present (409 `bucket_in_use`) → the confirm Action is
- *   hidden and a danger alert shows `activeSubscriptions` / `holdersWithBalance`
- *   so the admin understands why deletion was refused. This mirrors the
- *   `components/billing/DeleteConfirmDialog.tsx` "canDelete" gating pattern.
+ * With `inUseError` present the confirm action is hidden and a danger alert
+ * shows why deletion was refused (mirrors DeleteConfirmDialog's gating pattern).
  */
 export function DeleteBucketConfirmDialog({
   open,

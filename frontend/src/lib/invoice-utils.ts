@@ -51,10 +51,8 @@ export function formatInvoiceAmount(amount: number, currency: string): string {
 }
 
 /**
- * Format a possibly-absent price: the formatted amount when both parts are
- * present, otherwise the shared "price set at checkout" fallback (unpriced
- * rows — store-priced products, unresolved syncs). Single decision point for
- * that fallback; do not re-test `amount != null && currency` inline elsewhere.
+ * Formatted amount when present, else the shared "price set at checkout"
+ * fallback. Single decision point — do not re-test inline elsewhere.
  */
 export function formatOptionalPrice(amount?: number | null, currency?: string | null): string {
   return amount != null && currency
@@ -99,11 +97,7 @@ export function getPaymentStatusBadgeVariant(
   }
 }
 
-/**
- * Extract display price from providerProductInfo for both Stripe and Creem.
- * Handles both string and number price fields.
- * Returns null if price cannot be determined.
- */
+/** Extract display price from providerProductInfo (Stripe/Creem); `null` when undeterminable. */
 export function extractProviderPrice(
   providerProductInfo: unknown
 ): { amount: number; currency: string } | null {
@@ -118,8 +112,7 @@ export function extractProviderPrice(
     }
   }
 
-  // Creem / generic: { price, currency }
-  // Creem may send price as a string like "9.99"
+  // Creem / generic: { price, currency } — price may be a display string like "9.99"
   if (typeof info.currency === 'string') {
     let amount: number | undefined
     if (typeof info.price === 'number') {
@@ -131,7 +124,6 @@ export function extractProviderPrice(
       }
     }
     if (amount !== undefined) {
-      // If amount looks like a display value (e.g. 9.99), convert to cents
       return { amount: Math.round(amount * 100), currency: info.currency }
     }
   }
@@ -191,11 +183,7 @@ export function getAvailableActions(status: string, provider?: string): InvoiceA
   return ACTION_RULES[status] ?? ['view']
 }
 
-/**
- * Parse payment terms string into number of days.
- * "Net 30" → 30, "Net 60" → 60, "Due on Receipt" → 0
- * Returns undefined if parsing fails.
- */
+/** "Net 30" → 30, "Due on Receipt" → 0; `undefined` when parsing fails. */
 export function parsePaymentTermsDays(terms: string | null | undefined): number | undefined {
   if (!terms) return undefined
   const netMatch = /Net (\d+)/i.exec(terms)
@@ -228,11 +216,7 @@ interface CalculatedTotals {
   total: number
 }
 
-/**
- * Gate rendering of refund-related sections (breakdown, Credit Note list,
- * refund chips/pills). Creem never renders refund dimensions; other providers
- * only render when there is a non-zero refund amount.
- */
+/** Gate refund sections: Creem never renders refund dimensions; others only on non-zero refunds. */
 export function shouldRenderRefundDimension(provider: string, amountRefunded: number): boolean {
   return amountRefunded > 0 && (provider === 'stripe' || provider === 'manual')
 }
@@ -246,12 +230,8 @@ export function isRefundOverTotal(amountRefunded: number, total: number): boolea
 }
 
 /**
- * Source-aware color tokens for Credit Note badges and track top-bars.
- *
- * Manual and Stripe both map to the info token (matching the external-provider
- * badge in `invoice-admin-page.tsx`); the semantic palette has no second
- * provider hue, so the two sources are not distinguished by color. Unknown
- * providers fall back to muted.
+ * Source-aware color tokens: Manual and Stripe share the info token (the
+ * palette has no second provider hue); unknown providers fall back to muted.
  */
 export function getCreditNoteSourceColorClass(source: string): {
   badge: string

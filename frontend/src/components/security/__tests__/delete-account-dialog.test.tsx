@@ -14,8 +14,6 @@ vi.mock('@/lib/api-generated/sdk.gen', async (importOriginal) => {
   }
 })
 
-// Mock the reauth flow (delete_account): begin → verify → token. The index
-// re-exports the sdk functions, so mock them here.
 vi.mock('@/lib/api-generated', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/api-generated')>()
   return {
@@ -78,7 +76,6 @@ describe('DeleteAccountDialog', () => {
       value: { href: originalHref },
     })
 
-    // Default reauth flow mocks (delete_account): begin → verify → token.
     mockBeginReauth.mockResolvedValue({
       data: { availableFactors: ['password'] },
       error: undefined,

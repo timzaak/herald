@@ -1,8 +1,3 @@
-// Client App Lookup Helper
-//
-// Provides efficient client_app lookup functions for external API handlers.
-// Extracted to avoid raw SQL queries in handler code.
-
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -30,9 +25,7 @@ impl ClientAppLookup {
         identifier: &str,
         realm_id: &str,
     ) -> Result<Option<Uuid>, Response> {
-        // Try parsing as UUID first
         if let Ok(uuid) = Uuid::parse_str(identifier) {
-            // Verify the UUID exists in this realm
             match sqlx::query_scalar::<_, Uuid>(
                 "SELECT id FROM client_app WHERE id = $1 AND realm_id = $2 LIMIT 1",
             )
@@ -53,7 +46,6 @@ impl ClientAppLookup {
             }
         }
 
-        // Try looking up by client_id
         match sqlx::query_scalar::<_, Uuid>(
             "SELECT id::uuid FROM client_app WHERE client_id = $1 AND realm_id = $2 LIMIT 1",
         )

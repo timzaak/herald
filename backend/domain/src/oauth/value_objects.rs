@@ -1,11 +1,8 @@
-// OAuth value objects
-
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::oauth::entities::ProviderType;
 
-/// OAuth user information from provider
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 pub struct OAuthUserInfo {
     pub provider_type: ProviderType,
@@ -18,25 +15,16 @@ pub struct OAuthUserInfo {
     pub open_id: Option<String>,
 }
 
-/// Placeholder email suffix minted for Apple identities that returned no
-/// address (`{sub}@apple.placeholder`). Shared by every consumer of
-/// placeholder addresses (`is_placeholder_email`, provider-owned recovery
-/// checks) and by the Apple/Facebook infra producers plus the Apple native
-/// entrance; the WeChat infra providers still mint the suffix by literal, so
-/// changing these values must be checked against them too.
+/// Apple placeholder suffix (`{sub}@apple.placeholder`), shared by all placeholder consumers and
+/// producers; WeChat infra providers still mint theirs by literal — check both when changing values.
 pub const APPLE_PLACEHOLDER_EMAIL_SUFFIX: &str = "@apple.placeholder";
-/// Placeholder email suffix minted for WeChat / mini-program identities
-/// (`{union_id|open_id}@wechat.placeholder`). Minted by literal in the WeChat
-/// infra providers — see the Apple suffix doc for the shared-table caveat.
+/// WeChat / mini-program placeholder suffix (`{union_id|open_id}@wechat.placeholder`), minted by literal
 pub const WECHAT_PLACEHOLDER_EMAIL_SUFFIX: &str = "@wechat.placeholder";
-/// Placeholder email suffix minted for Facebook identities whose Graph
-/// `/me` payload carried no `email` (`{id}@facebook.placeholder`).
+/// Facebook placeholder suffix (`{id}@facebook.placeholder`) when Graph `/me` carries no email
 pub const FACEBOOK_PLACEHOLDER_EMAIL_SUFFIX: &str = "@facebook.placeholder";
 
-/// Placeholder suffix for a provider that synthesizes deterministic
-/// placeholder addresses, or `None` for providers that always deliver a real
-/// mailbox (and therefore never need a placeholder consumer). Exhaustive on
-/// purpose: adding a ProviderType variant must force a decision here.
+/// Placeholder suffix per provider, `None` for providers that always deliver a real mailbox.
+/// Exhaustive on purpose: a new ProviderType variant must force a decision here.
 pub fn placeholder_email_suffix(provider_type: &ProviderType) -> Option<&'static str> {
     match provider_type {
         ProviderType::Apple => Some(APPLE_PLACEHOLDER_EMAIL_SUFFIX),
@@ -51,11 +39,8 @@ pub fn placeholder_email_suffix(provider_type: &ProviderType) -> Option<&'static
     }
 }
 
-/// Whether an address is one of the known deterministic placeholder emails a
-/// provider-less-email login mints (`*.placeholder`). Exact known-suffix
-/// matching (not a generic `.placeholder` ends_with) keeps a real mailbox
-/// that merely ends in `.placeholder` from being misclassified, and keeps
-/// this predicate in lockstep with the producers via the shared constants.
+/// Known deterministic placeholder emails only — exact suffix matching (no generic ends_with) keeps
+/// a real mailbox ending in `.placeholder` from being misclassified.
 pub fn is_placeholder_email(email: &str) -> bool {
     let normalized = email.trim().to_ascii_lowercase();
     [
@@ -67,24 +52,17 @@ pub fn is_placeholder_email(email: &str) -> bool {
     .any(|suffix| normalized.ends_with(suffix))
 }
 
-/// OAuth state stored in cookie
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OAuthState {
-    /// Expiration timestamp
     pub exp: i64,
-    /// CSRF token
     #[serde(rename = "csrf")]
     pub csrf_secret: String,
-    /// PKCE code verifier
     #[serde(rename = "verifier")]
     pub pkce_code_verifier: String,
-    /// Redirect URI after OAuth flow
     pub redirect_uri: Option<String>,
-    /// Realm ID
     pub realm_id: Option<String>,
 }
 
-/// OAuth configuration
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OAuthConfig {
     pub client_id: String,
@@ -94,7 +72,6 @@ pub struct OAuthConfig {
     pub scopes: Vec<String>,
 }
 
-/// Provider-specific OAuth configurations
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OAuthProviderConfigs {
     #[serde(default)]
@@ -107,7 +84,6 @@ pub struct OAuthProviderConfigs {
     pub apple: Option<AppleOAuthConfig>,
 }
 
-/// Apple OAuth specific configuration (requires JWT signing)
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AppleOAuthConfig {
     pub client_id: String,
@@ -121,12 +97,9 @@ pub struct AppleOAuthConfig {
 mod tests {
     use super::*;
 
-    // WHY: the placeholder predicate gates the bind-real-email flow (reauth
-    // exemption, notification skipping, frontend interception). A suffix that
-    // silently stops matching strands placeholder users behind the gate, and a
-    // predicate that matches MORE than the producers mint (e.g. a generic
-    // `.placeholder` ends_with) would misclassify real mailboxes. Pin the
-    // closed list in both directions.
+    // WHY: the placeholder predicate gates the bind-real-email flow — a suffix that stops matching
+    // strands placeholder users behind the gate, and matching MORE than producers mint misclassifies
+    // real mailboxes. Pin the closed list in both directions.
     #[test]
     fn is_placeholder_email_matches_only_known_suffixes() {
         for email in [
@@ -154,10 +127,8 @@ mod tests {
         }
     }
 
-    // WHY: every provider that mints placeholders must be listed here — the
-    // api-oauth provider-owned recovery check builds its expected address from
-    // this table, so an unlisted provider's placeholder could not be reclaimed
-    // on a partial first login.
+    // WHY: every placeholder-minting provider must be listed — api-oauth's provider-owned recovery
+    // check builds its expected address from this table.
     #[test]
     fn placeholder_email_suffix_covers_exactly_placeholder_minting_providers() {
         for provider in [

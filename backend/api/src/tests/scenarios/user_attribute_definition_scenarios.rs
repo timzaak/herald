@@ -1,16 +1,6 @@
-// User-attribute definition scenario tests: the '/api/user-attributes'
-// management face (US-UA-001) — declaration CRUD, name/reserved/definition
+// User-attribute definition scenarios (US-UA-001): declaration CRUD, name/reserved/validation, duplicates, stored-value conflict rejection with samples, delete-keeps-values lifecycle, settings permission split, definition audit.
+// WHY: the declaration is the single source of truth — a saved definition whose rules invalidate stored values makes three-surface validation AND OIDC exposure lie (DEC-user-attributes-005); every rejection here is load-bearing.
 // validation, duplicate names, the stored-value conflict rejection with
-// samples, the delete-keeps-values lifecycle, the settings permission
-// split, and the definition audit actions.
-//
-// User Story: US-UA-001 (declare custom user attributes).
-//
-// WHY these tests exist: the declaration is the single source of truth for
-// every read/write surface — once a definition is saved whose rules
-// invalidate already-stored values ("success but non-compliant stored
-// values"), three-surface validation AND the OIDC exposure are all lying
-// (DEC-user-attributes-005). Every rejection here is load-bearing.
 
 use crate::tests::helpers::auth_helpers::create_admin_session_with_role;
 use crate::tests::helpers::rbac_helpers::grant_single_permission;
@@ -23,20 +13,14 @@ use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::http::StatusCode;
 use test_context::test_context;
 
-// User Story: US-UA-001 场景 1
-// Covers: create 201 echo, list creation order, update 200, delete 204,
-// second delete 404, update of an unknown name 404.
-//
-// WHY: the lifecycle is the admin's whole management surface; a 2xx that
-// does not persist, or a delete that keeps the definition active, breaks
-// every downstream face that renders from the declaration list.
+// US-UA-001 场景1
+// Lifecycle: create 201 echo, list order, update 200, delete 204, second delete 404, unknown-name update 404 — a 2xx that does not persist breaks every downstream face rendering from the declaration list.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_crud_roundtrip(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     let token = create_admin_session_with_role(ctx, "ua-def-crud@test.com", 1800).await;
 
-    // Create echoes the persisted definition (timestamps included).
     let resp = req(
         &app,
         &token,
@@ -59,14 +43,12 @@ async fn test_scenario_attribute_definition_crud_roundtrip(ctx: &mut TestContext
     assert!(created["createdAt"].is_string());
     assert!(created["updatedAt"].is_string());
 
-    // List contains it.
     let resp = req(&app, &token, "GET", "/api/user-attributes".into(), None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let list = body_json(resp).await;
     let defs = list["definitions"].as_array().unwrap();
     assert!(defs.iter().any(|d| d["name"] == "plan"));
 
-    // Update (displayName only change) echoes 200.
     let resp = req(
         &app,
         &token,
@@ -85,7 +67,6 @@ async fn test_scenario_attribute_definition_crud_roundtrip(ctx: &mut TestContext
     assert_eq!(updated["displayName"], "Plan v2");
     assert_eq!(updated["name"], "plan");
 
-    // Delete → 204; the definition is gone from the list.
     let resp = req(
         &app,
         &token,
@@ -105,8 +86,6 @@ async fn test_scenario_attribute_definition_crud_roundtrip(ctx: &mut TestContext
             .any(|d| d["name"] == "plan")
     );
 
-    // Second delete and unknown-name update are 404 (idempotent delete
-    // semantics: the row is already gone).
     let resp = req(
         &app,
         &token,
@@ -127,14 +106,8 @@ async fn test_scenario_attribute_definition_crud_roundtrip(ctx: &mut TestContext
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
-// User Story: US-UA-001 场景 2 + 场景 3
-// Covers: invalid name shape → invalid_attribute_name with details.attribute;
-// reserved names (built-in field, claim Herald issues, standard claim, JWT
-// registered claim, case variant) → reserved_attribute_name.
-//
-// WHY: reserved names would let a declaration hijack OIDC semantic claims
-// (email_verified, sub, nbf…) via the flat claim injection — the pin on the
-// whole four-group list is the security boundary.
+// US-UA-001 场景2+3
+// Reserved names would let a declaration hijack OIDC semantic claims (email_verified, sub, nbf…) via flat claim injection — the four-group list is the security boundary.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_name_gates(ctx: &mut TestContext) {
@@ -144,7 +117,6 @@ async fn test_scenario_attribute_definition_name_gates(ctx: &mut TestContext) {
     let body_for =
         |name: &str| format!(r#"{{"name":"{name}","displayName":"D","valueType":"string"}}"#);
 
-    // Shape violations.
     for bad in [
         "plan x",
         "plan:x",
@@ -167,7 +139,6 @@ async fn test_scenario_attribute_definition_name_gates(ctx: &mut TestContext) {
         assert!(error["details"]["attribute"].is_string());
     }
 
-    // Reserved names across the four groups + an ASCII case variant.
     for reserved in [
         "email",
         "id",
@@ -196,7 +167,6 @@ async fn test_scenario_attribute_definition_name_gates(ctx: &mut TestContext) {
         assert!(error["details"]["attribute"].is_string());
     }
 
-    // Near-misses stay usable.
     let resp = req(
         &app,
         &token,
@@ -208,14 +178,8 @@ async fn test_scenario_attribute_definition_name_gates(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::CREATED);
 }
 
-// User Story: US-UA-001
-// Covers: definition validity — empty/oversized displayName, out-of-range
-// maxLength, duplicate/empty enum options, non-compiling or oversized regex,
-// unknown valueType → invalid_attribute_definition.
-//
-// WHY: a bad declaration saved into the DB poisons every later write with
-// confusing validation errors; the save-time gate is the cheapest place to
-// stop it (bad regex never enters the database).
+// US-UA-001
+// A bad declaration saved into the DB poisons every later write; the save-time gate is the cheapest place to stop it (bad regex never enters the database).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_validity_gates(ctx: &mut TestContext) {
@@ -284,12 +248,8 @@ async fn test_scenario_attribute_definition_validity_gates(ctx: &mut TestContext
     }
 }
 
-// User Story: US-UA-001
-// Covers: same-name declaration in one realm → 409 attribute_name_exists.
-//
-// WHY: the name is the join key between the definition table and the value
-// table (no FK) — a duplicate name would make the "which declaration
-// governs these values" question ambiguous.
+// US-UA-001
+// The name is the join key between definition and value tables (no FK) — a duplicate name makes "which declaration governs these values" ambiguous.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_duplicate_name_409(ctx: &mut TestContext) {
@@ -320,15 +280,8 @@ async fn test_scenario_attribute_definition_duplicate_name_409(ctx: &mut TestCon
     assert_eq!(error["details"]["attribute"], "tier");
 }
 
-// User Story: US-UA-001 场景 4
-// Covers: narrowing rules that existing stored values violate → 409
-// attribute_conflict with conflictingUsers and samples (userId + values);
-// widening back succeeds.
-//
-// WHY: this is the "no dirty writes" half of DEC-user-attributes-005 — the
-// admin must SEE who holds the offending values to decide (widen rules or
-// fix values first). A silent success here leaves values the new rules
-// reject, and every subsequent write surface would misbehave.
+// US-UA-001 场景4
+// The admin must SEE who holds the offending values (conflict details) to decide; a silent success leaves values the new rules reject (no-dirty-writes half of DEC-005).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_conflict_409_with_samples(ctx: &mut TestContext) {
@@ -336,7 +289,6 @@ async fn test_scenario_attribute_definition_conflict_409_with_samples(ctx: &mut 
     let token = create_admin_session_with_role(ctx, "ua-def-conflict@test.com", 1800).await;
     let user_id = create_simple_test_user(ctx, "ua-conflict-user@test.com").await;
 
-    // Wide declaration, then a stored 'enterprise' value.
     declare_user_attribute(
         ctx,
         "plan",
@@ -353,7 +305,6 @@ async fn test_scenario_attribute_definition_conflict_409_with_samples(ctx: &mut 
     .await;
     seed_user_attribute_value(ctx, user_id, "plan", &["enterprise"]).await;
 
-    // Narrow the enum → conflict naming the stored value.
     let resp = req(
         &app,
         &token,
@@ -377,7 +328,6 @@ async fn test_scenario_attribute_definition_conflict_409_with_samples(ctx: &mut 
     assert_eq!(samples[0]["userId"], user_id.to_string());
     assert_eq!(samples[0]["values"][0], "enterprise");
 
-    // Widening (re-adding enterprise) succeeds.
     let resp = req(
         &app,
         &token,
@@ -393,9 +343,6 @@ async fn test_scenario_attribute_definition_conflict_409_with_samples(ctx: &mut 
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // A required declaration whose only value holder is empty (unset) is
-    // NOT a conflict (DEC-user-attributes-007: no value ≠ conflict) — a
-    // second user without any stored plan passes.
     let _other = create_simple_test_user(ctx, "ua-conflict-other@test.com").await;
     let resp = req(
         &app,
@@ -413,14 +360,8 @@ async fn test_scenario_attribute_definition_conflict_409_with_samples(ctx: &mut 
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
-// User Story: US-UA-001 (PRD §4.1 declaration lifecycle)
-// Covers: delete keeps stored values (hidden), the read faces stop
-// returning the attribute, re-declaring the same name restores the old
-// values.
-//
-// WHY: delete-keeps-values is the DEC-user-attributes-005 lifecycle — the
-// restore round-trip is the acceptance-level proof that "hidden" really
-// means hidden-by-declaration, not erased.
+// US-UA-001
+// Delete-keeps-values is the DEC-005 lifecycle: the restore round-trip proves "hidden" means hidden-by-declaration, not erased.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_delete_keeps_values_and_restore(ctx: &mut TestContext) {
@@ -444,7 +385,6 @@ async fn test_scenario_attribute_definition_delete_keeps_values_and_restore(ctx:
     .await;
     seed_user_attribute_value(ctx, user_id, "plan", &["pro"]).await;
 
-    // Values are visible before the delete.
     let uri = format!("/api/users/{}/attributes", user_id);
     let resp = req(&app, &token, "GET", uri.clone(), None).await;
     let body = body_json(resp).await;
@@ -456,7 +396,6 @@ async fn test_scenario_attribute_definition_delete_keeps_values_and_restore(ctx:
             .any(|e| e["name"] == "plan" && e["values"][0] == "pro")
     );
 
-    // Delete the definition — the attribute disappears from the read face…
     let resp = req(
         &app,
         &token,
@@ -476,7 +415,6 @@ async fn test_scenario_attribute_definition_delete_keeps_values_and_restore(ctx:
             .any(|e| e["name"] == "plan")
     );
 
-    // …but the stored value row survives (hidden state).
     let stored =
         crate::tests::helpers::user_attribute_helpers::stored_user_attribute_rows(ctx, user_id)
             .await;
@@ -486,7 +424,6 @@ async fn test_scenario_attribute_definition_delete_keeps_values_and_restore(ctx:
             .any(|(name, values)| name == "plan" && values == &vec!["pro".to_string()])
     );
 
-    // Re-declaring the same name restores the old value on the read face.
     declare_user_attribute(
         ctx,
         "plan",
@@ -512,13 +449,8 @@ async fn test_scenario_attribute_definition_delete_keeps_values_and_restore(ctx:
     );
 }
 
-// User Story: US-UA-001 (PRD §4.1 权限)
-// Covers: settings.view suffices to list; write faces need settings.manage
-// (403 otherwise, with the PermissionDenied audit recorded by the gate).
-//
-// WHY: delegated admins with view-only Settings access must be able to
-// read declarations (the console renders them) while being structurally
-// unable to change the rules every write surface depends on.
+// US-UA-001
+// View-only delegated admins must read declarations (console renders them) while being structurally unable to change the rules every write surface depends on.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_settings_permission_split(ctx: &mut TestContext) {
@@ -534,7 +466,6 @@ async fn test_scenario_attribute_definition_settings_permission_split(ctx: &mut 
         t
     };
 
-    // View-only: list 200, create 403.
     let resp = req(
         &app,
         &view_token,
@@ -557,7 +488,6 @@ async fn test_scenario_attribute_definition_settings_permission_split(ctx: &mut 
     assert_eq!(error["code"], "forbidden");
     let _ = view_user;
 
-    // No settings permission at all: even the list is 403.
     let (none_token, none_user) =
         crate::tests::helpers::auth_helpers::create_admin_session_with_user(
             ctx,
@@ -577,13 +507,7 @@ async fn test_scenario_attribute_definition_settings_permission_split(ctx: &mut 
     let _ = none_user;
 }
 
-// User Story: US-UA-001 (PRD 审计口径)
-// Covers: definition create/update/delete and the three value-set actions
-// land in the audit log with the exact action strings.
-//
-// WHY: the audit log is the only record of WHO changed the validation
-// rules every write surface depends on; a missing action makes definition
-// changes unattributable.
+// Audit: definition/value actions must land with exact action strings — the audit log is the only record of WHO changed the validation rules.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_attribute_definition_audit_actions(ctx: &mut TestContext) {

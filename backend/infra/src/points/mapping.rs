@@ -1,9 +1,3 @@
-// Mapping between SeaORM entities and Points domain entities
-//
-// This module provides conversion functions between database entities (SeaORM models)
-// and domain entities. This isolates the infrastructure layer from the domain layer,
-// maintaining clean architecture boundaries.
-
 use sea_orm::ActiveValue::Set;
 
 use herald_domain::points::entities::{
@@ -14,9 +8,6 @@ use herald_entity::{
     points_consumption_allocation, points_credit_ledger, points_revocation_record,
 };
 
-// ===== From SeaORM Model to Domain Entity =====
-
-/// Convert SeaORM points_credit_ledger Model to domain PointsCreditLedger
 pub fn points_credit_ledger_from_model(model: points_credit_ledger::Model) -> PointsCreditLedger {
     PointsCreditLedger {
         id: model.id,
@@ -43,15 +34,12 @@ pub fn points_credit_ledger_from_model(model: points_credit_ledger::Model) -> Po
         status: parse_enum_with_default(&model.status, "status", CreditLedgerStatus::Active),
         created_at: chrono::DateTime::from(model.created_at),
         updated_at: chrono::DateTime::from(model.updated_at),
-        // Direct-write rows (admin/sdk grant, demo/test-only internal quota)
-        // carry NULL attribution; rule-executed grants set both. The mapping
-        // helpers preserve whatever the row carries.
+        // Direct-write rows carry NULL attribution; rule-executed grants set both.
         distribution_event_id: model.distribution_event_id,
         distribution_rule_id: model.distribution_rule_id,
     }
 }
 
-/// Convert SeaORM points_consumption_allocation Model to domain PointsConsumptionAllocation
 pub fn points_consumption_allocation_from_model(
     model: points_consumption_allocation::Model,
 ) -> PointsConsumptionAllocation {
@@ -69,7 +57,6 @@ pub fn points_consumption_allocation_from_model(
     }
 }
 
-/// Convert SeaORM points_revocation_record Model to domain PointsRevocationRecord
 pub fn points_revocation_record_from_model(
     model: points_revocation_record::Model,
 ) -> PointsRevocationRecord {
@@ -90,9 +77,6 @@ pub fn points_revocation_record_from_model(
     }
 }
 
-// ===== From Domain Entity to SeaORM ActiveModel =====
-
-/// Convert domain PointsCreditLedger to SeaORM ActiveModel
 pub fn points_credit_ledger_to_active_model(
     domain: &PointsCreditLedger,
 ) -> points_credit_ledger::ActiveModel {
@@ -118,7 +102,6 @@ pub fn points_credit_ledger_to_active_model(
     }
 }
 
-/// Convert domain PointsConsumptionAllocation to SeaORM ActiveModel
 pub fn points_consumption_allocation_to_active_model(
     domain: &PointsConsumptionAllocation,
 ) -> points_consumption_allocation::ActiveModel {
@@ -138,7 +121,6 @@ pub fn points_consumption_allocation_to_active_model(
     }
 }
 
-/// Convert domain PointsRevocationRecord to SeaORM ActiveModel
 pub fn points_revocation_record_to_active_model(
     domain: &PointsRevocationRecord,
 ) -> points_revocation_record::ActiveModel {
@@ -155,10 +137,6 @@ pub fn points_revocation_record_to_active_model(
     }
 }
 
-// ===== Helper Functions =====
-
-/// Helper for parsing string enums with logging and a default fallback
-/// Used in entity conversion from database
 fn parse_enum_with_default<T>(s: &str, field_name: &str, default: T) -> T
 where
     T: std::str::FromStr<Err = herald_domain::common::entities::app_errors::CoreError>,

@@ -1,19 +1,3 @@
-// Public Configuration API Endpoint Scenarios
-//
-// 测试 GET /api/{realmId}/public-config 端点的各种场景
-//
-// **测试目标**：
-// 1. 验证端点可以在不同配置下正确返回公共配置
-// 2. 验证端点无需认证即可访问
-// 3. 验证响应格式符合 OpenAPI 规范
-// 4. 验证边界情况（不存在的 realm）
-//
-// **运行方式**：
-// ```bash
-// cargo nextest run --workspace public_config_scenarios
-// ```
-//
-
 use crate::application::http::public_config::PublicConfigResponse;
 use crate::tests::helpers::email_config_helpers::{
     delete_email_config_direct, insert_resend_email_config_direct,
@@ -83,28 +67,11 @@ fn assert_empty_white_label(response: &PublicConfigResponse) {
     assert!(response.white_label.register_subtitle.is_none());
 }
 
-/// User Story: Public config with registration enabled, no OAuth providers
-///
-/// **场景描述**：
-/// 当 realm 配置了允许注册，但未配置 OAuth 提供商时，端点应返回正确的注册配置和空的 OAuth 提供商列表。
-///
-/// **验收标准**：
-/// - registration.enabled = true
-/// - registration.requireEmailVerification = false (默认值)
-/// - oauth_providers 为空数组
-/// - 响应状态码为 200
-/// - 无需认证即可访问
-///
-/// **运行方式**：
-/// ```bash
-/// cargo nextest run test_scenario_public_config_registration_enabled_no_oauth
-/// ```
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_public_config_registration_enabled_no_oauth(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
 
-    // 配置 realm: 允许注册
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'enabled', 'true', true)
@@ -116,10 +83,8 @@ async fn test_scenario_public_config_registration_enabled_no_oauth(ctx: &mut Tes
     .await
     .unwrap();
 
-    // 创建路由（无需认证）
     let app = ctx.create_unified_test_router();
 
-    // 发送请求（无需认证）
     let request = Request::builder()
         .uri(format!("/api/public-config/{}", realm_id))
         .method(Method::GET)
@@ -129,7 +94,6 @@ async fn test_scenario_public_config_registration_enabled_no_oauth(ctx: &mut Tes
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 解析响应
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
@@ -137,7 +101,6 @@ async fn test_scenario_public_config_registration_enabled_no_oauth(ctx: &mut Tes
     let response_json: PublicConfigResponse =
         serde_json::from_value(response_value.clone()).unwrap();
 
-    // 验证响应
     assert!(response_json.registration.enabled);
     assert!(!response_json.registration.require_email_verification);
     assert!(response_json.oauth_providers.is_empty());
@@ -145,28 +108,11 @@ async fn test_scenario_public_config_registration_enabled_no_oauth(ctx: &mut Tes
     println!("✅ Test passed: registration enabled, no OAuth providers");
 }
 
-/// User Story: Public config with registration disabled, OAuth providers present
-///
-/// **场景描述**：
-/// 当 realm 禁止注册，但配置了 OAuth 提供商时，端点应返回正确的配置。
-///
-/// **验收标准**：
-/// - registration.enabled = false
-/// - registration.requireEmailVerification = false (默认值)
-/// - oauth_providers 包含配置的提供商
-/// - 响应状态码为 200
-/// - 无需认证即可访问
-///
-/// **运行方式**：
-/// ```bash
-/// cargo nextest run test_scenario_public_config_registration_disabled_with_oauth
-/// ```
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_public_config_registration_disabled_with_oauth(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
 
-    // 配置 realm: 禁止注册
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'enabled', 'false', true)
@@ -178,7 +124,6 @@ async fn test_scenario_public_config_registration_disabled_with_oauth(ctx: &mut 
     .await
     .unwrap();
 
-    // 添加 OAuth 提供商
     let google_provider_id = uuid::Uuid::now_v7();
     sqlx::query(
         "INSERT INTO oauth_provider_config (id, realm_id, provider_type, client_id, client_secret, scopes, enabled)
@@ -190,10 +135,8 @@ async fn test_scenario_public_config_registration_disabled_with_oauth(ctx: &mut 
     .await
     .unwrap();
 
-    // 创建路由
     let app = ctx.create_unified_test_router();
 
-    // 发送请求（无需认证）
     let request = Request::builder()
         .uri(format!("/api/public-config/{}", realm_id))
         .method(Method::GET)
@@ -203,7 +146,6 @@ async fn test_scenario_public_config_registration_disabled_with_oauth(ctx: &mut 
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 解析响应
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
@@ -211,7 +153,6 @@ async fn test_scenario_public_config_registration_disabled_with_oauth(ctx: &mut 
     let response_json: PublicConfigResponse =
         serde_json::from_value(response_value.clone()).unwrap();
 
-    // 验证响应
     assert!(!response_json.registration.enabled);
     assert!(!response_json.registration.require_email_verification);
     assert_eq!(response_json.oauth_providers.len(), 1);
@@ -221,31 +162,13 @@ async fn test_scenario_public_config_registration_disabled_with_oauth(ctx: &mut 
 
     println!("✅ Test passed: registration disabled, OAuth providers present");
 }
-/// User Story: Public config with non-existent realm
-///
-/// **场景描述**：
-/// 当请求的 realm 不存在时，端点应返回空配置或 404 错误。
-///
-/// **验收标准**：
-/// - 响应状态码为 200（端点默认返回空配置）或 404（可选）
-/// - registration.enabled = false (默认值)
-/// - registration.requireEmailVerification = false (默认值)
-/// - oauth_providers 为空数组
-///
-/// **运行方式**：
-/// ```bash
-/// cargo nextest run test_scenario_public_config_non_existent_realm
-/// ```
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_public_config_non_existent_realm(ctx: &mut TestContext) {
-    // 使用不存在的 realm ID
     let non_existent_realm_id = "non-existent-realm-12345";
 
-    // 创建路由
     let app = ctx.create_unified_test_router();
 
-    // 发送请求
     let request = Request::builder()
         .uri(format!("/api/public-config/{}", non_existent_realm_id))
         .method(Method::GET)
@@ -254,10 +177,9 @@ async fn test_scenario_public_config_non_existent_realm(ctx: &mut TestContext) {
 
     let response = app.clone().oneshot(request).await.unwrap();
 
-    // 当前实现返回 200，即使 realm 不存在（因为查询返回空结果，使用默认值）
+    // 当前实现返回 200 即使 realm 不存在（查询返回空结果，使用默认值）。
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 解析响应
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
@@ -265,7 +187,6 @@ async fn test_scenario_public_config_non_existent_realm(ctx: &mut TestContext) {
     let response_json: PublicConfigResponse =
         serde_json::from_value(response_value.clone()).unwrap();
 
-    // 验证响应（默认值）
     assert!(!response_json.registration.enabled);
     assert!(!response_json.registration.require_email_verification);
     assert!(response_json.oauth_providers.is_empty());
@@ -273,8 +194,7 @@ async fn test_scenario_public_config_non_existent_realm(ctx: &mut TestContext) {
     println!("✅ Test passed: non-existent realm returns default config");
 }
 
-/// User Story: US-WL-002 — auth pages can render with default Herald branding when a Realm has not configured white-label settings.
-/// Covers: Design §5.3 — missing `white_label/settings` returns an empty `whiteLabel` object without regressing registration or OAuth public config.
+/// US-WL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn public_config_white_label_empty_when_unconfigured(ctx: &mut TestContext) {
@@ -302,8 +222,6 @@ async fn public_config_white_label_empty_when_unconfigured(ctx: &mut TestContext
     assert_eq!(response_json.oauth_providers.len(), 1);
 }
 
-/// User Story: US-WL-002 — unauthenticated auth pages see the published Realm brand.
-/// Covers: Design §4.2.2 / §5.3 — public config exposes published white-label fields using the camelCase wire contract.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn public_config_white_label_returns_published_camel_case_fields(ctx: &mut TestContext) {
@@ -365,8 +283,6 @@ async fn public_config_white_label_returns_published_camel_case_fields(ctx: &mut
     );
 }
 
-/// User Story: US-WL-002 — terminal auth pages only use published branding.
-/// Covers: Design §4.1 / §5.5 — `white_label/draft` is not exposed by public config before publish.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn public_config_white_label_draft_does_not_leak(ctx: &mut TestContext) {
@@ -388,8 +304,6 @@ async fn public_config_white_label_draft_does_not_leak(ctx: &mut TestContext) {
     assert!(response_value["whiteLabel"]["footerText"].is_null());
 }
 
-/// User Story: US-WL-002 — auth pages remain usable when stored branding JSON is corrupt.
-/// Covers: Design §5.3 — invalid `white_label/settings` JSON falls back to empty `whiteLabel` and still returns 200.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn public_config_white_label_invalid_json_falls_back_to_empty(ctx: &mut TestContext) {
@@ -404,25 +318,19 @@ async fn public_config_white_label_invalid_json_falls_back_to_empty(ctx: &mut Te
     assert_empty_white_label(&response_json);
 }
 
-/// User Story: US-CD-002 / US-CD-005 — terminal auth pages must never see an unpublished custom-domain hostname.
-/// Covers: Design §4.2.2 (public-config does not surface draft), §4.5 (no leak of draft state) — a
-/// `custom_domain/draft` row (unpublished hostname) must not be reflected in the public-config response,
-/// mirroring the white-label draft non-leak guarantee (design §5.3 public config reads only `settings`).
+/// US-CD-002, US-CD-005
+/// Draft custom-domain hostname must never surface in public-config (mirrors the white-label draft non-leak, design §5.3).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn public_config_custom_domain_draft_does_not_leak(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     let draft_value = json!({ "hostname": "draft.example.com" }).to_string();
 
-    // Seed an unpublished custom-domain draft config row. No published
-    // `custom_domain/settings` row exists, and no `custom_domain_mapping` row.
     upsert_public_realm_config(ctx, &realm_id, "custom_domain", "draft", &draft_value).await;
 
     let (status, response_value, _response_json) = get_public_config(ctx, &realm_id).await;
 
     assert_eq!(status, StatusCode::OK);
-    // The public-config response (PublicConfigResponse) intentionally carries no
-    // custom-domain field — draft hostname must never surface in the body.
     let body_str = response_value.to_string();
     assert!(
         !body_str.contains("draft.example.com"),
@@ -434,8 +342,6 @@ async fn public_config_custom_domain_draft_does_not_leak(ctx: &mut TestContext) 
     );
 }
 
-/// User Story: US-WL-002 — login and registration pages can fetch branding before a user signs in.
-/// Covers: Design §4.2.1 / §5.3 — public config with white-label data does not require authentication.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn public_config_white_label_remains_unauthenticated(ctx: &mut TestContext) {
@@ -457,10 +363,8 @@ async fn public_config_white_label_remains_unauthenticated(ctx: &mut TestContext
     );
 }
 
-/// emailChannelConfigured 是前端"修改邮箱"入口的可见性来源：必须如实反映
-/// realm 是否具备可用邮件通道——未配置时 false，插入完整 Resend 配置后 true。
-/// 与 registration.requireEmailVerification 的未配置门控口径对称：能力不存在
-/// 时入口不应出现，而不是让用户走进一条必然死等的流程。
+// emailChannelConfigured 是前端"修改邮箱"入口的可见性来源：未配置 false、配置完整 Resend 后 true——
+// 与 registration.requireEmailVerification 的门控口径对称：能力不存在时入口不应出现，而不是让用户走进必然死等的流程。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_public_config_email_channel_flag(ctx: &mut TestContext) {

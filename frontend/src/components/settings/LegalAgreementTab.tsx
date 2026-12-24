@@ -78,9 +78,8 @@ const publishSchema = z
 
 const SUPPORTED_LOCALES = ['en'] as const
 
-// Agreement bodies are locale-keyed objects (`{ en: '...' }`, per
-// SUPPORTED_LOCALES); read the English text shared by draft seeding,
-// platform-default prefill, and the past-version dialog.
+// Agreement bodies are locale-keyed ({ en: '...' }); read the English text shared by
+// draft seeding, platform-default prefill, and the past-version dialog.
 function contentEnOf(content: unknown): string {
   return typeof content === 'object' && content !== null
     ? String((content as Record<string, unknown>).en ?? '')
@@ -184,25 +183,12 @@ function AgreementCard({
   const agreementType = view.agreement_type
   const title = getAgreementTitle(agreementType)
 
-  // Draft state for this (realm, agreement_type). `null` means no draft staged
-  // yet (a backend 404); a populated draft seeds the edit form so an admin can
-  // resume an in-progress edit across sessions/browsers.
+  // Draft state per (realm, agreement_type); null = nothing staged (404).
   const { data: draft } = useQuery(legalDraftQueryOptions(realmId, agreementType))
 
-  // Platform-default prefill: a realm still on the platform template
-  // (`source === 'default'`) has no realm-scoped rows, so without this the
-  // editor would open blank and an admin would have to write a whole document
-  // from scratch. Once no-draft is confirmed, fetch the effective version's
-  // full body (the platform default row — `admin_get_version` admits
-  // realm-less rows) and seed the editor from it; the admin tweaks the
-  // template and publishes it as the realm's first custom version.
-  // Custom-source realms are NOT prefilled: publishing mints a new immutable
-  // version and triggers reconsent, so edits there must start deliberately.
-  // Suppress the platform-default prefill after a publish on this mount.
-  // Publishing deletes the draft and refetches both queries; the draft-null
-  // resolution can land while `view.source` is still the stale 'default', and
-  // without this latch that race would reseed the just-published editor with
-  // the platform template.
+  // Platform-default realms get the effective (platform) body as prefill; custom-source
+  // realms do NOT (publish mints an immutable version + reconsent). The latch suppresses
+  // prefill after publish: draft-null can resolve while view.source is still stale 'default'.
   const [prefillSuppressed, setPrefillSuppressed] = useState(false)
 
   const shouldPrefillDefault =
@@ -212,15 +198,12 @@ function AgreementCard({
     enabled: shouldPrefillDefault,
   })
 
-  // Lazily fetch the full body of a past version when an admin opens it from the
-  // history table. Gated on `activeVersion` so nothing is fetched until a row's
-  // "View" button is clicked; the history list itself only carries summaries.
+  // Lazy full-body fetch of a past version, gated on the opened history row.
   const { data: activeVersionDetail, isLoading: isLoadingVersion } = useQuery({
     ...legalVersionQueryOptions(realmId, activeVersion?.versionId ?? ''),
     enabled: !!activeVersion,
   })
 
-  // Save draft (upsert). Invalidating the draft key refreshes the seeded form.
   const saveDraft = useFormMutation({
     mutationFn: (data: {
       contentEn: string
@@ -243,10 +226,8 @@ function AgreementCard({
     invalidateQueries: [queryKeys.legalDraft(realmId, agreementType)],
   })
 
-  // Publish from draft. The backend reads the staged draft, creates a new
-  // immutable version (advancing version_no, triggering reconsent), and clears
-  // the draft. We pass the form's current version_label as an override so the
-  // admin can adjust the label at publish time without a separate save.
+  // Publish: backend reads the staged draft, mints a new immutable version (reconsent),
+  // and clears it. version_label override lets the admin adjust the label at publish time.
   const publish = useFormMutation({
     mutationFn: (versionLabel: string | null) =>
       publishFromDraftMutation(realmId, agreementType, versionLabel),
@@ -293,27 +274,12 @@ function AgreementCard({
       externalUrl: '',
     },
     onSubmit: async () => {
-      // The form has no direct submit button: Publish/Save Draft each call
-      // handleSubmit() then route to the right mutation. This no-op onSubmit
-      // keeps the schema validation path used by form.handleSubmit intact.
+      // No direct submit: Publish/Save Draft call handleSubmit() then route to the right mutation.
     },
   })
 
-  // Seed the form once the draft (or, failing that, the platform default
-  // template) resolves. A draft is fetched per (realm, agreement_type); until
-  // it resolves the form stays blank so an admin never edits a published
-  // version's content by mistake. When a draft resolves, prefill both fields;
-  // `form.reset` re-runs validation against the new values.
-  //
-  // Only seed while the form is still pristine. React Query hands back a fresh
-  // `draft` reference on every background refetch / window focus / invalidation,
-  // and a draft can also resolve *after* the admin has started editing (e.g. a
-  // staged draft left by a previous session). Reseeding then would `form.reset`
-  // and wipe the in-flight edit — most visibly reverting an admin's manual switch
-  // of `mode` to link. Guarding on `isDirty` means an admin's edits always win
-  // over a late/background draft resolution. Publish/discard still reset the
-  // form explicitly in their `onSuccess` hooks (which clears `isDirty`, so the
-  // next draft resolution can seed cleanly).
+  // Seed only while pristine (isDirty guard): a late/background draft resolution must never
+  // wipe in-flight edits. Publish/discard reset explicitly in onSuccess, clearing isDirty.
   const isFormDirty = useStore(form.store, (state) => state.isDirty)
   useEffect(() => {
     if (isFormDirty) return
@@ -330,7 +296,6 @@ function AgreementCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, isFormDirty, defaultVersion, shouldPrefillDefault])
 
-  // Publish = save the current edit as a draft, then publish that draft.
   async function handlePublish() {
     await form.handleSubmit()
     if (!form.state.isValid) return
@@ -658,18 +623,15 @@ function AgreementCard({
   )
 }
 
-// Turns the legal consent gate off realm-wide. Disabling keeps every consent
-// record and published version; users who signed up while off consent at
-// their first login after re-enabling.
+// Realm-wide legal consent gate. Disabling keeps consent records and published
+// versions; users who signed up while off consent at first login after re-enabling.
 function LegalConsentSwitchCard({ realmId, canManage }: { realmId: string; canManage: boolean }) {
   const queryClient = useQueryClient()
   const { data, error } = useQuery(legalSettingsQueryOptions(realmId))
-  // Fail-open on read failure (mirrors the backend's fail-open switch read);
-  // the load-error hint below keeps the failure from being silent.
+  // Fail-open on read failure (mirrors the backend); the load-error hint keeps the failure visible.
   const enabled = data?.enabled ?? true
 
-  // Bare useMutation instead of the file's shared useFormMutation hook: that
-  // hook always fires a success toast, and toggling the switch needs none.
+  // Bare useMutation: the shared useFormMutation always toasts success, which the switch must not.
   const updateMutation = useMutation({
     mutationFn: (next: boolean) => updateLegalSettingsMutation(realmId, next),
     onSuccess: () => {

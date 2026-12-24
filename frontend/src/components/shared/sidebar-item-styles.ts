@@ -1,11 +1,4 @@
-/**
- * Shared nav-item styling for the /manage admin sidebar and the /user profile
- * sidebar so the two navigation rails read as one component family: the item
- * wrapper (rounded hover, 150ms transitions, active-state indicator bar) and
- * the menu icon sizing/opacity behavior live here instead of being mirrored
- * across the two sidebar files.
- */
-
+// Shared nav-item styling for the /manage and /user sidebars (single source, not mirrored).
 export const SIDEBAR_ITEM_ACTIVE_CLASS =
   'bg-sidebar-accent text-sidebar-foreground font-semibold before:absolute before:left-0 before:top-1/2 before:-translate-y-1/2 before:h-5 before:w-[3px] before:rounded-r-full before:bg-sidebar-primary'
 

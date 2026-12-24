@@ -7,20 +7,8 @@ import { server } from '@/test/mocks/server'
 import { PasskeyRegisterForm } from '../passkey-register-form'
 import type { BeginRegistrationResponse } from '@/lib/api-generated'
 
-/**
- * Passkey registration form (FE-D03) — a two-step state machine:
- *   1. confirm password → POST registration/begin → navigator.credentials.create
- *   2. name device → POST registration/finish → onSuccess + list refresh
- *
- * We let the generated SDK run against MSW handlers so the begin/finish request
- * bodies are observable (mirrors totp-consent.test.tsx). `navigator.credentials`
- * and `window.PublicKeyCredential` are stubbed via vi.stubGlobal so the WebAuthn
- * helpers in passkey-utils operate on hand-rolled credential objects.
- */
-
 const API_BASE_URL = 'http://localhost:3000'
 
-/** Build a minimal fake PublicKeyCredential (attestation shape). */
 function makeMockPublicKeyCredential(): PublicKeyCredential {
   const rawId = new TextEncoder().encode('cred-raw-id').buffer
   return {
@@ -107,15 +95,13 @@ describe('PasskeyRegisterForm', () => {
 
     server.resetHandlers()
     server.use(
-      // Reauth flow (bind_authenticator): begin → verify → single-use ticket.
       http.post(`${API_BASE_URL}/api/user/reauth`, () =>
         HttpResponse.json({ availableFactors: ['password'] })
       ),
       http.post(`${API_BASE_URL}/api/user/reauth/verify`, () => {
         verifyCallCount += 1
-        // Each call returns a fresh single-use ticket. The backend consumes the
-        // ticket on BOTH begin and finish, so the form MUST obtain a second,
-        // distinct ticket for finish (regression guard).
+        // Fresh ticket per call: the backend consumes a ticket on BOTH begin and
+        // finish, so finish must obtain its own distinct ticket (regression guard).
         return HttpResponse.json({ reauthToken: `reauth-token-${verifyCallCount}`, expiresIn: 120 })
       }),
       http.post(`${API_BASE_URL}/api/user/passkey/registration/begin`, async ({ request }) => {
@@ -158,7 +144,6 @@ describe('PasskeyRegisterForm', () => {
       await user.click(screen.getByTestId('passkey-register-submit-button'))
 
       await waitFor(() => {
-        // The first verify call returns `reauth-token-1`; begin carries it.
         expect(beginBody).toEqual({ reauthToken: 'reauth-token-1' })
       })
     })
@@ -175,10 +160,9 @@ describe('PasskeyRegisterForm', () => {
       })
       const createArg = createMock.mock.calls[0][0] as CredentialCreationOptions
       const publicKey = createArg.publicKey as PublicKeyCredentialCreationOptions
-      // challenge must be decoded from base64url into an ArrayBuffer
+      // base64url fields decoded into ArrayBuffers
       expect(publicKey.challenge).toBeInstanceOf(ArrayBuffer)
       expect(new TextDecoder().decode(publicKey.challenge)).toBe('challenge')
-      // user.id also decoded
       expect(publicKey.user?.id).toBeInstanceOf(ArrayBuffer)
     })
   })
@@ -221,16 +205,13 @@ describe('PasskeyRegisterForm', () => {
         reauthToken: string
       }
       expect(body.regToken).toBe('reg-token-123')
-      // base64url fields are present and unpadded (no '=' padding)
+      // base64url fields present and unpadded (no '=' padding)
       expect(body.attestation.rawId).not.toMatch(/=/)
       expect(body.attestation.type).toBe('public-key')
       expect(body.attestation.response.clientDataJSON).not.toMatch(/=/)
       expect(body.attestation.response.attestationObject).not.toMatch(/=/)
       expect(body.attestation.response.transports).toEqual(['internal', 'hybrid'])
-      // Regression guard: the backend consumes the reauth ticket on begin AND
-      // finish, so finish must obtain its OWN fresh ticket. Assert the verify
-      // endpoint was hit twice (once for begin, once for finish) and the finish
-      // body carries the second ticket — not the begin ticket.
+      // Finish carries the second ticket (reauth-token-2), not the begin ticket.
       expect(verifyCallCount).toBe(2)
       expect(body.reauthToken).toBe('reauth-token-2')
     })
@@ -273,15 +254,9 @@ describe('PasskeyRegisterForm', () => {
     })
   })
 
-  // NOTE on the begin/finish failure tests below: the form fires its mutations
-  // fire-and-forget via `void mutation.mutate()` (where `mutate === mutateAsync`),
-  // relying on the toast/UI for error feedback rather than awaiting the promise.
-  // On a backend failure the promise rejects with the generic "Passkey
-  // registration failed" message and has no `.catch()`. These tests assert the
-  // *UI* outcome (no navigator.credentials.create / no onSuccess), not the
-  // rejection itself, so the expected rejection is filtered out at the runner
-  // level via `onUnhandledError` in vitest.config.ts — see that file for why
-  // the legacy `errorOnUnhandledRejections` flag was insufficient.
+  // NOTE: the form fires mutations fire-and-forget (void mutate()), so a backend
+  // failure rejects unhandled; these tests assert the UI outcome only, and the
+  // rejection is filtered via onUnhandledError in vitest.config.ts.
   describe('error handling', () => {
     it('GIVEN browser is unsupported WHEN mounting THEN should show unsupported message and not render the form', async () => {
       stubWebAuthnSupport(false)
@@ -304,7 +279,6 @@ describe('PasskeyRegisterForm', () => {
         await user.type(screen.getByTestId('passkey-register-password-input'), 'password123')
         await user.click(screen.getByTestId('passkey-register-submit-button'))
 
-        // navigator.credentials.create must never be invoked on begin failure
         await waitFor(() => {
           expect(createMock).not.toHaveBeenCalled()
         })
@@ -329,7 +303,6 @@ describe('PasskeyRegisterForm', () => {
       await waitFor(() => {
         expect(finishBodies).toHaveLength(1)
       })
-      // Give the async onError a tick; onSuccess must remain uncalled.
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(onSuccess).not.toHaveBeenCalled()
     })
@@ -337,14 +310,13 @@ describe('PasskeyRegisterForm', () => {
 
   describe('cancel / abort', () => {
     it('GIVEN user cancels the native prompt WHEN create rejects THEN should stay silent (no error, no step change)', async () => {
-      // navigator.credentials.create rejects (user dismissed the browser modal).
       createMock.mockRejectedValue(new DOMException('Abort', 'AbortError'))
       renderForm({ onSuccess: vi.fn(), onCancel: vi.fn() })
 
       await user.type(screen.getByTestId('passkey-register-password-input'), 'password123')
       await user.click(screen.getByTestId('passkey-register-submit-button'))
 
-      // Still on the password step — silently swallowed, no verification error shown.
+      // Cancel is silently swallowed: no error shown, no step change.
       await waitFor(() => {
         expect(createMock).toHaveBeenCalled()
       })

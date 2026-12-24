@@ -1,14 +1,9 @@
-// Shared seeding + counting helpers for Stripe one-time (topup) billing
-// scenarios (mappings, Succeeded attempts, payment/manual role grants).
-
 use crate::tests::helpers::points_helpers::{
     ensure_test_bucket_for_realm, snapshot_attempt_rules_for_mapping,
 };
 use crate::tests::schema_test_context::SchemaTestContext;
 use uuid::Uuid;
 
-/// Create a Stripe one-time entitlement mapping that grants `role_ids`
-/// (optionally empty) plus an optional `topup` fixed points rule.
 pub async fn create_stripe_one_time_mapping_with_role(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -55,9 +50,8 @@ pub async fn create_stripe_one_time_mapping_with_role(
     mapping_id
 }
 
-/// Create a Stripe `payment_attempts` snapshot in the Succeeded state with
-/// `provider_reference = charge_id`, so `handle_charge_refunded` resolves
-/// the attempt + routing bucket.
+/// `provider_reference = charge_id` so `handle_charge_refunded` can resolve
+/// the attempt and its routing bucket.
 pub async fn create_stripe_succeeded_attempt(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -96,7 +90,6 @@ pub async fn create_stripe_succeeded_attempt(
     attempt_id
 }
 
-/// Count `user_roles` rows with `source='payment'` for a source_id.
 pub async fn count_payment_roles_by_source_id(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -113,8 +106,7 @@ pub async fn count_payment_roles_by_source_id(
     .unwrap()
 }
 
-/// Seed a permanent payment-source role grant keyed to the attempt, as the
-/// one-time fulfillment path would write it.
+/// Row shape must match what the one-time fulfillment path writes.
 pub async fn seed_payment_role_grant(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -139,8 +131,7 @@ pub async fn seed_payment_role_grant(
     .expect("seed payment role grant");
 }
 
-/// Seed a manual role grant that must survive every payment-side
-/// revocation (the revoke filters `source='payment'`).
+/// Must survive payment-side revocation, which filters `source = 'payment'`.
 pub async fn seed_manual_role_grant(
     ctx: &SchemaTestContext,
     realm_id: &str,

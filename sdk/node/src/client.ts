@@ -1,21 +1,8 @@
 /**
- * Herald server SDK client — a 1:1 TypeScript port of the Rust `herald-sdk`
- * crate (`sdk/rust/src/lib.rs`), which is this SDK's source of truth.
- *
- * Auth model: every call carries the realm/service `X-API-Key` header against
- * the external API surface (`/api/ext/*`). `checkPermission` additionally
- * mirrors the Rust caching behaviour exactly:
- *
- *   - a TTL cache keyed by the full request (token + rules);
- *   - a token→keys index so `invalidateCache(token)` drops every cached check
- *     for that token;
- *   - a 300s "token snapshot is stale" heuristic: once a token has been seen
- *     at least once more than 5 minutes ago, its cached entries are
- *     invalidated before the next check (Rust `is_token_expired`).
- *
- * HTTP layer: native `fetch` (Node 18+), hand-rolled — same deliberate choice
- * as the Rust crate (no OpenAPI-generated client), keeping the package at zero
- * runtime dependencies and its types in lockstep with the crate's.
+ * Herald server SDK client — 1:1 port of the Rust `herald-sdk` crate
+ * (`sdk/rust/src/lib.rs`, the source of truth). Permission checks mirror the
+ * crate's TTL cache + 300s stale-token invalidation exactly; every call
+ * carries the realm/service `X-API-Key` header against `/api/ext/*`.
  */
 
 import { HeraldSdkError } from './errors'
@@ -52,7 +39,6 @@ import type {
 
 /** Rust `is_token_expired` threshold: 5 minutes, independent of the cache TTL. */
 const TOKEN_EXPIRY_THRESHOLD_MS = 300_000
-/** Upper bound on cached permission checks and per-token bookkeeping entries. */
 const MAX_CACHE_ENTRIES = 10_000
 
 interface CacheEntry {
@@ -61,13 +47,7 @@ interface CacheEntry {
   expiresAtMs: number
 }
 
-/**
- * Cache key for a permission check. An empty `rules: []` is a valid key and
- * rule order is significant — `JSON.stringify` preserves both distinctions.
- * (The Rust cache key is the whole `PermissionCheckRequest`; `clientId` was
- * removed from the request because the backend body has no such field — the
- * client identity travels in the `X-API-Key` header.)
- */
+/** Cache key: JSON of the full request; an empty `rules: []` is a valid key and rule order is significant. */
 function permissionCacheKey(req: PermissionCheckRequest): string {
   return JSON.stringify({ accessToken: req.accessToken, rules: req.rules })
 }
@@ -78,9 +58,8 @@ async function handleResponse<T>(response: Response): Promise<T> {
   try {
     text = await response.text()
   } catch (cause) {
-    // Body-phase transport failure (e.g. AbortSignal.timeout firing after the
-    // headers arrived). sendRequest's catch only covers fetch itself, but the
-    // Rust timeout spans the whole request including the body.
+    // Body-phase transport failure (e.g. AbortSignal.timeout firing after
+    // headers arrived) — the Rust timeout spans the whole request incl. body.
     throw new HeraldSdkError('network', undefined, String(cause))
   }
   const status = response.status
@@ -111,17 +90,13 @@ export class HeraldClient {
   private readonly permissionCache = new Map<string, CacheEntry>()
   /** token → cache keys for its checks (Rust `token_index: DashMap`). */
   private readonly tokenIndex = new Map<string, Set<string>>()
-  /** token → last successful check timestamp (Rust `token_cache`; the Rust
-   * tuple also stored the response, but only the timestamp is ever read). */
+  /** token → last successful check timestamp (Rust `token_cache`). */
   private readonly tokenLastSeen = new Map<string, number>()
 
   constructor(baseUrl: string, apiKey: string, cacheTtlSeconds?: number) {
-    // The API key is a bearer credential attached to every
-    // request — a non-https baseUrl would send it in cleartext. Explicit
-    // escape hatches: loopback hosts (local mock servers / dev gateways) and
-    // RFC 2606 reserved `.test` hostnames (guaranteed non-routable; the MSW
-    // test harness intercepts `http://herald.test`). Anything else fails at
-    // construction time rather than leaking the key per request.
+    // The API key is a bearer credential on every request; http is allowed
+    // only for loopback and RFC 2606 `.test` hosts (MSW intercepts
+    // `http://herald.test`) — anything else would leak the key in cleartext.
     const parsed = new URL(baseUrl)
     const isLoopback =
       parsed.hostname === 'localhost' ||
@@ -140,18 +115,13 @@ export class HeraldClient {
   }
 
   /**
-   * Set the HTTP timeout in milliseconds for every request sent through this
-   * client (mirrors Rust `Client::with_http_timeout`). The setting persists
-   * on this instance and every reference to it — unlike the Rust builder,
-   * which consumes `self`, this mutates the shared client, so build a
-   * separate `HeraldClient` if only some calls need a different timeout.
-   * Without this, `fetch` relies on the runtime's default timeouts; a
-   * timed-out request rejects with `HeraldSdkError('network')`.
+   * Set the HTTP timeout in milliseconds for every request on this client
+   * (mirrors Rust `Client::with_http_timeout`). Mutates the shared instance
+   * (unlike the Rust builder, which consumes `self`). Timed-out requests
+   * reject with `HeraldSdkError('network')`.
    */
   withHttpTimeout(timeoutMs: number): this {
-    // AbortSignal.timeout throws ERR_OUT_OF_RANGE above 2^31-1 ms — reject
-    // here so a config bug fails at configuration time, not as a per-request
-    // 'network' error.
+    // AbortSignal.timeout throws ERR_OUT_OF_RANGE above 2^31-1 ms — fail at configuration time.
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
       throw new RangeError('timeoutMs must be a positive finite number (max 2^31-1 ms)')
     }
@@ -173,11 +143,9 @@ export class HeraldClient {
     if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
     try {
-      // `redirect: 'manual'` stops the client from following a
-      // cross-origin 3xx — undici strips `Authorization` on redirect but NOT
-      // `X-API-Key`, so auto-following would replay the bearer credential to
-      // the redirect target. A manual redirect surfaces as an opaque 3xx
-      // response (no Location) that `handleResponse` treats as an API error.
+      // `redirect: 'manual'`: undici strips `Authorization` on redirect but
+      // NOT `X-API-Key`, so auto-following would replay the bearer credential
+      // to the redirect target; opaque 3xx becomes an API error in handleResponse.
       return await fetch(url, {
         method,
         headers,
@@ -205,7 +173,6 @@ export class HeraldClient {
     options: RequestOptions = {},
   ): Promise<void> {
     const response = await this.sendRequest(method, path, options)
-    // 204 carries an empty body — nothing to deserialize.
     if (response.status === 204) return
     await handleResponse<void>(response)
   }
@@ -218,11 +185,10 @@ export class HeraldClient {
   }
 
   /**
-   * Check whether a user (identified by their browser access token) is allowed
-   * an action. Results are cached per exact request for the client's TTL;
-   * a token not checked for over 5 minutes has its cache invalidated first.
-   * At most 50 rules per request (the backend rejects more with a 400
-   * `rules_too_many`).
+   * Check whether a user (identified by their browser access token) may
+   * perform an action. Results are cached per exact request for the client's
+   * TTL; a token not checked for over 5 minutes has its cache invalidated
+   * first. At most 50 rules per request (backend rejects more with 400 `rules_too_many`).
    */
   async checkPermission(req: PermissionCheckRequest): Promise<PermissionCheckResponse> {
     if (this.isTokenExpired(req.accessToken)) {
@@ -252,11 +218,7 @@ export class HeraldClient {
     return response
   }
 
-  /**
-   * Sweep expired entries and enforce upper bounds on `permissionCache` and
-   * `tokenLastSeen` so arbitrary attacker-chosen tokens cannot grow memory
-   * without bound.
-   */
+  /** Sweep expired entries and enforce size bounds so attacker-chosen tokens cannot grow memory unbounded. */
   private pruneCachesIfNeeded(now: number): void {
     const tokenTtlMs = Math.max(this.cacheTtlMs, TOKEN_EXPIRY_THRESHOLD_MS)
     if (this.permissionCache.size >= MAX_CACHE_ENTRIES) {
@@ -270,7 +232,6 @@ export class HeraldClient {
         if (oldestKey === undefined) break
         this.permissionCache.delete(oldestKey)
       }
-      // Rebuild tokenIndex membership for any removed keys.
       for (const [token, keys] of this.tokenIndex) {
         for (const key of keys) {
           if (!this.permissionCache.has(key)) keys.delete(key)
@@ -299,8 +260,7 @@ export class HeraldClient {
     return at !== undefined && Date.now() - at > TOKEN_EXPIRY_THRESHOLD_MS
   }
 
-  /** Cached response for an exact request, lazily evicting expired entries
-   * (the Map counterpart of moka's TTL + eviction listener). */
+  /** Cached response for an exact request, lazily evicting expired entries (moka TTL counterpart). */
   private getCached(req: PermissionCheckRequest): PermissionCheckResponse | undefined {
     const key = permissionCacheKey(req)
     const entry = this.permissionCache.get(key)
@@ -320,9 +280,8 @@ export class HeraldClient {
     if (keys.size === 0) this.tokenIndex.delete(token)
   }
 
-  /** Drop every cached permission check for a token (e.g. after you know the
-   * user's permissions changed). Unlike the Rust crate this is synchronous —
-   * `await` it if you prefer; the return value is `void` either way. */
+  /** Drop every cached permission check for a token (e.g. after permissions
+   * changed). Synchronous, unlike the Rust crate. */
   invalidateCache(token: string): void {
     this.tokenLastSeen.delete(token)
     const keys = this.tokenIndex.get(token)
@@ -343,7 +302,6 @@ export class HeraldClient {
     return this.requestJson('GET', `/api/ext/bill/${encodeURIComponent(realmId)}/subscriptions/${encodeURIComponent(subscriptionId)}`)
   }
 
-  /** User points balance. */
   getBalance(realmId: string, userId: string): Promise<PointsBalanceResponse> {
     return this.requestJson('GET', `/api/ext/points/${encodeURIComponent(realmId)}/balance`, {
       query: { userId },
@@ -351,9 +309,8 @@ export class HeraldClient {
   }
 
   /** Consume points from a user's account. `idempotencyKey` prevents double
-   * charges when the same logical consume is retried. `clientAppId` is the
-   * client app's UUID `id` (the `id` of `ClientAppInfo` / `ClientAppItem`),
-   * not its `clientId`. */
+   * charges on retry; `clientAppId` is the app's UUID `id` (of `ClientAppInfo`
+   * / `ClientAppItem`), not its `clientId`. */
   consumePoints(
     realmId: string,
     userId: string,
@@ -373,9 +330,9 @@ export class HeraldClient {
     })
   }
 
-  /** Grant points to a user. `bucketId` is REQUIRED: every grant must target
-   * an explicit Credit Bucket. `reason` must be non-empty and at most 500
-   * characters; `validityDays` omitted means permanent. */
+  /** Grant points to a user. `bucketId` is REQUIRED (every grant targets an
+   * explicit Credit Bucket); `reason` must be non-empty, ≤500 chars;
+   * omitting `validityDays` means permanent. */
   grantPoints(
     realmId: string,
     userId: string,
@@ -395,7 +352,6 @@ export class HeraldClient {
     })
   }
 
-  /** Single points transaction detail by transaction ID. */
   getTransaction(realmId: string, transactionId: string): Promise<TransactionDetail> {
     return this.requestJson(
       'GET',
@@ -420,16 +376,15 @@ export class HeraldClient {
     return this.requestJson('POST', `/api/ext/realms/${encodeURIComponent(realmId)}/users`, { body: request })
   }
 
-  /** List users in a realm, first page with the server defaults
-   *  (page = 1, pageSize = 20). Use {@link listUsersPage} to page further. */
+  /** List users in a realm (first page, server defaults). Use {@link listUsersPage} to page further. */
   async listUsers(realmId: string): Promise<UserInfo[]> {
     return (await this.listUsersPage(realmId)).items
   }
 
   /**
-   * List users in a realm with pagination. `page` is 1-based and defaults to
-   * 1 when undefined; `pageSize` defaults to 20 and is clamped to 100 by the
-   * server. The response echoes the applied paging and the cross-page total.
+   * List users in a realm with pagination. `page` is 1-based; `pageSize`
+   * defaults to 20 and is clamped to 100 by the server. The response echoes
+   * the applied paging and the cross-page total.
    */
   async listUsersPage(realmId: string, page?: number, pageSize?: number): Promise<UserPage> {
     return this.requestJson<UserPage>(
@@ -446,9 +401,8 @@ export class HeraldClient {
     )
   }
 
-  /** Read every declared attribute of the realm with the user's values.
-   * Permission surface: API Key + users.view; all declared attributes are
-   * returned regardless of thirdPartyVisible. */
+  /** Read every declared attribute of the realm with the user's values
+   * (API Key + users.view); returns all regardless of thirdPartyVisible. */
   getUserAttributes(realmId: string, userId: string): Promise<UserAttributes> {
     return this.requestJson(
       'GET',
@@ -458,9 +412,8 @@ export class HeraldClient {
 
   /** Merge-write attribute values: each provided key replaces that
    * attribute's values (null/[] clears), omitted keys stay untouched,
-   * all-or-nothing on the server. Permission surface: API Key +
-   * users.manage. An undeclared name or invalid value rejects with a 400
-   * whose body text names the attribute (see the SDK README). */
+   * all-or-nothing (API Key + users.manage). An undeclared name or invalid
+   * value rejects with a 400 whose body names the attribute (see SDK README). */
   setUserAttributes(
     realmId: string,
     userId: string,
@@ -495,11 +448,9 @@ export class HeraldClient {
   }
 
   /**
-   * Create an organization (idempotent on `(clientApp, externalId)`).
-   *
-   * The first creation for a `(realm, clientApp)` also seeds the three
-   * built-in tiers (`org-owner` / `org-admin` / `org-member`). A replay
-   * answers 200 with `created: false`.
+   * Create an organization (idempotent on `(clientApp, externalId)`). The
+   * first creation for a `(realm, clientApp)` seeds the built-in tiers
+   * (`org-owner`/`org-admin`/`org-member`); a replay answers 200 `created: false`.
    */
   createOrg(realmId: string, request: CreateOrgSdkRequest): Promise<OrgInfo> {
     return this.requestJson('POST', `/api/ext/realms/${encodeURIComponent(realmId)}/orgs`, {
@@ -516,9 +467,8 @@ export class HeraldClient {
   }
 
   /**
-   * Add or change an organization member (idempotent upsert).
-   *
-   * Granting the `org-owner` tier performs an atomic ownership transfer.
+   * Add or change an organization member (idempotent upsert). Granting the
+   * `org-owner` tier performs an atomic ownership transfer.
    */
   upsertOrgMember(
     realmId: string,
@@ -548,13 +498,11 @@ export class HeraldClient {
     )
   }
 
-  /** List an organization's members, first page with server defaults
-   * (page = 1, pageSize = 20). */
+  /** List an organization's members (first page, server defaults). */
   listOrgMembers(realmId: string, orgId: string): Promise<OrgMemberPage> {
     return this.listOrgMembersPage(realmId, orgId)
   }
 
-  /** List an organization's members with pagination. */
   listOrgMembersPage(
     realmId: string,
     orgId: string,
@@ -576,8 +524,7 @@ export class HeraldClient {
     )
   }
 
-  /** Check a user's capabilities in an organization (all rules must hit;
-   * non-members and denied members are structured 200 results). */
+  /** Check a user's capabilities in an org (all rules must hit; denials are structured 200 results). */
   checkOrgPermission(
     realmId: string,
     orgId: string,
@@ -590,13 +537,11 @@ export class HeraldClient {
     )
   }
 
-  /** List a user's organizations in the caller's Client App, first page with
-   * server defaults (page = 1, pageSize = 20). */
+  /** List a user's organizations in the caller's Client App (first page, server defaults). */
   listUserOrgs(realmId: string, userId: string): Promise<UserOrgPage> {
     return this.listUserOrgsPage(realmId, userId)
   }
 
-  /** List a user's organizations in the caller's Client App with pagination. */
   listUserOrgsPage(
     realmId: string,
     userId: string,

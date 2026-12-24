@@ -1,26 +1,6 @@
-// Stripe Subscription Renewal Scenario Tests (payment-invoice-mapping)
-//
-// Tests for Stripe `invoice.payment_succeeded` **subscription renewal** branch
-// `payment_attempt` (idempotent by `provider_reference =
-// stripe_renewal:{stripe_subscription_id}:{stripe_invoice_id}`) and re-upsert
-// the invoice row so that BOTH `subscription_id` and `payment_attempt_id`
-// attribution are non-null. Covers idempotency on duplicate delivery, the
-// coexistence-with-`invoice.*`-sync path (one row, attribution filled), the
-// `payment_succeeded`-without-prior-`invoice.*` INSERT path, and the
-// zero-yuan cycle skip.
-//
-// User Story: US-PM-001 (every renewal records a payment_attempt),
-//             US-PM-003 (external invoice attribution to subscription + payment)
-//                  §6.1 (`stripe_subscription_renewal_scenarios` cases),
-//                  §6.3 (regression: re-upsert must NOT regress
-//                         hosted_url / pdf_url written by an earlier invoice.*
-//                         sync event)
-//
-// NOTE (orchestrator correction, verified against migration
-// `20260609_points_package_one_time.sql`): the production `target_type` CHECK
-// now only allows `'entitlement_mapping'`. These tests query renewal attempts
-// BY `provider_reference` and assert `status='Succeeded'`; they do NOT assert
-// `target_type='subscription_entitlement'`.
+// US-PM-001, US-PM-003 — Stripe invoice.payment_succeeded renewal branch: one
+// Succeeded attempt keyed by stripe_renewal:{sub}:{invoice} + attributed Paid
+// invoice; re-upsert must not regress hosted_url/pdf_url from earlier invoice.* sync.
 
 #[cfg(test)]
 mod tests {
@@ -38,9 +18,6 @@ mod tests {
 
     use SchemaTestContext as RenewalTestContext;
 
-    // Shared Setup Helpers
-
-    /// Create a test user in the test realm and return their UUID.
     async fn create_test_user(ctx: &RenewalTestContext, realm_id: &str, email: &str) -> Uuid {
         let user_id = Uuid::now_v7();
         sqlx::query(
@@ -58,7 +35,6 @@ mod tests {
         user_id
     }
 
-    /// Create a points wallet (lifetime analytics row) for a user.
     async fn create_points_wallet(ctx: &RenewalTestContext, user_id: Uuid, realm_id: &str) {
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
@@ -79,8 +55,6 @@ mod tests {
         .expect("Failed to create points wallet");
     }
 
-    /// Create a recurring Stripe entitlement mapping (the resolver used by the
-    /// renewal branch maps the subscription's product/price to this row).
     async fn create_recurring_mapping(
         ctx: &mut RenewalTestContext,
         realm_id: &str,
@@ -108,15 +82,9 @@ mod tests {
         .await;
     }
 
-    /// Seed the subscription row that `handle_invoice_payment_succeeded` looks
-    /// up via `find_by_external_subscription_id` to recover the renewal's
-    /// `external_product_id` / `external_price_id`. Real Stripe flows always
-    /// create this row on the initial `customer.subscription.created` BEFORE
-    /// the first renewal `invoice.payment_succeeded`; these renewal scenarios
-    /// exercise the renewal branch only, so the prior subscription row is a
-    /// required precondition (the invoice payload itself carries no product
-    /// id the resolver can use). Without it the resolver 400s with
-    /// "entitlement_key missing and price ambiguous".
+    /// Seeds the subscription row the renewal handler resolves product/price
+    /// from (real flows create it on customer.subscription.created before the
+    /// first renewal invoice.payment_succeeded; without it the resolver 400s).
     async fn seed_stripe_subscription_for_renewal(
         ctx: &RenewalTestContext,
         realm_id: &str,
@@ -150,10 +118,6 @@ mod tests {
         .expect("Failed to seed Stripe subscription row for renewal scenario");
     }
 
-    // Query Helpers (private, file-local)
-
-    /// Find the renewal payment_attempt by its exact `provider_reference`.
-    /// Returns (id, status, provider_reference).
     async fn find_renewal_attempt_by_reference(
         ctx: &RenewalTestContext,
         realm_id: &str,
@@ -173,8 +137,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Count renewal attempts for a Stripe subscription
-    /// (any `stripe_renewal:{ext_sub}:*`).
     async fn count_renewal_attempts_by_sub(
         ctx: &RenewalTestContext,
         realm_id: &str,
@@ -194,10 +156,8 @@ mod tests {
         .unwrap()
     }
 
-    /// Find an invoice by `external_invoice_id`, including attribution and the
-    /// url fields guarded by the §6.3 regression. Returns
-    /// (id, provider, status, subscription_id, payment_attempt_id,
-    ///  external_hosted_url, external_pdf_url).
+    /// Finds an invoice by external_invoice_id incl. attribution and the
+    /// hosted_url/pdf_url fields guarded by the re-upsert regression.
     async fn find_invoice_with_attribution_and_urls(
         ctx: &RenewalTestContext,
         realm_id: &str,
@@ -224,7 +184,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Count invoices matching a given `external_invoice_id`.
     async fn count_invoices_by_external_id(
         ctx: &RenewalTestContext,
         realm_id: &str,
@@ -241,10 +200,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Build a Stripe `invoice.*` (sync) webhook event payload. Mirrors the
-    /// shape used by `handle_stripe_invoice_event` (status mapping +
-    /// hosted_url/pdf_url capture). Used by the §6.3 coexistence regression
-    /// to pre-populate the invoice row from the sync path.
+    /// Builds a Stripe invoice.* sync payload (mirrors handle_stripe_invoice_event).
     fn build_stripe_invoice_sync_event(
         event_type: &str,
         stripe_invoice_id: &str,
@@ -298,6 +254,7 @@ mod tests {
     ///      record a payment and produce an attributable invoice, otherwise
     ///      billing cannot answer "which payment renewed this subscription"
     ///      or "which invoice belongs to this renewal".
+    // US-PM-001, US-PM-003 — renewal → exactly 1 Succeeded attempt + 1 attributed Paid invoice (GAP1+GAP2).
     #[test_context(RenewalTestContext)]
     #[tokio::test]
     async fn test_stripe_renewal_creates_succeeded_attempt_and_attributed_invoice(
@@ -324,9 +281,6 @@ mod tests {
         .await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Precondition (matches real Stripe flows): the subscription row must
-        // exist before its first renewal `invoice.payment_succeeded`, since the
-        // renewal handler recovers product/price from this row.
         seed_stripe_subscription_for_renewal(
             ctx,
             &realm_id,
@@ -356,7 +310,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Attempt assertions (GAP1)
         let expected_reference = format!(
             "stripe_renewal:{}:{}",
             stripe_subscription_id, stripe_invoice_id
@@ -378,7 +331,6 @@ mod tests {
             "exactly one renewal attempt per renewal invoice"
         );
 
-        // Invoice assertions (GAP2 + attribution)
         let invoice = find_invoice_with_attribution_and_urls(ctx, &realm_id, &stripe_invoice_id)
             .await
             .expect("renewal invoice should exist with external_invoice_id=in_R1");
@@ -415,6 +367,7 @@ mod tests {
     /// Why: Webhook delivery is at-least-once; a duplicate renewal must not
     ///      create a second attempt or invoice, nor must it blank the
     ///      attribution that the first delivery established.
+    // US-PM-001, US-PM-003 — duplicate same-invoice delivery is idempotent and must not clear attribution.
     #[test_context(RenewalTestContext)]
     #[tokio::test]
     async fn test_stripe_renewal_duplicate_same_invoice_is_idempotent(
@@ -441,9 +394,6 @@ mod tests {
         .await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Precondition (matches real Stripe flows): the subscription row must
-        // exist before its first renewal `invoice.payment_succeeded`, since the
-        // renewal handler recovers product/price from this row.
         seed_stripe_subscription_for_renewal(
             ctx,
             &realm_id,
@@ -469,7 +419,6 @@ mod tests {
             )
         };
 
-        // First delivery.
         let first_event = generate_test_event_id();
         let response = send_stripe_webhook_with_signature(
             &app,
@@ -497,7 +446,6 @@ mod tests {
             1
         );
 
-        // Re-deliver with a NEW event_id but the SAME in_.
         let second_event = generate_test_event_id();
         let response = send_stripe_webhook_with_signature(
             &app,
@@ -508,8 +456,6 @@ mod tests {
         .await;
         assert_webhook_success(&response);
 
-        // Idempotency: same attempt id, still exactly 1 row, still exactly 1
-        // invoice, attribution NOT cleared.
         let attempt_after_second =
             find_renewal_attempt_by_reference(ctx, &realm_id, &expected_reference)
                 .await
@@ -563,6 +509,7 @@ mod tests {
     ///      the ON CONFLICT branches do not regress fields written by the
     ///      regressed, hosted/PDF links written by `invoice.finalized` would
     ///      silently disappear after the renewal event.
+    // US-PM-003 — invoice.finalized then payment_succeeded: one row, attribution backfilled, urls unchanged.
     #[test_context(RenewalTestContext)]
     #[tokio::test]
     async fn test_stripe_renewal_coexists_with_invoice_sync_row(ctx: &mut RenewalTestContext) {
@@ -589,9 +536,6 @@ mod tests {
         .await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Precondition (matches real Stripe flows): the subscription row must
-        // exist before its first renewal `invoice.payment_succeeded`, since the
-        // renewal handler recovers product/price from this row.
         seed_stripe_subscription_for_renewal(
             ctx,
             &realm_id,
@@ -603,8 +547,6 @@ mod tests {
         )
         .await;
 
-        // Step 1: invoice.finalized sync event establishes the row with
-        // hosted_url + pdf_url (the §6.3 "written by invoice.*" baseline).
         let finalized_payload = build_stripe_invoice_sync_event(
             "invoice.finalized",
             &stripe_invoice_id,
@@ -623,15 +565,11 @@ mod tests {
             find_invoice_with_attribution_and_urls(ctx, &realm_id, &stripe_invoice_id)
                 .await
                 .expect("invoice row must exist after invoice.finalized");
-        // Baseline: sync path does not yet know attribution for a renewal
-        // (payment_attempt is created by invoice.payment_succeeded).
         let hosted_after_finalized = invoice_after_finalized.5.clone();
         let pdf_after_finalized = invoice_after_finalized.6.clone();
         assert_eq!(hosted_after_finalized.as_deref(), Some(hosted_url.as_str()));
         assert_eq!(pdf_after_finalized.as_deref(), Some(pdf_url.as_str()));
 
-        // Step 2: invoice.payment_succeeded renewal for the SAME in_ ->
-        // re-upsert backfills attribution.
         let event_id = generate_test_event_id();
         let payload =
             crate::tests::helpers::webhook_helpers::build_stripe_invoice_payment_succeeded_renewal(
@@ -649,7 +587,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // One row for in_R1 (coexistence -> single row)
         assert_eq!(
             count_invoices_by_external_id(ctx, &realm_id, &stripe_invoice_id).await,
             1,
@@ -661,7 +598,6 @@ mod tests {
                 .await
                 .expect("invoice row must still exist after renewal re-upsert");
 
-        // Attribution backfilled (GAP2/G3)
         assert!(
             invoice_after_renewal.3.is_some(),
             "renewal re-upsert must fill subscription_id on the coexisting row"
@@ -671,7 +607,6 @@ mod tests {
             "renewal re-upsert must fill payment_attempt_id on the coexisting row"
         );
 
-        // §6.3 regression core assertion: urls UNCHANGED (per-field)
         assert_eq!(
             invoice_after_renewal.5, hosted_after_finalized,
             "§6.3 REGRESSION: external_hosted_url must NOT regress after renewal re-upsert"
@@ -680,8 +615,6 @@ mod tests {
             invoice_after_renewal.6, pdf_after_finalized,
             "§6.3 REGRESSION: external_pdf_url must NOT regress after renewal re-upsert"
         );
-        // Strong per-field equality against the exact values written by
-        // invoice.finalized (not just "non-empty").
         assert_eq!(
             invoice_after_renewal.5.as_deref(),
             Some(hosted_url.as_str()),
@@ -709,6 +642,7 @@ mod tests {
     ///      create the row with full attribution rather than no-op, otherwise
     ///      the renewal would be recorded as a payment_attempt with NO
     ///      attributable invoice.
+    // US-PM-001, US-PM-003 — payment_succeeded without prior invoice.* sync still creates the attributed row.
     #[test_context(RenewalTestContext)]
     #[tokio::test]
     async fn test_stripe_renewal_payment_succeeded_without_prior_invoice_sync_creates_invoice(
@@ -722,7 +656,6 @@ mod tests {
         let external_product_id = format!("prod_stripe_{}", entitlement_key);
         let external_price_id = format!("price_stripe_{}", entitlement_key);
         let stripe_subscription_id = format!("sub_stripe_nosync_{}", generate_test_event_id());
-        // Distinct in_ to prove no pre-existing row is being relied upon.
         let stripe_invoice_id = format!("in_nosync_{}", Uuid::now_v7());
 
         setup_stripe_config(ctx, &realm_id, "sk_test_key", webhook_secret).await;
@@ -736,9 +669,6 @@ mod tests {
         .await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Precondition (matches real Stripe flows): the subscription row must
-        // exist before its first renewal `invoice.payment_succeeded`, since the
-        // renewal handler recovers product/price from this row.
         seed_stripe_subscription_for_renewal(
             ctx,
             &realm_id,
@@ -750,7 +680,6 @@ mod tests {
         )
         .await;
 
-        // Precondition: no row for this in_.
         assert_eq!(
             count_invoices_by_external_id(ctx, &realm_id, &stripe_invoice_id).await,
             0,
@@ -774,7 +703,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // INSERT path: row created, attribution non-empty.
         let invoice = find_invoice_with_attribution_and_urls(ctx, &realm_id, &stripe_invoice_id)
             .await
             .expect("invoice row must be created by payment_succeeded re-upsert (INSERT path)");
@@ -803,6 +731,7 @@ mod tests {
     ///      payment ledger with a Succeeded 0-amount attempt (which the DB
     ///      rejects anyway) and must NOT produce a 0-amount attributed invoice.
     ///      Points / cycle advancement are orthogonal and still proceed.
+    // US-PM-001, US-PM-003 — zero-yuan cycle skips attempt + invoice; cycle/points still proceed.
     #[test_context(RenewalTestContext)]
     #[tokio::test]
     async fn test_stripe_renewal_zero_amount_skips_attempt_and_invoice(
@@ -829,9 +758,6 @@ mod tests {
         .await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Precondition (matches real Stripe flows): the subscription row must
-        // exist before its first renewal `invoice.payment_succeeded`, since the
-        // renewal handler recovers product/price from this row.
         seed_stripe_subscription_for_renewal(
             ctx,
             &realm_id,
@@ -860,15 +786,11 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Zero-yuan cycle: no renewal attempt.
         assert_eq!(
             count_renewal_attempts_by_sub(ctx, &realm_id, &stripe_subscription_id).await,
             0,
             "zero-yuan renewal must NOT create a payment_attempt (amount > 0 CHECK)"
         );
-        // Zero-yuan cycle: no renewal invoice attribution row was created by
-        // the renewal branch. (The renewal branch skips the upsert entirely on
-        // total==0.)
         let invoice =
             find_invoice_with_attribution_and_urls(ctx, &realm_id, &stripe_invoice_id).await;
         assert!(

@@ -1,8 +1,4 @@
-// PostgreSQL implementation for CreditNote repository
-//
-// Uses raw sqlx queries because the credit_note table does not have a SeaORM
-// entity definition in herald-entity. This follows the same pattern as
-// invoice_postgres_repository.rs.
+// Raw sqlx: credit_note has no SeaORM entity in herald-entity (same pattern as invoice_postgres_repository).
 
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
@@ -49,8 +45,7 @@ fn parse_status(s: &str) -> Result<CreditNoteStatus, CoreError> {
         .ok_or_else(|| CoreError::DatabaseError(format!("Invalid credit note status: {}", s)))
 }
 
-/// Insert a single invoice_history row within an existing transaction.
-/// Generates the history id and created_at timestamp internally.
+/// Inserts an invoice_history row inside an existing transaction.
 async fn insert_invoice_history(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
@@ -94,8 +89,7 @@ fn row_to_credit_note(row: CreditNoteRow) -> Result<CreditNote, CoreError> {
     })
 }
 
-/// Column list for credit_note SELECT / RETURNING.
-/// Mirrors the field order of CreditNoteRow.
+/// Column list mirroring CreditNoteRow field order.
 const CREDIT_NOTE_COLUMNS: &str = r#"
     id, invoice_id, realm_id, amount, currency, source, status,
     external_credit_note_id, memo, created_by_user_id, created_at
@@ -176,9 +170,8 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(format!("Failed to begin transaction: {}", e)))?;
 
-        // Lock the invoice row first. Serializes concurrent credit_note writes for the
-        // same invoice, so by the time Tx2 acquires the lock, Tx1 has committed and the
-        // idempotency SELECT below will observe the new row.
+        // Lock the invoice row first: serializes concurrent credit-note writes for
+        // the same invoice, so the idempotency SELECT below observes Tx1's commit.
         let invoice_lock: Option<(i64, i64, String, String)> = sqlx::query_as(
             "SELECT amount_refunded, amount_remaining, currency, status FROM invoice \
              WHERE id = $1 AND realm_id = $2 FOR UPDATE",
@@ -194,8 +187,7 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
         let (_current_refunded, amount_remaining, invoice_currency, invoice_status) =
             invoice_lock.ok_or(CoreError::NotFound)?;
 
-        // Re-verify invoice status under the FOR UPDATE lock so a concurrent
-        // void cannot commit a voided invoice with an active credit note.
+        // Re-verify status under the FOR UPDATE lock (concurrent-void guard).
         if invoice_status == "void" {
             return Err(CoreError::Conflict(
                 "Cannot create a credit note for a voided invoice".to_string(),
@@ -208,9 +200,8 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             )));
         }
 
-        // Currency must match the invoice's currency. Defense-in-depth: the manual
-        // handler copies invoice.currency today, but a future caller must not be
-        // able to violate this invariant silently.
+        // Currency must match the invoice's — defense-in-depth: the manual handler
+        // copies it today, but a future caller must not violate this silently.
         if input.currency.to_uppercase() != invoice_currency.to_uppercase() {
             return Err(CoreError::BadRequest(format!(
                 "Credit note currency {} does not match invoice currency {}",
@@ -218,10 +209,9 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             )));
         }
 
-        // For Stripe source, use external_credit_note_id as idempotency guard:
-        // if a row with the same external id already exists, return it without
-        // re-applying the refund. This makes webhook retries safe.
-        // (Runs AFTER the FOR UPDATE lock — see comment above.)
+        // Stripe: external_credit_note_id is the idempotency guard — an existing row
+        // is returned without re-applying the refund (webhook-retry safe); runs
+        // after the FOR UPDATE lock.
         if input.source == CreditNoteSource::Stripe
             && let Some(ext_id) = &input.external_credit_note_id
         {
@@ -295,9 +285,8 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             CoreError::DatabaseError(format!("Failed to update invoice refund totals: {}", e))
         })?;
 
-        // Record an invoice_history row so the audit trail reflects the refund.
-        // Manual credit notes attribute the action to the admin user; Stripe credit
-        // notes attribute it to the system (originated from a webhook).
+        // Audit trail: manual credit notes attribute to the admin; Stripe ones to
+        // the system (webhook-originated).
         let actor_type = input.source.default_actor_type();
         let actor_user_id = match input.source {
             CreditNoteSource::Manual => input.created_by_user_id,
@@ -340,9 +329,8 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(format!("Failed to begin transaction: {}", e)))?;
 
-        // SELECT FOR UPDATE the credit note. The unique index on external_credit_note_id
-        // guarantees global uniqueness, but we still constrain by realm_id defensively
-        // to avoid leaking cross-realm update semantics.
+        // FOR UPDATE the credit note; the unique index on external_credit_note_id
+        // guarantees global uniqueness, realm_id is a defensive cross-tenant bound.
         let existing: Option<CreditNoteRow> = sqlx::query_as::<_, CreditNoteRow>(&format!(
             "SELECT {cols} FROM credit_note \
              WHERE external_credit_note_id = $1 AND realm_id = $2 FOR UPDATE",
@@ -388,7 +376,6 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             CoreError::DatabaseError(format!("Failed to reverse invoice refund totals: {}", e))
         })?;
 
-        // Mark the credit note as voided.
         let voided_row = sqlx::query_as::<_, CreditNoteRow>(&format!(
             "UPDATE credit_note SET status = $1 WHERE id = $2 RETURNING {cols}",
             cols = CREDIT_NOTE_COLUMNS
@@ -399,8 +386,7 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to void credit note: {}", e)))?;
 
-        // Record an invoice_history row for the reversal. Stripe voids come from webhooks,
-        // so the actor is the system.
+        // Stripe voids come from webhooks, so the actor is the system.
         let source = parse_source(&existing.source)?; // validated above
         let actor_type = source.default_actor_type();
         let changes = serde_json::json!({

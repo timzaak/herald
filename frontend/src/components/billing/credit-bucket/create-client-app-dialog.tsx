@@ -29,7 +29,6 @@ interface CreateClientAppDialogProps {
   realmId: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Called with the created app's id so the caller can fold it into coverage. */
   onCreated: (clientAppId: string) => void
 }
 
@@ -53,14 +52,8 @@ function toUriItems(uris: string[]): UriItem[] {
 }
 
 /**
- * Quick-create dialog for Client Apps, opened from the credit-bucket coverage
- * field. Coverage may only reference self-created apps, so when a realm has
- * none yet this dialog lets the user create one in place instead of leaving
- * for /manage/client-apps/new and losing the in-progress bucket form.
- *
- * Reuses `createClientAppSchema` (same validation as the full form page);
- * advanced settings keep their schema defaults and can be edited later on the
- * client-apps page.
+ * In-place quick-create from the credit-bucket coverage field: coverage may only
+ * reference self-created apps, and leaving would lose the in-progress bucket form.
  */
 export function CreateClientAppDialog({
   realmId,
@@ -72,7 +65,7 @@ export function CreateClientAppDialog({
 
   const mutation = useMutation({
     mutationFn: async (data: CreateClientAppFormData) => {
-      // turnstileSecretKey is write-only; omit when empty (see client-app-form-page).
+      // turnstileSecretKey is write-only; omit when empty.
       const { turnstileSecretKey: _secret, ...rest } = data
       const body = {
         ...rest,
@@ -108,8 +101,6 @@ export function CreateClientAppDialog({
     },
   })
 
-  // Reset the form each time the dialog opens so a cancelled draft never
-  // leaks into the next attempt.
   useEffect(() => {
     if (open) {
       form.reset(defaults)

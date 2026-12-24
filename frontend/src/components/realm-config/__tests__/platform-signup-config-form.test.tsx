@@ -6,8 +6,7 @@ import { platformSignupConfigSchema } from '@/lib/schemas/realm-config'
 import type { PlatformSignupConfigForm as PlatformSignupConfigFormData } from '@/lib/schemas/realm-config'
 import { m } from '@/paraglide/messages'
 
-// A missing config row must read as OFF (fail-closed) — the UI never fakes
-// "enabled" from an absent row.
+// A missing config row reads as OFF (fail-closed); the UI never fakes "enabled" from an absent row.
 describe('platform-signup switch card', () => {
   const mockOnSave = vi.fn()
   const defaultProps = {

@@ -19,13 +19,6 @@ import { m } from '@/paraglide/messages'
 interface UserPointsPageProps {
   realmId: string
   userId: string
-  /**
-   * URL-synced `bucketId` transaction filter (`?bucketId=`).
-   * Source of truth is the `/$realmId/user/points` route `validateSearch`
-   * (`validateSearch`); this component mirrors it into `transactionFilters` and reports
-   * user-driven changes back via {@link onBucketIdChange} so the URL stays
-   * shareable. `undefined` means "all buckets".
-   */
   bucketId?: string
   onBucketIdChange?: (bucketId: string | undefined) => void
 }
@@ -38,49 +31,33 @@ export function UserPointsPage({
   bucketId,
   onBucketIdChange,
 }: UserPointsPageProps) {
-  // TODO: Migrate pagination/filter state to URL search params via parent route
-  // (/$realmId/user/points) for link sharing and refresh restoration.
-  // `bucketId` is already URL-synced; the remaining ephemeral filters
-  // (type/startTime/endTime) are intentionally local state.
-  // loadedPages counts how many "Load More" windows have been expanded; the
-  // server returns the latest N transactions in a single growing page, so we
-  // never accumulate fetched pages in component state (which would need effects).
+  // TODO: migrate pagination and type/date filters to URL search params via /$realmId/user/points for shareability.
+  // loadedPages counts expanded "Load More" windows; the server returns one growing page, never accumulated pages.
   const [loadedPages, setLoadedPages] = useState(1)
-  // Ephemeral transaction filters (type/dates). `bucketId` is intentionally
-  // NOT stored here: it is URL-synced and merged in below so external
-  // URL changes (e.g. opening a shared `?bucketId=` link) reflect immediately.
+  // bucketId is URL-synced and merged in below, so shared links reflect immediately.
   const [transactionFilters, setTransactionFilters] = useState<TransactionFiltersType>({})
 
   const { data: walletsData, isLoading: walletsLoading } = useQuery(userPointsWalletsQueryOptions)
 
   const { data: features } = useQuery(userFeatureAvailabilityQueryOptions)
-  // Purchase entry is independent of wallet existence (cold start): a
-  // wallet-less user with purchasable packs must still reach the first
-  // purchase — its fulfillment creates the wallet in the same transaction.
+  // Purchase entry is independent of wallet existence (cold start): fulfillment of the
+  // first purchase creates the wallet in the same transaction.
   const purchaseVisible = features?.user?.purchaseVisible === true
-  // Wallet existence drives the balance display: no wallet row yet ⇒ empty
-  // state instead of a silently missing card stack.
   const hasWallet = features?.user?.hasWallet === true
 
-  // Bucket name lookup for the Bucket Select + Bucket column. The admin-only
-  // credit-buckets directory (`/billing/credit-buckets`) 403s for regular users
-  // (they only hold `points.view`), so we resolve bucket names from the user's
-  // own wallets response — each held wallet already carries `{ bucketId, name }`.
+  // The admin-only credit-buckets endpoint 403s for regular users, so bucket names
+  // are resolved from the user's own wallets response.
   const bucketOptions = useMemo(() => {
     return (walletsData?.items ?? [])
       .filter((w): w is typeof w => Boolean(w.bucketId) && Boolean(w.name))
       .map((w) => ({
         id: w.bucketId as string,
         name: w.name as string,
-        // Wallets carry `enabled?: boolean | null`; TransactionFilters requires a
-        // concrete boolean for its option type. Treat null/undefined as enabled
-        // (a wallet row only exists for a bucket the user holds balance in).
+        // enabled is boolean | null; a wallet row only exists for a bucket the user holds, so null means enabled.
         enabled: w.enabled ?? true,
       }))
   }, [walletsData?.items])
 
-  // Effective filters = ephemeral (type/dates) + URL-derived bucketId. The
-  // URL wins for `bucketId` so the page always matches the shareable URL.
   const effectiveFilters: TransactionFiltersType = {
     ...transactionFilters,
     bucketId,
@@ -101,10 +78,7 @@ export function UserPointsPage({
   )
 
   const transactions = transactionsData?.transactions ?? []
-  // Whether the user has any active filter applied (ephemeral type/date/app
-  // filters OR the URL-owned bucketId). Used to keep the transaction card
-  // visible when a filter returns 0 results so the empty-state + Clear button
-  // remain reachable instead of stranding the user.
+  // Keeps the transaction card mounted on empty filtered results so the empty state + Clear stay reachable.
   const hasActiveFilters = Boolean(
     effectiveFilters.transactionType ||
     effectiveFilters.startTime ||
@@ -117,8 +91,6 @@ export function UserPointsPage({
     !transactionsLoading && transactions.length >= requestedPageSize && !reachedLimit
 
   function handleFiltersChange(filters: TransactionFiltersType) {
-    // `bucketId` is URL-owned; strip it before storing ephemeral filters so
-    // the URL remains the single source of truth for the bucket dimension.
     const ephemeral: TransactionFiltersType = {
       transactionType: filters.transactionType,
       startTime: filters.startTime,
@@ -127,7 +99,6 @@ export function UserPointsPage({
     }
     setTransactionFilters(ephemeral)
     setLoadedPages(1)
-    // Mirror the shareable bucket dimension back to the URL.
     onBucketIdChange?.(filters.bucketId)
   }
 
@@ -139,7 +110,6 @@ export function UserPointsPage({
 
   return (
     <div className="space-y-6" data-testid="user-points-page">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">{m['points.user_points_page_title']()}</h1>
       </div>
@@ -150,9 +120,7 @@ export function UserPointsPage({
           data-testid="points-purchase-inline-block"
         >
           <div className="text-sm font-medium">{m['points.purchase_points_cta']()}</div>
-          {/* TODO: add quick-pack chips (one_time packs) that deep-link to
-              the purchase page with a preselected price once the preselect
-              interaction is finalized. */}
+          {/* TODO: quick-pack chips deep-linking with a preselected price, pending preselect interaction design. */}
           <Button asChild size="sm" data-testid="points-purchase-cta">
             <Link to="/$realmId/user/purchase-points" params={{ realmId }}>
               {m['points.purchase_points_cta']()}
@@ -161,7 +129,6 @@ export function UserPointsPage({
         </div>
       )}
 
-      {/* Cross-bucket total bar — only when the user holds >= 2 buckets */}
       {showTotalBar && (
         <div
           className="flex items-center justify-between border-t border-border py-4"
@@ -172,7 +139,6 @@ export function UserPointsPage({
         </div>
       )}
 
-      {/* Bucket card stack / empty state */}
       {walletsLoading ? (
         <div className="space-y-4">
           <PointsUsageDashboard
@@ -188,7 +154,6 @@ export function UserPointsPage({
                 freePeriodic: 0,
                 granted: 0,
               },
-              // Loading skeleton — pool-only defaults (no quota windows yet).
               quotaWindows: undefined,
               spendableFromQuota: undefined,
               spendableFromPool: undefined,
@@ -209,7 +174,6 @@ export function UserPointsPage({
                 freePeriodic: 0,
                 granted: 0,
               },
-              // Loading skeleton — pool-only defaults (no quota windows yet).
               quotaWindows: undefined,
               spendableFromQuota: undefined,
               spendableFromPool: undefined,

@@ -1,15 +1,7 @@
-// =============================================================================
-// Refund Incremental Revocation Scenario Tests
-// =============================================================================
-//
-// Multi-partial-refund semantics for one-time (topup) purchases:
-// - points revocation is PER-REFUND (incremental), idempotent per provider
-//   refund id, capped at the remaining balance, and the cumulative
-//   full-refund gate sweeps all remaining points.
-// - the permanent payment-source role is revoked only when the cumulative
-//   refund reaches 100% of the original payment; any partial refund keeps
-//   the role, and dispute events never revoke it.
-// =============================================================================
+// Per-refund incremental points revocation (idempotent per provider refund id,
+// capped at remaining balance) + cumulative-full-refund gate for the permanent
+// payment-source role (partial refunds keep it; disputes never revoke it) +
+// fail-loud contracts.
 
 #[cfg(test)]
 mod tests {
@@ -36,11 +28,6 @@ mod tests {
     use test_context::test_context;
     use uuid::Uuid;
 
-    // =========================================================================
-    // Local helpers
-    // =========================================================================
-
-    /// Count `user_roles` rows with `source='manual'` for a role.
     async fn count_manual_roles_for_role(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -57,9 +44,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Build a Stripe `charge.dispute.created` event whose charge carries no
-    /// subscription-mappable metadata — the one-time-purchase situation. The
-    /// handler must log + ignore it (no role revocation, no points change).
     fn build_stripe_dispute_created_unmapped(
         event_id: &str,
         realm_id: &str,
@@ -90,9 +74,6 @@ mod tests {
         })
     }
 
-    /// Build a Creem `dispute.created` event referencing a subscription that
-    /// does not exist locally. The handler must answer 400 (dispute handling
-    /// is subscription-only today).
     fn build_creem_dispute_unresolvable(event_id: &str) -> serde_json::Value {
         let unknown_subscription = format!("sub_unknown_{}", Uuid::now_v7());
         json!({
@@ -115,9 +96,6 @@ mod tests {
         })
     }
 
-    /// Build a `charge.refunded` Stripe topup event WITHOUT the `refunds`
-    /// list. The topup branch must fail loud (400) rather than silently
-    /// revoking from the cumulative `amount_refunded`.
     fn build_stripe_charge_refunded_topup_without_refunds(
         event_id: &str,
         realm_id: &str,
@@ -143,9 +121,7 @@ mod tests {
         event
     }
 
-    // =========================================================================
     // Per-refund incremental points revocation
-    // =========================================================================
 
     /// Stripe anchor: a payment of 1000 grants 10000 points; refunds of 300
     /// + 200 must revoke 3000 + 2000 (per-refund increments), NOT 3000 + 5000
@@ -183,7 +159,6 @@ mod tests {
         )
         .await;
 
-        // First refund: 300 of 1000 (amount_refunded = 300 cumulative).
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -207,8 +182,6 @@ mod tests {
             "wallet topup balance after first refund"
         );
 
-        // Second refund: 200 of 1000, amount_refunded is now the CUMULATIVE
-        // 500. Only the 200 increment may be revoked this time.
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -266,8 +239,6 @@ mod tests {
             &[],
         )
         .await;
-        // The stored reference of a FULFILLED hosted/PaymentIntent one-time
-        // attempt is the PaymentIntent id, not the charge id.
         let payment_intent_id = format!("pi_ri_dash_{}", Uuid::now_v7());
         let charge_id = format!("ch_ri_dash_{}", Uuid::now_v7());
         let attempt_id = create_stripe_succeeded_attempt(
@@ -284,7 +255,6 @@ mod tests {
         )
         .await;
 
-        // Dashboard-style refund: no refundType marker, charge names its PI.
         let event = build_stripe_charge_refunded_dashboard_event(
             &generate_test_event_id(),
             &realm_id,
@@ -404,8 +374,6 @@ mod tests {
         )
         .await;
 
-        // A registration-bonus ledger from another source must survive the
-        // refund revocation untouched.
         let other_ledger_id = create_credit_ledger_entry_v2(
             ctx,
             user_id,
@@ -434,8 +402,6 @@ mod tests {
             send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
         assert_webhook_success(&response);
 
-        // Proportional target is 5000 but only 4000 remain: revoke the
-        // remainder, never below zero, and never touch consumed points.
         let ledger = get_ledger_by_id(ctx, ledger_id).await;
         assert_eq!(
             ledger.revoked_amount, 4000,
@@ -509,7 +475,6 @@ mod tests {
         let refund_id_r1 = format!("re_ri_s3a_{}", Uuid::now_v7());
         let refund_id_r2 = format!("re_ri_s3b_{}", Uuid::now_v7());
 
-        // Refund 1 (R1, 300) and refund 2 (R2, 200) — the anchor flow.
         let event1_id = generate_test_event_id();
         let event = build_stripe_charge_refunded_topup_event(
             &event1_id,
@@ -542,7 +507,6 @@ mod tests {
         let ledger = get_ledger_by_id(ctx, ledger_id).await;
         assert_eq!(ledger.revoked_amount, 5000, "anchor state: 3000 + 2000");
 
-        // (a) Re-push the exact same event id: dropped at payment_event dedup.
         let event = build_stripe_charge_refunded_topup_event(
             &event1_id,
             &realm_id,
@@ -557,8 +521,6 @@ mod tests {
             send_stripe_webhook_with_signature(&app, &realm_id, event, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // (b) Same refund id R1 under a NEW event id: passes event dedup, is
-        // dropped by the payment_refunds unique-refund-id insert.
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -623,7 +585,6 @@ mod tests {
         )
         .await;
 
-        // 30% first: revoke 3000, remaining 7000.
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -641,7 +602,6 @@ mod tests {
         let ledger = get_ledger_by_id(ctx, ledger_id).await;
         assert_eq!(ledger.revoked_amount, 3000);
 
-        // Push cumulative to 100%: refund 700 (amount_refunded = 1000).
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -670,9 +630,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Cumulative-full-refund gate for role revocation
-    // =========================================================================
 
     /// A partial refund (300 of 1000) revokes
     /// its proportional 3000 points but KEEPS the permanent payment-source
@@ -802,7 +760,6 @@ mod tests {
         seed_payment_role_grant(ctx, &realm_id, user_id, role_id, attempt_id).await;
         seed_manual_role_grant(ctx, &realm_id, user_id, role_id).await;
 
-        // 60% first: points revoked proportionally, role retained.
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -825,7 +782,6 @@ mod tests {
             "60% cumulative keeps the role"
         );
 
-        // Push to 100%: remaining points swept + payment role revoked.
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -985,7 +941,6 @@ mod tests {
         .await;
         seed_payment_role_grant(ctx, &realm_id, user_id, role_id, attempt_id).await;
 
-        // Full refund 1000/1000 in a single event: gate opens, points swept.
         let refund_id = format!("re_ri_rp4_{}", Uuid::now_v7());
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
@@ -1009,9 +964,6 @@ mod tests {
             "first delivery revoked the payment-source role"
         );
 
-        // Simulate the missed revocation: the best-effort role revoke after
-        // the refund transaction committed failed transiently, leaving the
-        // grant in place (re-seeded here as the state that failure leaves).
         seed_payment_role_grant(ctx, &realm_id, user_id, role_id, attempt_id).await;
         assert_eq!(
             count_payment_roles_by_source_id(ctx, user_id, &attempt_id.to_string()).await,
@@ -1019,8 +971,6 @@ mod tests {
             "precondition: the role is back as if the first revoke never landed"
         );
 
-        // Re-push the SAME refund id under a NEW event id — Stripe's
-        // re-delivery shape for a retried/displaced event.
         let event = build_stripe_charge_refunded_topup_event(
             &generate_test_event_id(),
             &realm_id,
@@ -1109,10 +1059,6 @@ mod tests {
         .await;
         seed_payment_role_grant(ctx, &realm_id, user_id, role_id, attempt_id).await;
 
-        // Fault injection: every DELETE of this attempt's payment-role rows
-        // raises, so the role revoke inside the refund handler fails while
-        // the points clawback (a separate, already-committed transaction)
-        // has succeeded — exactly the partial-failure window of P1-1.
         sqlx::query(
             r#"CREATE OR REPLACE FUNCTION ri_rp5_block_role_revoke() RETURNS trigger AS $$
                BEGIN
@@ -1123,7 +1069,6 @@ mod tests {
         .execute(&ctx._app_state.pool)
         .await
         .unwrap();
-        // (a Uuid, inlined — CREATE TRIGGER's WHEN clause takes no bind params)
         sqlx::query(&format!(
             r#"CREATE TRIGGER ri_rp5_block_revoke BEFORE DELETE ON user_roles
                FOR EACH ROW
@@ -1134,8 +1079,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Full refund 1000/1000: the gate opens, points are swept, but the
-        // role revoke fails → the handler must fail the delivery.
         let event_id = generate_test_event_id();
         let refund_id = format!("re_ri_rp5_{}", Uuid::now_v7());
         let event = build_stripe_charge_refunded_topup_event(
@@ -1169,7 +1112,6 @@ mod tests {
             "a role-revoke failure must NOT mark the event processed — the redelivery / retry-sweep channel stays open"
         );
 
-        // The transient fault clears; Stripe re-delivers the SAME event id.
         sqlx::query("DROP TRIGGER ri_rp5_block_revoke ON user_roles")
             .execute(&ctx._app_state.pool)
             .await
@@ -1363,9 +1305,7 @@ mod tests {
         assert_eq!(ledger.revoked_amount, 0);
     }
 
-    // =========================================================================
     // Fail-loud contract
-    // =========================================================================
 
     /// Fail-loud: a Stripe topup `charge.refunded` payload without
     /// the `refunds` list must be rejected with 400 instead of silently
@@ -1435,7 +1375,6 @@ mod tests {
         let user_id = create_test_user(ctx, &realm_a, "ri-sfr-a@test.com").await;
         ctx.with_creem_config(&realm_a, None, None, None).await;
 
-        // Realm B owns the subscription; the refund is delivered to realm A.
         let realm_b = format!("ri-sfr-b-{}", Uuid::now_v7().simple());
         sqlx::query("INSERT INTO realm (id, name) VALUES ($1, 'ri-sfr-realm-b')")
             .bind(&realm_b)
@@ -1473,9 +1412,6 @@ mod tests {
         .await
         .unwrap();
 
-        // The refund pre-branch resolves the originating attempt by
-        // payment_id unconditionally (fail-loud 400 without a snapshot), so
-        // seed an attempt in realm A owned by the payload user.
         let payment_id = format!("payment_ri_sfr_{}", Uuid::now_v7().simple());
         sqlx::query(
             "INSERT INTO payment_attempts
@@ -1524,7 +1460,6 @@ mod tests {
             "a refund signed for realm A must not cancel realm B's subscription"
         );
 
-        // Realm B's subscription must be untouched (old code: silently canceled).
         let status: String = sqlx::query_scalar(
             "SELECT status FROM subscription WHERE external_subscription_id = $1 AND payment_provider = 'creem'",
         )

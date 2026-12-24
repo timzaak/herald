@@ -41,7 +41,6 @@ impl std::fmt::Display for AuthError {
     }
 }
 
-// Implement From<CoreError> for AuthError
 impl From<herald_core::domain::common::entities::app_errors::CoreError> for AuthError {
     fn from(err: herald_core::domain::common::entities::app_errors::CoreError) -> Self {
         match &err {

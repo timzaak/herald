@@ -25,8 +25,7 @@ use herald_api_base::application::http::auth::util::{
 };
 use sha2::{Digest, Sha256};
 
-/// Reproduce `normalize_email` (trim + ASCII lowercase) so the injected key
-/// matches the production key derivation exactly.
+/// Matches the production `normalize_email` derivation exactly.
 fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
@@ -49,12 +48,8 @@ pub fn otp_attempts_cache_key(realm_id: &str, email: &str) -> String {
     format!("emailotp:attempts:{realm_id}:{digest}")
 }
 
-/// Reproduce `StoredOtp` (JSON in Redis). Field names must match the
-/// production `#[derive(Serialize, Deserialize)] struct StoredOtp`. The `code`
-/// is the sha256 hex digest of the OTP code (mirrors production
-/// `hash_otp_code` — the verify path compares digests). `expires_at_ms` is the
-/// absolute expiry the verify path needs to restore a claimed-but-mismatched
-/// code with its original remaining TTL.
+/// Field names must match the production `StoredOtp`; `code` is the sha256
+/// digest (the verify path compares digests).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredOtp {
     code: String,
@@ -69,16 +64,9 @@ fn now_epoch_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// Inject a *known* OTP code into Redis so a subsequent `verify` request can be
-/// asserted deterministically.
-///
-/// Writes the same Redis key + JSON shape the production `send` handler writes
-/// (`code` carries the sha256 digest, mirroring production `hash_otp_code`), so
-/// the production `verify` handler will read it back and compare digests with
-/// constant-time equality. `attempts` seeds the SEPARATE INCR counter key
-/// (production keeps the count outside the code JSON) — 0 leaves no counter,
-/// matching a fresh send. `ttl_secs` should be `OTP_CODE_TTL_SECONDS` in
-/// normal cases; tests that need an "expired" key pass a tiny TTL and sleep.
+/// Writes the exact key + JSON shape the production `send` handler writes.
+/// `attempts` seeds the separate INCR counter key (0 leaves no counter,
+/// matching a fresh send); an "expired" key test passes a tiny TTL and sleeps.
 pub async fn inject_otp_code(
     ctx: &TestContext,
     realm_id: &str,
@@ -113,9 +101,7 @@ pub async fn inject_otp_code(
     }
 }
 
-/// Read back the attempt counter for an email (or `None` if the key is absent
-/// — no failed verify yet, or the code was consumed/invalidated, which deletes
-/// the counter).
+/// `None` = no failed verify yet, or the code was consumed (deletes the counter).
 pub async fn read_otp_attempts(ctx: &TestContext, realm_id: &str, email: &str) -> Option<i64> {
     let key = otp_attempts_cache_key(realm_id, email);
     let conn = &ctx._app_state.cache;
@@ -125,34 +111,24 @@ pub async fn read_otp_attempts(ctx: &TestContext, realm_id: &str, email: &str) -
         .and_then(|v| v.parse().ok())
 }
 
-/// Read back the stored OTP code JSON for an email (or `None` if no code is
-/// stored). This is the key the production `send` handler writes and `verify`
-/// consumes — unlike the attempt counter, a successful send leaves it
-/// present, so absence-proofs of "no code was issued" must assert on this
-/// key, not on the counter.
+/// Absence-proofs of "no code was issued" must assert on this key, not the
+/// counter (a successful send leaves the code key present).
 pub async fn read_otp_code(ctx: &TestContext, realm_id: &str, email: &str) -> Option<String> {
     let key = otp_cache_key(realm_id, email);
     let conn = &ctx._app_state.cache;
     conn.get(&key).await.expect("failed to read OTP code key")
 }
 
-/// Delete the stored OTP key for an email (test cleanup / explicit invalidation).
 pub async fn delete_otp_code(ctx: &TestContext, realm_id: &str, email: &str) {
     let key = otp_cache_key(realm_id, email);
     let conn = &ctx._app_state.cache;
     conn.del(&key).await.expect("failed to delete OTP key");
 }
 
-// Email verification-code helpers (`email_verification_code` table flows:
-// register/verify_email, signup, change_email, reset_password). The debug-echo
-// key derivation is imported from production itself
-// (`herald_api_base::email_code_debug_key`) so it cannot drift. The DB row
-// stores only the sha256 digest, so suites that need the issued
-// raw code read the non-production debug echo instead of the table.
+// The debug-echo derivation is imported from production so it cannot drift;
+// the DB row stores only the sha256 digest, so suites needing the raw code
+// read the non-production debug echo instead.
 
-/// Read the raw verification code issued for an (realm, type, email) from the
-/// non-production debug echo (production never writes it). `None` = no code
-/// was issued / the echo expired with the code's TTL.
 pub async fn read_email_code_debug_echo(
     app_state: &std::sync::Arc<herald_api_base::application::http::state::AppState>,
     realm_id: &str,
@@ -166,16 +142,12 @@ pub async fn read_email_code_debug_echo(
         .expect("failed to read email code debug echo")
 }
 
-// SMS OTP test helpers (phone login). Key derivations MUST stay mechanically
-// in sync with production (`sms_otp.rs` / `user_phone.rs` / admin `phone.rs`).
 // The SMS channel fails loud when unconfigured (no email-style silent no-op),
 // so send scenarios must seed channel rows pointing at a wiremock server.
 
-/// Deterministic digits-only CN mobile, bare 11-digit national form (wrap
-/// with `+86` for E.164). The pid in the time bucket matters: nextest runs
-/// each test in its own process, so the per-process SEQ restarts at 0 —
-/// without it two parallel tests can mint the same number and their
-/// shared-Redis OTP keys cross-talk.
+/// Bare 11-digit national form (wrap with `+86` for E.164). The pid in the
+/// bucket matters: nextest's per-process SEQ restarts at 0, so two parallel
+/// tests could otherwise mint the same number and cross-talk in shared Redis.
 pub fn unique_cn_phone(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -189,7 +161,6 @@ pub fn unique_cn_phone(prefix: &str) -> String {
     format!("{prefix}{:04}{:04}", bucket, n % 10_000)
 }
 
-/// sha256 hex digest of the E.164 phone (production `phone_digest`).
 fn sms_phone_digest(e164: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(e164.as_bytes());
@@ -231,11 +202,8 @@ pub fn sms_admin_rebind_key(realm_id: &str, user_id: uuid::Uuid) -> String {
     format!("smsotp:adminrebind:{realm_id}:{user_id}")
 }
 
-/// Raw code mirrored by the non-production debug companion key of the admin
-/// rebind pending record (`{pending_key}:debug`, written by the rebind send
-/// handler; production never writes it). This is how tests recover the
-/// production-generated code — the stored record itself carries only the
-/// digest.
+/// Raw code from the debug companion key (`{pending_key}:debug`); the stored
+/// record carries only the digest.
 pub async fn read_sms_admin_rebind_code(
     ctx: &TestContext,
     realm_id: &str,
@@ -291,8 +259,8 @@ pub async fn inject_sms_bind_code(
     .await;
 }
 
-/// Shared writer matching production `store_sms_otp_code` semantics
-/// (`expires_at_ms` is NOT optional in the SMS family).
+/// Matches production `store_sms_otp_code` semantics (`expires_at_ms` is NOT
+/// optional in the SMS family).
 async fn inject_sms_code_at_key(
     ctx: &TestContext,
     key: &str,
@@ -329,7 +297,7 @@ async fn inject_sms_code_at_key(
     }
 }
 
-/// `None` = no code stored — the key for "no code was issued" absence proofs.
+/// The key for "no code was issued" absence proofs.
 pub async fn read_sms_otp_code(ctx: &TestContext, realm_id: &str, e164: &str) -> Option<String> {
     let conn = &ctx._app_state.cache;
     conn.get(&sms_otp_cache_key(realm_id, e164))
@@ -395,8 +363,7 @@ pub async fn seed_phone_login_config(pool: &sqlx::PgPool, realm_id: &str, enable
     .expect("failed to seed phone_login config");
 }
 
-/// Mirrored from `security_constants`; drift breaks the scenario assertions
-/// (the pin test in `herald-domain` is the anchor).
+/// Mirrored from `security_constants`; drift breaks the scenario assertions.
 pub const SMS_OTP_MAX_ATTEMPTS: i64 = 5;
 pub const SMS_OTP_CODE_TTL_SECONDS: u64 = 300;
 

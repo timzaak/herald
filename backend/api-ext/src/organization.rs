@@ -1,10 +1,3 @@
-// Organization API for Third-Party Integration
-//
-// App backends manage Herald-hosted organizations (mapped to their own
-// workspace/team groupings via external_id) with a Client-App-bound API key.
-// Every operation is scoped to (realm, bound client_app_id); out-of-scope
-// organizations answer 404 uniformly so existence is never probed.
-
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
@@ -300,9 +293,7 @@ fn parse_page(page: Option<u64>, page_size: Option<u64>) -> Result<(u64, u64), R
             ));
         }
     };
-    // The repository binds OFFSET as i64; a page whose offset would overflow
-    // the multiplication or the i64 range must fail validation here instead
-    // of surfacing later as a database error.
+    // Overflowing offsets must fail validation here, not as a DB error later.
     if page
         .saturating_sub(1)
         .checked_mul(page_size)

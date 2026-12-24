@@ -14,9 +14,7 @@ use herald_core::domain::authentication::Identity;
 use herald_core::domain::authorization::permission_service::PermissionService;
 use uuid::Uuid;
 
-/// Record a failed role-permission grant/revoke (audit.md requires failed
-/// writes to be audited alongside successes). Best-effort, like the success
-/// paths above.
+/// Failed writes are audited alongside successes (audit.md); best-effort.
 async fn record_role_permission_failure(
     state: &AppState,
     identity: &Identity,
@@ -66,9 +64,8 @@ pub async fn assign_permission_to_role(
     let admin = AdminIdentity::require_in_realm(identity.clone(), &realm_id, "role permissions")?;
     admin.require_permission(&state, "roles", "manage").await?;
 
-    // role_id and permission_id are client-supplied primary keys: both must
-    // belong to the path realm before any write, otherwise a realm admin could
-    // tamper with another realm's RBAC rows.
+    // Both ids are client-supplied PKs: they must belong to the path realm
+    // before any write, else a realm admin could tamper with another realm's RBAC rows.
     let role_exists: Option<(bool,)> =
         sqlx::query_as("SELECT is_builtin FROM roles WHERE id = $1 AND realm_id = $2")
             .bind(role_id)
@@ -117,9 +114,7 @@ pub async fn assign_permission_to_role(
         return Err(ApiError::not_found("Permission not found"));
     };
 
-    // Grantor self-hold (permissions.md §4.1): custom permissions skip
-    // self-hold when the caller holds permissions.manage — same shared
-    // guard as the role-policy and direct-grant surfaces.
+    // Grantor self-hold (§4.1): custom permissions skip under permissions.manage.
     crate::admin::middleware::require_grantor_self_hold(&state, &admin, &resource, &action).await?;
 
     sqlx::query(
@@ -161,13 +156,11 @@ pub async fn assign_permission_to_role(
         ApiError::internal("Failed to sync role policy")
     })?;
 
-    // Invalidate permission cache so the new policy takes effect
     let _ = state
         .permission_checker
         .invalidate_role_policy_cache(&realm_id, &role_id.to_string())
         .await;
 
-    // Record audit event (failure does not fail the operation)
     if let Err(e) = state
         .audit_event_repository
         .create(NewAuditEvent {
@@ -244,10 +237,8 @@ pub async fn remove_permission_from_role(
         return Err(ApiError::not_found("Role not found"));
     }
 
-    // permission_id is likewise client-supplied: load it realm-scoped BEFORE
-    // any write, so a foreign realm's permission id can neither steer the
-    // builtin guard nor the policy sync, and a non-existent id 404s instead
-    // of silently succeeding.
+    // permission_id is likewise client-supplied: load it realm-scoped BEFORE any
+    // write so a foreign id can neither steer the guards nor the policy sync.
     let permission: Option<(String, String, bool)> = sqlx::query_as(
         "SELECT resource, action, is_builtin FROM permissions WHERE id = $1 AND realm_id = $2",
     )
@@ -317,8 +308,7 @@ pub async fn remove_permission_from_role(
             ApiError::internal("Failed to remove permission")
         })?;
 
-    // Sync removal to role_policies. The (resource, action) pair was loaded
-    // realm-scoped above, so the sync cannot be steered by a foreign row.
+    // Sync removal to role_policies using the realm-scoped (resource, action) pair.
     sqlx::query("DELETE FROM role_policies WHERE role_id = $1 AND resource = $2 AND action = $3")
         .bind(role_id)
         .bind(&perm_resource)
@@ -330,7 +320,6 @@ pub async fn remove_permission_from_role(
             ApiError::internal("Failed to sync role policy")
         })?;
 
-    // Invalidate permission cache so the removal takes effect
     let _ = state
         .permission_checker
         .invalidate_role_policy_cache(&realm_id, &role_id.to_string())

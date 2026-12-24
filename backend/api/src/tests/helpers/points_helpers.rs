@@ -23,20 +23,9 @@ async fn ensure_test_user_exists(ctx: &SchemaTestContext, user_id: Uuid, realm_i
     .expect("Failed to ensure user exists");
 }
 
-/// Ensure a single legacy `credit_buckets` row exists for `realm_id` and return
-/// its id.
-/// `points_wallets.bucket_id`, `points_transactions.bucket_id` and
-/// `points_credit_ledger.bucket_id` are NOT NULL. Legacy scenario tests
-/// predate the Bucket model and never create a
-/// bucket; without one every legacy INSERT into these tables violates the NOT
-/// NULL constraint. This helper materializes a deterministic, realm-scoped
-/// legacy bucket (`bucket_key = "legacy-<hash>"`, `enabled = true`) once per
-/// realm and reuses it on subsequent calls. The bucket is shared by all legacy
-/// wallets / ledgers / transactions in that realm, mirroring the pre-bucket
-/// single-pool semantics these tests were written against. Registration-bonus
-/// grants are routed via `RealmRegistration` distribution rules (configured
-/// separately, e.g. via `realm_default_configs` + the register endpoint); this
-/// helper only ensures a bucket row exists to satisfy NOT NULL constraints.
+/// Single legacy bucket per realm, shared by all legacy wallets/ledgers/txns
+/// (pre-bucket single-pool semantics); satisfies the NOT NULL `bucket_id`
+/// columns on those tables. Registration-bonus routing is separate.
 pub async fn ensure_test_bucket_for_realm(pool: &sqlx::PgPool, realm_id: &str) -> Uuid {
     use sqlx::Row;
 
@@ -70,12 +59,9 @@ pub async fn ensure_test_bucket_for_realm(pool: &sqlx::PgPool, realm_id: &str) -
         .expect("Failed to fetch legacy credit bucket");
     let bucket_id: Uuid = row.get("id");
 
-    // Legacy consume paths resolve coverage from `credit_bucket_client_apps`
-    // (production behavior: no default-bucket merging). Legacy scenario tests
-    // were written against a single shared pool per realm, so attach every
-    // existing client app in this realm to the legacy bucket. Idempotent:
-    // client apps created later are attached at their own creation site (see
-    // `attach_client_app_to_legacy_bucket`).
+    // Consume coverage resolves from `credit_bucket_client_apps` (no
+    // default-bucket merging), so attach every existing client app in the
+    // realm. Idempotent; later-created apps attach at their own site.
     sqlx::query(
         r#"INSERT INTO credit_bucket_client_apps
              (bucket_id, client_app_id, realm_id, created_at)
@@ -93,15 +79,9 @@ pub async fn ensure_test_bucket_for_realm(pool: &sqlx::PgPool, realm_id: &str) -
     bucket_id
 }
 
-/// Seed a `subscription_renewal` quota rule owned by `mapping_id` so a renewal
-/// grant (`handle_subscription_paid(is_renewal=true)` → `CurrentOwnerRules`)
-/// fires. After the distribution-rules refactor, the bare mapping seeders
-/// (`setup_test_entitlement_mapping_for_webhook`, `setup_test_plan_config*`)
-/// create NO distribution rule; the renewal trigger reads CURRENT rules at
-/// grant time, so this rule must exist first. `limit` becomes the single
-/// period window's limit (the analog of the legacy `points_per_period`).
-/// The rule targets the realm's legacy test bucket (`ensure_test_bucket_for_realm`)
-/// so quota-entitlement counters that filter on that bucket observe the grant.
+/// Bare mapping seeders create NO distribution rule and the renewal trigger
+/// reads CURRENT rules at grant time, so this rule must exist first. `limit`
+/// is the single period window's limit; targets the realm's legacy bucket.
 pub async fn seed_subscription_renewal_rule(
     pool: &sqlx::PgPool,
     realm_id: &str,
@@ -128,18 +108,8 @@ pub async fn seed_subscription_renewal_rule(
     .expect("Failed to seed subscription_renewal quota rule");
 }
 
-/// Seed the realm's `RealmRegistration`-owned rule set: one `registration`
-/// fixed rule (the initial bonus, a one-time ledger grant) and one
-/// `free_periodic_grant` quota rule (the rolling-window periodic grant).
-///
-/// This is the distribution-rules replacement for the legacy
-/// `realm_default_configs` row: a registration event (`handle_user_registration`)
-/// selects BOTH rule families atomically. `registration_bonus` becomes the fixed
-/// rule's `points_amount`; the periodic grant is a quota rule whose single
-/// window has `limit = free_periodic_amount` over `window_seconds`. Set
-/// `free_periodic_amount = 0` (or pass `None`) to seed only the registration
-/// rule (the periodic-disabled case). Both rules target the realm's legacy test
-/// bucket (`ensure_test_bucket_for_realm`).
+/// `RealmRegistration` rule pair a registration event selects atomically;
+/// `None`/0 bonus seeds only the fixed rule (CHECK requires amount > 0).
 pub async fn seed_realm_registration_rules(
     pool: &sqlx::PgPool,
     realm_id: &str,
@@ -150,9 +120,7 @@ pub async fn seed_realm_registration_rules(
 ) {
     let bucket_id = ensure_test_bucket_for_realm(pool, realm_id).await;
 
-    // Registration bonus — fixed rule, one-time grant. Skipped when the bonus
-    // is <= 0 (the fixed-rule CHECK requires points_amount > 0; a realm with no
-    // registration bonus simply has no registration rule).
+    // Skipped when the bonus is <= 0 (CHECK requires points_amount > 0).
     if registration_bonus > 0 {
         let reg_rule_id = uuid::Uuid::now_v7();
         sqlx::query(
@@ -195,11 +163,8 @@ pub async fn seed_realm_registration_rules(
     }
 }
 
-/// Attach a client app to this realm's legacy credit bucket (no-op if the
-/// legacy bucket has not been materialized yet).
-/// Legacy scenario tests create client apps ad-hoc via several helpers; each
-/// such helper should call this so the consume-path coverage resolution
-/// includes the new client app.
+/// No-op if the legacy bucket has not been materialized yet; each client-app
+/// helper should call this so consume-path coverage resolution sees it.
 pub async fn attach_client_app_to_legacy_bucket(
     pool: &sqlx::PgPool,
     realm_id: &str,
@@ -226,9 +191,7 @@ pub async fn attach_client_app_to_legacy_bucket(
     .expect("Failed to attach client app to legacy credit bucket");
 }
 
-/// Create a points wallet for a user
-/// Also ensures the user exists in the account table (needed by grant_points_atomic).
-/// Returns the wallet_id
+/// Also ensures the user row exists (needed by grant_points_atomic).
 pub async fn create_points_wallet(
     ctx: &mut SchemaTestContext,
     user_id: Uuid,
@@ -239,10 +202,8 @@ pub async fn create_points_wallet(
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, realm_id).await;
     let wallet_id = Uuid::now_v7();
 
-    // The 5 per-type balance columns and the
-    // `total_balance` GENERATED column were dropped from `points_wallets`;
-    // available balance is derived from `points_credit_ledger`. This INSERT
-    // therefore seeds only the retained lifetime-analytics columns.
+    // Wallets carry no stored balance columns; only lifetime-analytics
+    // columns are seeded.
     sqlx::query(
         "INSERT INTO points_wallets (id, user_id, realm_id, bucket_id, total_topup_granted, total_subscription_granted, total_recharged, total_consumed, status, created_at, updated_at)
          VALUES ($1, $2, $3, $4, 0, 0, 0, 0, 'active', NOW(), NOW())
@@ -256,8 +217,7 @@ pub async fn create_points_wallet(
     .await
     .expect("Failed to create points wallet");
 
-    // Re-read in case a wallet already existed for this (realm, user, bucket)
-    // pool and our minted id collided with the unique row.
+    // Re-read in case the unique (realm, user, bucket) row pre-existed.
     let row = sqlx::query(
         "SELECT id FROM points_wallets WHERE realm_id = $1 AND user_id = $2 AND bucket_id = $3",
     )
@@ -271,9 +231,7 @@ pub async fn create_points_wallet(
     existing
 }
 
-/// Create a user, ensure the legacy test wallet exists, and return
-/// `(user_id, bucket_id)`. New quota-window scenario tests use this to avoid
-/// repeating setup boilerplate in every case.
+/// Returns `(user_id, bucket_id)` for quota-window scenario tests.
 pub async fn create_user_wallet_and_bucket_for_test(
     ctx: &mut SchemaTestContext,
     realm_id: &str,
@@ -290,13 +248,8 @@ pub async fn create_user_wallet_and_bucket_for_test(
     (user_id, bucket_id)
 }
 
-/// Create a points wallet with initial balance
-/// `points_wallets` no longer holds Stored per-type
-/// balances; available balance is derived from `points_credit_ledger`. To keep
-/// this helper's contract ("after this returns, the wallet shows
-/// `topup_balance` of topup credit and `subscription_balance` of subscription
-/// credit") we seed ledger rows of the requested amounts. Lifetime analytics
-/// columns are bumped to mirror the legacy behavior.
+/// Wallets have no stored balances; ledger rows of the requested amounts make
+/// the derived balances match the helper's contract.
 pub async fn create_points_wallet_with_balance(
     ctx: &mut SchemaTestContext,
     user_id: Uuid,
@@ -371,15 +324,8 @@ pub async fn create_points_wallet_with_balance(
     existing
 }
 
-/// Get points wallet by user ID
-/// Returns (wallet_id, balance, topup_balance, subscription_balance).
-/// The balance figures are DERIVED from
-/// `points_credit_ledger` (same predicate as consumption) — the wallet row no
-/// longer carries Stored per-type balances. The grouping matches the legacy
-/// meaning: `topup` = topup + registration + free_periodic credit types.
-/// Subscription balance is sourced from the window-quota model
-/// (`points_quota_entitlements` + `points_transactions` window aggregation),
-/// not from ledger rows.
+/// Balances are DERIVED (ledger predicate + quota-window model), matching the
+/// legacy grouping: `topup` = topup + registration + free_periodic.
 pub async fn get_points_wallet_by_user(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -435,12 +381,8 @@ pub async fn get_points_wallet_by_user(
     ))
 }
 
-/// Get points wallet balance
-/// Returns (total, topup, subscription). The balance
-/// figures are DERIVED from `points_credit_ledger` using the same predicate as
-/// consumption — `points_wallets` no longer carries Stored per-type balances.
-/// Subscription balance is sourced from the window-quota model
-/// (`points_quota_entitlements` + `points_transactions` window aggregation).
+/// Balances are DERIVED from `points_credit_ledger` (consumption predicate)
+/// plus the quota-window model.
 pub async fn get_points_balance(
     ctx: &SchemaTestContext,
     wallet_id: Uuid,
@@ -492,10 +434,8 @@ pub async fn get_points_balance(
     ))
 }
 
-/// Get total credit amount from ledger for a specific credit type.
-/// For window-quota credit types (subscription_credit, free_periodic_credit)
-/// this sums the first-window `limit` from `points_quota_entitlements` instead
-/// of ledger `granted_amount`.
+/// Window-quota credit types sum the first-window `limit` from
+/// `points_quota_entitlements` instead of ledger `granted_amount`.
 pub async fn get_total_credit_by_type(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -522,9 +462,7 @@ pub async fn get_total_credit_by_type(
     .unwrap()
 }
 
-/// Get remaining credit amount from ledger for a specific credit type.
-/// For window-quota credit types this returns `compute_window_available`
-/// instead of summing ledger `remaining_amount`.
+/// Window-quota credit types return `compute_window_available` instead.
 pub async fn get_remaining_credit_by_type(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -573,7 +511,6 @@ pub async fn get_user_transactions(
     .collect()
 }
 
-/// Assert transaction exists for a user
 pub async fn assert_transaction_exists(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -593,7 +530,6 @@ pub async fn assert_transaction_exists(
     );
 }
 
-/// Create a credit ledger entry (user-focused version)
 pub async fn create_credit_ledger_entry_v2(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -625,10 +561,8 @@ pub async fn create_credit_ledger_entry_v2(
     .await
     .expect("Failed to create credit ledger entry");
 
-    // `points_wallets` no longer holds Stored per-type
-    // balances; available balance is derived from `points_credit_ledger`. We
-    // only bump the retained lifetime-analytics columns (topup / subscription
-    // / recharged) so analytics-style assertions still hold.
+    // Only the retained lifetime-analytics columns are bumped (no stored
+    // balances); analytics-style assertions keep holding.
     let (topup_bump, sub_bump) = match credit_type {
         herald_core::domain::points::entities::CreditType::TopupCredit => (amount, 0),
         herald_core::domain::points::entities::CreditType::SubscriptionCredit => (0, amount),
@@ -653,9 +587,7 @@ pub async fn create_credit_ledger_entry_v2(
     ledger_id
 }
 
-/// Resolve the `bucket_id` of the wallet a realm/user's credits live in.
-/// Refund-via-webhook tests need this to seed a `payment_attempts` snapshot
-/// scoped to the same pool (see `create_payment_attempt_snapshot`).
+/// Used to seed `payment_attempts` snapshots scoped to the same pool.
 pub async fn get_wallet_bucket_id(ctx: &SchemaTestContext, realm_id: &str, user_id: Uuid) -> Uuid {
     let row =
         sqlx::query("SELECT bucket_id FROM points_wallets WHERE realm_id = $1 AND user_id = $2")
@@ -668,20 +600,9 @@ pub async fn get_wallet_bucket_id(ctx: &SchemaTestContext, realm_id: &str, user_
     bucket_id
 }
 
-/// Replicate production's rule snapshot (`snapshot_matched_rules_in_tx` in
-/// `backend/infra/src/payment_attempt/postgres_repository.rs`): capture the
-/// mapping's enabled rules whose `trigger_sources` contain `trigger` into
-/// `payment_attempt_point_rules`, keyed `(payment_attempt_id, rule_id)` with
-/// the rule's `bucket_id`. Production `create_payment_attempt` writes this
-/// snapshot atomically at purchase creation; first fulfillment
-/// (`PostgresFulfillmentService::execute_captured_payment_rules`) and the
-/// async-revocation/refund bucket resolution (`captured_bucket_ids`) read it
-/// back. Test setup that creates `payment_attempts` via raw SQL must call this
-/// to materialize the snapshot, otherwise production fulfillment grants 0
-/// points and refund/revocation handlers resolve no bucket. Zero matched
-/// rules (e.g. a pure-entitlement mapping with no points rule) is valid: the
-/// SELECT inserts nothing and the attempt completes a zero-result event,
-/// matching production.
+/// Replicates production's rule snapshot; raw-SQL `payment_attempts` inserts
+/// MUST call this or fulfillment grants 0 points and refund/revocation
+/// handlers resolve no bucket. Zero matched rules is valid (no-op).
 pub async fn snapshot_attempt_rules_for_mapping(
     pool: &sqlx::PgPool,
     payment_attempt_id: Uuid,
@@ -709,32 +630,9 @@ pub async fn snapshot_attempt_rules_for_mapping(
     .expect("Failed to snapshot payment_attempt_point_rules");
 }
 
-/// Create a `payment_attempts` snapshot row so a refund/revocation webhook can
-/// resolve the originating attempt by `provider_reference` (the original
-/// payment id), and resolve the routing `bucket_id` from the captured rule
-/// snapshot (`captured_bucket_ids` → `payment_attempt_point_rules`).
-///
-/// `payment_attempts` no longer carries a `bucket_id` column (removed by the
-/// distribution-rules refactor); the routing bucket now lives in the
-/// `payment_attempt_point_rules` snapshot that production
-/// `create_payment_attempt` writes at purchase creation. Tests that bypass
-/// fulfillment (e.g. grant a ledger directly via `create_credit_ledger_entry_v2`)
-/// must still materialize that snapshot here so `captured_bucket_ids` returns
-/// the pool the original grant targeted. Because such tests do not own a real
-/// mapping/rule, this helper seeds a minimal disabled one-time mapping + an
-/// enabled `topup` rule pointing at `bucket_id` and captures it — the faithful
-/// equivalent of "a one-time grant targeted this bucket".
-///
-/// Note: revocation that keys on `distribution_event.source_id = attempt.id`
-/// (the Creem `handle_refund_created` topup branch and the Stripe
-/// `revoke_topup_source_proportional` path) additionally requires the granted
-/// ledger to be attributed to THIS attempt's id; a directly-seeded ledger with
-/// a different `source_id` will not be revoked. Pair this with
-/// [`seed_attributed_topup_ledger`] using the returned `(attempt_id,
-/// mapping_id, rule_id)` to mirror production fulfillment output.
-///
-/// Returns `(attempt_id, mapping_id, rule_id)` so the caller can build the
-/// rule-attributed grant on top of the same snapshot.
+/// The routing bucket lives in the `payment_attempt_point_rules` snapshot,
+/// materialized here as a minimal disabled mapping + enabled `topup` rule;
+/// revocation additionally requires the ledger attributed to this attempt.
 pub async fn create_payment_attempt_snapshot(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -815,21 +713,9 @@ pub async fn create_payment_attempt_snapshot(
     (attempt_id, mapping_id, rule_id)
 }
 
-/// Seed the rule-attributed `topup_credit` ledger + completed
-/// `points_distribution_events` row that production
-/// `PostgresFulfillmentService::fulfill_one_time_purchase` writes, keyed to
-/// `attempt_id` (`source_id = attempt_id`, `event_key = "payment:{attempt_id}"`,
-/// `trigger = 'topup'`).
-///
-/// A subsequent refund webhook resolves the originating attempt by
-/// `provider_reference` and calls
-/// `revoke_topup_source_proportional(source_id = attempt.id)`, whose query
-/// JOINs `points_distribution_events e ON e.id = l.distribution_event_id`
-/// `WHERE e.source_id = $3 AND l.credit_type = 'topup_credit' AND
-/// l.distribution_rule_id IS NOT NULL`. A raw/unattributed ledger is silently
-/// skipped; this helper mirrors the attributed grant so the revoke actually
-/// finds and revokes the credits. Reuses the snapshot's `mapping_id`/`rule_id`
-/// (see `create_payment_attempt_snapshot`).
+/// Attributed topup ledger + distribution event, exactly what production
+/// one-time fulfillment writes — the revoke JOIN silently skips an
+/// unattributed ledger, so this attribution is required for revoke tests.
 pub async fn seed_attributed_topup_ledger(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -902,15 +788,8 @@ pub async fn seed_attributed_topup_ledger(
     ledger_id
 }
 
-/// Seed a rule-attributed `topup_credit` ledger for an already-existing
-/// payment attempt (created by the caller), mirroring production one-time
-/// fulfillment output. Creates a minimal disabled one-time mapping + an enabled
-/// `topup` fixed rule (the attribution FKs the revoke requires), then the
-/// completed distribution_event keyed `payment:{attempt_id}` and the attributed
-/// ledger. Use when the test already owns the `attempt_id` (e.g. a Stripe
-/// succeeded attempt seeded for a role-revoke assertion); for the common
-/// "grant a refundable topup" setup prefer composing
-/// `create_payment_attempt_snapshot` + `seed_attributed_topup_ledger`.
+/// For a caller-owned attempt (e.g. a Stripe succeeded attempt seeded for a
+/// role-revoke assertion); creates the attribution FKs the revoke requires.
 pub async fn seed_fulfilled_topup_ledger_for_attempt(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -960,29 +839,9 @@ pub async fn seed_fulfilled_topup_ledger_for_attempt(
     .await
 }
 
-/// Seed the rule-attributed `points_quota_entitlements` row plus the completed
-/// `points_distribution_events` row that production
-/// `handle_subscription_paid` / `execute_distribution_event_atomic` write for a
-/// subscription-period grant, keyed to `subscription_id`
-/// (`source_id = subscription_id`, `event_key = "subscription:{subscription_id}:period:{period_start}"`,
-/// `trigger = subscription_initial`/`subscription_renewal`).
-///
-/// A subsequent cancel/refund/expiry/dispute webhook calls
-/// `revoke_distribution_source_in_tx(source_id = subscription_id)`, whose query
-/// JOINs `points_distribution_events e ON e.id = q.distribution_event_id` and
-/// matches `WHERE (e.source_id = $3 OR e.event_key LIKE 'subscription:{source_id}:%')`
-/// `AND q.distribution_rule_id IS NOT NULL AND q.status = 'active'`. An
-/// unattributed quota row (both columns NULL, no event) is invisible to that
-/// UPDATE, so the revoke silently no-ops; this helper mirrors the attributed
-/// grant (disabled anchor mapping + enabled quota rule + completed event +
-/// attributed entitlement) so the revoke actually finds and flips the seeded
-/// entitlement to `revoked`. Mirrors `seed_attributed_topup_ledger`
-/// (subscription-quota path instead of topup-credit ledger).
-///
-/// `period_start` is anchored to `effective_from` via
-/// `event_key_for_subscription_period(subscription_id, &effective_from.to_rfc3339())`;
-/// the revoke matches the `subscription:{subscription_id}:%` prefix, so any
-/// consistent token lands.
+/// Attributed quota entitlement + distribution event; an unattributed row is
+/// invisible to the revoke UPDATE. `event_key` uses production's
+/// `event_key_for_subscription_period` anchoring.
 pub async fn seed_attributed_subscription_quota(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -1172,13 +1031,8 @@ pub async fn get_ledger_by_id(
     row_to_credit_ledger(&row)
 }
 
-/// Consume points from a specific ledger.
-/// Bumps the ledger's `used_amount` (which recomputes the GENERATED
-/// `remaining_amount`) AND bumps the matching wallet's `total_consumed`
-/// lifetime-analytics column. There is no per-type
-/// Stored balance column to decrement — the available balance is derived from
-/// `points_credit_ledger`, so bumping `used_amount` is sufficient to reduce
-/// the derived balance.
+/// Bumps `used_amount` (recomputes GENERATED `remaining_amount`) plus the
+/// wallet's `total_consumed` analytics column; no stored balance to decrement.
 pub async fn consume_points_from_ledger(ctx: &SchemaTestContext, ledger_id: Uuid, amount: i64) {
     sqlx::query(
         "UPDATE points_credit_ledger
@@ -1192,9 +1046,7 @@ pub async fn consume_points_from_ledger(ctx: &SchemaTestContext, ledger_id: Uuid
     .await
     .expect("Failed to consume points from ledger");
 
-    // Keep the wallet `total_consumed` lifetime-analytics column in sync with
-    // the ledger deduction. Match the wallet by the ledger's
-    // (realm_id, user_id, bucket_id).
+    // Wallet matched by the ledger's (realm_id, user_id, bucket_id).
     sqlx::query(
         "UPDATE points_wallets w
          SET total_consumed = w.total_consumed + $1,
@@ -1303,14 +1155,8 @@ pub fn create_test_third_party_identity(realm_id: &str) -> Identity {
     })
 }
 
-/// Assert all account balances are non-negative.
-/// Aggregates across every wallet row the user owns in the realm (one row per
-/// `(user, bucket)` pool under the multi-bucket model). Returns the summed
-/// `(total_balance, topup_balance, subscription_balance)`.
-/// The balance figures are DERIVED from
-/// `points_credit_ledger` (same predicate as consumption) and from the quota
-/// window model; the assertion that each is >= 0 still holds because
-/// `remaining_amount` and window `remaining` are non-negative.
+/// Aggregates over every `(user, bucket)` wallet row; derived figures are
+/// non-negative by construction (`remaining_amount`, window `remaining` >= 0).
 pub async fn assert_balances_non_negative(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1410,13 +1256,9 @@ pub async fn assert_ledger_invariants(ctx: &SchemaTestContext, user_id: Uuid) {
     }
 }
 
-/// Assert caller-supplied balance figures match SUM(ledger.remaining_amount)
-/// grouped by credit type, using the same derived predicate as consumption
-/// (status / effective_at / expires_at). This is a
-/// derived-vs-derived comparison: callers should obtain the values from
-/// `assert_balances_non_negative` (which uses the same predicate and grouping).
-/// Subscription balance is compared against the quota window model, not ledger
-/// rows.
+/// Derived-vs-derived comparison: obtain values from
+/// `assert_balances_non_negative` (same predicate and grouping); subscription
+/// compares against the quota-window model.
 pub async fn assert_account_matches_ledger_sums(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1460,11 +1302,8 @@ pub async fn assert_account_matches_ledger_sums(
     );
 }
 
-/// Verify points were granted with correct entitlement_key association.
-/// Under the window-quota model subscription grants live in
-/// `points_quota_entitlements`; `source_id` is the subscription id. Join with
-/// `subscription` to aggregate by `entitlement_key` and sum the first window
-/// limit (matching the legacy "granted amount" semantics).
+/// Subscription grants live in `points_quota_entitlements` (`source_id` =
+/// subscription id); joins `subscription` to aggregate by `entitlement_key`.
 pub async fn verify_points_granted_for_entitlement(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1507,10 +1346,7 @@ pub async fn verify_points_granted_for_entitlement(
     );
 }
 
-/// Get current points balance for a user (derived SUM from ledger + quota windows).
-/// Returns 0 if the user has no wallet. The balance
-/// is DERIVED from `points_credit_ledger` AND from `points_quota_entitlements`
-/// window availability. `points_wallets` no longer carries a Stored `total_balance`.
+/// Derived SUM (ledger + quota windows); 0 if no wallet.
 pub async fn get_points_balance_for_user(ctx: &SchemaTestContext, user_id: Uuid) -> i64 {
     let ledger_balance: Option<i64> = sqlx::query_scalar(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
@@ -1590,9 +1426,7 @@ pub async fn get_points_grant_schedule_by_entitlement(
         .collect()
 }
 
-/// Derived-predicate fragment mirroring production
-/// `compute_available_balance` / consumption selection.
-/// Kept inline (not a constant) so the full SQL stays readable at call sites.
+/// Mirrors production `compute_available_balance` / consumption selection.
 const DERIVED_AVAILABLE_PREDICATE: &str = concat!(
     "status = 'active'",
     " AND remaining_amount > 0",
@@ -1600,11 +1434,7 @@ const DERIVED_AVAILABLE_PREDICATE: &str = concat!(
     " AND (expires_at IS NULL OR expires_at > NOW())"
 );
 
-/// UPDATE the `effective_at` column of an existing ledger row.
-/// Use this to flip an immediately-available row to future-effective (or vice
-/// versa) without re-creating it. The DB CHECK
-/// `points_credit_ledger_effective_before_expires` rejects an inverted window
-/// (effective_at > expires_at); callers must keep `effective_at <= expires_at`.
+/// The DB CHECK rejects an inverted window; keep `effective_at <= expires_at`.
 pub async fn inject_effective_at(
     ctx: &SchemaTestContext,
     ledger_id: Uuid,
@@ -1620,15 +1450,8 @@ pub async fn inject_effective_at(
     .expect("Failed to inject effective_at on ledger row");
 }
 
-/// INSERT a credit ledger row directly with an explicit `effective_at`.
-/// Unlike `create_credit_ledger_entry_v2`, this does NOT touch the
-/// `points_wallets` Stored balance columns — tests asserting the DERIVED
-/// available balance (via `assert_derived_balance`) must not have the Stored
-/// write masking regressions. If a test also needs the Stored column in sync
-/// (e.g. legacy analytics assertions), call `create_credit_ledger_entry_v2`
-/// separately or invoke the v2 helper then `inject_effective_at`.
-/// `effective_at = None` ⟺ immediately available (default).
-/// `effective_at = Some(t)` ⟺ enters the available set only when `t <= NOW()`.
+/// Does NOT touch wallet stored columns so derived-balance assertions aren't
+/// masked; use `create_credit_ledger_entry_v2` for analytics-sync cases.
 pub async fn create_credit_ledger_entry_with_effective_at(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1667,11 +1490,7 @@ pub async fn create_credit_ledger_entry_with_effective_at(
     ledger_id
 }
 
-/// Derived available balance for one `(user, realm, credit_type)` pool.
-/// Mirrors production balance assembly: ledger-derived availability plus
-/// quota-window availability for window-model credit types. Does NOT read
-/// `points_wallets.total_balance`. Future-effective and expired active rows
-/// are excluded by the shared predicate.
+/// Mirrors production balance assembly; never reads the stored column.
 pub async fn get_derived_balance_by_credit_type(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1702,10 +1521,7 @@ pub async fn get_derived_balance_by_credit_type(
     ledger_total
 }
 
-/// Derived available balance summed across all credit types for a user.
-/// Mirrors production total derived balance. Use this for "total
-/// available" assertions; prefer `get_derived_balance_by_credit_type` for
-/// per-pool assertions.
+/// Per-pool assertions: prefer `get_derived_balance_by_credit_type`.
 pub async fn get_derived_total_balance(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1744,11 +1560,8 @@ pub async fn get_derived_total_balance(
     ledger_total + sub_available + free_available
 }
 
-/// Assert the derived available balance for a credit type matches `expected`.
-/// This is the canonical balance assertion. Downstream scenario
-/// items MUST use this instead of reading `points_wallets.total_balance` —
-/// the Stored column is not the available-balance authority
-/// and may lag or diverge.
+/// Canonical balance assertion; the stored column is not the authority and
+/// may lag or diverge.
 pub async fn assert_derived_balance(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1766,16 +1579,8 @@ pub async fn assert_derived_balance(
     );
 }
 
-/// Seed a FREE-periodic `points_grant_schedules` row (`subscription_id IS NULL`,
-/// `active = TRUE`).
-/// `entitlement_key` is passed by the caller. Per the helper-module doc
-/// comment above, free-periodic schedules are resolved by production
-/// `reconcile_due_for_user` via `schedule.points_per_period` directly (NOT via
-/// an entitlement_key lookup), and `registration_service.rs:177` seeds with
-/// `entitlement_key: None` (persisted as `''`). Callers should pass `""` to
-/// mirror production faithfully unless they are explicitly testing a non-empty
-/// informational key.
-/// Returns the new schedule id.
+/// Free-periodic schedules resolve by `points_per_period` directly (never via
+/// `entitlement_key`, which production persists as ''); pass `""` to mirror.
 pub async fn create_free_grant_schedule(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1790,16 +1595,8 @@ pub async fn create_free_grant_schedule(
     let schedule_id = Uuid::now_v7();
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, realm_id).await;
 
-    // `distribution_event_id` and `distribution_rule_id` are NOT NULL FK columns
-    // on points_grant_schedules (0002_billing.sql:482-483), added by the
-    // distribution-rules refactor. Seed a minimal realm_registration rule +
-    // completion event so the schedule row satisfies the NOT NULL + FK
-    // constraints (mirrors `create_subscription_grant_schedule` above). Free
-    // schedules are the production shape (subscription_id IS NULL); callers
-    // assert schedule/ledger state, never these attribution rows. A fresh
-    // rule_id per call also satisfies the UNIQUE(realm_id, user_id,
-    // distribution_rule_id) constraint when multiple schedules are seeded for
-    // the same user.
+    // NOT NULL FK columns on points_grant_schedules; a fresh rule_id per call
+    // also satisfies UNIQUE(realm_id, user_id, distribution_rule_id).
     let rule_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -1812,12 +1609,8 @@ pub async fn create_free_grant_schedule(
     .bind(realm_id)
     .bind(bucket_id)
     .bind(&["free_periodic_grant"][..])
-    // The rule's points_amount must satisfy chk_pdr_fixed_policy (> 0). It is
-    // never read for scheduled grants — `execute_scheduled_fixed_in_tx` takes
-    // the grant amount from the schedule row's points_per_period. Some callers
-    // seed points_per_period = 0 to exercise the fail-loud realization path
-    // (ledger granted_amount > 0 CHECK); the schedule keeps that real value,
-    // while the scaffolding rule gets max(points_per_period, 1).
+    // Scaffolding amount only: scheduled grants read the schedule's
+    // points_per_period, but the CHECK requires rule points_amount > 0.
     .bind(points_per_period.max(1))
     .bind(validity_days)
     .bind(grant_period_type)
@@ -1870,10 +1663,8 @@ pub async fn create_free_grant_schedule(
     schedule_id
 }
 
-/// Seed a SUBSCRIPTION-bound `points_grant_schedules` row.
-/// `first_period_start` is stored as `base_time` (the period_number derivation
-/// anchor). `entitlement_key` mirrors the subscription's key
-/// (non-empty for subscription schedules).
+/// Test-only construct (production schedules are free-periodic only).
+/// `first_period_start` anchors the period_number derivation.
 pub async fn create_subscription_grant_schedule(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -1888,13 +1679,7 @@ pub async fn create_subscription_grant_schedule(
     let schedule_id = Uuid::now_v7();
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, realm_id).await;
 
-    // `distribution_event_id` and `distribution_rule_id` are NOT NULL FK columns
-    // on points_grant_schedules (0002_billing.sql:482-483), added by the
-    // distribution-rules refactor. Seed a minimal rule + completion event so
-    // the schedule row satisfies the NOT NULL + FK constraints. This helper
-    // builds a test-only subscription-bound schedule construct (production
-    // creates schedules only for free-periodic rules with subscription_id IS
-    // NULL); callers assert schedule/ledger state, never these attribution rows.
+    // NOT NULL FK columns on points_grant_schedules; scaffolding only.
     let rule_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -1955,10 +1740,7 @@ pub async fn create_subscription_grant_schedule(
     schedule_id
 }
 
-/// Advance a schedule row's `next_grant_time` and `granted_periods`.
-/// Use this in worker-down scenarios to simulate the progression that
-/// `GrantScheduler::process_due_schedules` would have applied, without
-/// invoking the worker (worker is preheat, not correctness).
+/// Simulates what `process_due_schedules` would apply, without the worker.
 pub async fn advance_schedule(
     ctx: &SchemaTestContext,
     schedule_id: Uuid,
@@ -1978,11 +1760,7 @@ pub async fn advance_schedule(
     .expect("Failed to advance grant schedule");
 }
 
-/// Seed a `points_grant_records(schedule_id, period_number)` idempotency row.
-/// `ledger_id` is REQUIRED — `points_grant_records.ledger_id` is a
-/// NOT NULL FK (the reclaim row-positioning bridge). Callers should first
-/// create the ledger row via `create_credit_ledger_entry_with_effective_at`
-/// (or `create_credit_ledger_entry_v2`) and pass the returned id here.
+/// `ledger_id` is a NOT NULL FK (the reclaim row-positioning bridge).
 pub async fn create_grant_record(
     ctx: &SchemaTestContext,
     schedule_id: Uuid,
@@ -2022,9 +1800,7 @@ pub async fn create_grant_record(
     .expect("Failed to create grant record");
 }
 
-/// Return TRUE iff a `points_grant_records` row exists for
-/// `(schedule_id, period_number)`. Use this to assert the period-level
-/// business idempotency key.
+/// Asserts the period-level business idempotency key.
 pub async fn grant_record_exists(
     ctx: &SchemaTestContext,
     schedule_id: Uuid,
@@ -2040,12 +1816,8 @@ pub async fn grant_record_exists(
     .expect("Failed to check grant record existence")
 }
 
-/// Locate the ledger id for a `(schedule_id, period_number)` via the
-/// `points_grant_records.ledger_id` FK (reclaim bridge).
-/// This is the same lookup production reclaim performs — it resolves
-/// the business idempotency key `(schedule_id, period_number)` (which lives
-/// only in `points_grant_records`) to a unique ledger row. Reclaim tests MUST
-/// use this rather than guessing by `source_id`.
+/// Same lookup production reclaim performs; reclaim tests MUST use this
+/// rather than guessing by `source_id`.
 pub async fn find_ledger_id_by_schedule_period(
     ctx: &SchemaTestContext,
     schedule_id: Uuid,
@@ -2062,9 +1834,7 @@ pub async fn find_ledger_id_by_schedule_period(
     .flatten()
 }
 
-/// Count active ledger rows for a user that are future-effective
-/// (`effective_at > NOW()`). Use this to assert response/path non-leak of
-/// future-effective rows and pre-grant counts.
+/// Asserts non-leak of future-effective rows and pre-grant counts.
 pub async fn count_future_effective_active_rows(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -2082,9 +1852,7 @@ pub async fn count_future_effective_active_rows(
     .expect("Failed to count future-effective active rows")
 }
 
-/// JSONB shape of `quota_windows` / `free_periodic_quota_windows` as written by
-/// production serde (`QuotaWindowDbJson`, infra postgres_repository.rs:178).
-/// `[{"windowSeconds": i64, "limit": i64, "key": "5h"}]`.
+/// Production serde JSONB shape (`QuotaWindowDbJson`).
 pub fn quota_windows_jsonb(windows: &[(i64, i64, &str)]) -> serde_json::Value {
     serde_json::Value::Array(
         windows
@@ -2126,10 +1894,7 @@ pub async fn count_active_quota_entitlements(
     .expect("Failed to count active quota entitlements")
 }
 
-/// Count ALL quota entitlement rows for `(user, bucket, credit_type)`
-/// regardless of status (active + revoked + expired). Use this to assert grant
-/// idempotency (exactly one row after a duplicate event) independently of the
-/// active predicate.
+/// Status-independent: asserts grant idempotency (one row per event).
 pub async fn count_all_quota_entitlements(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -2151,10 +1916,7 @@ pub async fn count_all_quota_entitlements(
     .expect("Failed to count all quota entitlements")
 }
 
-/// Return `(status, effective_until_is_set)` for the quota entitlement matched
-/// by `(user, bucket, credit_type, source_id)`. `source_id` is the
-/// subscription_id (or registration source) string. Used to assert the revoke
-/// transition: `status='revoked'` AND `effective_until IS NOT NULL`.
+/// Asserts the revoke transition: `status='revoked'` + `effective_until` set.
 pub async fn quota_entitlement_status(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -2185,14 +1947,9 @@ pub async fn quota_entitlement_status(
     )
 }
 
-/// Window availability for `(user, bucket, credit_type)` = MIN over all ACTIVE
-/// entitlement windows of `(limit - SUM(consume in window))`, floored at 0.
-/// Mirrors production `compute_window_available_in_tx`. When no
-/// active entitlement exists, availability is 0 (the reclaim-zero invariant).
-/// This recomputes the window aggregation in SQL exactly as production does:
-/// for each active entitlement's snapshot window, sum consume rows with
-/// `created_at >= now - window_seconds`, take `limit - used`, then take the
-/// min across windows (and across entitlements).
+/// MIN over active entitlement windows of `(limit - SUM(consume))`, floored
+/// at 0; mirrors production `compute_window_available_in_tx`. No active
+/// entitlement = 0 (the reclaim-zero invariant).
 pub async fn compute_window_available(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -2200,7 +1957,6 @@ pub async fn compute_window_available(
     bucket_id: Uuid,
     credit_type: herald_core::domain::points::entities::CreditType,
 ) -> i64 {
-    // Active entitlements and their snapshot windows.
     let rows = sqlx::query(
         r#"SELECT id, quota_windows FROM points_quota_entitlements
            WHERE realm_id = $1 AND user_id = $2 AND bucket_id = $3
@@ -2234,10 +1990,8 @@ pub async fn compute_window_available(
                 .get("limit")
                 .and_then(|v| v.as_i64())
                 .expect("limit present");
-            // Used = SUM(consume) in the sliding window, scoped to this
-            // entitlement's credit_type/bucket/user (production scopes by
-            // credit_type+bucket+user, not per-entitlement-id, because window
-            // availability is the shared rolling cap).
+            // Production scopes by credit_type+bucket+user, not per
+            // entitlement id: window availability is the shared rolling cap.
             let _ = entitlement_id; // scope marker; aggregation is per (user,bucket,credit_type)
             let used: i64 = sqlx::query_scalar(
                 r#"SELECT COALESCE(SUM(ABS(amount)), 0)::BIGINT FROM points_transactions
@@ -2282,10 +2036,7 @@ pub async fn assert_window_available(
     );
 }
 
-/// Get all quota entitlement rows for a user scoped to the test realm and
-/// legacy test bucket. Mirrors `get_user_ledgers_by_credit_type` but for the
-/// window-quota model. Returns rows regardless of status so callers can assert
-/// on active/revoked/expired transitions.
+/// Returns rows regardless of status, for transition assertions.
 pub async fn get_user_quota_entitlements(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -2355,9 +2106,7 @@ pub async fn get_user_quota_entitlements(
         .collect()
 }
 
-/// Count quota entitlement rows for `subscription_credit` in the test realm
-/// and legacy test bucket (any status). Convenience wrapper for the common
-/// "exactly one subscription grant" assertion.
+/// The common "exactly one subscription grant" assertion.
 pub async fn count_subscription_quota_entitlements(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -2374,10 +2123,7 @@ pub async fn count_subscription_quota_entitlements(
     .await as usize
 }
 
-/// Sum the first-window `limit` across all active quota entitlements for a
-/// user/credit_type in the test realm and legacy bucket. Use this as the
-/// quota-model equivalent of `get_total_credit_by_type` for subscription or
-/// free_periodic credit.
+/// Quota-model equivalent of `get_total_credit_by_type`.
 pub async fn get_total_quota_limit_by_type(
     ctx: &SchemaTestContext,
     user_id: Uuid,
@@ -2393,9 +2139,7 @@ pub async fn get_total_quota_limit_by_type(
         .sum()
 }
 
-/// Grant a quota entitlement directly for scenario tests. This is intentionally
-/// table-level: the authoring tests need stable setup for window aggregation,
-/// not webhook/provider behavior.
+/// Intentionally table-level: stable setup for window aggregation.
 pub async fn grant_quota_entitlement_for_test(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -2433,8 +2177,7 @@ pub async fn grant_quota_entitlement_for_test(
     entitlement_id
 }
 
-/// Seed a window-side consume transaction. Revoke tests use this to prove
-/// lifecycle cleanup does not delete or reverse already-written usage history.
+/// Proves lifecycle cleanup never deletes written usage history.
 pub async fn seed_quota_consume_for_test(
     ctx: &SchemaTestContext,
     realm_id: &str,

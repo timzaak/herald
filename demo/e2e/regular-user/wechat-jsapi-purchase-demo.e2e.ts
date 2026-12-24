@@ -1,45 +1,6 @@
-/**
- * WeChat Pay JSAPI (in-WeChat) Purchase Demo (US-WP-003)
- *
- * User Stories (published baselines this WeChat scenario extends):
- * - docs/user-stories/billing/payment-attempt.md:
- *   - US-PA-001..004: payment attempt lifecycle
- * WeChat-specific acceptance (US-WP-003 微信内 JSAPI 唤起支付) is draft-stage
- * and tracked in the feature workflow until PRD publish. The caller-supplied
- * openid is injected via the `wechatOpenid` URL search param (explicit
- * web-frontend contract; the payment API only receives, never fetches, the
- * openid).
- *
- * Coverage:
- *   - S1: inside WeChat's browser (MicroMessenger UA) WITH `wechatOpenid`, the
- *     unified order goes out as JSAPI carrying the payer openid (asserted on
- *     the v3 mock), the invoke UI renders, and a simulated WeChat callback
- *     flips the attempt to succeeded.
- *   - S2: inside WeChat's browser WITHOUT `wechatOpenid`, ordering is REFUSED
- *     — no attempt is created, no order reaches the provider, and the page
- *     stays on the packages step.
- *
- * Demo mechanism: same as the Native demo — local v3 mock via the
- * `base_url` override + forged signed callbacks. The whole file runs under a
- * MicroMessenger user agent (`test.use`) so the frontend scene decision picks
- * JSAPI. Headless Chrome has no WeixinJSBridge, so invoking shows the
- * bridge-unavailable feedback (shared `wechat-jsapi-result-fail` region) —
- * the payment outcome is driven by the callback, not the bridge.
- *
- * NOT covered (declared gap):
- *   - US-WP-003 S3 (bridge cancel/fail feedback variants): the bridge result
- *     is user feedback only and cannot be driven without a real WeChat client;
- *     the bridge-unavailable branch is exercised instead. Callback-driven
- *     failure feedback is covered by the Native demo's S3.
- *
- * Assertion discipline: persistent state only (step regions, invoke UI
- * regions, mock-recorded order bodies, localStorage absence). No toasts.
- *
- * Runner:
- *   uv run scripts/demo-test-runner.py \
- *     "demo/e2e/regular-user/wechat-jsapi-purchase-demo.e2e.ts" \
- *     --run-id <RUN_ID> --no-ngrok
- */
+// US-WP-003 S1/S2 - in-WeChat JSAPI purchase (openid injected via the wechatOpenid URL param) or refused
+// without it. Runs under a MicroMessenger UA; headless Chrome has no WeixinJSBridge, so the outcome is
+// driven by forged v3 callbacks against the local mock, not the bridge.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'

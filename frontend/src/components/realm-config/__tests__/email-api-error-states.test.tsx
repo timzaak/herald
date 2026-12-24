@@ -87,11 +87,9 @@ describe('Email API error states', () => {
 
       const statusError = await screen.findByTestId('email-status-error')
       expect(statusError).toBeInTheDocument()
-      // A 5xx response must use the localized safe message rather than trusting
-      // any backend cause that might accidentally be included in the payload.
+      // 5xx must use the localized safe message, not any backend cause in the payload.
       expect(statusError.textContent).toContain('Server error. Please try again later.')
 
-      // Form remains usable
       expect(screen.getByTestId('email-from-address-input')).toBeInTheDocument()
       expect(screen.getByTestId('email-save-button')).toBeInTheDocument()
       expect(screen.getByTestId('email-test-button')).toBeInTheDocument()
@@ -111,7 +109,6 @@ describe('Email API error states', () => {
 
       renderWithProviders(<EmailConfigForm onSave={mockOnSave} />)
 
-      // Fill in a recipient and trigger test email
       await userEvent.type(screen.getByTestId('email-test-recipient-input'), 'test@example.com')
       await userEvent.click(screen.getByTestId('email-test-button'))
 
@@ -120,7 +117,6 @@ describe('Email API error states', () => {
       expect(testError.textContent).toContain('Server error. Please try again later.')
       expect(testError.textContent).not.toContain('Failed to send test email')
 
-      // Form remains usable after error
       expect(screen.getByTestId('email-from-address-input')).toBeInTheDocument()
       expect(screen.getByTestId('email-save-button')).not.toBeDisabled()
     })
@@ -156,12 +152,10 @@ describe('Email API error states', () => {
     it('shows email-save-error and allows retry', async () => {
       server.use(http.post(`http://localhost:3000/api/configs/batch`, () => HttpResponse.error()))
 
-      // onSave calls batchUpsertRealmConfigs which will trigger MSW network error
       const failingSave = vi.fn().mockRejectedValue(new Error('Network error'))
 
       renderWithProviders(<EmailConfigForm onSave={failingSave} />)
 
-      // Fill required field and submit
       await userEvent.type(screen.getByTestId('email-from-address-input'), 'noreply@example.com')
       await userEvent.click(screen.getByTestId('email-save-button'))
 
@@ -169,7 +163,6 @@ describe('Email API error states', () => {
       expect(saveError).toBeInTheDocument()
       expect(saveError.textContent).toContain('Network error')
 
-      // Verify no crash and user can retry
       expect(screen.getByTestId('email-save-button')).toBeInTheDocument()
       expect(screen.getByTestId('email-from-address-input')).toBeInTheDocument()
     })

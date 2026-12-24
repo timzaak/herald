@@ -86,9 +86,7 @@ export function ApiKeyFormPage({ mode, realmId, apiKey }: ApiKeyFormPageProps) {
       isCreate ? m['api_keys.created_success']() : m['api_keys.updated_success'](),
     onSuccess: async (data) => {
       if (isCreate) {
-        // Roles are bound in a separate call after creation. Don't swallow its
-        // failure: carry the real reason to the reveal page so it stays visible
-        // (the plaintext key must still be revealed exactly once).
+        // Role binding failure must stay visible: carried to the reveal page (the key is revealed exactly once).
         let roleBindingError: string | undefined
         if (selectedRoleIds.length > 0 && canManageRoles) {
           try {
@@ -124,8 +122,6 @@ export function ApiKeyFormPage({ mode, realmId, apiKey }: ApiKeyFormPageProps) {
           expiresAt: apiKey?.expiresAt ?? null,
         } as UpdateApiKeyFormData),
     onSubmit: async ({ value }) => {
-      // Parse through schema to apply transforms (e.g. empty string -> undefined,
-      // datetime-local -> RFC 3339)
       const schema = isCreate ? createApiKeySchema : updateApiKeySchema
       const parsed = schema.parse(value)
       await mutate(parsed)

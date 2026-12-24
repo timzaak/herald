@@ -4,9 +4,6 @@ use herald_domain::telemetry::external_http::timed_external_http_span;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-/// Trait abstracting email delivery backends.
-///
-/// Implementors must be `Send + Sync` so they can be stored in shared state.
 pub trait EmailProvider: Send + Sync {
     fn send(
         &self,
@@ -23,18 +20,14 @@ pub enum EmailTemplateKind {
     VerifyEmail,
     ResetPassword,
     ChangeEmail,
-    /// Best-effort notification to the previous address after a successful
-    /// email change. Action-URL family: brand_name + action_url.
+    /// Best-effort notice to the previous address; action-URL family.
     EmailChanged,
-    /// Login verification code (email-OTP login). `{{code}}` variable
-    /// family (no `{{action_url}}`).
+    /// Email-OTP login code; `{{code}}` family (no action URL).
     LoginOtp,
-    /// Self-service realm-signup verification code. Same `{{code}}`
-    /// variable family as the OTP login mail.
+    /// Realm-signup verification code; same `{{code}}` family.
     SignupVerify,
-    /// Post-signup welcome mail sent to the new realm admin. Action-URL
-    /// family plus the welcome-only variables (`realm_name`, `realm_id`,
-    /// `contact_email`); never carries `{{code}}`.
+    /// Post-signup welcome mail; action-URL family + welcome-only variables
+    /// (`realm_name`, `realm_id`, `contact_email`); never `{{code}}`.
     Welcome,
 }
 
@@ -51,10 +44,7 @@ impl EmailTemplateKind {
         }
     }
 
-    /// Whether `{{code}}` is a legal variable for this kind. Only the
-    /// code-carrying kinds (OTP login, realm-signup verification) may use it;
-    /// an action-URL template referencing `{{code}}` must fail validation
-    /// instead of silently rendering empty.
+    /// An action-URL template referencing `{{code}}` must fail validation, not render empty.
     fn allows_code(self) -> bool {
         matches!(self, Self::LoginOtp | Self::SignupVerify)
     }
@@ -73,9 +63,8 @@ struct RenderedEmail {
     html: String,
 }
 
-/// Values only the `welcome` kind may reference. Built internally by
-/// `send_welcome_email`; `contact_email` comes from the admin realm's
-/// `welcome_email/reply_to` config row ("" when unset).
+/// Welcome-only template values; `contact_email` comes from the admin realm's
+/// `welcome_email/reply_to` row ("" when unset).
 struct WelcomeTemplateVars {
     realm_name: String,
     realm_id: String,
@@ -90,8 +79,6 @@ pub struct WelcomeEmailContext {
     pub console_url: String,
 }
 
-/// Apply one channel transform to every welcome variable value, keeping the
-/// per-channel builds (subject scrub / html escape) a single call each.
 fn map_welcome_vars(
     welcome: Option<&WelcomeTemplateVars>,
     map: impl Fn(&str) -> String,
@@ -103,9 +90,8 @@ fn map_welcome_vars(
     })
 }
 
-/// Wall-clock bound for one outbound email delivery (Resend HTTP or the full
-/// SMTP dialogue). Generous for slow-but-alive providers, finite for silent
-/// ones.
+/// Wall-clock bound for one outbound email (Resend HTTP or the full SMTP dialogue);
+/// generous for slow-but-alive providers, finite for silent ones.
 const EMAIL_SEND_TIMEOUT_SECS: u64 = 30;
 
 #[derive(Clone)]
@@ -128,19 +114,12 @@ struct SendEmailRequest<'a> {
 
 impl ResendClient {
     pub fn new(token: String, from: String) -> anyhow::Result<Self> {
-        // Bounded outbound call (audit run-2:
-        // unbounded-outbound-email-send-timeout): every send is awaited
-        // inline in an anonymous request handler, and a connected-but-
-        // silent upstream would park the handler future indefinitely —
-        // every other realm-configured outbound channel in the codebase
-        // is explicitly time-bounded. A builder failure must propagate,
-        // not silently fall back to an unbounded `Client::new()`.
+        // Bounded send (audit run-2: unbounded-outbound-email-send-timeout): awaited inline in
+        // request handlers. A builder failure must propagate, not fall back to unbounded Client::new().
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(EMAIL_SEND_TIMEOUT_SECS))
             .connect_timeout(std::time::Duration::from_secs(10))
-            // Refused redirects, matching every other outbound client: the
-            // API host is fixed configuration, so a redirect response is
-            // tampering/noise, not a path to follow.
+            // The API host is fixed configuration: a redirect response is tampering, not a path to follow.
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| anyhow::anyhow!("failed to build Resend HTTP client: {e}"))?;
@@ -148,11 +127,6 @@ impl ResendClient {
     }
 }
 
-/// Sends an HTML email via the Resend API.
-///
-/// # Errors
-///
-/// Returns an error if the API request fails or returns a non-success status.
 impl EmailProvider for ResendClient {
     async fn send(
         &self,
@@ -171,8 +145,7 @@ impl EmailProvider for ResendClient {
             reply_to,
         };
 
-        // external.http span + duration histogram. Host-only
-        // (no path, no bearer token, no email HTML body) per governance.
+        // Host-only span (no path, no bearer token, no email body) per governance.
         const RESEND_BASE: &str = "https://api.resend.com";
         let timing = timed_external_http_span(RESEND_BASE, "POST");
         let _span_enter = timing.span().enter();
@@ -196,9 +169,9 @@ impl EmailProvider for ResendClient {
 
 /// TLS mode for SMTP connections.
 pub enum SmtpEncryption {
-    /// Upgrade the connection with STARTTLS after connecting (port 587)
+    /// STARTTLS upgrade after connecting (port 587)
     StartTls,
-    /// Use implicit TLS from the start (port 465)
+    /// Implicit TLS from the start (port 465)
     Ssl,
 }
 
@@ -231,11 +204,6 @@ impl SmtpEmailProvider {
     }
 }
 
-/// Sends an HTML email via SMTP using the `lettre` crate.
-///
-/// # Errors
-///
-/// Returns an error if the message cannot be built or the SMTP delivery fails.
 impl EmailProvider for SmtpEmailProvider {
     async fn send(
         &self,
@@ -253,8 +221,7 @@ impl EmailProvider for SmtpEmailProvider {
 
         let builder = Message::builder().from(from_mailbox).to(to_mailbox);
         let builder = match reply_to {
-            // An unparseable reply_to surfaces as a send failure (best-effort
-            // callers trace it) rather than a silently dropped header.
+            // An unparseable reply_to surfaces as a send failure rather than a silently dropped header.
             Some(addr) => builder.reply_to(addr.parse::<Mailbox>()?),
             None => builder,
         };
@@ -283,11 +250,8 @@ impl EmailProvider for SmtpEmailProvider {
                 .build(),
         };
 
-        // Outer bound on the whole SMTP dialogue (connect + TLS + AUTH +
-        // DATA): lettre's transport has no built-in request deadline, and the
-        // send is awaited inline in a request handler — a silent upstream
-        // must not park the handler indefinitely (audit run-2:
-        // unbounded-outbound-email-send-timeout).
+        // Outer bound on the whole SMTP dialogue: lettre has no built-in deadline and the send is
+        // awaited inline (audit run-2: unbounded-outbound-email-send-timeout).
         match tokio::time::timeout(
             std::time::Duration::from_secs(EMAIL_SEND_TIMEOUT_SECS),
             mailer.send(email),
@@ -327,32 +291,18 @@ impl EmailProvider for EmailProviderKind {
     }
 }
 
-/// Parsed email configuration extracted from realm_config key-value entries.
 pub struct EmailConfig {
-    /// Provider type: "resend" or "smtp"
     pub provider: String,
-    /// Default sender address
     pub from_address: String,
-    /// Resend API key (only set when provider == "resend")
     pub resend_api_key: Option<String>,
-    /// SMTP host (only set when provider == "smtp")
     pub smtp_host: Option<String>,
-    /// SMTP port (only set when provider == "smtp")
     pub smtp_port: Option<u16>,
-    /// SMTP username (only set when provider == "smtp")
     pub smtp_username: Option<String>,
-    /// SMTP password (only set when provider == "smtp")
     pub smtp_password: Option<String>,
-    /// SMTP encryption mode: "starttls" or "ssl" (only set when provider == "smtp")
     pub smtp_encryption: Option<String>,
 }
 
 impl EmailConfig {
-    /// Constructs the appropriate `EmailProviderKind` from this configuration.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if required fields for the chosen provider are missing.
     pub fn build_provider(&self) -> anyhow::Result<EmailProviderKind> {
         match self.provider.as_str() {
             "resend" => {
@@ -396,21 +346,14 @@ impl EmailConfig {
     }
 }
 
-/// Status of email configuration for a realm.
 #[derive(Debug, Clone, Serialize)]
 pub struct EmailConfigStatus {
-    /// Whether the email configuration is complete and usable.
     pub configured: bool,
-    /// Provider type if set (e.g., "resend" or "smtp").
     pub provider: Option<String>,
-    /// Sender address if set.
     pub from_address: Option<String>,
-    /// List of config keys that are missing or empty.
     pub missing_fields: Vec<String>,
 }
 
-/// Stateless service for reading email configuration from `realm_config` and
-/// sending emails through the appropriate provider.
 pub struct EmailService;
 
 impl EmailService {
@@ -425,10 +368,7 @@ impl EmailService {
         Self::send_rendered_email(pool, realm_id, to, kind, action_url, locale, None).await
     }
 
-    /// Send the email-OTP login code through the template system: carries
-    /// `{{code}}` instead of an action URL; the default template is English,
-    /// matching the rest of the template family (per-locale stored templates
-    /// resolve via `login_otp:{locale}`).
+    /// Carries `{{code}}` instead of an action URL; per-locale templates resolve via `login_otp:{locale}`.
     pub async fn send_login_otp_email(
         pool: &PgPool,
         realm_id: &str,
@@ -448,10 +388,7 @@ impl EmailService {
         .await
     }
 
-    /// Send the self-service realm-signup verification code through the
-    /// template system: carries `{{code}}` like the OTP login mail; the
-    /// default template is English, matching the rest of the template family
-    /// (per-locale stored templates resolve via `signup_verify:{locale}`).
+    /// Carries `{{code}}` like the OTP login mail; per-locale templates resolve via `signup_verify:{locale}`.
     pub async fn send_signup_verify_email(
         pool: &PgPool,
         realm_id: &str,
@@ -471,8 +408,7 @@ impl EmailService {
         .await
     }
 
-    /// Render a template of `kind` (action-URL or code variable) and dispatch
-    /// it — the pipeline every templated sender shares.
+    /// The render-and-dispatch pipeline every templated sender shares.
     async fn send_rendered_email(
         pool: &PgPool,
         realm_id: &str,
@@ -512,9 +448,8 @@ impl EmailService {
         code: Option<&str>,
         welcome: Option<&WelcomeTemplateVars>,
     ) -> anyhow::Result<RenderedEmail> {
-        // The welcome mail speaks for the platform, not the admin realm:
-        // the realm's seeded name ("Admin") is an internal identifier, so
-        // the brand falls back straight to "Herald" instead of the realm name.
+        // The welcome mail speaks for the platform, not the admin realm: the realm's seeded name
+        // ("Admin") is an internal identifier, so the brand falls back straight to "Herald".
         let brand_name = if kind == EmailTemplateKind::Welcome {
             resolve_platform_brand(pool, realm_id).await?
         } else {
@@ -552,9 +487,7 @@ impl EmailService {
         validate_template_variables(&template.text, kind)?;
         validate_template_variables(&template.html, kind)?;
 
-        // Channel treatment per variable: the subject scrubs CR/LF (header
-        // injection), the html body escapes markup; the text body renders
-        // values raw, matching how brand/action_url/code were handled before.
+        // Subject scrubs CR/LF (header injection), html escapes markup; text renders values raw.
         let subject_welcome = map_welcome_vars(welcome, |value| value.replace(['\r', '\n'], " "));
         let html_welcome = map_welcome_vars(welcome, escape_html);
 
@@ -581,9 +514,7 @@ impl EmailService {
         })
     }
 
-    /// Read email configuration key-value pairs from `realm_config` for a realm.
-    ///
-    /// Returns `Ok(None)` if no rows with `config_type = 'email'` exist.
+    /// `Ok(None)` when no `config_type = 'email'` rows exist.
     async fn read_email_config(
         pool: &PgPool,
         realm_id: &str,
@@ -615,8 +546,7 @@ impl EmailService {
             match key.as_str() {
                 "provider" => cfg.provider = value,
                 "from_address" => cfg.from_address = value,
-                // Secret rows are sealed at rest — unseal on the
-                // way out; legacy plaintext rows pass through unchanged.
+                // Secret rows are sealed at rest — unseal on the way out; legacy plaintext passes through.
                 "resend_api_key" => {
                     cfg.resend_api_key = Some(
                         herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
@@ -633,16 +563,13 @@ impl EmailService {
                     )
                 }
                 "smtp_encryption" => cfg.smtp_encryption = Some(value),
-                _ => {} // ignore unknown keys
+                _ => {}
             }
         }
 
         Ok(Some(cfg))
     }
 
-    /// Check whether email is fully configured for a realm.
-    ///
-    /// Returns a detailed status including which required fields are missing.
     pub async fn is_email_configured(
         pool: &PgPool,
         realm_id: &str,
@@ -672,7 +599,6 @@ impl EmailService {
 
         let mut missing = Vec::new();
 
-        // Common required fields
         if cfg.provider.is_empty() {
             missing.push("provider".to_string());
         }
@@ -680,7 +606,6 @@ impl EmailService {
             missing.push("from_address".to_string());
         }
 
-        // Provider-specific required fields
         match cfg.provider.as_str() {
             "resend" if cfg.resend_api_key.as_deref().unwrap_or("").is_empty() => {
                 missing.push("resend_api_key".to_string());
@@ -701,8 +626,7 @@ impl EmailService {
                 }
             }
             _ => {
-                // Unknown provider values can never send mail; without this
-                // a typo'd provider would report the realm as configured.
+                // A typo'd provider would otherwise report the realm as configured.
                 missing.push("provider".to_string());
             }
         }
@@ -717,12 +641,7 @@ impl EmailService {
         })
     }
 
-    /// Send a multipart plain-text and HTML email for a realm.
-    ///
-    /// Reads the realm's email configuration, builds the appropriate provider,
-    /// and sends the email. Returns `Ok(())` silently when email is not
-    /// configured for the realm (callers can ignore the result).
-    /// Returns `Err` on send failure so callers can decide propagation.
+    /// Fail-open: silent `Ok(())` when email is not configured; `Err` on send failure.
     pub async fn send_email(
         pool: &PgPool,
         realm_id: &str,
@@ -735,8 +654,6 @@ impl EmailService {
     }
 
     /// Same as [`Self::send_email`] plus an optional Reply-To header.
-    /// Existing callers route through `send_email` with `None`, so every
-    /// pre-existing mail goes out byte-identical.
     pub async fn send_email_with_reply_to(
         pool: &PgPool,
         realm_id: &str,
@@ -749,11 +666,9 @@ impl EmailService {
         let cfg = Self::read_email_config(pool, realm_id).await?;
 
         let Some(cfg) = cfg else {
-            // Not configured — silently skip.
             return Ok(());
         };
 
-        // Basic sanity: need at least provider and from_address to attempt sending.
         if cfg.provider.is_empty() || cfg.from_address.is_empty() {
             return Ok(());
         }
@@ -764,12 +679,8 @@ impl EmailService {
         Ok(())
     }
 
-    /// Send the post-signup welcome mail through the platform (admin) realm's
-    /// mail channel + template store. Renders `kind = Welcome` with
-    /// `action_url = console_url`, attaches Reply-To from the admin realm's
-    /// `welcome_email/reply_to` row (`None` => no header), and shares
-    /// `send_email`'s fail-open semantics: silent `Ok(())` when the platform
-    /// realm has no usable email config.
+    /// Post-signup welcome mail through the platform realm's channel + template store; Reply-To from
+    /// `welcome_email/reply_to` (`None` = no header). Shares `send_email`'s fail-open semantics.
     pub async fn send_welcome_email(
         pool: &PgPool,
         platform_realm_id: &str,
@@ -787,8 +698,7 @@ impl EmailService {
             platform_realm_id,
             EmailTemplateKind::Welcome,
             &ctx.console_url,
-            // The welcome mail ships English-only; stored admin-realm
-            // templates still resolve via the `welcome:{locale}` mechanism.
+            // English-only; stored admin-realm templates still resolve via the `welcome:{locale}` mechanism.
             "en",
             None,
             Some(&vars),
@@ -807,16 +717,13 @@ impl EmailService {
     }
 }
 
-/// Write-side acceptance for operator reply addresses: an address is valid
-/// iff the SMTP transport can actually parse it into a mailbox — the same
-/// grammar the send path applies ([`SmtpEmailProvider::send`]'s
-/// `Mailbox::parse`), so a stored reply_to can never fail every later send.
+/// Valid iff the SMTP transport can parse it into a mailbox — the same grammar the send path
+/// applies, so a stored reply_to can never fail every later send.
 pub fn is_smtp_parsable_address(value: &str) -> bool {
     value.parse::<lettre::message::Mailbox>().is_ok()
 }
 
-/// Admin realm `welcome_email/reply_to` row (enabled rows only); a missing or
-/// blank row yields `None`, and the mail goes out without the Reply-To header.
+/// Enabled `welcome_email/reply_to` row; missing or blank yields `None` (mail goes out without the header).
 async fn read_welcome_reply_to(pool: &PgPool, realm_id: &str) -> anyhow::Result<Option<String>> {
     let row: Option<(String,)> = sqlx::query_as(
         "SELECT config_value FROM realm_config
@@ -831,9 +738,7 @@ async fn read_welcome_reply_to(pool: &PgPool, realm_id: &str) -> anyhow::Result<
         .filter(|value| !value.trim().is_empty()))
 }
 
-/// The realm's white-label `brandName` (enabled `settings` row) when set and
-/// non-empty; `None` when the row is missing, malformed, or blank. Shared
-/// source of truth for every brand resolution below.
+/// White-label `brandName` when set and non-empty; `None` when missing/malformed/blank.
 async fn read_white_label_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result<Option<String>> {
     let config = sqlx::query_scalar::<_, String>(
         "SELECT config_value FROM realm_config
@@ -855,10 +760,8 @@ async fn read_white_label_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result
         .filter(|name| !name.trim().is_empty()))
 }
 
-/// Platform brand for the welcome mail: the white-label `brandName` when set
-/// and non-empty, else `"Herald"`. Skips the realm-name rung of
-/// [`resolve_realm_brand`] because the admin realm's seeded name is an
-/// internal identifier, not a brand.
+/// White-label `brandName` else "Herald"; skips the realm-name rung because the admin realm's
+/// seeded name is an internal identifier, not a brand.
 async fn resolve_platform_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result<String> {
     Ok(read_white_label_brand(pool, realm_id)
         .await?
@@ -866,8 +769,6 @@ async fn resolve_platform_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result
 }
 
 fn default_email_template(kind: EmailTemplateKind) -> StoredEmailTemplate {
-    // Each branch is self-contained: the OTP login mail carries the code
-    // instead of an action URL, so it does not ride the action-URL builder.
     match kind {
         EmailTemplateKind::LoginOtp => StoredEmailTemplate {
             subject: "{{brand_name}} login verification code".to_string(),
@@ -895,10 +796,6 @@ fn default_email_template(kind: EmailTemplateKind) -> StoredEmailTemplate {
             "Your {{brand_name}} account email has been changed",
             "Sign in",
         ),
-        // Self-contained: the welcome mail carries the welcome-only variables
-        // and the docs quick-start link, so it does not ride the action-URL
-        // builder. Operators override it with a `welcome` (or
-        // `welcome:{locale}`) stored template.
         EmailTemplateKind::Welcome => StoredEmailTemplate {
             subject: "Welcome to {{brand_name}} — your realm {{realm_name}} is ready".to_string(),
             text: "{{brand_name}}\n\nYour realm is ready. Here is everything in one place:\n\n- Realm: {{realm_name}} ({{realm_id}})\n- Admin console: {{action_url}}\n- Quick start guide: https://www.fornetcode.com/en/docs/getting-started\n\nNeed a hand? Just reply to this email — it goes straight to us ({{contact_email}}). We read every message.".to_string(),
@@ -907,8 +804,6 @@ fn default_email_template(kind: EmailTemplateKind) -> StoredEmailTemplate {
     }
 }
 
-/// Default template for the action-URL family: brand line plus one action
-/// line linking the URL, same shape for every kind.
 fn action_url_default(subject: &str, action: &str) -> StoredEmailTemplate {
     StoredEmailTemplate {
         subject: subject.to_string(),
@@ -922,7 +817,6 @@ fn action_url_default(subject: &str, action: &str) -> StoredEmailTemplate {
 fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyhow::Result<()> {
     let mut remainder = template;
     while let Some(start) = remainder.find("{{") {
-        // find() guarantees the full marker fits, so start+2 is in bounds.
         let after = remainder
             .get(start.saturating_add(2)..)
             .expect("find(\"{{\") keeps start+2 in bounds");
@@ -933,8 +827,7 @@ fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyho
         let legal = match variable {
             "brand_name" | "action_url" => true,
             "code" => kind.allows_code(),
-            // Welcome-only variables: only the welcome kind may reference
-            // them, so other templates fail loud instead of rendering empty.
+            // Welcome-only variables: other kinds fail loud instead of rendering empty.
             "realm_name" | "realm_id" | "contact_email" => kind == EmailTemplateKind::Welcome,
             _ => false,
         };
@@ -948,10 +841,8 @@ fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyho
     Ok(())
 }
 
-/// Resolve the display brand name for a realm: the white-label `brandName`
-/// when set and non-empty, else the realm's `name`, else `"Herald"`. Shared by
-/// the templated email renderer and the email-OTP sender (see `api-auth`) so
-/// the two share one source of truth for the brand.
+/// White-label `brandName` when set, else the realm's `name`, else "Herald". Shared source of
+/// truth for the templated renderer and the email-OTP sender (api-auth).
 pub async fn resolve_realm_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result<String> {
     let realm_name = sqlx::query_scalar::<_, String>("SELECT name FROM realm WHERE id = $1")
         .bind(realm_id)
@@ -974,7 +865,6 @@ fn render_template(
     let mut remainder = template;
     while let Some(start) = remainder.find("{{") {
         output.push_str(&remainder[..start]);
-        // find() guarantees the full marker fits, so start+2 is in bounds.
         let after = remainder
             .get(start.saturating_add(2)..)
             .expect("find(\"{{\") keeps start+2 in bounds");
@@ -1032,8 +922,7 @@ mod template_tests {
         assert!(
             validate_template_variables("{{brand_name", EmailTemplateKind::VerifyEmail).is_err()
         );
-        // {{code}} is legal only for the OTP login kind; an action-URL
-        // template referencing it must fail loud instead of rendering empty.
+        // {{code}} is legal only for the code-carrying kinds.
         assert!(
             validate_template_variables("{{code}}", EmailTemplateKind::LoginOtp).is_ok(),
             "login_otp templates may use the code variable"
@@ -1081,9 +970,6 @@ mod template_tests {
 
     #[test]
     fn login_otp_default_template_is_english_and_code_variable_only() {
-        // The OTP login email rides the template system like every other
-        // backend mail: default English, brand + code variables, no
-        // hardcoded locale (the pre-fix sender shipped fixed Chinese text).
         let template = default_email_template(EmailTemplateKind::LoginOtp);
         assert!(template.subject.contains("{{brand_name}}"));
         assert!(template.text.contains("{{code}}"));
@@ -1104,12 +990,8 @@ mod template_tests {
 
     #[test]
     fn signup_verify_default_template_is_english_and_code_variable_only() {
-        // The realm-signup verification mail rides the same code-variable
-        // family as the OTP login mail: default English, brand + code
-        // variables, never an action URL (there is no link to follow — the
-        // code is typed back into the signup form). If it regressed to the
-        // action-URL family, {{code}} validation would fail or the code
-        // would render empty and the whole signup gate would silently break.
+        // A regression to the action-URL family would fail {{code}} validation or render the
+        // code empty, silently breaking the whole signup gate.
         let template = default_email_template(EmailTemplateKind::SignupVerify);
         assert!(template.subject.contains("{{brand_name}}"));
         assert!(template.text.contains("{{code}}"));
@@ -1126,8 +1008,6 @@ mod template_tests {
             None,
         );
         assert!(rendered.contains("765432"));
-        // Code-variable legality is per-kind: SignupVerify may use {{code}},
-        // the action-URL kinds still must not.
         assert!(
             validate_template_variables("{{code}}", EmailTemplateKind::SignupVerify).is_ok(),
             "signup_verify templates may use the code variable"
@@ -1217,12 +1097,8 @@ mod template_tests {
 
     #[test]
     fn welcome_default_template_is_english_with_welcome_variables_only() {
-        // The welcome mail is the platform's outbound reachability: it must
-        // render every content element the product promises (realm identity,
-        // console entry, docs quick start, operator contact) and stay inside
-        // the welcome variable whitelist. A regression to the action-URL
-        // family would drop the realm/contact content; a stray {{code}} would
-        // fail validation and kill the send.
+        // A regression to the action-URL family would drop realm/contact content; a stray
+        // {{code}} would fail validation and kill the send.
         let template = default_email_template(EmailTemplateKind::Welcome);
         for body in [&template.subject, &template.text, &template.html] {
             assert!(!body.contains("{{code}}"));
@@ -1241,8 +1117,7 @@ mod template_tests {
                 );
             }
         }
-        // The subject stays a one-line mail header: brand + realm identity,
-        // no URL payload.
+        // The subject stays a one-line mail header: no URL payload.
         assert!(template.subject.contains("{{brand_name}}"));
         assert!(template.subject.contains("{{realm_name}}"));
         assert!(!template.subject.contains("{{action_url}}"));
@@ -1263,8 +1138,7 @@ mod template_tests {
 
     #[test]
     fn welcome_variables_are_illegal_outside_the_welcome_kind() {
-        // Variable legality is per-kind: the welcome-only variables must fail
-        // loud for every other template kind instead of rendering empty.
+        // Welcome-only variables must fail loud for every other kind.
         for kind in [
             EmailTemplateKind::VerifyEmail,
             EmailTemplateKind::ResetPassword,
@@ -1284,11 +1158,8 @@ mod template_tests {
 
     #[tokio::test]
     async fn welcome_render_prefers_stored_template_and_neutralizes_injection() {
-        // realm_name is raw user input (no charset restriction): a CR/LF in
-        // the subject would inject mail headers and a <script> in the html
-        // body would ride into the reader's client, so both channels must
-        // neutralize it. The stored admin-realm `welcome` template must win
-        // over the builtin default (same fallback order as every kind).
+        // realm_name is raw user input: CR/LF would inject mail headers, <script> would ride into
+        // the reader's client; the stored template must win over the builtin default.
         let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
         let realm_id = "email-welcome-realm";
         sqlx::query(
@@ -1330,8 +1201,7 @@ mod template_tests {
         );
         assert!(!message.subject.contains('\r'));
         assert!(!message.subject.contains('\n'));
-        // Each CR and LF becomes its own space, so the header line stays
-        // unfoldable.
+        // Each CR and LF becomes its own space, so the header line stays unfoldable.
         assert!(
             message
                 .subject
@@ -1351,9 +1221,7 @@ mod template_tests {
 
     #[tokio::test]
     async fn welcome_reply_to_reads_only_enabled_nonblank_rows() {
-        // The Reply-To header is the product's reply channel: an absent or
-        // disabled row must drop the header (None), not send to a stale or
-        // half-removed address.
+        // An absent or disabled row must drop the header, not send to a stale address.
         let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
         let realm_id = "email-welcome-realm";
 
@@ -1394,11 +1262,8 @@ mod template_tests {
 
     #[tokio::test]
     async fn welcome_send_gates_follow_email_config_fail_open_and_real_send_attempt() {
-        // send_welcome_email keeps send_email's fail-open contract: with no
-        // email config rows the send is a silent Ok (best-effort, never a
-        // surfaced error). With a config pointing at a refused port, the
-        // error proves the mail got past rendering and the config gates all
-        // the way to a real provider send attempt — offline deterministic.
+        // No config rows = silent Ok; a refused-port config must surface as Err, proving the send
+        // attempt happened (offline deterministic).
         let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
         let realm_id = "email-welcome-realm";
         let ctx = WelcomeEmailContext {

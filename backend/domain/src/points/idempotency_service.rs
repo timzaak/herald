@@ -11,17 +11,14 @@ use crate::points::entities::{IdempotencyResult, IdempotencyStatus, PointsTransa
 use crate::points::errors::PointsErrorExt;
 
 /// Idempotency Store Trait
-///
 /// Abstracts the storage backend for idempotency keys.
 /// This allows the domain layer to depend on the trait instead of concrete Redis implementation.
 pub trait IdempotencyStore: Send + Sync {
-    /// Get cached transaction from the store
     fn get_from_cache(
         &self,
         cache_key: &str,
     ) -> impl Future<Output = Option<PointsTransaction>> + Send;
 
-    /// Get the status of an idempotency key
     fn get_status_from_cache(
         &self,
         cache_key: &str,
@@ -48,19 +45,16 @@ pub trait IdempotencyStore: Send + Sync {
         cache_key: &str,
     ) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
-    /// Save the result to the store
     fn save_to_cache(
         &self,
         cache_key: &str,
         transaction: &PointsTransaction,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Mark an idempotency key as failed
     fn mark_failed(&self, cache_key: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
 
 /// Idempotency Service
-///
 /// Manages idempotency keys with pluggable storage backend.
 /// Ensures idempotent behavior for financial operations.
 pub struct IdempotencyService<S: IdempotencyStore> {
@@ -72,8 +66,6 @@ impl<S: IdempotencyStore> IdempotencyService<S> {
         Self { store }
     }
 
-    /// Check or create an idempotency key
-    ///
     /// Returns IdempotencyResult::New if the key is new (proceed with processing)
     /// Returns IdempotencyResult::Cached if the key exists and was completed (return cached response)
     /// Returns error if the key is currently being processed
@@ -211,7 +203,6 @@ impl<S: IdempotencyStore> IdempotencyService<S> {
         }
     }
 
-    /// Save the result of an idempotent operation
     pub async fn save_result(
         &self,
         realm_id: &str,
@@ -233,7 +224,6 @@ impl<S: IdempotencyStore> IdempotencyService<S> {
         Ok(())
     }
 
-    /// Mark an idempotency key as failed
     pub async fn mark_failed(
         &self,
         realm_id: &str,
@@ -261,7 +251,6 @@ impl<S: IdempotencyStore> IdempotencyService<S> {
 }
 
 /// Redis key of the main idempotency record for a (scope, key) pair.
-///
 /// Public so callers that guard around the record itself — e.g. the consume
 /// endpoint's fingerprint-horizon check, which must probe the exact record
 /// the service reads and writes — derive the key from the same single

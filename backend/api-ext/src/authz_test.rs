@@ -1,10 +1,3 @@
-// Realm-membership authorization tests
-//
-// `require_realm_membership` is the ext API's cross-tenant boundary: it must
-// enforce strict realm equality with no super-admin escape hatch, otherwise a
-// leaked API key from any realm (including "admin") could read or mutate every
-// other realm's users, client apps, and realms.
-
 use crate::authz::require_realm_membership;
 use axum::response::IntoResponse;
 use herald_core::domain::authentication::Identity;

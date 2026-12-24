@@ -1,5 +1,3 @@
-// Application module - Dependency injection and service composition
-
 mod services;
 mod webhook;
 
@@ -64,7 +62,6 @@ impl ApplicationServiceBuilder {
             .permission_checker
             .ok_or("Permission checker required")?;
 
-        // Step 1: Create all Repository instances (wrapped in Arc)
         let user_repository = Arc::new(PostgresUserRepository::new(db.clone()));
         let verification_repository = Arc::new(PostgresVerificationRepository::new(db.clone()));
         let role_repository = Arc::new(PostgresRoleRepository::new(db.clone()));
@@ -93,13 +90,11 @@ impl ApplicationServiceBuilder {
             permission_checker.clone(),
         ));
 
-        // Step 2: Create Module-specific Policies（开发/测试环境使用 AllowAllPolicy）
         use crate::infrastructure::authorization::policies::{
             PermissionBasedClientPolicy, PermissionBasedOAuthConfigPolicy,
             PermissionBasedRealmConfigPolicy, PermissionBasedRealmPolicy,
         };
 
-        // Create RealmService with PermissionBasedRealmPolicy
         let realm_policy = PermissionBasedRealmPolicy::new(permission_checker.clone());
 
         let client_policy = Arc::new(PermissionBasedClientPolicy::new(permission_checker.clone()));
@@ -111,10 +106,7 @@ impl ApplicationServiceBuilder {
             permission_checker.clone(),
         ));
 
-        // Note: Using PermissionBasedRealmPolicy for security, AllowAll policies for other modules for development/testing
-        // For production, implement domain-specific policies that use PermissionChecker
-
-        // Step 2.5: Create RealmInitializationService
+        // Known deviation: AllowAllUserPolicy (dev/testing semantics); every other module is permission-gated.
         let rbac_init_service = Arc::new(
             crate::domain::rbac_init::RealmInitializationServiceImpl::new(
                 role_repository.clone(),
@@ -124,7 +116,6 @@ impl ApplicationServiceBuilder {
             ),
         );
 
-        // Step 3: Create Domain Services (using .clone() to share dependencies)
         let user_service = Arc::new(UserServiceImpl::new(
             user_repository.clone(),
             verification_repository,
@@ -173,7 +164,6 @@ impl ApplicationServiceBuilder {
             ),
         ));
 
-        // Step 4: Assemble ApplicationService
         Ok(ApplicationService::new(
             user_service,
             role_service,

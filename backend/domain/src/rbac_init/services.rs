@@ -7,7 +7,6 @@ use crate::authorization::{
 use crate::common::entities::app_errors::CoreError;
 use crate::rbac_init::{RealmInitializationService, RealmRBACInitRequest, RolePolicyRepository};
 
-/// Parse permission name in format "resource.action" into (resource, action) tuple
 fn parse_permission(permission: &str) -> Result<(&str, &str), String> {
     // Exactly one '.'.
     let mut parts = permission.split('.');

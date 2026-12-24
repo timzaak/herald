@@ -23,10 +23,8 @@ describe('RoleSelector', () => {
     const trigger = screen.getByTestId('role-selector-trigger')
     expect(trigger).toBeInTheDocument()
 
-    // Open dropdown
     await userEvent.click(trigger)
 
-    // Check all roles are displayed
     expect(screen.getByTestId('role-selector-item-1')).toBeInTheDocument()
     expect(screen.getByTestId('role-selector-item-2')).toBeInTheDocument()
     expect(screen.getByTestId('role-selector-item-3')).toBeInTheDocument()
@@ -38,15 +36,12 @@ describe('RoleSelector', () => {
       <RoleSelector roles={mockRoles} selectedRoleIds={[]} onChange={handleChange} />
     )
 
-    // Open dropdown
     const trigger = screen.getByTestId('role-selector-trigger')
     await userEvent.click(trigger)
 
-    // Click on a role
     const adminRole = screen.getByTestId('role-selector-item-1')
     await userEvent.click(adminRole)
 
-    // Verify onChange was called with role ID
     expect(handleChange).toHaveBeenCalledTimes(1)
     expect(handleChange).toHaveBeenCalledWith(['1'])
   })
@@ -57,15 +52,12 @@ describe('RoleSelector', () => {
       <RoleSelector roles={mockRoles} selectedRoleIds={['1']} onChange={handleChange} />
     )
 
-    // Open dropdown
     const trigger = screen.getByTestId('role-selector-trigger')
     await userEvent.click(trigger)
 
-    // Click on already selected role
     const adminRole = screen.getByTestId('role-selector-item-1')
     await userEvent.click(adminRole)
 
-    // Verify onChange was called with empty array (removed)
     expect(handleChange).toHaveBeenCalledTimes(1)
     expect(handleChange).toHaveBeenCalledWith([])
   })
@@ -79,7 +71,6 @@ describe('RoleSelector', () => {
     const trigger = screen.getByTestId('role-selector-trigger')
     expect(trigger).toBeInTheDocument()
 
-    // Check that badges are displayed for selected roles
     expect(screen.getAllByText('Admin', { exact: true })[0]).toBeInTheDocument()
     expect(screen.getAllByText('User', { exact: true })[0]).toBeInTheDocument()
   })

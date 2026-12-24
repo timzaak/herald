@@ -8,7 +8,6 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// Setup Realm Passkey configuration via direct SQL upsert.
 async fn setup_realm_passkey_config(
     ctx: &TestContext,
     enabled: bool,
@@ -35,8 +34,7 @@ async fn setup_realm_passkey_config(
     .expect("Failed to upsert realm Passkey config");
 }
 
-/// User Story: US-PK-001 / US-PK-003 — Realm 管理员更新 Passkey 配置
-/// Covers: design §4.2.1 (PUT config/passkey), §5.1 (ConfigType::Passkey + config_value JSON shape)
+/// US-PK-001, US-PK-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_put_realm_passkey_config_returns_wrapped_response(ctx: &mut TestContext) {
@@ -68,7 +66,6 @@ async fn test_put_realm_passkey_config_returns_wrapped_response(ctx: &mut TestCo
     assert_eq!(body["enabled"], true);
     assert!(body["updatedAt"].is_string());
 
-    // Verify persisted config_value shape (snake_case in DB JSON)
     let config_value: String = sqlx::query_scalar(
         "SELECT config_value FROM realm_config
          WHERE realm_id = $1 AND config_type = 'passkey' AND config_key = 'settings'",
@@ -83,8 +80,7 @@ async fn test_put_realm_passkey_config_returns_wrapped_response(ctx: &mut TestCo
     assert!(config_value.contains(r#""cross_platform_authenticator":true"#));
 }
 
-/// Invalid policy values must fail at the API boundary instead of silently
-/// weakening an intended `required` policy to `preferred`.
+/// Invalid policy values must fail at the API boundary instead of silently weakening an intended `required` policy to `preferred`.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_put_realm_passkey_config_rejects_invalid_user_verification(ctx: &mut TestContext) {
@@ -111,8 +107,7 @@ async fn test_put_realm_passkey_config_rejects_invalid_user_verification(ctx: &m
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-/// User Story: US-PK-001 / US-PK-003 — Realm 管理员读取 Passkey 配置
-/// Covers: design §4.2.1 (GET config/passkey), §5.1 (ConfigType::Passkey)
+/// US-PK-001, US-PK-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_get_realm_passkey_config_returns_wrapped_response(ctx: &mut TestContext) {
@@ -139,13 +134,11 @@ async fn test_get_realm_passkey_config_returns_wrapped_response(ctx: &mut TestCo
     assert_eq!(body["crossPlatformAuthenticator"], true);
 }
 
-/// User Story: US-PK-001 — 无 settings.manage 权限的用户无法更新 Passkey 配置
-/// Covers: design §4.2.3 (权限：无权限 403)
+/// US-PK-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_put_realm_passkey_config_requires_settings_manage(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
-    // Create session but do NOT grant realm-admin role
     let (token, _user_id) =
         create_admin_session_with_user(ctx, "passkey-config-plain-user@test.com", 1800).await;
 
@@ -170,13 +163,11 @@ async fn test_put_realm_passkey_config_requires_settings_manage(ctx: &mut TestCo
     );
 }
 
-/// User Story: US-PK-001 — 无 settings.view 权限的用户无法查看 Passkey 配置
-/// Covers: design §4.2.3 (权限：无权限 403)
+/// US-PK-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_get_realm_passkey_config_requires_settings_view(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
-    // Create session but do NOT grant realm-admin role
     let (token, _user_id) =
         create_admin_session_with_user(ctx, "passkey-config-plain-viewer@test.com", 1800).await;
 
@@ -195,8 +186,7 @@ async fn test_get_realm_passkey_config_requires_settings_view(ctx: &mut TestCont
     );
 }
 
-/// User Story: US-PK-001 — 跨 Realm 访问 Passkey 配置被拒绝
-/// Covers: design §4.2.3 (跨 realm 403), §4.5
+/// US-PK-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_realm_passkey_config_cross_realm_forbidden(ctx: &mut TestContext) {
@@ -208,7 +198,6 @@ async fn test_realm_passkey_config_cross_realm_forbidden(ctx: &mut TestContext) 
 
     let other_realm_id = uuid::Uuid::now_v7().to_string();
 
-    // PUT to a different realm should be forbidden
     let put_req = Request::builder()
         .method("PUT")
         .uri(format!("/api/realms/{}/config/passkey", other_realm_id))
@@ -229,7 +218,6 @@ async fn test_realm_passkey_config_cross_realm_forbidden(ctx: &mut TestContext) 
         "PUT config/passkey for a different realm should return 403"
     );
 
-    // GET from a different realm should also be forbidden
     let get_req = Request::builder()
         .method("GET")
         .uri(format!("/api/realms/{}/config/passkey", other_realm_id))

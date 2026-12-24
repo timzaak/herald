@@ -21,12 +21,8 @@ import { m } from '@/paraglide/messages'
 
 interface LdapConfigFormProps {
   initialConfig?: LdapConfigState
-  /**
-   * Whether a `bind_password` row has ever been saved. The value is always
-   * masked server-side, so row existence is the only usable signal; enabling
-   * with a service-account DN but no stored password would be rejected by the
-   * backend — the form blocks it first with an actionable message.
-   */
+  // bind_password is always masked server-side, so row existence is the only
+  // usable signal; enabling without a stored password would be rejected by the backend.
   hasBindPassword?: boolean
   onSave: (config: LdapConfigFormValues) => Promise<void>
   isLoading?: boolean
@@ -41,9 +37,8 @@ export function LdapConfigForm({
   disabled,
 }: LdapConfigFormProps) {
   const { handleSubmit, isSubmitting } = useFormSubmit(onSave)
-  // Blocked-save gate message (enable + bindDn + never-saved password). Kept
-  // outside the zod schema because it depends on server state the schema
-  // cannot see.
+  // Blocked-save gate (enable + bindDn + never-saved password); outside the zod schema:
+  // it depends on server state the schema cannot see.
   const [saveBlocked, setSaveBlocked] = React.useState<string | null>(null)
 
   const form = useAppForm({
@@ -58,15 +53,13 @@ export function LdapConfigForm({
       try {
         await handleSubmit(value)
       } catch {
-        // useFormSubmit already logged; the mutation's onError toast is the
-        // user-facing error surface.
+        // useFormSubmit already logged; the mutation's onError toast is the user-facing surface.
       }
     },
   })
 
   const urlValue = useStore(form.store, (state) => state.values.url as string)
-  // ldaps:// carries TLS in the scheme; StartTLS would be redundant and is
-  // rejected by the backend — the switch is locked off for ldaps:// URLs.
+  // ldaps:// carries TLS in the scheme; StartTLS would be redundant and is rejected by the backend.
   const isLdaps = isLdapsUrl(urlValue)
 
   return (

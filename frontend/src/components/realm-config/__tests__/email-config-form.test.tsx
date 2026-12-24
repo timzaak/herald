@@ -6,12 +6,10 @@ import { EmailConfigForm } from '../email-config-form'
 import { renderWithProviders } from '@/test/utils/render'
 import type { EmailConfigForm as EmailConfigFormValues } from '@/lib/schemas/realm-config'
 
-// Mock the API generated SDK
 vi.mock('@/lib/api-generated/sdk.gen', () => ({
   emailTest: vi.fn(),
 }))
 
-// Mock the api-utils
 vi.mock('@/lib/api-utils', () => ({
   handleApiResponse: vi.fn((response) => response.data),
 }))
@@ -43,18 +41,13 @@ describe('EmailConfigForm', () => {
 
     renderWithProviders(<EmailConfigForm {...defaultProps} initialConfig={initialConfig} />)
 
-    // Provider radio should reflect resend
     const resendRadio = screen.getByTestId('email-provider-resend')
     expect(resendRadio).toBeChecked()
 
-    // From address should be populated
     const fromInput = screen.getByTestId('email-from-address-input') as HTMLInputElement
     expect(fromInput.value).toBe('noreply@example.com')
 
-    // Resend API key field should be visible
     expect(screen.getByTestId('email-resend-api-key-input')).toBeInTheDocument()
-
-    // SMTP fields should NOT be visible
     expect(screen.queryByTestId('email-smtp-host-input')).not.toBeInTheDocument()
   })
 
@@ -71,25 +64,19 @@ describe('EmailConfigForm', () => {
 
     renderWithProviders(<EmailConfigForm {...defaultProps} initialConfig={initialConfig} />)
 
-    // Provider radio should reflect smtp
     const smtpRadio = screen.getByTestId('email-provider-smtp')
     expect(smtpRadio).toBeChecked()
 
-    // SMTP fields should be visible
     expect(screen.getByTestId('email-smtp-host-input')).toBeInTheDocument()
     expect(screen.getByTestId('email-smtp-port-input')).toBeInTheDocument()
     expect(screen.getByTestId('email-smtp-encryption-select')).toBeInTheDocument()
     expect(screen.getByTestId('email-smtp-username-input')).toBeInTheDocument()
     expect(screen.getByTestId('email-smtp-password-input')).toBeInTheDocument()
-
-    // Resend API key field should NOT be visible
     expect(screen.queryByTestId('email-resend-api-key-input')).not.toBeInTheDocument()
   })
 
-  // WHY: the hint exists to state Resend's free-tier limits, so the copy must
-  // carry the actual numbers; and the official-site link is external — it must
-  // open in a new tab with noopener so the admin console tab is never navigated
-  // away and the Resend page gets no window handle back.
+  // Hint must carry Resend's real free-tier numbers; the external link opens with
+  // noopener so the admin console tab is never navigated away.
   it('GIVEN provider is resend WHEN rendering THEN should show the free-quota hint with a safe official-site link', () => {
     renderWithProviders(<EmailConfigForm {...defaultProps} />)
 
@@ -123,14 +110,11 @@ describe('EmailConfigForm', () => {
   it('GIVEN provider is resend WHEN switching to smtp THEN should show smtp fields and hide resend fields', async () => {
     renderWithProviders(<EmailConfigForm {...defaultProps} />)
 
-    // Initially resend is selected (default)
     expect(screen.getByTestId('email-resend-api-key-input')).toBeInTheDocument()
     expect(screen.queryByTestId('email-smtp-host-input')).not.toBeInTheDocument()
 
-    // Switch to SMTP
     await userEvent.click(screen.getByTestId('email-provider-smtp'))
 
-    // SMTP fields should now be visible
     await waitFor(() => {
       expect(screen.getByTestId('email-smtp-host-input')).toBeInTheDocument()
       expect(screen.getByTestId('email-smtp-port-input')).toBeInTheDocument()
@@ -139,7 +123,6 @@ describe('EmailConfigForm', () => {
       expect(screen.getByTestId('email-smtp-password-input')).toBeInTheDocument()
     })
 
-    // Resend field should be hidden
     expect(screen.queryByTestId('email-resend-api-key-input')).not.toBeInTheDocument()
   })
 
@@ -154,19 +137,15 @@ describe('EmailConfigForm', () => {
 
     renderWithProviders(<EmailConfigForm {...defaultProps} initialConfig={initialConfig} />)
 
-    // Initially smtp is selected
     expect(screen.getByTestId('email-smtp-host-input')).toBeInTheDocument()
     expect(screen.queryByTestId('email-resend-api-key-input')).not.toBeInTheDocument()
 
-    // Switch to Resend
     await userEvent.click(screen.getByTestId('email-provider-resend'))
 
-    // Resend field should now be visible
     await waitFor(() => {
       expect(screen.getByTestId('email-resend-api-key-input')).toBeInTheDocument()
     })
 
-    // SMTP fields should be hidden
     expect(screen.queryByTestId('email-smtp-host-input')).not.toBeInTheDocument()
   })
 
@@ -174,10 +153,7 @@ describe('EmailConfigForm', () => {
     mockOnSave.mockResolvedValue(undefined)
     renderWithProviders(<EmailConfigForm {...defaultProps} />)
 
-    // Fill in from_address
     await userEvent.type(screen.getByTestId('email-from-address-input'), 'noreply@example.com')
-
-    // Click save
     await userEvent.click(screen.getByTestId('email-save-button'))
 
     await waitFor(() => {
@@ -228,10 +204,7 @@ describe('EmailConfigForm', () => {
 
     renderWithProviders(<EmailConfigForm {...defaultProps} />)
 
-    // Type recipient
     await userEvent.type(screen.getByTestId('email-test-recipient-input'), 'test@example.com')
-
-    // Click test button
     await userEvent.click(screen.getByTestId('email-test-button'))
 
     await waitFor(() => {
@@ -246,10 +219,7 @@ describe('EmailConfigForm', () => {
 
     renderWithProviders(<EmailConfigForm {...defaultProps} />)
 
-    // Type recipient
     await userEvent.type(screen.getByTestId('email-test-recipient-input'), 'test@example.com')
-
-    // Click test button
     await userEvent.click(screen.getByTestId('email-test-button'))
 
     await waitFor(() => {
@@ -257,11 +227,7 @@ describe('EmailConfigForm', () => {
     })
   })
 
-  // --- Email-OTP integration (merged into the email card) -------------------
-  // WHY: OTP login can only send codes if the email channel is configured, so
-  // the OTP switches must be gated on `emailStatus.configured`. These tests
-  // pin that dependency so a regression that lets admins enable OTP without
-  // email (and silently break login) is caught.
+  // OTP switches gated on emailStatus.configured: enabling OTP without email would silently break login.
   describe('Email-OTP integration', () => {
     const mockOnSaveOtp = vi.fn()
     const propsWithOtp = {
@@ -309,8 +275,7 @@ describe('EmailConfigForm', () => {
     })
 
     it('GIVEN no onSaveEmailOtp provided WHEN rendering THEN should not render the OTP section', () => {
-      // Without the OTP save handler the merged OTP block is hidden, keeping
-      // the email-only usage (and the legacy tests above) intact.
+      // Without the OTP save handler the merged OTP block stays hidden (email-only usage intact).
       renderWithProviders(<EmailConfigForm {...defaultProps} />)
 
       expect(screen.queryByTestId('email-otp-section')).not.toBeInTheDocument()

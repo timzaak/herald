@@ -109,7 +109,6 @@ where
     }
 
     /// Build a per-realm `Webauthn` applying the realm's UV/attachment policy.
-    ///
     /// The builder options (`require_user_verification`, `authenticator_attachment`)
     /// only affect challenge generation. Finish methods rebuild the verifier from
     /// the RP persisted with the challenge.
@@ -475,7 +474,6 @@ fn credentials_to_passkey_credentials(
         .collect()
 }
 
-/// Convert the 16-byte AAGUID from attested credential data into a Uuid.
 /// Zeroed AAGUID (attestation "none") maps to `nil` UUID.
 fn uuid_from_aaguid(bytes: &[u8; 16]) -> Option<Uuid> {
     if bytes.iter().all(|b| *b == 0) {

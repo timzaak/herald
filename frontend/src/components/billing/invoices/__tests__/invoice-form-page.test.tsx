@@ -14,15 +14,11 @@ import { formatInvoiceAmount } from '@/lib/invoice-utils'
 
 const fmtCNY = (cents: number) => formatInvoiceAmount(cents, 'CNY')
 
-// ==================== Router Mock ====================
-
 const mockNavigate = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }))
-
-// ==================== Test Helpers ====================
 
 const REALM_ID = 'test-realm'
 const BASE_URL = 'http://localhost:3000'
@@ -101,7 +97,6 @@ function makeInvoiceDetail(overrides: Partial<InvoiceDetailResponse> = {}): Invo
   }
 }
 
-// Seller config handler
 function sellerConfigHandler(
   config: {
     sellerName: string
@@ -133,7 +128,6 @@ function sellerConfigHandler(
   })
 }
 
-// Mutation handlers
 function createInvoiceHandler() {
   return http.post(`${BASE_URL}/api/bill/invoices`, async () => {
     return HttpResponse.json(makeInvoiceDetail(), { status: 201 })
@@ -146,7 +140,6 @@ function updateInvoiceHandler(invoiceId: string = 'inv-1') {
   })
 }
 
-// Default props for create mode
 function defaultCreateProps() {
   return {
     mode: 'create' as const,
@@ -154,7 +147,6 @@ function defaultCreateProps() {
   }
 }
 
-// Default props for edit mode
 function defaultEditProps(invoice?: InvoiceDetailResponse) {
   return {
     mode: 'edit' as const,
@@ -163,14 +155,10 @@ function defaultEditProps(invoice?: InvoiceDetailResponse) {
   }
 }
 
-// ==================== Tests ====================
-
 describe('InvoiceFormPage', () => {
   beforeEach(() => {
     server.use(sellerConfigHandler(), createInvoiceHandler(), updateInvoiceHandler())
   })
-
-  // ==================== Line Item Add/Remove ====================
 
   describe('line item management', () => {
     it('adds a new line item row when clicking "+ Add Line Item"', async () => {
@@ -181,14 +169,11 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Default: 1 line item
       expect(screen.getByTestId('invoice-line-item-name-0')).toBeInTheDocument()
       expect(screen.queryByTestId('invoice-line-item-name-1')).not.toBeInTheDocument()
 
-      // Add line item
       await user.click(screen.getByTestId('invoice-add-line-item'))
 
-      // Now there should be 2 line items
       expect(screen.getByTestId('invoice-line-item-name-0')).toBeInTheDocument()
       expect(screen.getByTestId('invoice-line-item-name-1')).toBeInTheDocument()
       expect(screen.getByTestId('invoice-line-item-quantity-1')).toHaveValue('1')
@@ -202,14 +187,11 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Add a second line item
       await user.click(screen.getByTestId('invoice-add-line-item'))
       expect(screen.getByTestId('invoice-line-item-name-1')).toBeInTheDocument()
 
-      // Remove the first line item (index 0)
       await user.click(screen.getByTestId('invoice-line-item-remove-0'))
 
-      // Only one line item should remain (the second one shifted to index 0)
       expect(screen.queryByTestId('invoice-line-item-name-1')).not.toBeInTheDocument()
     })
 
@@ -221,13 +203,10 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Only one line item, remove button should be disabled
       const removeButton = screen.getByTestId('invoice-line-item-remove-0')
       expect(removeButton).toBeDisabled()
     })
   })
-
-  // ==================== Real-time Amount Calculations ====================
 
   describe('amount calculations', () => {
     it('shows correct subtotal: qty=2, unitPrice=50 => subtotal ¥100.00', async () => {
@@ -238,12 +217,10 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Wait for seller config to load (it triggers a form reset)
       await waitFor(() => {
         expect(screen.getByTestId('invoice-seller-name')).toHaveValue('Default Seller Corp')
       })
 
-      // Fill quantity and unit price (decimal input)
       const qtyInput = screen.getByTestId('invoice-line-item-quantity-0')
       const priceInput = screen.getByTestId('invoice-line-item-unit-price-0')
 
@@ -252,7 +229,6 @@ describe('InvoiceFormPage', () => {
       await user.clear(priceInput)
       await user.type(priceInput, '50')
 
-      // Wait for subtotal to update in the totals preview (formatted as currency)
       await waitFor(() => {
         expect(screen.getByTestId('invoice-totals-subtotal')).toHaveTextContent(fmtCNY(10000))
       })
@@ -290,15 +266,12 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Edit Invoice')).toBeInTheDocument()
       })
 
-      // Subtotal from line item: 1 * 99.00 = 9900 cents
       expect(screen.getByTestId('invoice-totals-subtotal')).toHaveTextContent(fmtCNY(9900))
 
-      // Discount: 9900 * 10% = 990 cents
       await waitFor(() => {
         expect(screen.getByTestId('invoice-totals-discount')).toHaveTextContent(`-${fmtCNY(990)}`)
       })
 
-      // Discount value input should be enabled and have value 10
       expect(screen.getByTestId('invoice-discount-value')).not.toBeDisabled()
     })
 
@@ -334,10 +307,8 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Edit Invoice')).toBeInTheDocument()
       })
 
-      // Subtotal from line item: 1 * 99.00 = 9900 cents
       expect(screen.getByTestId('invoice-totals-subtotal')).toHaveTextContent(fmtCNY(9900))
 
-      // Tax: 9900 * 6% = 594 cents
       await waitFor(() => {
         expect(screen.getByTestId('invoice-totals-tax')).toHaveTextContent(`+${fmtCNY(594)}`)
       })
@@ -375,7 +346,6 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Edit Invoice')).toBeInTheDocument()
       })
 
-      // Verify totals preview displays correctly (formatted as currency)
       await waitFor(() => {
         expect(screen.getByTestId('invoice-totals-subtotal')).toHaveTextContent(fmtCNY(10000))
       })
@@ -385,8 +355,6 @@ describe('InvoiceFormPage', () => {
       expect(screen.getByTestId('invoice-totals-total')).toHaveTextContent(fmtCNY(9750))
     })
   })
-
-  // ==================== Validation ====================
 
   describe('validation', () => {
     it('shows error when submitting with empty billingName', async () => {
@@ -398,36 +366,28 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Wait for seller config to load so the useEffect form reset completes
       await waitFor(() => {
         expect(screen.getByTestId('invoice-seller-name')).toHaveValue('Default Seller Corp')
       })
 
-      // Fill accountId (required for create mode) but leave billingName empty
       await user.type(screen.getByTestId('invoice-account-id'), 'acc-1')
 
-      // Fill billing tax ID (required)
       await user.type(screen.getByTestId('invoice-billing-tax-id'), 'TAX123')
 
-      // Fill due date (required) — use fireEvent for type="date" inputs
       fireEvent.change(screen.getByTestId('invoice-due-date'), { target: { value: '2025-07-01' } })
 
-      // Fill line item name (required)
       await user.type(screen.getByTestId('invoice-line-item-name-0'), 'Item A')
       await user.clear(screen.getByTestId('invoice-line-item-quantity-0'))
       await user.type(screen.getByTestId('invoice-line-item-quantity-0'), '1')
       await user.clear(screen.getByTestId('invoice-line-item-unit-price-0'))
       await user.type(screen.getByTestId('invoice-line-item-unit-price-0'), '100')
 
-      // Make billingName empty
       const billingNameInput = screen.getByTestId('invoice-billing-name')
       await user.clear(billingNameInput)
 
-      // Submit the form
       await user.click(screen.getByTestId('invoice-form-submit-button'))
 
       await waitFor(() => {
-        // Should show validation error for billing name
         const errorElements = screen.getAllByText(/billing name is required/i)
         expect(errorElements.length).toBeGreaterThan(0)
       })
@@ -441,18 +401,15 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Wait for seller config to load so the useEffect form reset completes
       await waitFor(() => {
         expect(screen.getByTestId('invoice-seller-name')).toHaveValue('Default Seller Corp')
       })
 
-      // Fill required fields except line item name
       await user.type(screen.getByTestId('invoice-account-id'), 'acc-1')
       await user.type(screen.getByTestId('invoice-billing-name'), 'Buyer Name')
       await user.type(screen.getByTestId('invoice-billing-tax-id'), 'TAX123')
       fireEvent.change(screen.getByTestId('invoice-due-date'), { target: { value: '2025-07-01' } })
 
-      // Submit
       await user.click(screen.getByTestId('invoice-form-submit-button'))
 
       await waitFor(() => {
@@ -461,8 +418,6 @@ describe('InvoiceFormPage', () => {
       })
     })
   })
-
-  // ==================== Successful Submit ====================
 
   describe('successful submit', () => {
     it('calls create mutation with correct payload on valid form submit', async () => {
@@ -482,39 +437,32 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Create Invoice')).toBeInTheDocument()
       })
 
-      // Wait for seller config to load and populate seller fields
       await waitFor(() => {
         const sellerNameInput = screen.getByTestId('invoice-seller-name') as HTMLInputElement
         expect(sellerNameInput.value).toBe('Default Seller Corp')
       })
 
-      // Fill required fields
       await user.type(screen.getByTestId('invoice-account-id'), 'acc-test-1')
       await user.type(screen.getByTestId('invoice-billing-name'), 'Acme Corp')
 
-      // Fill billing tax ID (required)
       await user.type(screen.getByTestId('invoice-billing-tax-id'), 'TAX123456')
 
-      // Fill billing address (required)
       await user.type(screen.getByTestId('invoice-billing-address'), '123 Billing St')
 
-      // Seller name should be auto-filled from config, ensure it has a value
       const sellerNameInput = screen.getByTestId('invoice-seller-name')
       if (sellerNameInput.getAttribute('value') === '') {
         await user.type(sellerNameInput, 'Seller Corp')
       }
 
-      // Fill line item
       await user.type(screen.getByTestId('invoice-line-item-name-0'), 'Consulting')
       await user.clear(screen.getByTestId('invoice-line-item-quantity-0'))
       await user.type(screen.getByTestId('invoice-line-item-quantity-0'), '10')
       await user.clear(screen.getByTestId('invoice-line-item-unit-price-0'))
       await user.type(screen.getByTestId('invoice-line-item-unit-price-0'), '50')
 
-      // Fill due date — use fireEvent for type="date" inputs (jsdom limitation)
+      // fireEvent: jsdom lacks full support for type="date" input events.
       fireEvent.change(screen.getByTestId('invoice-due-date'), { target: { value: '2025-08-01' } })
 
-      // Submit
       await user.click(screen.getByTestId('invoice-form-submit-button'))
 
       await waitFor(
@@ -529,14 +477,12 @@ describe('InvoiceFormPage', () => {
       expect(body.billingName).toBe('Acme Corp')
       expect(body.dueDate).toBe('2025-08-01')
 
-      // Verify line items — unitPrice should be converted to cents
       const lineItems = body.lineItems as Array<Record<string, unknown>>
       expect(lineItems).toHaveLength(1)
       expect(lineItems[0].name).toBe('Consulting')
       expect(lineItems[0].quantity).toBe('10')
       expect(lineItems[0].unitPrice).toBe(5000)
 
-      // Should navigate back after successful submit
       expect(mockNavigate).toHaveBeenCalledWith({
         to: '/$realmId/manage/billing/invoices',
         params: { realmId: REALM_ID },
@@ -562,13 +508,10 @@ describe('InvoiceFormPage', () => {
         expect(screen.getByText('Edit Invoice')).toBeInTheDocument()
       })
 
-      // Fields should already be populated from invoice data
-      // Change billing name — use clear() for reliable input clearing
       const billingNameInput = screen.getByTestId('invoice-billing-name')
       await user.clear(billingNameInput)
       await user.type(billingNameInput, 'Updated Buyer')
 
-      // Submit
       await user.click(screen.getByTestId('invoice-form-submit-button'))
 
       await waitFor(
@@ -580,10 +523,8 @@ describe('InvoiceFormPage', () => {
 
       const body = capturedBody as Record<string, unknown>
       expect(body.billingName).toBe('Updated Buyer')
-      // Edit mode should NOT send accountId
       expect(body).not.toHaveProperty('accountId')
 
-      // Should navigate back after successful submit
       expect(mockNavigate).toHaveBeenCalledWith({
         to: '/$realmId/manage/billing/invoices',
         params: { realmId: REALM_ID },

@@ -1,9 +1,4 @@
-/**
- * Purchase Flow Store (Zustand)
- *
- * Centralized state management for unified purchase flow.
- * Handles state persistence for page refresh recovery and payment polling.
- */
+/** Purchase flow state (Zustand): persistence for page-refresh recovery and payment polling. */
 
 import { create } from 'zustand'
 import { persist, devtools } from 'zustand/middleware'
@@ -19,29 +14,22 @@ const VALID_TARGET_TYPES = ['subscription_plan', 'entitlement_mapping'] as const
 type TargetType = (typeof VALID_TARGET_TYPES)[number]
 
 export interface PurchaseFlowState {
-  // Current purchase state
   realmId: string | null
   userId: string | null
   targetType: TargetType | null
   targetId: string | null
   paymentProvider: string | null
 
-  // Payment attempt state
   attemptId: string | null
   attemptStatus: string | null
   paymentContext: PaymentContextResponse | null
   expiresAt: string | null
 }
 
-/**
- * Purchase flow actions
- */
 export interface PurchaseFlowActions {
-  // State management
   setPurchaseState: (state: Partial<PurchaseFlowState>) => void
   clearPurchaseState: () => void
 
-  // Payment attempt management
   setPaymentAttempt: (
     attemptId: string,
     status: string,
@@ -49,20 +37,13 @@ export interface PurchaseFlowActions {
     expiresAt: string
   ) => void
 
-  // Validation helpers
   isExpired: () => boolean
   canRecover: () => boolean
 }
 
-/**
- * Storage key for persist middleware
- */
 const PURCHASE_FLOW_STORAGE_KEY = 'cas-purchase-flow'
 const PURCHASE_FLOW_STORE_NAME = 'purchase-flow'
 
-/**
- * Initial state
- */
 const initialState: PurchaseFlowState = {
   realmId: null,
   userId: null,
@@ -75,12 +56,8 @@ const initialState: PurchaseFlowState = {
   expiresAt: null,
 }
 
-/**
- * Validate state on load to prevent corrupted state
- * Returns null if state is invalid, otherwise returns cleaned state
- */
+/** Return null for invalid persisted state; otherwise the cleaned state. */
 function validateState(state: PurchaseFlowState): Partial<PurchaseFlowState> | null {
-  // Clear state if critical fields are missing
   if (!state.realmId || !state.userId) {
     return null
   }
@@ -93,7 +70,6 @@ function validateState(state: PurchaseFlowState): Partial<PurchaseFlowState> | n
     return null
   }
 
-  // Clear state if attempt exists but payment context is missing
   if (state.attemptId && !state.paymentContext) {
     return {
       ...state,
@@ -107,19 +83,14 @@ function validateState(state: PurchaseFlowState): Partial<PurchaseFlowState> | n
   return state
 }
 
-/**
- * Create the purchase flow store
- */
 export const usePurchaseFlowStore = create<PurchaseFlowState & PurchaseFlowActions>()(
   devtools(
     persist(
       (set, get) => ({
         ...initialState,
 
-        // State management
         setPurchaseState: (newState) =>
           set((state) => {
-            // Check if any values actually changed
             const hasChanges = Object.keys(newState).some(
               (key) =>
                 state[key as keyof PurchaseFlowState] !== newState[key as keyof PurchaseFlowState]

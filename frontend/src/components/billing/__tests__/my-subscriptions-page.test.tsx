@@ -2,10 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 
-// TanStack Router's <Link> needs a router context; mock it to a plain <a> so
-// the entry CTAs (Change plan / Browse plans) render in jsdom. The mock
-// forwards the literal `to`, which is enough for the "links to
-// purchase-points" assertion.
+// TanStack Router's <Link> mocked to a plain <a> (forwards the literal `to`).
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
     children,
@@ -53,7 +50,6 @@ describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
 
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
 
-    // Change plan is gated on active status; assert it links to purchase-points.
     await waitFor(() =>
       expect(screen.queryByTestId('subscription-change-plan-sub-active')).toBeInTheDocument()
     )
@@ -66,7 +62,6 @@ describe('MySubscriptionsPage — Change plan / Browse plans entry', () => {
 
     renderWithProviders(<MySubscriptionsPage realmId={REALM_ID} />)
 
-    // Card renders (history link present) but Change plan is absent.
     await waitFor(() => expect(screen.getByTestId('my-subscriptions-page')).toBeInTheDocument())
     expect(screen.queryByTestId('subscription-change-plan-sub-cancelled')).not.toBeInTheDocument()
   })

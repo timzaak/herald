@@ -7,28 +7,19 @@ import { PermissionFieldError } from './permission-field-error'
 interface PermissionFormFieldsProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- shared wrapper over the repository's typed form instances (same as TextField)
   form: any
-  /** Field ids and data-testids derive from these prefixes. */
   idPrefix: string
   testIdPrefix: string
-  /** Create-only: suggest known resources while typing so new names reuse them. */
   datalistId?: string
   datalistResources?: string[]
   resourcePlaceholder?: string
   actionPlaceholder?: string
-  /** Edit-only: built-in permissions keep resource/action read-only and explain why. */
   nameDisabled?: boolean
   /** Built-in permissions are fully immutable on the backend — no field saves. */
   descriptionDisabled?: boolean
-  /** Create-only: format hint under the resource input. */
   showResourceHelp?: boolean
 }
 
-/**
- * resource/action/description field blocks shared by the create and edit
- * permission dialogs. The dialogs keep their own mutation, reset wiring,
- * built-in alert and footer — only the field markup lives here so layout and
- * error rendering cannot drift between the two.
- */
+/** Shared field blocks so create/edit dialogs cannot drift on layout and error rendering. */
 export function PermissionFormFields({
   form,
   idPrefix,

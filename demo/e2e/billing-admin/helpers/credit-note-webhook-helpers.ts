@@ -1,13 +1,5 @@
-/**
- * Credit Note Webhook Helpers
- *
- * Builders and delivery helpers for Stripe credit note webhooks used in the
- * Credit Note demo/E2E tests.
- *
- * Uses `signStripeWebhook` from `webhook-renewal-simulation.ts` for signature
- * computation and implements an equivalent raw POST locally (the `postRaw`
- * helper in that file is internal and must not be imported).
- */
+// postRaw in webhook-renewal-simulation.ts is internal and must not be imported, so the signed raw
+// POST is reimplemented here using signStripeWebhook.
 
 import type { APIRequestContext, APIResponse } from '@playwright/test'
 import { signStripeWebhook } from '../../helpers/billing/webhook-renewal-simulation'
@@ -16,26 +8,17 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const API_TIMEOUT = 10_000
 
 export interface StripeCreditNoteCreatedInput {
-  /** Stripe event id (evt_*). */
   eventId: string
-  /** Stripe credit note id (cn_*). */
   creditNoteId: string
-  /** Stripe invoice id (in_*) this credit note refunds. */
   invoiceId: string
-  /** Credit note total in smallest currency unit (cents). */
   total: number
-  /** ISO 4217 currency code, e.g. "usd". */
   currency: string
 }
 
 export interface StripeCreditNoteVoidedInput {
-  /** Stripe event id (evt_*). */
   eventId: string
-  /** Stripe credit note id (cn_*). */
   creditNoteId: string
-  /** Stripe invoice id (in_*) this credit note refunds. */
   invoiceId: string
-  /** Credit note total in smallest currency unit (cents). */
   total: number
 }
 
@@ -73,9 +56,6 @@ export interface WebhookDeliveryResult {
   response: APIResponse
 }
 
-/**
- * Build a Stripe `credit_note.created` webhook payload.
- */
 export function buildStripeCreditNoteCreatedPayload(
   input: StripeCreditNoteCreatedInput,
 ): StripeCreditNoteCreatedPayload {
@@ -93,9 +73,6 @@ export function buildStripeCreditNoteCreatedPayload(
   }
 }
 
-/**
- * Build a Stripe `credit_note.voided` webhook payload.
- */
 export function buildStripeCreditNoteVoidedPayload(
   input: StripeCreditNoteVoidedInput,
 ): StripeCreditNoteVoidedPayload {
@@ -112,12 +89,6 @@ export function buildStripeCreditNoteVoidedPayload(
   }
 }
 
-/**
- * Deliver a signed Stripe credit note webhook to the backend.
- *
- * Serializes the payload ONCE into a Buffer, signs it with `signStripeWebhook`,
- * and POSTs the raw bytes to `/api/third/pay/${realmId}/stripe/webhooks`.
- */
 export async function deliverStripeCreditNoteWebhook(
   request: APIRequestContext,
   realmId: string,

@@ -51,9 +51,7 @@ function valuesFromItem(item: ExternalMcpResourceItem): ExternalMcpResourceFormV
   }
 }
 
-// Token-at-a-time entry: duplicates, charset-invalid tokens and count
-// overflows are rejected at entry (mirrors of the backend's RFC 6749
-// validator) so the chip list is always a submit-safe set.
+// Token-at-a-time entry mirrors the backend's RFC 6749 validator: the chip list is always submit-safe.
 function ScopesInput({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
   const [inputValue, setInputValue] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -138,9 +136,7 @@ function ScopesInput({ value, onChange }: { value: string[]; onChange: (next: st
   )
 }
 
-// Edit mode keeps the resource URI read-only: the URI is the RFC 8707
-// audience bound into issued tokens, so changing the address means
-// delete + create.
+// Edit keeps the resource URI read-only: it is the RFC 8707 audience bound into issued tokens.
 export function ExternalMcpResourceDialog({
   open,
   onOpenChange,
@@ -178,8 +174,8 @@ export function ExternalMcpResourceDialog({
               },
             })
       if (response.error) {
-        // Attach the HTTP status for onError routing; the response object
-        // beats the body's serialized status when a proxy rewrites the body.
+        // Attach HTTP status for onError routing; the response object beats the body
+        // when a proxy rewrites it.
         const status = response.response?.status
         throw status ? { ...response.error, status } : response.error
       }
@@ -193,9 +189,8 @@ export function ExternalMcpResourceDialog({
     onSuccess,
     onError: (error) => {
       const status = resolveApiError(error).status
-      // Create-mode 400 = the URI pre-check was stale (the only field the
-      // server can still reject); edit-mode 400s cannot be URI errors (the
-      // URI is absent from the PUT) and go to the toast instead.
+      // Create-mode 400 = stale URI pre-check (the only server-rejectable field);
+      // edit-mode 400s cannot be URI errors (URI absent from the PUT) and go to the toast.
       if (status === 400 && !isEdit) {
         setUriServerError(getErrorMessage(error))
         return
@@ -218,8 +213,7 @@ export function ExternalMcpResourceDialog({
     defaultValues: isEdit && item ? valuesFromItem(item) : emptyValues(),
     onSubmit: async ({ value }) => {
       setUriServerError(null)
-      // onError renders the in-dialog feedback; swallow the rethrow so the
-      // form does not surface an unhandled rejection on top of it.
+      // onError renders the in-dialog feedback; swallow the rethrow (no unhandled rejection on top).
       await mutate(value).catch(() => undefined)
     },
   })
@@ -229,7 +223,6 @@ export function ExternalMcpResourceDialog({
       form.reset(isEdit && item ? valuesFromItem(item) : emptyValues())
       setUriServerError(null)
     }
-    // form.reset is stable; mode/item changes re-seed via the parent's key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, item])
 

@@ -37,15 +37,12 @@ describe('RegistrationConfigForm', () => {
     mockOnSave.mockResolvedValue(undefined)
     const screen = render(<RegistrationConfigForm {...defaultProps} />)
 
-    // 禁用注册
     const enabledSwitch = screen.getByTestId('reg-enabled-switch')
     await userEvent.click(enabledSwitch)
 
-    // 提交表单
     const saveButton = screen.getByTestId('reg-save-button')
     await userEvent.click(saveButton)
 
-    // 验证 onSave 被调用
     await waitFor(() => {
       expect(mockOnSave).toHaveBeenCalledWith({
         enabled: false,
@@ -54,8 +51,6 @@ describe('RegistrationConfigForm', () => {
     })
   })
 
-  // 互补分支：enabled:false + requireEmail:true 已由上面的
-  // "initial config provided" 测试覆盖，这里测 enabled:true 分支
   it('GIVEN initial config allows registration without email verification WHEN rendering THEN should display switches correctly', async () => {
     const initialConfig: RegistrationConfigFormData = {
       enabled: true,
@@ -73,7 +68,6 @@ describe('RegistrationConfigForm', () => {
     expect(requireEmailSwitch).not.toBeChecked()
   })
 
-  // Email configuration gating tests
   it('GIVEN email not configured WHEN rendering THEN should disable requireEmailVerification switch', async () => {
     const screen = render(<RegistrationConfigForm {...defaultProps} emailConfigured={false} />)
 
@@ -81,8 +75,6 @@ describe('RegistrationConfigForm', () => {
     expect(requireEmailSwitch).toBeDisabled()
   })
 
-  // 无法开启的原因通过 tooltip 告知（而非静态提示文字）：
-  // 悬停被禁用的开关时应说明"邮箱未配置"这一前置条件缺失。
   it('GIVEN email not configured WHEN hovering the disabled switch THEN should explain the reason in a tooltip', async () => {
     const user = userEvent.setup()
     const screen = render(<RegistrationConfigForm {...defaultProps} emailConfigured={false} />)
@@ -103,10 +95,8 @@ describe('RegistrationConfigForm', () => {
     expect(screen.queryByTestId('reg-require-email-switch-tooltip-trigger')).not.toBeInTheDocument()
   })
 
-  // email 失效时开关视觉应反映"实际生效状态"(OFF),而非 DB 存储值(ON)。
-  // 后端 is_email_verification_required 已对 email 未配置做 fail-safe 降级,
-  // UI 必须与之同态:emailConfigured=false 时,即使 DB require_email_verification=true,
-  // 开关也应显示 OFF(且禁用),避免"ON+灰色禁用"的歧义视觉。
+  // With email unconfigured the switch reflects the effective state (OFF), not the DB
+  // value (ON): avoids the ambiguous "ON + disabled" visual.
   it('GIVEN email not configured and DB requireEmailVerification=true WHEN rendering THEN should show switch OFF (not ON+disabled)', async () => {
     const initialConfig: RegistrationConfigFormData = {
       enabled: true,
@@ -126,8 +116,8 @@ describe('RegistrationConfigForm', () => {
     expect(requireEmailSwitch).not.toBeChecked()
   })
 
-  // 开启注册 = 用户开始对本域协议作出同意。协议仍为平台默认模板（占位内容）
-  // 时直接放行会让用户同意一个无人审阅的模板 —— 保存必须先过提醒弹窗。
+  // Opening registration is the consent moment; default-template agreements must
+  // route the save through the reminder first.
   describe('agreements reminder dialog', () => {
     it('GIVEN enabling registration while agreements still use platform defaults WHEN saving THEN intercepts with the reminder and saves only after confirmation', async () => {
       mockOnSave.mockResolvedValue(undefined)
@@ -144,7 +134,6 @@ describe('RegistrationConfigForm', () => {
       await user.click(screen.getByTestId('reg-enabled-switch'))
       await user.click(screen.getByTestId('reg-save-button'))
 
-      // The save is parked behind the dialog, not fired.
       expect(mockOnSave).not.toHaveBeenCalled()
       expect(await screen.findByTestId('reg-agreement-dialog-title')).toBeInTheDocument()
 
@@ -173,7 +162,6 @@ describe('RegistrationConfigForm', () => {
       await user.click(screen.getByTestId('reg-save-button'))
       await user.click(await screen.findByTestId('reg-agreement-dialog-go-legal'))
 
-      // The admin is routed to configure agreements; nothing is persisted.
       expect(onGoToLegal).toHaveBeenCalledTimes(1)
       expect(mockOnSave).not.toHaveBeenCalled()
     })
@@ -193,7 +181,6 @@ describe('RegistrationConfigForm', () => {
       await user.click(screen.getByTestId('reg-enabled-switch'))
       await user.click(screen.getByTestId('reg-save-button'))
 
-      // Both agreements have custom versions — the reminder has nothing to say.
       await waitFor(() => {
         expect(mockOnSave).toHaveBeenCalledWith({
           enabled: true,
@@ -215,7 +202,6 @@ describe('RegistrationConfigForm', () => {
       )
       const user = userEvent.setup()
 
-      // Unrelated tweak: turn off email verification on an already-open realm.
       await user.click(screen.getByTestId('reg-require-email-switch'))
       await user.click(screen.getByTestId('reg-save-button'))
 

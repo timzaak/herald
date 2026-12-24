@@ -11,13 +11,7 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// User Story: US-RU-016（docs/user-stories/core/regular-user.md）
-//
-// Covers:
-// - 场景 2：重复发起以最新确认链接为准（newest-wins）
-// - 场景 3：确认链接无效或过期（TTL 拒绝；"已被更新链接取代"半边由场景 2 覆盖）
-// - 场景 4：新邮箱与同 Realm 既有邮箱冲突（409）
-// 场景 7（无邮件通道拒绝发起）与 confirm 的 same-user 校验见上方既有场景。
+// US-RU-016 场景2/3/4
 
 async fn change_email_code_count(pool: &sqlx::PgPool, realm_id: &str) -> i64 {
     sqlx::query_scalar(
@@ -43,7 +37,6 @@ async fn test_scenario_change_email_request_rejected_without_email_config(ctx: &
     let app = ctx.create_unified_test_router();
     let realm_id = ctx._realm_id.clone();
 
-    // Step 1: Create and login user
     let email = "changeme@cas.com";
     let password = "password123";
     let (user_id, _token) = create_user_and_login(ctx, email, password).await;
@@ -52,11 +45,9 @@ async fn test_scenario_change_email_request_rejected_without_email_config(ctx: &
     // 改邮箱需要 FirstParty 会话（生产路径为直登/换客户端入口）。
     let token = crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, user_id).await;
 
-    // 未配置邮件通道：发起必须被明确拒绝，而非静默跳过发送返回假成功
-    // 让用户死等一封永不到达的确认邮件。
+    // 未配置邮件通道必须明确拒绝，而非静默跳过发送返回假成功让用户死等永不到达的邮件。
     delete_email_config_direct(&ctx._app_state.pool, &realm_id).await;
 
-    // Step 2: Request email change (requires a fresh reauth ticket)
     let reauth_token = obtain_reauth_token(ctx, &token, "change_email", password).await;
 
     let request_resp =
@@ -82,11 +73,8 @@ async fn test_scenario_change_email_request_rejected_without_email_config(ctx: &
         "no change_email code may be issued on rejection"
     );
 
-    // 票据未烧探针：门控必须在消耗一次性 reauth 票据之前拒绝。若 400 已烧票，
-    // 同一票据的重发会是 401（Invalid or expired reauthentication token）而到不了
-    // 发送步骤。配置通道后重发：不可达的本地 SMTP（127.0.0.1:9 拒绝连接）让发送
-    // 快速、离线、确定性地失败 → 如实 500（wire 上 internal 错误统一脱敏为
-    // "Internal server error"，具体原因只在日志），且码已先行落库。
+    // 门控必须在消耗一次性 reauth 票据之前拒绝（若先烧票，同票据重发会 401 而到不了发送步骤）。
+    // 配置不可达本地 SMTP 后重发如实 500（wire 上统一脱敏为 Internal server error），码已先行落库。
     insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
     let probe_resp =
         post_change_email_request(&app, &realm_id, &token, "newemail@cas.com", &reauth_token).await;
@@ -120,20 +108,15 @@ async fn test_scenario_change_email_confirm_requires_same_authenticated_user(
     let (_user_b_id, _pw_token_b) =
         create_user_and_login(ctx, "change-attacker@cas.com", "password123").await;
 
-    // 双轨凭证类：改邮箱的 request/confirm 都要求 FirstParty 会话；
-    // 密码登录的 CustomUserUi family 不含 ChangeEmail scope。
+    // request/confirm 都要求 FirstParty 会话；密码登录的 CustomUserUi family 不含 ChangeEmail scope。
     let token_a =
         crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, user_a_id).await;
-    // 攻击者也持 FirstParty 会话：断言的 403 必须来自 confirm 的
-    // same-authenticated-user 校验，而不是 token scope 拒绝。
+    // 403 必须来自 confirm 的 same-authenticated-user 校验而非 token scope（攻击者同样持 FirstParty 会话）。
     let token_b =
         crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, _user_b_id).await;
 
-    // 码必须来自真实的 request 路径而非硬编码格式播种：request 走到发送步骤即
-    // 500（不可达 SMTP，见上一场景），但码已先行落库——从非生产 debug echo 取出
-    // 真实生成的码（库里只存摘要），使 ChangeEmailCode::generate →
-    // parse 的耦合始终被本场景执行。取码后删除邮件配置，同时钉住"无通道时旧邮
-    // 箱通知静默跳过、不回滚、不 5xx"的尽力送达语义。
+    // 码必须来自真实 request 路径（库里只存摘要，从非生产 debug echo 取出），使 generate→parse 耦合始终被执行。
+    // 取码后删除邮件配置：钉住无通道时旧邮箱通知静默跳过、不回滚、不 5xx 的尽力送达语义。
     insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
     let reauth_token = obtain_reauth_token(ctx, &token_a, "change_email", "password123").await;
     let request_resp = post_change_email_request(
@@ -216,11 +199,7 @@ async fn get_change_email_confirm(
     app.clone().oneshot(req).await.unwrap()
 }
 
-/// Issue a change-email request through the failing relay: a fresh reauth
-/// ticket, a request that must reach the send step (500, code persisted),
-/// then the issued raw code for (realm, new_email) from the non-production
-/// debug echo (the DB row stores only the digest). Every user in
-/// this file is created with the fixture password "password123".
+/// Issues a change-email request through a failing relay (reaches send step: 500, code persisted) and extracts the raw code from the non-production debug echo (DB stores only the digest).
 async fn issue_code_via_failing_send(
     ctx: &TestContext,
     app: &axum::Router,
@@ -245,13 +224,8 @@ async fn issue_code_via_failing_send(
     .expect("the issued change-email code must be mirrored in the non-production debug echo")
 }
 
-// US-RU-016 场景 2 —— 重复发起以最新确认链接为准（newest-wins）
-//
-// 重发同一新邮箱的变更请求后，此前未使用的旧确认链接必须失效。WHY：旧链接
-// 若在完整 TTL 内继续可用，任何提前读到旧确认邮件的人（错发、转发、回收
-// 邮箱复用）都能完成一次不属于最新请求的邮箱接管；"重发即作废"把可用窗口
-// 收敛到最新一封邮件。实现侧是 request 的 delete-then-insert
-// （api-auth/src/change_email.rs request_email_change_internal）。
+// US-RU-016 场景2
+// 重复发起以最新确认链接为准（newest-wins）：旧链接若在 TTL 内仍可用，读到旧邮件的人可完成非最新请求的邮箱接管；实现是 delete-then-insert。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_us_ru_016_scenario_2_resend_invalidates_previous_change_code(ctx: &mut TestContext) {
@@ -262,8 +236,7 @@ async fn test_us_ru_016_scenario_2_resend_invalidates_previous_change_code(ctx: 
         create_user_and_login(ctx, "newest-owner@cas.com", "password123").await;
     let token = crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, user_id).await;
 
-    // 不可达 SMTP（127.0.0.1:9）：request 走到发送步骤即 500，但码已先行
-    // 落库——码的签发/作废语义不依赖邮件真的发出去（与上方场景同一手法）。
+    // 不可达 SMTP（127.0.0.1:9）：request 到发送步骤即 500，但码已先行落库（签发/作废语义不依赖邮件发出）。
     insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
 
     let new_email = "newest-new@cas.com";
@@ -308,14 +281,8 @@ async fn test_us_ru_016_scenario_2_resend_invalidates_previous_change_code(ctx: 
     );
 }
 
-// US-RU-016 场景 3 —— 确认链接过期（TTL 1800s）拒绝
-//
-// 场景 3 的"已被更新链接取代"半边由场景 2 的旧码 400 覆盖；本场景钉住
-// "已过有效期"半边： mailed link 不得永久有效。把码行 created_at 回拨到
-// TTL（EMAIL_VERIFICATION_CODE_TTL_SECONDS=1800）之外后提交正确码 → 400
-// "change code not found"，邮箱保持不变，且行不被删除（TTL 拒绝不是消费，
-// 行仍在——区别于消费路径的 DELETE）。时间回拨直接 UPDATE 自有 fixture
-// 行（确定性）。
+// US-RU-016 场景3
+// created_at 回拨至 TTL(1800s) 外后提交正确码 → 400 且行不被删除（TTL 拒绝不是消费，区别于消费路径的 DELETE）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_us_ru_016_scenario_3_expired_change_code_rejected(ctx: &mut TestContext) {
@@ -332,8 +299,7 @@ async fn test_us_ru_016_scenario_3_expired_change_code_rejected(ctx: &mut TestCo
 
     delete_email_config_direct(&ctx._app_state.pool, &realm_id).await;
 
-    // 1801s = EMAIL_VERIFICATION_CODE_TTL_SECONDS (1800) + 1: the row falls
-    // outside the confirm lookup's created_at cutoff.
+    // 1801s = EMAIL_VERIFICATION_CODE_TTL_SECONDS (1800) + 1: the row falls outside the confirm lookup's created_at cutoff.
     sqlx::query(
         "UPDATE email_verification_code SET created_at = NOW() - INTERVAL '1801 seconds'
          WHERE realm_id = $1 AND email = $2 AND type = 'change_email'",
@@ -365,13 +331,8 @@ async fn test_us_ru_016_scenario_3_expired_change_code_rejected(ctx: &mut TestCo
     );
 }
 
-// US-RU-016 场景 4 —— 新邮箱与同 Realm 既有邮箱冲突（409）
-//
-// 同 Realm 已有其他账户占用目标邮箱时，确认步骤必须以 409 拒绝且两个账户
-// 的邮箱都保持不变。WHY：confirm 的 UPDATE account 撞上
-// account(realm_id, email) 唯一索引（23505）——放任其穿透会让同 Realm 出现
-// 两个同邮箱账户，登录身份解析从此二义。码行不被消费（仍在库中），冲突
-// 拒绝不销毁重试能力。
+// US-RU-016 场景4
+// 409 来自 account(realm_id,email) 唯一索引（23505）；放任穿透会造成同 Realm 双同邮箱账户、登录身份二义。码行不消费（保留重试能力）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_us_ru_016_scenario_4_confirm_conflict_email_in_use_returns_409(

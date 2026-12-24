@@ -14,10 +14,6 @@ interface RecentTableCardProps {
   children: ReactNode
 }
 
-/**
- * Shared shell for the dashboard "recent activity" tables: card frame,
- * heading and a "view all" link into the full management page.
- */
 export function RecentTableCard({
   title,
   linkTo,

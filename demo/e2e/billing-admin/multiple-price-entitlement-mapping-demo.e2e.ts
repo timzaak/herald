@@ -1,36 +1,4 @@
-/**
- * US-EM-007 — Admin multi-price sync + master-detail configuration E2E
- *
- * User stories: docs/user-stories/billing/entitlement-mapping.md
- *   US-EM-007 S1/S2/S3/S4 + the admin-side surface of US-EM-009 S2
- *   (disabled/protected-price surface).
- *
- * Consumed infra (AUTHORITATIVE — do not duplicate surface here):
- * - POM: `demo/e2e/pages/entitlement-mappings-page.ts`
- *     goto / waitForReady / waitForDataLoaded / selectProduct / selectFirstProduct
- *     / isProductSelected / isListEmpty
- *     / getPriceEditRow / getPriceEnabledToggle / getSharedKeyChip
- *     / getEntitlementKeyValue / configureFixedPointRule / getFixedPointRuleAmount
- *     / togglePriceEnabled / saveChanges
- *     / expectProtectedPriceDialog / getProtectedPriceActiveSubs / cancelProtectedPrice
- *     / sync
- *     + exposed locator fields (mappingDetailPanel, saveMappingButton, …).
- * - seed ids: `demo/e2e/helpers/billing/multi-price-seed-ids.ts`.
- *
- * The multi-price product is a REAL Stripe product ensured in beforeAll via
- * `ensureMultiPriceCatalog` (create-or-reuse + provider sync). S1 drives the
- * toolbar sync button which surfaces `sync-result-products` /
- * `sync-result-prices`; the real product is the master-detail fixture S2-S4 +
- * protected-price operates on.
- *
- * Assertion discipline: every assertion lands on persistent state — list/detail
- * panel structure, price-row count, shared-key chip presence, saved row values
- * re-rendered after save, disabled-state, and the 409 dialog body. No assertion
- * is toast-only.
- *
- * Setup API calls use a dedicated Bearer-authenticated request context created
- * from the fresh admin login response.
- */
+// US-EM-007
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -45,21 +13,14 @@ import { ensureMultiPriceCatalog } from '../helpers/billing/resolve-mappings'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-// Real Stripe ids resolved in beforeAll (admin realm). Empty until the
-// multi-price product is ensured + synced. Replaces the removed placeholder
-// seed ids (prod_stripe_multi_pro / price_stripe_pro_monthly|annual).
+// Real Stripe ids resolved in beforeAll; empty until the multi-price product is ensured + synced.
 let STRIPE_MULTI_PRO_PRODUCT_ID = ''
 let STRIPE_PRO_ANNUAL_PRICE_ID = ''
 let STRIPE_PRO_MONTHLY_PRICE_ID = ''
 
 // Design-pinned per-price point amounts (NOT seed ids).
 const STRIPE_MULTI_PRO_POINTS_STRATEGY: Record<string, number> = {
-  // populated in beforeAll once STRIPE_PRO_*_PRICE_ID are known
 }
-/**
- * `[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-EM-007)` — the describe
- * title the runner targets via `--grep`.
- */
 test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-EM-007)', () => {
   let testStartTime: number
 
@@ -67,10 +28,7 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     // Skip gracefully when Stripe credentials are absent (live dependency).
     test.skip(!hasStripePayment(), 'Stripe credentials required (live test)')
 
-    // Resolve the real multi-price product in the ADMIN realm. Uses a throwaway
-    // browser context so the (per-test) admin login still carries a clean
-    // session. The sync requires an authenticated admin request, so we log in
-    // programmatically first.
+    // Throwaway context keeps per-test logins clean; the sync needs an authenticated admin request.
     const { chromium } = await import('@playwright/test')
     const browser = await chromium.launch()
     const context = await browser.newContext()
@@ -116,8 +74,7 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // S1 — Sync multi-price → one mapping row per price (prices_synced count)
-  // US-EM-007 S1 + reused US-EM-002 sync surface.
+  // Reuses the US-EM-002 sync surface.
   test('S1 同步多价格产品并展开每价格一行 (prices_synced ≥ 2)', async ({
     page,
     loginPage,
@@ -138,12 +95,8 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
 
     await test.step('Then: 断言同步结果 spans 为持久可见且 products ≥ 1（当 sync 命中真实 Stripe 价格时）', async () => {
-      // The result spans are persistent DOM regions (not toasts). The frontend
-      // renders them ONLY when the sync mutation returns syncStatus
-      // `completed`/`partial` (see provider-sync-button.tsx showCounts). The
-      // multi-price product is now a REAL Stripe product ensured in beforeAll,
-      // so a sync surfaces ≥ 1 product. The load-bearing assertion for THIS
-      // scenario is the 2-row price-edit-row shape below.
+      // Result spans are persistent DOM (rendered only on completed/partial sync); the load-bearing assertion is
+            // the 2-row price-edit shape below, so a 0-product sync only skips the span re-check.
       if (productsSynced >= 1) {
         await expect(mappingsPage.syncResultProducts).toBeVisible()
         await expect(mappingsPage.syncResultPrices).toBeVisible()
@@ -160,8 +113,6 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
 
     await test.step('Then: 多价格产品展开为两行 price-edit-row', async () => {
-      // The real multi-price product was synced in beforeAll; selecting it
-      // mounts the detail panel with both price rows (one per price).
       await mappingsPage.selectProduct(STRIPE_MULTI_PRO_PRODUCT_ID)
       await expect(mappingsPage.mappingDetailPanel).toBeVisible()
 
@@ -170,9 +121,6 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
       await expect(monthlyRow).toBeVisible()
       await expect(annualRow).toBeVisible()
 
-      // prices_synced reflects price-row count. The detail panel
-      // shows ≥ 2 price rows for the multi-price product — the load-bearing
-      // shape that distinguishes this from the legacy single-row product.
       const rowCount = await mappingsPage.mappingDetailPanel
         .locator('[data-testid^="price-edit-row-"]')
         .count()
@@ -183,9 +131,7 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
   })
 
-  // S2 — Provider-owned shared entitlement key + per-price point rules.
-  // The current sync contract owns entitlement keys; operators only configure
-  // the independent PointDistributionRuleEditor on each price.
+  // Sync contract owns entitlement keys; operators only configure per-price point rules.
   test('S2 共享 entitlement_key + 每价格积分策略 (monthly 1000 / annual 12000)', async ({
     page,
     loginPage,
@@ -243,9 +189,7 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
   })
 
-  // S3 — Per-price provider billing periods remain independently observable.
-  // Synced keys are read-only and the public create API has no matching delete
-  // operation for isolated cleanup.
+  // Public API has no delete for synced mappings, hence no isolated cleanup here.
   test('S3 同产品月付/年付价格保留各自 provider billing period', async ({
     page,
     loginPage,
@@ -279,8 +223,6 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     })
   })
 
-  // S4 — Single-price product → exactly one price-edit-row
-  // US-EM-007 S4. A product with one price yields exactly one edit row.
   test('S4 单价格产品 → 仅一行 price-edit-row', async ({
     page,
     loginPage,
@@ -318,11 +260,8 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     }
   })
 
-  // Protected price (US-EM-009 S2 admin surface)
-  // Active-subscription state is not deterministic in this demo environment.
-  // The scenario therefore observes exactly two valid outcomes: 409 with the
-  // protected-price contract, or a successful disable which is persisted and
-  // then restored. Authentication failures are never treated as business state.
+  // Active-sub state is not deterministic in the demo env, so the scenario accepts exactly two outcomes: a 409
+    // protected-price contract or a persisted disable that is restored; auth failures are never business state.
   test('价格禁用条件观测：有活跃订阅时 409，否则持久禁用并恢复', async ({
     page,
     loginPage,
@@ -337,16 +276,12 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
 
     try {
     await test.step('Given: 解析多价格产品的 mappingId / price key', async () => {
-      // Resolve real mapping ids via the GET list (so the direct PUT fallback
-      // targets a real row). The seeded multi-price product has two price rows;
-      // pick the annual one as the disable candidate.
+      // Resolve real ids via GET so the PUT targets a real row; the annual price is the disable candidate.
       const resolved = await findProtectedPriceCandidate(apiContext, demoLogger, {
         externalProductId: STRIPE_MULTI_PRO_PRODUCT_ID,
         externalPriceId: STRIPE_PRO_ANNUAL_PRICE_ID,
       })
-      // The helper returns null on miss (not a sentinel empty-string mappingId),
-      // so this guard can actually fail if the seeded row is absent — preventing
-      // a silent empty-mappingId from reaching the batch PUT below.
+      // Helper returns null on miss (no sentinel empty string), so this guard actually fails on absent rows.
       expect(resolved, 'must resolve a real mappingId for the protected-price path').not.toBeNull()
       protectedMappingId = resolved!.mappingId
       protectedProductExternalId = resolved!.externalProductId
@@ -383,9 +318,7 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
             '409 dialog must surface an active-subscription count ≥ 1',
           ).toBeGreaterThanOrEqual(1)
 
-          // The dialog is Cancel-only: there is NO protected-price-confirm-proceed
-          // testid (re-verified against
-          // frontend/src/components/billing/entitlement-mapping-detail-dialog.tsx).
+          // Dialog is Cancel-only: no protected-price-confirm-proceed testid exists (verified against the detail dialog component).
           await expect(
             page.locator('[data-testid="protected-price-confirm-proceed"]'),
           ).toHaveCount(0)
@@ -430,18 +363,11 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
     }
   })
 
-  // Webhook-unresolved is a defensive UI state, but current public create
-  // requires billingType and current update DTOs cannot clear it. No truthful,
-  // isolated E2E fixture can therefore be constructed here. The stale scenario
-  // was removed instead of sending unsupported DTO fields. A focused frontend
-  // component regression for this state is still a known coverage gap.
+  // No truthful isolated E2E fixture exists for the webhook-unresolved UI state (create requires billingType;
+    // update DTOs cannot clear it) — stale scenario removed; frontend component regression remains a known gap.
 })
 
-/**
- * Log in as the DEMO_ADMIN persona and navigate to the entitlement mappings
- * page via the POM. The admin persona carries `billing.manage` (required for
- * the master-detail editing surface to mount the Save button).
- */
+// Admin persona carries billing.manage — required for the master-detail Save button to mount.
 async function setupAdminMappingsPage(
   page: import('@playwright/test').Page,
   loginPage: import('../pages/login-page').LoginPage,
@@ -487,18 +413,12 @@ async function fetchMappingsList(
   return items as MappingRecord[]
 }
 
-/**
- * Fetch the flat entitlement mappings list and locate a product whose price
- * set has exactly one price. Returns the product's external product id (the
- * master-list row key). Returns null if no single-price product is seeded.
- */
 async function findSinglePriceProductId(
   apiContext: APIRequestContext,
   demoLogger: UnifiedLogger,
 ): Promise<string | null> {
   const items = await fetchMappingsList(apiContext, demoLogger)
 
-  // Group by externalProductId; find a product with exactly one price.
   const byProduct = new Map<string, number>()
   for (const item of items) {
     const rec = item as { externalProductId?: string }
@@ -507,8 +427,6 @@ async function findSinglePriceProductId(
   }
   for (const [productId, count] of byProduct.entries()) {
     if (count === 1) {
-      // Skip the multi-price product (it has 2 prices; this branch never
-      // matches it but the explicit skip documents intent).
       if (productId === STRIPE_MULTI_PRO_PRODUCT_ID) continue
       return productId
     }
@@ -522,12 +440,6 @@ interface PriceCandidate {
   priceKey: string
 }
 
-/**
- * Resolve the mapping id + price key for a specific (product, price) pair from
- * the flat list. Used by the protected-price scenario to target a real row.
- * Returns null when no matching row is found (NOT a sentinel empty-string
- * mappingId) so the caller's `not.toBeNull()` guard can actually fail.
- */
 async function findProtectedPriceCandidate(
   apiContext: APIRequestContext,
   demoLogger: UnifiedLogger,

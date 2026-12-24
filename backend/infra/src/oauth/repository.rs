@@ -1,5 +1,3 @@
-// OAuth provider repository implementation
-
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -8,7 +6,6 @@ use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::entities::OAuthProvider;
 use herald_domain::oauth::ports::OAuthRepository;
 
-// Type alias to reduce complexity
 type OAuthProviderRow = (
     uuid::Uuid,
     String,

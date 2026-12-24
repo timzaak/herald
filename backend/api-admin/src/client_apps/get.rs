@@ -43,7 +43,6 @@ pub async fn get_client_app(
         "Getting client app"
     );
 
-    // Call service layer
     let client_service = state.service.client_service();
     let client_app = client_service
         .get_client_app(admin.identity().clone(), id)
@@ -61,7 +60,6 @@ pub async fn get_client_app(
             }
         })?;
 
-    // Convert domain model to API response model
     let response: ClientAppItem = client_app.into();
 
     Ok(ApiResult::ok(response))

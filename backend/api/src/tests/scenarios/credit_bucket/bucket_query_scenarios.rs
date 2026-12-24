@@ -1,42 +1,7 @@
-// Scenario Tests: per-bucket query surface
-//
-// Covers:
-//   - response contracts for the per-bucket query endpoints:
-//       * `GET .../points/wallets` → `ListWalletsByBucketResponse`
-//         `{ items: WalletByBucket[], crossBucketTotal }` where each
-//         `WalletByBucket` carries `bucketId / name / enabled / userId /
-//         balancesByType{} / bucketTotal`.
-//       * `GET .../points/transactions` → paged response where each row
-//         carries `bucketId` and the query supports a `?bucketId=<uuid>`
-//         filter.
-//       * admin cross-tenant wallets view returns `WalletByBucket[]` with
-//         `userId` and rows expanded per `(user, bucket)`.
-//   - "查询" testable behaviors.
-//   - User Stories US-CB-005 (查看按 Bucket 分组的积分余额) and
-//     US-CB-006 (查看 Bucket 维度的交易历史).
-//
-// KNOWN CONTRACT GAPS (from handoff; flagged in this item's
-// `open_questions` and encoded as intended contract — tests do NOT hardcode
-// the broken current shapes):
-//   (a) Wallet grouping + txn bucket filter are handler-side; txn paged `total`
-//       reflects the PRE-filter page (server-side `TransactionFilters.bucket_id`
-//       not yet wired). These tests therefore only assert that the RETURNED
-//       `items` respect the bucket filter, NOT that `total` reflects the
-//       filtered count.
-//   (b) `WalletByBucket.name` / `enabled` currently serialize as `null`
-//       (bucket directory not yet wired into the grouping). Tests assert the
-//       fields are PRESENT (intended contract) but tolerate `null`.
-//   (c) There is NO distinct `/users/me/points/wallets` or
-//       `/billing/points/wallets` route — a single
-//       `GET /api/points/wallets` handler (gated on `points.view`)
-//       that groups by `(bucket_id, user_id)`. The user-facing and admin
-//       scenarios both exercise the real route; the admin scenario additionally
-//       seeds a second user's wallet to prove the `(user, bucket)` per-row
-//       expansion + `userId` field.
-//
-// All scenarios drive the real production HTTP path through the unified test
-// router. Direct-DB seed helpers materialize bucket/wallet/transaction rows.
-//
+// Per-bucket query surface (US-CB-005, US-CB-006).
+// Known contract gaps: (a) paged total reflects the PRE-filter page (tests assert only that returned items respect the filter);
+// (b) WalletByBucket.name/enabled may serialize null — presence asserted, null tolerated;
+// (c) a single GET /api/points/wallets handler groups by (bucket_id, user_id); user-facing and admin scenarios both use it.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -53,24 +18,18 @@ use serde_json::Value;
 use test_context::test_context;
 use uuid::Uuid;
 
-// Local helpers
-
-/// Extract the `items` array from a `ListWalletsByBucketResponse` body.
 fn items_array(body: &Option<Value>) -> Option<&Vec<Value>> {
     body.as_ref()
         .and_then(|v| v.get("items"))
         .and_then(|i| i.as_array())
 }
 
-/// Extract the `crossBucketTotal` integer field from a
-/// `ListWalletsByBucketResponse` body.
 fn cross_bucket_total(body: &Option<Value>) -> Option<i64> {
     body.as_ref()
         .and_then(|v| v.get("crossBucketTotal"))
         .and_then(|n| n.as_i64())
 }
 
-/// Find a wallet row by its `bucketId` (compared as a UUID string).
 fn find_row_by_bucket<'a>(items: &'a [Value], bucket_id: &str) -> Option<&'a Value> {
     items.iter().find(|r| {
         r.get("bucketId")
@@ -80,27 +39,16 @@ fn find_row_by_bucket<'a>(items: &'a [Value], bucket_id: &str) -> Option<&'a Val
     })
 }
 
-// Scenario 1: user wallets grouped by bucket with cross-bucket total
-
-/// User Story: US-CB-005 (查看按 Bucket 分组的积分余额).
-/// Covers:
-///   - `GET .../points/wallets` → `WalletByBucket[]` grouped by
-///     `(bucket_id, user_id)` with one row per bucket.
-///   - Each row exposes `bucketId`, `balancesByType{}`, and `bucketTotal`.
-///   - Top-level `crossBucketTotal` equals the sum of every row's `bucketTotal`.
+/// US-CB-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn user_wallets_grouped_by_bucket_with_cross_bucket_total(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     let pool = ctx.app_state.pool.clone();
 
-    // Create an admin-privileged user (the points query handlers are gated on
-    // `points.view`; the realm-admin role carries that permission).
     let (token, user_id) =
         setup_billing_admin_session_with_user(ctx, "cb_t05_wallets_multi@example.com").await;
 
-    // Two buckets, each granted a distinct amount to a distinct credit type so
-    // per-row `bucketTotal` differs and the cross-bucket sum is non-trivial.
     let bucket_a = create_test_credit_bucket(
         &pool,
         &realm_id,
@@ -149,9 +97,7 @@ async fn user_wallets_grouped_by_bucket_with_cross_bucket_total(ctx: &mut TestCo
     let row_b = find_row_by_bucket(items, &bucket_b.to_string())
         .expect("wallets items[] must contain bucket B row");
 
-    // Intended contract: each row exposes bucketId, balancesByType,
-    // and bucketTotal. `name`/`enabled` are part of the intended contract but
-    // may currently be null (gap b) — assert presence only.
+    // Intended contract: rows expose bucketId/balancesByType/bucketTotal; name/enabled may be null (gap b) — assert presence only.
     for row in [row_a, row_b] {
         assert!(
             row.get("bucketId").is_some(),
@@ -173,7 +119,6 @@ async fn user_wallets_grouped_by_bucket_with_cross_bucket_total(ctx: &mut TestCo
             "row missing userId (WalletByBucket): {:?}",
             row
         );
-        // name / enabled are intended-contract fields; tolerate null per gap (b).
         assert!(
             row.get("name").is_some(),
             "row missing `name` field (intended contract): {:?}",
@@ -212,13 +157,7 @@ async fn user_wallets_grouped_by_bucket_with_cross_bucket_total(ctx: &mut TestCo
     );
 }
 
-// Scenario 2: single bucket — crossBucketTotal still present, equals its total
-
-/// User Story: US-CB-005 (查看按 Bucket 分组的积分余额 — single-bucket case).
-/// Covers:
-///   - `ListWalletsByBucketResponse.crossBucketTotal` is ALWAYS
-///     present. With a single bucket, it equals that bucket's `bucketTotal`
-///     (no degradation of the response shape).
+/// US-CB-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn user_wallets_single_bucket_no_cross_bucket_total_degradation(ctx: &mut TestContext) {
@@ -251,8 +190,6 @@ async fn user_wallets_single_bucket_no_cross_bucket_total_degradation(ctx: &mut 
         body
     );
 
-    // The crossBucketTotal field MUST be present even with a single bucket
-    // (the response contract is unchanged).
     let cross_total = cross_bucket_total(&body).expect("crossBucketTotal must always be present");
     let items = items_array(&body).expect("wallets response must contain items[]");
 
@@ -273,12 +210,7 @@ async fn user_wallets_single_bucket_no_cross_bucket_total_degradation(ctx: &mut 
     );
 }
 
-// Scenario 3: no buckets — empty array + crossBucketTotal 0
-
-/// User Story: US-CB-005 (查看按 Bucket 分组的积分余额 — empty case).
-/// Covers:
-///   - empty case: a user holding no pool returns an empty
-///     `items[]` array and `crossBucketTotal = 0` (never null, never 404).
+/// US-CB-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn user_wallets_empty_when_no_buckets(ctx: &mut TestContext) {
@@ -310,12 +242,7 @@ async fn user_wallets_empty_when_no_buckets(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 4: transactions carry bucketId matching their pool
-
-/// User Story: US-CB-006 (查看 Bucket 维度的交易历史 — bucketId field).
-/// Covers:
-///   - each transaction row carries `bucketId` matching the pool
-///     the transaction landed in.
+/// US-CB-006
 #[test_context(TestContext)]
 #[tokio::test]
 async fn user_transactions_include_bucket_id_field(ctx: &mut TestContext) {
@@ -335,8 +262,6 @@ async fn user_transactions_include_bucket_id_field(ctx: &mut TestContext) {
     )
     .await;
 
-    // Seed a deterministic grant transaction in this bucket via the real grant
-    // path so the row carries the correct bucket_id.
     grant_points_to_bucket(
         ctx,
         &realm_id,
@@ -380,8 +305,6 @@ async fn user_transactions_include_bucket_id_field(ctx: &mut TestContext) {
         body
     );
 
-    // Each row MUST carry a bucketId field; the seeded transaction's row MUST
-    // report the bucket it landed in.
     for row in items {
         assert!(
             row.get("bucketId").is_some(),
@@ -406,17 +329,8 @@ async fn user_transactions_include_bucket_id_field(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 5: transactions filtered by ?bucketId=<uuid>
-
-/// User Story: US-CB-006 (查看 Bucket 维度的交易历史 — bucket filter).
-/// Covers:
-///   - `?bucketId=<uuid>` filter returns only that bucket's
-///     transactions.
-///
-/// Note (gap a): the bucket filter is applied at the handler on the
-/// returned page, so the paged `total` may reflect the PRE-filter page. This
-/// test only asserts that every returned `items[]` row belongs to the filtered
-/// bucket — it does NOT assert `total` reflects the filtered count.
+/// US-CB-006
+// Gap (a): the filter is applied handler-side on the returned page — asserts items belong to the filtered bucket, NOT that total reflects the filtered count.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
@@ -446,8 +360,6 @@ async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
     )
     .await;
 
-    // Seed one transaction in each bucket directly so the filter has
-    // deterministic rows that differ ONLY by bucket_id.
     seed_transaction_on_bucket(
         &pool,
         &realm_id,
@@ -487,7 +399,6 @@ async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
         .and_then(|i| i.as_array())
         .expect("filtered transactions response must contain items[]");
 
-    // Every returned row MUST belong to bucket_keep.
     for row in items {
         let row_bucket = row
             .get("bucketId")
@@ -502,7 +413,6 @@ async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
         );
     }
 
-    // The keep-bucket row MUST be present (filter did not over-exclude).
     assert!(
         items
             .iter()
@@ -511,7 +421,6 @@ async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
         "filtered items[] must contain the keep-bucket transaction: {:?}",
         body
     );
-    // The drop-bucket row MUST NOT appear.
     assert!(
         !items
             .iter()
@@ -522,28 +431,18 @@ async fn user_transactions_filtered_by_bucket_id(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 6: admin cross-tenant wallets — per (user, bucket) rows + userId
-
-/// User Story: US-CB-005 (管理员视角 — 跨租户 WalletByBucket with userId).
-/// Covers:
-///   - admin wallets view returns `WalletByBucket[]` with
-///     `userId`, rows expanded per `(user, bucket)` — i.e. two users in the
-///     same bucket produce TWO rows, each tagged with its `userId`.
+/// US-CB-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     let pool = ctx.app_state.pool.clone();
 
-    // Admin viewer.
     let (admin_token, admin_id) =
         setup_billing_admin_session_with_user(ctx, "cb_t05_admin_view@example.com").await;
 
-    // Two non-admin users that own wallets in the SAME bucket.
     let user_a = create_test_user(&pool, &realm_id, "cb_t05_user_a@example.com").await;
     let user_b = create_test_user(&pool, &realm_id, "cb_t05_user_b@example.com").await;
-    // Grant admin viewer the points.view permission is already covered by the
-    // realm-admin role (setup_billing_admin_session_with_user grants it).
 
     let shared_bucket = create_test_credit_bucket(
         &pool,
@@ -556,9 +455,6 @@ async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
     )
     .await;
 
-    // Grant each user a distinct amount in the same bucket via the real grant
-    // path. (admin_grant_to_bucket requires a TestContext and routes through
-    // PointsService; the user ids are real account rows so grants succeed.)
     admin_grant_to_bucket(ctx, &realm_id, user_a, shared_bucket, 60, None).await;
     admin_grant_to_bucket(ctx, &realm_id, user_b, shared_bucket, 90, None).await;
 
@@ -574,8 +470,6 @@ async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
 
     let items = items_array(&body).expect("admin wallets response must contain items[]");
 
-    // Intended contract: admin view expands per (user, bucket). With two users
-    // in one bucket there must be two rows tagged with distinct userIds.
     let bucket_str = shared_bucket.to_string();
     let bucket_rows: Vec<&Value> = items
         .iter()
@@ -589,7 +483,6 @@ async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
         body
     );
 
-    // Each row MUST carry userId; the two seeded users MUST each appear.
     let user_ids: Vec<String> = bucket_rows
         .iter()
         .filter_map(|r| r.get("userId").and_then(|v| v.as_str()).map(String::from))
@@ -605,16 +498,12 @@ async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
         body
     );
 
-    // The admin viewer's own grant-less wallet must NOT pollute the count for
-    // the shared bucket (no admin_id row expected — admin never granted into
-    // the shared bucket here).
     assert!(
         !user_ids.contains(&admin_id.to_string()),
         "admin viewer without a shared-bucket wallet must not appear: {:?}",
         body
     );
 
-    // Per-row bucketTotal must match each user's grant (not be coalesced).
     let row_a = bucket_rows
         .iter()
         .find(|r| r.get("userId").and_then(|v| v.as_str()) == Some(user_a.to_string()).as_deref())
@@ -637,40 +526,22 @@ async fn admin_wallets_cross_tenant_with_user_id(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 5 (Gap #2 regression): points.view-only user sees ONLY own wallets
-//
-// This scenario exercises the self-service `GET /api/user/wallets` endpoint —
-// the regular-user read surface. Under the "view = read, manage = write"
-// semantics the admin `GET /api/points/wallets` route is view-gated (see
-// test_03_balance_permission.rs Scenario 1.4), but a regular user session
-// never reaches it: `/api/points/*` sits behind the admin-console
-// session-type gate. The self-service endpoint is where the user-role
-// `points.view` story lives:
-//   - A points.view-only (non-admin) caller MUST get 200 and MUST see only
-//     its own wallet rows (identity hard-scoped by the handler + token
-//     scope, independent of any RBAC narrowing).
-//   - `?search=<other-user>` MUST NOT leak the other user's rows
-//     (`UserWalletsQuery` has no `search` field, so the parameter is ignored
-//     and `user_id` is hard-scoped to the caller by the handler).
-//   - `crossBucketTotal` is the caller's OWN sum, not the realm-wide total.
-//
-/// User Story: US-CB-005 — a normal end-user viewing their own bucketed balance.
+// Self-service GET /api/user/wallets (regular-user read surface): /api/points/* sits behind the admin-console session gate, so the user points.view story lives here.
+// points.view-only caller sees only its own rows (hard-scoped by handler + token scope); ?search is ignored (no such field);
+// crossBucketTotal is the caller's OWN sum, not the realm-wide total.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     let pool = ctx.app_state.pool.clone();
 
-    // A second user whose wallet MUST NOT leak to the viewer.
     let other_user = create_test_user(&pool, &realm_id, "cb_t05_view_only_other@example.com").await;
 
-    // The viewer: clean user + session, granted ONLY points.view (no manage).
     let (viewer_token, viewer_id_str) =
         create_admin_session_with_user(ctx, "cb_t05_view_only@example.com", 1800).await;
     let viewer_id = Uuid::parse_str(&viewer_id_str).expect("viewer user_id must parse as UUID");
     grant_points_view_role(ctx, &viewer_id_str).await;
 
-    // One shared bucket; both users hold a wallet in it with distinct amounts.
     let shared_bucket = create_test_credit_bucket(
         &pool,
         &realm_id,
@@ -714,8 +585,6 @@ async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
 
     let items = items_array(&body).expect("viewer wallets response must contain items[]");
 
-    // DATA ISOLATION (the core assertion): every row belongs to the viewer,
-    // never the other user.
     for row in items {
         let row_user = row
             .get("userId")
@@ -730,8 +599,6 @@ async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
         );
     }
 
-    // The viewer's own bucket total is intact; crossBucketTotal is the viewer's
-    // OWN sum (self-scoped), NOT the realm-wide total (which would include other).
     let viewer_row = find_row_by_bucket(items, &shared_bucket.to_string())
         .expect("viewer must see its own shared-bucket row");
     assert_eq!(
@@ -750,8 +617,6 @@ async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
         body
     );
 
-    // `UserWalletsQuery` has no `search` field, so the unknown parameter is
-    // ignored and this call is identical to (1): own-only rows, viewer's own total.
     let (status2, body2) = auth_user_get_via_api(
         ctx,
         "/api/user/wallets",
@@ -786,10 +651,7 @@ async fn points_view_only_user_sees_only_own_wallets(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-MWGR-004
-/// Source: `docs/user-stories/billing/multi-wallet-grant-rules.md`
-/// Covers: Mapping/Realm rule references, disabled and empty reference states,
-/// and non-leakage from both the user response and its OpenAPI schema.
+/// US-MWGR-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_multi_wallet_grant_rule_bucket_references_and_user_non_leak(ctx: &mut TestContext) {
@@ -914,40 +776,18 @@ async fn test_multi_wallet_grant_rule_bucket_references_and_user_non_leak(ctx: &
     );
 }
 
-// Scenario 7 (regression): wallet query surfaces carry the pool
-// expiry time
-//
-// WHY this test exists: PRD points.md §4.1 declares 「用户可查看即将过期的
-// 池子类型积分」 and §4.2 「当前仅提供到期时间查询与页面展示」 — but the
+// WHY: grant-time expires_at was only echoed in the grant write response — query surfaces had no supply for points.md §4.1 「查看即将过期的池子类型积分」.
+// Pinned: by-bucket expiresAt = MIN over live expiring ledger rows; permanent-only pools keep null; flat + self-service views share the projection.
 // expiry written at grant time (`points_credit_ledger.expires_at`) was only
-// ever echoed in the grant WRITE response; every subsequent wallet query
-// surface omitted it, so the "即将过期" capability had NO backend supply.
-// These assertions pin that the query surfaces now project the earliest
-// upcoming pool expiry from the same ledger rows the balance is derived from:
-//   - by-bucket rows (`expiresAt`) equal the EARLIEST grant-time expiry of
-//     that pool (MIN over live expiring ledger rows);
-//   - permanent-only pools keep `expiresAt` null (永久有效 ≠ 即将过期);
-//   - the flat wallet view (`GET /api/points/wallets/{userId}`) carries the
-//     earliest expiry across the user's pools;
-//   - the self-service `GET /api/user/wallets` surface (the PRD's user view)
-//     shares the same projection.
-// The backend supplies the time itself only — no "expiring soon" threshold
-// semantics (presentation-layer, per PRD wording).
-//
-/// User Story: US-CB-005 + points.md §4.1 积分过期机制「用户可查看即将过期的
-/// 池子类型积分」.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn wallet_queries_surface_pool_expiry(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     let pool = ctx.app_state.pool.clone();
 
-    // Caller: realm admin (the manage-gated list endpoint) who is also the
-    // wallet owner, so the same session can drive the self-service view.
     let (token, user_id) =
         setup_billing_admin_session_with_user(ctx, "cb_t05_pool_expiry@example.com").await;
 
-    // Bucket A: two expiring grants (earlier + later) → the MIN must win.
     let bucket_a = create_test_credit_bucket(
         &pool,
         &realm_id,
@@ -958,7 +798,6 @@ async fn wallet_queries_surface_pool_expiry(ctx: &mut TestContext) {
         },
     )
     .await;
-    // Bucket B: permanent-only grant.
     let bucket_b = create_test_credit_bucket(
         &pool,
         &realm_id,
@@ -1029,8 +868,6 @@ async fn wallet_queries_surface_pool_expiry(ctx: &mut TestContext) {
          (~{earlier_expiry:?}), got {got_flat:?}"
     );
 
-    // Shares group_wallets_by_bucket with the admin list; asserted here so
-    // the PRD's user-facing wording is pinned to a real endpoint.
     let (status, body) = auth_user_get_via_api(ctx, "/api/user/wallets", "", &token).await;
     assert_eq!(
         status,

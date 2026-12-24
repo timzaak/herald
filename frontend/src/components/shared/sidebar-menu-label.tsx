@@ -1,13 +1,7 @@
 import { useRef, useState } from 'react'
 
-/**
- * Menu label that reveals the full text in a floating tooltip — but only when
- * the label is actually clipped by the sidebar width. Mouse-only on purpose:
- * keyboard users already get the full text from the link/div content, so we
- * avoid adding redundant focusable tooltip triggers (no extra tab stops).
- *
- * The tooltip is `position: fixed` so it escapes the nav's overflow clipping.
- */
+// Tooltip only when the label is clipped; mouse-only (keyboard users already get the
+// text from the link content — no extra tab stops). position: fixed escapes nav clipping.
 export function SidebarMenuLabel({ label, className }: { label: string; className?: string }) {
   const textRef = useRef<HTMLSpanElement>(null)
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null)

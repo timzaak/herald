@@ -1,25 +1,4 @@
-// =============================================================================
-// Points System Scenario Test 10: Consume Invalid Amount
-// =============================================================================
-//
-// **User Story**: Input validation
-// **Priority**: P0
-//
-// **Scenario**: Consumption Fails with Invalid Amount
-//
-// **Given**:
-// - A valid API Key
-// - A user with points account
-//
-// **When**:
-// - The third party calls `POST /api/{realmId}/points/consume` with amount: -50
-//
-// **Then**:
-// - HTTP status is 400 Bad Request
-// - Error code is "invalid_amount"
-// - No transaction is created
-//
-// =============================================================================
+// Points Test 10: invalid-amount consume rejection (400 invalid_amount, no transaction created).
 
 use crate::tests::helpers::test_setup_helpers::assert_response_error;
 use crate::tests::scenarios::points::fixtures::*;

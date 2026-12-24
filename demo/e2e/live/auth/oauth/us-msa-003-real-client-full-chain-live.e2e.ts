@@ -1,8 +1,5 @@
-/**
- * Live Real-Client Full-Chain Test: pi + external MCP server.
- * @see docs/user-stories/integration/mcp-server-auth.md (US-MSA-003 S1, US-MSA-004 S1; S5 long-session refresh not covered here)
- * Run with backend [frontend].url and DEMO_FIRST_PARTY_REDIRECT_URI set to the tunnel origin.
- */
+// Live pi + external MCP full-chain (US-MSA-003 S1 / US-MSA-004 S1; S5 long-session refresh not covered).
+// Run with backend [frontend].url and DEMO_FIRST_PARTY_REDIRECT_URI set to the tunnel origin.
 
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import type { APIRequestContext } from '@playwright/test'

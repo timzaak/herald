@@ -1,11 +1,3 @@
-// Realm Email OTP configuration handlers.
-//
-// Admin-only PUT/GET for the per-Realm OTP login + auto-register switches.
-// Mirrors `totp_config.rs`, persisting `{enabled, auto_register}` JSON under
-// `ConfigType::EmailOtp` / `config_key="settings"`. The anonymous read of the
-// `enabled` flag lives in `api-auth::email_otp::status`; here we only expose
-// the privileged admin view/edit.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -32,8 +24,6 @@ use herald_core::domain::realm_config::{ConfigType, RealmConfigService, UpsertRe
 
 pub use crate::application::http::server::api_entities::ErrorResponse;
 
-/// Map a realm-config service error to an API error. Shared by the GET and
-/// PUT handlers below so the two mappings cannot drift.
 fn map_realm_config_error(e: CoreError) -> ApiError {
     match e {
         CoreError::Forbidden(msg) => ApiError::forbidden(msg),
@@ -41,10 +31,6 @@ fn map_realm_config_error(e: CoreError) -> ApiError {
         _ => ApiError::internal("Internal server error"),
     }
 }
-
-// ============================================================================
-// Update Realm Email OTP Configuration
-// ============================================================================
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -105,21 +91,15 @@ pub async fn handle_update_realm_email_otp_config(
 
     let service = state.service.realm_config_service();
 
-    // Guard: Email-OTP login cannot be enabled without email delivery
-    // configured — codes are email-delivered, so enabling the login method
-    // without a channel would dead-end users at "send code" (mirrors
-    // `validate_email_verification_prerequisite` on the registration side).
-    // Only the master switch is gated: disabling, or pre-setting
-    // `auto_register` while `enabled` stays false, remains allowed.
+    // Fail-closed: OTP codes are email-delivered, so enabling without a
+    // configured channel would dead-end users; only the master switch is gated.
     if req.enabled && !is_email_configured(&state, &realm_id).await? {
         return Err(ApiError::bad_request(
             "Cannot enable Email OTP login without email configuration".to_string(),
         ));
     }
 
-    // Persist as a single JSON object. `auto_register` only takes
-    // effect when `enabled` is true; we still store the flag regardless so an
-    // admin can pre-set it before flipping the master switch.
+    // `auto_register` is stored even while `enabled` is false so admins can pre-set it before flipping the master switch.
     let email_otp_config = serde_json::json!({
         "enabled": req.enabled,
         "auto_register": req.auto_register
@@ -145,9 +125,7 @@ pub async fn handle_update_realm_email_otp_config(
             map_realm_config_error(e)
         })?;
 
-    // Audit Email OTP policy change (mirrors the passkey/TOTP config audit
-    // rule: admin auth-policy changes are "关键配置变更" per the audit PRD).
-    // Best-effort: an audit failure must not fail the already-succeeded write.
+    // Best-effort audit: must not fail the already-succeeded config write.
     let target_name = match state
         .service
         .realm_service()
@@ -193,10 +171,6 @@ pub async fn handle_update_realm_email_otp_config(
         updated_at: config.updated_at.to_rfc3339(),
     }))
 }
-
-// ============================================================================
-// Get Realm Email OTP Configuration
-// ============================================================================
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -253,9 +227,8 @@ pub async fn handle_get_realm_email_otp_config(
             map_realm_config_error(e)
         })?;
 
-    // Parse the JSON config_value via the shared `EmailOtpSettings` shape, so
-    // the admin view and the anonymous `status` helper agree on the contract.
-    // Absent or malformed payloads degrade to the all-false default.
+    // Shared `EmailOtpSettings` shape keeps the admin view and the anonymous
+    // status endpoint on one contract; malformed payloads degrade to defaults.
     let settings = match config_entry {
         Some(entry) => serde_json::from_str::<EmailOtpSettings>(&entry.config_value)
             .unwrap_or_else(|e| {

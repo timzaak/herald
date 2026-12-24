@@ -1,17 +1,10 @@
 /**
- * Wire types for the Herald external API (`/api/ext/*`).
- *
- * Ported 1:1 from the Rust `herald-sdk` crate (`sdk/rust/src/lib.rs`), which
- * is the source of truth for this SDK: field names follow the backend's
- * camelCase JSON contract, optionality mirrors the Rust `Option` fields (fields
- * the backend always emits as `null` are typed `| null`; fields the backend
- * omits when absent are optional `?`).
+ * Wire types for the Herald external API (`/api/ext/*`), ported 1:1 from the
+ * Rust `herald-sdk` crate (source of truth): fields the backend always emits
+ * as `null` are `| null`; fields it omits when absent are `?`.
  */
 
-/**
- * Wire unions mirroring the backend domain enums (serde snake_case names as
- * emitted by the Herald API — see api.json).
- */
+/** Wire unions mirror the backend domain enums (serde snake_case, see api.json). */
 export type UserStatus = 'wait_verified' | 'normal' | 'forbidden' | 'deleted'
 
 export type SubscriptionStatus =
@@ -44,12 +37,9 @@ export interface PermissionCheckResponse {
   allowed: boolean
   userId?: string
   /** Why Herald refused to answer the check. Absent on an allow and on a
-   * plain rule denial: `allowed: false` without `error` means the user is
-   * authenticated but not permitted.
-   *
-   * Values: `token_not_found` / `invalid_token` (treat as 401),
-   * `cross_realm_access_forbidden` / `forbidden` (this key may not check the
-   * token, treat as 403), `internal_error` (Herald could not answer). */
+   * plain rule denial (`allowed: false` without `error` = authenticated but
+   * not permitted). `token_not_found`/`invalid_token` → treat as 401;
+   * `cross_realm_access_forbidden`/`forbidden` → 403. */
   error?: string
 }
 
@@ -77,9 +67,8 @@ export interface SubscriptionDetail {
 export interface PointsBalanceResponse {
   userId: string
   balance: number
-  /** Balance per credit pool; `balance` is their total. Optional — mirrors
-   * the Rust crate's `#[serde(default)]`: servers that predate these fields
-   * omit them, and this SDK does no runtime validation. */
+  /** Balance per credit pool; `balance` is their total. Optional: servers
+   * predating these fields omit them (Rust `#[serde(default)]`). */
   topupBalance?: number
   subscriptionBalance?: number
   grantedBalance?: number
@@ -89,8 +78,7 @@ export interface PointsBalanceResponse {
   totalRecharged: number
   totalConsumed: number
   unit: string
-  /** Mirrors `unit` on today's backend (both carry the point unit); optional
-   * for the same pre-legacy-server reason as the per-pool fields. */
+  /** Mirrors `unit`; optional for the same pre-legacy-server reason as the per-pool fields. */
   currency?: string
   updatedAt: string
   /** Earliest upcoming pool expiry (RFC3339) within this balance's scope;
@@ -99,9 +87,7 @@ export interface PointsBalanceResponse {
 }
 
 /** Per-bucket transaction inside a multi-bucket consume response.
- *
- * Single-pool consume → `transactions` has length 1 (structure unified with
- * the multi-bucket case). `amount` is the deduction magnitude (positive). */
+ * Single-pool consume → `transactions` has length 1; `amount` is the deduction magnitude (positive). */
 export interface BucketTransaction {
   transactionId: string
   bucketId: string
@@ -140,10 +126,8 @@ export interface GrantPointsResponse {
   expiresAt?: string
 }
 
-/** Points transaction detail (single-transaction query).
- *
- * Absent optionals are serialized by the backend as `null` (not omitted),
- * hence `| null` rather than `?`. */
+/** Points transaction detail. Absent optionals are serialized by the backend
+ * as `null` (not omitted), hence `| null` rather than `?`. */
 export interface TransactionDetail {
   transactionId: string
   walletId: string
@@ -167,13 +151,10 @@ export interface BalancesByType {
   granted?: number
 }
 
-/** Quota window read view (`QuotaWindowView`).
- *
- * One row per distinct window `key` for a (user, bucket). `key` is the stable
- * display identity derived from the window length (e.g. `5h`/`week`/`month`),
- * NOT a row ordinal. `isTightest` flags the minimum-remaining window (the
- * spendable-from-quota constraint); `exhausted` flags `remaining == 0`.
- * `resetsAt` is an ISO8601 string (matches the SDK's string-date convention). */
+/** Quota window read view (`QuotaWindowView`): one row per distinct window
+ * `key` for a (user, bucket). `key` is a stable display identity derived from
+ * the window length (e.g. `5h`/`week`), NOT a row ordinal; `isTightest` flags
+ * the minimum-remaining (spendable-from-quota) window. */
 export interface QuotaWindowView {
   /** Stable display key (config-derived, not row ordinal). */
   key: string
@@ -191,11 +172,9 @@ export interface QuotaWindowView {
   exhausted: boolean
 }
 
-/** Wallet balances grouped by Credit Bucket (`WalletByBucket`).
- *
- * For the admin (`billing/points/wallets`) view, `userId` is populated and
- * rows group per `(user, bucket)`; for the `users/me/points/wallets` view,
- * `userId` is the calling user. */
+/** Wallet balances grouped by Credit Bucket (`WalletByBucket`): for the
+ * admin view `userId` is populated and rows group per `(user, bucket)`;
+ * for the `users/me/points/wallets` view `userId` is the calling user. */
 export interface WalletByBucket {
   bucketId?: string | null
   name?: string | null
@@ -221,7 +200,6 @@ export interface AdminUserSdkInput {
   password: string
 }
 
-/** Request body for creating a realm. */
 export interface CreateRealmSdkRequest {
   name: string
   description?: string | null
@@ -234,7 +212,6 @@ export interface AdminUserSdkOutput {
   role: string
 }
 
-/** Realm detail (create/get response). */
 export interface RealmInfo {
   id: string
   name: string
@@ -244,7 +221,6 @@ export interface RealmInfo {
   updatedAt: string
 }
 
-/** Realm list item. */
 export interface RealmItem {
   id: string
   name: string
@@ -253,14 +229,12 @@ export interface RealmItem {
   updatedAt: string
 }
 
-/** Request body for creating a user. */
 export interface CreateUserSdkRequest {
   email: string
   password: string
   nickname?: string | null
 }
 
-/** User info (create/get/list response). */
 export interface UserInfo {
   id: string
   email: string
@@ -269,7 +243,6 @@ export interface UserInfo {
   createdAt: string
 }
 
-/** One page of the paginated user list (`listUsersPage`). */
 export interface UserPage {
   items: UserInfo[]
   /** 1-based page number echo. */
@@ -282,8 +255,6 @@ export interface UserPage {
 /** Attribute value type as declared by the realm (`valueType` on the wire). */
 export type UserAttributeValueType = 'string' | 'integer' | 'decimal'
 
-/** One declared attribute of the realm with the target user's values
- * (wire `UserAttributeEntry`). */
 export interface UserAttributeEntry {
   name: string
   displayName: string
@@ -306,7 +277,6 @@ export interface UserAttributeEntry {
   values: string[]
 }
 
-/** Response of getUserAttributes / setUserAttributes. */
 export interface UserAttributes {
   /** Every active declaration of the realm, in creation order. */
   attributes: UserAttributeEntry[]
@@ -322,14 +292,12 @@ export interface SetUserAttributesRequest {
   attributes: Record<string, UserAttributeValue>
 }
 
-/** Request body for creating a client app. */
 export interface CreateClientAppSdkRequest {
   name: string
   description?: string | null
   redirectUris: string[]
 }
 
-/** Client app detail (create/get response). */
 export interface ClientAppInfo {
   id: string
   clientId: string
@@ -341,7 +309,6 @@ export interface ClientAppInfo {
   createdAt: string
 }
 
-/** Client app list item. */
 export interface ClientAppItem {
   id: string
   clientId: string
@@ -350,7 +317,6 @@ export interface ClientAppItem {
   createdAt: string
 }
 
-/** Request body for creating an organization (`POST /api/ext/realms/{realmId}/orgs`). */
 export interface CreateOrgSdkRequest {
   /** App-side identifier (workspace id etc.); unique per Client App.
    * Replaying an existing externalId returns it with `created = false`. */
@@ -359,7 +325,6 @@ export interface CreateOrgSdkRequest {
   ownerId: string
 }
 
-/** Organization detail (create response). */
 export interface OrgInfo {
   id: string
   externalId: string
@@ -371,13 +336,11 @@ export interface OrgInfo {
   created: boolean
 }
 
-/** Tier reference (id + name) of an organization role. */
 export interface OrgRoleRef {
   id: string
   name: string
 }
 
-/** Request body for member upsert (add or change tier). */
 export interface UpsertOrgMemberSdkRequest {
   userId: string
   /** Tier name within `(realm, org's clientId)`: built-ins `org-owner` /
@@ -388,7 +351,6 @@ export interface UpsertOrgMemberSdkRequest {
   actorUserId?: string | null
 }
 
-/** Membership view (upsert response). */
 export interface OrgMemberInfo {
   orgId: string
   userId: string
@@ -398,13 +360,11 @@ export interface OrgMemberInfo {
   updatedAt: string
 }
 
-/** One rule of an organization permission check. */
 export interface OrgCheckRule {
   resource: string
   action: string
 }
 
-/** Request body for the organization permission check. */
 export interface OrgPermissionCheckSdkRequest {
   userId: string
   /** Every rule must hit for `allowed = true`. */
@@ -420,7 +380,6 @@ export interface OrgPermissionCheckResult {
   role?: OrgRoleRef
 }
 
-/** Member row of an organization member list. */
 export interface OrgMemberListItem {
   userId: string
   email: string
@@ -430,7 +389,6 @@ export interface OrgMemberListItem {
   joinedAt: string
 }
 
-/** Paginated organization member list. */
 export interface OrgMemberPage {
   items: OrgMemberListItem[]
   page: number
@@ -448,7 +406,6 @@ export interface OrgMemberLookup {
   joinedAt?: string
 }
 
-/** Row of a user's organization list. */
 export interface UserOrgListItem {
   orgId: string
   externalId: string
@@ -458,7 +415,6 @@ export interface UserOrgListItem {
   joinedAt: string
 }
 
-/** Paginated user-organization list. */
 export interface UserOrgPage {
   items: UserOrgListItem[]
   page: number

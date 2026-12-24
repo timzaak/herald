@@ -1,8 +1,3 @@
-// Client API Key infrastructure module
-//
-// This module contains infrastructure implementations for client API key management,
-// including Redis caching and PostgreSQL repository.
-
 pub mod cache;
 pub mod postgres_repository;
 

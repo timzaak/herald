@@ -120,22 +120,18 @@ describe('RolesWorkspace', () => {
   it('locks built-in permissions on built-in roles while allowing custom permissions to be toggled', async () => {
     renderWorkspace()
 
-    // First role (admin, builtin) is selected by default
     const builtinChip = await screen.findByTestId('matrix-permission-p-users-view')
     const customChip = screen.getByTestId('matrix-permission-p-orders-export')
 
-    // Built-in permission already assigned to built-in role cannot be removed
     expect(builtinChip).toBeDisabled()
     expect(builtinChip).toHaveAttribute('aria-checked', 'true')
 
-    // Custom permission can be toggled and surfaces the inline save bar
     expect(customChip).toBeEnabled()
     expect(customChip).toHaveAttribute('aria-checked', 'false')
     await userEvent.click(customChip)
     expect(customChip).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('role-permissions-save-bar')).toBeInTheDocument()
 
-    // Reset reverts the pending change
     await userEvent.click(screen.getByTestId('role-permissions-reset-button'))
     expect(customChip).toHaveAttribute('aria-checked', 'false')
     expect(screen.queryByTestId('role-permissions-save-bar')).not.toBeInTheDocument()
@@ -144,14 +140,12 @@ describe('RolesWorkspace', () => {
   it('switches roles in the master list and gates delete on custom roles only', async () => {
     renderWorkspace()
 
-    // Built-in role has no delete button
     expect(screen.queryByTestId('role-delete-button-role-builtin')).not.toBeInTheDocument()
 
-    // Select custom role
     await userEvent.click(screen.getByTestId('role-list-item-role-custom'))
     expect(screen.getByTestId('role-delete-button-role-custom')).toBeEnabled()
 
-    // On custom role, built-in permission users.view is NOT locked and can be unchecked
+    // On a custom role, built-in permission users.view is NOT locked.
     const usersViewChip = await screen.findByTestId('matrix-permission-p-users-view')
     expect(usersViewChip).toBeEnabled()
   })

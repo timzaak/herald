@@ -104,8 +104,7 @@ describe('SubscriptionSelector - Selection Logic', () => {
   })
 
   it('should call onApplyInvoice with subscription ID without selecting card', async () => {
-    // The Invoice button is eligibility-gated: the test must stub a
-    // manual_fallback eligibility verdict for the button to be enabled.
+    // Invoice button is eligibility-gated; stub a manual_fallback verdict to enable it.
     server.use(
       http.get(`${BASE_URL}/api/user/bill/invoices/apply-eligibility`, () => {
         return HttpResponse.json({
@@ -139,7 +138,6 @@ describe('SubscriptionSelector - Selection Logic', () => {
 
     expect(mockOnApplyInvoice).toHaveBeenCalledTimes(1)
     expect(mockOnApplyInvoice).toHaveBeenCalledWith(SUB_ID)
-    // Clicking the eligibility button must not bubble to card selection.
     expect(mockOnSelect).not.toHaveBeenCalled()
   })
 

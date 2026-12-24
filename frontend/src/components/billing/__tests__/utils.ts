@@ -4,9 +4,6 @@ import type { ReactNode } from 'react'
 import type { SubscriptionHistoryEvent } from '@/types/billing'
 import type { SubscriptionStatus } from '@/types/billing'
 
-/**
- * Creates a test QueryClient wrapper for React Query hooks testing
- */
 export function createQueryClientWrapper() {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -26,9 +23,6 @@ export function createQueryClientWrapper() {
   }
 }
 
-/**
- * Creates a mock subscription history event with optional overrides
- */
 export function mockSubscriptionHistoryEvent(
   overrides: Partial<SubscriptionHistoryEvent> = {}
 ): SubscriptionHistoryEvent {
@@ -50,9 +44,6 @@ export function mockSubscriptionHistoryEvent(
   }
 }
 
-/**
- * Creates a mock subscription state
- */
 export function mockSubscriptionState(
   overrides: Partial<SubscriptionState> = {}
 ): SubscriptionState {
@@ -66,9 +57,6 @@ export function mockSubscriptionState(
   }
 }
 
-/**
- * Type for SubscriptionState test mock (re-export for test convenience)
- */
 export type SubscriptionState = {
   id: string
   realmId: string

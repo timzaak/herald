@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// Request to create a Creem checkout session
 #[derive(Debug, Clone, Serialize)]
 pub struct CreateCheckoutRequest {
     pub product_id: String,
@@ -9,11 +8,8 @@ pub struct CreateCheckoutRequest {
     pub customer: CreemCheckoutCustomer,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<std::collections::HashMap<String, String>>,
-    /// App locale tag (e.g. `en`, `zh-CN`); never part of the JSON body — the
-    /// client maps it to the undocumented-but-observed `X-Creem-Language`
-    /// request header so the hosted checkout page follows the app language.
-    /// Creem localizes automatically by customer language when absent.
-    /// Unrecognized values are dropped (fail-open).
+    /// Not part of the JSON body — the client maps it to the undocumented
+    /// `X-Creem-Language` header; unrecognized values are dropped (fail-open).
     #[serde(skip)]
     pub locale: Option<String>,
 }
@@ -24,7 +20,6 @@ pub struct CreemCheckoutCustomer {
     pub email: Option<String>,
 }
 
-/// Response from Creem checkout session creation
 #[derive(Debug, Clone, Deserialize)]
 pub struct CheckoutSession {
     pub id: String,
@@ -32,7 +27,6 @@ pub struct CheckoutSession {
     pub status: String,
 }
 
-/// Creem webhook event
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemWebhookEvent {
     pub id: String,
@@ -41,7 +35,6 @@ pub struct CreemWebhookEvent {
     pub object: serde_json::Value,
 }
 
-/// Creem subscription object from webhook
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemSubscription {
     pub id: String,
@@ -75,7 +68,6 @@ pub struct CreemProduct {
     pub billing_period: Option<String>,
 }
 
-/// Creem dispute object from webhook
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemDispute {
     pub id: String,
@@ -87,7 +79,6 @@ pub struct CreemDispute {
     pub created_at: i64,
 }
 
-/// Creem refund object from webhook
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemRefund {
     pub id: String,
@@ -98,10 +89,6 @@ pub struct CreemRefund {
     pub created_at: i64,
 }
 
-// ---------------------------------------------------------------------------
-// Pagination
-// ---------------------------------------------------------------------------
-
 /// Pagination metadata returned by Creem list/search endpoints
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemPagination {
@@ -111,10 +98,6 @@ pub struct CreemPagination {
     pub next_page: Option<i32>,
     pub prev_page: Option<i32>,
 }
-
-// ---------------------------------------------------------------------------
-// Transaction search
-// ---------------------------------------------------------------------------
 
 /// Parameters for `GET /v1/transactions/search`
 #[derive(Debug, Clone, Serialize)]
@@ -140,7 +123,6 @@ pub struct CreemTransactionCustomer {
     pub customer_id: String,
 }
 
-/// A single Creem transaction returned by the search endpoint
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemTransaction {
     pub id: String,
@@ -159,16 +141,11 @@ pub struct CreemTransaction {
     pub customer: Option<CreemTransactionCustomer>,
 }
 
-/// Paginated list of Creem transactions
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemTransactionList {
     pub data: Vec<CreemTransaction>,
     pub pagination: CreemPagination,
 }
-
-// ---------------------------------------------------------------------------
-// Subscription search
-// ---------------------------------------------------------------------------
 
 /// Parameters for `GET /v1/subscriptions/search`
 #[derive(Debug, Clone, Serialize)]
@@ -179,7 +156,6 @@ pub struct SearchSubscriptionsParams {
     pub created_after: Option<i64>,
 }
 
-/// A single Creem subscription returned by the search endpoint
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemSubscriptionSearchResult {
     pub id: String,
@@ -195,15 +171,12 @@ pub struct CreemSubscriptionSearchResult {
     pub updated_at: String,
 }
 
-/// Paginated list of Creem subscriptions
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CreemSubscriptionList {
     pub data: Vec<CreemSubscriptionSearchResult>,
     pub pagination: CreemPagination,
 }
 
-/// Cancel timing for a Creem subscription.
-///
 /// Maps to the Creem cancel endpoint's `mode` field (`"immediate"` / `"scheduled"`).
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 pub enum CreemCancelMode {
@@ -218,12 +191,10 @@ pub enum CreemCancelMode {
 pub struct CreemCancelSubscriptionRequest {
     pub mode: CreemCancelMode,
     /// `"cancel"` or `"pause"`; only honored when `mode = scheduled`.
-    /// We always request a terminal cancel (never pause).
     #[serde(rename = "onExecute", skip_serializing_if = "Option::is_none")]
     pub on_execute: Option<String>,
 }
 
-/// Response from canceling a Creem subscription. Only the fields we read back.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreemCancelSubscriptionResponse {
     pub id: String,

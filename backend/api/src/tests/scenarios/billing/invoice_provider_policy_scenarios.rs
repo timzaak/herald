@@ -1,15 +1,6 @@
-// =============================================================================
-// Invoice Provider & Policy Guard Scenario Tests
-// =============================================================================
-//
-// Tests for provider model, invoice policy logic matrix, Creem MoR protection,
-// external invoice readonly guards, provider filtering, PDF dual-track behavior,
-// and user-facing external invoice display.
-//
-// User Story: docs/user-stories/billing/invoice-fallback.md
-// Covers: US-IF-001, US-IF-003, US-IF-004, US-IF-005, US-IF-006
-//
-// =============================================================================
+// US-IF-001, US-IF-003~006 — provider model, invoice policy matrix, Creem MoR
+// protection, external-invoice readonly guards, provider filtering, PDF
+// dual-track, user-side external invoice display.
 
 #[cfg(test)]
 mod tests {
@@ -27,13 +18,11 @@ mod tests {
 
     use SchemaTestContext as InvoiceTestContext;
 
-    // Helper: parse response body to JSON
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // Helper: create a test account row (invoice FK target)
     async fn ensure_test_account(ctx: &InvoiceTestContext, realm_id: &str) -> Uuid {
         let account_id = Uuid::now_v7();
         sqlx::query(
@@ -51,7 +40,6 @@ mod tests {
         account_id
     }
 
-    // Helper: create a draft invoice via API, return the full response JSON
     async fn create_draft_invoice(
         app: &axum::Router,
         token: &str,
@@ -92,9 +80,6 @@ mod tests {
         parse_body(response.into_body()).await
     }
 
-    /// Insert an external invoice record directly into the database,
-    /// simulating a provider sync (Stripe/Creem webhook).
-    /// Returns the invoice UUID.
     async fn create_external_invoice_in_db(
         ctx: &InvoiceTestContext,
         realm_id: &str,
@@ -106,7 +91,6 @@ mod tests {
     ) -> Uuid {
         let invoice_id = Uuid::now_v7();
 
-        // Generate a sequential invoice number
         let year = chrono::Utc::now().year();
         let seq: i64 = sqlx::query_scalar(
             "INSERT INTO invoice_number_counter (realm_id, year, next_seq, updated_at)
@@ -149,7 +133,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Insert a line item so the invoice has content
         sqlx::query(
             "INSERT INTO invoice_line_item (id, invoice_id, sort_order, name, quantity, unit_price, subtotal)
              VALUES ($1, $2, 1, 'External Service', '1', 10000, 10000)",
@@ -160,7 +143,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Insert history record
         sqlx::query(
             "INSERT INTO invoice_history (id, invoice_id, event_type, actor_type, changes, created_at)
              VALUES ($1, $2, 'created', 'system', '{\"field\":\"status\",\"from\":null,\"to\":\"draft\"}', NOW())",
@@ -171,14 +153,11 @@ mod tests {
         .await
         .unwrap();
 
-        // Suppress unused warning for seq
         let _ = seq;
 
         invoice_id
     }
 
-    /// Set the invoice policy for a realm by inserting/updating realm_config.
-    /// provider_capabilities example: `r#"{"stripe":{"external_invoice_enabled":true}}"#`
     async fn set_invoice_policy(
         ctx: &InvoiceTestContext,
         realm_id: &str,
@@ -203,21 +182,6 @@ mod tests {
         .unwrap();
     }
 
-    // =========================================================================
-    // Group 1: Provider Model & Policy Matrix (US-IF-001)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: Invoice list shows provider field
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-004 scenario 1 -- invoice list displays provider field
-    //
-    // Given: A manual invoice and an external Stripe invoice in the database
-    // When: GET /invoices (admin)
-    // Then: Each invoice in the list has a "provider" field
-    // And: Manual invoices show provider="manual", Stripe invoices show provider="stripe"
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_invoice_list_shows_provider_field(ctx: &mut InvoiceTestContext) {
@@ -226,7 +190,6 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "invoice-provider-list@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create a manual invoice via API
         let line_items = vec![json!({
             "name": "Manual Service",
             "quantity": "1",
@@ -242,7 +205,6 @@ mod tests {
         )
         .await;
 
-        // Create an external Stripe invoice via direct SQL
         let _stripe_inv_id = create_external_invoice_in_db(
             ctx,
             &realm_id,
@@ -254,7 +216,6 @@ mod tests {
         )
         .await;
 
-        // GET /invoices
         let response = app
             .clone()
             .oneshot(
@@ -287,16 +248,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: Invoice detail shows provider and external URLs
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-004 scenario 2 -- external invoice detail includes provider and URLs
-    //
-    // Given: An external Stripe invoice in the database with hosted_url and pdf_url
-    // When: GET /invoices/{id} (admin)
-    // Then: Response contains provider="stripe", externalHostedUrl, externalPdfUrl
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_invoice_detail_shows_provider_and_external_urls(ctx: &mut InvoiceTestContext) {
@@ -305,7 +256,6 @@ mod tests {
         let admin_token =
             setup_billing_admin_session(ctx, "invoice-provider-detail@test.com").await;
 
-        // Create an external Stripe invoice via direct SQL
         let stripe_inv_id = create_external_invoice_in_db(
             ctx,
             &realm_id,
@@ -317,7 +267,6 @@ mod tests {
         )
         .await;
 
-        // GET /invoices/{id}
         let response = app
             .clone()
             .oneshot(
@@ -334,10 +283,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = parse_body(response.into_body()).await;
 
-        // Verify provider field
         assert_eq!(body["provider"], "stripe");
 
-        // Verify external URL fields are present
         assert_eq!(
             body["externalHostedUrl"], "https://stripe.com/invoice/002",
             "Expected externalHostedUrl to be set"
@@ -347,19 +294,8 @@ mod tests {
             "Expected externalPdfUrl to be set"
         );
 
-        // Verify payment provider is also set
         assert_eq!(body["paymentProvider"], "stripe");
     }
-
-    // =========================================================================
-    // Test: provider_first policy allows manual fallback
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-001 scenario 1 -- provider_first strategy allows manual creation
-    //
-    // Given: invoice_policy = provider_first
-    // When: Admin creates a manual invoice (no external provider involved)
-    // Then: Returns 201, invoice created successfully
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -372,7 +308,6 @@ mod tests {
             setup_billing_admin_session(ctx, "invoice-policy-provider-first@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Set policy to provider_first
         set_invoice_policy(
             ctx,
             &realm_id,
@@ -401,17 +336,6 @@ mod tests {
         assert_eq!(inv["provider"], "manual");
     }
 
-    // =========================================================================
-    // Test: manual_only policy allows creation
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-001 scenario 2 -- manual_only strategy allows manual creation,
-    //         but Creem transactions are still rejected
-    //
-    // Given: invoice_policy = manual_only
-    // When: Admin creates a manual invoice (no Creem link)
-    // Then: Returns 201, invoice created successfully
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_invoice_policy_manual_only_allows_creation(ctx: &mut InvoiceTestContext) {
@@ -421,7 +345,6 @@ mod tests {
             setup_billing_admin_session(ctx, "invoice-policy-manual-only@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Set policy to manual_only
         set_invoice_policy(
             ctx,
             &realm_id,
@@ -450,16 +373,6 @@ mod tests {
         assert_eq!(inv["provider"], "manual");
     }
 
-    // =========================================================================
-    // Test: none policy rejects manual creation
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-001 scenario 6 -- none policy forbids invoice creation
-    //
-    // Given: invoice_policy = none
-    // When: Admin creates a manual invoice
-    // Then: Returns 403 with "Invoice creation is disabled by policy"
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_invoice_policy_none_rejects_manual_creation(ctx: &mut InvoiceTestContext) {
@@ -468,7 +381,6 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "invoice-policy-none@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Set policy to none
         set_invoice_policy(
             ctx,
             &realm_id,
@@ -524,17 +436,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: none policy rejects user apply
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-005 scenario -- user apply invoice rejected when policy=none
-    //
-    // Given: invoice_policy = none
-    // And: A regular user session
-    // When: POST /my/invoices (apply for invoice)
-    // Then: Returns 403 with "Invoice creation is disabled by policy"
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_invoice_policy_none_rejects_user_apply(ctx: &mut InvoiceTestContext) {
@@ -543,7 +444,6 @@ mod tests {
         let _admin_token =
             setup_billing_admin_session(ctx, "invoice-policy-none-admin@test.com").await;
 
-        // Set policy to none
         set_invoice_policy(
             ctx,
             &realm_id,
@@ -605,20 +505,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Group 2: Creem MoR Protection (US-IF-001 scenario 4, US-IF-003)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: Create invoice for Creem payment rejected
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-001 scenario 4, US-IF-003 -- Creem MoR protection on admin create
-    //
-    // Given: A payment_attempt with payment_provider = 'creem'
-    // When: Admin creates a manual invoice linked to that payment_attempt
-    // Then: Returns 400 with "creem transactions are managed by the platform
-    //       as Merchant of Record"
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -689,18 +576,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: User apply invoice for Creem payment rejected
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-003 scenario 3 -- user apply rejected for Creem transactions
-    //
-    // Given: A payment_attempt with payment_provider = 'creem'
-    // And: A regular user session
-    // When: POST /my/invoices (apply for invoice)
-    // Then: Returns 400 with "creem transactions are managed by the platform
-    //       as Merchant of Record"
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_user_apply_invoice_for_creem_payment_rejected(ctx: &mut InvoiceTestContext) {
@@ -769,19 +644,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Group 3: External Invoice Readonly Guards (US-IF-003, US-IF-004)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: External Stripe invoice update rejected
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-004 scenario 2 -- external invoice cannot be edited
-    //
-    // Given: An external Stripe invoice (provider != manual)
-    // When: PATCH /invoices/{id} with updated data
-    // Then: Returns 403 with "managed by the payment provider"
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -827,16 +690,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: External Creem invoice update rejected
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-003 scenario 2 -- Creem external invoice readonly
-    //
-    // Given: An external Creem invoice (provider != manual)
-    // When: PATCH /invoices/{id}
-    // Then: Returns 403
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_external_creem_invoice_update_rejected(ctx: &mut InvoiceTestContext) {
@@ -879,16 +732,6 @@ mod tests {
             "Expected 403 when updating external Creem invoice"
         );
     }
-
-    // =========================================================================
-    // Test: Manual invoice operations still work
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-001 -- manual invoices remain fully operational
-    //
-    // Given: A manual invoice (provider=manual)
-    // When: Admin edits, issues, and marks it as paid
-    // Then: All operations succeed (regression guard)
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -971,19 +814,7 @@ mod tests {
         assert_eq!(paid_body["status"], "paid");
     }
 
-    // =========================================================================
     // Group 4: Provider Filtering (US-IF-004)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: List invoices filter by provider=stripe
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-004 scenario 4 -- filter invoices by provider
-    //
-    // Given: One manual invoice and two external Stripe invoices
-    // When: GET /invoices?provider=stripe
-    // Then: Only Stripe invoices are returned (total=2)
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1058,16 +889,6 @@ mod tests {
         }
     }
 
-    // =========================================================================
-    // Test: List invoices filter by provider=manual
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-004 scenario 4 -- filter invoices by provider=manual
-    //
-    // Given: One manual invoice and one Stripe external invoice
-    // When: GET /invoices?provider=manual
-    // Then: Only manual invoices are returned (total=1)
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_list_invoices_filter_provider_manual(ctx: &mut InvoiceTestContext) {
@@ -1126,16 +947,6 @@ mod tests {
         assert_eq!(data[0]["provider"], "manual");
     }
 
-    // =========================================================================
-    // Test: List invoices without provider filter returns all
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-004 scenario 1 -- unfiltered list includes all providers
-    //
-    // Given: One manual, one Stripe, and one Creem invoice
-    // When: GET /invoices (no provider filter)
-    // Then: Total=3, all providers represented
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_list_invoices_no_filter_returns_all(ctx: &mut InvoiceTestContext) {
@@ -1184,7 +995,6 @@ mod tests {
         )
         .await;
 
-        // GET /invoices without filter
         let response = app
             .clone()
             .oneshot(
@@ -1218,19 +1028,7 @@ mod tests {
         assert!(providers.contains("creem"), "Should contain creem invoice");
     }
 
-    // =========================================================================
     // Group 5: PDF Dual-Track (US-IF-006)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: External invoice PDF redirects to external URL
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-006 -- external invoice with PDF URL returns redirect
-    //
-    // Given: An external Stripe invoice with external_pdf_url set, status=issued
-    // When: GET /invoices/{id}/pdf
-    // Then: Returns 302 redirect to the external PDF URL
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1283,16 +1081,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: External invoice PDF with no URL returns 404
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-006 -- external invoice without PDF URL returns 404
-    //
-    // Given: An external Creem invoice with no external_pdf_url, status=paid
-    // When: GET /invoices/{id}/pdf
-    // Then: Returns 404 with "managed by" message
-
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
     async fn test_external_invoice_pdf_no_url_returns_404(ctx: &mut InvoiceTestContext) {
@@ -1338,16 +1126,6 @@ mod tests {
             error_msg
         );
     }
-
-    // =========================================================================
-    // Test: Manual invoice PDF generates via IronPress
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-006 -- manual invoice PDF generation unchanged (regression)
-    //
-    // Given: A manual issued invoice (provider=manual)
-    // When: GET /invoices/{id}/pdf
-    // Then: Returns 200 with PDF content-type
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1423,20 +1201,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Group 6: User External Invoice Readonly (US-IF-005)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: User invoice list shows external provider field
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-005 -- user invoice list includes provider field
-    //
-    // Given: A user with a manual invoice and an external Stripe invoice linked to them
-    // When: GET /my/invoices
-    // Then: Each invoice has a "provider" field
-    // And: External invoices show provider="stripe"
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1542,24 +1307,12 @@ mod tests {
             "Expected at least one Stripe invoice in user list"
         );
 
-        // Verify the Stripe invoice has externalHostedUrl
         let stripe_inv = data.iter().find(|inv| inv["provider"] == "stripe").unwrap();
         assert_eq!(
             stripe_inv["externalHostedUrl"], "https://stripe.com/invoice/user-list",
             "External hosted URL should be present for Stripe invoice"
         );
     }
-
-    // =========================================================================
-    // Test: User external invoice detail is readonly
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-005 -- user views external invoice detail (readonly)
-    //
-    // Given: An external Stripe invoice linked to a user
-    // When: GET /my/invoices/{id} (user detail view)
-    // Then: Returns 200 with provider="stripe" and externalHostedUrl
-    // And: The invoice detail shows it is an external invoice (provider!=manual)
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1645,7 +1398,6 @@ mod tests {
             .await
             .unwrap();
 
-            // Insert history record
             sqlx::query(
                 "INSERT INTO invoice_history (id, invoice_id, event_type, actor_type, changes, created_at)
                  VALUES ($1, $2, 'created', 'system', '{\"field\":\"status\",\"from\":null,\"to\":\"draft\"}', NOW())",
@@ -1676,19 +1428,16 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = parse_body(response.into_body()).await;
 
-        // Verify provider field
         assert_eq!(
             body["provider"], "stripe",
             "External invoice should show provider=stripe"
         );
 
-        // Verify external hosted URL is present
         assert_eq!(
             body["externalHostedUrl"], "https://stripe.com/invoice/user-detail",
             "External hosted URL should be present"
         );
 
-        // Verify provider indicates it is NOT manual (readonly for UI)
         assert_ne!(
             body["provider"], "manual",
             "External invoice provider should NOT be manual"
@@ -1789,22 +1538,7 @@ mod tests {
         }
     }
 
-    // =========================================================================
     // Group 7: Read-Path Policy Enforcement (invoice.md 行为矩阵)
-    // =========================================================================
-
-    // =========================================================================
-    // Test: policy filters the admin list and gates PDF downloads
-    // =========================================================================
-    // Covers: PRD invoice.md 行为矩阵 "发票列表"/"PDF 下载" rows — the policy is
-    // enforced by api-billing on the read path, not only on writes.
-    //
-    // WHY this matters: without read-path enforcement, `manual_only` realms
-    // still surface provider-synced invoices in the admin list, and `none`
-    // realms keep serving IronPress PDFs for pre-existing manual invoices —
-    // both contradict the policy the admin configured. Read-time filtering
-    // must also never mutate the hidden rows (Provider 切换兼容): flipping the
-    // policy back to provider_first must make both invoices visible again.
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1944,16 +1678,6 @@ mod tests {
             "provider_first must show both tracks again"
         );
     }
-
-    // =========================================================================
-    // Test: policy filters the user's own invoice list the same way
-    // =========================================================================
-    // Covers: PRD invoice.md §4.2 — the user list endpoint shares the
-    // policy's provider visibility with the admin list.
-    //
-    // WHY this matters: filtering only the admin surface would leave the
-    // user-facing "my invoices" page displaying rows the policy hides, an
-    // inconsistent read model between the two surfaces.
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]

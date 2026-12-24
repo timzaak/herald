@@ -1,39 +1,8 @@
-/**
- * Admin Subscription List Demo Tests
- *
- * User Story: US-EM-006 -- View Subscription Projections
- *
- * Coverage:
- * - US-EM-006 Scene 1: Display subscription projection list with correct columns
- *   Note: Columns follow the actual frontend implementation (Entitlement, Payment
- *   Provider, External Price ID, Synced At, Billing type, Service period end,
- *   Status, User ID), NOT the user story columns (User,
- *   Current Period). The user story should be updated to match the implementation.
- * - US-EM-006 Scene 2: Filter subscriptions by entitlement key, status, and payment provider
- * - Row field verification: Verify expected subscription fields in list rows
- * - Empty state: No match / no subscriptions
- *
- * NOT Covered:
- * - US-EM-006 Scene 3 (subscription detail/change history): The frontend lacks a clickable
- *   subscription detail view with change history timeline. This should be tracked as a
- *   follow-up task when the frontend feature is built.
- *
- * User Story: docs/user-stories/billing/entitlement-mapping.md (US-EM-006)
- *
- * Uses AdminSubscriptionListPage page object from DE-D01.
- * Uses adminSubscriptionListPage fixture for login + navigation.
- */
+// US-EM-006
 
 import { test, expect } from '../fixtures/demo-page.fixtures'
 
-/**
- * Resolve the Status column index from the rendered table headers.
- *
- * The column layout evolves with the frontend (Billing type / Service period
- * end were inserted between Synced At and Status, growing the table from 6 to
- * 8 columns and shifting Status off its old fixed index), so tests must locate
- * the column by header text instead of a hardcoded index.
- */
+// Locate the Status column by header text — the column layout has evolved before and a hardcoded index breaks silently.
 function findStatusColumnIndex(headers: string[]): number {
   const index = headers.findIndex((h) => h.trim().toLowerCase() === 'status')
   expect(index, 'Expected a "Status" column in table headers').toBeGreaterThanOrEqual(0)
@@ -41,9 +10,6 @@ function findStatusColumnIndex(headers: string[]): number {
 }
 
 test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => {
-  // US-EM-006 Scene 1: View all subscription projections
-  // Columns follow frontend implementation, not user story.
-
   test('should display subscription projection list with correct columns', async ({
     adminSubscriptionListPage,
     demoLogger,
@@ -91,15 +57,12 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
           expect(headerMatch, `Expected column "${col}" in table headers`).toBe(true)
         }
 
-        // Verify at least one subscription row exists with data
         const rowCount = await adminSubscriptionListPage.getSubscriptionRowCount()
         expect(rowCount).toBeGreaterThanOrEqual(1)
 
         const firstRowTexts = await adminSubscriptionListPage.getSubscriptionRowTexts(0)
-        // Each row should have 8 cells matching the columns
         expect(firstRowTexts.length).toBe(8)
 
-        // Verify row data: entitlement key and provider should be non-empty
         expect(
           firstRowTexts[0].trim().length,
           'Entitlement Key cell should not be empty'
@@ -109,9 +72,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
           'Payment Provider cell should not be empty'
         ).toBeGreaterThan(0)
 
-        // Status badge should contain recognizable status label text.
-        // The column is located by header text so future column
-        // insertions/removals cannot silently shift the index.
         const statusText = (firstRowTexts[findStatusColumnIndex(headers)] || '').trim()
         expect(statusText.length, 'Status cell should not be empty').toBeGreaterThan(0)
 
@@ -119,14 +79,11 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
           `[Then] Table verified with ${rowCount} rows and correct columns`
         )
       } else {
-        // Empty state must be visible
         await expect(adminSubscriptionListPage.emptyState).toBeVisible()
         demoLogger.testCode.log('[Then] Empty state verified')
       }
     })
   })
-
-  // US-EM-006 Scene 2: Filter by entitlement key
 
   test('should filter subscriptions by entitlement key', async ({
     adminSubscriptionListPage,
@@ -144,14 +101,10 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
 
     await test.step('Then: Empty state is shown (no matching subscriptions)', async () => {
-      // The list keeps the previous table visible while the filtered query
-      // refetches (keepPreviousData), then swaps to the empty state. Two
-      // point-in-time checks can straddle that swap and observe neither
-      // state, so wait atomically for the empty state -- the filter value
-      // guarantees no match, hence the empty state must render.
+      // keepPreviousData keeps the old table visible during refetch; two point-in-time checks can straddle
+            // the swap to the empty state, so wait atomically.
       await expect(adminSubscriptionListPage.emptyState).toBeVisible()
       const emptyText = await adminSubscriptionListPage.getEmptyStateText()
-      // The empty state message should indicate no match
       expect(emptyText.length, 'Empty state should have a message').toBeGreaterThan(0)
       demoLogger.testCode.log(`[Then] Empty state shown: "${emptyText.trim()}"`)
     })
@@ -162,8 +115,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
 
     await test.step('Then: Page returns to showing all subscriptions or empty state', async () => {
-      // Same asynchronous table/empty-state swap as above -- poll for either
-      // final state atomically instead of two point-in-time reads.
+      // Same keepPreviousData swap as above — poll atomically for either final state.
       await expect
         .poll(
           async () =>
@@ -178,8 +130,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       demoLogger.testCode.log('[Then] Filter cleared, page shows appropriate state')
     })
   })
-
-  // US-EM-006 Scene 2: Filter by status
 
   test('should filter subscriptions by status', async ({
     adminSubscriptionListPage,
@@ -202,15 +152,9 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       const hasEmpty = await adminSubscriptionListPage.isTableEmpty()
 
       if (hasTable) {
-        // The list keeps the previous (unfiltered) rows visible while the
-        // filtered query refetches (keepPreviousData), so the row set may
-        // briefly still contain non-Active rows. Retry the verification
-        // until the filtered data settles.
+        // keepPreviousData may briefly keep non-Active rows visible; retry until the filtered data settles.
         await expect(async () => {
           const rowCount = await adminSubscriptionListPage.getSubscriptionRowCount()
-          // Every visible row should have "Active" in the Status column. The
-          // column is located by header text so future column insertions or
-          // removals cannot silently shift the index.
           const statusColumnIndex = findStatusColumnIndex(
             await adminSubscriptionListPage.getTableHeaders()
           )
@@ -228,7 +172,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
         expect(hasTable || hasEmpty).toBe(true)
       }
 
-      // Verify the status filter displays "Active" as the selected value
       const filterValue = await adminSubscriptionListPage.statusFilterSelect.textContent()
       expect(filterValue).toContain('Active')
       demoLogger.testCode.log('[Then] Status filter displays "Active"')
@@ -254,14 +197,11 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
         expect(hasTable || hasEmpty).toBe(true)
       }
 
-      // Verify the status filter displays "All" as the selected value
       const filterValue = await adminSubscriptionListPage.statusFilterSelect.textContent()
       expect(filterValue).toContain('All')
       demoLogger.testCode.log('[Then] Status filter displays "All"')
     })
   })
-
-  // US-EM-006 Scene 2: Filter by payment provider
 
   test('should filter subscriptions by payment provider', async ({
     adminSubscriptionListPage,
@@ -285,7 +225,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
 
       if (hasTable) {
         const rowCount = await adminSubscriptionListPage.getSubscriptionRowCount()
-        // Every visible row should have "Stripe" in the Payment Provider column (index 1)
         for (let i = 0; i < rowCount; i++) {
           const rowTexts = await adminSubscriptionListPage.getSubscriptionRowTexts(i)
           expect(rowTexts[1].trim(), `Row ${i} provider should be Stripe`).toBe('Stripe')
@@ -297,7 +236,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
         expect(hasTable || hasEmpty).toBe(true)
       }
 
-      // Verify the provider filter displays "Stripe" as the selected value
       const filterValue = await adminSubscriptionListPage.paymentProviderFilterSelect.textContent()
       expect(filterValue).toContain('Stripe')
       demoLogger.testCode.log('[Then] Provider filter displays "Stripe"')
@@ -329,9 +267,7 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
   })
 
-  // Row field verification (NOT US-EM-006 Scene 3 -- frontend lacks detail view)
-  // Verifies that each subscription row displays the expected fields.
-
+  // Covers row fields (NOT US-EM-006 Scene 3 — frontend lacks a detail view).
   test('should display expected subscription fields in list rows', async ({
     adminSubscriptionListPage,
     demoLogger,
@@ -355,7 +291,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
 
     await test.step('When: Page loads with subscription data', async () => {
-      // Page is already loaded via fixture
       demoLogger.testCode.log('[When] Checking row field presence')
     })
 
@@ -365,24 +300,19 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       if (!hasTable) return
 
       const rowCount = await adminSubscriptionListPage.getSubscriptionRowCount()
-      // Verify fields for the first row as representative
       const rowTexts = await adminSubscriptionListPage.getSubscriptionRowTexts(0)
 
-      // Column 0: Entitlement Key (primary identifier) -- must be non-empty
       const entitlementKey = rowTexts[0].trim()
       expect(entitlementKey.length, 'Entitlement Key should not be empty').toBeGreaterThan(0)
       demoLogger.testCode.log(`[Then] Entitlement Key: "${entitlementKey}"`)
 
-      // Column 1: Payment Provider -- should be a formatted name (e.g., "Stripe" not "stripe")
       const provider = rowTexts[1].trim()
       expect(provider.length, 'Payment Provider should not be empty').toBeGreaterThan(0)
       demoLogger.testCode.log(`[Then] Payment Provider: "${provider}"`)
 
-      // Column 2: External Price ID -- may be "---" if absent
       const externalPriceId = rowTexts[2].trim()
       demoLogger.testCode.log(`[Then] External Price ID: "${externalPriceId}"`)
 
-      // Column 3: Synced At -- should be a date or "---"
       const syncedAt = rowTexts[3].trim()
       demoLogger.testCode.log(`[Then] Synced At: "${syncedAt}"`)
 
@@ -390,12 +320,9 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       expect(billingType.length, 'Billing type should not be empty').toBeGreaterThan(0)
       demoLogger.testCode.log(`[Then] Billing type: "${billingType}"`)
 
-      // Rendered only for non-renewing subscriptions, otherwise "---"
       const servicePeriodEnd = rowTexts[5].trim()
       demoLogger.testCode.log(`[Then] Service period end: "${servicePeriodEnd}"`)
 
-      // Located by header text so column insertions/removals cannot
-      // silently shift the index
       const statusColumnIndex = findStatusColumnIndex(
         await adminSubscriptionListPage.getTableHeaders()
       )
@@ -411,8 +338,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       )
     })
   })
-
-  // Empty state: No subscriptions match filters
 
   test('should display empty state when no subscriptions match filters', async ({
     adminSubscriptionListPage,
@@ -430,19 +355,13 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
 
     await test.step('Then: Empty state card with dashed border is visible', async () => {
-      // The list keeps the previous table visible while the filtered query
-      // refetches (keepPreviousData), then swaps to the empty state. Two
-      // point-in-time checks can straddle that swap and observe neither
-      // state, so wait atomically for the empty state -- the filter value
-      // guarantees no match, hence the empty state must render.
+      // keepPreviousData swap: wait atomically for the empty state (see Scene 2 note).
       await expect(adminSubscriptionListPage.emptyState).toBeVisible()
       const emptyText = await adminSubscriptionListPage.getEmptyStateText()
       expect(emptyText.length, 'Empty state should have a message').toBeGreaterThan(0)
       demoLogger.testCode.log(`[Then] Empty state shown: "${emptyText.trim()}"`)
     })
   })
-
-  // Empty state: No subscriptions exist at all
 
   test('should display empty state when no subscriptions exist', async ({
     adminSubscriptionListPage,
@@ -454,10 +373,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
 
     await test.step('When: Page loads with no filters applied', async () => {
-      // Page is already loaded via fixture. Check the current state.
-      // If subscriptions exist (seed data), this test validates that the page
-      // correctly handles data presence. The empty state path is exercised
-      // when no subscriptions have been created.
       demoLogger.testCode.log('[When] Page loaded, checking state')
     })
 
@@ -467,13 +382,11 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
       const hasEmpty = await adminSubscriptionListPage.isTableEmpty()
 
       if (hasEmpty) {
-        // Empty state card is visible
         await expect(adminSubscriptionListPage.emptyState).toBeVisible()
         const emptyText = await adminSubscriptionListPage.getEmptyStateText()
         expect(emptyText.length, 'Empty state should have a message').toBeGreaterThan(0)
         demoLogger.testCode.log(`[Then] Empty state message: "${emptyText.trim()}"`)
       } else if (hasTable) {
-        // Subscriptions exist -- verify table is well-formed
         const rowCount = await adminSubscriptionListPage.getSubscriptionRowCount()
         expect(rowCount).toBeGreaterThanOrEqual(1)
         demoLogger.testCode.log(
@@ -485,7 +398,6 @@ test.describe('[Billing Admin] Subscription Projection List (US-EM-006)', () => 
     })
 
     await test.step('And: Filter controls are still accessible regardless of data state', async () => {
-      // Filter inputs must be visible regardless of whether data exists
       await expect(adminSubscriptionListPage.entitlementKeyFilterInput).toBeVisible()
       await expect(adminSubscriptionListPage.statusFilterSelect).toBeVisible()
       await expect(adminSubscriptionListPage.paymentProviderFilterSelect).toBeVisible()

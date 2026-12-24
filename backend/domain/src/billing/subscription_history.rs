@@ -11,37 +11,22 @@ pub const ACTOR_SYSTEM: &str = "system";
 pub const ACTOR_USER_PREFIX: &str = "user-";
 pub const SUBSCRIPTION_STATUS_UNKNOWN: &str = "unknown";
 
-/// History event types for subscription changes
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryEventType {
-    /// Subscription was created
     Created,
-    /// Subscription was upgraded (entitlement_key changed to higher tier)
     Upgraded,
-    /// Subscription was downgraded (entitlement_key changed to lower tier)
     Downgraded,
-    /// Entitlement key changed (non-directional)
     EntitlementChanged,
-    /// Subscription was canceled
     Canceled,
-    /// Subscription expired
     Expired,
-    /// Subscription was renewed
     Renewed,
-    /// Subscription was reactivated after cancellation
     Reactivated,
-    /// Subscription payment failed
     PastDue,
-    /// Subscription was scheduled to cancel at period end
     ScheduledCancel,
-    /// Subscription was paused
     Paused,
-    /// Subscription dispute/chargeback created
     Disputed,
-    /// Subscription payment was refunded
     Refunded,
-    /// Subscription billing period changed
     BillingPeriodChanged,
 }
 
@@ -93,7 +78,6 @@ impl std::str::FromStr for HistoryEventType {
     }
 }
 
-/// Sort order for history queries
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortOrder {
@@ -101,32 +85,20 @@ pub enum SortOrder {
     Desc,
 }
 
-/// Query parameters for subscription history
 #[derive(Debug, Deserialize)]
 pub struct SubscriptionHistoryQuery {
-    /// Filter by user ID
     pub user_id: Option<Uuid>,
-    /// Filter by entitlement key
     pub entitlement_key: Option<String>,
-    /// Filter by event type
     pub event_type: Option<HistoryEventType>,
-    /// Filter by subscription status
     pub subscription_status: Option<String>,
-    /// Filter by date range start
     pub from_date: Option<DateTime<Utc>>,
-    /// Filter by date range end
     pub to_date: Option<DateTime<Utc>>,
-    /// Page number (1-based)
     pub page: Option<u64>,
-    /// Number of items per page
     pub page_size: Option<u64>,
-    /// Sort field
     pub sort_by: Option<String>,
-    /// Sort order
     pub sort_order: Option<SortOrder>,
 }
 
-/// Subscription history event
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubscriptionHistoryEvent {
     pub id: String,
@@ -141,15 +113,13 @@ pub struct SubscriptionHistoryEvent {
     pub created_at: DateTime<Utc>,
 }
 
-/// Subscription state snapshot
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubscriptionState {
     pub id: Uuid,
     pub realm_id: String,
     pub status: String,
     pub entitlement_key: String,
-    /// External product ID tracks the provider's product/plan identifier.
-    /// A change with the same entitlement_key indicates a billing period change.
+    /// A change here with the same entitlement_key indicates a billing period change
     pub external_product_id: Option<String>,
     pub client_app_id: Option<Uuid>,
     pub current_period_start: Option<DateTime<Utc>>,
@@ -159,7 +129,6 @@ pub struct SubscriptionState {
 }
 
 impl SubscriptionState {
-    /// Serialize a Subscription domain entity to a state snapshot
     pub fn from_subscription(sub: &Subscription) -> Self {
         SubscriptionState {
             id: sub.id,
@@ -176,7 +145,6 @@ impl SubscriptionState {
     }
 }
 
-/// Change details for subscription modifications
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubscriptionChanges {
     pub changed_fields: Vec<String>,
@@ -189,7 +157,6 @@ pub struct SubscriptionChanges {
 }
 
 impl SubscriptionChanges {
-    /// Calculate changes between two subscription states
     pub fn from_states(old_state: &SubscriptionState, new_state: &SubscriptionState) -> Self {
         let mut changed_fields = Vec::new();
 
@@ -215,7 +182,7 @@ impl SubscriptionChanges {
     }
 }
 
-/// Helper function to detect the type of change between two subscriptions
+/// Detects the history event type between two subscriptions
 pub fn detect_change_type(
     old_subscription: &Subscription,
     new_subscription: &Subscription,
@@ -223,15 +190,9 @@ pub fn detect_change_type(
     let old_state = SubscriptionState::from_subscription(old_subscription);
     let new_state = SubscriptionState::from_subscription(new_subscription);
 
-    // Check for entitlement key changes
     if old_state.entitlement_key != new_state.entitlement_key {
-        // Determine direction based on entitlement_key comparison.
-        // Since entitlement keys are opaque strings, we default to EntitlementChanged.
-        // Specific upgrade/downgrade detection should be done at the application layer
-        // by comparing the Mapping rule sets.
-        // For backward compatibility with existing upgrade/downgrade detection,
-        // we use a simple heuristic: compare the keys lexicographically.
-        // The caller should override with specific tier knowledge when available.
+        // Keys are opaque strings, so direction is a lexicographic heuristic for backward compat;
+        // callers with tier knowledge (mapping rule sets) should override at the application layer.
         HistoryEventType::EntitlementChanged
     } else if old_state.status != new_state.status {
         match &new_subscription.status {
@@ -261,15 +222,13 @@ pub fn detect_change_type(
             | crate::billing::entities::SubscriptionStatus::Pending => HistoryEventType::Created,
         }
     } else if old_state.external_product_id != new_state.external_product_id {
-        // Same entitlement_key and status, but external_product_id changed.
-        // This indicates a billing period change (e.g. monthly -> yearly on same tier).
+        // Same key + status, product id changed → billing period change (e.g. monthly → yearly)
         HistoryEventType::BillingPeriodChanged
     } else {
         HistoryEventType::Created
     }
 }
 
-/// Helper function to calculate changes between two subscriptions
 pub fn calculate_changes(
     old_subscription: &Subscription,
     new_subscription: &Subscription,
@@ -281,7 +240,6 @@ pub fn calculate_changes(
     serde_json::to_value(changes).unwrap_or_else(|_| serde_json::json!({}))
 }
 
-/// Helper function to serialize subscription state
 pub fn serialize_subscription_state(subscription: &Subscription) -> serde_json::Value {
     let state = SubscriptionState::from_subscription(subscription);
     serde_json::to_value(state).unwrap_or_else(|_| serde_json::json!({}))
@@ -349,7 +307,6 @@ mod tests {
     fn test_detect_change_type_status_specific_mappings() {
         let base = create_test_subscription("pro-plan");
 
-        // Paused -> should emit Paused
         {
             let mut old = base.clone();
             old.status = SubscriptionStatus::Active;
@@ -358,7 +315,6 @@ mod tests {
             assert_eq!(detect_change_type(&old, &new), HistoryEventType::Paused);
         }
 
-        // PastDue -> should emit PastDue
         {
             let mut old = base.clone();
             old.status = SubscriptionStatus::Active;
@@ -367,7 +323,6 @@ mod tests {
             assert_eq!(detect_change_type(&old, &new), HistoryEventType::PastDue);
         }
 
-        // ScheduledCancel -> should emit ScheduledCancel
         {
             let mut old = base.clone();
             old.status = SubscriptionStatus::Active;
@@ -379,7 +334,6 @@ mod tests {
             );
         }
 
-        // Dispute -> should emit Disputed
         {
             let mut old = base.clone();
             old.status = SubscriptionStatus::Active;
@@ -394,7 +348,6 @@ mod tests {
     fn test_detect_change_type_reactivation_from_scheduled_cancel_and_dispute() {
         let base = create_test_subscription("pro-plan");
 
-        // ScheduledCancel -> Active should emit Reactivated
         {
             let mut old = base.clone();
             old.status = SubscriptionStatus::ScheduledCancel;
@@ -406,7 +359,6 @@ mod tests {
             );
         }
 
-        // Dispute -> Active should emit Reactivated
         {
             let mut old = base.clone();
             old.status = SubscriptionStatus::Dispute;

@@ -1,20 +1,4 @@
-/**
- * Admin Invoice Lifecycle Demo Tests
- *
- * User Stories:
- * - US-IV-001: Create invoice draft with line items, discount, and tax
- * - US-IV-002: Edit draft invoice
- * - US-IV-005: Issue draft invoice (draft -> issued)
- * - US-IV-006: Void invoice (draft/issued -> void)
- * - US-IV-007: Mark invoice as paid (issued/overdue -> paid)
- *
- * User Stories: docs/user-stories/billing/invoice.md
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- * - Logs are saved to demo/test-results/console-logs/
- */
+// US-IV-001 / US-IV-002 / US-IV-005 / US-IV-006 / US-IV-007
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN } from '../helpers/auth'
@@ -30,10 +14,6 @@ import {
   selectFeeMode,
 } from './helpers/invoice-helpers'
 
-/**
- * Compute a future due date string (ISO format YYYY-MM-DD).
- * Returns a date 30 days from now.
- */
 function futureDueDate(): string {
   const d = new Date()
   d.setDate(d.getDate() + 30)
@@ -41,7 +21,6 @@ function futureDueDate(): string {
 }
 
 test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
-  // Verify test environment before each test
   test.beforeEach(async ({ page }) => {
     await verifyTestEnvironment(page, {
       requiredRealms: [DEMO_ADMIN.realmId],
@@ -49,17 +28,12 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
     })
   })
 
-  // Single test.afterEach for cleanup
   test.afterEach(async ({ page, testStartTime }) => {
     await cleanupTestData(page, DEMO_ADMIN.realmId, {
       keepUsers: [DEMO_ADMIN.email],
       timestamp: testStartTime,
     })
   })
-
-  // ============================================================================
-  // User Story US-IV-001: Create Invoice Draft
-  // ============================================================================
 
   test.describe('US-IV-001: Create Invoice Draft', () => {
     test('should create an invoice with line items and verify in table', async ({
@@ -99,7 +73,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
 
       await test.step('Then: invoice appears in table with draft status', async () => {
         await verifyInvoiceInTable(page, invoiceNumber, 'draft')
-        // Verify invoice number format: INV-{YEAR}-{SEQ}
         expect(invoiceNumber).toMatch(/^INV-\d{4}-\d+$/)
         await demoLogger.testCode.log('Invoice draft created and verified')
       })
@@ -137,8 +110,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
         await page.getByTestId('invoice-seller-tax-id').fill('N/A')
         await page.getByTestId('invoice-seller-address').fill('456 Seller Ave')
 
-        // Fill line item: unitPrice is in display units (major currency).
-        // "99" => 9900 cents. qty=1 => subtotal = 9900 cents.
         await page.getByTestId('invoice-line-item-name-0').fill('Test Item')
         await page.getByTestId('invoice-line-item-quantity-0').fill('1')
         await page.getByTestId('invoice-line-item-unit-price-0').fill('99')
@@ -147,9 +118,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
       })
 
       await test.step('And: set discount to fixed 500 cents (display value "5")', async () => {
-        // Fee input is in display units (major currency).
-        // Fixed mode: Math.round(parsed * 100) converts to cents.
-        // "5" => 500 cents discount.
         await selectFeeMode(page, 'invoice-discount', 'fixed')
         await expect(page.getByTestId('invoice-discount-value')).toBeEnabled({ timeout: 5000 })
         await page.getByTestId('invoice-discount-value').fill('5')
@@ -164,14 +132,7 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
       await test.step('Then: verify totals preview calculation', async () => {
         await expect(page.getByTestId('invoice-totals-preview')).toBeVisible()
 
-        // Expected (all in cents):
-        // subtotal = 9900
-        // discount = Math.round(5 * 100) = 500
-        // afterDiscount = 9900 - 500 = 9400
-        // tax = Math.round(9400 * 6 / 100) = 564
-        // total = 9400 + 564 = 9964
-        //
-        // TotalsPreview formats via formatInvoiceAmount (cents / 100, Intl.NumberFormat currency).
+        // Expected cents: subtotal 9900, discount 500, tax round(9400*6/100)=564, total 9964.
         await expect(page.getByTestId('invoice-totals-subtotal')).toHaveText(/CN?¥99\.00/)
         await expect(page.getByTestId('invoice-totals-discount')).toHaveText(/-(CN)?¥5\.00/)
         await expect(page.getByTestId('invoice-totals-tax')).toHaveText(/\+(CN)?¥5\.64/)
@@ -181,7 +142,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
 
       await test.step('And: submit the invoice', async () => {
         await page.getByTestId('invoice-form-submit-button').click()
-        // Wait for navigation back to invoices list
         await page.waitForURL(`**/${DEMO_ADMIN.realmId}/manage/billing/invoices`, { timeout: 10000 })
       })
 
@@ -191,10 +151,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
       })
     })
   })
-
-  // ============================================================================
-  // User Story US-IV-002: Edit Draft Invoice
-  // ============================================================================
 
   test.describe('US-IV-002: Edit Draft Invoice', () => {
     test('should edit a draft invoice and verify updated values', async ({
@@ -247,10 +203,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // User Story US-IV-005: Issue Draft Invoice
-  // ============================================================================
-
   test.describe('US-IV-005: Issue Draft Invoice', () => {
     test('should issue a draft invoice and verify status changes to issued', async ({
       page,
@@ -292,10 +244,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
       })
     })
   })
-
-  // ============================================================================
-  // User Story US-IV-006: Void Invoice
-  // ============================================================================
 
   test.describe('US-IV-006: Void Invoice', () => {
     test('should void a draft invoice', async ({
@@ -379,10 +327,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // User Story US-IV-007: Mark Invoice as Paid
-  // ============================================================================
-
   test.describe('US-IV-007: Mark Invoice as Paid', () => {
     test('should mark an issued invoice as paid', async ({
       page,
@@ -425,10 +369,6 @@ test.describe('[Billing Admin] Invoice Admin Lifecycle Demo Tests', () => {
       })
     })
   })
-
-  // ============================================================================
-  // Comprehensive: Full Invoice Lifecycle in Single Session
-  // ============================================================================
 
   test.describe('Comprehensive: Full Invoice Lifecycle', () => {
     test('should complete create -> edit -> issue -> paid lifecycle', async ({

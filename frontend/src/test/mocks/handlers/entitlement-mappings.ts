@@ -31,9 +31,7 @@ import {
 const API_BASE_URL = 'http://localhost:3000'
 const MAPPING_BASE = `${API_BASE_URL}/api/bill/entitlement-mappings`
 
-// ---------------------------------------------------------------------------
 // Default success handlers (registered globally via handlers.ts)
-// ---------------------------------------------------------------------------
 
 /**
  * Default handlers. The list endpoint returns an EMPTY list on purpose —
@@ -44,9 +42,7 @@ export const entitlementMappingHandlers = [
   http.get(MAPPING_BASE, () => HttpResponse.json({ items: [], total: 0 })),
 ]
 
-// ---------------------------------------------------------------------------
 // Per-status factory handlers for `server.use(...)` overrides
-// ---------------------------------------------------------------------------
 
 /**
  * Override: `GET .../entitlement-mappings` returning the supplied rows.
@@ -83,7 +79,7 @@ export function batchUpdateOkCaptureHandler(
 
 /**
  * Override: `PUT .../entitlement-mappings/batch` → 400 validation error
- * (entitlement-key regex / cross-product shared-key rename).
+ * (entitlement-key regex / cross-product shared-key collision).
  */
 export function batchUpdate400Handler(message?: string) {
   return http.put(`${MAPPING_BASE}/batch`, () =>

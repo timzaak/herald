@@ -19,9 +19,6 @@ use herald_core::domain::user::UserService;
 use herald_core::domain::user::UserStatus;
 use sqlx::Row;
 
-/// List users by realm_id with pagination
-///
-/// Realm boundary check is enforced in Service layer
 #[utoipa::path(
     get,
     path = "/api/users",
@@ -62,15 +59,13 @@ pub async fn list_users(
             );
         })?;
 
-    // Normalize pagination parameters
     let norm = pagination::PaginationRequest {
         page: query.page.unwrap_or(0) as i64,
         page_size: query.page_size.unwrap_or(10) as i64,
     }
     .normalize();
 
-    // Phone search is an exact match on the normalized form: the input is
-    // normalized with the realm's default country code.
+    // Phone filter is an exact match on the form normalized with the realm's default country code.
     let phone_filter = match query.phone.as_deref() {
         Some(raw) if !raw.trim().is_empty() => {
             let settings = load_phone_login_settings(&state, &realm_id).await?;
@@ -82,7 +77,7 @@ pub async fn list_users(
         _ => None,
     };
 
-    // Call user service directly (Policy and Realm checks already done above)
+    // Policy and realm checks already done above.
     let user_service = state.service.user_service();
     let (users, total_count) = user_service
         .list_users(
@@ -100,12 +95,9 @@ pub async fn list_users(
             ApiError::internal("Failed to list users")
         })?;
 
-    // Fetch nicknames for all users using LEFT JOIN
-    // Following pattern from backend/api/src/application/http/user/profile.rs:54
     let user_ids: Vec<uuid::Uuid> = users.iter().map(|u| u.id).collect();
 
-    // Nickname and role lookups are independent; run them concurrently instead
-    // of stacking serial round trips on this management-console path.
+    // Independent lookups; run concurrently instead of serial round trips.
     let (nicknames_query, roles_query) = tokio::join!(
         async {
             sqlx::query(
@@ -124,11 +116,7 @@ pub async fn list_users(
             })
         },
         async {
-            // Batch-fetch bound roles for the whole page in one query: the
-            // roles column shows every binding, so a per-user fetch would be
-            // N+1. Same join as the repository's get_user_roles (infra
-            // admin_repositories), with the realm filter applied directly on
-            // user_roles.
+            // One batched query for the whole page; per-user fetches would be N+1.
             sqlx::query(
                 r#"
                 SELECT ur.user_id, r.id AS role_id, r.name, r.description,
@@ -151,7 +139,6 @@ pub async fn list_users(
     );
     let nicknames_query = nicknames_query?;
 
-    // Build a hashmap of user_id -> nickname
     let nickname_map: std::collections::HashMap<uuid::Uuid, Option<String>> = nicknames_query
         .into_iter()
         .map(|row| (row.get("id"), row.get("nickname")))
@@ -175,7 +162,6 @@ pub async fn list_users(
         });
     }
 
-    // Map User entities to UserResponse
     let user_responses: Vec<UserResponse> = users
         .into_iter()
         .map(|user| {

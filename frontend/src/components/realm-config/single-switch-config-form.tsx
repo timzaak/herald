@@ -7,17 +7,12 @@ import { useFormSubmit } from './use-form-submit'
 import { m } from '@/paraglide/messages'
 
 interface SingleSwitchConfigFormProps {
-  /** Zod schema of the config values (a single `enabled` boolean). */
   schema: z.ZodType<{ enabled: boolean }>
   title: string
   description: string
   switchLabel: string
   switchDescription: string
-  /**
-   * Field/button id + data-testid prefix (`${idPrefix}-switch`,
-   * `${idPrefix}-save-button`, `${idPrefix}-error`); tests and demo selectors
-   * pin these ids, so changing a prefix is a demo-breaking change.
-   */
+  // data-testid prefix (${idPrefix}-switch/-save-button/-error) pinned by tests and demo selectors.
   idPrefix: string
   initialConfig?: { enabled: boolean }
   onSave: (config: { enabled: boolean }) => Promise<void>
@@ -46,8 +41,7 @@ export function SingleSwitchConfigForm({
       try {
         await submitConfig(value)
       } catch {
-        // useFormSubmit already logged; the parent's mutation onError toast
-        // is the user-facing error surface.
+        // useFormSubmit already logged; the parent's mutation onError toast is the user-facing surface.
       }
     },
   })

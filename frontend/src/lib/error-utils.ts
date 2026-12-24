@@ -26,10 +26,8 @@ export function resolveApiError(error: unknown): ResolvedApiError {
   }
 
   if (error instanceof Error) {
-    // SDK failures (herald-auth-web `HeraldError`) are Error subclasses that
-    // still carry the HTTP status/code on the instance; the early Error
-    // return must not drop them, or status-keyed mappings (LDAP 503/429,
-    // email-OTP 429) silently degrade to the verbatim backend message.
+    // SDK HeraldError subclasses carry status/code on the instance; dropping
+    // them would degrade status-keyed mappings (LDAP 503/429, email-OTP 429).
     const carrier = error as Error & {
       status?: unknown
       code?: unknown
@@ -106,12 +104,6 @@ export function getErrorMessage(error: unknown): string {
   return resolved.requestId ? `${message} (${resolved.requestId})` : message
 }
 
-/**
- * API 错误处理函数
- * @param error API 错误对象
- * @param defaultMessage 默认错误消息
- * @returns 错误消息字符串
- */
 export function handleApiError(error: unknown, defaultMessage?: string): string {
   console.error('[API Error]', error)
   const resolved = resolveApiError(error)
@@ -119,17 +111,12 @@ export function handleApiError(error: unknown, defaultMessage?: string): string 
   return getErrorMessage(error)
 }
 
-/**
- * Extract error message from TanStack Form field error
- * Handles Zod validation errors and other error types
- */
 export function getFieldErrorMessage(error: unknown): string {
   if (typeof error === 'string') {
     return error
   }
 
   if (error && typeof error === 'object') {
-    // Handle Zod error objects
     if ('message' in error && typeof error.message === 'string') {
       return error.message
     }
@@ -138,10 +125,6 @@ export function getFieldErrorMessage(error: unknown): string {
   return String(error ?? '')
 }
 
-/**
- * 处理表单验证错误
- * @param errors Zod 验证错误对象
- */
 export function handleFormErrors(errors: Record<string, string[]>) {
   const firstError = Object.values(errors)[0]?.[0]
   if (firstError) {

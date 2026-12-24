@@ -16,8 +16,7 @@ pub struct CreateApiKeyRequest {
     #[schema(example = "2026-12-31T23:59:59Z")]
     pub expires_at: Option<String>,
 
-    /// Client App to bind this API key to. Required — every API key must be
-    /// explicitly bound; a key whose bound app is disabled fails auth.
+    /// Client App to bind this API key to; a key whose bound app is disabled fails auth.
     #[schema(example = "123e4567-e89b-12d3-a456-426614174000")]
     pub client_app_id: Uuid,
 

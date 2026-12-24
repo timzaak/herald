@@ -1,7 +1,3 @@
-// =============================================================================
-// 通用 RBAC 辅助函数
-// =============================================================================
-
 #![allow(dead_code)]
 
 use crate::schema_test_context::SchemaTestContext as TestContext;
@@ -15,14 +11,6 @@ use herald_core::domain::authorization::principal_types;
 use serde_json::json;
 use tower::ServiceExt;
 
-/// ============================================================================
-/// 角色定义管理
-/// ============================================================================
-///
-/// 创建角色定义
-///
-/// **返回**: role_id (String)
-///
 pub async fn create_role(
     ctx: &TestContext,
     realm_id: &str,
@@ -55,10 +43,6 @@ pub async fn create_role(
     role.id
 }
 
-/// 为用户分配角色（通过 user_roles 表）
-///
-/// user_roles 格式: {user_id}, {role_id}, {realm_id}, {client_id}, {principal_type}, {principal_id}
-///
 pub async fn assign_role_to_user(
     ctx: &TestContext,
     realm_id: &str,
@@ -99,7 +83,6 @@ where
         .await
         .unwrap();
     let body_str = std::str::from_utf8(&body).unwrap();
-    // 打印响应内容以便调试
     eprintln!("Response JSON: {}", body_str);
     serde_json::from_slice(&body).unwrap()
 }

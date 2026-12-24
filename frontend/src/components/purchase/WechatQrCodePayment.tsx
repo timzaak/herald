@@ -5,19 +5,11 @@ import { RefreshCw } from 'lucide-react'
 
 interface WechatQrCodePaymentProps {
   codeUrl: string
-  /** Seconds left before the attempt expires; 0 means the QR is expired. */
   timeRemaining: number
   formattedTime: string
   onRegenerate?: () => void
 }
 
-/**
- * Native (PC scan-to-pay) pending state for WeChat: renders the `code_url` as
- * a QR code with the shared attempt countdown. When the countdown reaches
- * zero the QR is replaced by the expired state and a regenerate entry — the
- * order itself is only closed server-side, so regenerating creates a fresh
- * attempt. The cancel button is composed by the caller (shared `CancelButton`).
- */
 export function WechatQrCodePayment({
   codeUrl,
   timeRemaining,
@@ -53,8 +45,7 @@ export function WechatQrCodePayment({
         </div>
       ) : (
         <>
-          {/* White panel: the canvas QR is black-on-transparent and becomes
-              unscannable on dark backgrounds. */}
+          {/* White panel: the canvas QR is black-on-transparent, unscannable on dark backgrounds. */}
           <div className="flex justify-center rounded-md border bg-white p-6">
             <QRCodeCanvas value={codeUrl} size={220} level="M" data-testid="wechat-qr-code" />
           </div>

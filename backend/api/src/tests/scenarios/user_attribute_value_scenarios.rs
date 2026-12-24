@@ -1,17 +1,6 @@
-// User-attribute value scenario tests: the three write/read surfaces
-// (US-UA-002 admin / US-UA-003 ext / US-UA-005 self) share one validation
-// engine and one error body — merge semantics, all-or-nothing, undeclared
-// rejection with the attribute name, the per-field error matrix, target
-// guards (404 id-oracle, Deleted 409), the users.view/manage split on both
-// admin and ext faces, the self-face filter with indistinguishable errors,
-// and the new-scope session gates.
-//
-// User Stories: US-UA-002, US-UA-003, US-UA-005.
-//
-// WHY these tests exist: any surface that drifts from the shared engine
-// produces "a value face A accepts, face B rejects" — dirty data that only
-// shows up at the OIDC boundary. Every merge/all-or-nothing assertion pins
-// the single-gate property (DEC-user-attributes-001).
+// User-attribute value scenarios: three write/read surfaces (US-UA-002 admin / 003 ext / 005 self) share one validation engine and one error body — merge semantics, all-or-nothing, undeclared rejection,
+// per-field error matrix, target guards (404 id-oracle, Deleted 409), users.view/manage split, self-face filter with indistinguishable errors, new-scope session gates.
+// WHY: any surface drifting from the shared engine produces "face A accepts, face B rejects" — dirty data surfacing only at the OIDC boundary (single-gate property, DEC-001).
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_role, create_admin_session_with_user, mint_first_party_session,
@@ -127,10 +116,9 @@ async fn api_key_with_permission(ctx: &mut TestContext, actions: &[&str]) -> Str
     plaintext
 }
 
-// User Story: US-UA-002 场景 1 + 场景 3 (merge semantics)
-// Covers: PUT replaces provided keys, omits untouched keys, null/[] clear,
+// US-UA-002 场景1+3
+// Merge semantics are the contract the SDK and the edit dialog both build on — a partial update that erased unmentioned keys would make "save one attribute" destroy the others.
 // 200 returns the post-write state (same shape as GET).
-//
 // WHY: merge semantics are the contract the SDK and the edit dialog both
 // build on — a partial update that erased unmentioned keys would make
 // "save one attribute" destroy the others.
@@ -144,7 +132,6 @@ async fn test_scenario_admin_value_merge_semantics(ctx: &mut TestContext) {
 
     seed_user_attribute_value(ctx, user_id, "plan", &["free"]).await;
 
-    // Set tags (multi) + keep plan untouched.
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -171,7 +158,6 @@ async fn test_scenario_admin_value_merge_semantics(ctx: &mut TestContext) {
         "unset renders as []"
     );
 
-    // null clears; [] also clears.
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -207,7 +193,6 @@ async fn test_scenario_admin_value_merge_semantics(ctx: &mut TestContext) {
             .any(|e| e["name"] == "tags" && e["values"].as_array().unwrap().is_empty())
     );
 
-    // GET after writes shows the same persisted state.
     let resp = req(&app, Some(("bearer", &token)), "GET", uri, None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
@@ -220,13 +205,8 @@ async fn test_scenario_admin_value_merge_semantics(ctx: &mut TestContext) {
     );
 }
 
-// User Story: US-UA-002 场景 2
-// Covers: one invalid key rejects the whole write (all-or-nothing) — zero
-// rows change; the failing field carries its message in details.errors.
-//
-// WHY: the save-order invariant in the edit dialog assumes "attribute
-// rejected = nothing persisted"; if a partial write slipped through, the
-// dialog's zero-writes promise would be a lie.
+// US-UA-002 场景2
+// All-or-nothing: the edit dialog's zero-writes promise assumes "rejected = nothing persisted"; a partial write would make that promise a lie.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_value_all_or_nothing(ctx: &mut TestContext) {
@@ -235,7 +215,6 @@ async fn test_scenario_admin_value_all_or_nothing(ctx: &mut TestContext) {
     let user_id = seed_fixture(ctx).await;
     let uri = format!("/api/users/{}/attributes", user_id);
 
-    // One valid key (tags) + one invalid key (plan not in enum).
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -254,7 +233,6 @@ async fn test_scenario_admin_value_all_or_nothing(ctx: &mut TestContext) {
             .any(|e| e["attribute"] == "plan" && e["reason"] == "not_in_enum")
     );
 
-    // Zero writes: tags was not persisted.
     let stored = stored_user_attribute_rows(ctx, user_id).await;
     assert!(
         !stored.iter().any(|(name, _)| name == "tags"),
@@ -262,13 +240,7 @@ async fn test_scenario_admin_value_all_or_nothing(ctx: &mut TestContext) {
     );
 }
 
-// User Story: US-UA-002 场景 3
-// Covers: undeclared attribute write → 400 attribute_undeclared with
-// details.attribute naming it; the message text carries the attribute name.
-//
-// WHY: "loud rejection" is the DEC-user-attributes-001 core — silent
-// dropping or a fake success is the Keycloak failure mode this feature
-// exists to avoid.
+// Undeclared write → 400 attribute_undeclared naming it: loud rejection is the DEC-001 core — silent dropping or fake success is the Keycloak failure mode this feature exists to avoid.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_value_undeclared_names_attribute(ctx: &mut TestContext) {
@@ -298,14 +270,7 @@ async fn test_scenario_admin_value_undeclared_names_attribute(ctx: &mut TestCont
     );
 }
 
-// User Story: US-UA-002 场景 2 (validation matrix)
-// Covers: every reason the engine can emit on the admin face — enum, length
-// (declared), integer, decimal, single-value multi-element, duplicates,
-// required clear, empty string.
-//
-// WHY: the matrix is the wire contract of details.errors[] the frontend
-// maps onto fields; a reason that stops appearing (or appears under the
-// wrong code) breaks field-level feedback silently.
+// Validation matrix = the wire contract of details.errors[] the frontend maps onto fields; a disappearing/mis-coded reason breaks field-level feedback silently.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_value_validation_matrix(ctx: &mut TestContext) {
@@ -356,14 +321,7 @@ async fn test_scenario_admin_value_validation_matrix(ctx: &mut TestContext) {
     }
 }
 
-// User Story: US-UA-002 (DEC-user-attributes-007)
-// Covers: an untouched, never-set required attribute never blocks saving
-// other attributes; writing the required attribute works; clearing it is
-// rejected.
-//
-// WHY: "required = writes must not be empty" must not degrade into "every
-// user must fill it before anything saves" — that would make the attribute
-// a form blocker for data the user never had.
+// "Required = writes must not be empty" must not degrade into "every user must fill it before anything saves" (DEC-007: an untouched never-set required attribute never blocks).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_value_required_semantics(ctx: &mut TestContext) {
@@ -372,7 +330,6 @@ async fn test_scenario_admin_value_required_semantics(ctx: &mut TestContext) {
     let user_id = seed_fixture(ctx).await;
     let uri = format!("/api/users/{}/attributes", user_id);
 
-    // level is required and unset: saving tags succeeds without touching level.
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -383,7 +340,6 @@ async fn test_scenario_admin_value_required_semantics(ctx: &mut TestContext) {
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Setting level works; clearing it afterwards is rejected.
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -406,10 +362,7 @@ async fn test_scenario_admin_value_required_semantics(ctx: &mut TestContext) {
     assert_eq!(error["code"], "attribute_validation_failed");
 }
 
-// User Story: US-UA-002 (PRD §4.1 id-oracle + Deleted 终态)
-// Covers: unknown and cross-realm target users are the same 404; a Deleted
-// target rejects writes with 409 while reads stay 200 (the values were
-// purged at anonymization, so the read is naturally empty).
+// Unknown and cross-realm targets are the same 404 (no id-oracle); a Deleted target rejects writes 409 while reads stay 200 (values purged at anonymization).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_value_target_guards(ctx: &mut TestContext) {
@@ -417,7 +370,6 @@ async fn test_scenario_admin_value_target_guards(ctx: &mut TestContext) {
     let token = create_admin_session_with_role(ctx, "ua-guards@test.com", 1800).await;
     let user_id = seed_fixture(ctx).await;
 
-    // Unknown id → 404.
     let unknown = Uuid::now_v7();
     let uri = format!("/api/users/{}/attributes", unknown);
     let resp = req(&app, Some(("bearer", &token)), "GET", uri.clone(), None).await;
@@ -432,9 +384,6 @@ async fn test_scenario_admin_value_target_guards(ctx: &mut TestContext) {
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-    // Cross-realm user → the same 404 (no id-oracle): seed a user in a
-    // realm that is NOT the session realm (the test realm is the seeded
-    // first realm row, so use a synthetic id).
     let other_realm_user = Uuid::now_v7();
     sqlx::query("INSERT INTO account (id, realm_id, email, password, status) VALUES ($1, 'ua-other-realm', $2, 'x', 1)")
         .bind(other_realm_user)
@@ -455,7 +404,6 @@ async fn test_scenario_admin_value_target_guards(ctx: &mut TestContext) {
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 
-    // Deleted target: write 409, read 200 with empty values.
     sqlx::query("UPDATE account SET status = 3 WHERE id = $1")
         .bind(user_id)
         .execute(&ctx._app_state.pool)
@@ -482,9 +430,6 @@ async fn test_scenario_admin_value_target_guards(ctx: &mut TestContext) {
     }
 }
 
-// User Story: US-UA-002 (PRD §7)
-// Covers: users.view-only admin reads the values (200) but cannot write
-// (403); the read still renders every declared attribute.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_value_permission_split(ctx: &mut TestContext) {
@@ -521,18 +466,13 @@ async fn test_scenario_admin_value_permission_split(ctx: &mut TestContext) {
     assert_eq!(error["code"], "forbidden");
 }
 
-// User Story: US-UA-003 场景 1 + 2 (ext face)
-// Covers: API key with users.view+users.manage round-trips values; the
-// read returns attributes regardless of thirdPartyVisible (permission
-// face, DEC-user-attributes-006); merge semantics apply identically.
+// Ext face: a view+manage key round-trips values; reads return every declared attribute regardless of thirdPartyVisible (permission face, DEC-006); merge semantics identical.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ext_value_roundtrip(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     let user_id = seed_fixture(ctx).await;
 
-    // One key with both permissions: two single-permission grants via two
-    // keys is the split case below; here grant view+manage on one role.
     let plaintext = api_key_with_permission(ctx, &["view", "manage"]).await;
 
     let uri = format!(
@@ -540,7 +480,6 @@ async fn test_scenario_ext_value_roundtrip(ctx: &mut TestContext) {
         ctx._realm_id, user_id
     );
 
-    // Write then read back — identical values, merge semantics.
     let resp = req(
         &app,
         Some(("api-key", &plaintext)),
@@ -562,7 +501,6 @@ async fn test_scenario_ext_value_roundtrip(ctx: &mut TestContext) {
     let resp = req(&app, Some(("api-key", &plaintext)), "GET", uri, None).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
-    // Permission face: every declared attribute (incl. thirdPartyVisible ✗).
     assert_eq!(body["attributes"].as_array().unwrap().len(), 5);
     assert!(
         body["attributes"]
@@ -572,7 +510,6 @@ async fn test_scenario_ext_value_roundtrip(ctx: &mut TestContext) {
             .any(|e| e["name"] == "tags" && e["values"][0] == "vip")
     );
 
-    // Ext undeclared rejection has the identical error body shape.
     let uri_bad = format!(
         "/api/ext/realms/{}/users/{}/attributes",
         ctx._realm_id, user_id
@@ -591,8 +528,7 @@ async fn test_scenario_ext_value_roundtrip(ctx: &mut TestContext) {
     assert_eq!(error["details"]["attribute"], "nope");
 }
 
-// User Story: US-UA-003 (ext permission split)
-// Covers: a view-only key reads but cannot write (403 permission_denied).
+// Ext permission split: a view-only key reads but cannot write (403 permission_denied).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ext_value_view_only_key_cannot_write(ctx: &mut TestContext) {
@@ -619,10 +555,7 @@ async fn test_scenario_ext_value_view_only_key_cannot_write(ctx: &mut TestContex
     assert_eq!(error["code"], "permission_denied");
 }
 
-// User Story: US-UA-005 场景 1 + 3 (self face)
-// Covers: the self face returns ONLY selfEditable attributes; the user can
-// merge-write them; a declared-but-not-self-editable name is rejected with
-// the SAME error body as an unknown name (no definition-existence oracle).
+// Self face returns ONLY selfEditable attributes; a declared-but-not-self-editable name is rejected with the SAME error body as an unknown name (no definition-existence oracle).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_self_face_filter_and_indistinguishable_errors(ctx: &mut TestContext) {
@@ -630,7 +563,6 @@ async fn test_scenario_self_face_filter_and_indistinguishable_errors(ctx: &mut T
     let user_id = seed_fixture(ctx).await;
     let token = mint_first_party_session(ctx, user_id).await;
 
-    // Read: only self_note (the single selfEditable declaration).
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -645,7 +577,6 @@ async fn test_scenario_self_face_filter_and_indistinguishable_errors(ctx: &mut T
     assert_eq!(attrs.len(), 1, "only selfEditable attributes: {body}");
     assert_eq!(attrs[0]["name"], "self_note");
 
-    // Write the self-editable attribute.
     let resp = req(
         &app,
         Some(("bearer", &token)),
@@ -664,8 +595,6 @@ async fn test_scenario_self_face_filter_and_indistinguishable_errors(ctx: &mut T
             .any(|e| e["name"] == "self_note" && e["values"][0] == "hello")
     );
 
-    // A not-self-editable attribute and an unknown name return the SAME
-    // error body (indistinguishable — no definition existence probing).
     let undeclared = req(
         &app,
         Some(("bearer", &token)),
@@ -688,10 +617,6 @@ async fn test_scenario_self_face_filter_and_indistinguishable_errors(ctx: &mut T
     let error_b = body_json(not_editable).await;
     assert_eq!(error_a["code"], "attribute_undeclared");
     assert_eq!(error_b["code"], "attribute_undeclared");
-    // Indistinguishable shape: the declared-but-not-self-editable name gets
-    // the exact same error code and body structure as an unknown name — a
-    // probing caller cannot tell that 'plan' exists as a definition (no
-    // "not self-editable" or any definition-existence wording).
     let message_a = error_a["message"].as_str().unwrap().to_string();
     let message_b = error_b["message"].as_str().unwrap().to_string();
     assert_eq!(
@@ -704,18 +629,13 @@ async fn test_scenario_self_face_filter_and_indistinguishable_errors(ctx: &mut T
     assert_eq!(error_b["details"]["attribute"], "plan");
 }
 
-// User Story: US-UA-005 (new scope classification)
-// Covers: a first-party session (full first_party_scopes, which now
-// includes ProfileWriteAttributes) can self-write; a consent-restricted
-// session (fixed [ProfileRead, DeleteAccount, Logout]) is rejected with
-// 403 — the new capability never rides along a restricted consent.
+// Scope gates: a full first-party session can self-write (ProfileWriteAttributes in first_party_scopes); a consent-restricted session is 403 — the capability never rides a restricted consent.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_self_face_scope_gates(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     let user_id = seed_fixture(ctx).await;
 
-    // First-party session: write allowed (scope in first_party_scopes).
     let token = mint_first_party_session(ctx, user_id).await;
     let resp = req(
         &app,
@@ -727,7 +647,6 @@ async fn test_scenario_self_face_scope_gates(ctx: &mut TestContext) {
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Consent-restricted session: read allowed, write 403.
     let user = ctx
         ._app_state
         .user_repository
@@ -768,15 +687,8 @@ async fn test_scenario_self_face_scope_gates(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     let error = body_json(resp).await;
     assert_eq!(error["code"], "forbidden");
-
-    // The restricted family carries only the fixed consent set — the
-    // 403 above IS the scope gate; the first-party write above proves the
-    // scope itself is grantable (no misclassification on either side).
 }
 
-// User Story: US-UA-002 (PRD 审计口径 + 管理端物理删除)
-// Covers: value writes record the admin/ext/self audit actions (names
-// only); the admin physical delete purges the stored values.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_value_audit_actions_and_physical_delete_purge(ctx: &mut TestContext) {
@@ -801,9 +713,6 @@ async fn test_scenario_value_audit_actions_and_physical_delete_purge(ctx: &mut T
         before + 1
     );
 
-    // Physical delete via the admin endpoint purges the attribute values
-    // (explicit delete convention, DEC-user-attributes-009 — the purge
-    // lives in the repository transaction, not in DB cascades).
     seed_user_attribute_value(ctx, user_id, "plan", &["free"]).await;
     let delete_uri = format!("/api/users/{}", user_id);
     let resp = req(&app, Some(("bearer", &token)), "DELETE", delete_uri, None).await;

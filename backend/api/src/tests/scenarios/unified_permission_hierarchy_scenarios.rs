@@ -1,17 +1,4 @@
-/// 场景测试：统一权限层级功能验证
-///
-/// 测试目标：验证权限层级系统正常工作
-/// - manage 权限包含 view 权限
-/// - view 权限不包含 manage 权限
-/// - 非层级权限必须精确匹配
-/// - 多权限层级验证
-///
-/// 来源：`.ai/design/fix-permission.md` Section 5.5.2
-/// 用户故事：US-RA-009 (`.ai/future/police-migrate.md`)
-///
-/// **测试方法**：
-/// - API 测试：通过 HTTP API 验证权限
-/// - Direct 测试：直接调用 PermissionChecker 验证权限
+/// 统一权限层级验证（US-RA-009）：manage 含 view、view 不含 manage、非层级权限精确匹配、多权限层级；API 与 PermissionChecker 双通道。
 #[cfg(test)]
 mod tests {
     use crate::tests::helpers::*;
@@ -21,11 +8,6 @@ mod tests {
 
     use SchemaTestContext as PermissionHierarchyTestContext;
 
-    // =============================================================================
-    // Test Case Definitions
-    // =============================================================================
-
-    /// 权限测试用例枚举
     #[derive(Clone, Copy, Debug)]
     pub enum PermissionTestCase {
         ManageIncludesView,      // manage 包含 view
@@ -34,7 +16,6 @@ mod tests {
         MultiplePermissions,     // 多权限层级验证
     }
 
-    /// 测试方法枚举
     #[allow(dead_code)]
     #[derive(Clone, Copy, Debug)]
     pub enum TestMethod {
@@ -42,11 +23,8 @@ mod tests {
         Direct, // 直接调用 PermissionChecker
     }
 
-    // =============================================================================
     // Common Setup Helpers
-    // =============================================================================
 
-    /// 为角色分配权限
     async fn assign_permission_to_role(
         ctx: &mut PermissionHierarchyTestContext,
         role_id: uuid::Uuid,
@@ -67,7 +45,6 @@ mod tests {
         .expect("Failed to assign permission to role");
     }
 
-    /// 清除权限缓存
     async fn clear_permission_cache(ctx: &mut PermissionHierarchyTestContext, user_id: &str) {
         let _ = ctx
             ._app_state
@@ -76,7 +53,6 @@ mod tests {
             .await;
     }
 
-    /// 设置测试环境：创建用户、角色和权限
     async fn setup_test_environment(
         ctx: &mut PermissionHierarchyTestContext,
         user_email: &str,
@@ -84,32 +60,25 @@ mod tests {
         role_desc: &str,
         permissions: Vec<(&str, &str)>, // (resource, action) tuples
     ) -> (String, String, uuid::Uuid) {
-        // 创建用户
         let (admin_token, user_id_str) =
             create_admin_session_with_user(ctx, user_email, 1800).await;
 
-        // 临时授予 realm-admin 角色来创建测试角色
         grant_realm_admin_role(ctx, &user_id_str).await;
 
-        // 创建角色
         let role_id = create_role(ctx, &ctx._realm_id, &admin_token, role_name, role_desc).await;
 
-        // 撤销 realm-admin 角色
         sqlx::query("DELETE FROM user_roles WHERE user_id = $1::uuid")
             .bind(&user_id_str)
             .execute(&ctx._app_state.pool)
             .await
             .expect("Failed to revoke realm-admin role");
 
-        // 清除缓存
         clear_permission_cache(ctx, &user_id_str).await;
 
-        // 分配权限
         for (resource, action) in permissions {
             assign_permission_to_role(ctx, role_id, resource, action).await;
         }
 
-        // 分配角色给用户
         assign_role_to_user(
             ctx,
             &ctx._realm_id,
@@ -119,17 +88,11 @@ mod tests {
         )
         .await;
 
-        // 清除权限缓存
         clear_permission_cache(ctx, &user_id_str).await;
 
         (admin_token, user_id_str, role_id)
     }
 
-    // =============================================================================
-    // Test Execution Helpers
-    // =============================================================================
-
-    /// 通过 API 检查权限
     async fn check_permission_via_api(
         ctx: &mut PermissionHierarchyTestContext,
         admin_token: &str,
@@ -140,7 +103,6 @@ mod tests {
         result["allowed"].as_bool().unwrap_or(false)
     }
 
-    /// 直接使用 PermissionChecker 检查权限
     async fn check_permission_direct(
         ctx: &mut PermissionHierarchyTestContext,
         user_id: &str,
@@ -161,11 +123,6 @@ mod tests {
         result.unwrap()
     }
 
-    // =============================================================================
-    // Test Cases
-    // =============================================================================
-
-    /// 执行权限层级测试
     async fn execute_permission_hierarchy_test(
         ctx: &mut PermissionHierarchyTestContext,
         test_case: PermissionTestCase,
@@ -266,7 +223,6 @@ mod tests {
                 )
                 .await;
 
-                // 检查 users:view（通过 users:manage 覆盖）
                 let allowed_1 = match method {
                     TestMethod::Api => {
                         check_permission_via_api(ctx, &admin_token, "users", "view").await
@@ -277,7 +233,6 @@ mod tests {
                 };
                 assert!(allowed_1, "users:manage should grant access to users:view");
 
-                // 检查 realm:view（精确匹配）
                 let allowed_2 = match method {
                     TestMethod::Api => {
                         check_permission_via_api(ctx, &admin_token, "realm", "view").await
@@ -296,15 +251,6 @@ mod tests {
         }
     }
 
-    // =============================================================================
-    // API Tests
-    // =============================================================================
-
-    /// 场景测试：Manage 权限包含 View 权限（API）
-    ///
-    /// **Given**: 用户拥有 `users:manage` 权限
-    /// **When**: 用户请求访问需要 `users:view` 权限的资源
-    /// **Then**: 权限检查返回 true（允许访问）
     #[test_context(PermissionHierarchyTestContext)]
     #[tokio::test]
     async fn test_scenario_manage_permission_includes_view_api(
@@ -318,11 +264,6 @@ mod tests {
         .await;
     }
 
-    /// 场景测试：View 权限不包含 Manage 权限（API）
-    ///
-    /// **Given**: 用户拥有 `users:view` 权限
-    /// **When**: 用户请求访问需要 `users:manage` 权限的资源
-    /// **Then**: 权限检查返回 false（拒绝访问）
     #[test_context(PermissionHierarchyTestContext)]
     #[tokio::test]
     async fn test_scenario_view_permission_does_not_include_manage_api(
@@ -336,11 +277,6 @@ mod tests {
         .await;
     }
 
-    /// 场景测试：非层级权限必须精确匹配（API）
-    ///
-    /// **Given**: 用户拥有 `users:create` 权限
-    /// **When**: 用户请求访问需要 `users:view` 权限的资源
-    /// **Then**: 权限检查返回 false（拒绝访问）
     #[test_context(PermissionHierarchyTestContext)]
     #[tokio::test]
     async fn test_scenario_custom_permissions_require_exact_match_api(
@@ -354,11 +290,6 @@ mod tests {
         .await;
     }
 
-    /// 场景测试：多权限层级验证（API）
-    ///
-    /// **Given**: 用户拥有 `users:manage` 和 `realm:view` 权限
-    /// **When**: 用户请求访问需要 `users:view` 和 `realm:view` 权限的资源
-    /// **Then**: 两个权限检查都返回 true（允许访问）
     #[test_context(PermissionHierarchyTestContext)]
     #[tokio::test]
     async fn test_scenario_multiple_permissions_with_hierarchy_api(

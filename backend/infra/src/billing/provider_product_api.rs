@@ -7,14 +7,8 @@ use herald_domain::common::entities::app_errors::CoreError;
 use serde_json::Value;
 use sqlx::PgPool;
 
-/// Coerce a provider `metadata` JSON value into a strict string→string map.
-///
-/// Both Stripe and Creem model metadata as `HashMap<String, String>`, and
-/// Stripe coerces every value to a string server-side. This mirrors that: a
-/// non-object / empty value → `None`; string values pass through; numbers /
-/// bools / null become their string form; nested objects / arrays become a
-/// compact JSON string (lossless). The result is what flows into the
-/// `provider_product_info` JSONB, so the JSONB is guaranteed string→string.
+/// Coerces provider metadata into a strict string→string map mirroring Stripe's
+/// server-side behavior, so the `provider_product_info` JSONB stays string→string.
 fn coerce_metadata_to_string_map(raw: &Value) -> Option<HashMap<String, String>> {
     let obj = raw.as_object()?;
     if obj.is_empty() {
@@ -27,13 +21,11 @@ fn coerce_metadata_to_string_map(raw: &Value) -> Option<HashMap<String, String>>
     Some(out)
 }
 
-/// Render a single metadata value as a display string (see
-/// [`coerce_metadata_to_string_map`]).
+/// Renders a single metadata value as a display string.
 fn coerce_value_to_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
-        // serde_json renders numbers/bools bare and containers as compact JSON.
         other => other.to_string(),
     }
 }
@@ -48,15 +40,10 @@ impl ConfiguredProviderProductApi {
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
-            // Codebase-standard bounded outbound client (audit run-2:
-            // unbounded-outbound-provider-sync-client-no-timeout): the sync
-            // handler issues up to 101 sequential provider fetches awaited
-            // inline — a timeout-less client lets a stalled upstream pin the
-            // admin request indefinitely. Redirects are refused like every
-            // other provider client. The builder carries only static options,
-            // so a failure means the TLS backend itself is broken — fail
-            // loudly instead of silently falling back to an unbounded,
-            // redirect-following `Client::new()` that carries credentials.
+            // Bounded outbound client (audit: unbounded-outbound-provider-sync-client-
+            // no-timeout): up to 101 inline provider fetches — a stalled upstream must
+            // not pin the admin request. Builder failure means a broken TLS backend:
+            // fail loudly, never fall back to a redirect-following `Client::new()`.
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .connect_timeout(std::time::Duration::from_secs(10))
@@ -88,8 +75,7 @@ impl ConfiguredProviderProductApi {
                 payment_provider, realm_id
             ))
         })?;
-        // Secret rows are sealed at rest — unseal on the way out; legacy
-        // plaintext rows pass through unchanged (compat read, no migration).
+        // Sealed at rest — unseal on the way out; legacy plaintext passes through.
         let api_key = crate::secret_sealing::unseal_secret_or_passthrough(&api_key);
 
         let base_url = match payment_provider {
@@ -144,11 +130,8 @@ impl ConfiguredProviderProductApi {
                 continue;
             };
 
-            // Collect ALL active prices for this product. Stripe
-            // exposes one Price per (currency, billing period); each becomes its
-            // own ProviderPrice variant. We deliberately do NOT collapse to a
-            // "first price" — multi-price products must yield one mapping row per
-            // price.
+            // Collect ALL active prices — one Price per (currency, billing period),
+            // each becomes its own ProviderPrice (never collapsed to "first price").
             let prices_url = format!(
                 "{}/v1/prices?active=true&limit=100&product={}",
                 base_url, product_id
@@ -230,13 +213,10 @@ impl ConfiguredProviderProductApi {
         }
 
         let body: Value = response.json().await?;
-        // Creem is product-level only: it has no Stripe-style Price object and no
-        // price id, so `external_price_id` is always `None`. When the API exposes
-        // real price fields (price/currency/billing_type/billing_period) we emit a
-        // single `ProviderPrice` carrying them; when ALL four are absent we emit an
-        // empty `prices` vec, and the sync service falls back to a single NULL-price
-        // row (`external_price_id = NULL`), which dedups via the NULLS NOT DISTINCT
-        // unique constraint. We do NOT synthesize a placeholder price id.
+        // Creem is product-level only — `external_price_id` is always None. With real
+        // price fields we emit one ProviderPrice; with none we emit an empty `prices`
+        // vec (sync falls back to a NULL-price row deduped via NULLS NOT DISTINCT).
+        // Never synthesize a placeholder price id.
         let products = body
             .get("items")
             .and_then(|v| v.as_array())
@@ -247,11 +227,9 @@ impl ConfiguredProviderProductApi {
 
                 let price = product["price"].as_i64();
                 let currency = product["currency"].as_str().map(str::to_string);
-                // Creem reports native word forms ("onetime"/"subscription");
-                // map them onto the canonical BillingType wire strings so the
-                // domain parse in the sync loop succeeds. An unrecognized form
-                // passes through verbatim — the sync loop then preserves the
-                // mapping's existing billing_type instead of storing NULL.
+                // Creem reports native word forms ("onetime"/"subscription"); map to
+                // canonical BillingType strings; unrecognized forms pass through
+                // (sync preserves the mapping's existing billing_type).
                 let billing_type = product["billing_type"].as_str().map(|raw| {
                     herald_domain::billing::normalize_creem_billing_type_word_form(raw)
                         .map(|billing_type| billing_type.as_str().to_string())
@@ -259,9 +237,7 @@ impl ConfiguredProviderProductApi {
                 });
                 let billing_period = product["billing_period"].as_str().map(str::to_string);
 
-                // Only emit a real ProviderPrice when at least one of the four
-                // price fields is present; otherwise fall back to the empty-prices
-                // (NULL_PRICE) path.
+                // A real ProviderPrice only when at least one price field is present.
                 let prices = if price.is_none()
                     && currency.is_none()
                     && billing_type.is_none()

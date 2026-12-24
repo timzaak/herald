@@ -1,28 +1,3 @@
-// =============================================================================
-// LDAP Test Helpers
-// =============================================================================
-//
-// Test-only utilities for the LDAP login scenarios
-// (`ldap_login_scenarios.rs` / `realm_ldap_config_scenarios.rs`).
-//
-// `MockLdapAuthenticator` implements the production
-// `herald_core::domain::ldap::LdapAuthenticator` port and simulates the
-// search-then-bind semantics (DEC-009) in-process: username lookup with a
-// uniqueness requirement, then a password comparison against the matched
-// entry. It is injected through
-// `create_unified_test_router_with_state(|s| s.ldap_authenticator = ...)` —
-// the same private-state override pattern as the JWKS URL fields. It does
-// NOT touch production code.
-//
-// `enable_ldap`/`delete_ldap_settings` write the exact `realm_config` rows
-// the production `load_ldap_config` reads (`ldap/settings` JSON +
-// `ldap/bind_password` secret), mirroring `enable_email_otp`.
-//
-// The `one_mock_user`/`mock_dir`/`ldap_login*` helpers build the shared
-// mock-directory + login-request scaffolding used by both scenario files.
-//
-// =============================================================================
-
 use std::sync::Mutex;
 
 use herald_core::domain::ldap::{
@@ -33,28 +8,23 @@ use tower::ServiceExt;
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 
-/// One simulated directory entry. Multiple entries sharing a `username`
-/// reproduce the "search returned more than one hit" directory shape (DEC-009).
+/// Multiple entries sharing a `username` reproduce the "search returned more
+/// than one hit" directory shape (DEC-009).
 #[derive(Debug, Clone)]
 pub struct MockLdapUser {
     pub username: String,
     pub dn: String,
     pub email: Option<String>,
-    /// Directory display name; returned as the authenticated user's
-    /// `display_name` (mirrors the real adapter's attribute mapping).
     pub display_name: Option<String>,
     pub password: String,
 }
 
-/// Programmable state of the mock directory. `fail_with`, when set, short-
-/// circuits every authentication with that error (directory unreachable, etc).
 #[derive(Debug, Default)]
 pub struct MockLdapState {
     pub users: Vec<MockLdapUser>,
     pub fail_with: Option<LdapAuthError>,
 }
 
-/// In-process `LdapAuthenticator` test double.
 pub struct MockLdapAuthenticator {
     state: Mutex<MockLdapState>,
 }
@@ -66,7 +36,6 @@ impl MockLdapAuthenticator {
         }
     }
 
-    /// Rewrite the whole simulated directory between calls of a scenario.
     pub fn set_state(&self, state: MockLdapState) {
         *self.state.lock().expect("mock ldap state poisoned") = state;
     }
@@ -85,8 +54,7 @@ impl LdapAuthenticator for MockLdapAuthenticator {
                 + 'a,
         >,
     > {
-        // Snapshot the state without holding the lock across the (immediate)
-        // await below; the mock performs no I/O.
+        // Snapshot without holding the lock across the await below.
         let outcome = {
             let state = self.state.lock().expect("mock ldap state poisoned");
             if let Some(err) = &state.fail_with {
@@ -104,7 +72,7 @@ impl LdapAuthenticator for MockLdapAuthenticator {
                         display_name: only.display_name.clone(),
                     }),
                     // Zero hits, multiple hits, or wrong password — all
-                    // InvalidCredentials, exactly like the real adapter.
+                    // InvalidCredentials, like the real adapter.
                     _ => Err(LdapAuthError::InvalidCredentials),
                 }
             }
@@ -120,11 +88,6 @@ fn clone_auth_error(err: &LdapAuthError) -> LdapAuthError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Shared fixture / request helpers
-// ---------------------------------------------------------------------------
-
-/// A one-entry mock directory.
 pub fn one_mock_user(
     username: &str,
     dn: &str,
@@ -143,15 +106,11 @@ pub fn one_mock_user(
     }
 }
 
-/// Build a shareable mock directory handle (Arc so `set_state` stays visible
-/// to subsequent requests within one test).
+/// Shared `Arc` keeps `set_state` visible to subsequent requests of one test.
 pub fn mock_dir(state: MockLdapState) -> std::sync::Arc<MockLdapAuthenticator> {
     std::sync::Arc::new(MockLdapAuthenticator::new(state))
 }
 
-/// POST /api/auth/{realmId}/login/ldap against a router whose LDAP
-/// authenticator is `mock` (shared state across calls of one test). Caller
-/// owns the response.
 pub async fn ldap_login(
     ctx: &TestContext,
     mock: &std::sync::Arc<MockLdapAuthenticator>,
@@ -162,7 +121,6 @@ pub async fn ldap_login(
     ldap_login_ext(ctx, mock, username, password, agreements, json!({})).await
 }
 
-/// Extended variant carrying the downstream-OAuth fields.
 pub async fn ldap_login_ext(
     ctx: &TestContext,
     mock: &std::sync::Arc<MockLdapAuthenticator>,
@@ -189,8 +147,6 @@ pub async fn ldap_login_ext(
         .header("x-forwarded-for", "6.6.6.6")
         .body(axum::body::Body::from(payload.to_string()))
         .unwrap();
-    // Arc<MockLdapAuthenticator> coerces to Arc<dyn LdapAuthenticator>; the
-    // shared Arc keeps set_state() visible to subsequent requests.
     ctx.create_unified_test_router_with_state(move |s| {
         s.ldap_authenticator = mock.clone();
     })
@@ -199,8 +155,6 @@ pub async fn ldap_login_ext(
     .unwrap()
 }
 
-/// Read the current effective ToS + Privacy version_ids for the test Realm
-/// (platform-default seeds), to build an `agreements` payload.
 pub async fn current_effective_agreements(ctx: &TestContext) -> Vec<serde_json::Value> {
     let mut items = Vec::new();
     for agreement_type in ["terms_of_service", "privacy_policy"] {
@@ -224,8 +178,7 @@ pub async fn current_effective_agreements(ctx: &TestContext) -> Vec<serde_json::
     items
 }
 
-/// Enable LDAP login for the test Realm by writing the exact realm_config
-/// rows the production `load_ldap_config` reads.
+/// Writes the exact realm_config rows production `load_ldap_config` reads.
 pub async fn enable_ldap(ctx: &TestContext) {
     insert_ldap_settings(
         ctx,
@@ -253,9 +206,8 @@ pub async fn enable_ldap(ctx: &TestContext) {
     .expect("failed to insert ldap bind_password config");
 }
 
-/// Write a raw `ldap/settings` JSON row (used to seed malformed/legacy rows
-/// or custom filters). Row-level `enabled` column mirrors the JSON `enabled`
-/// value the way the admin UI would submit it.
+/// Row-level `enabled` column mirrors the JSON `enabled` value, as the admin
+/// UI would submit it.
 pub async fn insert_ldap_settings(ctx: &TestContext, settings: &serde_json::Value) {
     let row_enabled = settings
         .get("enabled")
@@ -275,7 +227,6 @@ pub async fn insert_ldap_settings(ctx: &TestContext, settings: &serde_json::Valu
     .expect("failed to insert ldap settings config");
 }
 
-/// Disable LDAP (enabled=false in the settings JSON — the sole signal).
 pub async fn disable_ldap(ctx: &TestContext) {
     insert_ldap_settings(
         ctx,
@@ -290,7 +241,6 @@ pub async fn disable_ldap(ctx: &TestContext) {
     .await;
 }
 
-/// Remove the settings row entirely (admin deleted the configuration).
 pub async fn delete_ldap_settings(ctx: &TestContext) {
     sqlx::query("DELETE FROM realm_config WHERE realm_id = $1 AND config_type = 'ldap'")
         .bind(&ctx._realm_id)

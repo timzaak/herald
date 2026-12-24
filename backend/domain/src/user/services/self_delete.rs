@@ -75,7 +75,6 @@ where
     }
 
     /// Self-service account deletion.
-    ///
     /// Identity is the authenticated caller. The HTTP boundary consumes the
     /// operation-bound reauthentication ticket before invoking this service.
     /// Errors:
@@ -90,7 +89,6 @@ where
         let user_id = parse_user_id(identity.user_id())?;
         let realm_id = identity.realm_id();
 
-        // ---- Phase 1: load + verify + status guard ----
         let account = self.user_repo.get_user_by_id(user_id).await?;
 
         // Status guard: an already-Deleted account is an idempotent repeat — 409.
@@ -100,7 +98,6 @@ where
             ));
         }
 
-        // ---- Phase 2: cancel active subscriptions before deletion ----
         // A cancellation failure leaves the account reachable so the user can
         // retry instead of losing access while billing may continue.
         let active_subs = self
@@ -111,7 +108,6 @@ where
             self.billing_repo.cancel_subscription(sub.id, false).await?;
         }
 
-        // ---- Phase 3: revoke browser token families before anonymization ----
         // Token revocation must succeed before the account is anonymized; otherwise
         // a deleted account could keep using long-lived bearer tokens.
         let user_id_str = user_id.to_string();
@@ -127,14 +123,12 @@ where
                 CoreError::InternalServerError(format!("Failed to revoke user sessions: {e}"))
             })?;
 
-        // ---- Phase 4: in-tx anonymization (account + profile + totp_config) ----
         // A single repository transaction. The anonymized email is derived from
         // the account id so it is unique within `(realm_id, email)`.
         self.user_repo
             .anonymize_user_for_deletion(&realm_id, user_id)
             .await?;
 
-        // ---- Phase 5: post-tx side effects ----
         // Audit remains best-effort.
 
         // 5a. Audit `user.delete` (Compliance, method=self_service). Reuses the

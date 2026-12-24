@@ -1,11 +1,4 @@
-/**
- * Multiple-currency demo helpers — catalog seeding plus the
- * entitlement-slug mirror.
- *
- * These exist for deterministic Given states and afterAll cleanup in the
- * multiple-currency demo files. The UI flows themselves are what the demos
- * exercise; these helpers only arrange/restore state around them.
- */
+// Deterministic Given-state setup + afterAll cleanup for the multiple-currency demos; the UI flows live in the demos.
 
 import type { APIRequestContext } from '@playwright/test'
 import {
@@ -16,11 +9,6 @@ import {
 
 export type { MultiCurrencyCatalog }
 
-/**
- * Shared beforeAll setup for the multiple-currency demo files: as the realm
- * admin, ensure the multi-currency catalog (create-or-reuse the real Stripe
- * product, seed credentials, sync, resolve + enable the mapping rows).
- */
 export async function setupMultiCurrencyDemo(opts: {
   baseUrl: string
   realmId: string
@@ -42,12 +30,6 @@ export async function setupMultiCurrencyDemo(opts: {
   )
 }
 
-/**
- * Shared afterAll cleanup for the multiple-currency demo files: disable the
- * catalog's mapping rows (so the realm's purchase page stays unpolluted for
- * other demos). Errors propagate; the caller's afterAll logs them without
- * masking test failures.
- */
 export async function teardownMultiCurrencyDemo(opts: {
   baseUrl: string
   realmId: string
@@ -65,12 +47,6 @@ export async function teardownMultiCurrencyDemo(opts: {
   )
 }
 
-/**
- * Run an admin API call in a throwaway browser session: logs in as the realm
- * admin via a dedicated context, builds a Bearer API context from the
- * post-switch access token, runs the action, then disposes everything. Shared
- * by the multiple-currency demo files' beforeAll/afterAll setup and cleanup.
- */
 export async function withRealmAdminApiContext<T>(
   opts: { baseUrl: string; realmId: string; adminEmail: string; password?: string },
   action: (ctx: APIRequestContext) => Promise<T>,
@@ -96,11 +72,7 @@ export async function withRealmAdminApiContext<T>(
   }
 }
 
-/**
- * Run an API call in a Bearer-authenticated context built from the logged-in
- * account's access token (the billing/profile endpoints reject the browser
- * session cookie). Pass the `loginPage` fixture after a UI login.
- */
+// Billing/profile endpoints reject the browser session cookie — use a Bearer context from the access token.
 export async function withSessionApiContext<T>(
   loginPage: import('../../pages/login-page').LoginPage,
   action: (ctx: APIRequestContext) => Promise<T>,
@@ -114,7 +86,6 @@ export async function withSessionApiContext<T>(
   }
 }
 
-/** Mirror of the frontend's entitlement slug (kebab-case of the key). */
 export function slugifyEntitlementKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 }

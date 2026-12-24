@@ -1,5 +1,3 @@
-// Application Service - Type aliases and service aggregation
-
 use crate::domain::{
     authorization::services::{AuthorizationServiceImpl, PermissionServiceImpl, RoleServiceImpl},
     client::services::ClientServiceImpl,
@@ -41,7 +39,6 @@ type UserRoleRepo = PostgresUserRoleRepository;
 type RealmInitServiceType =
     RealmInitializationServiceImpl<RoleRepo, PermissionRepo, RolePermissionRepo, RolePolicyRepo>;
 
-// Service type aliases（使用模块特定的 Policy traits）
 pub type UserServiceType = UserServiceImpl<
     UserRepo,
     VerificationRepo,
@@ -76,12 +73,10 @@ pub type OAuthConfigServiceType = OAuthConfigService<
     PostgresAuditEventRepository,
 >;
 
-// Permission checker type alias
 pub type PermissionCheckerType = CachedPermissionChecker;
 
 #[derive(Clone, Debug)]
 pub struct ApplicationService {
-    // All services use pub(crate) visibility
     pub(crate) user_service: Arc<UserServiceType>,
     pub(crate) role_service: Arc<RoleServiceType>,
     pub(crate) permission_crud_service: Arc<PermissionCrudServiceType>,
@@ -121,57 +116,46 @@ impl ApplicationService {
         }
     }
 
-    /// Get user service
     pub fn user_service(&self) -> Arc<UserServiceType> {
         self.user_service.clone()
     }
 
-    /// Get role service
     pub fn role_service(&self) -> Arc<RoleServiceType> {
         self.role_service.clone()
     }
 
-    /// Get permission CRUD service
     pub fn permission_crud_service(&self) -> Arc<PermissionCrudServiceType> {
         self.permission_crud_service.clone()
     }
 
-    /// Get authorization service
     pub fn authorization_service(&self) -> Arc<AuthorizationServiceType> {
         self.authorization_service.clone()
     }
 
-    /// Get client service
     pub fn client_service(&self) -> Arc<ClientServiceType> {
         self.client_service.clone()
     }
 
-    /// Get realm service
     pub fn realm_service(&self) -> Arc<RealmServiceType> {
         self.realm_service.clone()
     }
 
-    /// Get OAuth config repository
     pub fn oauth_config_repository(&self) -> Arc<OAuthConfigRepo> {
         self.oauth_config_repository.clone()
     }
 
-    /// Get OAuth config service
     pub fn oauth_config_service(&self) -> Arc<OAuthConfigServiceType> {
         self.oauth_config_service.clone()
     }
 
-    /// Get OAuth provider repository
     pub fn oauth_provider_repository(&self) -> Arc<OAuthProviderRepo> {
         self.oauth_provider_repository.clone()
     }
 
-    /// Get realm config service
     pub fn realm_config_service(&self) -> Arc<RealmConfigServiceType> {
         self.realm_config_service.clone()
     }
 
-    /// Initialize application (create default data, etc.)
     pub async fn initialize_application(&self) -> Result<(), String> {
         tracing::info!("Application service initialized");
         Ok(())

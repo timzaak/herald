@@ -27,8 +27,7 @@ export function WebhookSecretRevealPage({ realmId }: WebhookSecretRevealPageProp
   })
 
   useEffect(() => {
-    // Direct visits and refreshes have no state (the secret never enters the
-    // URL) — bouncing back to the list is the api-keys precedent.
+    // Direct visits/refreshes have no router state (the secret never enters the URL); bounce to the list.
     if (!secretData) {
       void navigate({ to: webhooksPath })
     }

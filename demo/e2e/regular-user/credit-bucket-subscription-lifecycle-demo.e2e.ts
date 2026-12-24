@@ -1,73 +1,6 @@
-/**
- * Credit Bucket — Subscription Lifecycle by Bucket (US-CB-008)
- *
- * Role: regular-user (seeded demo points user `user@realm-001.com` in realm-001).
- *
- * SCOPE DECISION — OUT-OF-DEMO-SCOPE (LOUD-NOTED, NOT A STUB)
- *
- * Investigation outcome (DE-D05 step 1, read-only):
- * The demo harness CANNOT reliably drive subscription lifecycle webhooks
- * end-to-end. Specifically:
- *
- *   - `demo/e2e/helpers/billing/payment-simulation.ts` exposes ONLY the one-time
- *     purchase fulfillment path (`POST /api/internal/bill/purchase/
- *     payment-attempts/{id}/fulfill`). It does NOT emit any of:
- *       * `invoice.paid` (renewal grant — 场景1)
- *       * `subscription.deleted` / cancel (revoke — 场景2 cancel)
- *       * refund / charge.refunded (revoke — 场景2 refund)
- *       * upgrade / downgrade plan-change events (场景3 / 场景4)
- *     bound to a `subscription.bucket_id`.
- *   - No demo-side helper creates a subscription via the production path
- *     (the existing `billing-subscription-demo.e2e.ts` documents this same
- *     gap: its cancel/detail tests are commented out as "pending subscription
- *     API" / "would need a way to create subscriptions via API (not
- *     database)"). Driving a lifecycle event REQUIRES a subscription to
- *     exist first, and the only ways to create one in the demo env are
- *     (a) real provider webhook (non-deterministic, requires live Stripe/
- *         Creem keys — belongs to `demo/e2e/live/**`, not the e2e suite), or
- *     (b) direct DB-row mutation, which this item's hard scope boundary
- *         FORBIDS ("No DB-row mutation bypassing the webhook path").
- *
- * Therefore — per DE-D05 step 6, third branch ("NONE driveable"): record the
- * investigation outcome, cover the one invariant the harness CAN observe on
- * persistent state, and loud-note US-CB-008 lifecycle events 1/2/3/4 as
- * out-of-demo-scope with a backend cross-reference. This file contains NO
- * stub and NO passing-without-assertions test: it has one real persistent-
- * state assertion (the bound/sibling pool isolation baseline) plus a
- * `test.skip` placeholder for each lifecycle scenario documenting the gap.
- *
- * Backend coverage cross-reference (the authoritative US-CB-008 coverage):
- *   `backend/api/src/tests/scenarios/credit_bucket/
- *    fulfillment_subscription_lifecycle_scenarios.rs`
- *     - Scenario 5: `subscription_paid_renews_to_same_bucket_pool`
- *       → US-CB-008 场景1 (renew → same pool).
- *     - Scenario 6: `subscription_upgrade_revokes_old_and_grants_new_
- *       within_same_bucket` → US-CB-008 场景3 (upgrade).
- *     - Scenario 7: `subscription_cancel_revokes_only_subscription_bucket_pool`
- *       → US-CB-008 场景2 cancel.
- *     - Scenario 8: `subscription_refund_revokes_only_subscription_bucket_pool`
- *       → US-CB-008 场景2 refund.
- *     - Scenario 9: `subscription_downgrade_preserves_current_cycle`
- *       → US-CB-008 场景4 (downgrade).
- *     - `subscription_with_unresolved_bucket_fails_loud`
- *       → design `SubscriptionBucketNotResolved` fail-loud.
- *   These run against the REAL `subscription_service` /
- *   `points_service.revoke_points_by_credit_type` via `ctx.app_state` (no
- *   mocking), so the "不串池" (bound pool changes, sibling pool unchanged)
- *   invariant IS asserted at the service layer.
- *
- * The single driveable assertion below verifies the PERSISTENT-STATE
- * SELECTORS + the bound/sibling isolation baseline that any future
- * demo-side lifecycle coverage would build on — using the seeded
- * subscription credit in `primary-pool` (the bound/registration pool) and
- * `promo-pool` as the sibling. It is the contract bridge between this demo
- * and the backend scenarios: if either the bound-pool card or the sibling-
- * pool isolation is broken at the persistent-state layer, every backend
- * lifecycle scenario would also be untrustworthy.
- *
- * Assertion discipline: lands on `points-balance-card-${bucketId}` (user
- * side, persistent list/detail state). No toast-only assertions.
- */
+// US-CB-008 - OUT OF DEMO SCOPE (loud-noted, not a stub): the demo harness cannot drive subscription
+// lifecycle webhooks end-to-end (no invoice.paid/cancel/refund/plan-change emission; no production-path
+// subscription creation helper).
 
 import { expect } from '@playwright/test'
 
@@ -88,29 +21,12 @@ const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
 const REALM_ADMIN_PASSWORD = 'password'
 
 interface SetupContext {
-  /** UUID of the seeded `primary-pool` (registration/bound pool) bucket. */
   primaryPoolBucketId: string
-  /** UUID of the seeded `promo-pool` (sibling) bucket. */
   promoPoolBucketId: string
 }
 
-/**
- * Lazily-resolved setup context. `beforeAll` populates this; individual tests
- * read from it. Throws if accessed before `beforeAll` has run (defensive —
- * catches accidental re-ordering).
- */
 let setupCtx: SetupContext | null = null
 
-/**
- * Resolve the seeded bucket UUIDs at runtime (read-only — NO mutation).
- *
- * `bucket-seed-ids.ts` exposes stable bucket KEYS (`primary-pool`,
- * `promo-pool`); the frontend testids use the bucket UUID, which is
- * generated once by `_ensure_credit_buckets` and is stable only within a
- * seeded environment. `listBucketsViaApi` reads the directory via the real
- * admin API (no DB mutation). The admin login is required because the
- * bucket list endpoint needs `points.manage` (view).
- */
 function requireSetupCtx(): SetupContext {
   if (!setupCtx) {
     throw new Error(
@@ -128,7 +44,6 @@ test.beforeAll(async ({ browser }) => {
   const page = await context.newPage()
 
   try {
-    // Login as the realm-001 admin to authenticate the bucket list request.
     // `listBucketsViaApi` reuses the browser's X-Auth cookie via
     // `page.context().request`, so no separate auth header is needed.
     await loginWithCredentials(page, {
@@ -178,7 +93,6 @@ test.describe('[Herald System / User] 订阅生命周期按 Bucket 池发放与�
     await demoLogger.testCode.info('[DE-D05] test cleanup completed')
   })
 
-  // Driveable baseline assertion: bound-pool populated, sibling-pool isolated
   //
   // This is the ONLY behavior the demo harness can reliably observe for
   // US-CB-008. The seeded subscription credit lands in `primary-pool`

@@ -20,9 +20,6 @@ interface RedirectUrisInputProps {
   onSubmit?: () => void
 }
 
-/**
- * Validates if a string is a proper URL with http:// or https:// protocol
- */
 function isValidUri(uri: string): boolean {
   if (!uri.trim()) return false
   try {
@@ -33,16 +30,6 @@ function isValidUri(uri: string): boolean {
   }
 }
 
-/**
- * RedirectUrisInput - Dynamic URI list input component
- *
- * Features:
- * - Add/delete URIs with smooth animations
- * - Real-time URI format validation
- * - Visual status indicators (green=valid, red=invalid)
- * - Keyboard support (Enter to add, or trigger navigation when input is empty)
- * - Accessibility (ARIA labels, keyboard navigation)
- */
 export function RedirectUrisInput({
   value,
   onChange,
@@ -67,7 +54,6 @@ export function RedirectUrisInput({
       return
     }
 
-    // Check for duplicates
     if (value.some((item) => item.value === trimmed)) {
       setErrors((prev) => new Map(prev).set('new', m['client_apps.form_redirect_uris_duplicate']()))
       return
@@ -100,11 +86,10 @@ export function RedirectUrisInput({
       if (e.key === 'Enter') {
         e.preventDefault()
 
-        // If there's valid input content, add the URI first
         if (inputValue.trim() && isValidUri(inputValue)) {
           handleAdd()
         } else {
-          // If input is empty or invalid, trigger navigation (e.g., move to next wizard step)
+          // Empty/invalid input: Enter navigates instead (e.g. next wizard step).
           onSubmit?.()
         }
       }
@@ -123,7 +108,6 @@ export function RedirectUrisInput({
         </label>
       )}
 
-      {/* Current URI list */}
       {value.length > 0 && (
         <div className="space-y-2">
           {value.map((item, index) => (
@@ -158,7 +142,6 @@ export function RedirectUrisInput({
         </div>
       )}
 
-      {/* Add new URI input */}
       <div className="space-y-2">
         <div className="flex gap-2">
           <div className="flex-1 relative">
@@ -185,7 +168,6 @@ export function RedirectUrisInput({
               data-testid={`${dataTestId}-field`}
             />
 
-            {/* Real-time validation feedback */}
             {inputValue && (
               <div
                 className={cn(
@@ -218,7 +200,6 @@ export function RedirectUrisInput({
           </button>
         </div>
 
-        {/* Error message */}
         {errors.get('new') && (
           <p
             id={`${dataTestId}-error`}
@@ -230,7 +211,6 @@ export function RedirectUrisInput({
           </p>
         )}
 
-        {/* Help text */}
         {helpText && !errors.get('new') && (
           <p id={`${dataTestId}-help`} className="text-xs text-muted-foreground">
             {helpText}

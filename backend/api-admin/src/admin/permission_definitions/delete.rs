@@ -9,7 +9,6 @@ use herald_api_base::application::http::server::api_entities::{ApiError, ApiResu
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::audit::{AuditAction, AuditResult};
 
-/// Delete permission
 #[utoipa::path(
     delete,
     path = "/api/permission/define/{permissionDefinitionId}",
@@ -71,9 +70,8 @@ pub async fn delete_permission(
         return Err(ApiError::forbidden("Cannot delete built-in permission"));
     }
 
-    // Refuse while any role still references the permission — via a
-    // role_permissions assignment or a role_policies runtime mirror (same
-    // guard as the update path).
+    // Refuse while any role references the permission (role_permissions or
+    // role_policies runtime mirror; same guard as the update path).
     if super::permission_in_use(
         &state,
         id,
@@ -125,8 +123,7 @@ pub async fn delete_permission(
         .invalidate_realm_cache(&realm_id)
         .await;
 
-    // Record audit event (mirrors role-definitions delete; permissions.md
-    // [US-AU-005] requires permission-definition changes to be audited).
+    // permissions.md [US-AU-005]: permission-definition changes are audited.
     super::record_permission_audit(
         &state,
         &admin,

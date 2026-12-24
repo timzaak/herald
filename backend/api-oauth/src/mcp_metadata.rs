@@ -1,16 +1,5 @@
-//! RFC 9728 Protected Resource Metadata and RFC 8414 Authorization Server
-//! metadata for the MCP resource.
-//!
-//! These are the discovery entry points an MCP client hits first: an
-//! unauthenticated request to `/mcp/{realmId}` returns a 401 challenge
-//! pointing at the PRM document here, which points at the per-realm
-//! authorization server, whose AS metadata (also served here, at the
-//! RFC 8414 path-style well-known insertion for the path-style issuer
-//! `{origin}/api/oauth/{realmId}`) advertises the authorize/token endpoints.
-//!
-//! Field names are snake_case per the respective RFCs — a deliberate
-//! exception to the project-wide camelCase convention, shared with the other
-//! protocol-style OAuth endpoints.
+//! RFC 9728/8414 discovery metadata; field names are snake_case per the RFCs
+//! (deliberate exception to the project camelCase convention).
 
 use axum::{
     Json,
@@ -31,17 +20,14 @@ use herald_core::domain::security_constants::{
     MCP_CLIENT_REGISTRATION_IP_RATE_LIMIT, OAUTH_DISCOVERY_IP_RATE_LIMIT,
 };
 
-/// Canonical MCP resource URI for a realm: `{origin}/mcp/{realmId}`, no
-/// trailing slash. The origin is the configured/enabled-custom-domain base
-/// (`build_realm_oauth_origin`), never a request-supplied Host.
+/// Origin is the configured custom-domain base (`build_realm_oauth_origin`),
+/// never a request-supplied Host.
 pub(crate) fn build_mcp_resource_uri(origin: &str, realm_id: &str) -> String {
     herald_core::domain::client::mcp_resource_uri(origin, realm_id)
 }
 
-/// Parse a stored whitelist entry's scope array into a set — the read face
-/// shared by authorize's subset gate, the exchange's race guard and the
-/// refresh intersection. Corruption is a 500, never an empty set: silently
-/// treating a broken record as "no scopes" would widen authorization.
+/// Corruption is a 500, never an empty set: silently treating a broken
+/// record as "no scopes" would widen authorization.
 pub(crate) fn stored_scope_set(
     scopes: &serde_json::Value,
     realm_id: &str,
@@ -60,9 +46,8 @@ pub(crate) fn stored_scope_set(
     Ok(scopes.into_iter().collect())
 }
 
-/// A space-delimited scope string as the canonical sorted, deduped token
-/// list — the stable order JWT scope claims, family records and refresh
-/// equality comparisons all rely on.
+/// Canonical sorted, deduped order that JWT scope claims, family records and
+/// refresh equality comparisons all rely on.
 pub(crate) fn normalized_scope_tokens(scope: &str) -> Vec<String> {
     let mut tokens: Vec<String> = scope.split_whitespace().map(str::to_string).collect();
     tokens.sort();
@@ -70,20 +55,15 @@ pub(crate) fn normalized_scope_tokens(scope: &str) -> Vec<String> {
     tokens
 }
 
-/// openid plus the four MCP read scopes — the base list
-/// [`advertised_scopes`] starts from before unioning the enabled external
-/// entries' scopes.
 pub(crate) fn openid_plus_mcp_scopes() -> Vec<String> {
     std::iter::once("openid".to_string())
         .chain(MCP_SCOPES_WIRE.iter().map(|scope| scope.to_string()))
         .collect()
 }
 
-/// The AS-metadata `scopes_supported` union: openid + the four MCP
-/// self-face tokens + every enabled external entry's scopes, deduped and
-/// stable-sorted — the single source both the RFC 8414 AS metadata and the
-/// OIDC discovery document consume. The PRM deliberately stays on the fixed
-/// four (RFC 9728: it describes the OWN resource's scopes).
+/// The PRM deliberately stays on the fixed four scopes (RFC 9728: it
+/// describes the OWN resource's scopes); this union backs AS metadata and
+/// OIDC discovery only.
 pub(crate) async fn advertised_scopes(
     state: &AppState,
     realm_id: &str,
@@ -123,10 +103,8 @@ pub struct McpAuthorizationServerMetadata {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    /// RFC 7591 dynamic client registration entry (DEC-mcp-server-007):
-    /// the gated pass-through endpoint that hands out the preset public
-    /// MCP client. Mainstream MCP clients (Claude Code, VS Code) treat a
-    /// missing registration_endpoint as a hard incompatibility.
+    /// RFC 7591 dynamic registration entry (DEC-mcp-server-007); mainstream
+    /// MCP clients treat a missing registration_endpoint as incompatible.
     pub registration_endpoint: String,
     pub scopes_supported: Vec<String>,
     pub response_types_supported: Vec<String>,
@@ -170,7 +148,6 @@ pub async fn mcp_protected_resource_metadata(
 
     let response = McpProtectedResourceMetadata {
         resource: build_mcp_resource_uri(&origin, &realm_id),
-        // Exactly one authorization server: this realm's path-style issuer.
         authorization_servers: vec![crate::oidc_discovery::build_issuer(&origin, &realm_id)],
         scopes_supported: MCP_SCOPES_WIRE.iter().map(|s| s.to_string()).collect(),
         bearer_methods_supported: vec!["header".to_string()],
@@ -217,8 +194,7 @@ pub async fn oauth_authorization_server_metadata(
         crate::oidc_discovery::build_realm_oauth_origin(&state, &realm_id),
     )?;
     let issuer = crate::oidc_discovery::build_issuer(&origin, &realm_id);
-    // Scope declarations are advisory for clients; the authorize-time
-    // subset check is the enforcement point.
+    // Advisory for clients; the authorize-time subset check is the enforcement point.
     let scopes_supported = advertised_scopes(&state, &realm_id).await?;
 
     let response = McpAuthorizationServerMetadata {
@@ -232,8 +208,7 @@ pub async fn oauth_authorization_server_metadata(
             "authorization_code".to_string(),
             "refresh_token".to_string(),
         ],
-        // /token is a pure PKCE public-client endpoint and never validates a
-        // client secret.
+        // /token is a pure PKCE public-client endpoint; no client secret is validated.
         token_endpoint_auth_methods_supported: vec!["none".to_string()],
         code_challenge_methods_supported: vec!["S256".to_string()],
     };
@@ -242,19 +217,16 @@ pub async fn oauth_authorization_server_metadata(
     Ok(crate::oidc_discovery::public_cached_json(response))
 }
 
-/// RFC 7591 registration request. Only `client_name` and `redirect_uris`
-/// carry meaning here; every other field (and any unknown field) is accepted
-/// and ignored — real MCP clients send heterogeneous metadata sets.
+/// RFC 7591 registration request; every field except `client_name` and
+/// `redirect_uris` (including unknown ones) is accepted and ignored.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct McpClientRegistrationRequest {
     pub client_name: Option<String>,
     pub redirect_uris: Option<Vec<String>>,
 }
 
-/// RFC 7591 client information response for the preset public MCP client.
-/// No `client_secret` (PKCE-only public client), no `registration_client_uri`
-/// and no `client_id_expires_at` — the endpoint is a stateless read
-/// equivalent: every gated-in caller receives the same preset identity.
+/// RFC 7591 client info for the preset public MCP client — no `client_secret`
+/// (PKCE-only), no expiry: a stateless read, same identity for every caller.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct McpClientRegistrationResponse {
     pub client_id: String,
@@ -266,17 +238,14 @@ pub struct McpClientRegistrationResponse {
     pub scope: String,
 }
 
-/// Validate the registration request shape (the "gated" half of the
-/// pass-through). Every redirect URI must look like a genuine MCP desktop
-/// client callback — a loopback host on one of the registered /callback
-/// templates with any port — so an arbitrary https callback pointed at an
-/// attacker's server never obtains the client identity from this endpoint.
+/// Every redirect URI must be a genuine MCP desktop callback (loopback host
+/// on a registered /callback template, any port) so an arbitrary https
+/// callback never obtains the preset client identity from this endpoint.
 fn validate_registration_request(
     request: &McpClientRegistrationRequest,
 ) -> Result<(), (String, String)> {
     let client_name = request.client_name.as_deref().unwrap_or("");
-    // Count characters, not bytes: MCP clients register with localized
-    // names, and a CJK name under 100 characters would exceed 100 bytes.
+    // Characters, not bytes: localized (CJK) names under 100 chars exceed 100 bytes.
     if client_name.trim().is_empty() || client_name.chars().count() > 100 {
         return Err((
             "invalid_client_metadata".to_string(),
@@ -290,8 +259,7 @@ fn validate_registration_request(
             "'redirect_uris' must be a non-empty array".to_string(),
         ));
     }
-    // The same matcher authorize uses against the seeded whitelist: loopback
-    // hosts only, exact /callback path, any port, no userinfo/query/fragment.
+    // Same matcher authorize uses against the seeded whitelist.
     let templates: Vec<String> =
         herald_core::infrastructure::client::MCP_LOOPBACK_REDIRECT_TEMPLATES
             .iter()
@@ -312,8 +280,8 @@ fn registration_error(error: &str, description: &str) -> axum::response::Respons
     registration_error_at(StatusCode::BAD_REQUEST, error, description)
 }
 
-/// Same body shape as `registration_error` with a caller-chosen status —
-/// the oversize-body branch is a transport limit, not invalid metadata.
+/// Caller-chosen status; the oversize-body branch is a transport limit, not
+/// invalid metadata.
 fn registration_error_at(
     status: StatusCode,
     error: &str,
@@ -382,8 +350,7 @@ pub async fn mcp_client_registration(
             "registration request body exceeds 4 KiB",
         ));
     }
-    // JSON only per RFC 7591 §1.2; the discovery endpoints advertise this
-    // endpoint to JSON-native MCP clients.
+    // JSON only per RFC 7591 §1.2.
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -445,9 +412,8 @@ mod tests {
         }
     }
 
-    // WHY: the gate is what keeps this DCR "controlled" — only requests that
-    // look like a genuine MCP desktop client (loopback /callback, any port)
-    // may receive the preset client identity.
+    // WHY: the loopback gate is what keeps this DCR "controlled" — only genuine
+    // desktop-client callback shapes may receive the preset identity.
     #[test]
     fn registration_validation_accepts_loopback_callback_shapes() {
         for uri in [

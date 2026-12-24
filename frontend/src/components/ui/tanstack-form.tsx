@@ -3,25 +3,7 @@
 import { useForm } from '@tanstack/react-form'
 import type { z } from 'zod'
 
-/**
- * Type-safe form hook with Zod schema integration.
- * Types are automatically inferred from defaultValues - no generics needed!
- *
- * @example
- * ```ts
- * const form = useAppForm({
- *   schema: createUserSchema,
- *   defaultValues: {
- *     email: '',
- *     password: '',
- *   },
- *   onSubmit: async ({ value }) => {
- *     await mutate(value)
- *   },
- * })
- * // form.state.values is automatically typed as CreateUserFormData
- * ```
- */
+// Type-safe form hook; value types infer from the zod schema/defaultValues.
 /* eslint-disable react-refresh/only-export-components */
 export function useAppForm<TSchema extends z.ZodTypeAny>(options: {
   schema: TSchema

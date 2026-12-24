@@ -1,35 +1,5 @@
-/**
- * Email-OTP mutation logic tests (FE-T01 step 1, design §4.2 error matrix).
- *
- * The dev component test (FE-D01 `email-otp-login-form.test.tsx`) mocks the
- * generated `send`/`verify` SDK functions with `vi.mock` and asserts form-level
- * behavior. This file instead protects the **logic layer** the form test mocks
- * away: the payload composition inside `useEmailOtpSendMutation` /
- * `useEmailOtpVerifyMutation` and the 409-conflict classification
- * (`consent_required` vs `email_not_registered`) — asserted at the **network
- * boundary** via MSW so the SDK → wire contract is protected, not at internal
- * function-call args.
- *
- * Per `testing.md` ("用 MSW 验证 request body，而不是 mock 内部函数调用参数"),
- * we capture the request body from `server.use(http.post(...))` rather than
- * mocking the generated `send`/`verify` functions. The generated client's body
- * shape here is reliable (it just forwards `body` as JSON), so MSW is the right
- * boundary.
- *
- * Verification-step note (FE-T01 CONTRACT NOTE): `EmailOtpVerifyRequest`
- * carries an optional `turnstileToken?`, but design §4.2.2 verify table does
- * NOT list it and FE-D01 forwards `turnstileToken` only into the SEND mutation.
- * The verify mutation is therefore NOT expected to send `turnstileToken` on the
- * wire. We intentionally do NOT assert a `turnstileToken` field on the verify
- * request body — doing so would be a false test (unused type artifact on the
- * verify path).
- *
- * Resend countdown: FE-D01 inlined the `expiresInSeconds` → countdown inside
- * the component with `setInterval`/`useEffect` (no extracted pure helper). The
- * countdown behavior is already covered by FE-D01's component test
- * ("advances to the code step and shows the resend countdown after a successful
- * send"), so no timer-based logic test is authored here — per FE-T01 step 1.
- */
+// Tests the mutation logic layer at the network boundary via MSW (per testing.md:
+// verify request bodies, not internal mock-call args). The form test mocks the SDK away.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
@@ -48,13 +18,6 @@ import type { BrowserTokenResponse, LegalAgreementSummary } from '@/lib/api-gene
 const API_BASE_URL = 'http://localhost:3000'
 const SEND_URL = `${API_BASE_URL}/api/auth/:realmId/login/email-otp/send`
 const VERIFY_URL = `${API_BASE_URL}/api/auth/:realmId/login/email-otp/verify`
-
-// --- Test harness ----------------------------------------------------------
-//
-// Tiny probe components that expose the mutation hooks via a button click, so
-// the tests can drive the hook directly without re-rendering the full form
-// (which would pull in Turnstile / OTP-input / router) and keep the focus on
-// the mutation logic.
 
 interface SendProbePayload {
   email: string
@@ -116,14 +79,11 @@ function renderProbe(ui: React.ReactNode) {
 
 function clickProbe(testId: string) {
   return act(async () => {
-    // Multiple probe components may be mounted across sequential sub-test
-    // renders; click the LAST mounted one so each probe drives its own mutation.
+    // Sequential renders may leave several probes mounted; click the LAST one.
     const nodes = document.querySelectorAll<HTMLButtonElement>(`[data-testid="${testId}"]`)
     nodes[nodes.length - 1]!.click()
   })
 }
-
-// --- Factories -------------------------------------------------------------
 
 function makeSendResponse(overrides?: { expiresInSeconds?: number; message?: string }) {
   return {
@@ -158,21 +118,15 @@ function makeBrowserTokenResponse(overrides?: Partial<BrowserTokenResponse>): Br
   }
 }
 
-// --- Setup -----------------------------------------------------------------
-
 beforeEach(() => {
   server.resetHandlers()
-  // Token state lives in the Herald SDK client now — reset it between cases.
+  // Token state lives in the Herald SDK client — reset it between cases.
   getActiveHeraldClient()?.tokens.clear()
 })
 
 afterEach(() => {
   vi.clearAllMocks()
 })
-
-// ===========================================================================
-// Send mutation — payload composition + expiresInSeconds surfacing
-// ===========================================================================
 
 describe('useEmailOtpSendMutation — payload composition', () => {
   it('posts the composed request body (clientId, email, turnstileToken, agreements) to the send endpoint', async () => {
@@ -202,7 +156,6 @@ describe('useEmailOtpSendMutation — payload composition', () => {
       expect(capturedBody).toBeDefined()
     })
 
-    // The body must contain the contract fields, composed from the hook payload.
     expect(capturedBody).toMatchObject({
       clientId: 'admin-web-console',
       email: 'user@example.com',
@@ -262,7 +215,6 @@ describe('useEmailOtpSendMutation — payload composition', () => {
     })
 
     const result = onResult.mock.calls[0][0]
-    // Success: data populated, no conflict.
     expect(result.conflict).toBeNull()
     expect(result.data).not.toBeNull()
     expect(result.data?.expiresInSeconds).toBe(300)
@@ -270,14 +222,7 @@ describe('useEmailOtpSendMutation — payload composition', () => {
   })
 })
 
-// ===========================================================================
-// Send mutation — 409 conflict classification (design §4.2 error matrix)
-// ===========================================================================
-
 describe('useEmailOtpSendMutation — 409 conflict classification', () => {
-  // The two conflict `code` values (backend `email_otp.rs`). Each must surface
-  // a distinguishable `EmailOtpSendResult.conflict` payload so the form can
-  // branch: consent gate vs not-registered guidance.
   it.each([
     {
       code: 'consent_required',
@@ -321,27 +266,21 @@ describe('useEmailOtpSendMutation — 409 conflict classification', () => {
     })
 
     const result = onResult.mock.calls[0][0]
-    // 409 is NOT thrown — it is surfaced as a non-null conflict (no data).
+    // 409 is surfaced as a non-null conflict, not thrown.
     expect(result.data).toBeNull()
     expect(result.conflict).not.toBeNull()
     expect(result.conflict?.code).toBe(body.code)
 
     if (expectConsent) {
-      // consent_required: the form renders `agreements` + re-sends on agree.
       expect(result.conflict?.consentRequired).toBe(true)
       expect(result.conflict?.agreements).toEqual(body.agreements ?? null)
     } else {
-      // email_not_registered: no agreements; the form shows the guidance message.
       expect(result.conflict?.consentRequired).not.toBe(true)
       expect(result.conflict?.agreements).toBeNull()
       expect(result.conflict?.message).toBe('Please register first.')
     }
   })
 })
-
-// ===========================================================================
-// Send mutation — non-conflict errors still throw (flow to onError)
-// ===========================================================================
 
 describe('useEmailOtpSendMutation — non-conflict errors throw', () => {
   it('surfaces a 429 rate-limit via onError (not as a conflict)', async () => {
@@ -365,14 +304,10 @@ describe('useEmailOtpSendMutation — non-conflict errors throw', () => {
     await waitFor(() => {
       expect(onError).toHaveBeenCalledTimes(1)
     })
-    // The rate-limit body arrives on the thrown error — the form renders the
-    // error region, NOT a conflict.
     expect(onError.mock.calls[0][0]).toMatchObject({ message: 'Too many requests' })
   })
 
   it('surfaces an unrecognized 409 body (missing code/message) via onError, not as a conflict', async () => {
-    // A 409 whose body is not one of the two known conflict shapes must NOT be
-    // misclassified as a conflict — it flows to onError like any other error.
     server.use(
       http.post(SEND_URL, () =>
         HttpResponse.json({ unrelated: 'server-side-state' }, { status: 409 })
@@ -393,15 +328,9 @@ describe('useEmailOtpSendMutation — non-conflict errors throw', () => {
     await waitFor(() => {
       expect(onError).toHaveBeenCalledTimes(1)
     })
-    // The SDK throws a HeraldError (kind api, status 409) for unrecognized 409
-    // bodies — the form renders the error region, NOT a conflict.
     expect(onError.mock.calls[0][0]).toMatchObject({ kind: 'api', status: 409 })
   })
 })
-
-// ===========================================================================
-// Verify mutation — payload composition + BrowserTokenResponse handoff
-// ===========================================================================
 
 describe('useEmailOtpVerifyMutation — payload composition + success handoff', () => {
   it('posts the composed verify body (clientId, email, code, agreements) to the verify endpoint', async () => {
@@ -438,11 +367,8 @@ describe('useEmailOtpVerifyMutation — payload composition + success handoff', 
       agreements: [{ agreementType: 'terms_of_service', versionId: 'tos-v2' }],
     })
 
-    // NOTE: `turnstileToken` is intentionally NOT asserted here. The
-    // EmailOtpVerifyRequest type carries an optional turnstileToken?, but
-    // FE-D01 forwards turnstileToken only into the SEND mutation and design
-    // §4.2.2's verify table does not list it. Asserting its presence would be
-    // a false test against an unused type artifact.
+    // turnstileToken intentionally not asserted present: the type has an optional
+    // artifact, but verify must NOT send it (only send forwards it).
     expect(capturedBody).not.toHaveProperty('turnstileToken')
   })
 
@@ -472,9 +398,7 @@ describe('useEmailOtpVerifyMutation — payload composition + success handoff', 
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalledTimes(1)
     })
-    // The SDK applied the issued token set itself (DEC-js-sdk-013/014): the
-    // route's completeLoginAfterEmailOtp only rebinds + hydrates, so the
-    // mutation hands up NO token payload.
+    // The SDK applied the token set itself (DEC-js-sdk-013/014); the mutation hands up no token payload.
     expect(getActiveHeraldClient()?.tokens.getAccessToken()).toBe('at-verify-success')
     expect(getActiveHeraldClient()?.storage.getRefreshToken()).toBe('rt-verify-success')
   })
@@ -503,8 +427,6 @@ describe('useEmailOtpVerifyMutation — payload composition + success handoff', 
     await waitFor(() => {
       expect(onError).toHaveBeenCalledTimes(1)
     })
-    // The verify 401 body arrives on the thrown error — the form renders the
-    // error region with the backend's authoritative message (retry vs resend).
     expect(onError.mock.calls[0][0]).toMatchObject({ message: 'Invalid or expired code.' })
   })
 })

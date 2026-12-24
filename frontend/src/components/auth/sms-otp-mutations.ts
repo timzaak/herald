@@ -1,23 +1,5 @@
-/**
- * SMS-OTP login send/verify mutations.
- *
- * TanStack `useMutation` over the Herald SDK client
- * (`client.loginWithSmsOtp.send/verify`), with errors mapped through
- * `getErrorMessage` (`src/lib/error-utils`) and surfaced via `sonner` toasts +
- * `@/paraglide/messages` (`m`).
- *
- * Send's single 409 control-flow outcome arrives as the SDK's `conflict`
- * branch (NOT an error):
- *   - `phone_not_registered` (no account matches the number; no code is sent
- *     and none is created, DEC-phone-login-001) → the form shows the localized
- *     guidance message and the explicit-register link.
- * SMS OTP has no auto-register consent branch (DEC-phone-login-001), unlike
- * `email-otp-mutations` — there are no agreements to carry.
- *
- * Verify runs through the SDK as well: on success the SDK applies the issued
- * token set itself, so `onSuccess` carries no token payload — the route's
- * `completeLoginAfterEmailOtp` only rebinds the routing clientId and hydrates.
- */
+// SMS-OTP send/verify mutations over the Herald SDK. Send's 409 arrives as the
+// SDK `conflict` branch; SMS has no auto-register consent branch (DEC-phone-login-001).
 
 import { useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -25,19 +7,11 @@ import type { SmsOtpSendResponse } from '@/lib/api-generated'
 import { ensureHeraldClient } from '@/lib/herald-client'
 import { m } from '@/paraglide/messages'
 
-/**
- * Conflict outcome surfaced to the form when send returns 409. Only
- * `phone_not_registered` exists (no consent gate for SMS OTP).
- */
 export interface SmsOtpSendConflict {
   code: string
   message: string
 }
 
-/**
- * Successful send result. On conflict, `conflict` is set and `data` is null
- * (no code was sent). On other errors the mutation throws and `onError` runs.
- */
 export interface SmsOtpSendResult {
   data: SmsOtpSendResponse | null
   conflict: SmsOtpSendConflict | null
@@ -49,12 +23,7 @@ export interface UseSmsOtpSendMutationOptions {
   onError?: (error: unknown) => void
 }
 
-/**
- * Send mutation. Surfaces the 409 conflict branch via the returned
- * `SmsOtpSendResult` (data=null, conflict set) — it does NOT throw on 409,
- * so the form can branch on `code`/`message` without try/catch. All other
- * errors throw normally and flow to `onError`.
- */
+/** 409 is returned as data (conflict set), not thrown, so the form can branch without try/catch. */
 export function useSmsOtpSendMutation({
   realmId,
   onSuccess,
@@ -91,8 +60,6 @@ export function useSmsOtpSendMutation({
       }
     },
     onSuccess: (result) => {
-      // Only toast on a real send (not on conflict). Conflict handling is the
-      // form's job (guidance + register link), not a toast.
       if (result.data) {
         toast.success(m['auth.phone_otp.send_success']())
       }
@@ -107,47 +74,24 @@ export function useSmsOtpSendMutation({
 export interface UseSmsOtpVerifyMutationOptions {
   realmId: string
   onSuccess?: () => void
-  /**
-   * Called when verify 200 answered `requires-second-factor` (user with an
-   * enabled TOTP/passkey logged in via OTP). No tokens were issued; the
-   * caller routes the user to the shared second-factor step with the
-   * returned temp token (mirrors the password-login branch).
-   */
+  /** Verify answered `requires-second-factor`: no tokens issued; caller routes to the second-factor step. */
   onSecondFactorRequired?: (tempToken: string, secondFactors: string[]) => void
-  /**
-   * Called when verify answered 409 `phone_not_registered` (the account was
-   * anonymized between send and verify). Same conflict shape as send; the
-   * form shows the not-registered guidance view.
-   */
+  /** Verify answered 409 `phone_not_registered` (account anonymized between send and verify). */
   onConflict?: (conflict: SmsOtpSendConflict) => void
   onError?: (error: unknown) => void
 }
 
 /**
- * Verify outcome resolved by the mutationFn. The `requires-second-factor`
- * branch must NOT resolve as a plain success: TanStack fires the hook-level
- * `onSuccess` for every resolved mutationFn, so the branch is carried as data
- * and dispatched in `onSuccess` — second-factor routing and login completion
- * stay mutually exclusive. The 409 conflict branch is likewise carried as
- * data (mirrors send).
+ * Carried as data, not resolved as plain success: TanStack fires hook-level
+ * `onSuccess` for every resolved mutationFn, so second-factor routing and login
+ * completion stay mutually exclusive.
  */
 type SmsOtpVerifyOutcome =
   | { kind: 'success' }
   | { kind: 'second-factor'; tempToken: string; secondFactors: string[] }
   | { kind: 'conflict'; conflict: SmsOtpSendConflict }
 
-/**
- * Verify mutation. On 200 the Herald SDK applies the issued token set itself
- * (AT in its holder, RT in its storage), so `onSuccess` carries no payload —
- * the route owns `completeLoginAfterEmailOtp` (clientId rebind + hydration)
- * and navigation. Verify never returns `redirectTo`/PKCE, so no exchange
- * branch is needed here.
- *
- * The one non-token branch is `requires-second-factor` (a user with an
- * enabled TOTP/passkey must complete the second factor before a session is
- * issued); it is surfaced through `onSecondFactorRequired` instead of
- * throwing.
- */
+/** On success the SDK applies the token set itself; onSuccess carries no payload (no PKCE branch). */
 export function useSmsOtpVerifyMutation({
   realmId,
   onSuccess,
@@ -167,9 +111,7 @@ export function useSmsOtpVerifyMutation({
       const result = await herald.loginWithSmsOtp.verify({
         phone: payload.phone,
         code: payload.code,
-        // The backend enforces Turnstile on verify too — a fresh token from
-        // the code step's own widget, since send already consumed the
-        // phone-step one.
+        // Backend enforces Turnstile on verify too — send already consumed the phone-step token.
         ...(payload.turnstileToken ? { turnstileToken: payload.turnstileToken } : {}),
       })
       if (result.kind === 'requires-second-factor' && result.tempToken) {
@@ -182,9 +124,6 @@ export function useSmsOtpVerifyMutation({
       if (result.kind === 'conflict') {
         return { kind: 'conflict', conflict: { code: result.code, message: result.message } }
       }
-      // The backend's verify 200 is always a BrowserTokenResponse (mapped to
-      // the SDK's `success` branch, tokens applied internally). Any other
-      // branch is outside the contract — surface it loudly.
       if (result.kind !== 'success') {
         throw new Error(`Unexpected sms-OTP verify result: ${result.kind}`)
       }

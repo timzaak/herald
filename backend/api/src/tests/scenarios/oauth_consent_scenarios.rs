@@ -1,28 +1,6 @@
-// =============================================================================
-// OAuth Consent Scenario Tests
-// =============================================================================
-//
-// Scenario tests for the third-party OAuth consent layer: authorize redirects
-// to the SPA consent route, and the consent probe/decision endpoints carry an
-// already-authenticated user (first-party session in the browser profile)
-// through a pending authorize transaction without re-entering credentials.
-//
-// WHY this layer exists: before it, authorize always landed on /auth/login
-// and the root route guard bounced authenticated users away from /auth/*
-// before the page mounted, dropping oauthClientId/redirectUri/state — the
-// authorization could never complete for anyone with a console or
-// user-center session (the first third-party client was blocked on exactly
-// this in production).
-//
-// User stories: docs/user-stories/auth/third-party-app.md (US-TP-001
-// Authorization Code + PKCE, US-TP-015 SPA SSO initiation),
-// docs/user-stories/core/regular-user.md (US-RU-008 access third-party app)
-// — the consent decision mints a code with the login entrances' one-time
-// state semantics, authorize hands the SPA consent route the continuation
-// parameters, and a session-holding user reaches the third-party callback
-// with a valid code, silently once granted.
-//
-// =============================================================================
+// OAuth consent layer: authorize redirects to the SPA consent route; probe/decision endpoints carry an already-authenticated user through a pending authorize without re-entering credentials.
+// WHY: before it, authorize always landed on /auth/login and the root guard dropped oauthClientId/redirectUri/state — authorization could never complete for session holders (first third-party client hit this in production).
+// US-TP-001, US-TP-015, US-RU-008.
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_role, create_admin_session_with_user,
@@ -41,11 +19,7 @@ use serde_json::{Value, json};
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// Helper: set up a first-party session (the "browser profile already logged
-/// into Herald" precondition of the original bug) and return (bearer token,
-/// user id). Consent to the current effective agreements is recorded too —
-/// the helper-created user never passed a signup flow, and the legal consent
-/// gate would otherwise (correctly) block every consent approval.
+/// First-party session (the "browser profile already logged in" precondition) + recorded consent — the helper-created user never passed signup and the consent gate would otherwise block approvals.
 async fn setup_session_user(ctx: &mut SchemaTestContext, email: &str) -> (String, String) {
     let (token, user_id) = create_admin_session_with_user(ctx, email, 1800).await;
     record_test_user_consent(
@@ -57,7 +31,6 @@ async fn setup_session_user(ctx: &mut SchemaTestContext, email: &str) -> (String
     (token, user_id)
 }
 
-/// GET /consent probe with a bearer session.
 async fn consent_probe(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -86,7 +59,6 @@ async fn consent_probe(
         .unwrap()
 }
 
-/// POST /consent decision with a bearer session.
 async fn consent_decision(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -118,8 +90,7 @@ async fn consent_decision(
         .unwrap()
 }
 
-/// Rows in user_client_grant for (user, client). The grant is what makes the
-/// NEXT authorize silent, so tests assert its presence/absence explicitly.
+/// Rows in user_client_grant for (user, client) — what makes the NEXT authorize silent; asserted explicitly.
 async fn grant_count(ctx: &SchemaTestContext, user_id: &str, client_id: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_client_grant g
@@ -134,16 +105,8 @@ async fn grant_count(ctx: &SchemaTestContext, user_id: &str, client_id: &str) ->
     .unwrap()
 }
 
-// =============================================================================
-// Test 1: full consent flow for a session-holding user (the original bug's
-// acceptance path: authorize → consent → code → token exchange, then the
-// second authorize completing silently on the remembered grant)
-// =============================================================================
+// Test 1: the original production failure — a session holder starts a third-party authorize; before the consent layer the guard ate the params at the login redirect, so no code could ever be issued.
 
-// WHY: this is the exact production failure — a realm user with an existing
-// first-party session starts a third-party authorize. Every step here was
-// impossible before the consent layer: the guard ate the params at the login
-// redirect, so no code could ever be issued for a session-holder.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTestContext) {
@@ -166,7 +129,6 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
         "Client app creation should succeed"
     );
 
-    // The browser profile already holds a Herald session.
     let (session_token, user_id) = setup_session_user(ctx, "consent-user@test.com").await;
     assert_eq!(
         grant_count(ctx, &user_id, "oncewise-flow").await,
@@ -174,7 +136,6 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
         "no grant exists before the first authorization"
     );
 
-    // Step 1: authorize lands on the consent page with the continuation tuple.
     let verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&verifier);
     let state = generate_state();
@@ -204,7 +165,6 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
         "the consent redirect must carry the OAuth continuation params, got: {location}"
     );
 
-    // Step 2: the probe reports that consent is needed and names the client.
     let probe_response = consent_probe(
         ctx,
         &realm_id,
@@ -227,7 +187,6 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
         "the probe must name the client for the consent UI"
     );
 
-    // Step 3: approval mints a code without any credential re-entry.
     let decision_response = consent_decision(
         ctx,
         &realm_id,
@@ -250,7 +209,6 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
         "redirect must echo the client state"
     );
 
-    // Step 4: the code exchanges normally (PKCE) — the flow really completed.
     let token_response = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -267,7 +225,6 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
         "the consent-issued code must exchange for tokens"
     );
 
-    // Step 5: the exchange remembered the grant, so the next authorize is silent.
     assert_eq!(
         grant_count(ctx, &user_id, "oncewise-flow").await,
         1,
@@ -303,14 +260,8 @@ async fn test_scenario_oauth_consent_session_user_full_flow(ctx: &mut SchemaTest
     );
 }
 
-// =============================================================================
-// Test 2: denial propagates the standard OAuth error and consumes the state
-// =============================================================================
+// Denial is a protocol outcome (RFC 6749 §4.1.2.1 error=access_denied) and the one-time state must not survive a decision — else a denied transaction could be replayed into an approval.
 
-// WHY: a denial is a protocol outcome the third-party client must see (RFC
-// 6749 §4.1.2.1 error=access_denied), and the one-time state must not
-// survive a decision — otherwise a denied transaction could be replayed into
-// an approval.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_consent_deny_redirects_and_consumes_state(
@@ -373,8 +324,6 @@ async fn test_scenario_oauth_consent_deny_redirects_and_consumes_state(
         Some(state.as_str())
     );
 
-    // The decision consumed the one-time state: a replayed approval on the
-    // same transaction is rejected.
     let replay_response = consent_decision(
         ctx,
         &realm_id,
@@ -398,14 +347,8 @@ async fn test_scenario_oauth_consent_deny_redirects_and_consumes_state(
     );
 }
 
-// =============================================================================
-// Test 3: the decision validates the request against the stored state
-// =============================================================================
+// Probe and decision must agree on WHICH transaction is approved: a mismatched client_id on the decision is rejected exactly like the login entrances do (parameter mixing).
 
-// WHY: the probe and the decision must agree on WHICH transaction is being
-// approved — a mismatched client_id on the decision must be rejected exactly
-// like the login entrances reject it, or an attacker could swap the client
-// mid-flow (state fixation-adjacent parameter mixing).
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_consent_decision_rejects_client_mismatch(ctx: &mut SchemaTestContext) {
@@ -441,7 +384,6 @@ async fn test_scenario_oauth_consent_decision_rejects_client_mismatch(ctx: &mut 
     .await;
     assert_eq!(authorize_response.status(), StatusCode::FOUND);
 
-    // Same state, but the decision claims a different client.
     let decision_response = consent_decision(
         ctx,
         &realm_id,
@@ -459,14 +401,6 @@ async fn test_scenario_oauth_consent_decision_rejects_client_mismatch(ctx: &mut 
     );
 }
 
-// =============================================================================
-// Test 4: the probe requires a session; a missing/unknown state is a 400
-// =============================================================================
-
-// WHY: the consent endpoints exist ONLY for authenticated users (anonymous
-// visitors are forwarded to login by the SPA). An unauthenticated probe must
-// never leak whether a state is pending, and an unknown state must not be
-// distinguishable from an expired one beyond "restart the flow".
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_consent_probe_requires_session_and_known_state(
@@ -474,7 +408,6 @@ async fn test_scenario_oauth_consent_probe_requires_session_and_known_state(
 ) {
     let realm_id = ctx._realm_id.clone();
 
-    // Anonymous probe → 401 before any state lookup.
     let anonymous_response = consent_probe(
         ctx,
         &realm_id,
@@ -486,7 +419,6 @@ async fn test_scenario_oauth_consent_probe_requires_session_and_known_state(
     .await;
     assert_eq!(anonymous_response.status(), StatusCode::UNAUTHORIZED);
 
-    // Authenticated probe against a state that was never seeded.
     let (session_token, _) = setup_session_user(ctx, "consent-anon-user@test.com").await;
     let unknown_state = consent_probe(
         ctx,
@@ -504,16 +436,8 @@ async fn test_scenario_oauth_consent_probe_requires_session_and_known_state(
     );
 }
 
-// =============================================================================
-// Test 5: a password login completion records the grant (fresh-user parity)
-// =============================================================================
+// Password login completion records the grant (fresh-user parity): the code is minted immediately on the continuation page — /token exchange is the single choke point making both entrances count.
 
-// WHY: the pre-consent semantics treat completing login on the continuation
-// page as the authorization itself (the code is minted immediately). If the
-// grant were only written by consent-page approvals, a user who first
-// authorized via a fresh login would be shown a consent page on their SECOND
-// visit — a question they already answered. The /token exchange is the single
-// choke point that makes both entrances count.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_login_completion_records_grant(ctx: &mut SchemaTestContext) {
@@ -532,8 +456,6 @@ async fn test_scenario_oauth_login_completion_records_grant(ctx: &mut SchemaTest
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // Anonymous user completes the flow the classic way: credentials on the
-    // login page with the OAuth continuation params.
     let email = "consent-fresh-user@test.com";
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
@@ -595,16 +517,9 @@ async fn test_scenario_oauth_login_completion_records_grant(ctx: &mut SchemaTest
     );
 }
 
-// =============================================================================
 // Login-continuation client resolution
-// =============================================================================
 
-/// The consent redirect's `clientId` names the first-party client the SPA
-/// login page binds the continuation session to. It is resolved per realm,
-/// not hardcoded to the seed id: a realm whose `admin-web-console` seed is
-/// disabled still has `user-account-center` (provisioning seeds both), and
-/// the authorization must complete through it — end to end, down to the
-/// token exchange.
+/// The consent redirect's clientId names the first-party client bound to the continuation session — resolved per realm (a realm with the console seed disabled still has user-account-center).
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_consent_login_client_resolved_per_realm(ctx: &mut SchemaTestContext) {
@@ -628,8 +543,6 @@ async fn test_scenario_oauth_consent_login_client_resolved_per_realm(ctx: &mut S
         "Client app creation should succeed"
     );
 
-    // Disable the seeded console client: the realm's remaining enabled
-    // first-party client must take over the login continuation.
     sqlx::query("UPDATE client_app SET enabled = false WHERE realm_id = $1 AND client_id = $2")
         .bind(&realm_id)
         .bind("admin-web-console")
@@ -666,7 +579,6 @@ async fn test_scenario_oauth_consent_login_client_resolved_per_realm(ctx: &mut S
         "a disabled first-party client must not be handed to the login page, got: {location}"
     );
 
-    // End-to-end: the resolved client actually serves as the login entrance.
     let email = "consent-resolve-user@test.com";
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;

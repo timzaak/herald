@@ -12,11 +12,7 @@ interface InfoTooltipProps {
   children: ReactNode
 }
 
-/**
- * Shared "ⓘ" hint trigger: icon button, not a bare span — keyboard focus +
- * screen-reader access come from the button, with `aria-label` carrying the
- * full text so the tooltip is not the only way to reach it.
- */
+// Icon button (not a bare span): keyboard focus + aria-label keep the hint reachable without hover.
 export function InfoTooltip({
   label,
   testId,

@@ -34,9 +34,8 @@ export function WechatConfigFormPage({ realmId, mode, initialValues }: WechatCon
     realmId,
     providerName: 'WeChat Pay',
     isEditing,
-    // The route's config query (['wechat-config', realmId]) is not covered by
-    // the default invalidation keys; without invalidating it the reopened edit
-    // form serves 5-min-stale cache and echoes pre-edit non-secret values.
+    // ['wechat-config', realmId] is not covered by the default invalidation keys;
+    // without this the reopened edit form serves stale cache.
     invalidateKeys: [
       ['payment-providers', realmId],
       ['realmConfig', realmId],
@@ -114,9 +113,7 @@ export function WechatConfigFormPage({ realmId, mode, initialValues }: WechatCon
         )
       )
         return
-      // The mutation's `onError` surfaces the failure toast. Swallow the rejected
-      // promise so it doesn't propagate as an unhandled rejection (sibling forms
-      // share this pattern). See CreemConfigForm handoff note.
+      // onError already toasts; swallow the rejection so it isn't unhandled.
       await saveMutation.mutateAsync(value).catch(() => {})
       toast.info(
         m['billing.wechat_webhook_url_hint']({ url: `/api/third/pay/${realmId}/wechat/webhooks` })

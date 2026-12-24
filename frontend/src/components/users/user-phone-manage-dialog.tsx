@@ -1,24 +1,6 @@
-/**
- * Admin user-phone management dialog (US-PL-005).
- *
- * Sub-machines:
- *   - view: masked bound phone + pending-rebind badge (data snapshotted from
- *     `get_user` at dialog open; a pending record that expires server-side
- *     surfaces as a 400 on confirm, never as stale UI).
- *   - unbind: shared `ConfirmDialog` second confirmation → DELETE (audit is
- *     server-side; DEC-phone-login-007).
- *   - rebind: phone → send (registers the pending record) → 6-digit code +
- *     countdown → confirm. The old binding stays live until confirm
- *     succeeds; abandoning mid-flow just leaves the pending record to
- *     expire (5min TTL).
- *
- * Not gated on the phone-login switch: admin disposition is an account-data
- * operation (DEC-phone-login-003), unlike the self-service Security entry.
- *
- * Error matrix: 409 in-use (send/confirm) → localized; 400 no-pending →
- * "send first" hint; code failures → backend message + cleared input.
- */
-
+// Admin user-phone management dialog (US-PL-005). Not gated on the phone-login switch:
+// admin disposition is an account-data operation (DEC-phone-login-003). A pending rebind
+// that expires server-side surfaces as a 400 on confirm, never as stale UI.
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -71,9 +53,8 @@ export function UserPhoneManageDialog({
   const [unbindConfirmOpen, setUnbindConfirmOpen] = useState(false)
   const { countdown, startCountdown, clearCountdown } = useCountdown()
 
-  // Open-time snapshot of the user's phone state (masked values + pending
-  // badge). `staleTime: 5min` on the underlying options is fine: the dialog
-  // is mounted fresh per open and mutations below invalidate the key.
+  // Open-time snapshot of the user's phone state; the dialog mounts fresh per open
+  // and mutations below invalidate the key (5min staleTime is fine).
   const { data: user } = useQuery(adminUserQueryOptions(realmId, userId))
 
   const invalidateAfterChange = () => {
@@ -95,7 +76,6 @@ export function UserPhoneManageDialog({
     },
     onError: (error: unknown) => {
       setUnbindConfirmOpen(false)
-      // Unbind sends no code — generic fallback.
       setStepError(getErrorMessage(error) ?? m['error.generic']())
     },
   })
@@ -114,9 +94,7 @@ export function UserPhoneManageDialog({
       setCode('')
       setStep('rebind-code')
       startCountdown(data.expiresInSeconds)
-      // The send registered a pending rebind server-side: refresh the user
-      // snapshot so reopening the dialog shows the pending badge even when
-      // the cached query is still fresh.
+      // A pending rebind is registered server-side: refresh the snapshot so the pending badge shows.
       invalidateAfterChange()
     },
     onError: (error: unknown) => {
@@ -154,9 +132,8 @@ export function UserPhoneManageDialog({
         setStepError(m['users.phone_error_in_use']())
         return
       }
-      // 400 no_pending_rebind (TTL expired) and code failures surface the
-      // backend message; the resend path re-registers a fresh pending record.
-      // Confirm verifies a code, it sends none — generic fallback.
+      // 400 no_pending_rebind (TTL expired) and code failures surface the backend message;
+      // resend re-registers a fresh pending record.
       setStepError(getErrorMessage(error) ?? m['error.generic']())
       setCode('')
     },

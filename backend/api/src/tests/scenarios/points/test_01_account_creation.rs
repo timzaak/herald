@@ -1,44 +1,13 @@
-// =============================================================================
-// Points System Scenario Test 1: Account Creation
-// =============================================================================
-//
-// **User Story**: US-PU-01 (View My Points Balance), US-PO-02 (View All User Wallets)
-// **Priority**: P0
-//
-// **Scenario**: Create Account When User First Recharges
-//
-// **Given**:
-// - A user with valid authentication
-// - No existing points account for the user
-// - An entitlement points policy with points on subscribe
-//
-// **When**:
-// - The user subscribes to an entitlement (triggers webhook)
-// - The webhook calls `/api/internal/points/recharge`
-//
-// **Then**:
-// - A new points account is created with balance = points_on_subscribe
-// - The account status is "active"
-// - A transaction record is created with type="recharge"
-// - The transaction amount matches points_on_subscribe
-// - The balance_after equals the initial balance
-//
-// =============================================================================
+// Points Test 1: account creation on first recharge (US-PU-01, US-PO-02). Webhook → /api/internal/points/recharge creates the account + recharge transaction.
 
 use crate::tests::scenarios::points::fixtures::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use test_context::test_context;
 use uuid::Uuid;
 
-/// ============================================================================
-/// Scenario 1.1: Create Account When User First Recharges
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_account_creation_on_subscribe(ctx: &mut TestContext) {
-    // ============================================================================
-    // Given: A user with valid authentication, no existing points account, and an entitlement points policy
-    // ============================================================================
     println!("[Step 1] Create test user");
     let user_id = create_test_user(&ctx._app_state.pool, &ctx._realm_id, "user1@example.com").await;
 
@@ -66,13 +35,9 @@ async fn test_scenario_account_creation_on_subscribe(ctx: &mut TestContext) {
 
     use herald_core::domain::points::entities::RechargeType;
 
-    // ============================================================================
-    // When: The webhook triggers recharge on subscribe
-    // ============================================================================
     println!("[Step 2] Trigger recharge via service");
 
-    // Credit-bucket: recharge now requires an explicit bucket_id target.
-    // Create a real bucket so the operation has a valid target.
+    // Credit-bucket: recharge requires an explicit bucket_id target — create a real bucket.
     use crate::tests::helpers::credit_bucket_helpers::{
         CreditBucketOpts, attach_bucket_client_app, create_test_credit_bucket,
     };
@@ -114,12 +79,8 @@ async fn test_scenario_account_creation_on_subscribe(ctx: &mut TestContext) {
         transaction.id
     );
 
-    // ============================================================================
-    // Then: Verify account creation and transaction
-    // ============================================================================
     println!("[Step 3] Verify account was created");
 
-    // Verify account was created in database
     let account: (Uuid, String, i64, String) = sqlx::query_as(
         "SELECT w.id, w.user_id::text,
                 COALESCE(SUM(l.remaining_amount) FILTER (
@@ -155,7 +116,6 @@ async fn test_scenario_account_creation_on_subscribe(ctx: &mut TestContext) {
         account.2, account.3
     );
 
-    // Verify transaction was created
     let transaction: (String, String, i64, i64) = sqlx::query_as(
         "SELECT id::text, type::text, amount, balance_after
          FROM points_transactions

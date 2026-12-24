@@ -1,30 +1,3 @@
-/**
- * Phone bind/rebind dialog.
- *
- * State machine (mirrors `ChangeEmailDialog`):
- *   loading → no-factors → begin-error → reauth (`change_phone`) → phone →
- *   code (6-digit + countdown) → done.
- *
- * Bind and rebind share the dialog: the entry label differs (绑定/换绑), the
- * backend treats "already bound" as rebind semantics on the same endpoints.
- * The old binding stays live until confirm succeeds (backend writes the new
- * phone in a single UPDATE), so abandoning mid-flow never loses the old number.
- *
- * Reauth ticket lifecycle: `bind/send` consumes the single-use ticket on every
- * call, so the code step's resend restarts the whole reauth (fresh begin →
- * verify → phone step pre-filled) instead of re-posting with a dead ticket —
- * the same restart semantics `ChangeEmailDialog` applies to its sent step.
- *
- * Error matrix:
- *   - 409 `phone_already_in_use` (send or confirm; any writing form of a
- *     number already bound in the realm) → localized "in use" message, flow
- *     does not advance.
- *   - 401/409 ticket-class failures → restart reauth.
- *   - 429 → localized rate-limited message.
- *   - 400 invalid phone / channel unusable, 502 upstream → backend message
- *     (server is the format/authority, uniform `invalid_phone` copy).
- */
-
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -54,7 +27,6 @@ import { resolveApiError, getErrorMessage } from '@/lib/error-utils'
 import { queryKeys } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 
-/** The begin response's `challenge` payload when the passkey factor is available. */
 interface PasskeyChallenge {
   challengeToken: string
   options: unknown
@@ -71,7 +43,6 @@ const CODE_LENGTH = 6
 type DialogStep = 'loading' | 'no-factors' | 'begin-error' | 'reauth' | 'phone' | 'code' | 'done'
 
 interface ChangePhoneDialogProps {
-  /** Current masked binding, when rebinding (`null` = first bind). */
   currentMaskedPhone: string | null
   onClose: () => void
 }
@@ -101,8 +72,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
   const [stepError, setStepError] = useState<string | null>(null)
   // Backend-derived masked number shown on the code step; never computed here.
   const [maskedPhone, setMaskedPhone] = useState<string | null>(null)
-  // The last submitted phone: a resend restart re-opens the phone step
-  // pre-filled with it once verification passes again.
+  // Last submitted phone: a resend restart re-opens the phone step pre-filled with it.
   const [lastPhone, setLastPhone] = useState('')
   const [code, setCode] = useState('')
   const { countdown, startCountdown, clearCountdown } = useCountdown()
@@ -130,8 +100,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
   })
   const beginReauth = beginMutation.mutate
 
-  // Every restart needs a fresh begin: the passkey challenge and factor
-  // inventory are issued per attempt, and the previous ticket is consumed.
+  // Every restart needs a fresh begin: challenge/factors are per-attempt and the previous ticket is consumed.
   const restartReauth = () => {
     setCredential('')
     setCode('')
@@ -147,10 +116,8 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
       if (response.error) {
         const failure = resolveApiError(response.error)
         if (failure.status === 401 || failure.status === 409) {
-          // Both 409 variants burn the single-use ticket (the backend
-          // consumes it before the occupancy precheck), so every 401/409
-          // restarts the reauth. The message distinguishes occupancy (try a
-          // different number) from ticket-class (verify again).
+          // Both 409 variants burn the single-use ticket (consumed before the occupancy precheck),
+          // so every 401/409 restarts the reauth; the message distinguishes occupancy from ticket-class.
           setReauthToken(null)
           setStepError(
             failure.code === 'phone_already_in_use'
@@ -184,8 +151,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
       if (response.error) {
         const { status } = resolveApiError(response.error)
         if (status === 409) {
-          // Occupancy conflict (concurrent bind race landed first); the user
-          // can go back and enter a different number.
+          // Occupancy conflict: a concurrent bind race landed first; retry with a different number.
           setStepError(m['profile.phone_error_in_use']())
           return
         }
@@ -199,13 +165,11 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
       setMaskedPhone(response.data?.maskedPhone ?? null)
       setStepError(null)
       clearCountdown()
-      // The binding changed: refresh the Security-page gating matrix
-      // (masked value + entry states) immediately.
+      // Binding changed: refresh the Security-page gating matrix immediately.
       void queryClient.invalidateQueries({ queryKey: queryKeys.userPhoneStatus() })
       setStep('done')
     },
-    // Confirm verifies a code, it sends none — generic fallback (onError only
-    // fires on client-side faults; HTTP errors arrive as response.error above).
+    // Confirm sends no code; onError is only client-side faults (HTTP errors arrive via response.error).
     onError: () => setStepError(m['error.generic']()),
   })
 
@@ -243,9 +207,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
     onError: () => setStepError(m['reauth.failed']()),
   })
 
-  // The parent mounts this dialog on open and unmounts it on close, so every
-  // open starts from the initial step state; the effect only fires the begin
-  // call (state updates happen in the mutation callbacks).
+  // Parent remounts this dialog per open, so every open restarts from the initial step state.
   useEffect(() => {
     beginReauth()
   }, [beginReauth])
@@ -274,8 +236,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
         },
       })
     } catch {
-      // A dismissed native prompt is a silent cancellation; genuine verify
-      // failures surface through verifyMutation error handling.
+      // Dismissed native prompt = silent cancellation; verify failures surface via verifyMutation.
       return
     }
   }
@@ -532,9 +493,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
                     disabled={sendMutation.isPending || confirmMutation.isPending}
                     data-testid="phone-bind-resend-btn"
                     onClick={() => {
-                      // bind/send consumes the single-use reauth ticket on
-                      // every call — a resend needs a fresh one, so restart
-                      // the reauth (lands back on the phone step pre-filled).
+                      // bind/send consumes the single-use ticket every call; resend restarts the reauth.
                       setStepError(null)
                       restartReauth()
                     }}

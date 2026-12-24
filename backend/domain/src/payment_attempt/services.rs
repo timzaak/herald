@@ -1,5 +1,3 @@
-// Payment Attempt domain service
-
 use std::sync::Arc;
 
 use super::entities::{PaymentAttempt, PaymentAttemptStatus, PaymentContext};
@@ -9,7 +7,6 @@ use super::ports::{
 };
 use crate::common::entities::app_errors::CoreError;
 
-/// Payment Attempt service
 pub struct PaymentAttemptService<R: PaymentAttemptRepository> {
     repository: Arc<R>,
 }
@@ -19,13 +16,11 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
         Self { repository }
     }
 
-    /// Create a new payment attempt
     pub async fn create_payment_attempt(
         &self,
         input: CreatePaymentAttemptInput,
         payment_context: PaymentContext,
     ) -> PaymentAttemptResult<(PaymentAttempt, PaymentContext)> {
-        // Create payment attempt with 2-hour expiration
         let now = chrono::Utc::now();
         let _expires_at = now
             .checked_add_signed(chrono::Duration::hours(2))
@@ -53,7 +48,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
         Ok((attempt, payment_context))
     }
 
-    /// Get payment attempt status
     pub async fn get_payment_attempt_status(
         &self,
         realm_id: &str,
@@ -66,7 +60,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await?
             .ok_or_else(|| CoreError::attempt_not_found(&attempt_id.to_string()))?;
 
-        // Verify user owns this attempt
         if attempt.user_id != requesting_user_id {
             return Err(CoreError::Forbidden(
                 "You can only view your own payment attempts".to_string(),
@@ -76,8 +69,7 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
         Ok(attempt)
     }
 
-    /// Find a payment attempt by ID within a specific realm (no ownership check).
-    /// Used for webhook handlers that have realm_id but cannot verify user ownership.
+    /// No ownership check: webhook handlers have realm_id but cannot verify user ownership
     pub async fn find_payment_attempt(
         &self,
         realm_id: &str,
@@ -88,8 +80,7 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await
     }
 
-    /// Get payment attempt by ID only (without realm filter)
-    /// Used for webhook handlers where realm is not known upfront
+    /// No realm filter: webhook handlers don't know the realm upfront
     pub async fn get_payment_attempt_by_id_only(
         &self,
         attempt_id: uuid::Uuid,
@@ -100,7 +91,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .ok_or_else(|| CoreError::attempt_not_found(&attempt_id.to_string()))
     }
 
-    /// Find a payment attempt by provider reference for provider-originated callbacks.
     pub async fn get_payment_attempt_by_provider_reference(
         &self,
         provider: &str,
@@ -111,21 +101,10 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await
     }
 
-    /// Find-or-create an already-Succeeded renewal payment attempt.
-    ///
-    /// Idempotent: looks up by `(payment_provider, provider_reference)`; if found,
-    /// returns the existing row (covers duplicate webhook delivery + compensation
-    /// replay). If not found, inserts a new row with `status=Succeeded` and
-    /// `completed_at=expires_at=input.completed_at`.
-    ///
-    /// Does NOT trigger fulfillment (renewal does not create a subscription; cycle
-    /// and points are handled by the existing `sync_*` + `handle_subscription_paid`
-    /// path).
-    ///
-    /// Precondition: `input.amount > 0` (enforced by `payment_attempts.amount
-    /// CHECK(amount > 0)`); callers must skip on zero-yuan cycles.
-    /// Concurrency: same webhook event is deduplicated via
-    /// `payment_event.external_event_id`, so find-or-create has no race.
+    /// Idempotent find-or-create by `(payment_provider, provider_reference)` (covers duplicate
+    /// webhook delivery + compensation replay). No fulfillment (cycle/points handled by
+    /// `sync_*` + `handle_subscription_paid`). Precondition `amount > 0` (DB CHECK). No race:
+    /// webhook events dedupe via `payment_event.external_event_id`.
     pub async fn record_subscription_renewal_attempt(
         &self,
         input: RecordRenewalAttemptInput,
@@ -145,7 +124,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await
     }
 
-    /// Cancel a payment attempt
     pub async fn cancel_payment_attempt(
         &self,
         realm_id: &str,
@@ -156,7 +134,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .get_payment_attempt_status(realm_id, attempt_id, user_id)
             .await?;
 
-        // Validate state transition using can_transition_to
         let target_status = PaymentAttemptStatus::Cancelled;
         if !attempt.status.can_transition_to(&target_status) {
             return Err(CoreError::invalid_status_transition(
@@ -167,7 +144,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
 
         let original_status = attempt.status;
 
-        // Update status to Cancelled
         attempt.status = target_status;
         attempt.updated_at = chrono::Utc::now();
 
@@ -176,7 +152,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await
     }
 
-    /// Mark payment as succeeded (for webhook processing)
     pub async fn mark_payment_succeeded(
         &self,
         realm_id: &str,
@@ -191,7 +166,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await?
             .ok_or_else(|| CoreError::attempt_not_found(&attempt_id.to_string()))?;
 
-        // Validate state transition using can_transition_to
         let target_status = PaymentAttemptStatus::Succeeded;
         if !attempt.status.can_transition_to(&target_status) {
             return Err(CoreError::invalid_status_transition(
@@ -202,7 +176,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
 
         let original_status = attempt.status;
 
-        // Update status to Succeeded
         attempt.status = target_status;
         attempt.provider_status = Some(provider_status);
         attempt.provider_reference = Some(provider_transaction_id);
@@ -214,7 +187,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await
     }
 
-    /// Mark payment as failed (for webhook processing)
     pub async fn mark_payment_failed(
         &self,
         realm_id: &str,
@@ -228,7 +200,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await?
             .ok_or_else(|| CoreError::attempt_not_found(&attempt_id.to_string()))?;
 
-        // Validate state transition using can_transition_to
         let target_status = PaymentAttemptStatus::Failed;
         if !attempt.status.can_transition_to(&target_status) {
             return Err(CoreError::invalid_status_transition(
@@ -239,7 +210,6 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
 
         let original_status = attempt.status;
 
-        // Update status to Failed
         attempt.status = target_status;
         attempt.provider_status = Some(provider_status);
         attempt.completed_at = Some(completed_at);
@@ -250,10 +220,8 @@ impl<R: PaymentAttemptRepository> PaymentAttemptService<R> {
             .await
     }
 
-    /// Mark a succeeded payment attempt as failed for async payment recovery.
-    /// This is used when eager strategy issued points on checkout.session.completed
-    /// but async_payment_failed arrives — the attempt must transition Succeeded -> Failed
-    /// to enable points revocation downstream.
+    /// Eager strategy issued points on checkout.session.completed but async_payment_failed arrives:
+    /// Succeeded -> Failed enables points revocation downstream.
     pub async fn mark_failed_for_async_recovery(
         &self,
         realm_id: &str,
@@ -363,7 +331,6 @@ mod tests {
     use std::sync::Arc;
     use uuid::Uuid;
 
-    // Mock repository for testing
     struct MockPaymentAttemptRepository {
         attempts: std::sync::Mutex<Vec<PaymentAttempt>>,
     }
@@ -468,7 +435,6 @@ mod tests {
                 ));
             }
 
-            // Mirror production SQL: only update status + provider fields
             existing.status = attempt.status;
             existing.provider_reference = attempt.provider_reference.clone();
             existing.provider_status = attempt.provider_status.clone();
@@ -775,11 +741,8 @@ mod tests {
         assert_eq!(result.completed_at, Some(completed_at));
     }
 
-    // record_subscription_renewal_attempt must be idempotent: the first call for a
-    // given (provider, provider_reference) inserts a Succeeded renewal attempt;
-    // every subsequent call (duplicate webhook / compensation replay) returns the
-    // same row without rebuilding it. This guards against producing duplicate
-    // payment_attempts per renewal cycle.
+    // Renewal find-or-create must be idempotent — duplicate webhook / compensation replay must
+    // return the same row, never duplicate payment_attempts per renewal cycle.
     #[tokio::test]
     async fn test_record_renewal_attempt_is_idempotent() {
         let repo = Arc::new(MockPaymentAttemptRepository::new());

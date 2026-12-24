@@ -28,9 +28,7 @@ impl PostgresRealmRepository {
             description: model.description.clone(),
             created_at: model.created_at.into(),
             updated_at: model.updated_at.into(),
-            // Always None: creation flows surface the initial admin through
-            // their own response shapes (e.g. signup issues the admin session
-            // after a separate lookup), so this field is reserved.
+            // Reserved field: creation flows surface the initial admin via their own response shapes.
             admin_user: None,
         }
     }
@@ -40,12 +38,9 @@ impl RealmRepository for PostgresRealmRepository {
     async fn create_realm(&self, request: CreateRealmRequest) -> Result<Realm, CoreError> {
         let now = chrono::Utc::now();
 
-        // Process realm ID
         let realm_id = if let Some(custom_id) = &request.id {
-            // User-specified ID - validate using domain validation function
             validate_realm_id(custom_id)?;
 
-            // Check if realm already exists
             match self.get_realm_by_id(custom_id).await {
                 Ok(_) => {
                     return Err(CoreError::BadRequest(format!(
@@ -53,19 +48,15 @@ impl RealmRepository for PostgresRealmRepository {
                         custom_id
                     )));
                 }
-                Err(CoreError::NotFound) => {
-                    // OK, realm doesn't exist
-                }
+                Err(CoreError::NotFound) => {}
                 Err(e) => return Err(e),
             }
 
             custom_id.clone()
         } else {
-            // Use UUID v7 (time-ordered, better for indexing and sorting)
             herald_domain::common::entities::generate_uuid_v7().to_string()
         };
 
-        // Debug logging before insert
         tracing::info!(
             realm_id_before_insert = ?realm_id,
             realm_name = %request.name,
@@ -82,7 +73,6 @@ impl RealmRepository for PostgresRealmRepository {
 
         let result = active_model.insert(&*self.db).await?;
 
-        // Debug logging after insert
         tracing::info!(
             realm_id_after_insert = ?result.id,
             "realm_repository: Inserted into database"
@@ -120,19 +110,16 @@ impl RealmRepository for PostgresRealmRepository {
         &self,
         filters: ListRealmsFilters,
     ) -> Result<PaginatedRealmsResponse, CoreError> {
-        // Validate page bounds
         let page = filters.page;
         let page_size = filters.page_size.clamp(1, 100);
         let offset = page.saturating_mul(page_size);
 
-        // Build base query
         let mut query = realm::Entity::find();
 
         if let Some(realm_id) = &filters.accessible_realm_id {
             query = query.filter(realm::Column::Id.eq(realm_id));
         }
 
-        // Apply search filter
         if let Some(search_term) = &filters.search {
             let search_pattern = format!("%{}%", search_term);
             query = query.filter(
@@ -142,10 +129,8 @@ impl RealmRepository for PostgresRealmRepository {
             );
         }
 
-        // Get total count
         let total = query.clone().count(&*self.db).await? as i64;
 
-        // Apply sorting
         let sort_by = filters.sort_by.as_deref().unwrap_or("created_at");
         let sort_order = filters.sort_order.as_deref().unwrap_or("desc");
 
@@ -178,18 +163,13 @@ impl RealmRepository for PostgresRealmRepository {
                     query.order_by_desc(realm::Column::UpdatedAt)
                 }
             }
-            _ => {
-                // Default to created_at desc for invalid sort_by
-                query.order_by_desc(realm::Column::CreatedAt)
-            }
+            _ => query.order_by_desc(realm::Column::CreatedAt),
         };
 
-        // Apply pagination
         let results = query.limit(page_size).offset(offset).all(&*self.db).await?;
 
         let realms = results.iter().map(Self::to_domain).collect();
 
-        // Calculate total pages
         let total_pages = if total == 0 {
             0
         } else {
@@ -228,7 +208,6 @@ impl RealmRepository for PostgresRealmRepository {
     }
 
     async fn delete_realm(&self, _id: &str) -> Result<(), CoreError> {
-        // Realm deletion is not supported
         Err(CoreError::BadRequest(
             "Realm deletion is not supported".to_string(),
         ))

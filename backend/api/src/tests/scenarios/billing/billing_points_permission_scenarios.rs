@@ -1,17 +1,4 @@
-// Billing & Points Permission Scenario Tests
-//
-// Verifies that billing.view/manage are enforced as distinct permissions for
-// billing endpoints.
-//
-// User Stories covered:
-// - US-RA-009: Permission hierarchy -- billing.view/manage enforcement
-//
-// Reference: docs/user-stories/core/realm-admin.md (US-RA-009)
-//
-// Routes:
-//   GET  /api/bill/subscriptions/history     -> requires billing.view
-//   GET  /api/bill/providers            -> any authenticated realm member; returns all configured providers
-//
+// US-RA-009
 
 use crate::tests::helpers::auth_helpers::create_admin_session_with_user;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -23,12 +10,6 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// Helper: grant a single permission to a user via a dedicated role
-
-/// Creates a role with a single permission and assigns it to the user.
-///
-/// This avoids granting the full realm-admin role when we need to test
-/// access with exactly one specific permission.
 async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &str, action: &str) {
     let role_uuid = uuid::Uuid::now_v7();
     sqlx::query(
@@ -82,25 +63,15 @@ async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &st
         .await;
 }
 
-// Scenario 1: billing.view grants subscription history access (US-RA-009)
-
-// User Story: docs/user-stories/core/realm-admin.md - Story 9 (US-RA-009)
-// Covers: User with billing.view can access subscription history endpoint
-//
-// Given a user with ONLY billing.view permission,
-// When calling GET /api/bill/subscriptions/history,
-// Then response is 200 OK.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_billing_view_grants_history_access(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with billing.view permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "billing-view-history@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "billing", "view").await;
 
-    // When: calling subscription history endpoint
     let req = Request::builder()
         .method("GET")
         .uri("/api/bill/subscriptions/history?page=1&pageSize=20".to_string())
@@ -110,7 +81,6 @@ async fn test_scenario_billing_view_grants_history_access(ctx: &mut TestContext)
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 200 OK
     assert_eq!(
         resp.status(),
         StatusCode::OK,
@@ -118,16 +88,7 @@ async fn test_scenario_billing_view_grants_history_access(ctx: &mut TestContext)
     );
 }
 
-// Scenario 3: Stripe provider entry exposes the non-secret publishable key
-
-// User Story: US-PA-001, US-PV-002 (docs/user-stories/billing/payment-provider.md)
-// A mobile app needs the Stripe publishable key (pk_...) to initialize its
-// Stripe SDK for the PaymentIntent wallet flow. Only the publishable key is
-// ever exposed; the secret key / webhook secret must not leak through this route.
-//
-// Given a realm with Stripe configured (publishable_key + api_key rows),
-// When calling GET /api/bill/providers,
-// Then the stripe entry carries publishableKey with the stored pk_ value.
+// US-PA-001, US-PV-002 — only the Stripe publishable key is exposed; the secret key must never appear.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_list_payment_providers_stripe_publishable_key(ctx: &mut TestContext) {
@@ -136,7 +97,6 @@ async fn test_list_payment_providers_stripe_publishable_key(ctx: &mut TestContex
         create_admin_session_with_user(ctx, "billing-view-pk-stripe@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "billing", "view").await;
 
-    // Given: Stripe configured with a publishable key + secret key rows
     for (key, value) in [
         ("publishable_key", "pk_test_wallet_4321"),
         ("api_key", "sk_test_secret"),
@@ -154,7 +114,6 @@ async fn test_list_payment_providers_stripe_publishable_key(ctx: &mut TestContex
         .expect("Failed to seed stripe realm_config row");
     }
 
-    // When: listing providers
     let req = Request::builder()
         .method("GET")
         .uri("/api/bill/providers".to_string())
@@ -168,7 +127,6 @@ async fn test_list_payment_providers_stripe_publishable_key(ctx: &mut TestContex
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-    // Then: stripe entry exposes publishableKey (pk_...), never the secret key
     let stripe = json["providers"]
         .as_array()
         .expect("providers array")
@@ -186,16 +144,7 @@ async fn test_list_payment_providers_stripe_publishable_key(ctx: &mut TestContex
     );
 }
 
-// Scenario 4: Creem provider entry omits publishableKey entirely
-
-// User Story: US-PV-002 (docs/user-stories/billing/payment-provider.md)
-// publishableKey is a Stripe-only field (skip_serializing_if); a Creem entry
-// carrying a null/placeholder publishableKey would mislead mobile integrators
-// into thinking Creem supports the PaymentIntent flow.
-//
-// Given a realm with Creem configured (api_key row, no publishable_key row),
-// When calling GET /api/bill/providers,
-// Then the creem entry has no publishableKey member at all.
+// US-PV-002 — publishableKey must be absent (not null): a placeholder would suggest Creem supports the PaymentIntent flow.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_list_payment_providers_creem_omits_publishable_key(ctx: &mut TestContext) {
@@ -204,7 +153,6 @@ async fn test_list_payment_providers_creem_omits_publishable_key(ctx: &mut TestC
         create_admin_session_with_user(ctx, "billing-view-pk-creem@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "billing", "view").await;
 
-    // Given: Creem configured via its api_key signal row
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled, created_at, updated_at)
          VALUES ($1, 'creem', 'api_key', $2, true, NOW(), NOW())
@@ -216,7 +164,6 @@ async fn test_list_payment_providers_creem_omits_publishable_key(ctx: &mut TestC
     .await
     .expect("Failed to seed creem realm_config row");
 
-    // When: listing providers
     let req = Request::builder()
         .method("GET")
         .uri("/api/bill/providers".to_string())
@@ -230,7 +177,6 @@ async fn test_list_payment_providers_creem_omits_publishable_key(ctx: &mut TestC
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-    // Then: creem entry omits publishableKey (not null — absent)
     let creem = json["providers"]
         .as_array()
         .expect("providers array")

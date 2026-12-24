@@ -1,54 +1,8 @@
-// =============================================================================
-// Scenario Tests: Bucket overview/delete derived availability predicate
-// =============================================================================
-//
-// Covers the derived availability predicate behind the bucket overview read
-// path and PRD `docs/prd/billing/credit-bucket.md:112` (delete guard). The
-// overview display and the delete guard's holdersWithBalance arm derive from
-// the SAME predicate — a future-effective row is never spendable balance —
-// while the DELETE path answers to the PRD alone: 存在钱包/交易引用时
-// `DELETE` 返回 409 bucket_in_use,改用禁用以保留历史归属 — a
-// not-yet-effective pre-grant row is such a reference.
-//
-// WHY these tests exist (encoded as assertions, per Rule 9):
-//
-// (a) bucket overview's available balance EXCLUDES future-effective rows. A
-//     bucket whose ONLY ledger row is future-effective (effective_at > NOW())
-//     must show `bucketTotal == 0` in overview — the derived SUM predicate
-//     `(effective_at IS NULL OR effective_at <= NOW())` filters it out. If the
-//     overview ever regressed to reading the (now-dropped) Stored
-//     `points_wallets.total_balance` column, or if the predicate were dropped,
-//     the future-effective row would leak into the displayed balance.
-//
-// (b) a bucket with ONLY future-effective rows and NO active subscription is
-//     NOT deletable (PRD credit-bucket.md:112). A pre-grant ledger row is a
-//     交易/钱包 history reference even though it is not yet spendable, so the
-//     delete answers 409 bucket_in_use with historyReferences >= 1 while
-//     holdersWithBalance stays 0 — the derived availability predicate remains
-//     the authority for the balance arm and a future-effective row must never
-//     be misreported as spendable balance. Sweeping such rows on delete
-//     would silently destroy a grant that is due to
-//     materialize at effective_at.
-//
-// (c) a bucket with at least one CURRENTLY-available ledger row (effective_at
-//     IS NULL or <= NOW(), expires_at IS NULL or > NOW(), remaining_amount > 0,
-//     status = active) is NOT deletable — the derived guard blocks it with 409
-//     bucket_in_use + holdersWithBalance >= 1.
-//
-// (d) a bucket bound to an active subscription is NOT deletable regardless of
-//     balance (409 bucket_in_use + activeSubscriptions >= 1), even if its only
-//     ledger rows are future-effective.
-//
-// All scenarios exercise the real production HTTP path through the unified test
-// router (`/api/bill/credit-buckets...`) gated on Realm
-// Admin `points.manage`. Derived balance is asserted via direct SQL mirroring
-// the production `compute_bucket_available_balances` predicate (the
-// helper), NOT by reading any Stored wallet column.
-//
-// Per authoring rules: tests target the intended design contract. Runtime gaps
-// (if any) are recorded inline; the runner (BE-TR) triages runtime failures.
-//
-// =============================================================================
+// Derived availability predicate behind bucket overview + delete guard (PRD credit-bucket.md:112). US-CB-001.
+// (a) overview available balance EXCLUDES future-effective rows (never spendable balance);
+// (b) future-effective-only bucket: delete 409 via historyReferences while holdersWithBalance stays 0 — sweeping would destroy a grant due to materialize;
+// (c) currently-available row → 409 holdersWithBalance>=1;
+// (d) active subscription → 409 regardless of balance.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -65,16 +19,7 @@ use serde_json::Value;
 use test_context::test_context;
 use uuid::Uuid;
 
-// =============================================================================
-// Local helpers
-// =============================================================================
-
-/// Availability predicate mirroring production `compute_bucket_available_
-/// balancelist_bucket_overview` and the `delete_credit_bucket` holders guard
-/// Kept inline so the full SQL is readable at the call
-/// site. If this drifts from the production text in
-/// `backend/infra/src/billing/postgres_repository.rs`, step 2 will catch it;
-/// this local copy is for SEED-TIME filtering only.
+/// Availability predicate mirroring production compute_bucket_available_balances + the delete holders guard; local copy for SEED-TIME filtering only.
 const DERIVED_AVAILABILITY_PREDICATE: &str = concat!(
     "status = 'active'",
     " AND remaining_amount > 0",
@@ -82,33 +27,9 @@ const DERIVED_AVAILABILITY_PREDICATE: &str = concat!(
     " AND (expires_at IS NULL OR expires_at > NOW())"
 );
 
-/// Seed a `points_credit_ledger` row bound to a SPECIFIC `bucket_id` with an
-/// explicit `effective_at`.
+/// Seeds a points_credit_ledger row on a SPECIFIC bucket with explicit effective_at/expires_at (None = immediately available / never expires).
+/// Directory-specific variant: binds to a fresh bucket instead of the realm's legacy test bucket; touches no points_wallets stored columns (dropped). DB CHECK rejects effective_at > expires_at.
 ///
-/// This is a bucket-directory-specific variant of the
-/// `create_credit_ledger_entry_with_effective_at` helper: that helper always
-/// binds the row to the realm's legacy test bucket (via
-/// `ensure_test_bucket_for_realm`), which is wrong for bucket-directory
-/// scenarios that need the row tied to a freshly created, identifiable bucket
-/// so the overview/delete endpoints read it under that bucket.
-///
-/// Mirrors the column list of the helper verbatim (including
-/// `effective_at`, added by migration `20260621_points_effective_at.sql`)
-/// and does NOT touch any `points_wallets` Stored column (the balance columns
-/// were physically dropped; available balance is
-/// exclusively a derived SUM over this table).
-///
-/// `effective_at`:
-///   - `None`           ⟺ immediately available (control / currently-effective).
-///   - `Some(t)`        ⟺ enters the available set only at/after `t`.
-///
-/// `expires_at`:
-///   - `None`           ⟺ never expires.
-///   - `Some(t)`        ⟺ excluded from availability after `t`.
-///
-/// The DB CHECK `points_credit_ledger_effective_before_expires` rejects an
-/// inverted window (`effective_at > expires_at`); callers must keep
-/// `effective_at <= expires_at` (we set a wide expiry by default below).
 async fn seed_ledger_on_bucket_with_effective_at(
     pool: &sqlx::PgPool,
     realm_id: &str,
@@ -145,10 +66,7 @@ async fn seed_ledger_on_bucket_with_effective_at(
     ledger_id
 }
 
-/// Count ledger rows on a specific bucket matching the derived availability
-/// predicate. Mirrors the production `delete_credit_bucket`
-/// holders_with_balance count. Used as a sanity check to prove which guard
-/// arm (balance vs history vs subscription) is the one firing.
+/// Counts rows matching the derived availability predicate (mirrors the delete holders guard) — proves which guard arm fires.
 async fn count_available_ledger_rows_on_bucket(pool: &sqlx::PgPool, bucket_id: Uuid) -> i64 {
     let sql = format!(
         "SELECT COUNT(*)::BIGINT FROM points_credit_ledger
@@ -162,9 +80,7 @@ async fn count_available_ledger_rows_on_bucket(pool: &sqlx::PgPool, bucket_id: U
         .expect("Failed to count available ledger rows on bucket")
 }
 
-/// Count ALL ledger rows on a specific bucket (any status / any window). Used
-/// as a sanity check that a seeded future-effective row physically exists —
-/// the availability predicate excludes it from the available count.
+/// Counts ALL ledger rows on the bucket — sanity that a seeded future-effective row physically exists.
 async fn count_all_ledger_rows_on_bucket(pool: &sqlx::PgPool, bucket_id: Uuid) -> i64 {
     sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*)::BIGINT FROM points_credit_ledger WHERE bucket_id = $1",
@@ -175,21 +91,18 @@ async fn count_all_ledger_rows_on_bucket(pool: &sqlx::PgPool, bucket_id: Uuid) -
     .expect("Failed to count all ledger rows on bucket")
 }
 
-/// Extract the `code` field from an error JSON body, or None if absent.
 fn error_code(body: &Option<Value>) -> Option<&str> {
     body.as_ref()
         .and_then(|v| v.get("code"))
         .and_then(|c| c.as_str())
 }
 
-/// Extract an integer field from a JSON body.
 fn int_field(body: &Option<Value>, field: &str) -> Option<i64> {
     body.as_ref()
         .and_then(|v| v.get(field))
         .and_then(|n| n.as_i64())
 }
 
-/// Find a specific bucket row in the overview `rows[]` array by id.
 fn find_overview_row(body: &Value, bucket_id: Uuid) -> Option<&serde_json::Map<String, Value>> {
     body.get("rows").and_then(|v| v.as_array()).and_then(|arr| {
         arr.iter().find_map(|r| {
@@ -200,25 +113,8 @@ fn find_overview_row(body: &Value, bucket_id: Uuid) -> Option<&serde_json::Map<S
     })
 }
 
-// =============================================================================
-// Scenario 1: overview EXCLUDES future-effective rows from available balance
-// =============================================================================
-
-/// User Story: US-CB-001 (admin views the bucket × credit-type overview matrix;
-/// the displayed available balance must reflect only spendable credits).
-/// Covers (risk P1):
-///   - `list_bucket_overview` builds each bucket's `byCreditType` /
-///     `bucketTotal` from a DERIVED SUM over `points_credit_ledger` with the
-///     availability predicate `status='active' AND remaining_amount>0 AND
-///     (effective_at IS NULL OR effective_at<=NOW()) AND (expires_at IS NULL
-///     OR expires_at>NOW())`. Future-effective pre-grant rows are excluded —
-///     they are not yet spendable.
-///   - A bucket whose ONLY ledger row is future-effective must appear in
-///     overview (zero-balance buckets still list) with `bucketTotal == 0` and
-///     zero across every `byCreditType` field. If overview regressed to
-///     reading the now-dropped `points_wallets.total_balance` Stored column
-///     (or dropped the effective_at predicate), the future-effective row would
-///     leak into the displayed balance — this test fails loud in that case.
+/// US-CB-001
+/// Overview builds bucketTotal from the DERIVED SUM with the availability predicate; a future-effective-only bucket lists with bucketTotal == 0 (regression to the dropped stored column fails loud).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
@@ -239,11 +135,7 @@ async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // Holder owns a ledger row in this bucket, but it is future-effective
-    // (effective_at = NOW + 1 day) so it is NOT spendable yet. expires_at is
-    // set wide (NOW + 30 days) so the row is NOT expired — the ONLY reason it
-    // is excluded is the effective_at predicate, which is exactly the
-    // regression we are pinning.
+    // Row is future-effective (NOW+1d), expiry wide — the ONLY reason it is excluded is the effective_at predicate, the exact regression pinned.
     let holder = create_test_user(pool, &realm_id, "cb_t10_ov_future_holder@example.com").await;
     let future_effective = Some(Utc::now() + Duration::days(1));
     let wide_expiry = Some(Utc::now() + Duration::days(30));
@@ -261,8 +153,6 @@ async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
     )
     .await;
 
-    // Sanity: the row exists and matches the predicate EXCLUSION (available
-    // count is 0, total count is 1).
     assert_eq!(
         count_available_ledger_rows_on_bucket(pool, bucket).await,
         0,
@@ -292,7 +182,6 @@ async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
     );
     let body = body.expect("overview body must be present");
 
-    // The bucket must still appear in rows[] (zero-balance buckets are kept).
     let row = find_overview_row(&body, bucket).unwrap_or_else(|| {
         panic!(
             "future-effective-only bucket must still appear in overview rows; body: {}",
@@ -300,8 +189,6 @@ async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
         )
     });
 
-    // The core regression assertion: bucketTotal == 0 (future-effective row
-    // excluded from the derived SUM).
     let bucket_total = row
         .get("bucketTotal")
         .and_then(|v| v.as_i64())
@@ -314,9 +201,6 @@ async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
         bucket_total, body
     );
 
-    // Every per-credit-type field must also be 0 (no leakage into a specific
-    // bucket either). `byCreditType` is an object keyed by credit-type field
-    // name; assert none of the known typed fields are positive.
     if let Some(by_ct) = row.get("byCreditType").and_then(|v| v.as_object()) {
         for typed_field in [
             "topup",
@@ -337,23 +221,10 @@ async fn test_bucket_overview_excludes_future_effective(ctx: &mut TestContext) {
     }
 }
 
-// =============================================================================
-// Scenario 2: delete REJECTED when only future-effective rows exist (no active
-// subscription) — history reference blocks; balance arm stays 0
-// =============================================================================
+// No active subscription: the future-effective row is a history reference that blocks the delete; balance arm stays 0.
 
-/// User Story: US-CB-001 (admin must disable — not delete — a bucket whose
-/// only credits are not yet spendable).
-/// Covers (risk P1):
-///   - PRD credit-bucket.md:112: any 钱包/交易 reference blocks the delete.
-///     A future-effective pre-grant row is such a reference — it is history
-///     that will materialize at effective_at — so `delete_credit_bucket`
-///     refuses with 409 `bucket_in_use` + `historyReferences >= 1`.
-///   - `holdersWithBalance` MUST stay 0: the derived availability predicate
-///     (not the raw row count) remains the authority for the balance arm, so
-///     a not-yet-spendable row is never misreported as spendable balance.
-///   - The bucket row and the ledger row both SURVIVE the refused delete —
-///     sweeping history on delete would silently destroy the pending grant.
+/// US-CB-001
+/// Future-effective-only bucket: 409 via historyReferences (a pre-grant row is history that will materialize); holdersWithBalance stays 0; nothing swept.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_bucket_delete_rejected_when_only_future_effective(ctx: &mut TestContext) {
@@ -374,9 +245,6 @@ async fn test_bucket_delete_rejected_when_only_future_effective(ctx: &mut TestCo
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // Only a future-effective ledger row on this bucket. No active
-    // subscription. The row is NOT spendable yet (excluded by the derived
-    // predicate) but IS a history reference that blocks the delete.
     let holder = create_test_user(pool, &realm_id, "cb_t10_del_future_holder@example.com").await;
     let future_effective = Some(Utc::now() + Duration::days(1));
     let wide_expiry = Some(Utc::now() + Duration::days(30));
@@ -394,8 +262,6 @@ async fn test_bucket_delete_rejected_when_only_future_effective(ctx: &mut TestCo
     )
     .await;
 
-    // Sanity: the row does NOT count toward the balance arm — the blocker
-    // must be the history arm, not a miscounted spendable balance.
     assert_eq!(
         count_available_ledger_rows_on_bucket(pool, bucket).await,
         0,
@@ -448,7 +314,6 @@ async fn test_bucket_delete_rejected_when_only_future_effective(ctx: &mut TestCo
         body
     );
 
-    // Post-refusal: the bucket row is still present (delete rolled back).
     let still_exists: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM credit_buckets WHERE id = $1")
             .bind(bucket)
@@ -460,9 +325,7 @@ async fn test_bucket_delete_rejected_when_only_future_effective(ctx: &mut TestCo
         "credit_buckets row MUST survive a refused delete"
     );
 
-    // Post-refusal: the future-effective ledger row survives too — no history
-    // sweep may run on a refused delete. Destroying it would silently cancel a
-    // grant that is due to materialize at effective_at.
+    // The future-effective ledger row survives the refused delete — no history sweep (destroying it would cancel a pending grant).
     let ledger_still: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM points_credit_ledger WHERE id = $1")
             .bind(ledger_id)
@@ -476,24 +339,8 @@ async fn test_bucket_delete_rejected_when_only_future_effective(ctx: &mut TestCo
     );
 }
 
-// =============================================================================
-// Scenario 3: delete REJECTED when a currently-effective available row exists
-// =============================================================================
-
-/// User Story: US-CB-001 (admin cannot delete a bucket still holding
-/// spendable credits).
-/// Covers (risk P1):
-///   - `delete_credit_bucket` refuses with 409 `bucket_in_use` +
-///     `holdersWithBalance >= 1` when at least one currently-effective (i.e.
-///     matching the derived availability predicate) active ledger row exists
-///     on the bucket.
-///   - The seeded row is immediately available (effective_at = NULL,
-///     expires_at wide, remaining_amount > 0). It MUST count under the guard.
-///   - This pins the "still spendable ⇒ not deletable" half of the
-///     delete-protection semantics; paired with scenario 2 (future-
-///     effective-only ⇒ 409 via historyReferences while holdersWithBalance
-///     stays 0) it locks the derived predicate as the sole authority for the
-///     holdersWithBalance count.
+/// US-CB-001
+/// Currently-effective row → 409 holdersWithBalance>=1; pairs with the future-effective case to lock the derived predicate as sole authority for the count.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_bucket_delete_rejected_when_has_effective_balance(ctx: &mut TestContext) {
@@ -514,9 +361,6 @@ async fn test_bucket_delete_rejected_when_has_effective_balance(ctx: &mut TestCo
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // A CURRENTLY-AVAILABLE ledger row: effective_at = NULL (immediately
-    // spendable), expires_at well in the future, status active,
-    // remaining_amount > 0. This row MUST be counted by the guard.
     let holder = create_test_user(pool, &realm_id, "cb_t10_del_eff_bal_holder@example.com").await;
     seed_ledger_on_bucket_with_effective_at(
         pool,
@@ -532,7 +376,6 @@ async fn test_bucket_delete_rejected_when_has_effective_balance(ctx: &mut TestCo
     )
     .await;
 
-    // Sanity: the row counts under the derived predicate.
     assert_eq!(
         count_available_ledger_rows_on_bucket(pool, bucket).await,
         1,
@@ -571,8 +414,6 @@ async fn test_bucket_delete_rejected_when_has_effective_balance(ctx: &mut TestCo
         body
     );
 
-    // Belt-and-suspenders: the bucket row is still present (delete rolled
-    // back).
     let still_exists: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM credit_buckets WHERE id = $1")
             .bind(bucket)
@@ -585,23 +426,10 @@ async fn test_bucket_delete_rejected_when_has_effective_balance(ctx: &mut TestCo
     );
 }
 
-// =============================================================================
-// Scenario 4: delete REJECTED when an active subscription is bound (regardless
 // of ledger effective state)
-// =============================================================================
 
-/// User Story: US-CB-001 (admin cannot delete a bucket still bound to an
-/// in-flight subscription).
-/// Covers:
-///   - `delete_credit_bucket` refuses with 409 `bucket_in_use` +
-///     `activeSubscriptions >= 1` when an in-flight subscription is bound to
-///     the bucket, REGARDLESS of ledger balance state. "bucket
-///     删除前仍必须先确认无 active subscription".
-///   - This scenario pairs an active subscription with a future-effective-
-///     only ledger state (derived balance == 0). The delete MUST still be
-///     refused on the subscription arm — proving the subscription check is
-///     independent of the derived-balance check and is not short-circuited
-///     by "balance == 0".
+/// US-CB-001
+/// In-flight subscription blocks delete REGARDLESS of balance: paired with a future-effective-only ledger (derived balance 0) to prove the subscription arm is independent, not short-circuited by balance==0.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_bucket_delete_rejected_when_has_active_subscription(ctx: &mut TestContext) {
@@ -622,14 +450,9 @@ async fn test_bucket_delete_rejected_when_has_active_subscription(ctx: &mut Test
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // Bind an active subscription to this bucket (in-flight status counted by
-    // the delete guard).
     seed_active_subscription_on_bucket(pool, &realm_id, bucket).await;
 
-    // Also seed a future-effective ledger row so the derived balance is 0.
-    // This proves the subscription arm fires INDEPENDENTLY of balance — a
-    // regression that skipped the subscription check when balance == 0 would
-    // wrongly allow the delete here.
+    // Also seed a future-effective row so derived balance is 0 — a regression skipping the subscription check when balance==0 would wrongly allow the delete.
     let holder = create_test_user(pool, &realm_id, "cb_t10_del_sub_holder@example.com").await;
     seed_ledger_on_bucket_with_effective_at(
         pool,
@@ -645,8 +468,6 @@ async fn test_bucket_delete_rejected_when_has_active_subscription(ctx: &mut Test
     )
     .await;
 
-    // Sanity: derived balance is 0 (future-effective excluded); the ONLY
-    // blocker is the subscription.
     assert_eq!(
         count_available_ledger_rows_on_bucket(pool, bucket).await,
         0,
@@ -685,8 +506,6 @@ async fn test_bucket_delete_rejected_when_has_active_subscription(ctx: &mut Test
         body
     );
 
-    // Belt-and-suspenders: the bucket row is still present (delete rolled
-    // back).
     let still_exists: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM credit_buckets WHERE id = $1")
             .bind(bucket)

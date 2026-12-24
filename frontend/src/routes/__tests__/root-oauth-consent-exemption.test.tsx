@@ -7,18 +7,11 @@ import { USER_ACCOUNT_CENTER_CLIENT_ID } from '@/lib/constants/auth-constants'
 import { useAuthStore } from '@/stores/auth-store'
 
 /**
- * The __root loader's OAuth-consent exemption, pinned at the loader level.
- *
- * /auth/consent is the one /auth route that mounts FOR authenticated users —
- * its whole job is completing a pending third-party authorize for the
- * existing session. Before the exemption, the authenticated-bounce redirected
- * session-holders to /manage or /user/profile and silently dropped
- * oauthClientId/redirectUri/state, so third-party authorization could never
- * finish for anyone with a console or user-center session. consent.test.tsx
- * mocks the router entirely and never executes the root loader; only this
- * file runs the real loader, so the exemption cannot regress silently: the
- * consent path must resolve without a redirect while the sibling login path
- * still bounces.
+ * The __root loader's OAuth-consent exemption, pinned at loader level: /auth/
+ * consent mounts for authenticated users (completing a pending third-party
+ * authorize), so it must NOT bounce them — that silently drops the OAuth
+ * continuation params. Only this file runs the real loader, so the exemption
+ * cannot regress silently.
  */
 
 const mockInitializeAuth = vi.fn()

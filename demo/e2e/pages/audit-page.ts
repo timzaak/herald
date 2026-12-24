@@ -4,14 +4,12 @@ import { BasePage } from './base-page'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
 export class AuditPage extends BasePage {
-  // Page-level locators
   readonly container: Locator
   readonly heading: Locator
   readonly table: Locator
   readonly filterBar: Locator
   readonly pagination: Locator
 
-  // Filter locators
   readonly filterCategory: Locator
   readonly filterAction: Locator
   readonly filterActorId: Locator
@@ -19,7 +17,6 @@ export class AuditPage extends BasePage {
   readonly filterEndDate: Locator
   readonly filterClear: Locator
 
-  // Detail sheet locators
   readonly detailSheet: Locator
   readonly detailClose: Locator
   readonly detailJson: Locator
@@ -59,7 +56,6 @@ export class AuditPage extends BasePage {
 
   async getRowCount(): Promise<number> {
     await expect(this.table).toBeVisible()
-    // DataTable renders rows as <tr> inside tbody; header row is in thead
     const rows = this.table.locator('tbody tr')
     return await rows.count()
   }
@@ -76,10 +72,6 @@ export class AuditPage extends BasePage {
     return texts
   }
 
-  /**
-   * Search for a row containing specific text in a given column.
-   * Accepts a single search term or an array of terms (matches if any term is found).
-   */
   async hasRowWithColumnText(columnIndex: number, searchTerms: string | string[], maxRows = 10): Promise<boolean> {
     const terms = typeof searchTerms === 'string' ? [searchTerms] : searchTerms
     const rowCount = await this.getRowCount()
@@ -93,17 +85,8 @@ export class AuditPage extends BasePage {
     return false
   }
 
-  /**
-   * Whether any visible audit row (up to maxRows) carries the given raw
-   * action code on its action cell's `data-audit-action` attribute. Use this
-   * instead of hasRowWithColumnText(3, ...) for action assertions: the action
-   * cell displays a localized label, so the raw code (e.g. `user.create`) is
-   * only exposed via the data attribute.
-   *
-   * Mirrors the same row-locator pattern (`this.table.locator('tbody
-   * tr').nth(i)`) used by getRowTexts / getRowCount so the helper stays
-   * consistent with the rest of the page object.
-   */
+  // Use this instead of hasRowWithColumnText(3, ...) for actions: the cell shows a
+  // localized label, so the raw code (e.g. user.create) is only on data-audit-action
   async hasRowWithAction(action: string, maxRows = 10): Promise<boolean> {
     const rowCount = await this.getRowCount()
     for (let i = 0; i < Math.min(rowCount, maxRows); i++) {
@@ -114,10 +97,6 @@ export class AuditPage extends BasePage {
     return false
   }
 
-  /**
-   * Select an option from a Radix Select component.
-   * Clicks trigger, waits for dropdown, selects by data-value or falls back to text match.
-   */
   async selectRadixOption(triggerLocator: Locator, value: string): Promise<void> {
     await this.smartClick(triggerLocator)
 
@@ -182,10 +161,6 @@ export class AuditPage extends BasePage {
     return await this.isVisible(this.detailSheet)
   }
 
-  /**
-   * Detail sheet uses a definition list (dl/dt/dd) layout.
-   * Finds the dt matching the label, then returns the adjacent dd text.
-   */
   async getDetailFieldText(label: string): Promise<string> {
     await expect(this.detailSheet).toBeVisible()
     const dt = this.detailSheet.locator('dt').getByText(label, { exact: true })
@@ -199,10 +174,7 @@ export class AuditPage extends BasePage {
     return (await this.detailJson.textContent()) || ''
   }
 
-  /**
-   * When DataTable has no data, the data-testid div contains the empty message
-   * instead of an actual table element.
-   */
+  // Empty DataTable: the data-testid div holds the empty message instead of a table
   async getEmptyMessage(): Promise<string> {
     const tbody = this.table.locator('tbody')
     const hasTbody = await tbody.count()

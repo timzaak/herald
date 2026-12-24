@@ -1,15 +1,8 @@
 /**
- * Factory fixtures for the price-granularity billing endpoints
- * (entitlement-mappings list / batch / sync / purchase-options / checkout).
- *
- * Field names are copied verbatim from the generated client
- * `frontend/src/lib/api-generated/types.gen.ts` — that file is AUTHORITATIVE.
- * Do not invent fields: there is no `unresolved` flag on
- * `EntitlementMappingResponse`; the webhook-unresolved state is DERIVED
- * client-side (see `unresolvedMappingList`).
- *
- * These are factory FUNCTIONS (per the testing guide), not bare constants,
- * so callers can override individual fields without mutating shared state.
+ * Factory fixtures for the price-granularity billing endpoints. Field names
+ * are verbatim from api-generated/types.gen.ts (AUTHORITATIVE — no invented
+ * fields; the webhook-unresolved state is derived client-side). Factories,
+ * not constants, so overrides never mutate shared state.
  */
 
 import type {
@@ -20,10 +13,6 @@ import type {
   SyncProviderResponse,
 } from '@/lib/api-generated'
 import type { ErrorResponse } from '@/lib/api-generated'
-
-// ---------------------------------------------------------------------------
-// EntitlementMappingResponse
-// ---------------------------------------------------------------------------
 
 /**
  * Build a single `EntitlementMappingResponse` with sensible defaults.
@@ -131,9 +120,7 @@ export function unresolvedMappingList(): EntitlementMappingResponse[] {
   ]
 }
 
-// ---------------------------------------------------------------------------
 // Batch / sync response bodies
-// ---------------------------------------------------------------------------
 
 /**
  * Build a `BatchUpdateEntitlementMappingsResponse` echoing the product's full
@@ -164,9 +151,9 @@ export function protectedPrice409Body(
 }
 
 /**
- * 400 body for a batch save rejected by validation. Two canonical cases
+ * 400 body for a batch save rejected by validation. Two canonical cases:
  * entitlement-key regex violation and cross-product
- * shared-key rename. The backend ships these as the generic `ErrorResponse`
+ * shared-key collision. The backend ships these as the generic `ErrorResponse`
  * shape (`status: number, code: string, message: string`), NOT as the 409 lock body.
  */
 export function batch400Body(
@@ -194,9 +181,7 @@ export function syncResult(overrides?: Partial<SyncProviderResponse>): SyncProvi
   }
 }
 
-// ---------------------------------------------------------------------------
 // PurchaseOptionView / checkout
-// ---------------------------------------------------------------------------
 
 /**
  * Multi-price purchase options covering every card variant the purchase page

@@ -41,10 +41,8 @@ pub struct AddPolicyRequest {
     pub action: String,
 }
 
-/// Role lookup scoped to the admin session's realm (permissions.md §4.2:
-/// admin endpoints take no realm path segment, and cross-realm resources 404
-/// rather than 403, so a scoped miss is indistinguishable from a missing
-/// role — no id oracle).
+/// Role lookup scoped to the admin session's realm (permissions.md §4.2):
+/// cross-realm resources 404 rather than 403, so a scoped miss reads as missing.
 async fn role_in_realm_or_404(
     db: &sea_orm::DatabaseConnection,
     role_id: Uuid,
@@ -88,14 +86,10 @@ pub async fn get_role_policies(
     admin.require_permission(&state, "policies", "view").await?;
     let realm_id = admin.realm_id().to_string();
 
-    // The realm is pinned by the admin session (permissions.md §4.2: admin
-    // endpoints take no realm path segment and cross-realm resources 404), so
-    // scope the role lookup to the caller's realm instead of loading the role
-    // globally and rejecting the mismatch afterwards — that 403/404 split
-    // leaked cross-realm role existence.
+    // Realm is pinned by the admin session (§4.2); scoped lookup instead of
+    // load-then-reject, whose 403/404 split leaked cross-realm role existence.
     role_in_realm_or_404(state.db.as_ref(), role_uuid, &realm_id).await?;
 
-    // Query role_policies
     let policies = role_policies::Entity::find()
         .filter(role_policies::Column::RoleId.eq(role_uuid))
         .all(state.db.as_ref())
@@ -144,7 +138,6 @@ pub async fn add_policy_to_role(
     Path(role_id): Path<Uuid>,
     axum::Json(request): axum::Json<AddPolicyRequest>,
 ) -> Result<ApiResult<PolicyResponse>, ApiError> {
-    // Validate request
     if let Err(errors) = request.validate() {
         return Err(ApiError::bad_request(format!(
             "Invalid request: {}",
@@ -160,13 +153,9 @@ pub async fn add_policy_to_role(
 
     let role = role_in_realm_or_404(state.db.as_ref(), role_id, &realm_id).await?;
 
-    // Security: wildcard policies are reserved for the platform; shared guard
-    // with the other policy-creation surfaces so the same names (including
-    // action-segment `All`/`*`) are rejected everywhere (currently inert —
-    // matches_policy is exact-match — but a future matcher change would
-    // otherwise make this a bypass). Kept ahead of the self-hold guard, as on
-    // the other policy-creation surfaces, so wildcard attempts fail on the
-    // pure check with its dedicated warn signal.
+    // Wildcard policies are reserved for the platform (shared guard; inert
+    // while matches_policy is exact-match). Kept ahead of the self-hold guard
+    // so wildcard attempts fail here with the dedicated warn signal.
     if crate::admin::middleware::is_reserved_wildcard(&request.resource, &request.action) {
         tracing::warn!(
             role_id = %role_id,
@@ -178,21 +167,10 @@ pub async fn add_policy_to_role(
         return Err(ApiError::forbidden("Cannot create privileged policies"));
     }
 
-    // Security: a delegated policies.manage holder must not attach a
-    // permission they do not hold themselves to any role — otherwise a
-    // sub-admin could grant e.g. ("users","manage") to the builtin "user"
-    // role and escalate every account in the realm. Mirrors the guard on
-    // direct user-permission assignment.
-    //
-    // Exemption: the builtin organization tiers. Their vocabularies are the
-    // app-scoped authorization words (org checks only — builtin roles are
-    // not assignable as flat roles), and realm admins necessarily do not
-    // hold app resource names, so without this exemption no tier could ever
-    // be configured through the console.
-    //
-    // Exemption: custom (non-builtin-platform) permissions skip self-hold
-    // when the caller holds permissions.manage (permissions.md §4.1) — the
-    // same shared guard as the role-definition and direct-grant surfaces.
+    // A delegated policies.manage holder must not attach a permission they don't
+    // hold (else a sub-admin escalates every account in the realm). Exemptions:
+    // builtin org tiers (their app-scoped vocabularies can never be self-held by
+    // a realm admin) and custom permissions under permissions.manage (§4.1).
     let is_builtin_org_tier = role.is_builtin
         && herald_core::domain::organization::BUILTIN_ORG_TIERS.contains(&role.name.as_str());
     if !is_builtin_org_tier {
@@ -205,11 +183,10 @@ pub async fn add_policy_to_role(
         .await?;
     }
 
-    // Create new policy
     let policy = role_policies::ActiveModel {
         id: ActiveValue::Set(Uuid::now_v7()),
         realm_id: ActiveValue::Set(realm_id.clone()),
-        role_id: ActiveValue::Set(role_id), // Use the parsed UUID
+        role_id: ActiveValue::Set(role_id),
         resource: ActiveValue::Set(request.resource),
         action: ActiveValue::Set(request.action),
         created_at: ActiveValue::Set(chrono::Utc::now().into()),
@@ -229,7 +206,6 @@ pub async fn add_policy_to_role(
         ApiError::internal("Failed to add policy")
     })?;
 
-    // Invalidate role policy cache
     let _ = state
         .permission_checker
         .invalidate_role_policy_cache(&realm_id, &role_id.to_string())
@@ -278,8 +254,7 @@ pub async fn remove_policy_from_role(
         .require_permission(&state, "policies", "manage")
         .await?;
 
-    // Scope the policy lookup to the admin session's realm (permissions.md
-    // §4.2: cross-realm resources 404 rather than 403).
+    // Scoped to the admin session's realm (§4.2: cross-realm resources 404).
     let policy = role_policies::Entity::find()
         .filter(role_policies::Column::Id.eq(policy_id))
         .filter(role_policies::Column::RealmId.eq(admin.realm_id()))
@@ -297,10 +272,9 @@ pub async fn remove_policy_from_role(
         .ok_or_else(|| ApiError::not_found("Policy not found"))?;
     let realm_id = policy.realm_id.clone();
 
-    // The policy must actually be attached to the path role: otherwise a
-    // caller could delete a realm-mate role's policy while the cache
-    // invalidation below targets the unverified path roleId — the affected
-    // role would keep serving the removed permission from cache until TTL.
+    // The policy must be attached to the path role, else the cache invalidation
+    // below targets an unverified roleId and the affected role keeps serving
+    // the removed permission from cache until TTL.
     if policy.role_id != role_id {
         return Err(ApiError::not_found("Policy not found"));
     }
@@ -325,7 +299,6 @@ pub async fn remove_policy_from_role(
         return Err(ApiError::not_found("Policy not found"));
     }
 
-    // Invalidate role policy cache
     invalidate_role_policy_cache(&state, &realm_id, &role_id).await;
 
     tracing::info!(
@@ -350,9 +323,6 @@ pub fn router() -> axum::Router<AppState> {
         )
 }
 
-/// Invalidate role policy cache after policy changes
-///
-/// This helper function reduces nesting by extracting the cache invalidation logic
 async fn invalidate_role_policy_cache(state: &AppState, realm_id: &str, role_id: &Uuid) {
     let _ = state
         .permission_checker

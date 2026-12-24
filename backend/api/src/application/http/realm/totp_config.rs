@@ -1,5 +1,3 @@
-// Realm TOTP configuration handlers
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -24,10 +22,6 @@ use herald_core::domain::user_totp::{RealmTotpConfigRepository, RealmTotpStatist
 use herald_core::infrastructure::user_totp::PostgresRealmTotpConfigRepository;
 
 pub use crate::application::http::server::api_entities::ErrorResponse;
-
-// ============================================================================
-// Update Realm TOTP Configuration
-// ============================================================================
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -81,10 +75,8 @@ pub async fn handle_update_realm_totp_config(
         .require_permission(&state, "settings", "manage")
         .await?;
 
-    // Use RealmConfigService to store TOTP configuration
     let service = state.service.realm_config_service();
 
-    // Store TOTP config as a single JSON object in config_value
     let totp_config = serde_json::json!({
         "enabled": req.enabled,
         "force_enabled": req.force_enabled
@@ -95,8 +87,8 @@ pub async fn handle_update_realm_totp_config(
         config_key: "settings".to_string(),
         config_value: totp_config.to_string(),
         is_secret: Some(false),
-        enabled: Some(true), // Config entry itself is enabled
-        metadata: None,      // No additional metadata needed
+        enabled: Some(true),
+        metadata: None,
     };
 
     let config = service
@@ -118,9 +110,7 @@ pub async fn handle_update_realm_totp_config(
             }
         })?;
 
-    // Audit TOTP policy change (mirrors the passkey config audit rule: admin
-    // MFA-policy changes are "关键配置变更" per the audit PRD). Best-effort: an
-    // audit failure must not fail the already-succeeded config write.
+    // Best-effort audit: must not fail the already-succeeded config write.
     let target_name = match state
         .service
         .realm_service()
@@ -166,10 +156,6 @@ pub async fn handle_update_realm_totp_config(
         updated_at: config.updated_at.to_rfc3339(),
     }))
 }
-
-// ============================================================================
-// Get Realm TOTP Configuration and Statistics
-// ============================================================================
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -227,7 +213,6 @@ pub async fn handle_get_realm_totp_config(
     let admin = AdminIdentity::require_in_realm(identity, &realm_id, "realm TOTP configuration")?;
     admin.require_permission(&state, "settings", "view").await?;
 
-    // Use RealmConfigService to get TOTP configuration
     let service = state.service.realm_config_service();
 
     let config_entry = service
@@ -251,9 +236,7 @@ pub async fn handle_get_realm_totp_config(
             }
         })?;
 
-    // Parse TOTP config from JSON in config_value, or use defaults if not exists
     let (enabled, force_enabled) = if let Some(entry) = config_entry {
-        // Parse JSON from config_value
         match serde_json::from_str::<serde_json::Value>(&entry.config_value) {
             Ok(config) => {
                 let enabled = config
@@ -275,7 +258,6 @@ pub async fn handle_get_realm_totp_config(
         (false, false)
     };
 
-    // Get statistics using the existing repository (statistics are TOTP-specific)
     let repo = PostgresRealmTotpConfigRepository::new(state.db.clone());
     let statistics = repo
         .get_realm_totp_statistics(&realm_id)

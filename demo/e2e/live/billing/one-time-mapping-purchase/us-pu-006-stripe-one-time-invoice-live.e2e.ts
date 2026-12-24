@@ -1,29 +1,6 @@
-/**
- * Live Stripe One-Time Payment Invoice Verification Test
- *
- * Related User Stories: US-PU-006, US-IF-004
- * Coverage: partial; one-time Stripe checkout creates external invoice with correct fields,
- *   external invoice field coverage + provider filter (US-IF-004).
- * Not Covered: points fulfillment, webhook compensation, refund, idempotency, failure/expiry, or audit outcomes.
- * Live Dependency: real Stripe test credentials + one-time product
- * Manual Step: no
- * Run Command:
- *   cd demo
- *   npx playwright test e2e/live/billing/one-time-mapping-purchase/us-pu-006-stripe-one-time-invoice-live.e2e.ts --project=demo-fast --headed
- * Skip/Fail Policy:
- *   Fails loud when required Stripe one-time credentials are absent.
- *
- * Prerequisites:
- *   - STRIPE_PUBLISHABLE_KEY, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
- *     STRIPE_ONETIME_PRODUCT_ID set in demo/.env.demo
- *   - Demo seed data loaded (admin realm, admin@cas.com user)
- *   - backend/config.demo.toml [frontend].url must point to a publicly
- *     reachable address (e.g. an ngrok tunnel) so Stripe can deliver
- *     webhook callbacks during checkout
- *
- * Fixed test identifiers:
- *   - Entitlement Key: herald-live-stripe-onetime-entitlement
- */
+// US-PU-006 / US-IF-004: one-time Stripe checkout creates an external invoice with correct
+// fields. Requires real Stripe one-time credentials in .env.demo and a publicly reachable
+// [frontend].url (ngrok) for webhook callbacks. Fails loud when credentials are absent.
 
 import { type APIRequestContext } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
@@ -39,8 +16,6 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
 const ENTITLEMENT_KEY = 'herald-live-stripe-onetime-entitlement'
 
-// This file drives checkout.stripe.com — honor DEMO_BROWSER_PROXY like the
-// Creem live files do (no-op when the env var is unset).
 applyHostedCheckoutBrowserProxy(test)
 
 /**
@@ -91,14 +66,11 @@ async function waitForStripeInvoice(
 }
 
 test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoice verification', () => {
-  // Real hosted checkout: iframe hydration + fills + payment + webhook polls
-  // exceed the default 120s per-test budget.
+  // Real hosted checkout + webhook polls exceed the default 120s budget
   test.describe.configure({ timeout: 300_000 })
 
-  // One admin bearer context per test: built in beforeEach, reused by the
-  // test body and afterEach cleanup (token lifetime far exceeds one test),
-  // disposed in afterEach. createAdminBearerContext performs a full UI login
-  // per call — building it three times per test wasted seconds on every run.
+  // One admin bearer context per test (full UI login per call is expensive); reused by the
+  // test body and afterEach cleanup, disposed in afterEach
   let adminRequest: APIRequestContext | null = null
 
   test.beforeEach(async ({ page, demoLogger }) => {
@@ -119,7 +91,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoi
     })
     demoLogger.testCode.log('[Live] ✓ Stripe config seeded + admin login')
 
-    // Cleanup stale entitlement mappings from previous runs
     try {
       const mappingsResp = await seedRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings`,
@@ -171,18 +142,15 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoi
     let attemptId: string
     let mappingId: string
 
-    // Reuse the context built in beforeEach (see the adminRequest note above).
     const apiRequest = adminRequest!
 
     await test.step('Given a one-time entitlement mapping is configured', async () => {
-      // Sync provider products to pull real one-time product from Stripe
       const syncResp = await apiRequest.post(
         `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
-      // Find the one-time product mapping by matching the configured onetimeProductId
       const mappingsResp = await apiRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
@@ -214,8 +182,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoi
     })
 
     await test.step('When creating a one-time checkout session and completing payment', async () => {
-      // Real purchase entry point: POST /api/bill/purchase/payment-attempts.
-      // The create call returns the attempt id directly, so no list lookup is needed.
       const resp = await apiRequest.post(
         `${BASE_URL}/api/bill/purchase/payment-attempts`,
         {
@@ -242,7 +208,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoi
       await waitForStripePaymentIframe(page)
       await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      // Fill test card and submit inside the Stripe hosted checkout iframe.
       await fillStripeCardAndSubmit(page)
 
       await page.screenshot({ path: 'test-results/stripe-onetime-checkout-filled.png' })
@@ -258,7 +223,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Stripe one-time invoi
 
       await page.screenshot({ path: 'test-results/stripe-onetime-redirect.png' })
 
-      // attemptId was returned by the payment-attempts create call above.
       const fulfillResult = await fulfillPayment(apiRequest, REALM_ID, attemptId)
       expect(fulfillResult.success, `Fulfillment failed: ${fulfillResult.error}`).toBeTruthy()
       demoLogger.testCode.log(`[Live] ✓ fulfillment result: ${JSON.stringify(fulfillResult)}`)

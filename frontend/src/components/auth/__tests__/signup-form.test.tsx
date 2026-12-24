@@ -6,9 +6,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { SignupForm } from '../signup-form'
 
-// The signup success path delegates to `completeSignup`, which performs real
-// auth-data fetches. Mock the module so the test asserts the form's contract
-// (body shape + onSuccess handoff) without those side effects.
+// completeSignup mocked: the test asserts the form's contract without real auth-data fetches.
 vi.mock('@/lib/auth-utils', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth-utils')>('@/lib/auth-utils')
   return {
@@ -19,16 +17,14 @@ vi.mock('@/lib/auth-utils', async () => {
   }
 })
 
-// Turnstile widget is a third-party script; stub it so its render is observable.
+// Third-party Turnstile script stubbed so its render is observable.
 vi.mock('@marsidev/react-turnstile', () => ({
   Turnstile: vi.fn(() => <div data-testid="turnstile-mock" />),
 }))
 
 import { completeSignup } from '@/lib/auth-utils'
 
-// The signup POST's success body, shared by the default handler and the
-// request-capturing overrides below (one copy so a response-shape change
-// cannot leave the fixtures diverging).
+// Shared success body so a response-shape change cannot leave fixtures diverging.
 const SIGNUP_OK_BODY = {
   accessToken: 'at-new',
   refreshToken: 'rt-new',
@@ -48,9 +44,8 @@ function createWrapper() {
   }
 }
 
-// Self-service signup is an admin-realm-only entry: every API call is fixed to
-// `realmId='admin'` regardless of where the page is mounted. These tests assert
-// that contract (DEC-001) plus the Turnstile binding to admin-web-console.
+// Admin-realm-only entry: every call is fixed to realmId='admin' (DEC-001), Turnstile
+// binds to admin-web-console.
 describe('SignupForm', () => {
   const mockOnSuccess = vi.fn()
 
@@ -58,12 +53,10 @@ describe('SignupForm', () => {
     mockOnSuccess.mockClear()
     vi.mocked(completeSignup).mockClear()
     server.use(
-      // Turnstile status is a GET; default disabled so the widget stays hidden.
       http.get('/api/auth/:realmId/turnstile/status', () =>
         HttpResponse.json({ enabled: false, siteKey: null })
       ),
-      // Signup status: default enabled with email verification OFF, so the
-      // verification-code step stays hidden unless a test overrides it.
+      // Default: signup enabled, email verification OFF so the code step stays hidden.
       http.get('/api/auth/:realmId/signup/status', () =>
         HttpResponse.json({ enabled: true, emailVerificationRequired: false })
       ),
@@ -98,7 +91,7 @@ describe('SignupForm', () => {
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('signup-submit-button'))
 
-    // DEC-001: the call targets the admin realm only.
+    // DEC-001: targets the admin realm only.
     await waitFor(() => {
       expect(completeSignup).toHaveBeenCalledWith(
         'new-realm-123',
@@ -106,11 +99,10 @@ describe('SignupForm', () => {
         'admin-web-console'
       )
     })
-    // The new realm's id + safe redirect path are handed to the page.
     await waitFor(() => {
       expect(mockOnSuccess).toHaveBeenCalledWith('/manage', 'new-realm-123')
     })
-    // Empty optional fields are normalized to null on the wire.
+    // Empty optional fields normalize to null on the wire.
     expect(observedBody).toMatchObject({
       realmName: 'New Realm',
       realmSlug: null,
@@ -191,15 +183,12 @@ describe('SignupForm', () => {
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('signup-submit-button'))
 
-    // Once the flow completed, the status query had long resolved false —
-    // so the absence of the code UI here is the flag's doing, not loading.
     await waitFor(() => {
       expect(mockOnSuccess).toHaveBeenCalled()
     })
     expect(screen.queryByTestId('signup-email-code-input')).not.toBeInTheDocument()
     expect(screen.queryByTestId('signup-send-email-code-button')).not.toBeInTheDocument()
-    // The optional code field is normalized to null, matching realmSlug and
-    // turnstileToken (backend Option treats null as absent).
+    // Optional code field normalizes to null (backend Option treats null as absent).
     expect(observedBody?.emailVerificationCode).toBeNull()
   })
 
@@ -218,15 +207,13 @@ describe('SignupForm', () => {
     )
 
     const { user } = await renderForm()
-    // The verification step appears once the status resolves.
     expect(await screen.findByTestId('signup-email-code-input')).toBeInTheDocument()
     expect(screen.getByTestId('signup-send-email-code-button')).toBeInTheDocument()
 
     await fillRequiredFields(user)
     await user.click(screen.getByTestId('signup-submit-button'))
 
-    // Schema-level required-when-flag: the validation error surfaces and the
-    // signup POST never fires without the code.
+    // Required-when-flag: no signup POST without the code.
     expect(await screen.findByText(/6-digit code/i)).toBeInTheDocument()
     expect(signupCalls).toBe(0)
 
@@ -256,8 +243,7 @@ describe('SignupForm', () => {
     const { user } = await renderForm()
     const sendButton = await screen.findByTestId('signup-send-email-code-button')
 
-    // The send button targets the typed mailbox: disabled until the email
-    // passes basic validation, then a click posts the address.
+    // Send button gated on basic email validation of the typed mailbox.
     expect(sendButton).toBeDisabled()
     await fillRequiredFields(user)
     expect(sendButton).toBeEnabled()
@@ -266,8 +252,7 @@ describe('SignupForm', () => {
     await waitFor(() => {
       expect(observedCodeBody).toEqual({ email: 'admin@example.com' })
     })
-    // Countdown is active after the successful send: the button is disabled
-    // and shows the remaining seconds instead of the send label.
+    // Countdown after send: button disabled with remaining seconds.
     await waitFor(() => {
       expect(sendButton).toBeDisabled()
     })

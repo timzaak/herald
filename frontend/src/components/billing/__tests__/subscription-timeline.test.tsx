@@ -42,11 +42,9 @@ describe('SubscriptionTimeline - Event Rendering', () => {
     render(<SubscriptionTimeline events={mockEvents} />)
 
     const eventContainer = screen.getByTestId('timeline-event-0')
-    // Verify i18n template parts rendered
     expect(within(eventContainer).getByText(/plan changed from/i)).toBeInTheDocument()
     expect(within(eventContainer).getByText(/basic-plan/)).toBeInTheDocument()
     expect(within(eventContainer).getByText(/pro-plan/)).toBeInTheDocument()
-    // Verify plan names are in styled spans (font-medium)
     const basicPlanEl = within(eventContainer).getByText(/basic-plan/)
     expect(basicPlanEl.className).toContain('font-medium')
     const proPlanEl = within(eventContainer).getByText(/pro-plan/)
@@ -131,7 +129,6 @@ describe('SubscriptionTimeline - Event Detail Dialog', () => {
     const viewButton = screen.getByTestId('view-event-details-0')
     await userEvent.click(viewButton)
 
-    // Check that dialog contains event ID using a function matcher
     expect(
       screen.getByText((content, element) => {
         return content.includes('evt-1') && element?.tagName.toLowerCase() === 'p'
@@ -145,9 +142,7 @@ describe('SubscriptionTimeline - Event Detail Dialog', () => {
     const viewButton = screen.getByTestId('view-event-details-0')
     await userEvent.click(viewButton)
 
-    // Check that dialog contains previous state section
     expect(screen.getByText(/previous state/i)).toBeInTheDocument()
-    // Check that status and entitlement are mentioned (using getAllByText since there are multiple)
     expect(screen.getAllByText('Status:').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Entitlement:').length).toBeGreaterThan(0)
     expect(screen.getAllByText('basic-plan').length).toBeGreaterThan(0)
@@ -159,9 +154,7 @@ describe('SubscriptionTimeline - Event Detail Dialog', () => {
     const viewButton = screen.getByTestId('view-event-details-0')
     await userEvent.click(viewButton)
 
-    // Check that dialog contains new state section
     expect(screen.getByText(/new state/i)).toBeInTheDocument()
-    // Check that status and entitlement are mentioned (using getAllByText since there are multiple)
     expect(screen.getAllByText('Status:').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Entitlement:').length).toBeGreaterThan(0)
     expect(screen.getAllByText('pro-plan').length).toBeGreaterThan(0)

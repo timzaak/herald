@@ -25,12 +25,6 @@ interface TransactionFiltersProps {
   onChange: (filters: TransactionFiltersType) => void
   onClear: () => void
   clientApps?: Array<{ id: string; name: string }>
-  /**
-   * Credit Bucket option source for the Bucket Select. When
-   * provided, the Select renders; user-facing callers pass `useEnabledBuckets`
-   * output, admin callers pass `useBuckets` output (incl. disabled). Each
-   * option only needs the fields `BucketOption` exposes.
-   */
   buckets?: Array<{ id: string; name: string; enabled: boolean }>
   admin?: boolean
   loading?: boolean

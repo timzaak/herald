@@ -37,8 +37,7 @@ const expandSteps: ConsoleTourStep[] = [
   },
 ]
 
-// Anchors live in the real DOM (querySelector is the resolution mechanism the
-// component uses), so mount them manually and clean up after each test.
+// Anchors live in the real DOM (querySelector is the resolution mechanism); clean up after each test.
 const mountedAnchors: HTMLElement[] = []
 function mountAnchor(testId: string): HTMLElement {
   const el = document.createElement('div')
@@ -48,10 +47,7 @@ function mountAnchor(testId: string): HTMLElement {
   return el
 }
 
-// Mounts the Transactions group the way the sidebar ships it: a collapsed
-// header (aria-expanded="false") whose submenu — with the child anchor
-// inside — joins the DOM on the first header click and detaches on the next,
-// toggling like the real openMenus state.
+// Mimics the sidebar: collapsed header whose submenu joins the DOM on first click and detaches on the next.
 function mountCollapsedTransactionsGroup(): HTMLElement {
   const header = mountAnchor('sidebar-menu-transactions')
   header.setAttribute('aria-expanded', 'false')
@@ -68,12 +64,8 @@ function mountCollapsedTransactionsGroup(): HTMLElement {
   return header
 }
 
-// Anchors mount after the tour does — data-gated dashboard sections, or
-// sidebar children revealed by the group auto-expand — so the tour must
-// await late anchors within its budget and only then fall back to dropping
-// the still-missing steps; teardowns the component itself initiates
-// (unmount, route change, StrictMode remount) must never report the run as
-// finished.
+// Late anchors must be awaited within budget before dropping steps; component-initiated
+// teardowns (unmount, route change, StrictMode remount) must never report finished.
 describe('ConsoleTour anchor waiting and lifecycle', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -93,13 +85,13 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
     mountAnchor('anchor-c')
     render(<ConsoleTour steps={steps} pathname="/manage" onFinish={onFinish} onCancel={vi.fn()} />)
 
-    // Missing anchor-b: keep waiting, don't drive a truncated tour.
+    // Keep waiting: don't drive a truncated tour.
     act(() => {
       vi.advanceTimersByTime(600)
     })
     expect(driverMocks.drive).not.toHaveBeenCalled()
 
-    // The skeleton resolves: the step must join the tour, not be dropped.
+    // The step must join the tour, not be dropped.
     mountAnchor('anchor-b')
     act(() => {
       vi.advanceTimersByTime(150)
@@ -145,12 +137,8 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
     expect(onFinish).toHaveBeenCalledTimes(1)
   })
 
-  // Selling-point steps anchor sidebar children that only render while their
-  // group is expanded, and the sidebar ships those groups collapsed. Uses the
-  // Transactions group: jsdom's selector engine fails to match attribute
-  // values containing "&" (the Products & Payments group), though real
-  // browsers match them fine — that group's expansion is exercised by the
-  // e2e demo in Chromium.
+  // Uses the Transactions group: jsdom can't match attribute values containing "&"
+  // (Products & Payments); that group's expansion is exercised by the Chromium e2e demo.
   it('GIVEN a step anchors inside a collapsed sidebar group WHEN the tour starts THEN the group header is clicked open and the revealed step joins the tour', () => {
     mountCollapsedTransactionsGroup()
     mountAnchor('sidebar-menu-dashboard')
@@ -159,8 +147,6 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
       <ConsoleTour steps={expandSteps} pathname="/manage" onFinish={vi.fn()} onCancel={vi.fn()} />
     )
 
-    // The opening click reveals the child before the availability check, so
-    // the tour drives immediately with both steps.
     expect(driverMocks.drive).toHaveBeenCalledTimes(1)
     const config = driverMocks.configs[0] as { steps: Array<{ element: string }> }
     expect(config.steps.map((step) => step.element)).toEqual([
@@ -180,9 +166,7 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
       </StrictMode>
     )
 
-    // A second setup click would collapse the group before the anchor poll
-    // ever resolves it, silently degrading the tour — the expansion must be
-    // once per component lifetime, not once per effect run.
+    // A second setup click would collapse the group before the poll resolves — expansion is once per lifetime.
     expect(clickSpy).toHaveBeenCalledTimes(1)
     expect(driverMocks.drive).toHaveBeenCalledTimes(2)
     const config = driverMocks.configs[1] as { steps: Array<{ element: string }> }
@@ -202,8 +186,7 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
       <ConsoleTour steps={expandSteps} pathname="/manage" onFinish={vi.fn()} onCancel={vi.fn()} />
     )
 
-    // Toggling an open group would collapse it and take other steps' anchors
-    // with it, so an open group must never be clicked.
+    // Toggling an open group would collapse it, taking other steps' anchors with it.
     expect(clickSpy).not.toHaveBeenCalled()
     act(() => {
       vi.advanceTimersByTime(3000)
@@ -252,8 +235,7 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
     unmount()
     expect(driverMocks.destroy).toHaveBeenCalledTimes(1)
 
-    // A late teardown callback (the real destroy() fires onDestroyed) must
-    // not re-report completion.
+    // A late teardown callback (real destroy() fires onDestroyed) must not re-report completion.
     act(() => {
       config.onDestroyed()
     })
@@ -276,7 +258,7 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
     expect(onFinish).not.toHaveBeenCalled()
 
-    // Unmount after the cancellation must not destroy a second time.
+    // Unmount after cancellation must not destroy a second time.
     unmount()
     expect(driverMocks.destroy).toHaveBeenCalledTimes(1)
   })
@@ -290,14 +272,12 @@ describe('ConsoleTour anchor waiting and lifecycle', () => {
       </StrictMode>
     )
 
-    // setup → cleanup → setup: two driver instances, one destroy from the
-    // aborted first setup — and no finish reported for it.
+    // setup → cleanup → setup: one destroy from the aborted first setup, no finish for it.
     expect(driverMocks.configs).toHaveLength(2)
     expect(driverMocks.drive).toHaveBeenCalledTimes(2)
     expect(driverMocks.destroy).toHaveBeenCalledTimes(1)
     expect(onFinish).not.toHaveBeenCalled()
 
-    // The surviving run finishes normally.
     const config = driverMocks.configs[1] as { onDestroyed: () => void }
     act(() => {
       config.onDestroyed()

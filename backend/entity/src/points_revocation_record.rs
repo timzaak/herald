@@ -1,7 +1,3 @@
-//! `SeaORM` Entity for points_revocation_records table
-//!
-//! This table tracks all points revocation operations (refunds, expirations, cancellations).
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +9,6 @@ pub struct Model {
     pub ledger_id: Uuid,
     pub user_id: Uuid,
     pub realm_id: String,
-
-    // 回收详情
     pub revocation_type: String, // "refund_revoke" | "expire_revoke" | "cancel_revoke"
     pub revoked_amount: i64,
     pub reason: String,

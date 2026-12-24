@@ -218,11 +218,9 @@ async fn external_sync_invoice_exists(
     payment_attempt_id: Option<Uuid>,
     subscription_id: Option<Uuid>,
 ) -> Result<bool, ApiError> {
-    // Both attributions are checked — no first-key short-circuit (audit
-    // run-1: first-key-short-circuit): a webhook-written external invoice sits
-    // on the subscription key with a NULL attempt, so a two-id apply that
-    // carries only the attempt key in the old first branch would slip past
-    // the duplicate guard. NULL binds never match.
+    // Both attributions are checked — no first-key short-circuit: a webhook
+    // external invoice sits on the subscription key with a NULL attempt, so a
+    // single-key guard would miss the duplicate. NULL binds never match.
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM invoice
              WHERE realm_id = $1 AND source = 'external_sync'
@@ -246,10 +244,9 @@ async fn validate_invoice_creation_policy(
     payment_attempt_id: Option<Uuid>,
     subscription_id: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    // Provider routing considers BOTH attached resources (audit run-1:
-    // first-key-short-circuit): a two-id apply must not mask a Stripe
-    // subscription by attaching an owned non-Stripe payment attempt, nor
-    // smuggle a Creem/MoR resource past the guard through the other key.
+    // Provider routing considers BOTH attached resources: a two-id apply must
+    // not mask a Stripe subscription via the other key, nor smuggle a MoR
+    // resource past the guard.
     let attempt_provider: Option<String> = if let Some(pa_id) = payment_attempt_id {
         sqlx::query_scalar(
             "SELECT payment_provider FROM payment_attempts WHERE id = $1 AND realm_id = $2",
@@ -293,13 +290,9 @@ async fn validate_invoice_creation_policy(
     let policy_config = get_invoice_policy(state, realm_id).await?;
     validate_invoice_policy_allows_creation(&policy_config)?;
 
-    // Keep the write path consistent with the eligibility read path
-    // (invoice.md §4.1 behavior matrix / `determine_invoice_apply_route`):
-    // under provider_first a Stripe resource's invoices arrive via webhook
-    // (external_provider verdict), and a resource that already carries an
-    // externally-synced invoice must not get a duplicate manual one. A
-    // provider whose external-invoice capability is switched OFF degrades to
-    // manual fallback and stays writable (§4.3).
+    // Mirrors the eligibility read path (invoice.md §4.1): provider_first
+    // verdicts arrive via webhook and must not get a duplicate manual invoice;
+    // capability-OFF degrades to manual fallback (§4.3).
     if policy_config.policy == "provider_first"
         && (attempt_provider.as_deref() == Some("stripe")
             || subscription_provider.as_deref() == Some("stripe"))
@@ -701,23 +694,12 @@ pub async fn list_attribution_anomalies(
         .map(summary_to_response)
         .collect();
 
-    // Shapes covered:
-    //   - renewal AND one-time: target_type = 'entitlement_mapping', status = 'Succeeded'
-    // (The renewal writer uses target_type = 'entitlement_mapping' too — migration
-    // 20260609 restricts payment_attempts.target_type to that single value and
-    // deletes any legacy 'subscription_entitlement' rows. Checkout attempts
-    // start as Pending; only Succeeded rows can be "missing an invoice". The
-    // amount>0 CHECK on payment_attempts makes the renewal 0-yuan-cycle skip
-    // explicit at the write side, so no extra filter here.)
-    //
-    // `subscription_id` is intentionally NULL here: `payment_attempts` has no
-    // such column (target_id is the entitlement-mapping id, not a subscription).
-    // The admin investigates via `payment_attempt_id` + `provider`; a real
-    // subscription link, when recoverable, lives on the invoice side. Surfacing
-    // NULL is more honest than a fragile provider_reference parse.
-    //
-    // Anti-join via NOT EXISTS keeps the query index-friendly and avoids
-    // duplicating attempt rows when multiple invoices exist.
+    // Renewal and one-time attempts (target_type = 'entitlement_mapping',
+    // status = 'Succeeded' — the only value since migration 20260609; checkout
+    // attempts start Pending, and the amount>0 CHECK already excludes the
+    // 0-yuan cycle at write time). `subscription_id` is NULL because
+    // payment_attempts has no such column; the admin investigates via
+    // payment_attempt_id + provider. NOT EXISTS keeps the anti-join index-friendly.
     let rows: Vec<PaymentWithoutInvoiceRow> = sqlx::query_as::<_, PaymentWithoutInvoiceRow>(
         r#"
         SELECT
@@ -751,7 +733,6 @@ pub async fn list_attribution_anomalies(
         .into_iter()
         .map(|r| PaymentWithoutInvoiceResponse {
             payment_attempt_id: r.payment_attempt_id,
-            // payment_attempts has no subscription_id column; see note above.
             subscription_id: None,
             provider: r.payment_provider,
             target_type: r.target_type,
@@ -845,7 +826,7 @@ pub async fn update_invoice(
     validate_optional_non_blank(request.billing_tax_id.as_deref(), "billing_tax_id")?;
     validate_optional_non_blank(request.seller_tax_id.as_deref(), "seller_tax_id")?;
 
-    // Provider readonly guard: only manual invoices can be updated
+    // Provider readonly guard: only manual invoices
     {
         let detail = load_detail(&state, &realm_id, invoice_id).await?;
         validate_external_invoice_readonly(detail.invoice.provider)?;
@@ -929,7 +910,7 @@ pub async fn issue_invoice(
 
     let detail = load_detail(&state, &realm_id, invoice_id).await?;
 
-    // Provider readonly guard: only manual invoices can be issued
+    // Provider readonly guard: only manual invoices
     validate_external_invoice_readonly(detail.invoice.provider)?;
 
     validate_status_transition(
@@ -942,12 +923,10 @@ pub async fn issue_invoice(
         None,
     )?;
 
-    // Determine issue_date: use request override or default to today
     let issue_date = request
         .issue_date
         .unwrap_or(chrono::Utc::now().date_naive());
 
-    // Validate due_date >= issue_date
     if let Some(due) = detail.invoice.due_date
         && due < issue_date
     {
@@ -956,7 +935,6 @@ pub async fn issue_invoice(
         ));
     }
 
-    // Validate at least one of billing_email or billing_phone is non-empty
     let has_email = detail
         .invoice
         .billing_email
@@ -1027,14 +1005,12 @@ pub async fn void_invoice(
 
     let detail = load_detail(&state, &realm_id, invoice_id).await?;
 
-    // Provider readonly guard: only manual invoices can be voided
+    // Provider readonly guard: only manual invoices
     validate_external_invoice_readonly(detail.invoice.provider)?;
 
-    // Active Credit Note guard: an invoice cannot be voided while it has any
-    // active refund credit note. Voided notes are non-blocking (audit-only).
-    // This guard runs before status-transition validation so that the dedicated
-    // 409 message is reachable for `paid` invoices (which are otherwise terminal),
-    // and so that a `paid` invoice with only voided notes can still be voided.
+    // Cannot void while an active refund credit note exists (voided notes are
+    // audit-only). Runs before status-transition validation so the dedicated
+    // 409 is reachable for `paid` invoices.
     let credit_notes = state
         .credit_note_repository
         .find_by_invoice_id(&realm_id, invoice_id)
@@ -1048,10 +1024,7 @@ pub async fn void_invoice(
         ));
     }
 
-    // Status-transition validation. A paid manual invoice normally remains
-    // terminal, but a paid invoice that only has historical voided credit notes
-    // is allowed to be voided: those notes are audit-only and have already been
-    // reversed out of refunded/remaining totals.
+    // A paid invoice with only voided (audit-only, already reversed) notes may still void.
     let has_voided_note = credit_notes
         .iter()
         .any(|note| note.status == CreditNoteStatus::Voided);
@@ -1125,7 +1098,7 @@ pub async fn mark_paid(
 
     let detail = load_detail(&state, &realm_id, invoice_id).await?;
 
-    // Provider readonly guard: only manual invoices can be marked as paid
+    // Provider readonly guard: only manual invoices
     validate_external_invoice_readonly(detail.invoice.provider)?;
 
     validate_status_transition(
@@ -1200,21 +1173,19 @@ pub async fn create_credit_note(
 
     let detail = load_detail(&state, &realm_id, invoice_id).await?;
 
-    // Provider guard: refunds for non-manual providers are managed externally.
+    // Non-manual providers manage refunds externally.
     if detail.invoice.provider != InvoiceProvider::Manual {
         return Err(ApiError::forbidden(
             "Refunds for this provider are managed externally",
         ));
     }
 
-    // Status guard: only paid invoices support manual refund recording.
     if detail.invoice.status != InvoiceStatus::Paid {
         return Err(ApiError::bad_request(
             "Only paid invoices support refund recording",
         ));
     }
 
-    // Amount guard: refund must not exceed remaining payable.
     if request.amount > detail.invoice.amount_remaining {
         return Err(ApiError::bad_request(
             "Refund amount exceeds remaining payable",
@@ -1433,9 +1404,7 @@ pub async fn get_invoice_apply_eligibility(
         }
     };
 
-    // Note: we do NOT reuse `validate_resource_ownership` here because that
-    // helper returns 400 (bad_request) for not-found, but the spec requires 404
-    // for the eligibility endpoint. We mirror its SQL instead.
+    // Mirrors validate_resource_ownership's SQL but 404s (the spec requires 404 here).
     let owner_sql = format!(
         "SELECT user_id FROM {} WHERE id = $1 AND realm_id = $2",
         resource.table_name()
@@ -1474,7 +1443,6 @@ pub async fn get_invoice_apply_eligibility(
         }));
     }
 
-    // Mirrors the write-path SQL in `validate_invoice_creation_policy` exactly.
     let provider: Option<String> = match resource {
         OwnedResource::PaymentAttempt => sqlx::query_scalar(
             "SELECT payment_provider FROM payment_attempts WHERE id = $1 AND realm_id = $2",
@@ -1574,8 +1542,7 @@ pub async fn list_my_invoices(
         total: result.total,
         page: result.page,
         page_size: result.page_size,
-        // Regular users must not see the internal payment-attempt identifier
-        // (invoice.md §4.2) — the same trimming the detail endpoint applies.
+        // invoice.md §4.2: regular users never see payment_attempt_id.
         data: result
             .data
             .into_iter()
@@ -1663,9 +1630,7 @@ async fn get_my_invoice_for_user(
         .find_by_invoice_id(realm_id, invoice_id)
         .await?;
 
-    // Strip Stripe-internal identifiers and admin user IDs so regular users
-    // see only refund amount/currency/source, not external IDs or internal
-    // operator UUIDs.
+    // Regular users see only amount/currency/source, not external or operator IDs.
     let credit_notes = credit_notes
         .into_iter()
         .map(|mut cn| {
@@ -1676,9 +1641,7 @@ async fn get_my_invoice_for_user(
         .collect();
 
     let mut response = invoice_to_detail_response_with_credits(detail, credit_notes);
-    // Regular users must NOT receive the internal `payment_attempt_id`; only
-    // admin responses carry it. The summary `InvoiceResponse` used by
-    // list_my_invoices strips the same field at its own call site.
+    // payment_attempt_id is admin-only; list_my_invoices strips it separately.
     response.payment_attempt_id = None;
 
     Ok(Json(response))

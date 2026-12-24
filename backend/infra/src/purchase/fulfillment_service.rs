@@ -1,5 +1,3 @@
-// Purchase fulfillment service implementation
-
 use std::sync::Arc;
 
 use herald_domain::authorization::PermissionService;
@@ -86,8 +84,7 @@ where
         }
     }
 
-    /// Grant every role in `role_ids` to `user_id` as a payment-driven grant,
-    /// can re-process the attempt (it is NOT silently swallowed).
+    /// Re-processing the attempt is NOT silently swallowed.
     async fn grant_payment_roles(
         &self,
         realm_id: &str,
@@ -144,9 +141,8 @@ where
                         error = %e,
                         "Failed to grant payment role"
                     );
-                    // Grants so far are already committed; emit their events
-                    // before propagating, or a replay (AlreadyExists skip)
-                    // would strand them forever.
+                    // Emit committed grants' events before propagating, or a replay
+                    // (AlreadyExists skip) would strand them forever.
                     if !granted_events.is_empty() {
                         self.publisher
                             .emit(std::mem::take(&mut granted_events))
@@ -156,22 +152,16 @@ where
                 }
             }
         }
-        // Post-commit best-effort emit: Granted-only, so a replayed payment
-        // event (AlreadyExists) never produces a duplicate outbound event.
         if !granted_events.is_empty() {
             self.publisher.emit(granted_events).await;
         }
 
-        // Invalidate the user's cached roles/permissions so the newly granted
-        // role is visible to subsequent authorization checks.
         if let Err(e) = self
             .permission_service
             .invalidate_user_role_cache(realm_id, &user_id.to_string())
             .await
         {
-            // Cache invalidation is best-effort relative to the durable grant:
-            // the row is already committed, and the cache entry has a TTL, so a
-            // transient Redis failure must not roll back a successful payment.
+            // The grant row is committed and the cache has a TTL — transient Redis failure must not roll back the payment.
             tracing::warn!(
                 user_id = %user_id,
                 realm_id = %realm_id,
@@ -183,17 +173,9 @@ where
         Ok(())
     }
 
-    /// Execute the distribution rules captured on the payment attempt at
-    /// purchase creation, returning the multi-rule grant set. This is the single
-    /// shared first-fulfillment points path for every provider (Stripe / Creem /
-    /// IAP) and every purchase shape (topup / subscription-initial / non-renewing
-    /// initial) — there is no per-provider fork.
-    ///
-    /// The captured snapshot is frozen at attempt creation: a rule disabled after
-    /// capture still fires for this already-paid attempt. Replay of an
-    /// already-completed event returns the first-run
-    /// results without re-reading current rules (the executor's unique-key
-    /// serialization + completion record handle this).
+    /// Single shared first-fulfillment points path for every provider and
+    /// purchase shape — no per-provider fork. The captured snapshot is frozen
+    /// at attempt creation: a rule disabled after capture still fires.
     async fn execute_captured_payment_rules(
         &self,
         attempt: &PaymentAttempt,
@@ -202,9 +184,6 @@ where
         event_key: String,
         source_id: String,
     ) -> Result<Vec<PointsGrant>, CoreError> {
-        // Load the captured rule/bucket refs. An empty set is a valid
-        // zero-rule attempt: the executor still completes a zero-result event
-        // so a replay is idempotent, and we return an empty grant array.
         let refs = self
             .payment_attempt_repository
             .find_captured_rule_refs(&attempt.realm_id, attempt.id)
@@ -237,12 +216,8 @@ where
         ))
     }
 
-    /// Fold the executor's heterogeneous grant results into the flat
-    /// `PointsGrant` array carried by `FulfillmentResult`. Each entry surfaces
-    /// the rule id, target bucket, concrete result id (ledger / entitlement /
-    /// schedule), credit type and amount. Quota grants report `points = None`
-    /// (their value is a rolling window surfaced via the balance/quota APIs);
-    /// fixed and schedule first-period grants report the granted amount.
+    /// Quota grants report `points = None` (rolling window, surfaced via the
+    /// balance/quota APIs); fixed and schedule first-period grants report the amount.
     fn grant_results_to_points_grants(
         results: Vec<DistributionGrantResult>,
         trigger: DistributionTrigger,

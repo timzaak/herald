@@ -104,11 +104,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
             .await
             .map_err(db_err("create_org begin"))?;
 
-        // Lazy idempotent tier seed: the first organization created for a
-        // (realm, client_id) materializes the three built-in tier rows; the
-        // flat rbac_init path stays untouched. Empty vocabularies are the
-        // documented starting point — apps configure policies via the
-        // existing role-definition surface.
+        // Lazy idempotent tier seed on first organization for a (realm, client_id).
         for tier_name in BUILTIN_ORG_TIERS {
             sqlx::query(
                 r#"INSERT INTO roles (id, name, realm_id, client_id, is_builtin, description)
@@ -133,9 +129,7 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_err("owner tier resolve"))?
-        // The seed above only materializes a tier when the name is free; an
-        // app-defined role squatting on a builtin tier name must be rejected
-        // instead of silently adopted as the owner tier.
+        // A squatting app-defined role must be rejected, not adopted as the owner tier.
         .ok_or_else(|| {
             CoreError::Conflict(format!(
                 "role name '{ORG_TIER_OWNER}' is reserved for the built-in organization tier"
@@ -160,8 +154,6 @@ impl OrganizationRepository for PostgresOrganizationRepository {
         .map_err(db_err("organization insert"))?;
 
         let (org_row, created) = match inserted {
-            // Concurrent same-external_id create: the unique constraint ruled,
-            // the loser falls through to the replay path below.
             Some(row) => {
                 let created_org_id = row.0;
                 sqlx::query(
@@ -277,8 +269,6 @@ type UserOrgRow = (
     DateTime<Utc>,
 );
 
-/// Facts for the protection predicates plus the current tier name (audit
-/// trail), read under the organization row lock.
 struct LockedChangeFacts {
     org_owner_user_id: Uuid,
     current_role_id: Option<Uuid>,
@@ -296,10 +286,8 @@ impl LockedChangeFacts {
     }
 }
 
-/// Shared prologue of the transactional membership changes: serialize on the
-/// organization row (two concurrent demotions must not both pass the
-/// last-admin count), then read the target's current tier and the other
-/// admin-tier count the protection predicates judge against.
+/// Serialize on the organization row (two concurrent demotions must not both
+/// pass the last-admin count) before reading the judged counts.
 async fn load_change_facts(
     tx: &mut sqlx::PgConnection,
     org_id: Uuid,
@@ -312,8 +300,6 @@ async fn load_change_facts(
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_err("member change lock"))?;
-    // A concurrent org delete can remove the row between the scoped read
-    // and this lock; surface it as the same 404 the scoped read would give.
     let (locked_owner,) = locked_owner.ok_or(OrgError::NotFound)?;
 
     let current: Option<(Uuid, String)> = sqlx::query_as(
@@ -492,9 +478,6 @@ impl OrgMembershipRepository for PostgresOrgMembershipRepository {
         let owner_transferred = plan.target_role_id == plan.owner_tier_role_id
             && facts.org_owner_user_id != plan.user_id;
         if owner_transferred {
-            // Atomic ownership transfer: the new owner gains the owner tier,
-            // the previous owner lands on the admin fallback tier, and the
-            // organization's owner pointer flips — all under the row lock.
             sqlx::query(
                 "UPDATE org_memberships SET role_id = $1, updated_at = NOW() WHERE org_id = $2 AND user_id = $3",
             )
@@ -560,8 +543,6 @@ impl OrgMembershipRepository for PostgresOrgMembershipRepository {
 
         tx.commit().await.map_err(db_err("remove_member commit"))?;
 
-        // `evaluate_removal_protections` already rejects a missing membership
-        // (`MemberNotFound`), so this only re-shapes the verified value.
         let removed_role_id = facts.current_role_id.ok_or(OrgError::MemberNotFound)?;
 
         Ok(AppliedRemoval { removed_role_id })

@@ -1,10 +1,6 @@
 /**
- * herald-sdk — Herald official Node.js SDK (server-side).
- *
- * TypeScript counterpart of the Rust `herald-sdk` crate: an API-key client for
- * Herald's external API (permission checks with caching, subscriptions,
- * points, realms/users/client-apps). Zero runtime dependencies, Node 18+
- * native fetch. For browser end-user authentication use `herald-auth-web`.
+ * Herald official Node.js SDK (server-side): API-key client for the external
+ * API. Node 18+, zero runtime deps. For browsers use `herald-auth-web`.
  */
 
 export { HeraldClient } from './client'

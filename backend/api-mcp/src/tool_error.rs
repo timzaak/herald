@@ -1,12 +1,6 @@
-// Tool-level error semantics for the MCP surface.
-//
-// MCP distinguishes two failure modes: protocol errors (`Err(McpError)`,
-// rendered opaquely by clients) and tool-level errors (`Ok(CallToolResult)`
-// with `isError: true`, whose content the agent reads). Every business
-// failure a Herald tool can produce is agent-facing by design: the error
-// text must tell the agent what to do next (which permission to request,
-// which argument shape is wrong) without leaking internals (SQL, stack,
-// raw domain error strings — those go to tracing only).
+// MCP distinguishes protocol errors (`Err(McpError)`, rendered opaquely) from tool-level errors
+// (`Ok(CallToolResult)` with `isError: true`, content read by the agent). Business failures are
+// agent-facing by design: say what to do next, never leak internals (those go to tracing only).
 
 use http::request::Parts;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -73,8 +67,7 @@ Ask your realm administrator to grant a role with this permission."
         }
     }
 
-    /// Generic internal failure. The original error never reaches the agent;
-    /// callers log it via tracing before calling this.
+    /// The original error never reaches the agent; callers log it via tracing before calling this.
     pub fn internal() -> Self {
         ToolError {
             code: ToolErrorCode::InternalError,
@@ -90,8 +83,7 @@ Ask your realm administrator to grant a role with this permission."
         &self.message
     }
 
-    /// Tool-level error exit: HTTP stays 200, the agent reads
-    /// `"<code>: <agent-readable message>"` as isError content.
+    /// Tool-level exit: HTTP stays 200, the agent reads `"<code>: <message>"` as isError content.
     pub fn to_call_tool_result(self) -> CallToolResult {
         CallToolResult::error(vec![ContentBlock::text(format!(
             "{}: {}",
@@ -100,18 +92,9 @@ Ask your realm administrator to grant a role with this permission."
     }
 }
 
-/// Tool-layer permission gate for the admin-face tools — the ONLY RBAC
-/// defense on this surface. The caller is the OAuth-authenticated user
-/// (USER principal); skipping this call means unauthenticated-by-RBAC data
-/// access, and every admin tool must run it as its first business statement.
-/// The realm is taken from the credential, never from tool arguments.
-/// Self-face tools do NOT run this — their gate is the MCP scope checked in
-/// the transport preflight.
-///
-/// Mirrors api-ext `authz::require_principal_permission` (checker errors are
-/// treated as denial, never as allowance) but returns the agent-readable
-/// ToolError instead of an axum response, and avoids a feature-crate
-/// dependency on herald-api-ext.
+/// The ONLY RBAC defense on the admin-face tool surface: every admin tool must run this first;
+/// the realm comes from the credential, never from tool arguments. Self-face tools skip it
+/// (their gate is the MCP scope in the transport preflight). Checker errors are denial, never allowance.
 pub async fn ensure_permission(
     state: &AppState,
     identity: &Identity,
@@ -146,10 +129,8 @@ pub async fn ensure_permission(
     }
 }
 
-/// Recover the `Identity` that the protocol-level auth middleware inserted
-/// into the request extensions. Missing identity means the middleware
-/// contract was violated (endpoint mounted without auth) — a protocol-level
-/// internal error, never a client error.
+/// Recovers the middleware-inserted `Identity`; missing identity means the middleware contract
+/// was violated (mounted without auth) — a protocol-level internal error, never a client error.
 pub fn identity_from_parts(parts: &Parts) -> Result<Identity, rmcp::ErrorData> {
     parts.extensions.get::<Identity>().cloned().ok_or_else(|| {
         error!("MCP tool reached without an authenticated identity in request parts");
@@ -160,10 +141,8 @@ pub fn identity_from_parts(parts: &Parts) -> Result<Identity, rmcp::ErrorData> {
     })
 }
 
-/// Map a user-lookup failure. Lookups return NotFound/Forbidden for users of
-/// another realm; since the realm is always taken from the credential and
-/// cannot be requested cross-realm, a Forbidden here is indistinguishable
-/// from "does not exist" — both surface as not_found with zero data.
+/// Forbidden here is indistinguishable from not-exist (the realm always comes from the
+/// credential) — both surface as not_found with zero data.
 pub fn map_user_lookup_error(e: CoreError, user_id: &str) -> ToolError {
     match e {
         CoreError::NotFound | CoreError::Forbidden(_) => {
@@ -176,9 +155,8 @@ pub fn map_user_lookup_error(e: CoreError, user_id: &str) -> ToolError {
     }
 }
 
-/// Map a domain error from a read-path service call to a tool error.
-/// `permission` is echoed back on Forbidden so the agent learns which grant
-/// is missing.
+/// Maps a read-path domain error; `permission` is echoed back on Forbidden so the agent
+/// learns which grant is missing.
 pub fn map_core_error(e: CoreError, permission: &str) -> ToolError {
     match e {
         CoreError::NotFound => {
@@ -220,8 +198,7 @@ mod tests {
 
     #[test]
     fn internal_error_never_contains_debug_of_domain_error() {
-        // The internal mapping must drop the original error text entirely —
-        // map_core_error logs it, the agent sees only the generic message.
+        // The internal mapping must drop the original error text entirely: the agent sees only the generic message.
         let e = map_core_error(
             CoreError::DatabaseError("secret table pg_user query failed".into()),
             "points.view",
@@ -252,8 +229,7 @@ mod tests {
             map_user_lookup_error(CoreError::NotFound, "u1").code_as_str(),
             "not_found"
         );
-        // get_user yields Forbidden only for another realm's user; from this
-        // credential's vantage point that user simply does not exist.
+        // get_user yields Forbidden only for another realm's user; from this credential's vantage that user does not exist.
         assert_eq!(
             map_user_lookup_error(CoreError::Forbidden("different realm".into()), "u1")
                 .code_as_str(),

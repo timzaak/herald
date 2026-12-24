@@ -9,15 +9,6 @@ import { emptyCustomDomainConfig } from '@/lib/realm-config-utils'
 import type { CustomDomainConfigForm as CustomDomainConfigFormValues } from '@/lib/schemas/realm-config'
 import type { CustomDomainStatus } from '@/lib/api-generated'
 
-/**
- * Custom-domain config form (FE-D01/D02).
- *
- * The form is a presentational editor: it owns field rendering, CNAME guidance,
- * the live status badges, and the save/refresh action entry points, but
- * performs no data access — every action is surfaced via a callback. These
- * tests assert the contract the parent relies on (in-flight flags, disabled,
- * payload assembly).
- */
 describe('CustomDomainConfigForm', () => {
   const mockOnSave = vi.fn()
   const mockOnRefreshStatus = vi.fn()
@@ -78,7 +69,7 @@ describe('CustomDomainConfigForm', () => {
       const screen = render(<CustomDomainConfigForm {...defaultProps} {...inFlight} />)
 
       expect(screen.getByTestId(testId)).toBeDisabled()
-      // Buttons without their own in-flight flag stay usable (independent gating).
+      // Buttons without their own in-flight flag stay usable.
       const allButtons = ['custom-domain-save', 'custom-domain-refresh-status'] as const
       for (const id of allButtons) {
         if (id === testId) continue
@@ -95,7 +86,6 @@ describe('CustomDomainConfigForm', () => {
     }
     const screen = render(<CustomDomainConfigForm {...defaultProps} status={status} />)
 
-    // CNAME verified + TLS pending: the badges carry the effective state.
     expect(screen.getByTestId('custom-domain-status-cname')).toBeInTheDocument()
     expect(screen.getByTestId('custom-domain-status-tls')).toBeInTheDocument()
 

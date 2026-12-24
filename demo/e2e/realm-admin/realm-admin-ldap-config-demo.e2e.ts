@@ -1,37 +1,5 @@
-/**
- * Realm Admin comprehensive demo - corporate directory (LDAP) configuration.
- *
- * User story: US-LD-003 - the Realm Admin configures and manages the realm's
- * LDAP directory (docs/user-stories/auth/support-ldap.md).
- *
- * Test coverage (mirrors realm-admin-email-otp-config-demo.e2e.ts: SettingsPage
- * drives every interaction, no data-testid strings inlined here):
- * - Phase 1: blocked-save gate — enabling with a service-account DN but no
- *   stored and no newly-typed password is rejected with actionable guidance
- *   (the stored value is masked, so row existence is the only signal).
- * - Phase 2: plaintext directory address (ldap:// without StartTLS) is
- *   rejected inline BEFORE any request fires, and nothing persists.
- * - Phase 3: a valid ldaps:// config saves; reload echoes values back and the
- *   password field stays EMPTY (secret is masked, never echoed).
- * - Phase 4: enabling with a blank password keeps the stored one (the save
- *   succeeds and survives a reload).
- * - Phase 5: StartTLS is locked off while the URL is ldaps:// (TLS comes from
- *   the scheme; the pairing is enforced on both ends).
- * - Phase 6: once enabled, the realm login page shows the corporate entry.
- * - Phase 7: disabling hides the entry again (graceful degradation) while the
- *   config itself is preserved.
- *
- * The UI-enabled state intentionally has NO private-CA trust configured (the
- * v1 form does not manage caCertPem), so this demo never performs a real
- * directory login — entry visibility is what the public status endpoint
- * actually reflects. Real directory authentication lives in
- * regular-user/ldap-login-demo.e2e.ts, which seeds the CA trust via the
- * admin configs API.
- *
- * NOT-COVERED (explicit): US-LD-003 cross-realm 403 guard (needs a second
- * realm admin; covered by backend scenario tests) and audit-log visibility of
- * LDAP login events (covered by backend scenario tests, method="ldap").
- */
+// US-LD-003 - LDAP config lifecycle (blocked saves, masked password, StartTLS pairing, enable/disable).
+// No private-CA trust is configurable via UI, so no real directory login is performed - entry visibility only.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -74,10 +42,8 @@ test.describe('[Realm Admin] LDAP corporate-directory config demo', () => {
     })
 
     // Pristine precondition: no ldap rows → hasBindPassword === false, so the
-    // Phase 1 gate is genuinely exercised (not bypassed by a stored secret).
     await resetLdapRowsForRealm(page, demoLogger, realmId)
 
-    // Log in as the realm admin and open Settings
     await loginAsAdmin(page, { realmId })
     await settingsPage.goto()
     await settingsPage.waitForReady()
@@ -106,7 +72,6 @@ test.describe('[Realm Admin] LDAP corporate-directory config demo', () => {
       })
     })
 
-    // Phase 2: plaintext directory address rejected before any request fires
     await test.step('Phase 2: plaintext ldap:// without StartTLS is rejected inline', async () => {
       await test.step('switch the URL to plaintext ldap:// (StartTLS stays off)', async () => {
         await settingsPage.fillLdapConfig({ url: 'ldap://127.0.0.1:3890' })
@@ -132,7 +97,6 @@ test.describe('[Realm Admin] LDAP corporate-directory config demo', () => {
       })
     })
 
-    // Phase 3: valid ldaps:// config saves (disabled first); masked readback
     await test.step('Phase 3: valid config saves disabled-first and echoes back masked', async () => {
       await test.step('fill the full config with the service password, enabled OFF', async () => {
         await settingsPage.fillLdapConfig({
@@ -162,7 +126,6 @@ test.describe('[Realm Admin] LDAP corporate-directory config demo', () => {
       })
     })
 
-    // Phase 4: enable with a BLANK password — the stored one is kept
     await test.step('Phase 4: enabling with a blank password keeps the stored secret', async () => {
       await test.step('flip enable ON (password left blank) and save', async () => {
         await settingsPage.setLdapEnabled(true)
@@ -176,12 +139,10 @@ test.describe('[Realm Admin] LDAP corporate-directory config demo', () => {
       })
     })
 
-    // Phase 5: StartTLS locked off for ldaps:// URLs
     await test.step('Phase 5: StartTLS switch is locked off while the URL is ldaps://', async () => {
       await expect(await settingsPage.isLdapStarttlsLocked()).toBe(true)
     })
 
-    // Phase 6: the realm login page now shows the corporate entry
     await test.step('Phase 6: enabled config shows the corporate entry on the login page', async () => {
       await test.step('log out and open the realm login page', async () => {
         await page.context().clearCookies()
@@ -200,7 +161,6 @@ test.describe('[Realm Admin] LDAP corporate-directory config demo', () => {
       })
     })
 
-    // Phase 7: disable → the entry disappears (graceful degradation)
     await test.step('Phase 7: disabling hides the corporate entry again', async () => {
       await test.step('back to Settings as admin, disable and save', async () => {
         await loginAsAdmin(page, { realmId, forceRelogin: true })

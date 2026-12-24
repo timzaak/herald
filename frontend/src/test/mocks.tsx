@@ -19,10 +19,6 @@ export function mockTurnstile() {
   }))
 }
 
-/**
- * Mock for @tanstack/react-router hooks
- * Used in AuthPageWrapper tests to provide router context.
- */
 export function mockTanStackRouter() {
   vi.mock('@tanstack/react-router', () => ({
     useParams: vi.fn(() => ({ realmId: 'test-realm' })),
@@ -34,10 +30,6 @@ export function mockTanStackRouter() {
   }))
 }
 
-/**
- * Type definition for window._turnstileCallbacks
- * Used to access Turnstile mock callbacks in tests.
- */
 declare global {
   interface Window {
     _turnstileCallbacks?: {

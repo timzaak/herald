@@ -31,12 +31,10 @@ export function PaymentStatsPanel({ realmId, days }: PaymentStatsPanelProps) {
   const succeededCount = data?.succeededCount ?? 0
   const failedCount = data?.failedCount ?? 0
   const completedCount = succeededCount + failedCount
-  // Derived on the client per contract — the backend deliberately returns only
-  // the raw counts so there is no second source of truth for the ratio.
+  // Ratio derived client-side per contract (backend returns raw counts only).
   const successRate =
     completedCount === 0 ? '—' : `${Math.round((succeededCount / completedCount) * 100)}%`
-  // The backend zero-fills the trend; an all-zero window must read as "no
-  // data" instead of a flat zero line.
+  // Backend zero-fills the trend; all-zero must read as "no data", not a flat line.
   const hasAnyPayments = completedCount > 0
   const effectiveDays = data?.windowDays ?? days
 
@@ -157,7 +155,7 @@ export function PaymentStatsPanel({ realmId, days }: PaymentStatsPanelProps) {
                           {provider.failedCount}
                         </TableCell>
                         <TableCell className="text-right">
-                          {/* Amounts stay grouped per currency — never summed across currencies. */}
+                          {/* Never sum across currencies. */}
                           {provider.amountsByCurrency.length === 0 ? (
                             '—'
                           ) : (

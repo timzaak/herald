@@ -10,7 +10,6 @@ pub const BUILTIN_ROLE_REALM_ADMIN: &str = "realm-admin";
 pub const BUILTIN_ROLE_USER: &str = "user";
 
 pub async fn get_admin_root_id(pg: &PgPool) -> anyhow::Result<(String, String)> {
-    // Use ADMIN_REALM_ID environment variable if set, otherwise fall back to first realm
     let realm_id: String = match env::var("ADMIN_REALM_ID") {
         Ok(admin_realm) => admin_realm,
         Err(_) => {
@@ -22,8 +21,7 @@ pub async fn get_admin_root_id(pg: &PgPool) -> anyhow::Result<(String, String)> 
         }
     };
 
-    // Use client_id (string identifier) instead of id (UUID)
-    // roles.client_id stores the client identifier string (e.g., 'admin-web-console')
+    // roles.client_id stores the client identifier string (e.g. 'admin-web-console'), not the UUID.
     let client_id: String = sqlx::query("select client_id from client_app limit 1")
         .fetch_one(pg)
         .await
@@ -31,7 +29,6 @@ pub async fn get_admin_root_id(pg: &PgPool) -> anyhow::Result<(String, String)> 
     Ok((realm_id, client_id))
 }
 
-/// Query the role ID by name from the roles table (ignoring client_id for compatibility)
 async fn get_role_id_by_name(
     pool: &PgPool,
     role_name: &str,
@@ -56,8 +53,7 @@ pub async fn init_admin_user(pool: &PgPool, app_env: &str) -> anyhow::Result<()>
         info!("No users found, attempting to create admin user.");
         let admin_email = env::var("ADMIN_EMAIL").unwrap_or_else(|_| "admin@cas.com".to_string());
         let admin_password = match env::var("ADMIN_PASSWORD") {
-            // An explicitly-set-but-empty value would seed a usable empty
-            // admin password, so it counts as unset (same gate as Err below).
+            // An explicitly-set-but-empty value would seed a usable empty password, so it counts as unset.
             Ok(pw) if !pw.trim().is_empty() => pw,
             _ => {
                 if crate::config::is_production(app_env) {
@@ -76,16 +72,14 @@ pub async fn init_admin_user(pool: &PgPool, app_env: &str) -> anyhow::Result<()>
 
         let hashed_password = bcrypt::hash(&admin_password, DEFAULT_BCRYPT_COST)?;
 
-        // Get all required data before starting transaction
         let (realm_id, client_id) = get_admin_root_id(pool).await?;
 
-        // Query realm-admin role (must exist - init_admin_realm_rbac should be called first)
+        // init_admin_realm_rbac must run first so the realm-admin role exists.
         let realm_admin_role_id =
             get_role_id_by_name(pool, BUILTIN_ROLE_REALM_ADMIN, &realm_id)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("realm-admin role not found. Make sure init_admin_realm_rbac is called before init_admin_user"))?;
 
-        // Start transaction for all write operations
         let mut tx = pool.begin().await?;
 
         let user_id: Uuid = sqlx::query(
@@ -104,7 +98,6 @@ pub async fn init_admin_user(pool: &PgPool, app_env: &str) -> anyhow::Result<()>
             .execute(&mut *tx)
             .await?;
 
-        // Assign realm-admin role to admin user using user_roles table within transaction
         sqlx::query(
             "INSERT INTO user_roles (id, user_id, role_id, realm_id, client_id, principal_type, principal_id) VALUES ($1, $2, $3, $4, $5, $6, $2::text)"
         )

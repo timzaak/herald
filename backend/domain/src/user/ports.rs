@@ -42,7 +42,6 @@ pub trait UserRepository: Send + Sync {
         phone: &str,
     ) -> impl Future<Output = Result<Option<User>, CoreError>> + Send;
 
-    /// Set (bind/rebind) or clear (unbind) a user's phone; a same-realm
     /// duplicate (partial unique index) maps to `CoreError::Conflict`.
     fn set_user_phone(
         &self,
@@ -100,7 +99,6 @@ pub trait UserRepository: Send + Sync {
     ) -> impl Future<Output = Result<Profile, CoreError>> + Send;
 
     /// Look up a soft-deleted account by the hash of its original email.
-    ///
     /// Used by the login path after an active-user lookup fails, so that a
     /// login attempt with the original email of a deleted account can return
     /// the same `Forbidden` response used for other inactive statuses.
@@ -111,7 +109,6 @@ pub trait UserRepository: Send + Sync {
     ) -> impl Future<Output = Result<Option<(Uuid, i16)>, CoreError>> + Send;
 
     /// Anonymize a user's PII and mark the account as soft-deleted.
-    ///
     /// Single atomic transaction:
     ///   - `account`: `status = 4` (Deleted),
     ///     `email = "deleted+{id}@anonymized.local"` (derived from the account
@@ -157,14 +154,12 @@ pub trait UserVerificationRepository: Send + Sync {
         code: &str,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Get email address by verification code within a realm
     fn get_email_by_code(
         &self,
         realm_id: &str,
         code: &str,
     ) -> impl Future<Output = Result<Option<String>, CoreError>> + Send;
 
-    /// Delete verification codes by type for a specific email within a realm
     fn delete_code_by_type(
         &self,
         realm_id: &str,
@@ -231,13 +226,11 @@ pub trait UserService: Send + Sync {
         request: RegisterRequest,
     ) -> impl Future<Output = Result<User, CoreError>> + Send;
 
-    /// Create user without password (for OAuth)
     fn create_user_without_password(
         &self,
         request: CreateUserRequest,
     ) -> impl Future<Output = Result<User, CoreError>> + Send;
 
-    /// Create user without identity/realm boundary checks
     /// For internal use by system operations (e.g., realm initialization)
     fn create_user_without_identity_check(
         &self,

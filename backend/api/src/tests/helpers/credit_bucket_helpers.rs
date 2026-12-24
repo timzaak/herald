@@ -1,13 +1,5 @@
-// Credit Bucket Test Helpers
-//
-// Test-owned helpers for credit-bucket scenario tests. These directly drive the
-// real domain write paths (`PointsService::grant_points_internal` →
-// `PostgresPointsRepository::grant_points_atomic`) so tests exercise the
-// intended multi-bucket contracts instead of any single-wallet
-// legacy helpers.
-//
-// Owned by the backend-test slot. Extended in place by later items.
-//
+// Drives the real domain write paths (`PointsService::grant_points_internal`
+// → `grant_points_atomic`) rather than legacy single-wallet helpers.
 
 #![allow(dead_code)]
 
@@ -25,19 +17,14 @@ use uuid::Uuid;
 /// Options for [`create_test_credit_bucket`].
 #[derive(Default, Clone)]
 pub struct CreditBucketOpts {
-    /// Human-readable name. Defaults to "Test Bucket <suffix>".
     pub name: Option<String>,
-    /// Machine key. Must match `^[a-z0-9-]{1,64}$`. Defaults to a unique slug.
+    /// Must match `^[a-z0-9-]{1,64}$`; defaults to a unique slug.
     pub bucket_key: Option<String>,
-    /// `enabled` flag on the bucket. Defaults to `true`.
     pub enabled: Option<bool>,
-    /// Display order. Defaults to `0`.
     pub display_order: Option<i32>,
 }
 
-/// Insert a `credit_buckets` row and return its id.
-///
-/// The bucket starts with no `credit_bucket_client_apps` rows; attach coverage
+/// Bucket starts with no `credit_bucket_client_apps` rows; attach coverage
 /// via [`attach_bucket_client_app`].
 pub async fn create_test_credit_bucket(
     pool: &PgPool,
@@ -73,9 +60,7 @@ pub async fn create_test_credit_bucket(
     bucket_id
 }
 
-/// Attach a Client App to a Bucket (writes a `credit_bucket_client_apps` row).
-///
-/// Coverage sets are resolved from these explicit rows at consume time; no
+/// Coverage is resolved only from these explicit rows at consume time; no
 /// implicit / default bucket is merged in.
 pub async fn attach_bucket_client_app(
     pool: &PgPool,
@@ -97,12 +82,6 @@ pub async fn attach_bucket_client_app(
     .expect("Failed to insert credit_bucket_client_apps row");
 }
 
-/// Grant points to a specific `(user, bucket)` pool via the real domain write
-/// path (`PointsService::grant_points_internal` → `grant_points_atomic`).
-///
-/// This routes through the same `bucket_id` parameter the production grant path
-/// uses so tests assert the intended multi-bucket behavior.
-/// Returns the new ledger id (i.e. the "transaction" id surfaced by grants).
 pub async fn grant_points_to_bucket(
     ctx: &TestContext,
     realm_id: &str,
@@ -135,7 +114,6 @@ pub async fn grant_points_to_bucket(
         .await
 }
 
-/// Convenience: grant points to a bucket with a simple admin-grant source.
 pub async fn admin_grant_to_bucket(
     ctx: &TestContext,
     realm_id: &str,
@@ -161,10 +139,6 @@ pub async fn admin_grant_to_bucket(
     .expect("admin_grant_to_bucket failed")
 }
 
-// HTTP request builders — consume endpoint
-
-/// Build a `POST /api/ext/points/{realmId}/consume` request authenticated via
-/// API Key. The returned request is ready for `oneshot`.
 pub fn consume_points_ext_request(
     realm_id: &str,
     user_id: Uuid,
@@ -195,8 +169,6 @@ pub fn consume_points_ext_request(
         .unwrap()
 }
 
-/// Call the ext consume endpoint via the unified test router and return the
-/// status code with the parsed JSON body (if any).
 pub async fn consume_points_ext_via_api(
     ctx: &TestContext,
     realm_id: &str,
@@ -231,27 +203,12 @@ pub async fn consume_points_ext_via_api(
     (status, body)
 }
 
-// Fulfillment + subscription lifecycle bucket routing helpers
-//
-// Direct-DB and direct-service helpers for grant/fulfillment bucket routing
-// + subscription lifecycle reclamation (in-flight attempt not rerouted on
-// mapping change; routing source = `payment_attempt.bucket_id` snapshot;
-// first fulfillment freezes `subscription.bucket_id`).
-//
-// These intentionally do NOT replicate webhook signature logic — the existing
-// `billing_helpers` / `webhook_helpers` cover the HTTP path. These helpers
-// drive the real domain services (`fulfillment_service`, `subscription_service`)
-// and read the bucket-dimension columns directly for assertions.
-//
+// Routing source is the `payment_attempt.bucket_id` snapshot (in-flight
+// attempts are not rerouted on mapping change); first fulfillment freezes
+// `subscription.bucket_id`. Webhook HTTP paths live in billing/webhook helpers.
 
-/// Read `subscription.bucket_id` for a subscription. The column is NOT NULL
-/// since the eager-binding migration (`bucket_id` is frozen
-/// at subscription creation from the entitlement mapping), so this returns a
-/// flat `Uuid`. Panics if the row does not exist (a missing subscription row
-/// in these scenarios is always a test-setup bug, not a runtime state).
-///
-/// Used to assert the first-fulfillment snapshot freeze and that
-/// lifecycle events stay bound to the original Bucket.
+/// `bucket_id` is NOT NULL, frozen at subscription creation; a missing row is
+/// always a test-setup bug.
 pub async fn read_subscription_bucket(pool: &PgPool, subscription_id: Uuid) -> Uuid {
     sqlx::query_scalar::<_, Uuid>("SELECT bucket_id FROM subscription WHERE id = $1")
         .bind(subscription_id)
@@ -261,8 +218,6 @@ pub async fn read_subscription_bucket(pool: &PgPool, subscription_id: Uuid) -> U
         .expect("subscription row disappeared — test-setup bug")
 }
 
-/// Read `payment_attempts.bucket_id` snapshot for an attempt; returns None if
-/// the row does not exist or the column is NULL.
 pub async fn read_attempt_bucket(pool: &PgPool, attempt_id: Uuid) -> Option<Uuid> {
     sqlx::query_scalar::<_, Option<Uuid>>("SELECT bucket_id FROM payment_attempts WHERE id = $1")
         .bind(attempt_id)
@@ -272,11 +227,8 @@ pub async fn read_attempt_bucket(pool: &PgPool, attempt_id: Uuid) -> Option<Uuid
         .flatten()
 }
 
-/// Read the derived available balance for a `(user, bucket)` wallet; returns 0
-/// if no wallet row exists yet (the wallet is created lazily on first grant).
-/// Under point-time `points_wallets` has no Stored balance columns;
-/// the available balance is derived from `points_credit_ledger` using the same
-/// predicate as consumption.
+/// Wallets are created lazily on first grant; wallets have no stored balance
+/// columns — the balance is derived from `points_credit_ledger`.
 pub async fn read_wallet_total_balance(
     pool: &PgPool,
     realm_id: &str,
@@ -304,8 +256,6 @@ pub async fn read_wallet_total_balance(
     row.unwrap_or(0)
 }
 
-/// Sum the granted (positive) ledger amounts for a user in a specific Bucket
-/// filtered by credit type; returns 0 if no ledger rows match.
 pub async fn sum_ledger_granted_in_bucket(
     pool: &PgPool,
     user_id: Uuid,
@@ -327,7 +277,6 @@ pub async fn sum_ledger_granted_in_bucket(
     row.unwrap_or(0)
 }
 
-/// Count ledger rows for a user in a specific Bucket with a given credit type.
 pub async fn count_ledger_in_bucket(
     pool: &PgPool,
     user_id: Uuid,
@@ -346,8 +295,7 @@ pub async fn count_ledger_in_bucket(
     .expect("Failed to count ledger rows in bucket")
 }
 
-/// Count ledger rows for a user in ANY Bucket OTHER than the one passed
-/// (cross-pool leak detector).
+/// Cross-pool leak detector.
 pub async fn count_ledger_outside_bucket(
     pool: &PgPool,
     user_id: Uuid,
@@ -364,34 +312,13 @@ pub async fn count_ledger_outside_bucket(
     .expect("Failed to count ledger rows outside bucket")
 }
 
-// Credit Bucket directory CRUD + overview + delete intercept helpers
-//
-// Direct-DB seed helpers + HTTP request builders for the Bucket directory CRUD
-// + overview + error contract + "directory CRUD" testable behavior
-// (NO `is_default` field anywhere).
-//
-// `delete_credit_bucket` (infra `postgres_repository.rs`) rejects when:
-//   - `subscription.bucket_id = $bucket_id` AND status IN
-//     ('active','trialing','past_due','scheduled_cancel','dispute'); OR
-//   - `points_wallets.bucket_id = $bucket_id` AND `total_balance > 0`.
-// The seed helpers below materialize exactly those rows so delete-intercept
-// scenarios assert the 409 `bucket_in_use` body (`activeSubscriptions` /
-// `holdersWithBalance`).
-//
+// `delete_credit_bucket` rejects when an active subscription or a holder with
+// balance references the bucket; the seed helpers materialize exactly those
+// rows so delete-intercept scenarios assert the 409 `bucket_in_use` body.
 
-/// Seed an in-progress `subscription` row.
-///
-/// Bind an `active` subscription to `bucket_id` so the
-/// `delete_credit_bucket` "active subscriptions" intercept fires. After the
-/// distribution-rules refactor `subscription.bucket_id` no longer exists; the
-/// subscription references the bucket via its `subscription_credit` grant
-/// results (`points_quota_entitlements.source_id = subscription_id`,
-/// `bucket_id`). This helper mints the subscription AND an active
-/// `subscription_credit` quota entitlement in `bucket_id` keyed by the
-/// subscription, mirroring what production's renewal/initial grant writes, so
-/// the delete guard (which joins subscription → grant results by `source_id`)
-/// detects the in-use bucket.
-///
+/// The subscription references the bucket via its `subscription_credit`
+/// quota entitlement (`points_quota_entitlements.source_id = subscription_id`)
+/// — what the delete guard joins on.
 pub async fn seed_active_subscription_on_bucket(
     pool: &PgPool,
     realm_id: &str,
@@ -428,9 +355,6 @@ pub async fn seed_active_subscription_on_bucket(
     .expect("insert subscription row");
     let id: Uuid = row.get("id");
 
-    // Ensure a wallet exists for (user, bucket), then write an active
-    // subscription_credit quota entitlement keyed by the subscription so the
-    // bucket is recognized as in-use by an active subscription.
     sqlx::query(
         r#"INSERT INTO points_wallets (id, user_id, realm_id, bucket_id, created_at, updated_at)
            VALUES ($1, $2, $3, $4, NOW(), NOW())
@@ -467,18 +391,8 @@ pub async fn seed_active_subscription_on_bucket(
     id
 }
 
-/// Seed a `points_wallets` row for `(realm, user, bucket)` plus a
-/// `points_credit_ledger` row of the given `balance` so the
-/// `delete_credit_bucket` "holders with balance" intercept (which reads the
-/// DERIVED available balance post-point-time) fires. Under point-time
-/// the wallet has no Stored balance columns; the ledger row is what makes the
-/// derived balance non-zero.
-/// Seed an available `granted_credit` ledger row on a bucket so the derived
-/// Credit Bucket overview reports a real balance. Under point-time
-/// `grandTotal` / `byCreditType` are a derived SUM over `points_credit_ledger`
-/// (the wallet Stored balance columns were dropped), so a bucket
-/// with only a `points_wallets` analytics row shows zero — tests asserting a
-/// non-zero overview total must seed a real ledger row.
+/// Wallets have no stored balance columns; this ledger row is what makes the
+/// derived balance non-zero (delete-holder intercept and overview totals).
 pub async fn seed_granted_credit_ledger_on_bucket(
     pool: &PgPool,
     realm_id: &str,
@@ -537,19 +451,16 @@ pub async fn seed_wallet_with_balance_on_bucket(
 
     let id: Uuid = match row {
         Some(row) => row.get("id"),
-        None => {
-            // Row pre-existed; fetch the canonical id.
-            sqlx::query_scalar::<_, Uuid>(
-                "SELECT id FROM points_wallets
+        None => sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM points_wallets
                   WHERE realm_id = $1 AND user_id = $2 AND bucket_id = $3",
-            )
-            .bind(realm_id)
-            .bind(user_id)
-            .bind(bucket_id)
-            .fetch_one(pool)
-            .await
-            .expect("fetch pre-existing wallet id in seed_wallet_with_balance_on_bucket")
-        }
+        )
+        .bind(realm_id)
+        .bind(user_id)
+        .bind(bucket_id)
+        .fetch_one(pool)
+        .await
+        .expect("fetch pre-existing wallet id in seed_wallet_with_balance_on_bucket"),
     };
 
     if balance > 0 {
@@ -575,9 +486,6 @@ pub async fn seed_wallet_with_balance_on_bucket(
     id
 }
 
-/// Build a Bucket directory API request authenticated via admin session cookie
-/// (`Bearer <token>`). `body` is sent as JSON; pass `None` for bodyless verbs
-/// (GET/DELETE).
 pub fn auth_admin_request(
     method: &str,
     uri: &str,
@@ -600,8 +508,6 @@ pub fn auth_admin_request(
         .unwrap()
 }
 
-/// Drive the Bucket directory API through the unified test router and return
-/// the status code with the parsed JSON body (if any).
 pub async fn auth_admin_request_via_api(
     ctx: &TestContext,
     method: &str,
@@ -625,24 +531,10 @@ pub async fn auth_admin_request_via_api(
     (status, parsed)
 }
 
-// Per-bucket query surface helpers (wallets / transactions / admin)
-//
-// HTTP request builders for the query contracts. The user-facing and
-// admin-facing query endpoints are served by a single handler at
-// `GET /api/points/wallets` (and `.../transactions`) gated on
-// `points.view`; both group rows by `(bucket_id, user_id)` (the admin view
-// `/users/me/points/wallets` / `/billing/points/wallets` distinct routes are a
-// KNOWN contract gap (recorded in `open_questions`); tests exercise the
-// real route that implements the response contract.
-//
-// `seed_transaction_on_bucket` writes a `points_transactions` row directly with
-// a known bucket_id so the bucketId filter scenario has deterministic rows
-// without driving the full consume path.
-//
+// User- and admin-facing queries are one handler (`GET /api/points/wallets`,
+// `.../transactions`) gated on `points.view`; distinct admin routes are a
+// known contract gap — tests exercise the real route.
 
-/// Build a GET request to the points query endpoints authenticated via the
-/// session cookie (`Bearer <token>`). `query` is appended as the raw query
-/// string (may be empty).
 pub fn auth_user_get_request(uri: &str, query: &str, token: &str) -> Request<Body> {
     let full_uri = if query.is_empty() {
         uri.to_string()
@@ -660,8 +552,6 @@ pub fn auth_user_get_request(uri: &str, query: &str, token: &str) -> Request<Bod
         .unwrap()
 }
 
-/// Drive a GET points query through the unified test router with session cookie
-/// auth and return the status code with the parsed JSON body (if any).
 pub async fn auth_user_get_via_api(
     ctx: &TestContext,
     uri: &str,
@@ -684,16 +574,8 @@ pub async fn auth_user_get_via_api(
     (status, parsed)
 }
 
-/// Seed a `points_transactions` row in a specific `(user, bucket)` pool directly
-/// at the DB layer with an explicit `created_at` (window-boundary scenarios
-/// backdate rows; pass `Utc::now()` for current-day rows). Returns the new
-/// transaction id.
-///
-/// Used by the bucketId filter scenario to deterministically place transactions
-/// in known buckets without driving the full grant/consume paths. The row
-/// carries a real `wallet_id` (resolved or created for the pool) so the
-/// `wallet_id NOT NULL` constraint holds, and a real `bucket_id` so the handler
-/// `bucketId` filter returns it.
+/// Explicit `created_at` lets window-boundary scenarios backdate rows; the
+/// row carries a real `wallet_id` (NOT NULL constraint) and `bucket_id`.
 pub async fn seed_transaction_on_bucket(
     pool: &PgPool,
     realm_id: &str,
@@ -705,8 +587,6 @@ pub async fn seed_transaction_on_bucket(
 ) -> Uuid {
     use sqlx::Row;
 
-    // Ensure a wallet row exists for the (realm, user, bucket) pool so the
-    // transaction's wallet_id FK is satisfied.
     let wallet_id: Uuid = sqlx::query_scalar::<_, Option<Uuid>>(
         "SELECT id FROM points_wallets
               WHERE realm_id = $1 AND user_id = $2 AND bucket_id = $3",
@@ -720,9 +600,6 @@ pub async fn seed_transaction_on_bucket(
     .flatten()
     .unwrap_or_else(Uuid::now_v7);
 
-    // Insert the wallet row if it did not exist (cheap no-op when already
-    // present via ON CONFLICT). Under point-time `points_wallets`
-    // has no Stored balance columns; available balance is derived.
     sqlx::query(
         r#"INSERT INTO points_wallets
              (id, realm_id, user_id, bucket_id, status,
@@ -738,8 +615,7 @@ pub async fn seed_transaction_on_bucket(
     .await
     .expect("ensure wallet for seed_transaction_on_bucket");
 
-    // Re-read in case the row pre-existed and our minted id collided with the
-    // unique (realm, user, bucket) row.
+    // Re-read in case the row pre-existed (unique (realm, user, bucket)).
     let wallet_id: Uuid = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM points_wallets
           WHERE realm_id = $1 AND user_id = $2 AND bucket_id = $3",

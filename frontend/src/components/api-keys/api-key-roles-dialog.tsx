@@ -39,22 +39,19 @@ export function ApiKeyRolesDialog({
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([])
   const [isSaving, setIsSaving] = useState(false)
 
-  // Fetch available roles
   const { data: rolesData, isLoading: isLoadingRoles } = useQuery(adminRolesQueryOptions(realmId))
 
-  // Fetch API key's current roles
   const { data: apiKeyRolesResponse, isLoading: isLoadingApiKeyRoles } = useQuery({
     ...adminApiKeyRolesQueryOptions(realmId, apiKeyId),
     enabled: open && !!realmId && !!apiKeyId,
   })
 
-  // Derive role IDs from API response (memoized to prevent infinite loops)
+  // Memoized to prevent infinite loops.
   const derivedRoleIds = useMemo(() => {
     if (!apiKeyRolesResponse?.roles) return []
     return apiKeyRolesResponse.roles.map((r) => r.id)
   }, [apiKeyRolesResponse])
 
-  // Sync API key roles data to local state when dialog opens or data loads
   useEffect(() => {
     const hasSameSelection =
       selectedRoleIds.length === derivedRoleIds.length &&
@@ -71,7 +68,6 @@ export function ApiKeyRolesDialog({
     try {
       await updateApiKeyRolesMutation(realmId, apiKeyId, newRoleIds)
 
-      // Invalidate and refetch
       queryClient.invalidateQueries({ queryKey: queryKeys.apiKeyRoles(realmId, apiKeyId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.apiKeysList(realmId) })
 

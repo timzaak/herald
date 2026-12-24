@@ -1,23 +1,6 @@
-/**
- * Problem Classification Decision Tree for Demo Tests
- *
- * Standardizes problem classification based on error patterns
- * Reduces manual judgment time and improves classification accuracy
- *
- * Usage in demo-diagnose:
- * ```typescript
- * import { classifyFailure } from '../helpers/diagnostics/classifier'
- * const result = await classifyFailure(errorMessage, networkLogs, backendLogs)
- * console.log(result.problemType) // 'FRONTEND_SELECTOR_MISMATCH'
- * console.log(result.recommendedAgent) // 'demo-dev'
- * ```
- */
 
 import { ApiRequestLog } from 'playwright-unified-logger'
 
-/**
- * Classification result with detailed diagnostics
- */
 export interface ClassificationResult {
   problemType: 'TEST' | 'FRONTEND' | 'BACKEND' | 'ENV' | 'AUTH' | 'DATA'
   problemSubType: string
@@ -30,14 +13,6 @@ export interface ClassificationResult {
   relatedFiles: Array<{ type: string; path: string; lines?: string }>
 }
 
-/**
- * Classify test failure based on error patterns
- *
- * @param errorMessage The error message from Playwright
- * @param networkLogs Network logs from UnifiedLogger
- * @param backendLogs Backend log file content (optional)
- * @returns Classification result with actionable recommendations
- */
 export async function classifyFailure(
   errorMessage: string,
   networkLogs: ApiRequestLog[],
@@ -55,7 +30,6 @@ export async function classifyFailure(
     relatedFiles: [],
   }
 
-  // Extract error characteristics
   const errorLower = errorMessage.toLowerCase()
   const failedRequests = networkLogs.filter(log => log.error || (log.status && log.status >= 400))
   const timeoutErrors = errorLower.includes('timeout')
@@ -63,27 +37,22 @@ export async function classifyFailure(
   const apiErrors = errorLower.includes('api') || errorLower.includes('http')
   const assertionErrors = errorLower.includes('expect') || errorLower.includes('assertion')
 
-  // Step 1: Check for selector issues (most common, ~60%)
   if (selectorErrors) {
     return classifySelectorError(errorMessage, networkLogs)
   }
 
-  // Step 2: Check for API failures
   if (apiErrors || failedRequests.length > 0) {
     return classifyApiError(errorMessage, networkLogs, backendLogs)
   }
 
-  // Step 3: Check for timeout issues
   if (timeoutErrors) {
     return classifyTimeoutError(errorMessage, networkLogs)
   }
 
-  // Step 4: Check for assertion failures
   if (assertionErrors) {
     return classifyAssertionError(errorMessage, networkLogs)
   }
 
-  // Step 5: Default - general test failure
   result.problemType = 'TEST'
   result.problemSubType = 'GENERAL_FAILURE'
   result.severity = 'P2'
@@ -96,9 +65,6 @@ export async function classifyFailure(
   return result
 }
 
-/**
- * Classify selector-related errors
- */
 function classifySelectorError(
   errorMessage: string,
   networkLogs: ApiRequestLog[]
@@ -116,20 +82,17 @@ function classifySelectorError(
     relatedFiles: [],
   }
 
-  // Extract selector from error message
   const selectorMatch = errorMessage.match(/selector[\"'\s:=]+\s*([^\)]+)/i)
   const selector = selectorMatch ? selectorMatch[1].trim() : 'unknown'
 
   result.evidence.push(`Error message: ${errorMessage}`)
   result.evidence.push(`Failing selector: ${selector}`)
 
-  // Check network logs to see if API calls are working
   const apiSuccess = networkLogs.filter(log =>
     log.status && log.status >= 200 && log.status < 300
   ).length
 
   if (apiSuccess > 0) {
-    // API is working, so it's a selector issue
     result.problemSubType = 'SELECTOR_MISMATCH'
     result.problemType = 'TEST' // Test code issue, not frontend
     result.recommendedAgent = 'demo-dev'
@@ -144,7 +107,6 @@ function classifySelectorError(
       path: 'frontend/src/components/**/*.tsx',
     })
   } else {
-    // API also failing, might be frontend rendering issue
     result.problemSubType = 'FRONTEND_RENDER'
     result.problemType = 'FRONTEND'
     result.recommendedAgent = 'frontend-dev'
@@ -161,9 +123,6 @@ function classifySelectorError(
   return result
 }
 
-/**
- * Classify API-related errors
- */
 function classifyApiError(
   errorMessage: string,
   networkLogs: ApiRequestLog[],
@@ -183,7 +142,6 @@ function classifyApiError(
     relatedFiles: [],
   }
 
-  // Check for specific HTTP status codes
   for (const log of failedRequests) {
     if (log.status === 401) {
       return {
@@ -289,7 +247,6 @@ function classifyApiError(
     }
   }
 
-  // Generic API error
   result.problemSubType = 'API_FAILURE'
   result.problemType = 'BACKEND'
   result.recommendedAgent = 'backend-dev'
@@ -306,9 +263,6 @@ function classifyApiError(
   return result
 }
 
-/**
- * Classify timeout errors
- */
 function classifyTimeoutError(
   errorMessage: string,
   networkLogs: ApiRequestLog[]
@@ -327,7 +281,6 @@ function classifyTimeoutError(
 
   result.evidence.push(`Error message: ${errorMessage}`)
 
-  // Check if it's element timeout
   if (errorMessage.toLowerCase().includes('locator') || errorMessage.toLowerCase().includes('waiting for')) {
     result.problemSubType = 'ELEMENT_TIMEOUT'
     result.recommendedAgent = 'demo-dev'
@@ -353,7 +306,6 @@ function classifyTimeoutError(
     result.suggestedFix = 'Increase timeout or check why operation is slow. Verify no blocking operations.'
   }
 
-  // Check if network requests are slow
   const slowRequests = networkLogs.filter(log => log.duration && log.duration > 5000)
   if (slowRequests.length > 0) {
     result.evidence.push(
@@ -367,9 +319,6 @@ function classifyTimeoutError(
   return result
 }
 
-/**
- * Classify assertion errors
- */
 function classifyAssertionError(
   errorMessage: string,
   networkLogs: ApiRequestLog[]
@@ -388,7 +337,6 @@ function classifyAssertionError(
 
   result.evidence.push(`Error message: ${errorMessage}`)
 
-  // Check specific assertion types
   if (errorMessage.toLowerCase().includes('tobevisible')) {
     result.problemSubType = 'VISIBILITY_ASSERTION_FAILED'
     result.rootCause = 'Expected element to be visible but it was not'
@@ -402,7 +350,6 @@ function classifyAssertionError(
     result.rootCause = 'Expected URL did not match actual URL'
     result.suggestedFix = 'Check if page navigated correctly. Verify URL pattern. Check for unexpected redirects.'
   } else if (errorMessage.toLowerCase().includes('toast')) {
-    // Special case: toast assertions are unstable
     result.problemSubType = 'TOAST_ASSERTION_FAILED'
     result.rootCause = 'Using toast as validation condition (unstable)'
     result.severity = 'P0'
@@ -422,9 +369,6 @@ function classifyAssertionError(
   return result
 }
 
-/**
- * Format classification result for diagnostic report
- */
 export function formatClassificationResult(result: ClassificationResult): string {
   const lines: string[] = []
 

@@ -1,7 +1,4 @@
-//! Client App validation utilities
-//!
-//! This module provides validation functions for Client App settings,
-//! including redirect URI and browser-origin validation.
+//! Client App settings validation: redirect URIs and browser origins
 
 use crate::common::entities::app_errors::CoreError;
 use url::Url;
@@ -45,12 +42,8 @@ pub fn normalize_origins(origins: &[String]) -> Result<Vec<String>, CoreError> {
     Ok(normalized)
 }
 
-/// Validates a Client App icon URL.
-///
-/// The icon is rendered in first-party and custom-UI pages, so an arbitrary
-/// scheme like `javascript:` is a stored XSS vector, not a cosmetic value.
-/// `None`/empty keeps the icon unset; any value must be an absolute http(s)
-/// URL.
+/// The icon renders in first-party/custom-UI pages, so an arbitrary scheme like `javascript:` is a
+/// stored XSS vector. `None`/empty = unset; otherwise an absolute http(s) URL is required.
 pub fn validate_icon_url(url: Option<&String>) -> Result<(), CoreError> {
     let Some(url) = url else {
         return Ok(());
@@ -68,18 +61,9 @@ pub fn validate_icon_url(url: Option<&String>) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Validates a redirect URI according to security requirements
-///
-/// # Rules
-/// - Must be a valid URL
-/// - Must NOT use `javascript:` protocol (security risk)
-/// - Must NOT be a protocol-relative URL (starts with `//`)
-/// - Only `http` and `https` schemes are allowed
-/// - Outside development, plain `http` is allowed only for loopback hosts
-///   (RFC 8252 §7.3 — native-app redirects): an `http` web redirect would
-///   leak the authorization code in cleartext (the
-///   `_is_development` flag was previously ignored and http passed
-///   unconditionally)
+/// Redirect URI security rules: valid URL, no `javascript:`, no protocol-relative `//`, only
+/// http/https. Outside development, plain `http` is loopback-only (RFC 8252 §7.3) — an http web
+/// redirect would leak the authorization code in cleartext.
 pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), CoreError> {
     if uri.starts_with("//") {
         return Err(CoreError::BadRequest(
@@ -120,18 +104,15 @@ pub fn validate_redirect_uri(uri: &str, is_development: bool) -> Result<(), Core
     }
 }
 
-/// RFC 8252 §7.3 loopback host check: `localhost`, the IPv4 loopback range
-/// and `[::1]` may redirect over plain http even in production.
+/// RFC 8252 §7.3 loopback host check: `localhost`, the IPv4 loopback range and `[::1]`
 fn is_loopback_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "localhost" || host == "::1" || host == "[::1]" || is_127_loopback_literal(&host)
 }
 
-/// Anchored match of a full dotted-quad IPv4 literal in 127.0.0.0/8 — the
-/// same guard the Node SDK expresses as `/^127\.\d+\.\d+\.\d+$/`. An
-/// unanchored `starts_with("127.")` would classify look-alike DNS names
-/// such as `127.0.0.1.evil.com` as loopback and let a redirect URI hand
-/// the authorization code to a non-loopback host over plaintext http.
+/// Anchored dotted-quad match in 127.0.0.0/8 (same guard as the Node SDK's `/^127\.\d+\.\d+\.\d+$/`).
+/// An unanchored `starts_with("127.")` would admit look-alike DNS names like `127.0.0.1.evil.com`,
+/// letting a redirect hand the authorization code to a non-loopback host over plaintext http.
 fn is_127_loopback_literal(host: &str) -> bool {
     let mut octets = host.split('.');
     let first = octets.next();
@@ -139,28 +120,14 @@ fn is_127_loopback_literal(host: &str) -> bool {
     first == Some("127") && rest.len() == 3 && rest.iter().all(|octet| octet.parse::<u8>().is_ok())
 }
 
-/// Validates a list of redirect URIs
-///
-/// # Rules
-/// - Must contain at least one URI
-/// - Each URI must pass `validate_redirect_uri`
-///
-/// # Arguments
-/// * `uris` - The list of redirect URIs to validate
-/// * `is_development` - Whether this is a development environment
-///
-/// # Returns
-/// * `Ok(())` if all URIs are valid
-/// * `Err(CoreError)` if validation fails
+/// Non-empty list, each URI passing [`validate_redirect_uri`]
 pub fn validate_redirect_uris(uris: &[String], is_development: bool) -> Result<(), CoreError> {
-    // Must have at least one redirect URI
     if uris.is_empty() {
         return Err(CoreError::BadRequest(
             "At least one redirect URI is required".to_string(),
         ));
     }
 
-    // Validate each URI
     for uri in uris {
         validate_redirect_uri(uri, is_development)
             .map_err(|e| CoreError::BadRequest(format!("Invalid redirect URI '{}': {}", uri, e)))?;
@@ -212,24 +179,20 @@ mod tests {
 
     #[test]
     fn test_validate_redirect_uri_http_allowed_in_production() {
-        // Production allows plain http only for loopback hosts
-        // (RFC 8252 §7.3); any other http redirect leaks the authorization
-        // code in cleartext and must be rejected.
+        // Plain http in production only for loopback (RFC 8252 §7.3) — other http redirects leak
+        // the authorization code in cleartext. Loopback matching must be anchored to full IP
+        // literals; a "127." prefix would admit look-alike DNS names.
         assert!(validate_redirect_uri("http://127.0.0.1:3218/api/auth/callback", false).is_ok());
         assert!(validate_redirect_uri("http://localhost:9000/callback", false).is_ok());
         assert!(validate_redirect_uri("http://example.com/callback", false).is_err());
         assert!(validate_redirect_uri("http://intranet.corp/callback", false).is_err());
-        // Loopback matching must be anchored to full IP literals: a "127."
-        // prefix alone would admit look-alike DNS names that resolve to
-        // non-loopback hosts, re-opening the cleartext-code leak.
         assert!(validate_redirect_uri("http://127.0.0.1.evil.com/callback", false).is_err());
         assert!(validate_redirect_uri("http://127.evil.com/callback", false).is_err());
     }
 
     #[test]
     fn test_validate_redirect_uri_http_anywhere_in_development() {
-        // Development keeps the historical behavior: local OAuth clients use
-        // non-loopback http in dev/demo (e.g. LAN test hosts).
+        // Dev keeps the historical behavior: LAN test hosts use non-loopback http in dev/demo
         assert!(validate_redirect_uri("http://example.com/callback", true).is_ok());
     }
 

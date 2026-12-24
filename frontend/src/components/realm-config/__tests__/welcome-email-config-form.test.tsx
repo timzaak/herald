@@ -5,10 +5,7 @@ import { WelcomeEmailConfigForm } from '../welcome-email-config-form'
 import type { WelcomeEmailConfigForm as WelcomeEmailConfigFormData } from '@/lib/schemas/realm-config'
 import { m } from '@/paraglide/messages'
 
-// US-WE-002: the admin-realm welcome email card — the on/off switch plus the
-// operator Reply-To address. A missing config row must read as OFF (fail-closed)
-// — the deployment default ON is guaranteed by the backend seed row, never by
-// the UI assuming it.
+// US-WE-002: a missing config row reads as OFF (fail-closed); the ON default is backend-seeded only.
 describe('welcome-email config card', () => {
   const mockOnSave = vi.fn()
   const defaultProps = {

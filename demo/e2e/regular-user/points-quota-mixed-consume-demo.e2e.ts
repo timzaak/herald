@@ -1,31 +1,6 @@
-/**
- * Mixed Consumption Quota Demo Tests (DE-D05)
- *
- * Role: regular-user
- * Route: /{realmId}/user/points (with external API consume)
- *
- * User Story:
- * - US-PU-010 (docs/user-stories/billing/points-user.md) — 滚动窗口额度与充值余额的可用性体验
- *
- * Quota seeding: the window rows asserted here come from a direct internal-API
- * `grantQuotaEntitlement` (revoke-then-grant per test), NOT from a purchase —
- * the purchase→fulfill path never yields quota windows.
- * Mirrors `points-quota-dashboard-demo.e2e.ts` (DE-D02).
- *
- * Two empirically-derived setup constraints (verified against the demo DB
- * after the final3 run):
- *
- * 1. SINGLE window only. The consume engine's window capacity is derived from
- *    the seeded windows; extra (week/month) windows change what the engine can
- *    still draw on, decoupling it from the single 5h row this suite asserts
- *    against. Seeding exactly one 5h/500 window pins engine window capacity
- *    to the visible row.
- * 2. FRESH user per run. Window `used` is a rolling SUM of consume
- *    transactions inside the window look-back (re-granting resets limits, NOT
- *    usage history), so a long-lived demo user accumulates usage across runs
- *    and pre-exhausts the 5h window. A per-run throwaway user starts every
- *    scenario from a clean 500/500 window.
- */
+// US-PU-010 - mixed consumption quota. Quota windows come from direct internal-API grantQuotaEntitlement
+// (purchase->fulfill never yields windows). Setup constraints: exactly ONE window (engine capacity derives
+// from seeded windows) and a FRESH user per run (window used is a rolling SUM re-grant never resets).
 
 import { expect, type Page } from '@playwright/test'
 
@@ -57,7 +32,6 @@ import {
 } from '../fixtures/points-quota.fixtures'
 
 const TEST_REALM = QUOTA_DEMO_REALM
-/** Seeded user only used for environment verification; scenarios run as a per-run throwaway user. */
 const SEED_USER_EMAIL = QUOTA_DEMO_USER_EMAIL
 const ADMIN_EMAIL = QUOTA_DEMO_ADMIN_EMAIL
 const ADMIN_PASSWORD = QUOTA_DEMO_PASSWORD
@@ -66,27 +40,15 @@ const TOPUP_GRANT_AMOUNT = 1_000
 
 const SMALLEST_WINDOW_KEY = '5h'
 
-/**
- * The only quota window this suite seeds: a single 5h/500 window (US-PU-010's
- * example). One window means the engine's window capacity IS the visible 5h
- * row — the "overspend to top-up" and "insufficient → reject wholesale"
- * scenarios then observe exactly the window+pool split they assert on.
- */
 const MIXED_CONSUME_QUOTA_WINDOWS: QuotaWindowFixture[] = [
   { windowSeconds: 5 * 60 * 60, limit: 500, key: '5h' },
 ]
 
-/**
- * Stable anchor for the internal quota-entitlement grant. Distinct from
- * DE-D02's `demo-quota-dashboard` so the two files never revoke each other's
- * baseline; each file re-seeds its own grant in beforeEach anyway.
- */
 const QUOTA_SOURCE_ID = 'demo-quota-mixed-consume'
 
 interface SetupContext {
   bucketId: string
   userId: string
-  /** Per-run throwaway user the scenarios log in as. */
   userEmail: string
   clientAppId: string
   apiKey: ApiKeyWithPermission
@@ -108,10 +70,6 @@ function backendBaseUrl(): string {
   )
 }
 
-/**
- * Seed a clean window-quota entitlement for the scenario user via the
- * internal API (revoke-then-grant), mirroring DE-D02.
- */
 async function seedQuotaEntitlement(page: Page): Promise<void> {
   const { userId, bucketId } = assertSetup()
   const request = page.context().request
@@ -153,20 +111,6 @@ async function consumeForTest(amount: number): Promise<{
   })
 }
 
-/**
- * Read the top-up (pool) balance the way the CONSUME ENGINE sees it: the sum
- * of every credit-type balance across ALL of the user's wallets.
- *
- * Why not the primary card's `bucketTotal - 5h remaining`: the engine's pool
- * availability is the sum of active ledgers over covered buckets across ALL
- * credit types, drawn earliest-expiry-first. A card-derived read misses both
- * dimensions — `spendableFromPool` excludes subscription-type ledgers, and a
- * single card excludes other buckets — so an overflow draw can land in a
- * ledger the card read never reflects (observed in the final3 run: the
- * overspend drew from a subscription ledger and the card pool did not move).
- * This read matches the engine's deductions exactly, which is what the
- * before/after delta assertions below require.
- */
 async function readTopUpBalance(accessToken: string): Promise<number> {
   const userApi = await createBearerApiContext(accessToken)
   try {
@@ -192,7 +136,6 @@ async function readTopUpBalance(accessToken: string): Promise<number> {
   }
 }
 
-/** Bucket-scoped dashboard card locator (a user may hold several bucket cards). */
 function dashboardCard(page: Page) {
   const { bucketId } = assertSetup()
   return page.locator(`[data-testid="points-usage-dashboard-${bucketId}"]`)
@@ -298,7 +241,7 @@ test.beforeAll(async ({ browser }) => {
 })
 
 test.afterEach(async ({ page }) => {
-  // Revoke the seeded quota entitlement so no window-quota leaks across demo
+  // Revoke the quota entitlement so no window-quota leaks across demo
   // files (the scenario user is throwaway, but the revoke keeps the grant
   // source tidy for repeated runs).
   const ctx = setupCtx
@@ -308,7 +251,6 @@ test.afterEach(async ({ page }) => {
       bucketId: ctx.bucketId,
       sourceId: QUOTA_SOURCE_ID,
     }).catch(() => {
-      /* best-effort; cleanupTestData still runs below */
     })
   }
   await cleanupTestData(page, TEST_REALM, {
@@ -325,7 +267,7 @@ test.describe('[Regular User] 混合消费协调 (US-PU-010)', () => {
     })
 
     await loginPage.loginAsUser(userEmail, USER_PASSWORD, TEST_REALM)
-    // Re-seed a fresh window-quota entitlement for each test so consume
+    // A fresh window-quota entitlement is granted per test so consume
     // scenarios start from a known baseline (revoke-then-grant).
     await seedQuotaEntitlement(page)
 

@@ -1,17 +1,5 @@
-/**
- * OAuth PKCE Happy Path Demo Tests
- *
- * Test Coverage:
- * - Test 1: Full OAuth Authorization Code + PKCE Flow
- *   (US-TP-001, US-TP-015, US-TP-016, US-RU-008, US-RU-010)
- * - Test 2: Normal Login Regression
- * - Test 3: OAuth Login Page State Verification (US-RU-010)
- * - Test 4: MCP Browser Authorization via Built-in herald-mcp Client
- *   (US-MCP-001 场景 1 零配置接入/场景 2 放弃授权)
- *
- * @see docs/user-stories/auth/third-party-app.md（US-TP-*）、docs/user-stories/core/regular-user.md（US-RU-*）、
- *   docs/user-stories/integration/mcp-server.md（US-MCP-*）
- */
+// OAuth PKCE happy-path demos: full code+PKCE flow, normal login regression,
+// login-page state, and MCP browser authorization via the built-in herald-mcp client.
 
 import { test, expect, cleanupTestData } from './fixtures/demo-page.fixtures'
 import { waitForRealmSessionPersisted } from './helpers/realm-session'
@@ -98,9 +86,8 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
     let authCode: string
 
     await test.step('And: User follows redirect to login page', async () => {
-      // Clear cookies + web storage so the browser appears unauthenticated;
-      // otherwise the frontend detects the existing admin session (persisted
-      // in localStorage under the Bearer model) and redirects to dashboard.
+      // Clear cookies + storage so the browser appears unauthenticated (a leftover
+      // Bearer-model session redirects to the dashboard)
       await page.context().clearCookies()
       await page.evaluate(() => {
         localStorage.clear()
@@ -117,9 +104,8 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
       // Block navigation to the unreachable callback URL
       await blockExternalCallback(page)
 
-      // Intercept the login API response at the network level to capture the body
-      // before the page navigation (window.location.href = redirectTo) destroys
-      // the Playwright response context.
+      // Capture the login response at the network level: the redirect navigation destroys
+      // the Playwright response context
       let capturedLoginBody: { redirectTo: string } | undefined
       await page.route('**/api/auth/*/login', async (route) => {
         const response = await route.fetch()
@@ -132,7 +118,6 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
       await page.getByTestId('password-input').fill(DEMO_ADMIN.password)
       await page.getByTestId('login-submit-button').click()
 
-      // Wait for the intercepted response to be captured
       await page.waitForResponse(isLoginApiResponse, { timeout: 15000 })
       expect(capturedLoginBody).toBeTruthy()
 
@@ -186,9 +171,8 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
     })
 
     await test.step('And: Bearer token is persisted in localStorage', async () => {
-      // The MCP client switch rotates the token family but keeps the same
-      // per-realm slot — the persisted proof of the completed PKCE exchange.
-      // WHY the slot exists and what it proves: helpers/realm-session.ts.
+      // Client switch rotates the token family but keeps the same per-realm slot —
+      // the persisted proof of the completed PKCE exchange (see helpers/realm-session.ts)
       await waitForRealmSessionPersisted(page, realmId)
     })
   })
@@ -232,10 +216,6 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
     })
   })
 
-  // ---------------------------------------------------------------------------
-  // Test 4: MCP Browser Authorization via Built-in herald-mcp Client
-  // (US-MCP-001 场景 1 零配置接入 / 场景 2 放弃授权)
-  // ---------------------------------------------------------------------------
   test('MCP Browser Authorization via Built-in herald-mcp Client', async ({ page }) => {
     const realmId = DEMO_ADMIN.realmId
     const redirectUri = MCP_LOOPBACK_REDIRECT_URI
@@ -246,9 +226,6 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
     await test.step('When: An MCP authorize URL opens a pending browser session', async () => {
       const result = await mcpAuthorize(realmId, { resource })
 
-      // The resource indicator is accepted: authorize 302s to the OAuth consent
-      // page (which forwards anonymous visitors to the login page) with a
-      // server-side pending state instead of erroring back.
       expect(result.status).toBe(302)
       expect(result.redirectLocation).toBeTruthy()
       expect(result.redirectLocation).toContain(`/${realmId}/auth/consent`)
@@ -256,11 +233,8 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
     })
 
     await test.step('And: Abandoning before login yields no code and blocks nothing', async () => {
-      // The agent user walks away from the login page without submitting
-      // credentials: the pending state simply goes unused. A brand-new
-      // authorize works immediately afterwards — abandonment leaves no
-      // residue. (Stay on the app origin; navigating to about:blank would
-      // make WebStorage unreachable for the login helper below.)
+      // Abandonment leaves no residue: a brand-new authorize works immediately.
+      // Stay on the app origin — about:blank makes WebStorage unreachable for the login helper.
       await page.context().clearCookies()
       await page.goto(`${BASE_URL}${abandonedLoginUrl}`, { waitUntil: 'domcontentloaded' })
       await expect(page.getByTestId('login-card')).toBeVisible({ timeout: 10000 })
@@ -274,9 +248,6 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
     let pkce: ReturnType<typeof generatePKCEPair>
 
     await test.step('When: A fresh full MCP authorization completes in the browser', async () => {
-      // blockExternalCallback (called inside the helper) also fulfills the
-      // loopback callback so the login redirect does not hit a connection
-      // error.
       const flowResult = await completeOAuthLoginAndGetAuthCode(
         page,
         BASE_URL,
@@ -299,14 +270,11 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
         redirect_uri: redirectUri,
         client_id: MCP_CLIENT_ID,
         code_verifier: pkce.code_verifier,
-        // The MCP code's resource binding is mandatory and must be repeated
-        // here (backend/api-oauth/src/token.rs: the exchange without the
-        // code's resource is rejected).
+        // The code's resource binding is mandatory on the exchange too (backend/api-oauth/src/token.rs)
         resource,
       })
 
-      // The public MCP client authenticates with PKCE alone (no secret) and
-      // the issued token is bound to the MCP resource (DEC-mcp-server-003).
+      // Public client: PKCE alone (no secret); the token is bound to the MCP resource (DEC-mcp-server-003)
       expect('access_token' in tokenResult).toBe(true)
       const tokenResponse = tokenResult as {
         access_token: string

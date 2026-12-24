@@ -1,22 +1,4 @@
-/**
- * Realm Admin Legal Agreement Management Demo Tests
- *
- * User story: US-RA-019
- *
- * Scenarios:
- * - Scenario 1: Realm Admin opens Settings > Legal and views current
- *   agreements, source badges (default/custom), version metadata, and history.
- * - Scenario 2/6: Publishing a custom agreement creates a new version,
- *   switches the source badge to custom, and triggers re-consent for a regular
- *   user on their next login.
- * - Scenario 3: Reverting to the default template snapshot creates
- *   another new custom version and also triggers re-consent.
- *
- * Compliance rules:
- * - All operations go through the UI (no direct API calls).
- * - Shared selectors are used for all DOM assertions.
- * - Test users are cleaned up after each test while preserving the realm admin.
- */
+// US-RA-019 - agreements view; custom publish and revert-to-default both trigger re-consent.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -52,9 +34,6 @@ test.describe('[Realm Admin] Legal Agreement Management Demo Tests', () => {
     })
   })
 
-  /**
-   * Clear the browser session so the next actor can log in cleanly.
-   */
   async function clearUserSession(page: Page): Promise<void> {
     await page.context().clearCookies()
     await page.evaluate(() => {
@@ -65,14 +44,6 @@ test.describe('[Realm Admin] Legal Agreement Management Demo Tests', () => {
     })
   }
 
-  /**
-   * Collect the set of `version_id`s currently rendered in the agreement's
-   * history table. Each history row is keyed by `version_id`
-   * (`legal-history-row-${type}-${version_id}`), so the set membership is a
-   * durable signal of "which immutable versions exist" — independent of the
-   * per-scope `version_no` model (default-scope and custom-scope rows each
-   * number from 1).
-   */
   async function getHistoryVersionIds(
     page: Page,
     agreementType: 'terms_of_service' | 'privacy_policy'
@@ -92,12 +63,6 @@ test.describe('[Realm Admin] Legal Agreement Management Demo Tests', () => {
     return ids
   }
 
-  /**
-   * Determine whether the currently rendered source badge for an agreement is
-   * default or custom. Delegates to the shared helper, which owns the
-   * card-header scoping (the EFFECTIVE version's badge lives in the header;
-   * the history rows carry their own per-version badges).
-   */
   async function getAgreementSource(
     page: Page,
     agreementType: 'terms_of_service' | 'privacy_policy'
@@ -105,10 +70,6 @@ test.describe('[Realm Admin] Legal Agreement Management Demo Tests', () => {
     return await new AdminLegalHelper(page).getSource(agreementType)
   }
 
-  /**
-   * Register a fresh regular user through the UI and log them in.
-   * Registration records consent to the currently effective agreement versions.
-   */
   async function registerAndLoginUser(
     page: Page,
     loginPage: LoginPage

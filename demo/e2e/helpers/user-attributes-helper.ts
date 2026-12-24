@@ -1,28 +1,10 @@
-/**
- * User-attributes seed & cleanup helper (user-attributes, US-UA-001/002/005).
- *
- * Declares attribute definitions and reads/writes per-user attribute values
- * through the admin API (settings.* / users.* faces) so demo specs never
- * touch the database directly. Definition names MUST use the `ua-demo-`
- * prefix so cleanup can never orphan a definition into other demos.
- *
- * Cleanup order matters: clear the seeded user's values FIRST (the
- * definition still exists, so a null write is a legal merge-write), then
- * delete the definitions (404 tolerated) — clearing an undeclared attribute
- * is rejected by the server (declarative model, DEC-user-attributes-001).
- *
- * Root-level placement note: demo/e2e/README.md puts domain helpers in
- * helpers/<domain>/ clusters, but the design contract requires a parent
- * directory that already exists — same precedent as helpers/device-api.ts.
- */
+// US-UA-001/002/005. Definition names MUST use the `ua-demo-` prefix so cleanup never orphans into other demos.
+// Cleanup order: clear the seeded user's values FIRST (null write is legal while the definition exists), then
+// delete definitions — clearing an undeclared attribute is rejected (DEC-user-attributes-001).
 import type { APIRequestContext } from '@playwright/test'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-/**
- * Seed shape for one attribute definition — mirrors the
- * POST /api/user-attributes body (camelCase wire).
- */
 export interface UserAttributeDefinitionSeed {
   name: string
   displayName: string
@@ -85,7 +67,6 @@ export async function declareUserAttribute(
   }
 }
 
-/** Delete one definition; 404 tolerated (idempotent cleanup). Best-effort. */
 export async function deleteUserAttributeDefinition(
   api: APIRequestContext,
   name: string
@@ -103,7 +84,6 @@ export async function deleteUserAttributeDefinition(
   }
 }
 
-/** List the realm's effective definitions (GET /api/user-attributes). */
 export async function listUserAttributeDefinitions(
   api: APIRequestContext
 ): Promise<Array<{ name: string; [key: string]: unknown }>> {
@@ -117,7 +97,6 @@ export async function listUserAttributeDefinitions(
   return data.definitions ?? []
 }
 
-/** Read a user's attribute entries, including currently stored values. */
 export async function getUserAttributes(
   api: APIRequestContext,
   userId: string
@@ -132,11 +111,6 @@ export async function getUserAttributes(
   return data.attributes ?? []
 }
 
-/**
- * Merge-write attribute values (PUT /api/users/{userId}/attributes).
- * Keys given as null clear that attribute; omitted keys stay untouched;
- * the server rejects the whole write on any validation failure.
- */
 export async function setUserAttributes(
   api: APIRequestContext,
   userId: string,
@@ -152,7 +126,6 @@ export async function setUserAttributes(
   }
 }
 
-/** Resolve a realm user's id by exact email match via the admin users list. */
 export async function lookupUserIdByEmail(
   api: APIRequestContext,
   email: string
@@ -173,11 +146,6 @@ export async function lookupUserIdByEmail(
   return match.id
 }
 
-/**
- * Clear the given attributes on a user (single merge-write, null per key).
- * Call while the definitions are still declared — cleanup must run this
- * BEFORE deleting the definitions.
- */
 export async function clearUserAttributes(
   api: APIRequestContext,
   userId: string,

@@ -16,9 +16,8 @@ import {
 import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
 
-// Mobile column pruning: columns flagged here render only from md upward —
-// secondary columns are hidden instead of shrinking text to fit.
-// Declared once for the whole app — TransactionHistoryTable consumes it without importing.
+// Mobile column pruning: flagged columns render only from md upward (hidden, not shrunk).
+// Declared once for the whole app; consumers rely on it without importing.
 declare module '@tanstack/react-table' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- augmentation boilerplate: params must match the original interface
   interface ColumnMeta<TData extends RowData, TValue> {

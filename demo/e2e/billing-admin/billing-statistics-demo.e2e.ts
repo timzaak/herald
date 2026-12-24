@@ -1,17 +1,4 @@
-/**
- * Billing Statistics page Demo.
- *
- * Coverage (UI main path):
- * - Admin opens the statistics page from the sidebar (Transactions group)
- * - Payment and points consumption live in separate tabs; the inactive
- *   tab's panel stays unmounted
- * - The selected tab (payment|points) and window (7|30 days) are carried in
- *   the querystring, and a browser refresh restores the exact prior view
- *
- * NOT Covered here (anchored by backend scenario tests instead):
- * - Multi-currency aggregation, refund-revocation non-offset, and the
- *   billing.view/points.view permission split (403 surfaces)
- */
+// US-BS-001 / US-BS-002
 
 import { expect } from '@playwright/test'
 
@@ -46,8 +33,7 @@ test.describe('[Billing Admin] 统计页主路径 (US-BS-001 / US-BS-002)', () =
       void demoLogger
 
       await test.step('Given: 从侧边栏 Transactions 组进入统计页', async () => {
-        // The Transactions group starts collapsed (only Authorization is open
-        // by default), so expand it before clicking the Statistics entry.
+        // The Transactions group starts collapsed (only Authorization is open by default), so expand it first.
         await page.getByTestId('sidebar-menu-transactions').click()
         await page.getByTestId('sidebar-menu-statistics').click()
         await expect(page.getByTestId('statistics-heading')).toBeVisible()
@@ -73,9 +59,7 @@ test.describe('[Billing Admin] 统计页主路径 (US-BS-001 / US-BS-002)', () =
         await expect(page.getByTestId('payment-success-count-card')).toBeVisible()
         await expect(page.getByTestId('payment-failed-count-card')).toBeVisible()
         await expect(page.getByTestId('payment-success-rate-card')).toBeVisible()
-        // The trend area renders the chart or the "no data" placeholder — both
-        // live inside the chart card, so visibility of the card is the stable
-        // assertion (aggregate calibers are pinned by backend scenario tests).
+        // The trend area renders a chart or a "no data" placeholder inside this card, so card visibility is the stable assertion.
         await expect(page.getByTestId('payment-trend-chart')).toBeVisible()
         await expect(page.getByTestId('points-stats-panel')).toBeHidden()
       })

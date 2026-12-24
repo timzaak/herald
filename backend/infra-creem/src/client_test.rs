@@ -5,7 +5,6 @@ use wiremock::{
     matchers::{header, method, path, query_param},
 };
 
-/// Helper function to create a test client
 fn create_test_client(mock_server: &MockServer) -> CreemClient {
     CreemClient {
         http: reqwest::Client::builder()
@@ -17,10 +16,8 @@ fn create_test_client(mock_server: &MockServer) -> CreemClient {
     }
 }
 
-/// Test successful checkout session creation
 #[tokio::test]
 async fn test_unit_create_checkout_session_success() {
-    // Arrange
     let mock_server = MockServer::start().await;
     let client = create_test_client(&mock_server);
 
@@ -44,10 +41,8 @@ async fn test_unit_create_checkout_session_success() {
         locale: None,
     };
 
-    // Act
     let result = client.create_checkout_session(&request).await;
 
-    // Assert
     assert!(result.is_ok());
     let session = result.unwrap();
     assert_eq!(session.id, "chk_test123");
@@ -58,12 +53,8 @@ async fn test_unit_create_checkout_session_success() {
     assert_eq!(session.status, "pending");
 }
 
-/// The hosted checkout page must follow the app locale the user picked, not
-/// Creem's automatic customer-language detection: the request locale is sent
-/// as the `X-Creem-Language` header (never as a body field — the body schema
-/// has no language parameter), mapped to Creem's tag (`zh-CN` -> `zh`).
-/// Locales without a known equivalent and absent locales send no header so
-/// checkout never breaks on an unmapped app locale (fail-open).
+/// Locale must map to the `X-Creem-Language` header (never a body field);
+/// unknown/absent locales send no header (fail-open).
 #[tokio::test]
 async fn test_unit_create_checkout_session_language_header() {
     let mock_server = MockServer::start().await;
@@ -121,10 +112,8 @@ async fn test_unit_create_checkout_session_language_header() {
     }
 }
 
-/// Test API authentication failure (401)
 #[tokio::test]
 async fn test_unit_create_checkout_session_unauthorized() {
-    // Arrange
     let mock_server = MockServer::start().await;
     let client = CreemClient {
         http: reqwest::Client::builder()
@@ -154,10 +143,8 @@ async fn test_unit_create_checkout_session_unauthorized() {
         locale: None,
     };
 
-    // Act
     let result = client.create_checkout_session(&request).await;
 
-    // Assert
     assert!(result.is_err());
     match result.unwrap_err() {
         CoreError::InternalServerError(msg) => {
@@ -168,10 +155,8 @@ async fn test_unit_create_checkout_session_unauthorized() {
     }
 }
 
-/// Test invalid JSON response
 #[tokio::test]
 async fn test_unit_create_checkout_session_invalid_json() {
-    // Arrange
     let mock_server = MockServer::start().await;
     let client = create_test_client(&mock_server);
 
@@ -180,7 +165,6 @@ async fn test_unit_create_checkout_session_invalid_json() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "id": "chk_test",
             "checkout_url": "https://checkout.test.creem.io/test",
-            // Missing "status" field
         })))
         .mount(&mock_server)
         .await;
@@ -195,10 +179,8 @@ async fn test_unit_create_checkout_session_invalid_json() {
         locale: None,
     };
 
-    // Act
     let result = client.create_checkout_session(&request).await;
 
-    // Assert
     assert!(result.is_err());
     match result.unwrap_err() {
         CoreError::InternalServerError(msg) => {
@@ -207,10 +189,6 @@ async fn test_unit_create_checkout_session_invalid_json() {
         _ => panic!("Expected InternalServerError for invalid JSON"),
     }
 }
-
-// User Story: As a billing system, I need to search Creem transactions so that
-// I can reconcile payment states and detect missing webhook events.
-// Covers: correct HTTP method, path, query params, and API key header.
 
 #[tokio::test]
 async fn test_search_transactions_sends_correct_params() {
@@ -245,10 +223,8 @@ async fn test_search_transactions_sends_correct_params() {
     assert!(result.is_ok());
 }
 
-// Regression: Creem rejects raw unix timestamps with 400 ("created_after must
-// be a date (YYYY-MM-DD) or a date-time with a UTC offset"). The mock only
-// matches the RFC3339 trailing-Z form — a raw timestamp (or a `+00:00` offset
-// that the URL would decode as a space) fails the request with 404.
+// Regression: Creem rejects raw unix timestamps with 400; only the RFC3339
+// trailing-Z form passes.
 #[tokio::test]
 async fn test_search_transactions_formats_created_after_as_rfc3339_z() {
     let mock_server = MockServer::start().await;
@@ -283,26 +259,19 @@ async fn test_search_transactions_formats_created_after_as_rfc3339_z() {
     );
 }
 
-// An out-of-range timestamp must omit the filter (None), not degrade to an
-// epoch fallback: "since 1970" would silently turn the compensation sweep's
-// windowed query into a full-history scan.
+// Out-of-range must omit the filter, not fall back to epoch — that would
+// silently turn the sweep's windowed query into a full-history scan.
 #[test]
 fn test_created_after_param_omits_out_of_range_timestamps() {
     assert_eq!(client::created_after_param(None), None);
     assert_eq!(client::created_after_param(Some(i64::MAX)), None);
     assert_eq!(client::created_after_param(Some(i64::MIN)), None);
 
-    // In-range values keep the RFC3339 trailing-Z formatting (ts=0 is the
-    // caller's literal input, not the fallback path).
     assert_eq!(
         client::created_after_param(Some(0)),
         Some("1970-01-01T00:00:00Z".to_string())
     );
 }
-
-// User Story: As a billing system, I need to correctly parse Creem transaction
-// data so that downstream reconciliation can distinguish payment types and amounts.
-// Covers: parsing of mixed transaction types, pagination metadata.
 
 #[tokio::test]
 async fn test_search_transactions_parses_response() {
@@ -373,10 +342,6 @@ async fn test_search_transactions_parses_response() {
     assert!(result.pagination.next_page.is_none());
 }
 
-// User Story: As a billing system, I need to correctly parse pagination metadata
-// so that the compensation job knows whether more pages exist.
-// Covers: next_page presence indicates more results; method itself is single-page.
-
 #[tokio::test]
 async fn test_search_transactions_handles_pagination() {
     let mock_server = MockServer::start().await;
@@ -428,10 +393,6 @@ async fn test_search_transactions_handles_pagination() {
     assert!(result.pagination.prev_page.is_none());
 }
 
-// User Story: As a billing system, I need to search Creem subscriptions so that
-// I can detect status changes (active, canceled) that may not have arrived via webhook.
-// Covers: correct HTTP method, path, query params, and API key header.
-
 #[tokio::test]
 async fn test_search_subscriptions_sends_correct_params() {
     let mock_server = MockServer::start().await;
@@ -465,8 +426,7 @@ async fn test_search_subscriptions_sends_correct_params() {
     assert!(result.is_ok());
 }
 
-// Regression: same wire-format contract as the transactions search — Creem's
-// 400 on raw unix timestamps applies to both search endpoints.
+// Regression: Creem's 400 on raw unix timestamps applies to both search endpoints.
 #[tokio::test]
 async fn test_search_subscriptions_formats_created_after_as_rfc3339_z() {
     let mock_server = MockServer::start().await;
@@ -500,10 +460,6 @@ async fn test_search_subscriptions_formats_created_after_as_rfc3339_z() {
         "created_after must be sent as RFC3339 Z, got: {result:?}"
     );
 }
-
-// User Story: As a billing system, I need to correctly parse active subscription
-// data so that downstream logic can compare subscription state with local records.
-// Covers: subscription fields, nested customer/product objects, pagination.
 
 #[tokio::test]
 async fn test_search_subscriptions_parses_response() {
@@ -566,10 +522,6 @@ async fn test_search_subscriptions_parses_response() {
     assert_eq!(result.pagination.total_pages, 1);
 }
 
-// User Story: As a billing system, I need to correctly parse canceled subscriptions
-// so that the compensation job can detect churn events missed by webhooks.
-// Covers: canceled_at field present, status "canceled".
-
 #[tokio::test]
 async fn test_search_subscriptions_handles_canceled_subscription() {
     let mock_server = MockServer::start().await;
@@ -625,11 +577,6 @@ async fn test_search_subscriptions_handles_canceled_subscription() {
     assert_eq!(sub.status, "canceled");
     assert_eq!(sub.canceled_at.as_deref(), Some("2026-06-05T10:00:00Z"));
 }
-
-// User Story: As a billing system, I need to cancel a Creem subscription on
-// behalf of a user so that provider-side cancellation propagates back via the
-// Creem webhook. Covers: correct method/path/api-key, immediate vs scheduled
-// mode bodies, and provider error surfacing.
 
 #[tokio::test]
 async fn test_cancel_subscription_immediate_sends_correct_body() {

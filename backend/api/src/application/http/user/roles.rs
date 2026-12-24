@@ -45,7 +45,6 @@ pub async fn get_user_roles(
     let permission_checker = &state.permission_checker;
     let role_repo = PostgresRoleRepository::new(state.db.clone());
 
-    // Get user's roles
     let role_ids = permission_checker
         .get_user_roles(&realm_id, &user_id)
         .await
@@ -64,7 +63,6 @@ pub async fn get_user_roles(
         "Found roles for user"
     );
 
-    // Get role names
     let role_names = if !role_ids.is_empty() {
         let role_uuids: Vec<Uuid> = role_ids
             .iter()

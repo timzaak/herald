@@ -1,11 +1,6 @@
-// External MCP resource access-token issuance.
-//
-// The external credential is a short-lived RS256 JWT bound to the resource
-// audience: an external server verifies it locally against Herald's public
-// JWKS — no introspection, no shared secret. The TTL aligns with the
-// browser-token TTL so every "revocation window" story quotes one number,
-// and the JWT is deliberately never written to Redis: audience isolation is
-// structural (no `bt:at:` record exists), not a check.
+// Short-lived RS256 JWT bound to the resource audience; external servers verify locally against
+// Herald's public JWKS (no introspection, no shared secret). TTL = browser-token TTL, and the
+// JWT is never written to Redis: audience isolation is structural (no `bt:at:` record), not a check.
 
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_core::infrastructure::authentication::BROWSER_ACCESS_TOKEN_TTL_SECONDS;
@@ -17,26 +12,20 @@ use crate::oidc_discovery::build_issuer;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ExternalAccessTokenClaims {
-    /// Per-realm path-style issuer (`{origin}/api/oauth/{realmId}`,
-    /// custom-domain aware) — the value an external server's PRM names as
-    /// its trusted authorization server.
+    /// Per-realm path-style issuer (custom-domain aware) — the value an external server's PRM names as its trusted authorization server.
     pub iss: String,
     pub sub: String,
-    /// RFC 8707 audience: the exact whitelist resource URI the flow bound —
-    /// never a Herald-side URI (structural audience isolation).
+    /// RFC 8707 audience: the exact whitelist resource URI the flow bound — never a Herald-side URI.
     pub aud: String,
     pub client_id: String,
     /// Granted scope set, space-joined in stable sorted order.
     pub scope: String,
     pub iat: i64,
-    /// `iat + BROWSER_ACCESS_TOKEN_TTL_SECONDS` (900s) — the revocation
-    /// window upper bound.
+    /// `iat + BROWSER_ACCESS_TOKEN_TTL_SECONDS` — the revocation window upper bound.
     pub exp: i64,
 }
 
-/// Assemble the claims (pure): issuer from the realm origin, audience =
-/// the exact resource string, TTL = the shared 900s browser-token window.
-/// Assemble the claims (pure).
+/// Pure claim assembly: issuer from realm origin, audience = exact resource string, TTL = the shared 900s window.
 pub(crate) fn build_external_access_claims(
     realm_id: &str,
     client_id: &str,
@@ -57,10 +46,8 @@ pub(crate) fn build_external_access_claims(
     }
 }
 
-/// Sign the external access JWT with the platform's active RS256 key and
-/// `kid` header (same shape as `issue_id_token`), free of I/O: the caller
-/// fetches key/origin BEFORE the family write so a failure never strands
-/// a half-issued family.
+/// Signs with the active RS256 key + `kid` header, free of I/O: the caller fetches key/origin
+/// BEFORE the family write so a failure never strands a half-issued family.
 pub(crate) fn issue_external_access_token(
     claims: ExternalAccessTokenClaims,
     active_key: &ActiveSigningKey,
@@ -82,10 +69,8 @@ pub(crate) fn issue_external_access_token(
 mod tests {
     use super::*;
 
-    // WHY: the claims set is the public contract an external server
-    // verifies. `aud` must be the exact resource string and `exp - iat` the
-    // pinned 900s window — a drift silently breaks local verification and
-    // stretches the revocation window.
+    // `aud` must be the exact resource string and `exp - iat` the pinned 900s window —
+    // drift breaks local verification / stretches the revocation window.
     #[test]
     fn external_claims_bind_audience_and_pinned_ttl() {
         let claims = build_external_access_claims(

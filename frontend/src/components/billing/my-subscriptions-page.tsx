@@ -20,14 +20,8 @@ interface MySubscriptionsPageProps {
 }
 
 /**
- * Self-service cancel action for a single subscription.
- *
- * Provider routing:
- * - stripe / creem: call the provider cancel API; the local status is updated
- *   later by the provider webhook (the success message reflects this).
- * - apple / google: developer-initiated cancel is not supported by the platform
- *   APIs, so only a static hint to manage the subscription in the store is
- *   shown — no cancel button, no API call.
+ * stripe/creem: provider cancel API; status updates later via webhook.
+ * apple/google (and unknown providers): no developer cancel API — store hint only.
  */
 function SubscriptionCancelAction({
   realmId,
@@ -55,7 +49,6 @@ function SubscriptionCancelAction({
     onSuccess: () => {
       toast.success(m['billing.subscription_canceled_success']())
       setConfirmOpen(false)
-      // Local status updates via webhook; refetch to pick it up when it lands.
       queryClient.invalidateQueries({ queryKey: ['user-subscriptions', realmId] })
     },
     onError: (error: unknown) => {
@@ -63,7 +56,6 @@ function SubscriptionCancelAction({
     },
   })
 
-  // Apple / Google: no developer cancel API; show only the store hint.
   if (paymentProvider === 'apple' || paymentProvider === 'google') {
     return (
       <p
@@ -77,7 +69,6 @@ function SubscriptionCancelAction({
     )
   }
 
-  // Other/unknown providers: also cannot self-cancel, generic hint.
   if (paymentProvider !== 'stripe' && paymentProvider !== 'creem') {
     return (
       <p className="text-sm text-muted-foreground">

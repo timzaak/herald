@@ -14,8 +14,7 @@ describe('formatProviderName', () => {
     expect(formatProviderName('wechat')).toBe('WeChat Pay')
   })
 
-  // Regression: the IAP additions must not have disturbed the existing
-  // explicit provider-name map.
+  // Regression: IAP additions must not disturb the existing provider-name map.
   it('preserves the existing stripe/creem explicit mappings (regression)', () => {
     expect(formatProviderName('stripe')).toBe('Stripe')
     expect(formatProviderName('creem')).toBe('Creem')

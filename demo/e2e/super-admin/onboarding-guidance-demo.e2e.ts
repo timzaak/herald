@@ -1,53 +1,4 @@
-/**
- * Realm Onboarding Guidance Demo Tests
- *
- * Covers the user-story acceptance paths for the realm-onboarding-guidance
- * feature: the storefront self-service signup CTA on the admin-realm login
- * page (US-OG-001) and the first-login console guidance — welcome dialog,
- * completion marker and tour replay (US-OG-002/003).
- *
- * Scenario groups (one browser session per test, fresh localStorage per
- * context):
- *
- *   - US-OG-001 scenarios 1/2/3: with the platform self-service toggle ON, a
- *     visitor on /admin/auth/login sees the guidance block, the CTA enters
- *     /admin/auth/signup, and the demoted register link still opens the
- *     existing register page; with the toggle OFF the block is not rendered
- *     at all (fail-closed) while the login form stays intact.
- *   - US-OG-002 scenarios 1/2/3: a visitor completes self-service signup →
- *     lands in the NEW realm's console (session-scoped /manage) → the welcome
- *     dialog appears → dismissing writes the localStorage completion marker
- *     → a refresh does not re-show it → the dashboard's replay button
- *     restarts the console tour (driver.js popover).
- *   - US-OG-003 scenarios 1/2: an EXISTING admin-realm admin with no
- *     completion marker gets the same-shape guidance on first console entry;
- *     after dismissing, it never auto-reappears.
- *   - US-OG-001 scenario 4: a seeded non-admin realm's login page renders no
- *     guidance block and fires no signup-status query.
- *   - US-OG-002 scenario 4: clearing the completion marker (device switch /
- *     cleared browser data) re-shows the guidance exactly once, dismissable
- *     immediately.
- *
- * Acceptance assertions land on persistent observable results (URL, rendered
- * testids, localStorage marker keys), NOT on auto-dismissing sonner/toast.
- *
- * NOT-COVERED (explicitly declared):
- *   - US-OG-002 scenario 1's "copy follows interface language": key parity
- *     for en/zh-CN is gated by the frontend i18n orphan check and the
- *     language-switching mechanism is covered by the existing i18n demos;
- *     this demo's assertions are testid/URL based and locale independent.
- *   - The welcome-copy VARIANTS (fresh-signup vs generic): variant rendering
- *     is covered by the component test onboarding-welcome-dialog.test.tsx;
- *     both trigger paths here are asserted by the same-shape testids.
- *   - Narrow-viewport sidebar collapse dropping tour anchors: anchor
- *     filtering and the all-anchors-missing no-start degradation are covered
- *     by console-tour.test.tsx; this demo runs the desktop main path.
- *   - Walking the tour to its final Done step: the demo covers tour start
- *     and mid-way exit (close button); "finished tour writes the marker" is
- *     covered by the orchestrator component test.
- *
- * @see frontend/src/components/onboarding/
- */
+// US-OG-001/002/003 - storefront signup CTA (toggle fail-closed), first-login welcome dialog + completion marker, tour replay.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -65,18 +16,12 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const LOGIN_URL = `${BASE_URL}/${ADMIN_REALM}/auth/login`
 const SIGNUP_URL = `${BASE_URL}/${ADMIN_REALM}/auth/signup`
 
-/**
- * localStorage completion markers `herald.onboarding.{realmId}.{userId}`
- * (value 'completed'). Read via page.evaluate — they are browser-local state
- * with no DOM surface.
- */
 async function onboardingCompletionEntries(page: Page): Promise<Array<[string, string]>> {
   return page.evaluate(() =>
     Object.entries(window.localStorage).filter(([key]) => key.startsWith('herald.onboarding.'))
   )
 }
 
-/** Simulate a device switch / cleared browser data for the onboarding marker. */
 async function clearOnboardingCompletionMarkers(page: Page): Promise<void> {
   await page.evaluate(() => {
     for (const key of Object.keys(window.localStorage)) {
@@ -85,13 +30,6 @@ async function clearOnboardingCompletionMarkers(page: Page): Promise<void> {
   })
 }
 
-/**
- * Login to the admin console, open the settings platform-signup tab via
- * SettingsPage.gotoDirect() (robust against the credential-switch cache
- * race) and flip the self-service toggle, polling the persisted switch
- * state. Returns the ready SettingsPage; callers assign it to the
- * describe-scoped `settingsPage` so afterEach resets the toggle.
- */
 async function setPlatformSignupEnabled(
   page: Page,
   demoLogger: UnifiedLogger,
@@ -123,11 +61,6 @@ async function expectOnboardingCompletionMarkerWritten(page: Page): Promise<void
   expect(entries.some(([, value]) => value === 'completed'), JSON.stringify(entries)).toBe(true)
 }
 
-/**
- * Reload the console and assert the welcome dialog does NOT re-show: wait
- * for `consoleAnchor` (an always-resident console testid) first so a slow
- * page cannot false-pass the hidden assertion.
- */
 async function expectWelcomeDialogNotReshownAfterReload(
   page: Page,
   consoleAnchor: string
@@ -159,7 +92,7 @@ test.describe('[Super Admin] Realm Onboarding Guidance Demo', () => {
     //    default (true). resetPlatformSignupConfig is internally
     //    try/catch'd and never hard-fails the run. forceRelogin is REQUIRED:
     //    loginAsAdmin short-circuits when already on a /manage URL, and the
-    //    signup scenario ends on session-scoped /manage in the NEWLY created
+    //    signup scenario ends on session-scoped /manage in the just-created
     //    realm — without forceRelogin it would skip login and stay in the
     //    wrong realm.
     if (settingsPage) {
@@ -189,10 +122,8 @@ test.describe('[Super Admin] Realm Onboarding Guidance Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-OG-001: storefront login guidance follows the platform-signup toggle;
   // the register entry stays functional while demoted.
-  // ===========================================================================
   test('US-OG-001: storefront login CTA follows the platform-signup toggle', async ({
     page,
     demoLogger,
@@ -272,10 +203,8 @@ test.describe('[Super Admin] Realm Onboarding Guidance Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-OG-002: a fresh self-service signup admin gets the first-login
   // guidance once, and can replay the tour from the starter checklist.
-  // ===========================================================================
   test('US-OG-002: fresh signup admin gets first-login guidance once', async ({
     page,
     demoLogger,
@@ -359,10 +288,8 @@ test.describe('[Super Admin] Realm Onboarding Guidance Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-OG-003: an existing admin-realm admin with no completion marker gets
   // the same guidance on first console entry; it never auto-reappears after.
-  // ===========================================================================
   test('US-OG-003: existing admin gets the same guidance on first entry', async ({
     page,
     demoLogger,
@@ -392,10 +319,8 @@ test.describe('[Super Admin] Realm Onboarding Guidance Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-OG-001 scenario 4: a seeded non-admin realm's login page is untouched
   // by the storefront guidance — no block, no status query.
-  // ===========================================================================
   test('US-OG-001: non-admin realm login page stays unaffected', async ({ page, demoLogger }) => {
     await test.step('Seeded tenant realm exists', async () => {
       // realm1 is a seeded tenant realm; the public config endpoint is its
@@ -428,10 +353,8 @@ test.describe('[Super Admin] Realm Onboarding Guidance Demo', () => {
     })
   })
 
-  // ===========================================================================
   // US-OG-002 scenario 4: clearing the completion marker (device switch /
   // cleared browser data) re-shows the guidance exactly once.
-  // ===========================================================================
   test('US-OG-002: cleared marker re-shows the guidance once', async ({ page, demoLogger }) => {
     await test.step('Existing admin completes the guidance', async () => {
       // dismissOnboarding: false — the marker-clearing scenario below needs

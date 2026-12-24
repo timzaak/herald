@@ -1,15 +1,3 @@
-/**
- * Phone unbind dialog.
- *
- * State machine: confirm (show masked number + warning) → reauth
- * (`remove_phone`) → done. Deliberately separate from `ChangePhoneDialog`:
- * unbind is "confirm → reauth → single request" with no OTP/business step, and
- * merging the two would make a double-headed state machine.
- *
- * Error matrix: 401/409 ticket-class failures restart reauth; 400 (no
- * binding left / switch off) and the rest surface the backend message.
- */
-
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -36,7 +24,6 @@ import { resolveApiError, getErrorMessage } from '@/lib/error-utils'
 import { queryKeys } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 
-/** The begin response's `challenge` payload when the passkey factor is available. */
 interface PasskeyChallenge {
   challengeToken: string
   options: unknown
@@ -89,9 +76,8 @@ export function PhoneUnbindDialog({ maskedPhone, onClose }: PhoneUnbindDialogPro
 
   const restartReauth = () => {
     setCredential('')
-    // stepError is intentionally kept: the only caller (a ticket-class 401/409)
-    // sets the "verify again" message right before restarting, and the user
-    // needs it on the reauth step (mirrors ChangePhoneDialog.restartReauth).
+    // stepError intentionally kept: the only caller (ticket-class 401/409) sets the
+    // "verify again" message right before restarting.
     setStep('reauth')
     beginReauth()
   }
@@ -109,14 +95,12 @@ export function PhoneUnbindDialog({ maskedPhone, onClose }: PhoneUnbindDialogPro
         setStepError(getErrorMessage(response.error))
         return
       }
-      // The binding is gone: refresh the Security-page gating matrix
-      // immediately.
+      // Binding gone: refresh the Security-page gating matrix immediately.
       void queryClient.invalidateQueries({ queryKey: queryKeys.userPhoneStatus() })
       setStepError(null)
       setStep('done')
     },
-    // Unbind sends no code — a generic fallback here (onError only fires on
-    // client-side faults; HTTP errors arrive as response.error above).
+    // Unbind sends no code; onError is only client-side faults (HTTP errors arrive via response.error).
     onError: () => setStepError(m['error.generic']()),
   })
 
@@ -160,7 +144,6 @@ export function PhoneUnbindDialog({ maskedPhone, onClose }: PhoneUnbindDialogPro
     onError: () => setStepError(m['reauth.failed']()),
   })
 
-  // The parent mounts this dialog on open and unmounts it on close.
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) onClose()
   }
@@ -185,8 +168,7 @@ export function PhoneUnbindDialog({ maskedPhone, onClose }: PhoneUnbindDialogPro
         },
       })
     } catch {
-      // A dismissed native prompt is a silent cancellation; genuine verify
-      // failures surface through verifyMutation error handling.
+      // Dismissed native prompt = silent cancellation; verify failures surface via verifyMutation.
       return
     }
   }

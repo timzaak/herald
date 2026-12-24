@@ -16,14 +16,11 @@ import {
 } from '@/test/mocks/handlers/points'
 import { GrantPointsDialog } from '../grant-points-dialog'
 
-// Mock usePermission -- dialog requires points.manage for full UI
 vi.mock('@/hooks/use-permission', () => ({
   usePermission: vi.fn(),
 }))
 
 import { usePermission } from '@/hooks/use-permission'
-
-// ---------- Helpers ----------
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -58,7 +55,6 @@ function renderDialog(
   return { ...result, onOpenChange, queryClient: qc }
 }
 
-/** Mock usePermission to grant points.manage by default */
 function mockPermissionGranted() {
   vi.mocked(usePermission).mockReturnValue({
     hasPermission: (p: string) => p === 'points.manage',
@@ -73,7 +69,6 @@ function mockPermissionGranted() {
   })
 }
 
-/** Mock usePermission to deny points.manage */
 function mockPermissionDenied() {
   vi.mocked(usePermission).mockReturnValue({
     hasPermission: () => false,
@@ -88,43 +83,31 @@ function mockPermissionDenied() {
   })
 }
 
-/** Helper to fill a valid form for submission tests */
 async function fillValidForm() {
   const user = userEvent.setup()
 
-  // Type in the user search to trigger search
   const searchInput = screen.getByTestId('users-search-input')
   await user.type(searchInput, 'alice@example.com')
 
-  // Wait for search results and select user
   const aliceButton = await screen.findByRole('button', { name: /alice@example.com/i })
   await user.click(aliceButton)
 
-  // Select the required target bucket (no default; options from useEnabledBuckets)
   await user.click(screen.getByTestId('grant-points-bucket-select'))
   const bucketOption = await screen.findByRole('option', { name: /default bucket/i })
   await user.click(bucketOption)
 
-  // Amount defaults to 1 which is valid -- no need to change it
-
-  // Fill reason
   const reasonInput = screen.getByTestId('grant-points-reason-input')
   await user.type(reasonInput, 'Promotional grant')
 
   return user
 }
 
-// ---------- Tests ----------
-// grantPointsSchema is covered in src/lib/schemas/__tests__/points-forms.test.ts
-// (with intent docs: bucketId required business error, UUID-grammar boundary).
+// grantPointsSchema itself is covered in src/lib/schemas/__tests__/points-forms.test.ts.
 
 describe('GrantPointsDialog', () => {
   beforeEach(() => {
     mockPermissionGranted()
     server.use(userSearchHandler)
-    // Provide an enabled credit bucket so the mandatory Target bucket Select
-    // has a selectable option. The list endpoint returns a bare BucketResponse[]
-    // (creditBucketsListQueryOptions casts response.data as BucketResponse[]).
     server.use(
       http.get('http://localhost:3000/api/bill/credit-buckets', () =>
         HttpResponse.json([
@@ -150,7 +133,6 @@ describe('GrantPointsDialog', () => {
       const submitButton = screen.getByTestId('grant-points-submit-button')
       await userEvent.click(submitButton)
 
-      // Form should not proceed to confirmation without required fields
       await waitFor(() => {
         expect(screen.queryByTestId('grant-points-confirm-dialog')).not.toBeInTheDocument()
       })
@@ -172,7 +154,7 @@ describe('GrantPointsDialog', () => {
   describe('user search', () => {
     it('shows loading state while searching', async () => {
       const user = userEvent.setup()
-      // Use a delayed handler to ensure loading state is visible
+      // Delayed handler keeps the loading state observable.
       server.use(
         http.get('http://localhost:3000/api/users', async () => {
           await new Promise((resolve) => setTimeout(resolve, 200))
@@ -199,7 +181,6 @@ describe('GrantPointsDialog', () => {
       const searchInput = screen.getByTestId('users-search-input')
       await user.type(searchInput, 'alice')
 
-      // Should show loading indicator
       expect(await screen.findByText(/searching/i)).toBeInTheDocument()
     })
 
@@ -236,7 +217,6 @@ describe('GrantPointsDialog', () => {
       const aliceButton = await screen.findByRole('button', { name: /alice@example.com/i })
       await user.click(aliceButton)
 
-      // Selected user shown with email and Change button
       expect(screen.getByText('alice@example.com')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /change/i })).toBeInTheDocument()
     })
@@ -252,7 +232,6 @@ describe('GrantPointsDialog', () => {
 
       renderDialog()
 
-      // Wait a moment -- no query should fire for empty input
       await new Promise((resolve) => setTimeout(resolve, 100))
       expect(queryMade).toBe(false)
     })
@@ -268,11 +247,8 @@ describe('GrantPointsDialog', () => {
 
       const confirmDialog = await screen.findByTestId('grant-points-confirm-dialog')
       expect(confirmDialog).toBeInTheDocument()
-      // Confirm dialog contains the title
       expect(confirmDialog).toHaveTextContent('Confirm Grant')
-      // Summary shows user email
       expect(confirmDialog).toHaveTextContent('alice@example.com')
-      // Summary shows reason
       expect(confirmDialog).toHaveTextContent('Promotional grant')
     })
 
@@ -286,7 +262,6 @@ describe('GrantPointsDialog', () => {
       const confirmButton = await screen.findByTestId('grant-points-confirm-button')
       await user.click(confirmButton)
 
-      // Mutation should fire -- verify toast is called on success
       await waitFor(() => {
         expect(toast.success).toHaveBeenCalled()
       })
@@ -299,16 +274,12 @@ describe('GrantPointsDialog', () => {
       const submitButton = screen.getByTestId('grant-points-submit-button')
       await user.click(submitButton)
 
-      // Confirmation dialog is open
       expect(screen.getByTestId('grant-points-confirm-dialog')).toBeInTheDocument()
 
-      // Click Cancel in confirmation dialog (outline button before Confirm button)
       const cancelButtons = screen.getAllByRole('button', { name: /cancel/i })
-      // The confirmation dialog cancel button
       const confirmDialogCancelButton = cancelButtons[cancelButtons.length - 1]
       await user.click(confirmDialogCancelButton)
 
-      // Confirmation dialog closes, form dialog stays open
       await waitFor(() => {
         expect(screen.queryByTestId('grant-points-confirm-dialog')).not.toBeInTheDocument()
       })
@@ -352,11 +323,9 @@ describe('GrantPointsDialog', () => {
         const confirmButton = await screen.findByTestId('grant-points-confirm-button')
         await user.click(confirmButton)
 
-        // Error alert should appear in the form dialog
         const errorAlert = await screen.findByTestId('grant-points-error-message')
         expect(errorAlert).toBeInTheDocument()
 
-        // Dialog stays open
         expect(screen.getByTestId('grant-points-form-dialog')).toBeInTheDocument()
       }
     )

@@ -13,9 +13,6 @@ export interface TotpData {
   tempToken: string
 }
 
-/**
- * Wraps a promise with a timeout to prevent hanging requests
- */
 export function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number = REQUEST_TIMEOUT_MS
@@ -28,9 +25,6 @@ export function withTimeout<T>(
   ])
 }
 
-/**
- * Common handler for successful TOTP verification during login
- */
 export function handleTotpLoginSuccess(
   queryClient: ReturnType<typeof useQueryClient>,
   router: ReturnType<typeof useRouter>,
@@ -44,9 +38,6 @@ export function handleTotpLoginSuccess(
   router.navigate({ to: safeRedirectTo })
 }
 
-/**
- * Formats a date for display
- */
 export function formatDate(dateString: string | null | undefined): string {
   if (!dateString) return 'Unknown'
   return formatDateTimeShort(dateString)

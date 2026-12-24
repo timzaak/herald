@@ -1,23 +1,3 @@
-/**
- * Demo-Diagnose Diagnostic Workflow
- *
- * Complete diagnostic workflow for analyzing demo test failures
- *
- * Workflow:
- * 1. Extract error characteristics
- * 2. Example verification check
- * 3. Query mistake database
- * 4. Intelligent problem classification
- * 5. Generate diagnostic report
- *
- * Usage:
- * ```typescript
- * import { DiagnosticWorkflow } from '../helpers/diagnostics/diagnostic-workflow'
- * const workflow = new DiagnosticWorkflow(logs, testInfo)
- * const report = await workflow.run()
- * console.log(report)
- * ```
- */
 
 import { readFileSync, existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -29,9 +9,6 @@ import { enhanceError, EnhancedErrorContext, addNetworkContext } from './error-e
 import { LogQuery, BackendLogEntry } from './log-query'
 import { detectProblems, getProblemStatistics, DetectedProblem } from './problem-detector'
 
-/**
- * Test information
- */
 export interface TestInfo {
   testName: string
   testFile: string
@@ -41,9 +18,6 @@ export interface TestInfo {
   endTime?: string
 }
 
-/**
- * Logs from test execution
- */
 export interface TestLogs {
   networkLogs: ApiRequestLog[]
   consoleLogs: ConsoleLogEntry[]
@@ -53,23 +27,13 @@ export interface TestLogs {
   networkLogFile?: string
 }
 
-/**
- * Diagnostic configuration
- */
 export interface DiagnosticConfig {
-  /** Mistake database path */
   mistakeDbPath?: string
-  /** Backend log file path */
   backendLogPath?: string
-  /** Output directory for reports */
   outputDir?: string
-  /** Enable frontend scanning for selector validation */
   enableFrontendScan?: boolean
 }
 
-/**
- * Diagnostic report result
- */
 export interface DiagnosticReport {
   testInfo: TestInfo
   errorContext: EnhancedErrorContext
@@ -87,9 +51,6 @@ export interface DiagnosticReport {
   }
 }
 
-/**
- * Complete diagnostic workflow for demo test failures
- */
 export class DiagnosticWorkflow {
   private testInfo: TestInfo
   private logs: TestLogs
@@ -110,11 +71,6 @@ export class DiagnosticWorkflow {
     }
   }
 
-  /**
-   * Run complete diagnostic workflow
-   *
-   * @returns Diagnostic report with analysis and recommendations
-   */
   async run(): Promise<DiagnosticReport> {
     console.log(`[DiagnosticWorkflow] Starting diagnosis for: ${this.testInfo.testName}`)
     console.log(`[DiagnosticWorkflow] Test file: ${this.testInfo.testFile}`)
@@ -123,19 +79,15 @@ export class DiagnosticWorkflow {
       testInfo: this.testInfo,
     }
 
-    // Step 1: Extract error characteristics
     const errorMessage = this.extractErrorMessage()
     console.log(`[DiagnosticWorkflow] Step 1: Error characteristics extracted`)
 
-    // Step 2: Example verification check
     const verificationResults = await this.verifyTestExample(errorMessage)
     console.log(`[DiagnosticWorkflow] Step 2: Test example verification completed`)
 
-    // Step 3: Query mistake database
     const mistakeEntries = this.queryMistakeDatabase(errorMessage)
     console.log(`[DiagnosticWorkflow] Step 3: Found ${mistakeEntries.length} relevant mistake entries`)
 
-    // Step 4: Intelligent problem classification
     const classification = await classifyFailure(
       errorMessage,
       this.logs.networkLogs,
@@ -144,17 +96,14 @@ export class DiagnosticWorkflow {
     report.classification = classification
     console.log(`[DiagnosticWorkflow] Step 4: Problem classified as ${classification.problemType}/${classification.problemSubType}`)
 
-    // Step 5: Detect common problems
     const detectedProblems = detectProblems(errorMessage)
     report.detectedProblems = detectedProblems
     console.log(`[DiagnosticWorkflow] Step 5: Detected ${detectedProblems.length} common problems`)
 
-    // Step 6: Validate selectors
     const selectorValidations = await this.validateSelectors(errorMessage)
     report.selectorValidations = selectorValidations
     console.log(`[DiagnosticWorkflow] Step 6: Validated ${selectorValidations.length} selectors`)
 
-    // Step 7: Aggregate logs
     const logQuery = new LogQuery(
       this.logs.networkLogs,
       this.logs.consoleLogs,
@@ -167,9 +116,6 @@ export class DiagnosticWorkflow {
     report.aggregatedLogs = aggregatedLogs
     console.log(`[DiagnosticWorkflow] Step 7: Aggregated ${aggregatedLogs.byTimestamp.length} log entries`)
 
-    // Step 8: Enhance error context
-    // Note: Actual Page object is not available in this workflow context
-    // So we'll create a minimal context from logs
     const minimalContext: EnhancedErrorContext = {
       originalError: errorMessage,
       timestamp: new Date().toISOString(),
@@ -202,7 +148,6 @@ export class DiagnosticWorkflow {
     report.errorContext = addNetworkContext(minimalContext, this.logs.networkLogs)
     console.log(`[DiagnosticWorkflow] Step 8: Enhanced error context`)
 
-    // Step 9: Generate recommendations
     const recommendations = this.generateRecommendations(
       classification,
       detectedProblems,
@@ -212,7 +157,6 @@ export class DiagnosticWorkflow {
     report.recommendations = recommendations
     console.log(`[DiagnosticWorkflow] Step 9: Generated ${recommendations.length} recommendations`)
 
-    // Step 10: Generate summary
     report.summary = this.generateSummary(
       classification,
       detectedProblems,
@@ -225,17 +169,12 @@ export class DiagnosticWorkflow {
 
     const fullReport = report as DiagnosticReport
 
-    // Step 11: Write diagnostic report
     await this.writeDiagnosticReport(fullReport)
 
     return fullReport
   }
 
-  /**
-   * Extract error message from logs
-   */
   private extractErrorMessage(): string {
-    // Try to find error in console logs
     const consoleErrors = this.logs.consoleLogs
       .filter(log => log.type === 'error')
       .map(log => log.text)
@@ -244,7 +183,6 @@ export class DiagnosticWorkflow {
       return consoleErrors.join('\n')
     }
 
-    // Try to find error in failed API requests
     const apiErrors = this.logs.networkLogs
       .filter(log => log.error || (log.status && log.status >= 400))
       .map(log => `API Error: ${log.method} ${log.url} - ${log.error || `HTTP ${log.status}`}`)
@@ -253,7 +191,6 @@ export class DiagnosticWorkflow {
       return apiErrors.join('\n')
     }
 
-    // Try to find error in test code logs
     if (this.logs.testCodeLogs.length > 0) {
       return this.logs.testCodeLogs.join('\n')
     }
@@ -261,12 +198,6 @@ export class DiagnosticWorkflow {
     return 'No error message found in logs'
   }
 
-  /**
-   * Verify test example (Step 2 - Example Verification Check)
-   *
-   * This is the highest priority step - verifies test code itself
-   * before classifying as runtime issue
-   */
   private async verifyTestExample(errorMessage: string): Promise<{
     selectorsValid: boolean
     testDataValid: boolean
@@ -280,7 +211,6 @@ export class DiagnosticWorkflow {
       issues: [] as string[],
     }
 
-    // Check for common test code issues
     if (errorMessage.includes('toast')) {
       results.assertionsValid = false
       results.issues.push('Using toast as validation condition (P0 error)')
@@ -303,7 +233,6 @@ export class DiagnosticWorkflow {
       results.issues.push('Possible login state conflict - user may already be authenticated')
     }
 
-    // Check if backend is healthy
     const failedRequests = this.logs.networkLogs.filter(log =>
       log.error || (log.status && log.status >= 500)
     )
@@ -311,7 +240,6 @@ export class DiagnosticWorkflow {
       results.issues.push(`${failedRequests.length} backend API requests failed`)
     }
 
-    // Check if data was initialized
     const initRequests = this.logs.networkLogs.filter(log =>
       log.url.includes('/init') || log.url.includes('/setup')
     )
@@ -323,9 +251,6 @@ export class DiagnosticWorkflow {
     return results
   }
 
-  /**
-   * Query mistake database (Step 3)
-   */
   private queryMistakeDatabase(errorMessage: string): Array<{
     entry: string
     matchScore: number
@@ -350,7 +275,6 @@ export class DiagnosticWorkflow {
         const lineLower = line.toLowerCase()
         let matchScore = 0
 
-        // Count matching words
         for (const word of errorWords) {
           if (lineLower.includes(word)) {
             matchScore++
@@ -365,7 +289,6 @@ export class DiagnosticWorkflow {
         }
       }
 
-      // Sort by match score and return top 10
       return matched.sort((a, b) => b.matchScore - a.matchScore).slice(0, 10)
     } catch (error) {
       console.error('[DiagnosticWorkflow] Failed to query mistake database:', error)
@@ -373,9 +296,6 @@ export class DiagnosticWorkflow {
     }
   }
 
-  /**
-   * Validate selectors (Step 6)
-   */
   private async validateSelectors(errorMessage: string): Promise<ValidationResult[]> {
     const selectors = this.extractSelectorsFromError(errorMessage)
     const validations: ValidationResult[] = []
@@ -395,19 +315,14 @@ export class DiagnosticWorkflow {
     return validations
   }
 
-  /**
-   * Extract selectors from error message
-   */
   private extractSelectorsFromError(errorMessage: string): string[] {
     const selectors: string[] = []
 
-    // Match data-testid patterns
     const testidMatches = errorMessage.matchAll(/data-testid\s*=\s*["']([^"']+)["']/g)
     for (const match of testidMatches) {
       selectors.push(`[data-testid="${match[1]}"]`)
     }
 
-    // Match CSS selectors
     const cssMatches = errorMessage.matchAll(/[["']([.#][a-zA-Z][a-zA-Z0-9_-]*)["']/g)
     for (const match of cssMatches) {
       selectors.push(match[1])
@@ -416,11 +331,7 @@ export class DiagnosticWorkflow {
     return selectors
   }
 
-  /**
-   * Get current URL from logs
-   */
   private getCurrentUrlFromLogs(): string {
-    // Try to find URL in network logs (last GET request)
     const getLastGetRequest = () => {
       for (let i = this.logs.networkLogs.length - 1; i >= 0; i--) {
         if (this.logs.networkLogs[i].method === 'GET') {
@@ -433,9 +344,6 @@ export class DiagnosticWorkflow {
     return getLastGetRequest()
   }
 
-  /**
-   * Generate recommendations
-   */
   private generateRecommendations(
     classification: ClassificationResult,
     detectedProblems: DetectedProblem[],
@@ -444,14 +352,12 @@ export class DiagnosticWorkflow {
   ): string[] {
     const recommendations: string[] = []
 
-    // Add classification-based recommendation
     recommendations.push(`**Classification**: ${classification.problemType}/${classification.problemSubType}`)
     recommendations.push(`**Root cause**: ${classification.rootCause}`)
     recommendations.push(`**Suggested fix**: ${classification.suggestedFix}`)
     recommendations.push(`**Recommended agent**: ${classification.recommendedAgent}`)
     recommendations.push('')
 
-    // Add common problem recommendations
     if (detectedProblems.length > 0) {
       recommendations.push('**Detected common problems**:')
       for (const problem of detectedProblems) {
@@ -463,7 +369,6 @@ export class DiagnosticWorkflow {
       recommendations.push('')
     }
 
-    // Add selector validation recommendations
     const invalidSelectors = selectorValidations.filter(v => v.recommendation !== 'OK')
     if (invalidSelectors.length > 0) {
       recommendations.push('**Selector validation issues**:')
@@ -476,7 +381,6 @@ export class DiagnosticWorkflow {
       recommendations.push('')
     }
 
-    // Add verification recommendations
     if (verificationResults.issues.length > 0) {
       recommendations.push('**Test code verification issues**:')
       for (const issue of verificationResults.issues) {
@@ -488,36 +392,28 @@ export class DiagnosticWorkflow {
     return recommendations
   }
 
-  /**
-   * Generate summary
-   */
   private generateSummary(
     classification: ClassificationResult,
     detectedProblems: DetectedProblem[],
     recommendations: string[]
   ): DiagnosticReport['summary'] {
-    // Determine problem type
     const problemType = detectedProblems.length > 0
       ? detectedProblems[0].category
       : classification.problemType
 
-    // Determine severity
     const severity = detectedProblems.length > 0
       ? detectedProblems[0].severity
       : classification.severity
 
-    // Determine confidence
     const confidence = Math.max(
       classification.confidence,
       detectedProblems.length > 0 ? 0.95 : 0
     )
 
-    // Determine recommended agent
     const recommendedAgent = detectedProblems.length > 0
       ? classification.recommendedAgent
       : classification.recommendedAgent
 
-    // Estimate fix time based on problem type and severity
     const fixTimeMap: Record<string, Record<string, string>> = {
       TEST: {
         P0: '5-15 minutes',
@@ -556,34 +452,24 @@ export class DiagnosticWorkflow {
     }
   }
 
-  /**
-   * Write diagnostic report to file
-   */
   private async writeDiagnosticReport(report: DiagnosticReport): Promise<void> {
     const fs = await import('fs/promises')
 
-    // Ensure output directory exists
     await fs.mkdir(this.config.outputDir, { recursive: true })
 
-    // Generate filename
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
     const filename = join(
       this.config.outputDir,
       `${this.testInfo.testName}-${timestamp}.md`
     )
 
-    // Generate report content
     const content = this.formatReport(report)
 
-    // Write report
     await fs.writeFile(filename, content, 'utf-8')
 
     console.log(`[DiagnosticWorkflow] Report written to: ${filename}`)
   }
 
-  /**
-   * Format report as markdown
-   */
   private formatReport(report: DiagnosticReport): string {
     const lines: string[] = []
 
@@ -602,7 +488,6 @@ export class DiagnosticWorkflow {
     lines.push('---')
     lines.push('')
 
-    // Summary
     lines.push('## 概要')
     lines.push('')
     lines.push(`**问题类型**: ${report.summary.problemType}`)
@@ -612,17 +497,14 @@ export class DiagnosticWorkflow {
     lines.push(`**预计修复时间**: ${report.summary.estimatedFixTime}`)
     lines.push('')
 
-    // Error context
     lines.push(report.errorContext ? report.errorContext.originalError : 'No error context available')
     lines.push('')
 
-    // Classification
     lines.push(`**问题类型**: ${report.classification.problemType}`)
     lines.push(`**子类型**: ${report.classification.problemSubType}`)
     lines.push(`**根本原因**: ${report.classification.rootCause}`)
     lines.push('')
 
-    // Recommendations
     lines.push('## 修复建议')
     lines.push('')
     for (const rec of report.recommendations) {
@@ -630,7 +512,6 @@ export class DiagnosticWorkflow {
     }
     lines.push('')
 
-    // Related files
     lines.push('## 相关文件')
     lines.push('')
     for (const file of report.classification.relatedFiles) {
@@ -638,7 +519,6 @@ export class DiagnosticWorkflow {
     }
     lines.push('')
 
-    // Aggregated logs summary
     lines.push('## 日志摘要')
     lines.push('')
     lines.push(`- 网络日志: ${report.aggregatedLogs.networkLogs.length} 条`)

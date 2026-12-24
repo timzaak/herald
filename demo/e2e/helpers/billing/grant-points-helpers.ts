@@ -1,16 +1,4 @@
-/**
- * Grant Points Demo Helpers
- *
- * Shared helper functions for the Grant Points feature demo tests.
- * Covers two user stories:
- * - US-PO-008: Admin grants points to a user via UI dialog
- * - US-TP-017: SDK grants points via ext API
- *
- * Selectors are imported from `../../selectors` (single source of truth).
- *
- * @see docs/user-stories/billing/points-admin.md (Story 8)
- * @see docs/user-stories/integration/sdk.md (Story 4)
- */
+// US-PO-008 (admin UI grant) / US-TP-017 (SDK ext-API grant)
 
 import { Page, expect, type APIRequestContext } from '@playwright/test'
 import { SELECTORS } from '../../selectors'
@@ -20,43 +8,23 @@ import {
   REGISTRATION_POOL_KEY,
 } from './bucket-seed-ids'
 
-/**
- * Form options for the admin UI Grant Points dialog.
- *
- * `bucketId` is REQUIRED since the credit-bucket backend breaking change
- * (design credit-bucket.md): every grant must target an explicit
- * Credit Bucket, and the frontend `grant-points-dialog.tsx` requires the
- * `grant-points-bucket-select` to be populated before submit. Omitting it
- * yields `400 grant_bucket_required` from the backend (or the frontend
- * submit button stays disabled). Pass a bucket UUID from `bucket-seed-ids.ts`.
- */
+// bucketId is REQUIRED on every grant (credit-bucket change): omitting it yields 400 grant_bucket_required
+// (or the submit button stays disabled).
 export interface GrantFormOptions {
   email: string
   amount: number
   reason: string
-  /**
-   * REQUIRED target Credit Bucket UUID. The dialog renders a Radix Select whose
-   * options are keyed by bucket UUID; this id is matched against the option's
-   * visible name via the seeded bucket display names (`bucket-seed-ids.ts`).
-   * Use `REGISTRATION_POOL_KEY` lookup helpers or the resolved seeded UUID.
-   */
+  // REQUIRED target Credit Bucket UUID (matched against the option's visible bucket display name).
   bucketId: string
   validityDays?: number
   permanent?: boolean
 }
 
-/**
- * Request body for `POST /points/{realmId}/grant` (ext API).
- *
- * `bucketId` is REQUIRED — same breaking-change rationale as `GrantFormOptions`.
- * The backend deserializes it as `Option<String>` so a missing field yields a
- * structured `400 grant_bucket_required` body (see `backend/api-ext/src/points.rs`).
- */
+// bucketId is REQUIRED — a missing field yields a structured 400 grant_bucket_required.
 export interface GrantPointsExtApiBody {
   userId: string
   amount: number
   reason: string
-  /** REQUIRED target Credit Bucket UUID. */
   bucketId: string
   validityDays?: number
   idempotencyKey?: string
@@ -67,14 +35,7 @@ export interface ApiKeyWithPermission {
   clientId: string
 }
 
-// UI Flow Helpers (US-PO-008)
 
-/**
- * Open the Grant Points dialog from the Points Wallets page.
- *
- * Navigates to `/{realmId}/manage/points/wallets`, waits for the page to load,
- * clicks the "Grant Points" button, and waits for the form dialog to be visible.
- */
 export async function openGrantDialog(
   page: Page,
   realmId: string,
@@ -89,62 +50,39 @@ export async function openGrantDialog(
   await expect(page.locator(gp.formDialog)).toBeVisible()
 }
 
-/**
- * Fill the Grant Points form fields.
- *
- * Steps:
- * 1. Types the email into the user search input
- * 2. Waits for search results to appear and clicks the first matching user
- * 3. Fills the amount field
- * 4. Handles validity: if `permanent` is true, enables the permanent toggle;
- *    otherwise fills `validityDays` (defaulting to 30 if not specified)
- * 5. Fills the reason textarea
- * 6. Selects the target Credit Bucket via the required `grant-points-bucket-select`
- *    (credit-bucket breaking change; declared by DE-D01).
- *    The option is chosen by visible bucket name resolved from
- *    `bucket-seed-ids.ts` (`CREDIT_BUCKET_NAMES`). The dialog's bucket Select
- *    is required and has no default — selecting it here is a real step, not a
- *    silent default, and enables the submit button.
- */
 export async function fillGrantForm(
   page: Page,
   options: GrantFormOptions,
 ): Promise<void> {
   const gp = SELECTORS.grantPoints
 
-  // 1. Search for user by email
   const searchInput = page.locator(gp.userSearchInput)
   await searchInput.fill(options.email)
 
-  // Wait for user dropdown to appear with matching results
   const firstUserButton = page.locator(
     `${SELECTORS.grantPoints.formDialog} button:has-text("${options.email}")`,
   )
   await expect(firstUserButton).toBeVisible({ timeout: 10000 })
   await firstUserButton.click()
 
-  // 2. Fill amount
   const amountInput = page.locator(gp.amountInput)
   await amountInput.clear()
   await amountInput.fill(options.amount.toString())
 
-  // 3. Handle validity / permanent toggle
   if (options.permanent) {
-    // Ensure the permanent toggle is checked
     const toggle = page.locator(gp.permanentToggle)
     const isChecked = await toggle.getAttribute('data-state')
     if (isChecked !== 'checked') {
       await toggle.click()
     }
   } else {
-    // Dialog defaults to permanent mode (validityDays=null, toggle checked, input disabled).
+    // Dialog defaults to permanent mode; uncheck the toggle to enable the validity-days input.
     // Uncheck the toggle to enable the validity days input.
     const validityInput = page.locator(gp.validityDaysInput)
     if (await validityInput.isDisabled()) {
       await page.locator(gp.permanentToggle).click()
       await expect(validityInput).toBeEnabled({ timeout: 5000 })
     }
-    // Fill validity days (default 30 — already set by unchecking permanent)
     const days = options.validityDays ?? 30
     const currentValue = await validityInput.inputValue()
     if (currentValue !== days.toString()) {
@@ -153,37 +91,18 @@ export async function fillGrantForm(
     }
   }
 
-  // 4. Fill reason
   const reasonInput = page.locator(gp.reasonInput)
   await reasonInput.clear()
   await reasonInput.fill(options.reason)
 
-  // 5. Select the target Credit Bucket (REQUIRED).
-  //    The Select is a Radix Select; options render as `[role="option"]` whose
-  //    visible label is the bucket display name. Resolve the display name from
-  //    the seeded directory via `bucket-seed-ids.ts` so callers only need the
-  //    stable bucket KEY. Selecting by visible name matches the established
-  //    demo-suite Radix-Select pattern (see the billing-admin
-  //    subscription-history helpers).
+  // Select is a Radix Select; options are matched by visible bucket display name resolved from bucket-seed-ids.ts.
   const bucketName = bucketDisplayName(options.bucketId)
   await page.locator(gp.bucketSelect).click()
   await page.getByRole('option', { name: bucketName }).click()
 }
 
-/**
- * Resolve the human-readable display name for a bucket id (or seeded key).
- *
- * `fillGrantForm` callers pass either a seeded bucket KEY (from
- * `bucket-seed-ids.ts`, e.g. `primary-pool`/`promo-pool`) or an arbitrary
- * bucket UUID. The dialog's bucket Select renders options keyed by UUID with
- * the bucket's display name as the visible label; selecting by name is the
- * established Radix-Select pattern in this demo suite.
- *
- * For the two seeded keys we map directly to their seeded display names. For
- * any other value (a UUID, or a key we don't recognize) we return the input
- * as-is — the caller is expected to pass a value that matches an option's
- * visible name in that case.
- */
+// Maps a seeded bucket KEY to its display name; any other value (UUID) is returned as-is and must match an
+// option's visible name.
 function bucketDisplayName(bucketIdOrKey: string): string {
   switch (bucketIdOrKey) {
     case REGISTRATION_POOL_KEY:
@@ -195,34 +114,18 @@ function bucketDisplayName(bucketIdOrKey: string): string {
   }
 }
 
-/**
- * Confirm the Grant Points dialog.
- *
- * Clicks "Review Grant" submit button, waits for the confirmation dialog,
- * clicks "Confirm Grant", and waits for the success toast.
- */
 export async function confirmGrantDialog(page: Page): Promise<void> {
   const gp = SELECTORS.grantPoints
 
-  // Click "Review Grant" to open confirmation dialog
   await page.locator(gp.submitButton).click()
 
-  // Wait for confirmation dialog
   await expect(page.locator(gp.confirmDialog)).toBeVisible({ timeout: 10000 })
 
-  // Click "Confirm Grant"
   await page.locator(gp.confirmButton).click()
 
-  // Wait for success toast
   await expect(page.locator(SELECTORS.common.toast)).toBeVisible({ timeout: 10000 })
 }
 
-/**
- * Full UI orchestration for granting points.
- *
- * Opens the dialog, fills the form, and confirms the grant.
- * Convenience wrapper combining `openGrantDialog`, `fillGrantForm`, and `confirmGrantDialog`.
- */
 export async function grantPointsViaUI(
   page: Page,
   realmId: string,
@@ -233,15 +136,7 @@ export async function grantPointsViaUI(
   await confirmGrantDialog(page)
 }
 
-// Ext API Helper (US-TP-017)
 
-/**
- * Grant points via the External API.
- *
- * Calls `POST /points/{realmId}/grant` using API Key authentication.
- *
- * @see backend/api-ext/src/points.rs
- */
 export async function grantPointsViaExtApi(
   apiKey: string,
   realmId: string,
@@ -257,50 +152,13 @@ export async function grantPointsViaExtApi(
   return { status, responseBody }
 }
 
-// API Key Setup Helper (for DE-D03 SDK tests)
 
-/**
- * Create a test Client App and API Key via the admin HTTP API.
- *
- * Uses Playwright's request context to call the backend directly. Callers can
- * provide a dedicated Bearer-authenticated context for Bearer-only admin APIs.
- *
- * When `permission` is "points.manage", this creates a custom role with that
- * permission and assigns it to the API key. Built-in roles cannot be assigned
- * to API keys (backend rejects with 400), so a dedicated test role is necessary.
- * For any other permission value, no role is assigned (key has no permissions).
- *
- * Realm selection (DE-D04 sanctioned widening):
- * The original helper hardcoded `realmId = 'admin'`, which blocked any demo
- * whose SDK target user lives outside the admin realm (the credit-bucket
- * demo user `user@realm-001.com` is in realm-001, where both seeded buckets
- * `primary-pool` + `promo-pool` cover `points-demo-app`). The ext-API
- * `consume_points_ext` enforces realm isolation (`identity.has_access_to_realm`
- * → 403 `CrossRealmAccessForbidden`), so a key minted in `admin` CANNOT
- * consume in realm-001. The optional `realmId` param (default `'admin'`)
- * preserves every existing caller (DE-D07 sibling demos + the
- * points-grant-sdk-demo) while letting DE-D04 pass `'realm-001'`. The caller
- * must already be authenticated as an admin of `realmId` (the realm-001 admin
- * is used by DE-D04's beforeAll).
- *
- * @param page - Playwright Page (must be logged in as admin of `realmId`)
- * @param permission - If "points.manage", creates and assigns a role with that permission
- * @param testStartTime - Unique suffix for resource names (use Date.now())
- * @param realmId - Realm to mint the key in (default 'admin'; pass a realm id
- *                  for SDK tests targeting a user in that realm)
- * @param boundClientAppId - Optional UUID of an EXISTING client app the API
- *                           key should bind to. When provided AND non-empty,
- *                           step 1 (creating a temp client app) is SKIPPED and
- *                           the key binds to this id directly. Pass this when
- *                           the caller's consume target is a seeded client app
- *                           (e.g. `points-demo-app`) so the backend
- *                           `ensure_client_app_scope` check (key's bound app
- *                           == consume target app) passes. When omitted/empty,
- *                           a temp `grant-test-app-${suffix}` is created (the
- *                           historical behavior — DE-D07 siblings +
- *                           points-grant-sdk-demo are unaffected).
- * @param requestContext - Optional authenticated request context for Bearer-only admin APIs
- */
+// When permission is points.manage a custom role is created+assigned (built-in roles cannot be assigned to API
+// keys — backend 400s). Other permission values assign no role.
+// realmId param (default 'admin'): ext-API consume enforces realm isolation, so SDK demos targeting a user in
+// realm-001 must mint the key there. Caller must be an admin of that realm.
+// When provided and non-empty, temp client-app creation is SKIPPED and the key binds to this id — pass a seeded
+// app (e.g. points-demo-app) so ensure_client_app_scope passes. Empty = create temp grant-test-app-${suffix}.
 export async function createTestApiKeyWithPermission(
   page: Page,
   permission: string,
@@ -313,15 +171,12 @@ export async function createTestApiKeyWithPermission(
   const clientAppName = `grant-test-app-${suffix}`
   const apiKeyName = `grant-test-key-${suffix}`
 
-  // Determine backend URL (same logic as ext-api-helper)
   const backendUrl =
     process.env.API_BASE_URL ||
     process.env.BASE_URL?.replace(/:\d+/, ':8080') ||
     'http://localhost:8080'
 
-  // 1. Create Client App via admin API — UNLESS the caller passed an existing
-  //    `boundClientAppId` (e.g. a seeded app that consume's
-  //    ensure_client_app_scope will check the key against).
+  // Skipped when the caller passed an existing boundClientAppId.
   let clientId: string
   if (boundClientAppId) {
     clientId = boundClientAppId
@@ -349,7 +204,8 @@ export async function createTestApiKeyWithPermission(
     clientId = clientAppBody.id ?? clientAppName
   }
 
-  // 2. Create API Key bound to the new Client App. All admin-plane routes
+  // All admin-plane routes (/api/client, /api/api-keys, ...) are session-scoped: the realm is pinned by the
+    // admin-console bearer token, never by a path segment.
   // (/api/client, /api/api-keys, ...) are session-scoped: the realm is pinned
   // by the admin-console bearer token, never by a path segment.
   const apiKeyResponse = await requestContext.post(`${backendUrl}/api/api-keys`, {
@@ -370,7 +226,6 @@ export async function createTestApiKeyWithPermission(
   const apiKey = apiKeyBody.key ?? ''
   const apiKeyId = apiKeyBody.id ?? ''
 
-  // 3. Assign permission via a custom role (built-in roles cannot be assigned to API keys).
   if (apiKeyId) {
     await assignPermissionRoleToApiKey(
       requestContext,
@@ -385,15 +240,7 @@ export async function createTestApiKeyWithPermission(
   return { apiKey, clientId }
 }
 
-/**
- * Create a custom role with the given permission and assign it to the API key.
- *
- * Steps (all session-scoped admin routes — realm comes from the token):
- * 1. Find the permission ID via GET /api/permission/define
- * 2. Create a custom role via POST /api/roles/define
- * 3. Assign the permission to the role via POST /api/roles/define/{roleId}/permissions
- * 4. Assign the role to the API key via PUT /api/api-keys/{apiKeyId}/roles
- */
+// Steps (session-scoped admin routes): find permission id, create custom role, assign permission, assign role to key.
 async function assignPermissionRoleToApiKey(
   request: APIRequestContext,
   backendUrl: string,
@@ -402,7 +249,6 @@ async function assignPermissionRoleToApiKey(
   suffix: number,
   permission: string,
 ): Promise<void> {
-  // 3a. Find the permission ID
   const permListResponse = await request.get(
     `${backendUrl}/api/permission/define`,
   )
@@ -424,7 +270,7 @@ async function assignPermissionRoleToApiKey(
     )
   }
 
-  // 3b. Create a custom role (is_builtin=false, required for API key assignment)
+  // is_builtin=false is required for API key assignment.
   const roleName = `test-${permission.replace('.', '-')}-${suffix}`
   const roleCreateResponse = await request.post(
     `${backendUrl}/api/roles/define`,
@@ -444,7 +290,6 @@ async function assignPermissionRoleToApiKey(
   const roleBody = await roleCreateResponse.json()
   const roleId = roleBody.id
 
-  // 3c. Assign the permission to the new role
   const assignPermResponse = await request.post(
     `${backendUrl}/api/roles/define/${roleId}/permissions`,
     {
@@ -457,7 +302,6 @@ async function assignPermissionRoleToApiKey(
     )
   }
 
-  // 3d. Assign the role to the API key
   const assignRoleResponse = await request.put(
     `${backendUrl}/api/api-keys/${apiKeyId}/roles`,
     {

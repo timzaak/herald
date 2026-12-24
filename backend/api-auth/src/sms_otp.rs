@@ -41,8 +41,7 @@ use crate::mailflow;
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct SmsOtpSendRequest {
-    /// Phone in any writing form; length ≤ 32. Format authority is the
-    /// server: every malformed variant maps to one uniform `invalid_phone`.
+    /// Format authority is the server: every malformed variant maps to one uniform `invalid_phone`.
     #[validate(length(min = 1, max = 32))]
     pub phone: String,
     #[validate(length(min = 1, max = 36))]
@@ -57,8 +56,7 @@ pub struct SmsOtpSendRequest {
 pub struct SmsOtpSendResponse {
     pub message: String,
     pub expires_in_seconds: u64,
-    /// Backend-masked form; the frontend never computes or receives the raw
-    /// number.
+    /// Backend-masked form; the frontend never receives the raw number.
     pub masked_phone: String,
 }
 
@@ -99,8 +97,7 @@ impl Validate for SmsOtpVerifyRequest {
     }
 }
 
-/// 409 body for `phone_not_registered` — same shape as the email OTP conflict
-/// but WITHOUT `agreements` (no auto-register, DEC-phone-login-001).
+/// 409 body for `phone_not_registered` — no `agreements` (no auto-register, DEC-phone-login-001).
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SmsOtpConflictResponse {
@@ -114,11 +111,9 @@ pub struct PhoneLoginStatusResponse {
     pub enabled: bool,
 }
 
-// Only the login-family key derivation lives here; the claim/store protocol
-// is shared (herald_api_base auth util) with the bind/admin paths.
+// Login-family key derivation only; the claim/store protocol is shared with the bind/admin paths in api-base.
 
-/// sha256 of the E.164 phone — the code key and attempts counter must
-/// address the same identity.
+/// sha256 of the E.164 phone — the code key and attempts counter must address the same identity.
 pub(crate) fn phone_digest(e164: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(e164.as_bytes());
@@ -187,9 +182,8 @@ pub async fn sms_otp_send(
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // The channel check and the unified budget run only after these gates:
-    // unauthenticated callers must not get pre-Turnstile DB reads or
-    // channel-status probing for free.
+    // The channel check and unified budget run only after these gates: unauthenticated callers
+    // must not get pre-Turnstile DB reads or channel-status probing for free.
     rate_limit_hit(
         &state,
         format!("rl:sms:login:send:ip:{ip}"),
@@ -231,16 +225,15 @@ pub async fn sms_otp_send(
         }));
     }
 
-    // Dangling-state defense: a switch left enabled with a deleted/incomplete
-    // channel must reject instead of faking success (PRD §4.2).
+    // Dangling-state defense: a switch left enabled with a deleted/incomplete channel must
+    // reject instead of faking success (PRD §4.2).
     if !is_sms_configured(&state, &realm_id).await? {
         return Err(ApiError::bad_request(
             "SMS channel is not configured for this realm".to_string(),
         ));
     }
 
-    // The unified per-(realm, phone) budget is charged only when a paid SMS
-    // will actually be minted — free rejections must not occupy the 1/min slot.
+    // Unified budget charged only when a paid SMS will actually be minted — free rejections must not occupy the slot.
     rate_limit_hit(
         &state,
         unified_sms_budget_key(&realm_id, &e164),
@@ -324,8 +317,7 @@ pub async fn sms_otp_verify(
     let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
 
-    // Dual rate limiting (no monetary cost; the attempts counter bounds
-    // brute force).
+    // Dual rate limiting (no monetary cost; the attempts counter bounds brute force).
     rate_limit_hit(
         &state,
         format!("rl:sms:login:verify:ip:{ip}"),
@@ -341,7 +333,6 @@ pub async fn sms_otp_verify(
     )
     .await?;
 
-    // The Client App carries the session family binding.
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
@@ -399,8 +390,7 @@ pub async fn sms_otp_verify(
         return Err(ApiError::forbidden("Account is disabled"));
     }
 
-    // Second-factor gate — SMS OTP must never bypass an existing TOTP/passkey
-    // factor (same gates as password login).
+    // Second-factor gate — SMS OTP must never bypass an existing TOTP/passkey factor.
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let has_totp = totp_repo
         .get_config_by_user_id(user.id)
@@ -623,7 +613,6 @@ mod tests {
         let digest = phone_digest("+8613800138000");
         assert!(code_key.ends_with(&digest));
         assert_eq!(digest.len(), 64, "sha256 hex digest");
-        // Realm scoping: same phone, different realm ⇒ different keys.
         assert_ne!(code_key, login_otp_key("realm-2", "+8613800138000"));
     }
 }

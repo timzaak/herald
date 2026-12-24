@@ -12,8 +12,7 @@ interface ProviderSyncButtonProps {
   onSyncComplete?: () => void
 }
 
-// Payment providers whose hosted product catalogue can be synced into
-// entitlement mappings.
+// Providers whose hosted product catalogue can be synced into entitlement mappings.
 const SYNCABLE_PLATFORMS = ['stripe', 'creem'] as const
 
 export function ProviderSyncButton({ realmId, onSyncComplete }: ProviderSyncButtonProps) {
@@ -27,12 +26,8 @@ export function ProviderSyncButton({ realmId, onSyncComplete }: ProviderSyncButt
     (p) => !(SYNCABLE_PLATFORMS as readonly string[]).includes(p.platform)
   )
 
-  // Sync genuinely does not apply to WeChat Pay (order-based, no hosted
-  // catalogue — DEC-wechat-support-006) or in-app purchase stores. Rendering
-  // a permanently-disabled "Sync provider" button there reads as broken, and
-  // the nothing-configured hint ("configure a provider first") would be a lie
-  // when providers ARE configured — so hide the affordance entirely. Manual
-  // creation via the Create Mapping button is the correct path for these.
+  // Sync does not apply to WeChat (DEC-wechat-support-006) or IAP stores; a permanently-disabled
+  // button reads as broken, so hide the affordance — Create Mapping is the path.
   if (configuredSyncable.length === 0 && configuredNonSyncable.length > 0) {
     return null
   }

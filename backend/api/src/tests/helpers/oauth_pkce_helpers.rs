@@ -21,8 +21,6 @@ pub fn generate_code_verifier() -> String {
     URL_SAFE_NO_PAD.encode(bytes) // produces exactly 43 chars
 }
 
-/// Compute the PKCE code_challenge from a code_verifier:
-/// BASE64URL(SHA256(code_verifier)) with no padding.
 pub fn compute_code_challenge(code_verifier: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(code_verifier.as_bytes());
@@ -30,7 +28,6 @@ pub fn compute_code_challenge(code_verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(hash)
 }
 
-/// Generate a random state token for CSRF protection.
 pub fn generate_state() -> String {
     let bytes: [u8; 32] = rand::random();
     URL_SAFE_NO_PAD.encode(bytes)
@@ -63,10 +60,8 @@ pub async fn oauth_authorize(
     .await
 }
 
-/// Call the authorize endpoint with optional OIDC parameters.
-///
-/// `scope` and `nonce` are appended to the query only when `Some`, so a flow
-/// without them stays byte-identical to the pre-OIDC authorize request.
+/// `scope`/`nonce` appended only when `Some` — a flow without them stays
+/// byte-identical to the pre-OIDC authorize request.
 pub async fn oauth_authorize_with_oidc(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -105,9 +100,6 @@ pub async fn oauth_authorize_with_oidc(
     app.oneshot(request).await.unwrap()
 }
 
-/// Call the token exchange endpoint: POST /api/oauth/{realmId}/token
-///
-/// Sends a JSON body with snake_case field names per OAuth spec.
 pub async fn oauth_token_exchange(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -211,9 +203,6 @@ pub async fn login_with_oauth(
     app.oneshot(request).await.unwrap()
 }
 
-/// Call the verify-totp endpoint with a temp token and TOTP code.
-///
-/// Sends POST /api/auth/{realmId}/login/verify-totp with camelCase fields.
 pub async fn verify_totp_with_oauth(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -247,10 +236,6 @@ pub async fn delete_oauth_code_redis(ctx: &SchemaTestContext, code: &str) {
         .unwrap();
 }
 
-/// Extract the authorization code from a redirectTo URL.
-///
-/// Parses the `code` query parameter from a URL like:
-/// `{redirect_uri}?code={auth_code}&state={state}`
 pub fn extract_auth_code_from_redirect(redirect_to: &str) -> Option<String> {
     let url = url::Url::parse(redirect_to).ok()?;
     for (key, value) in url.query_pairs() {
@@ -271,9 +256,8 @@ pub fn extract_auth_code_from_redirect(redirect_to: &str) -> Option<String> {
 
 pub use herald_core::domain::client::MCP_CLIENT_ID;
 
-/// Canonical MCP resource URI for a realm under the test origin, derived
-/// the same way the middleware does (from the configured public base URL —
-/// never a hardcoded literal that would keep passing if the pin moved).
+/// Derived the same way the middleware does (configured public base URL), so
+/// the test cannot keep passing if the canonical-form pin moves.
 pub fn mcp_canonical_resource(ctx: &SchemaTestContext, realm_id: &str) -> String {
     herald_core::domain::client::mcp_resource_uri(
         ctx._app_state.public_base_url.trim_end_matches('/'),
@@ -281,27 +265,17 @@ pub fn mcp_canonical_resource(ctx: &SchemaTestContext, realm_id: &str) -> String
     )
 }
 
-/// The port-free loopback redirect templates the built-in MCP client is
-/// seeded with (migration 0011 / `seed_mcp_client_app`): three loopback host
-/// forms, exact `/callback` path, any port at match time.
+/// Port-free loopback templates the built-in MCP client seeds with (exact
+/// `/callback` path, any port at match time).
 pub const MCP_LOOPBACK_REDIRECT_TEMPLATES: [&str; 3] = [
     "http://127.0.0.1/callback",
     "http://localhost/callback",
     "http://[::1]/callback",
 ];
 
-/// Idempotently seed the realm's built-in MCP client, mirroring
-/// `seed_mcp_client_app` (same column values; uuidv7 + timestamps from the
-/// application side like `seed_realm_api_key_client`). The seed is DISABLED:
-/// agent access is opt-in, and a realm admin must enable the row before any
-/// MCP flow can authorize.
-///
-/// WHY a test-side seed: the shared test schema's template realm is inserted
-/// by `init_template_data` AFTER `run_template_migrations` runs, so the
-/// baseline migration's herald-mcp seed (admin realm only) never covers the
-/// template realm and it has no `herald-mcp` row. Realms created through
-/// `POST /api/realms` DO get the seed via `create_realm` — covered by the
-/// client-app scenarios.
+/// WHY a test-side seed: the template realm is inserted by `init_template_data`
+/// AFTER migrations run, so the baseline migration's herald-mcp seed (admin
+/// realm only) never covers it. Seeds DISABLED — agent access is opt-in.
 pub async fn ensure_mcp_client_seeded(ctx: &SchemaTestContext) -> uuid::Uuid {
     let redirect_uris = serde_json::json!(MCP_LOOPBACK_REDIRECT_TEMPLATES).to_string();
     let inserted: Option<(uuid::Uuid,)> = sqlx::query_as(
@@ -335,10 +309,8 @@ pub async fn ensure_mcp_client_seeded(ctx: &SchemaTestContext) -> uuid::Uuid {
     }
 }
 
-/// Ensure the built-in MCP client exists AND is enabled — the state after a
-/// realm admin opts in. Flow tests (authorize/token/login chains) call this;
-/// enabling never touches `mcp_token_generation`, matching the repository's
-/// toggle semantics (only a true→false transition bumps the generation).
+/// Enabling never touches `mcp_token_generation` (only a true→false
+/// transition bumps the generation, matching the repository's toggle).
 pub async fn ensure_mcp_client_enabled(ctx: &SchemaTestContext) -> uuid::Uuid {
     ensure_mcp_client_seeded(ctx).await;
     sqlx::query_scalar(
@@ -352,9 +324,8 @@ pub async fn ensure_mcp_client_enabled(ctx: &SchemaTestContext) -> uuid::Uuid {
     .expect("failed to enable built-in MCP client app")
 }
 
-/// Call the authorize endpoint with the RFC 8707 `resource` indicator (plus
-/// optional scope). `scope`/`resource` are appended to the query only when
-/// `Some`, so the MCP flow's absent/empty distinction stays observable.
+/// `scope`/`resource` appended only when `Some` — the absent/empty distinction
+/// stays observable.
 pub async fn oauth_authorize_with_mcp(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -393,9 +364,8 @@ pub async fn oauth_authorize_with_mcp(
     app.oneshot(request).await.unwrap()
 }
 
-/// Exchange an authorization code repeating the MCP `resource` (JSON body,
-/// snake_case fields). `resource` is only added when `Some`, so its absence
-/// is the behavior under test in the invalid_target scenarios.
+/// `resource` only added when `Some` — its absence is the behavior under test
+/// in the invalid_target scenarios.
 pub async fn oauth_token_exchange_with_resource(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -429,9 +399,7 @@ pub async fn oauth_token_exchange_with_resource(
     app.oneshot(request).await.unwrap()
 }
 
-/// RFC 6749 §4.1.3 form-urlencoded token exchange (standard OIDC/MCP client
-/// wire form) with optional `resource` — must be equivalent to the JSON body
-/// of [`oauth_token_exchange_with_resource`].
+/// Form-urlencoded token exchange — must behave like the JSON-body variant.
 pub async fn oauth_token_exchange_form_with_resource(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -465,8 +433,6 @@ pub async fn oauth_token_exchange_form_with_resource(
     app.oneshot(request).await.unwrap()
 }
 
-/// Read one query parameter off a Location header value (used to unpack the
-/// OAuth error redirect the MCP authorize branch emits).
 pub fn redirect_query_param(location: &str, key: &str) -> Option<String> {
     let url = url::Url::parse(location).ok()?;
     url.query_pairs()
@@ -494,8 +460,6 @@ pub async fn fetch_mcp_protected_resource_metadata(
         .unwrap()
 }
 
-/// GET `/.well-known/oauth-authorization-server/api/oauth/{realmId}`
-/// (RFC 8414 path-insertion form for the path-style issuer).
 pub async fn fetch_mcp_as_metadata(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -514,9 +478,8 @@ pub async fn fetch_mcp_as_metadata(
         .unwrap()
 }
 
-/// GET `/api/oauth/{realmId}/.well-known/openid-configuration` (legacy OIDC
-/// append-form discovery — must share the MCP-era capabilities without
-/// regressing the OIDC-specific fields).
+/// Legacy OIDC append-form discovery — must share the MCP-era capabilities
+/// without regressing the OIDC-specific fields.
 pub async fn fetch_oidc_discovery_document(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -535,9 +498,8 @@ pub async fn fetch_oidc_discovery_document(
         .unwrap()
 }
 
-/// POST `/api/oauth/{realmId}/mcp/register` (gated pass-through RFC 7591
-/// registration, DEC-mcp-server-007) with a JSON body and an explicit
-/// Content-Type, so malformed-content-type rejections stay observable.
+/// Gated pass-through RFC 7591 registration (DEC-mcp-server-007); explicit
+/// Content-Type keeps malformed-content-type rejections observable.
 pub async fn mcp_register_client(
     ctx: &SchemaTestContext,
     realm_id: &str,

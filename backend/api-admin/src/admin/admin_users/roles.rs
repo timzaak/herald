@@ -20,8 +20,7 @@ use herald_core::domain::webhook_outbound::{
 };
 use uuid::Uuid;
 
-/// Shared by the write-path handlers below so their error shapes stay
-/// consistent.
+/// Shared by the write-path handlers below for consistent error shapes.
 fn map_user_admin_error(e: UserAdminError) -> ApiError {
     match e {
         UserAdminError::PermissionDenied(msg) => ApiError::forbidden(msg),
@@ -85,7 +84,6 @@ pub async fn get_user_roles(
             _ => ApiError::internal("Unexpected error"),
         })?;
 
-    // Convert RoleDetail to UserRoleDetail
     let role_details: Vec<UserRoleDetail> = roles
         .into_iter()
         .map(|r| UserRoleDetail {
@@ -139,9 +137,7 @@ pub async fn update_user_roles(
     admin.require_permission(&state, "roles", "manage").await?;
 
     // Deleted(3) terminal-state guard (users.md §4.2): role writes must not
-    // mutate the anonymized tombstone. Mirrors the domain-level guard on the
-    // admin update path; the presence check stays with the role service's
-    // own realm-boundary lookup below.
+    // mutate the anonymized tombstone.
     crate::admin::middleware::ensure_target_writable(
         &state.pool,
         &realm_id,
@@ -153,11 +149,8 @@ pub async fn update_user_roles(
 
     let role_assignment_service = &state.role_assignment_service;
 
-    // Pre-read the current role set (with provenance) for the diff-based
-    // outbound events: the replace below deletes rows whose source would
-    // otherwise be unrecoverable for the role.revoked payloads. Read via the
-    // repository (realm-filtered below) — the service getter would demand
-    // `users.view`, which this roles.manage-only PUT path must not require.
+    // Pre-read roles (with provenance) for diff-based events; via the repository
+    // because the service getter would demand users.view on this roles.manage-only path.
     let before_roles = state
         .user_role_repository
         .get_user_roles(target_user_id)
@@ -177,16 +170,14 @@ pub async fn update_user_roles(
         .await
         .map_err(map_user_admin_error)?;
 
-    // Diff-based outbound events: added ids are manual grants written by the
-    // replace; removed ids carry their pre-read original source.
+    // Added ids are manual grants from the replace; removed ids carry their pre-read source.
     let before_ids: std::collections::HashMap<Uuid, &str> = before_roles
         .iter()
         .map(|r| (r.id, r.source.as_str()))
         .collect();
     let after_set: std::collections::HashSet<Uuid> = payload.role_ids.iter().copied().collect();
-    // replace_user_roles only deletes manual rows and preserves payment
-    // grants: a role the user still holds via a payment row must NOT get a
-    // role.revoked — the entitlement survives the reassignment.
+    // replace only deletes manual rows; payment-held roles survive, so no
+    // role.revoked for them — the entitlement survives the reassignment.
     let payment_held: std::collections::HashSet<Uuid> = before_roles
         .iter()
         .filter(|r| r.source == "payment")
@@ -204,8 +195,7 @@ pub async fn update_user_roles(
                 data: OutboundEventData::Role(RoleEventData {
                     user_id: target_user_id,
                     role_id: *role_id,
-                    // Newly granted ids are by definition absent from the
-                    // pre-read set — the fan-out service resolves the name.
+                    // Newly granted ids are absent from the pre-read set; fan-out resolves the name.
                     role_name: None,
                     source: RoleEventSource::Manual,
                     expires_at: None,

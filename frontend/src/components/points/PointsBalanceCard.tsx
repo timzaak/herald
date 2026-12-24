@@ -8,9 +8,7 @@ interface PointsBalanceCardProps {
   loading?: boolean
 }
 
-// Pool-only types (FE-D04). Subscription and free-periodic balances are now
-// surfaced via `PointsUsageDashboard` window rows; this card shows only the
-// pool model (topup/registration/granted) that PRD §2.2 keeps zero-regression.
+// Pool-only types (FE-D04); subscription/free-periodic balances live in PointsUsageDashboard window rows.
 const BALANCES_BY_TYPE_KEYS = ['topup', 'registration', 'granted'] as const
 
 export function PointsBalanceCard({ card, loading }: PointsBalanceCardProps) {

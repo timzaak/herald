@@ -8,15 +8,7 @@ use uuid::Uuid;
 
 const SENSITIVE_PERMISSIONS: &[&str] = &["realm.manage"];
 
-/// Validates that sensitive permissions can only be created in the admin realm
-///
-/// # Arguments
-/// * `permission_name` - The name of the permission being created
-/// * `caller_realm_id` - The realm ID of the caller creating the permission
-///
-/// # Returns
-/// * `Ok(())` if the permission can be created
-/// * `Err(ApiError::Forbidden)` if the permission is sensitive and caller is not in admin realm
+/// Sensitive permissions (realm.manage) can only be created in the admin realm.
 pub fn validate_sensitive_permission_creation(
     permission_name: &str,
     caller_realm_id: &str,
@@ -30,25 +22,17 @@ pub fn validate_sensitive_permission_creation(
     Ok(())
 }
 
-/// Whether a permission or policy name uses a platform-reserved wildcard
-/// (`All`, or a `*` in either segment). Wildcards are reserved for the
-/// platform: the RBAC matcher is exact-match today so this is inert, but a
-/// future wildcard matcher would turn such rows into bypasses. Shared by all
-/// policy-creation surfaces (permission definitions, role policies, direct
-/// user permissions) so they reject the same names in both segments.
+/// Platform-reserved wildcard (`All`, or `*` in either segment): inert today
+/// (exact-match RBAC) but a future wildcard matcher would turn such rows into
+/// bypasses. Shared by all policy-creation surfaces so the same names are rejected.
 pub fn is_reserved_wildcard(resource: &str, action: &str) -> bool {
     resource == "All" || action == "All" || resource.contains('*') || action.contains('*')
 }
 
-/// Grantor self-hold guard shared by the permission-granting surfaces in
-/// this crate (role permission attachment, role policy attachment, direct
-/// user permission grants — permissions.md §4.1): the caller must hold the
-/// `resource.action` they grant. Exemption: custom (non-builtin-platform)
-/// resources skip self-hold when the caller holds `permissions.manage` —
-/// nobody can self-hold a custom permission before its first grant, so a
-/// strict rule would make custom permissions ungrantable. Mirrors
-/// `require_role_grant_hierarchy_for_roles` in the domain user-admin
-/// service, which enforces the same rule for role assignment.
+/// Grantor self-hold guard (permissions.md §4.1): the caller must hold the
+/// `resource.action` they grant. Custom resources skip self-hold under
+/// `permissions.manage` — nobody can self-hold a custom permission before its
+/// first grant. Mirrors the domain's `require_role_grant_hierarchy_for_roles`.
 pub async fn require_grantor_self_hold(
     state: &AppState,
     admin: &AdminIdentity,
@@ -65,9 +49,8 @@ pub async fn require_grantor_self_hold(
                 "manage",
             )
             .await
-            // A checker failure falls through to the self-hold check below,
-            // which surfaces the same failure as a 500 instead of silently
-            // widening the exemption.
+            // A checker failure falls through to self-hold, surfacing the
+            // failure instead of silently widening the exemption.
             .unwrap_or(false)
     {
         return Ok(());
@@ -75,13 +58,10 @@ pub async fn require_grantor_self_hold(
     admin.require_permission(state, resource, action).await
 }
 
-/// Deleted(3) terminal-state guard for the admin write paths whose service
-/// call cannot see the target's status (users.md §4.2): loads the target's
-/// account status scoped to the admin session realm and refuses a Deleted
-/// target with 409 — the anonymized tombstone must not gain or lose
-/// authorization surface. With `require_present`, an unknown or cross-realm
-/// id 404s here (permissions.md §4.2 id-oracle); without it the presence
-/// check is left to the path's own service call.
+/// Deleted(3) terminal-state guard for admin write paths whose service call
+/// cannot see the target's status (users.md §4.2): the anonymized tombstone
+/// must not gain or lose authorization surface. With `require_present`, an
+/// unknown or cross-realm id 404s here.
 pub async fn ensure_target_writable(
     pool: &sqlx::PgPool,
     realm_id: &str,

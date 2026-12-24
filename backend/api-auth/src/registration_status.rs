@@ -35,8 +35,6 @@ pub async fn get_registration_status(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
 ) -> Result<ApiResult<RegistrationStatusResponse>, ApiError> {
-    // Anonymous pre-auth status GET — same per-IP cap as the sibling
-    // anonymous public GETs.
     rate_limit_hit(
         &state,
         format!("rl:registration-status:ip:{ip}"),
@@ -47,8 +45,7 @@ pub async fn get_registration_status(
 
     let value = query_config_value(&state.pool, &realm_id, "registration", "enabled").await?;
 
-    // Parse the config value as boolean
-    let enabled = value.and_then(|v| parse_bool(&v)).unwrap_or(false); // Default to disabled if no config found
+    let enabled = value.and_then(|v| parse_bool(&v)).unwrap_or(false);
 
     Ok(ApiResult::ok(RegistrationStatusResponse { enabled }))
 }

@@ -1,25 +1,4 @@
-/**
- * Realm Admin Comprehensive Demo Tests
- *
- * User Stories: docs/user-stories/core/realm-admin.md
- *
- * Test Coverage:
- * - US-RA-001: Realm Isolation Access
- *   - Scenario 4.1: Access own realm resources
- *   - Scenario 4.2: Cannot access other realm resources
- *   - Scenario 4.3: UI cross-realm access denied
- *
- * Note: Other realm-admin stories are covered in separate test files:
- * - realm-admin-rbac-comprehensive-demo.e2e.ts: US-RA-002 ~ US-RA-006, US-BP-001
- * - client-app-management-demo.e2e.ts: Client app management
- * - realm-admin-oauth-config-demo.e2e.ts: OAuth provider configuration
- * - realm-admin-totp-config-demo.e2e.ts: TOTP configuration
- *
- * Test Data Strategy:
- * - Uses Demo Seed created realms (realm-001, admin)
- * - Does NOT create realms through UI (violates demo testing spec)
- * - Tests cross-realm isolation using existing seeded data
- */
+// US-RA-001 - realm isolation (own-realm access, cross-realm denial) on Demo Seed realms.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { UsersPage } from '../pages/users-page'
@@ -81,7 +60,6 @@ test.describe('[Realm Admin] Realm Isolation Access Demo Tests', () => {
       })
 
       await test.step('Then: 系统拒绝访问并跳转到目标 Realm 的登录页', async () => {
-        // Wait for redirect to complete
         await page.waitForLoadState('networkidle')
 
         // A session minted for another realm is no session for that realm's
@@ -105,7 +83,6 @@ test.describe('[Realm Admin] Realm Isolation Access Demo Tests', () => {
       })
 
       await test.step('Then: 系统拒绝访问，只展示登录页而不展示目标 Realm 的数据', async () => {
-        // Wait for redirect to complete
         await page.waitForLoadState('networkidle')
 
         const currentUrl = page.url()

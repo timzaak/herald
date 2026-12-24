@@ -1,20 +1,6 @@
-/**
- * US-UA-005 — Regular user self-edits self-service attributes (profile demo).
- *
- * Covers:
- * - scenario 1: a self-editable attribute is visible and editable on the
- *   profile page; the save persists (UI re-render after reload + admin-API
- *   double assertion)
- * - scenario 2: a value exceeding the declared length cap is rejected at the
- *   field — the client mirrors the explicit maxLength, so NO request goes
-   * out; the stored value stays untouched
- * - scenario 3: a non-self-editable attribute never appears anywhere on the
- *   user side (the server filters it out of GET /api/user/profile/attributes;
- *   the frontend renders only what the response carries)
- *
- * NOT covered here (backend scenario tests): the exact server filtering
- * semantics and non-indistinguishable errors for undeclared attributes.
- */
+// US-UA-005 - self-editable attributes on the profile; the length cap is mirrored client-side (no request fires);
+// non-self-editable attributes are server-filtered and never render.
+
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { createAdminApiContext, DEMO_USERS, loginWithCredentials } from '../helpers/auth'
@@ -34,7 +20,6 @@ const INTERNAL = 'ua-demo-internal'
 const TARGET_USER = DEMO_USERS.user1
 const VALID_BIRTHDAY = '1990-01-01'
 const OVER_LIMIT_VALUE = '1990-01-01-and-then-some'
-/** Internal's display name — asserted absent from the whole page body. */
 const INTERNAL_DISPLAY_NAME = 'Internal Notes'
 
 test.describe('[Regular User] Self-service attributes (US-UA-005)', () => {

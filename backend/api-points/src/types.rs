@@ -2,15 +2,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// Points account response.
-///
-/// The GET /wallets/{user} endpoint is a read-only user-total balance view:
-/// for users with multiple Credit Buckets, `find_by_user_id` synthesizes a
-/// single aggregated `PointsWallet` with `bucket_id = None`. In that case
-/// `id` is `None` too — there is no single concrete wallet to point at, and a
-/// fabricated id would be a misleading handle a client could mistake for "the
-/// wallet". `id` is `Some` only for a single-bucket user, where it is the
-/// wallet row id of that one bucket (still not a writable handle here).
+/// Points account response. Multi-bucket users get an aggregate row with
+/// `bucket_id = None`; `id` is Some only for a single-bucket user (a
+/// fabricated id would be a misleading wallet handle).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PointsWalletResponse {
@@ -31,12 +25,9 @@ pub struct PointsWalletResponse {
     pub updated_at: String,
     pub unit: String,
     pub currency: String,
-    /// Earliest upcoming pool expiry (RFC3339) across the wallets in this
-    /// view's scope — `MIN(points_credit_ledger.expires_at)` over the same
-    /// predicate as `balance` (`compute_next_pool_expiry`). `null` ⟺ no
-    /// expiring pool balance (permanent-only or empty). PRD points.md §4.1
-    /// 「用户可查看即将过期的池子类型积分」: the backend supplies the time;
-    /// "即将过期" presentation thresholds are frontend concerns.
+    /// Earliest upcoming pool expiry (RFC3339) over the same predicate as
+    /// `balance`; null = no expiring pool. PRD points.md §4.1; presentation
+    /// thresholds are frontend concerns.
     pub expires_at: Option<String>,
 }
 
@@ -69,14 +60,8 @@ impl BalancesByType {
     }
 }
 
-/// Quota window read view (`QuotaWindowView`), mirrors the domain entity
-/// `herald_core::domain::points::QuotaWindowView`.
-///
-/// One row per distinct window `key` for a (user, bucket). `key` is the stable
-/// display identity derived from the window length (e.g. `5h`/`week`/`month`),
-/// NOT a row ordinal — re-renders / config edits keep the same key.
-/// `isTightest` flags the minimum-remaining window (the spendable-from-quota
-/// constraint); `exhausted` flags `remaining == 0`.
+/// Quota window read view: one row per distinct window `key` (stable display
+/// identity derived from window length, not a row ordinal).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowViewResponse {
@@ -87,9 +72,7 @@ pub struct QuotaWindowViewResponse {
     pub remaining: i64,
     /// Sliding window length in seconds (month ≈ 30d).
     pub window_seconds: i64,
-    /// Approximate next reset point of the window (precise
-    /// oldest-consume reset is deferred). `None` when no consume has occurred
-    /// in the window yet.
+    /// Approximate next reset point (precise oldest-consume reset deferred); None if no consume yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<chrono::DateTime<chrono::Utc>>,
     /// True if this window is the minimum-remaining (tightest) constraint.
@@ -125,10 +108,7 @@ impl QuotaWindowViewResponse {
     }
 }
 
-/// Free-periodic quota window **request** shape.
-///
-/// Carries only the editable fields; `key` is derived by the backend from
-/// `windowSeconds` (via `derive_window_key`) before persistence, so callers
+/// Request shape: `key` is backend-derived from `windowSeconds` so callers
 /// cannot drift the stable window identity.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, validator::Validate)]
 #[serde(rename_all = "camelCase")]
@@ -142,12 +122,7 @@ pub struct QuotaWindowInput {
     pub limit: i64,
 }
 
-/// Wallet balances grouped by Credit Bucket (`WalletByBucket`).
-///
-/// For the admin (`billing/points/wallets`) view, `user_id` is populated and
-/// the response groups per `(user, bucket)`. For the `users/me/points/wallets`
-/// view, `user_id` is the calling user and rows group their own wallets by
-/// bucket.
+/// Wallet balances grouped by Credit Bucket; admin view spans users, user view repeats the caller.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WalletByBucketResponse {
@@ -161,12 +136,7 @@ pub struct WalletByBucketResponse {
     /// users, the user view repeats the calling user).
     pub user_id: Uuid,
     pub balances_by_type: BalancesByType,
-    /// Currently spendable total for this bucket = window-available
-    /// (`spendable_from_quota`) + pool balance (`spendable_from_pool`).
-    /// Semantically extended: for a pool-only bucket this
-    /// equals the pool sum (zero-regression — `quota_windows` /
-    /// `spendable_from_quota` are `None`); for a window bucket it folds in the
-    /// tightest window's remaining.
+    /// Spendable total = window-available + pool balance (pool-only bucket = pool sum).
     pub bucket_total: i64,
     /// Per-window quota view for this (user, bucket).
     /// `None` for a pool-only bucket (no active subscription / free-periodic

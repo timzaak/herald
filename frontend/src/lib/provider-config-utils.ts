@@ -45,12 +45,8 @@ export function parseProviderConfig<T extends Record<string, unknown>>(
 }
 
 /**
- * Build realm config request items from a form config object.
- * Maps form fields back to config key/value pairs for the batch upsert API.
- *
- * Each emitted config row is marked enabled=true; the provider is considered
- * active when its required credentials are configured and disabled by deleting
- * the config rows (see payment-providers-page).
+ * Form config → key/value rows for the batch upsert (rows emitted enabled=true;
+ * a provider is disabled by deleting its config rows).
  */
 export function buildProviderConfigRequest<T extends Record<string, unknown>>(
   config: T,

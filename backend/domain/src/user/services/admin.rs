@@ -104,9 +104,7 @@ where
     Ok(())
 }
 
-/// Load the target user of a path-scoped admin operation and enforce the
 /// realm boundary: the user acted on must belong to `realm_id`.
-///
 /// The caller-vs-path check inside each service does not constrain the target
 /// id, so without this a realm admin could act on another realm's user id
 /// (cross-tenant update/delete/password-reset). A wrong-realm target returns
@@ -133,7 +131,6 @@ async fn require_target_user_in_realm(
 }
 
 /// Deleted(3) terminal-state guard for admin mutations on a target user.
-///
 /// `Deleted` is the anonymizing self-deletion terminal state (users.md §4.2
 /// 「不可恢复」): the account row survives only as a compliance record, so an
 /// admin edit (status flip, nickname, password reset) must not mutate it —
@@ -183,7 +180,6 @@ async fn require_user_in_realm(
 }
 
 /// Compute the requested role ids that no `get_roles_by_ids` row matched.
-///
 /// `IN (...)` returns one row per distinct id, so compare against the
 /// deduplicated count — a duplicated id must not read as "missing" and
 /// produce an empty-name RoleNotFound error.
@@ -200,7 +196,6 @@ fn missing_role_ids(roles: &[RoleEntity], role_ids: &[Uuid]) -> Vec<String> {
 }
 
 /// Validate that every role id exists and belongs to `realm_id`.
-///
 /// The `user_roles` schema only foreign-keys `role_id -> roles(id)`, so a
 /// foreign realm's role id would otherwise insert cleanly into this realm's
 /// namespace. Mirrors the validation already performed by
@@ -1487,7 +1482,6 @@ const PW_CATEGORIES: &[&[u8]] = &[
     b"!@#$%^&*",
 ];
 
-/// Generate random password (alphanumeric + special characters, 16 characters)
 /// Guarantees at least one character from each category: lowercase, uppercase, digit, special.
 fn generate_random_password() -> String {
     use rand::Rng;

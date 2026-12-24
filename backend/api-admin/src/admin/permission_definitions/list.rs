@@ -6,7 +6,6 @@ use crate::admin::permission_definitions::types::{ErrorResponse, PermissionRespo
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
 
-/// List permissions by realm_id
 #[utoipa::path(
     get,
     path = "/api/permission/define",

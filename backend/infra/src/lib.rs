@@ -1,11 +1,8 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code; test exempt (no allow-in-tests switch).
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
-// Infrastructure layer - external adapters implementation
 // Inline #[cfg(test)] modules legitimately println! diagnostics.
 #![cfg_attr(test, allow(clippy::print_stdout, clippy::print_stderr))]
 
@@ -44,7 +41,6 @@ pub mod wechatpay;
 
 pub mod webhook;
 
-// Re-export commonly used types
 pub use audit::PostgresAuditEventRepository;
 pub use custom_domain::PostgresCustomDomainMappingRepository;
 pub use dashboard::PostgresDashboardRepository;

@@ -59,19 +59,16 @@ export function DeleteAccountDialog({ realmId, open, onOpenChange }: DeleteAccou
       try {
         await mutation.mutateAsync(value)
       } catch {
-        // Error is handled by mutation.onError and surfaced in the dialog.
+        // Handled by mutation.onError, surfaced in the dialog.
       }
     },
   })
 
   const mutation = useMutation({
-    // The form collects the user's password, which is used to obtain a
-    // single-use delete_account reauth ticket; the request body only carries
-    // the resulting `reauthToken`.
+    // Password obtains a single-use delete_account reauth ticket; the request carries only the reauthToken.
     mutationFn: (data: DeleteAccountFormData) => deleteAccountMutation(data.password),
     onSuccess: () => {
-      // Clear all cached server state and persisted auth data so no authenticated
-      // frontend state remains after the account is deleted.
+      // Clear cached server state and persisted auth data: no authenticated state may remain.
       queryClient.clear()
       useAuthStore.getState().reset()
       clearAuthStorage()

@@ -1,11 +1,4 @@
-// Test: Subscription Upgrade Webhook
-//
-// Tests for subscription.update webhook events (upgrades) under the quota
-// entitlement model (points_quota_entitlements).
-//
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-009 (Subscription upgrade grants difference points)
-//
+// subscription.update (upgrade) webhook tests under the quota-entitlement model (US-BI-009: upgrade grants difference points).
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::helpers::subscription_test_helpers::*;
@@ -17,19 +10,9 @@ use herald_core::domain::points::entities::{CreditType, QuotaEntitlementStatus, 
 use test_context::test_context;
 use uuid::Uuid;
 
-/// Seed a rule-attributed `subscription_initial` quota entitlement standing in
-/// for the user's current basic-plan grant.
-///
-/// The upgrade revoke half (`revoke_distribution_source_in_tx`) only matches
-/// entitlements whose `distribution_rule_id IS NOT NULL` (it joins
-/// `points_distribution_events` on `distribution_event_id`). A raw
-/// `grant_quota_entitlement_for_test` row has NULL attribution and is silently
-/// skipped, so the test would see basic NOT revoked. This helper mirrors what a
-/// production initial fulfillment would write — a `subscription_initial` rule
-/// owned by the basic mapping, a completed distribution event keyed
-/// `subscription:<sub_id>:period:<...>` (the revoke's `event_key LIKE` target),
-/// and the entitlement row carrying both attribution columns — so the upgrade
-/// revoke correctly revokes the basic entitlement.
+/// Seeds a rule-attributed subscription_initial quota entitlement standing in for the user's current basic-plan grant.
+/// WHY: the upgrade revoke half only matches entitlements with distribution_rule_id IS NOT NULL (joins distribution_events); a raw unattributed row would be silently skipped and basic never revoked.
+/// Mirrors production initial fulfillment: subscription_initial rule + completed event keyed subscription:<sub_id>:period:<...> + both attribution columns.
 #[allow(clippy::too_many_arguments)]
 async fn seed_rule_attributed_initial_entitlement(
     ctx: &SchemaTestContext,
@@ -108,31 +91,23 @@ async fn seed_rule_attributed_initial_entitlement(
     .expect("seed rule-attributed basic subscription_initial entitlement");
 }
 
-// Test 1: Upgrade Grants Difference Points
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-009 场景 1 - 升级立即补发差额积分
+// US-BI-009
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user1@example.com").await;
     let basic_plan_id = Uuid::now_v7();
     let premium_plan_id = Uuid::now_v7();
     let period_end = Utc::now() + Duration::days(30);
 
-    // Configure Creem webhook for this realm
     ctx.with_creem_config(&realm_id, None, None, None).await;
 
-    // Setup plan configs for the test
     setup_test_plan_config_with_points(ctx, &realm_id, basic_plan_id, 5000).await;
     setup_test_plan_config_with_points(ctx, &realm_id, premium_plan_id, 10000).await;
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Pre-create the subscription so we know the internal subscription_id used
-    // by the upgrade handler as the entitlement source_id.
     let subscription_id = create_test_subscription_for_user(
         ctx,
         &realm_id,
@@ -164,8 +139,6 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
     .await
     .expect("Failed to seed premium mapping subscription_upgrade quota rule");
 
-    // User currently has Basic Plan (5000 points) as an active quota entitlement
-    // (rule-attributed so the upgrade revoke half can match + revoke it).
     seed_rule_attributed_initial_entitlement(
         ctx,
         &realm_id,
@@ -179,12 +152,7 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
     )
     .await;
 
-    // When: User upgrades to Premium Plan (10000 points)
-    //
-    // Use the new plan's own external_product_id (prod_test_<premium_plan_id>)
-    // so the price-aware webhook resolver lands on the premium mapping instead
-    // of colliding on the shared `prod_test_monthly` product that both plans
-    // register via setup_test_plan_config_with_points.
+    // Use the new plan's own external_product_id so the price-aware resolver lands on the premium mapping, not the shared prod_test_monthly both plans register.
     let event = build_subscription_updated_event_with_product(
         event_id,
         user_id,
@@ -197,10 +165,8 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
     let app = ctx.create_unified_test_router();
     let response = send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
 
-    // Then
     assert_webhook_success(&response);
 
-    // Should have exactly 2 entitlement rows: basic (revoked) + premium (active)
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(
@@ -214,7 +180,6 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
         "Total subscription entitlement rows should be 2"
     );
 
-    // Active total limit should equal the premium window limit
     let active_total =
         get_total_quota_limit_by_type(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(
@@ -222,7 +187,6 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
         "Active quota limit should be premium limit"
     );
 
-    // Basic entitlement should be revoked
     let basic_entitlement = entitlements
         .iter()
         .find(|e| e.source_type == QuotaSourceType::SubscriptionInitial)
@@ -233,7 +197,6 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
         "Basic entitlement should be revoked after upgrade"
     );
 
-    // Premium entitlement should be active and sourced from the upgrade
     let premium_entitlement = entitlements
         .iter()
         .find(|e| e.source_type == QuotaSourceType::SubscriptionUpgrade)
@@ -253,7 +216,6 @@ async fn test_subscription_upgrade_grants_difference(ctx: &mut SchemaTestContext
         "Premium window limit should be 10000"
     );
 
-    // Window availability should reflect the new premium entitlement
     assert_derived_balance(
         ctx,
         user_id,
@@ -277,30 +239,23 @@ async fn test_multi_wallet_grant_rule_upgrade_revokes_old_and_grants_new_account
     .await;
 }
 
-// Test 2: Subscription Upgrade Event Idempotency
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-009 场景 - subscription.upgraded 幂等性，相同 event_id 不重复发放升级差价积分
+// US-BI-009
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user2@example.com").await;
     let basic_plan_id = Uuid::now_v7();
     let premium_plan_id = Uuid::now_v7();
     let period_end = Utc::now() + Duration::days(30);
 
-    // Configure Creem webhook for this realm
     ctx.with_creem_config(&realm_id, None, None, None).await;
 
-    // Setup plan configs for the test
     setup_test_plan_config_with_points(ctx, &realm_id, basic_plan_id, 5000).await;
     setup_test_plan_config_with_points(ctx, &realm_id, premium_plan_id, 10000).await;
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Pre-create the subscription so the upgrade handler uses a known source_id.
     let subscription_id = create_test_subscription_for_user(
         ctx,
         &realm_id,
@@ -315,9 +270,6 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
 
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
 
-    // Distribution-rules model: seed the premium mapping's upgrade rule so the
-    // upgrade grants the 10000-limit quota entitlement (mirrors test 1; see
-    // test 1 for the rationale).
     let premium_rule_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -336,8 +288,6 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
     .await
     .expect("Failed to seed premium mapping subscription_upgrade quota rule");
 
-    // User currently has Basic Plan (5000 points) as an active quota entitlement
-    // (rule-attributed so the upgrade revoke half can match + revoke it).
     seed_rule_attributed_initial_entitlement(
         ctx,
         &realm_id,
@@ -351,8 +301,6 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Build upgrade event with a shared event_id/subscription_id. New plan's own
-    // product id so the resolver selects the premium mapping.
     let event = build_subscription_updated_event_with_product(
         event_id,
         user_id,
@@ -364,17 +312,14 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
 
     let app = ctx.create_unified_test_router();
 
-    // When: First processing
     let response1 =
         send_webhook_with_signature(&app, &realm_id, event.clone(), "test_webhook_secret").await;
     assert_webhook_success(&response1);
 
-    // When: Second processing (same event_id)
     let response2 =
         send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
     assert_webhook_success(&response2);
 
-    // Then: Should still have exactly 2 entitlement rows, not 3
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(
@@ -388,7 +333,6 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
         "Total subscription entitlement rows should remain 2 after retry"
     );
 
-    // Verify only one upgrade entitlement was created
     let upgrade_entitlements: Vec<_> = entitlements
         .iter()
         .filter(|e| e.source_type == QuotaSourceType::SubscriptionUpgrade)
@@ -399,7 +343,6 @@ async fn test_subscription_upgrade_idempotency(ctx: &mut SchemaTestContext) {
         "Should not duplicate upgrade entitlement on retry"
     );
 
-    // Active total limit should remain the premium limit
     let active_total =
         get_total_quota_limit_by_type(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(

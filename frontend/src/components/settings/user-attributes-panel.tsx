@@ -14,14 +14,6 @@ import {
 import { getErrorMessage } from '@/lib/error-utils'
 import { AttributeDefinitionDialog } from './attribute-definition-dialog'
 
-/**
- * Settings "User Attributes" tab (user-attributes, US-UA-001): a
- * self-contained panel — its own query family and mutations, so the page's
- * shared config queries stay untouched (LegalAgreementTab pattern). The
- * validation summary column compresses the declared rules into one line;
- * the three switch columns show the visibility/shape flags as badges.
- */
-
 interface UserAttributesPanelProps {
   realmId: string
   canManage: boolean
@@ -56,9 +48,8 @@ export function UserAttributesPanel({ realmId, canManage }: UserAttributesPanelP
       return response.data
     },
     onSuccess: () => {
-      // Value faces embed definition fields in their entries — a deleted
-      // definition must not keep rendering from the per-user value caches
-      // for the staleTime window (save would hit attribute_undeclared).
+      // A deleted definition must not keep rendering from per-user value caches
+      // (a later save would hit attribute_undeclared).
       invalidateUserAttributeCaches(queryClient, realmId)
       toast.success(m['user_attributes.definition_deleted']())
       setDeleteTarget(null)
@@ -199,9 +190,7 @@ export function UserAttributesPanel({ realmId, canManage }: UserAttributesPanelP
         })}
         onConfirm={() => {
           if (deleteTarget)
-            // mutateAsync re-throws after onError (React Query v5) — catch
-            // so a failed delete (e.g. concurrently removed) doesn't leak
-            // an unhandled rejection; onError already toasts.
+            // mutateAsync re-throws after onError (React Query v5); catch avoids an unhandled rejection.
             void deleteMutation.mutateAsync(deleteTarget.name).catch(() => {})
         }}
         confirmLabel={m['common.delete']()}

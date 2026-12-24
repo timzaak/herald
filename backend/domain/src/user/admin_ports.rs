@@ -21,7 +21,6 @@ use crate::audit::AuditContext;
 use crate::authentication::Identity;
 
 /// Outcome of an idempotent payment-driven role grant.
-///
 /// Used by `UserRoleRepository::grant_role_by_payment`. The existence check is
 /// keyed on `(source='payment', source_id, user_id, role_id)`, so an
 /// out-of-order renewal after a cancel re-inserts (returns `Granted`), while a
@@ -36,7 +35,6 @@ pub enum GrantRoleOutcome {
 }
 
 /// Outcome of revoking payment-driven roles by payment origin (`source_id`).
-///
 /// Used by `UserRoleRepository::revoke_roles_by_payment_source`. Only deletes
 /// rows with `source='payment'`; manual grants are never touched.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +49,6 @@ pub enum RevokeRoleOutcome {
 
 /// Repository for admin user operations
 pub trait AdminUserRepository: Send + Sync {
-    /// Create a user with profile in a single transaction
     fn create_user_with_profile(
         &self,
         realm_id: &str,
@@ -61,7 +58,6 @@ pub trait AdminUserRepository: Send + Sync {
         status: i32,
     ) -> impl Future<Output = UserAdminResult<Uuid>> + Send;
 
-    /// Update user fields
     fn update_user_fields(
         &self,
         user_id: Uuid,
@@ -70,30 +66,25 @@ pub trait AdminUserRepository: Send + Sync {
         status: Option<i32>,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Get user with profile
     fn get_user_with_profile(
         &self,
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Option<AdminUserEntity>>> + Send;
 
-    /// Check if email exists in realm
     fn email_exists(
         &self,
         realm_id: &str,
         email: &str,
     ) -> impl Future<Output = UserAdminResult<bool>> + Send;
 
-    /// Get user by email
     fn get_user_by_email(
         &self,
         realm_id: &str,
         email: &str,
     ) -> impl Future<Output = UserAdminResult<Option<AdminUserEntity>>> + Send;
 
-    /// Delete user (including profile and account) in a transaction
     fn delete_user(&self, user_id: Uuid) -> impl Future<Output = UserAdminResult<bool>> + Send;
 
-    /// Update user password
     fn update_user_password(
         &self,
         user_id: Uuid,
@@ -108,7 +99,6 @@ pub trait AdminUserRepository: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Option<String>>> + Send;
 
-    /// Set or clear the user's phone; a same-realm duplicate (partial unique
     /// index) maps to [`UserAdminError::DuplicatePhone`].
     fn update_user_phone(
         &self,
@@ -120,8 +110,6 @@ pub trait AdminUserRepository: Send + Sync {
 
 /// Repository for user role operations
 pub trait UserRoleRepository: Send + Sync {
-    /// Get the realm a user belongs to (None if the user does not exist).
-    ///
     /// Lets services that only hold this repository enforce the target-realm
     /// boundary on path-supplied user ids before reading or writing role data.
     fn get_user_realm(
@@ -138,19 +126,16 @@ pub trait UserRoleRepository: Send + Sync {
         role_ids: &[Uuid],
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Get role IDs assigned to a user
     fn get_user_role_ids(
         &self,
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Vec<Uuid>>> + Send;
 
-    /// Get roles with details for a user
     fn get_user_roles(
         &self,
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Vec<RoleEntity>>> + Send;
 
-    /// Add a single role to a user
     fn add_user_role(
         &self,
         user_id: Uuid,
@@ -159,7 +144,6 @@ pub trait UserRoleRepository: Send + Sync {
         client_id: &str,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Remove a single role from a user
     fn remove_user_role(
         &self,
         user_id: Uuid,
@@ -168,14 +152,12 @@ pub trait UserRoleRepository: Send + Sync {
     ) -> impl Future<Output = UserAdminResult<bool>> + Send;
 
     /// Grant a role to a user as a consequence of a successful payment.
-    ///
     /// Writes a `user_roles` row with `source='payment'`, `source_id=<payment
     /// origin>` and (for subscriptions) `expires_at`. Idempotent: if a row with
     /// the same `(source='payment', source_id, user_id, role_id)` already
     /// exists, returns `GrantRoleOutcome::AlreadyExists` without writing.
     /// Out-of-order-renewal safe: a prior cancel that deleted the row allows a
     /// fresh insert (returns `Granted`).
-    ///
     /// `source_id` is the payment-attempt id (one-time) or subscription id
     /// (subscription). `expires_at` is `None` for one-time (permanent) grants
     /// and `Some(current_period_end)` for subscription grants — note this is a
@@ -193,9 +175,7 @@ pub trait UserRoleRepository: Send + Sync {
         expires_at: Option<DateTime<Utc>>,
     ) -> impl Future<Output = UserAdminResult<GrantRoleOutcome>> + Send;
 
-    /// Revoke all payment-driven roles for a user that originated from the
     /// given `source_id` (payment-attempt id or subscription id).
-    ///
     /// Deletes only rows with `source='payment' AND source_id=$1 AND user_id`;
     /// manual grants (`source='manual'`) are never affected.
     /// Returns `RevokeRoleOutcome::NotFound` when zero rows matched.
@@ -206,7 +186,6 @@ pub trait UserRoleRepository: Send + Sync {
         source_id: &str,
     ) -> impl Future<Output = UserAdminResult<RevokeRoleOutcome>> + Send;
 
-    /// Check whether a user holds ANY of the given roles, regardless of grant
     /// source. Used to prevent selling an entitlement the user already owns.
     fn user_has_any_role(
         &self,
@@ -224,7 +203,6 @@ pub trait UserRoleRepository: Send + Sync {
         role_ids: &[Uuid],
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Get roles with details for an API key principal
     fn get_api_key_roles(
         &self,
         api_key_id: &str,
@@ -240,7 +218,6 @@ pub trait UserRoleRepository: Send + Sync {
 
 /// Repository for role policy operations
 pub trait RolePolicyRepository: Send + Sync {
-    /// Get all role policies for a user (via their assigned roles).
     /// Each entry pairs the policy with the role that grants it so callers
     /// can attribute the permission source correctly.
     fn get_role_policies_for_user(
@@ -249,19 +226,16 @@ pub trait RolePolicyRepository: Send + Sync {
         role_ids: &[Uuid],
     ) -> impl Future<Output = UserAdminResult<Vec<(Uuid, PolicyEntity)>>> + Send;
 
-    /// Get direct user policies (not via roles)
     fn get_direct_user_policies(
         &self,
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Vec<PolicyEntity>>> + Send;
 
-    /// Get roles by IDs
     fn get_roles_by_ids(
         &self,
         role_ids: &[Uuid],
     ) -> impl Future<Output = UserAdminResult<Vec<RoleEntity>>> + Send;
 
-    /// Assign direct permission to user
     fn assign_direct_permission(
         &self,
         user_id: Uuid,
@@ -269,14 +243,12 @@ pub trait RolePolicyRepository: Send + Sync {
         policy_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Remove direct permission from user
     fn remove_direct_permission(
         &self,
         user_id: Uuid,
         policy_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Create a role policy
     fn create_role_policy(
         &self,
         role_id: Uuid,
@@ -285,7 +257,6 @@ pub trait RolePolicyRepository: Send + Sync {
         action: &str,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Delete a role policy
     fn delete_role_policy(
         &self,
         role_id: Uuid,
@@ -296,7 +267,6 @@ pub trait RolePolicyRepository: Send + Sync {
 
 /// Service for admin user management
 pub trait AdminUserService: Send + Sync {
-    /// Create a new user with roles
     fn create_user_with_roles(
         &self,
         identity: Identity,
@@ -305,7 +275,6 @@ pub trait AdminUserService: Send + Sync {
         request: CreateUserWithRolesRequest,
     ) -> impl Future<Output = UserAdminResult<AdminUser>> + Send;
 
-    /// Create a new user with roles for a caller whose ENTRANCE permission
     /// gate already ran (the ext API keys user creation to `users:create`,
     /// its own permission tier, instead of the admin face's `users.manage`).
     /// Skips only that domain permission re-check; realm boundary, role
@@ -319,7 +288,6 @@ pub trait AdminUserService: Send + Sync {
         request: CreateUserWithRolesRequest,
     ) -> impl Future<Output = UserAdminResult<AdminUser>> + Send;
 
-    /// Update user admin fields
     fn update_user_admin(
         &self,
         identity: Identity,
@@ -329,7 +297,6 @@ pub trait AdminUserService: Send + Sync {
         request: UpdateUserAdminRequest,
     ) -> impl Future<Output = UserAdminResult<AdminUser>> + Send;
 
-    /// Get user admin details
     fn get_user_admin(
         &self,
         identity: Identity,
@@ -337,7 +304,6 @@ pub trait AdminUserService: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<AdminUser>> + Send;
 
-    /// Delete a user (including profile and account)
     fn delete_user(
         &self,
         identity: Identity,
@@ -366,7 +332,6 @@ pub trait AdminUserService: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Write the already-SMS-verified new phone (pending state lives with the
     /// handler) and audit `phone.admin_rebind` (masked old → new); concurrent
     /// same-phone binds ⇒ [`UserAdminError::DuplicatePhone`].
     fn rebind_user_phone(
@@ -381,7 +346,6 @@ pub trait AdminUserService: Send + Sync {
 
 /// Service for role assignment
 pub trait RoleAssignmentService: Send + Sync {
-    /// Assign roles to a user
     fn assign_user_roles(
         &self,
         identity: Identity,
@@ -390,7 +354,6 @@ pub trait RoleAssignmentService: Send + Sync {
         role_ids: Vec<Uuid>,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Get user roles
     fn get_user_roles(
         &self,
         identity: Identity,
@@ -398,7 +361,6 @@ pub trait RoleAssignmentService: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Vec<RoleDetail>>> + Send;
 
-    /// Check if roles can be assigned
     fn can_assign_roles(
         &self,
         identity: &Identity,
@@ -406,7 +368,6 @@ pub trait RoleAssignmentService: Send + Sync {
         role_ids: &[Uuid],
     ) -> impl Future<Output = UserAdminResult<bool>> + Send;
 
-    /// Assign roles to an API Key principal
     fn assign_api_key_roles(
         &self,
         identity: Identity,
@@ -415,7 +376,6 @@ pub trait RoleAssignmentService: Send + Sync {
         role_ids: Vec<Uuid>,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Get roles assigned to an API Key principal
     fn get_api_key_roles(
         &self,
         identity: Identity,
@@ -426,7 +386,6 @@ pub trait RoleAssignmentService: Send + Sync {
 
 /// Service for user permission management
 pub trait UserPermissionService: Send + Sync {
-    /// Get effective permissions for a user (roles + direct)
     fn get_effective_permissions(
         &self,
         identity: Identity,
@@ -434,7 +393,6 @@ pub trait UserPermissionService: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<Vec<PermissionDetail>>> + Send;
 
-    /// Assign direct permission to user
     fn assign_direct_permission(
         &self,
         identity: Identity,
@@ -443,7 +401,6 @@ pub trait UserPermissionService: Send + Sync {
         policy_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
-    /// Remove direct permission from user
     fn remove_direct_permission(
         &self,
         identity: Identity,

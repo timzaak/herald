@@ -14,9 +14,7 @@ export function ProfileHeader() {
   const realmContext = resolvedRealmFromPath(location.pathname)
   const realmId = realmContext.realmId || storeRealmId || 'admin'
 
-  // The header shows the human-facing realm name, not the raw realm id. The
-  // public config endpoint is the user-plane source (no admin permission
-  // needed — GET /api/realms/{id} would 403 for a plain user).
+  // Public config endpoint is the user-plane realm-name source (GET /api/realms/{id} would 403 for a plain user).
   const { data: publicConfig } = useQuery(publicConfigQueryOptions(realmId))
   const realmLabel = publicConfig?.realmName ?? realmId
 

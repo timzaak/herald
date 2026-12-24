@@ -34,7 +34,6 @@ where
         }
     }
 
-    /// Execute each due fixed free-periodic schedule through its bound rule.
     /// The schedule snapshots bucket, amount, validity and cadence; current
     /// owner rule selection is never repeated for later periods.
     pub async fn process_due_schedules(&self) -> Result<GrantSummary, CoreError> {

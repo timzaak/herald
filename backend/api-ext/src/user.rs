@@ -1,7 +1,3 @@
-// User Management API for Third-Party Integration
-//
-// Allows third-party apps to manage users within a realm using API Key authentication.
-
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
@@ -117,19 +113,14 @@ pub async fn create_user(
     headers: HeaderMap,
     Json(req): Json<CreateUserExtRequest>,
 ) -> Response {
-    // 1. Authorization: requires users.create in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "users", "create").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "user creation") {
         return resp.into_response();
     }
-
-    // 3. Validate input
     if !is_valid_email(&req.email) {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
@@ -143,10 +134,8 @@ pub async fn create_user(
         "User creation requested via ext API"
     );
 
-    // 4. Build domain request. Email goes through the same trim + lowercase
-    // normalization as signup/admin-create: the account unique index is
-    // case-sensitive, so skipping it here would mint shadow accounts that
-    // differ from a self-registered one only by case.
+    // Same email trim+lowercase as signup/admin-create: the unique index is
+    // case-sensitive, so skipping it mints case-shadow accounts.
     let create_req = CreateUserWithRolesRequest {
         email: normalize_email(&req.email),
         password: req.password,
@@ -155,10 +144,8 @@ pub async fn create_user(
         status: Some(1),
     };
 
-    // 5. Call domain service. The pre-authorized entry skips the domain
-    // users.manage re-check: this ext face is gated by users.create at the
-    // handler (its own permission tier), so the admin-face requirement must
-    // not double-gate API keys provisioned with only users.create.
+    // Pre-authorized entry: this face is gated by users.create at the handler,
+    // so the admin face's users.manage must not double-gate these keys.
     let ctx = AuditContext::admin(&identity, ip, user_agent_from_headers(&headers));
     match state
         .admin_user_service
@@ -167,8 +154,7 @@ pub async fn create_user(
     {
         Ok(admin_user) => {
             tracing::info!(user_id = %admin_user.id, "User created successfully via ext API");
-            // user.created covers every creation source equally —
-            // admin, ext API, and self-service registration.
+            // user.created covers every creation source equally.
             state
                 .webhook_outbound
                 .emit(vec![OutboundEventInput::user_event(
@@ -228,19 +214,14 @@ pub async fn list_users(
     Path(realm_id): Path<String>,
     Query(query): Query<ListUsersExtQuery>,
 ) -> Response {
-    // 1. Authorization: requires users.view in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "users", "view").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "user list") {
         return resp.into_response();
     }
-
-    // 3. Normalize pagination: default page=1, page_size=20, max 100
     let page = query.page.unwrap_or(1).max(1);
     let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
 
@@ -251,7 +232,6 @@ pub async fn list_users(
         "User list requested via ext API"
     );
 
-    // 4. Call domain service with pagination
     match state
         .service
         .user_service()
@@ -322,19 +302,14 @@ pub async fn get_user(
     Extension(identity): Extension<Identity>,
     Path((realm_id, user_id)): Path<(String, String)>,
 ) -> Response {
-    // 1. Authorization: requires users.view in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "users", "view").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "user access") {
         return resp.into_response();
     }
-
-    // 3. Parse user ID
     let user_uuid = match Uuid::parse_str(&user_id) {
         Ok(uuid) => uuid,
         Err(_) => {
@@ -347,8 +322,6 @@ pub async fn get_user(
         user_id = %user_uuid,
         "User detail requested via ext API"
     );
-
-    // 4. Call domain service
     match state
         .admin_user_service
         .get_user_admin(identity, &realm_id, user_uuid)
@@ -545,19 +518,14 @@ pub async fn get_user_attributes_ext(
     Extension(identity): Extension<Identity>,
     Path((realm_id, user_id)): Path<(String, String)>,
 ) -> Response {
-    // 1. Authorization: requires users.view in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "users", "view").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "user attribute access") {
         return resp.into_response();
     }
-
-    // 3. Parse user ID
     let user_uuid = match Uuid::parse_str(&user_id) {
         Ok(uuid) => uuid,
         Err(_) => {
@@ -571,7 +539,6 @@ pub async fn get_user_attributes_ext(
         "User attributes requested via ext API"
     );
 
-    // 4. Domain service (target guards live there)
     match state
         .user_attribute_service
         .read_user_attributes(&realm_id, user_uuid, AttributeSurface::Ext)
@@ -612,27 +579,20 @@ pub async fn set_user_attributes_ext(
     Path((realm_id, user_id)): Path<(String, String)>,
     Json(payload): Json<SetUserAttributesExtRequest>,
 ) -> Response {
-    // 1. Authorization: requires users.manage in the target realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &realm_id, "users", "manage").await
     {
         return resp.into_response();
     }
-
-    // 2. Cross-realm ownership check
     if let Err(resp) = require_realm_membership(&identity, &realm_id, "user attribute write") {
         return resp.into_response();
     }
-
-    // 3. Parse user ID
     let user_uuid = match Uuid::parse_str(&user_id) {
         Ok(uuid) => uuid,
         Err(_) => {
             return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
         }
     };
-
-    // 4. Build the merge-write ops (BTreeMap keeps a stable key order)
     let writes: Vec<(String, Option<Vec<String>>)> = match payload
         .attributes
         .into_iter()
@@ -643,7 +603,6 @@ pub async fn set_user_attributes_ext(
         Err(e) => return ApiError::from(e).into_response(),
     };
 
-    // 5. Domain service (single validation gate + audit, names only)
     let audit =
         ext_attribute_audit_context(&state, &identity, ip, user_agent_from_headers(&headers)).await;
     match state

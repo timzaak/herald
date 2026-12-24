@@ -35,14 +35,12 @@ pub struct RegisterRequest {
     pub email: String,
     #[validate(length(min = 1, max = 36))]
     pub username: Option<String>,
-    /// Registration nickname, persisted as the user's profile row. Optional at
-    /// the API level so programmatic callers (SDK, email-OTP/LDAP/social
-    /// auto-register flows) are unaffected; the first-party UI requires it.
+    /// Persisted as the user's profile row; optional at API level (auto-register flows), required by the first-party UI.
     #[validate(length(min = 1, max = 50))]
     pub nickname: Option<String>,
     #[validate(length(min = 8, max = 100))]
     pub password: String,
-    pub turnstile_token: Option<String>, // Optional: required only if Turnstile is enabled for realm
+    pub turnstile_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -73,10 +71,7 @@ pub struct RegisterResponse {
   )
 )]
 #[tracing::instrument(
-    // Governance: payload carries password (credential),
-    // turnstile_token, email/username (PII); realm_id conservatively skipped.
-    // state holds service/db handles; ip is client PII. Only the low-cardinality
-    // operation type is recorded.
+    // Payload carries credentials/PII; only low-cardinality fields are recorded.
     skip(state, payload, realm_id, ip),
     fields(db.system = "postgres", db.operation = "register")
 )]
@@ -88,8 +83,7 @@ pub async fn register(
 ) -> Result<ApiResult<RegisterResponse>, ApiError> {
     let email = normalize_email(&payload.email);
 
-    // Resolve the Client App (validates realm/enabled) before Turnstile so the
-    // human-verification check can read its Turnstile config (D-PROTECT-01).
+    // Client App resolved before Turnstile so its Turnstile config is readable (D-PROTECT-01).
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
 
@@ -113,22 +107,17 @@ pub async fn register(
             "Email domain is not allowed for registration".to_string(),
         ));
     }
-    // Bundled disposable-domain blocklist (registration/block_disposable_domains
-    // toggle). Runs after the allowlist so an explicit allowlist entry cannot
-    // bypass it: deny wins, matching the anti-abuse direction. Same response
-    // as the allowlist rejection — no new error surface.
+    // Runs after the allowlist so an explicit allowlist entry cannot bypass it: deny wins.
+    // Same response as the allowlist rejection — no new error surface.
     if is_registration_disposable_email_blocked(&state, &realm_id, &email).await? {
         return Err(ApiError::bad_request(
             "Email domain is not allowed for registration".to_string(),
         ));
     }
 
-    // ip comes from ClientIp extractor
-    // turnstile 校验（按 Client App 配置，D-PROTECT-01）
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // ip + email 限流
     rate_limit_hit(
         &state,
         format!("rl:register:ip:{ip}"),
@@ -144,10 +133,8 @@ pub async fn register(
     )
     .await?;
 
-    // Check if email verification is required
     let verification_required = is_email_verification_required(&state, &realm_id).await?;
 
-    // Use UserService to register the user
     let user = state
         .service
         .user_service()
@@ -171,11 +158,8 @@ pub async fn register(
             }
         })?;
 
-    // Persist the registration nickname as the user's profile row. The
-    // account table has no nickname column — `profile` is the store GET
-    // /api/user/profile reads — so skipping this write would silently drop
-    // the nickname the UI requires (the legacy `username` field is ignored
-    // the same way).
+    // The account table has no nickname column; `profile` is what GET /api/user/profile reads —
+    // skipping this write would silently drop the nickname the UI requires.
     if let Some(nickname) = payload.nickname.clone() {
         let now = chrono::Utc::now();
         let profile = herald_core::domain::user::entities::Profile {
@@ -200,8 +184,7 @@ pub async fn register(
             })?;
     }
 
-    // Default repository behavior creates users in pending status.
-    // If this realm does not require email verification, activate immediately.
+    // Users are created pending; activate immediately when no email verification is required.
     if !verification_required {
         state
             .service
@@ -228,11 +211,9 @@ pub async fn register(
                 error = %e,
                 "Failed to grant registration points, but user was created successfully"
             );
-            // Don't fail registration if points grant fails
         }
     }
 
-    // Create and send email verification code ONLY if required
     if verification_required {
         let code = state
             .service
@@ -244,10 +225,7 @@ pub async fn register(
                 ApiError::internal("Failed to store email verification code".to_string())
             })?;
 
-        // The verification-code row stores only the digest;
-        // mirror the raw code under the non-production debug echo so demo/E2E
-        // suites without a readable mailbox can complete the flow. Production
-        // never writes it.
+        // Row stores only the digest; raw code mirrored under the non-production debug echo (demo/E2E), never in production.
         store_email_code_debug_echo(&state, &realm_id, "register", &email, &code).await;
 
         mailflow::store(
@@ -259,7 +237,6 @@ pub async fn register(
         )
         .await?;
 
-        // Send email (best effort only when configured)
         let (public_base, _) = realm_public_url_parts(&state, &realm_id).await?;
         let link = format!("{public_base}/api/auth/{realm_id}/verify_email/confirm/{code}");
         EmailService::send_templated_email(
@@ -283,14 +260,8 @@ pub async fn register(
         "Registration successful"
     );
 
-    // Record consent to the current effective ToS + Privacy at registration
-    // time ("register = consent"). Best-effort: a missing
-    // effective version (seed anomaly) or any repository error is logged and
-    // does NOT block registration — registration is the primary path and a
-    // consent gap must not prevent account creation. The user will be asked
-    // to re-consent at next login if the record is missing/stale.
-    // Skipped entirely while the consent switch is disabled; the login gate
-    // covers these users on re-enable.
+    // "Register = consent", best-effort: failures never block registration; the user
+    // re-consents at next login if the record is missing/stale. Skipped while disabled.
     if legal_consent_enabled_or_default(&state, &realm_id).await {
         let mut items = Vec::new();
         for agreement_type in [
@@ -363,8 +334,7 @@ pub async fn register(
         verification_required,
     };
 
-    // user.created covers every creation source equally — self-service
-    // registration included (post-commit, best-effort).
+    // user.created covers every creation source equally (post-commit, best-effort).
     state
         .webhook_outbound
         .emit(vec![OutboundEventInput::user_event(

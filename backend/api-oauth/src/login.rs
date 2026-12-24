@@ -1,5 +1,3 @@
-// OAuth login handler
-
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -61,7 +59,6 @@ pub async fn oauth_login(
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {e}")))?;
 
-    // Validate provider
     let provider_type = provider.to_lowercase();
     if !matches!(
         provider_type.as_str(),
@@ -73,8 +70,8 @@ pub async fn oauth_login(
         )));
     }
 
-    // Per-IP cap: each request costs a provider-config DB read plus a Redis
-    // state write, so an unauthenticated flood can fill Redis.
+    // Per-IP cap: each request costs a provider-config DB read plus a Redis state write,
+    // so an unauthenticated flood can fill Redis.
     rate_limit_hit(
         &state,
         format!("rl:oauth-login:ip:{ip}"),
@@ -83,7 +80,6 @@ pub async fn oauth_login(
     )
     .await?;
 
-    // Generate OAuth authorization URL and state token
     let client_id = query
         .client_id
         .unwrap_or_else(|| "admin-web-console".to_string());
@@ -97,7 +93,7 @@ pub async fn oauth_login(
     )
     .await?;
 
-    // Return JSON response directly (B-class exception: OAuth protocol)
+    // JSON response (B-class exception: OAuth protocol).
     Ok(Json(OAuthLoginResponse {
         auth_url,
         state: state_token,

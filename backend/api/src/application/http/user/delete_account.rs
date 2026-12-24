@@ -1,16 +1,3 @@
-// Account self-deletion (soft-delete) handler — BE-D07.
-//
-// DELETE /api/user, mounted on the existing `/api/user` route
-// group (covered by `inject_token_identity` in server/mod.rs). The body
-// carries the operation-bound reauthentication ticket.
-//
-// Error mapping (see design §4.2.2):
-//   - 401 invalid / expired reauthentication ticket
-//   - 409 account already deleted (CoreError::Conflict)
-//   - 500 anything else
-// The `From<CoreError> for ApiError` impl already covers this mapping, so the
-// handler is a thin pass-through over the service.
-
 use axum::{
     Json,
     extract::{Extension, State},
@@ -81,13 +68,8 @@ pub async fn delete_account(
         .self_delete_service
         .self_delete_account(&identity, &ctx)
         .await?;
-    // No second revoke here: the service's Phase 3 already revoked every
-    // browser token family of the user (including the caller's, fail-closed),
-    // and a redundant post-delete revoke whose error propagates would answer
-    // 500 for an account that was in fact deleted successfully.
-
-    // user.deleted fires for the self-service anonymization path too
-    // (post-commit, best-effort).
+    // No second revoke: the service already revoked every browser token
+    // family (fail-closed); a redundant failing revoke would 500 a deleted account.
     if let Ok(user_id) = uuid::Uuid::parse_str(&identity.user_id()) {
         app_state
             .webhook_outbound

@@ -1,26 +1,4 @@
-// Scenario Tests: Credit Bucket directory CRUD + overview + delete intercept
-//
-// Covers:
-//   - (Bucket directory CRUD + overview + error
-//     contracts).
-//   - "directory CRUD" testable behaviors:
-//       * coverage set must be non-empty (schema/handler fail-loud);
-//       * bucket_key format + uniqueness;
-//       * delete rejected on in-flight subscriptions or residual balances
-//         (409 `bucket_in_use` with `activeSubscriptions` / `holdersWithBalance`);
-//       * overview rows + a SEPARATE `grandTotal` field;
-//       * NO `is_default` field anywhere.
-//   - there is no default Bucket concept — `isDefault` MUST NOT
-//     appear in any response JSON.
-//
-// All scenarios exercise the real production HTTP path through the unified test
-// router (`/api/bill/credit-buckets...`) gated on Realm
-// Admin `points.manage`. Direct-DB seed helpers (these helpers) materialize
-// the in-flight subscription / residual wallet rows the delete intercept reads.
-//
-// Per authoring rules: tests target the intended design contract. Runtime gaps
-// (if any) are recorded inline; the runner triages runtime failures.
-//
+// Credit Bucket directory CRUD + overview + delete intercept; no default-bucket concept — isDefault must not appear anywhere. US-CB-001/002/003.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -39,25 +17,18 @@ use serde_json::{Value, json};
 use test_context::test_context;
 use uuid::Uuid;
 
-// Local helpers
-
-/// Extract the `code` field from an error JSON body, or None if absent.
 fn error_code(body: &Option<Value>) -> Option<&str> {
     body.as_ref()
         .and_then(|v| v.get("code"))
         .and_then(|c| c.as_str())
 }
 
-/// Extract an integer field from a JSON body.
 fn int_field(body: &Option<Value>, field: &str) -> Option<i64> {
     body.as_ref()
         .and_then(|v| v.get(field))
         .and_then(|n| n.as_i64())
 }
 
-/// Recursively check that NO key named `isDefault` (camelCase) or `is_default`
-/// (snake_case) appears anywhere in the JSON value (negative
-/// regression). Returns the dotted path of the first offending occurrence, if any.
 fn find_is_default_key(value: &Value, path: &str) -> Option<String> {
     match value {
         Value::Object(map) => {
@@ -89,7 +60,6 @@ fn find_is_default_key(value: &Value, path: &str) -> Option<String> {
     }
 }
 
-/// Assert the body has NO `isDefault` / `is_default` key anywhere.
 fn assert_no_is_default(body: &Option<Value>, context: &str) {
     if let Some(v) = body {
         assert!(
@@ -101,7 +71,6 @@ fn assert_no_is_default(body: &Option<Value>, context: &str) {
     }
 }
 
-/// POST a new Bucket via the real handler and return (status, body).
 async fn create_bucket_via_api(
     ctx: &TestContext,
     _realm_id: &str,
@@ -118,13 +87,7 @@ async fn create_bucket_via_api(
     auth_admin_request_via_api(ctx, "POST", "/api/bill/credit-buckets", token, Some(&body)).await
 }
 
-// Scenario 2: list returns rows with the list-item fields
-
-/// User Story: US-CB-001 (admin lists Buckets with coverage/mapping counts).
-/// Covers:
-///   - list-item fields: `bucketKey`, `name`, `displayOrder`,
-///     `enabled`, `ruleReferenceCount`, `coveredClientAppCount`.
-///   - NO `isDefault`.
+/// US-CB-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn list_credit_buckets_with_data(ctx: &mut TestContext) {
@@ -190,14 +153,7 @@ async fn list_credit_buckets_with_data(ctx: &mut TestContext) {
     assert_no_is_default(&body, "list with data response");
 }
 
-// Scenario 4: get detail returns clientApps + ruleReferences arrays
-
-/// User Story: US-CB-002 + US-CB-003 (detail surfaces coverage set + rules).
-/// Covers:
-///   - `BucketDetailResponse` shape: bucket fields + `clientApps[]` +
-///     `ruleReferences[]` (the distribution rules targeting this bucket; design
-///     §4.2.1).
-///   - NO `isDefault`.
+/// US-CB-002, US-CB-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn get_credit_bucket_detail_returns_client_apps_and_rule_references(ctx: &mut TestContext) {
@@ -251,11 +207,7 @@ async fn get_credit_bucket_detail_returns_client_apps_and_rule_references(ctx: &
     assert_no_is_default(&Some(body.clone()), "detail response");
 }
 
-// Scenario 5: create with empty coverage set → 400
-
-/// User Story: US-CB-002 (coverage set must be non-empty — fail-loud).
-/// Covers:
-///   - `clientAppIds=[]` → 400 (coverage set empty).
+/// US-CB-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn create_credit_bucket_requires_at_least_one_client_app(ctx: &mut TestContext) {
@@ -281,12 +233,7 @@ async fn create_credit_bucket_requires_at_least_one_client_app(ctx: &mut TestCon
     );
 }
 
-// Scenario 6: create with invalid bucketKey format → 400
-
-/// User Story: US-CB-001 (bucketKey must match `^[a-z0-9-]{1,64}$`).
-/// Covers:
-///   - `validate_bucket_key`: uppercase / spaces / punctuation
-///     → 400.
+/// US-CB-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn create_credit_bucket_rejects_invalid_bucket_key_format(ctx: &mut TestContext) {
@@ -314,16 +261,8 @@ async fn create_credit_bucket_rejects_invalid_bucket_key_format(ctx: &mut TestCo
     );
 }
 
-// Scenario 7: create with duplicate bucketKey in same realm → 400/409
-
-/// User Story: US-CB-001 (bucketKey is unique within a realm).
-/// Covers:
-///   - a second bucket with the same `bucketKey` in the
-///     same Realm is rejected with 400 `bucket_key_duplicate`. This is the
-///     exact error contract surfaced via `map_bucket_error(BucketKeyDuplicate)`
-///     after `classify_bucket_insert_error` translates the underlying
-///     `UNIQUE(realm_id, bucket_key)` violation. Pins P0-1: a regression
-///     that drops back to 500 (constraint-name mismatch) will fail here.
+/// US-CB-001
+/// Duplicate bucketKey → 400 bucket_key_duplicate (UNIQUE(realm_id,bucket_key) via classify_bucket_insert_error); regression to 500 fails here.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn create_credit_bucket_rejects_duplicate_bucket_key(ctx: &mut TestContext) {
@@ -334,7 +273,6 @@ async fn create_credit_bucket_rejects_duplicate_bucket_key(ctx: &mut TestContext
 
     let dup_key = format!("dup-key-{}", Uuid::now_v7());
 
-    // First create succeeds.
     let (status1, body1) =
         create_bucket_via_api(ctx, &realm_id, &token, &dup_key, "First", &[client_app]).await;
     assert_eq!(
@@ -345,13 +283,10 @@ async fn create_credit_bucket_rejects_duplicate_bucket_key(ctx: &mut TestContext
         body1
     );
 
-    // Second create with same key in the same realm must be rejected.
     let (status2, body2) =
         create_bucket_via_api(ctx, &realm_id, &token, &dup_key, "Second", &[client_app]).await;
 
-    // A duplicate bucketKey is 400 `bucket_key_duplicate`.
-    // Pins P0-1: must not regress to a generic 500 from a missed
-    // constraint-name match in `classify_bucket_insert_error`.
+    // Pins P0-1: duplicate must stay 400 bucket_key_duplicate, not regress to a generic 500 (missed constraint-name match).
     assert_eq!(
         status2,
         StatusCode::BAD_REQUEST,
@@ -367,20 +302,13 @@ async fn create_credit_bucket_rejects_duplicate_bucket_key(ctx: &mut TestContext
     );
 }
 
-// Scenario 8: create without points.manage → 403
-
-/// User Story: US-CB-001 (write requires Realm Admin `points.manage`).
-/// Covers:
-///   - a caller without `points.manage` is rejected 403.
-///   - This scenario uses a freshly created NON-admin user session (no Realm
-///     Admin role granted) to prove the permission gate fires.
+/// US-CB-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn create_credit_bucket_without_points_manage_returns_403(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
 
-    // A plain user session with NO Realm Admin role (= no `points.manage`).
-    // Acquire it BEFORE borrowing ctx.app_state.pool (session setup borrows ctx mutably).
+    // Plain user session (no realm-admin role) — acquired BEFORE borrowing ctx.app_state.pool (session setup borrows ctx mutably).
     let (plain_token, _plain_user) = plain_user_session(ctx, "cb_t04_no_perm@example.com").await;
 
     let pool = &ctx.app_state.pool;
@@ -404,13 +332,7 @@ async fn create_credit_bucket_without_points_manage_returns_403(ctx: &mut TestCo
     );
 }
 
-// Scenario 9: update changes fields; clearing coverage set → 400
-
-/// User Story: US-CB-001 + US-CB-002 (update mutates fields; coverage set must
-/// stay non-empty).
-/// Covers:
-///   - PUT: name/displayOrder/enabled/coverage are fully replaced;
-///     clearing the coverage set (`clientAppIds=[]`) → 400.
+/// US-CB-001, US-CB-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn update_credit_bucket_changes_name_order_enabled_coverage(ctx: &mut TestContext) {
@@ -421,7 +343,6 @@ async fn update_credit_bucket_changes_name_order_enabled_coverage(ctx: &mut Test
     let client_app_a = create_test_client_app(pool, &realm_id).await;
     let client_app_b = create_test_client_app(pool, &realm_id).await;
 
-    // Seed a bucket directly then drive the full PUT path twice.
     let bucket = create_test_credit_bucket(
         pool,
         &realm_id,
@@ -483,39 +404,10 @@ async fn update_credit_bucket_changes_name_order_enabled_coverage(ctx: &mut Test
     );
 }
 
-// Scenario 11: PUT attaching a mapping increases entitlementMappingCount;
-//              removing an attached mapping is rejected (bucket_orphan_mapping)
-//
-// Regression for the count-stale gap (DE-D06 Gap #4 / US-CB-003 "count must
-// increase"). Root cause was NOT a stale read — `update_credit_bucket` detached
-// mappings via `SET bucket_id = NULL`, illegal under the NOT NULL `bucket_id`
-// constraint (commit aa6cc2da): any reassignment of a bucket that already held
-// mappings 500'd, so the count never grew. The list count query itself is
-// correct (a plain auto-commit LEFT JOIN/GROUP BY; read-after-write is
-// immediate under READ COMMITTED).
-//
-// Under the NOT NULL model (no default bucket) a mapping may JOIN a
-// bucket (move-in) but cannot be removed via PUT (detaching would orphan it).
-// This scenario asserts both halves:
-//   - PUT with `entitlementMappingIds=[M]` → 200 and the list count for this
-//     bucket becomes 1 (Gap #4 regression: count must increase, no staleness).
-//   - PUT with `entitlementMappingIds=[]` (drop M) → 400 `bucket_orphan_mapping`
-//     listing M (fail-loud; never a silent no-op).
-//
-/// User Story: US-CB-003 (assign ≥1 mapping to a Bucket; count must increase).
-///
-/// DISABLED — no new-model equivalent. This scenario exercised bucket↔mapping
-/// attachment via the bucket PUT endpoint: sending `entitlementMappingIds`,
-/// reading back `entitlementMappings[]` / `entitlementMappingCount`, and the
-/// `bucket_orphan_mapping` 400. The distribution-rules refactor removed all of
-/// that: mappings no longer carry `bucket_id`, the production
-/// `UpdateCreditBucketRequest` DTO has no `entitlementMappingIds` field, the
-/// detail/list responses surface `ruleReferences[]` / `ruleReferenceCount`
-/// instead, and `bucket_orphan_mapping` no longer exists. Linking a bucket to
-/// grant routing is now done via distribution rules on the mapping endpoint
-/// (covered by `entitlement_mapping_crud_scenarios` +
-/// `multi_wallet_grant_rule_scenarios`). Re-enable only if bucket-level mapping
-/// attachment is re-introduced.
+// DE-D06 Gap #4 regression (count must increase): update_credit_bucket once detached mappings via SET bucket_id=NULL (NOT NULL constraint) so any reassignment of a bucket holding mappings 500'd.
+// Under the NOT NULL model a mapping may move in but cannot be detached (would orphan it): PUT attach → count grows; PUT detach → 400.
+/// DISABLED — no new-model equivalent: mappings no longer carry bucket_id, UpdateCreditBucketRequest has no entitlementMappingIds, bucket_orphan_mapping is gone (linking now via distribution rules).
+/// Re-enable only if bucket-level mapping attachment is re-introduced.
 #[test_context(TestContext)]
 #[tokio::test]
 #[ignore = "obsolete: bucket<->mapping attachment via PUT was removed by the distribution-rules refactor; no new-model equivalent on the bucket endpoint"]
@@ -539,8 +431,7 @@ async fn update_credit_bucket_attaching_mapping_increases_count_and_removal_reje
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // Mapping is created bound to the realm's legacy test bucket (NOT NULL
-    // bucket_id); the PUT below moves it onto `bucket`.
+    // Mapping is created bound to the realm's legacy test bucket (NOT NULL bucket_id); the PUT below moves it onto bucket.
     let mapping = setup_test_entitlement_mapping(
         ctx,
         &realm_id,
@@ -585,8 +476,7 @@ async fn update_credit_bucket_attaching_mapping_increases_count_and_removal_reje
         body
     );
 
-    // Read-after-write: the list count MUST reflect the just-committed attach
-    // (Gap #4 regression assertion — count must increase; no staleness).
+    // Read-after-write: the list count MUST reflect the just-committed attach (Gap #4 — no staleness).
     let (list_status, list_body) =
         auth_admin_request_via_api(ctx, "GET", "/api/bill/credit-buckets", &token, None).await;
     assert_eq!(
@@ -652,15 +542,8 @@ async fn update_credit_bucket_attaching_mapping_increases_count_and_removal_reje
     );
 }
 
-// Scenario 11: delete rejected when active subscriptions exist → 409 bucket_in_use
-
-/// User Story: US-CB-001 (delete refuses in-flight subscriptions).
-///
-/// The `delete_credit_bucket` subscription guard is anchored on the
-/// rule-result linkage: an active subscription that has a `subscription_credit`
-/// grant result (`points_quota_entitlements` / `points_credit_ledger` with
-/// `source_id = subscription_id`) in this bucket blocks the delete, independent
-/// of the residual-balance guard (`delete_credit_bucket_rejected_when_holders_with_balance_exist`).
+/// US-CB-001
+/// Delete guard anchors on rule-result linkage: a grant result (source_id = subscription_id) in this bucket blocks delete, independent of the residual-balance arm.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn delete_credit_bucket_rejected_when_active_subscriptions_exist(ctx: &mut TestContext) {
@@ -681,7 +564,6 @@ async fn delete_credit_bucket_rejected_when_active_subscriptions_exist(ctx: &mut
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // Seed an in-flight subscription bound to this bucket.
     seed_active_subscription_on_bucket(pool, &realm_id, bucket).await;
 
     let (status, body) = auth_admin_request_via_api(
@@ -715,13 +597,7 @@ async fn delete_credit_bucket_rejected_when_active_subscriptions_exist(ctx: &mut
     );
 }
 
-// Scenario 12: delete rejected when holders with balance exist → 409 bucket_in_use
-
-/// User Story: US-CB-001 (delete refuses residual balances).
-/// Covers:
-///   - DELETE 409 `bucket_in_use` with `holdersWithBalance >= 1`.
-///   - `delete_credit_bucket` counts `points_wallets.bucket_id` rows with
-///     `total_balance > 0`; the seed helper materializes such a wallet.
+/// US-CB-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn delete_credit_bucket_rejected_when_holders_with_balance_exist(ctx: &mut TestContext) {
@@ -742,7 +618,6 @@ async fn delete_credit_bucket_rejected_when_holders_with_balance_exist(ctx: &mut
     .await;
     attach_bucket_client_app(pool, &realm_id, bucket, client_app).await;
 
-    // Seed a wallet with residual balance for this bucket.
     let holder = create_test_user(pool, &realm_id, "cb_t04_holder@example.com").await;
     seed_wallet_with_balance_on_bucket(pool, &realm_id, holder, bucket, 500).await;
 
@@ -777,13 +652,7 @@ async fn delete_credit_bucket_rejected_when_holders_with_balance_exist(ctx: &mut
     );
 }
 
-// Scenario 13: delete succeeds when unused → 204
-
-/// User Story: US-CB-001 (delete removes an unused Bucket).
-/// Covers:
-///   - DELETE 204 when no in-flight subscriptions and no residual
-///     balances.
-///   - DB check: the `credit_buckets` row is gone post-delete.
+/// US-CB-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn delete_credit_bucket_succeeds_when_unused(ctx: &mut TestContext) {
@@ -820,7 +689,6 @@ async fn delete_credit_bucket_succeeds_when_unused(ctx: &mut TestContext) {
         body
     );
 
-    // DB check: row is gone.
     let still_exists: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM credit_buckets WHERE id = $1")
             .bind(bucket)
@@ -833,17 +701,8 @@ async fn delete_credit_bucket_succeeds_when_unused(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 14 (overview): rows + SEPARATE grandTotal (negative regression combined)
-
-/// User Story: US-CB-001 (admin views the bucket×credit-type overview matrix).
-/// Covers:
-///   - overview `{ rows: OverviewRow[], grandTotal: ByCreditType }`:
-///     `grandTotal` is a SEPARATE top-level field, NOT appended to `rows`.
-///   - Each row exposes `byCreditType{}` + `bucketTotal`.
-///   - negative regression: the overview response (and every other response
-///     exercised above) contains NO `isDefault`/`is_default` key anywhere. This
-///     final scenario explicitly re-asserts the absence on the overview payload,
-///     which is the most structurally distinct response in the directory API.
+/// US-CB-001
+/// grandTotal is a SEPARATE top-level field, not an extra row; final re-assert of NO isDefault anywhere.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn credit_bucket_overview_returns_rows_and_grand_total(ctx: &mut TestContext) {
@@ -851,8 +710,6 @@ async fn credit_bucket_overview_returns_rows_and_grand_total(ctx: &mut TestConte
     let token = setup_billing_admin_session(ctx, "cb_t04_overview@example.com").await;
     let pool = &ctx.app_state.pool;
 
-    // Seed two buckets + wallets with residual balances so the matrix is
-    // non-trivial.
     let client_app = create_test_client_app(pool, &realm_id).await;
     let bucket_a = create_test_credit_bucket(
         pool,
@@ -882,10 +739,7 @@ async fn credit_bucket_overview_returns_rows_and_grand_total(ctx: &mut TestConte
     let holder_b = create_test_user(pool, &realm_id, "cb_t04_ov_b@example.com").await;
     seed_wallet_with_balance_on_bucket(pool, &realm_id, holder_a, bucket_a, 100).await;
     seed_wallet_with_balance_on_bucket(pool, &realm_id, holder_b, bucket_b, 250).await;
-    // Under point-time the overview total is a derived SUM over
-    // `points_credit_ledger`, so seed real `granted_credit`
-    // ledger rows — otherwise `grandTotal.granted` stays 0 despite the wallet
-    // analytics rows above.
+    // Overview totals are a derived SUM over points_credit_ledger — seed real granted_credit ledger rows, else grandTotal.granted stays 0.
     seed_granted_credit_ledger_on_bucket(pool, &realm_id, holder_a, bucket_a, 100).await;
     seed_granted_credit_ledger_on_bucket(pool, &realm_id, holder_b, bucket_b, 250).await;
 
@@ -907,7 +761,6 @@ async fn credit_bucket_overview_returns_rows_and_grand_total(ctx: &mut TestConte
     );
     let body = body.expect("overview body must be present");
 
-    // rows[] present and each row has byCreditType{} + bucketTotal.
     let rows = body
         .get("rows")
         .and_then(|v| v.as_array())
@@ -933,7 +786,6 @@ async fn credit_bucket_overview_returns_rows_and_grand_total(ctx: &mut TestConte
         );
     }
 
-    // grandTotal is a SEPARATE field (not a synthesized extra row).
     assert!(
         body.get("grandTotal").and_then(|v| v.as_object()).is_some(),
         "overview must expose a SEPARATE `grandTotal` field: {:?}",
@@ -950,17 +802,10 @@ async fn credit_bucket_overview_returns_rows_and_grand_total(ctx: &mut TestConte
         grand_total
     );
 
-    // negative regression: NO isDefault / is_default key anywhere.
     assert_no_is_default(&Some(body.clone()), "overview response");
 }
 
-// Local fixture: plain (non-admin) user session for the 403 scenario
-
-/// Create a plain user session (NO Realm Admin role) so the caller does NOT
-/// hold `points.manage`. Returns (token, user_id). `create_admin_session_with_user`
-/// only stores a session — it does NOT grant any role; granting is the caller's
-/// responsibility (see `grant_realm_admin_role`), so omitting it leaves the
-/// caller without `points.manage`.
+// Plain user session (no realm-admin role): create_admin_session_with_user stores a session but grants no role.
 async fn plain_user_session(ctx: &mut TestContext, email: &str) -> (String, Uuid) {
     use crate::tests::helpers::create_admin_session_with_user;
     let (token, user_id_str) = create_admin_session_with_user(ctx, email, 1800).await;

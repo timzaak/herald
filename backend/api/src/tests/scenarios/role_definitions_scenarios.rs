@@ -1,6 +1,5 @@
-// 角色定义列表 clientId 过滤场景（permissions.md §7：client_id 是管理
-// 命名空间/溯源字段，不构成授权边界——角色列表默认返回 Realm 全集，
-// 按 client 过滤仅为管理端下钻视图；空白值不作为魔法值处理）
+// 角色定义列表 clientId 过滤（permissions.md §7）：client_id 是管理命名空间/溯源字段，不构成授权边界——
+// 列表默认返回 Realm 全集，按 client 过滤仅为管理端下钻视图；空白值不是魔法值。
 
 use crate::tests::helpers::*;
 use crate::tests::response_json;
@@ -12,7 +11,6 @@ use axum::{
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// 在指定 client 命名空间直接插入一个自定义角色定义，返回角色 id
 async fn insert_role_in_client(ctx: &SchemaTestContext, name: &str, client_id: &str) -> uuid::Uuid {
     let id = uuid::Uuid::now_v7();
     sqlx::query(
@@ -30,7 +28,6 @@ async fn insert_role_in_client(ctx: &SchemaTestContext, name: &str, client_id: &
     id
 }
 
-/// GET /api/roles/define，返回 (status, 角色id集合)
 async fn list_roles(app: &axum::Router, token: &str, query: &str) -> (StatusCode, Vec<String>) {
     let req = Request::builder()
         .method("GET")
@@ -50,11 +47,7 @@ async fn list_roles(app: &axum::Router, token: &str, query: &str) -> (StatusCode
     (status, ids)
 }
 
-/// **Given**: Realm 内角色分属多个 client 命名空间（两个种子 client 各有
-/// 角色，另有 rbac_init 播种的内置角色命名空间）
-/// **When**: 分别以 clientId 过滤、省略 clientId、传空白 clientId 查询
-/// **Then**: 过滤时仅返回该 client 的角色；省略与空白均返回 Realm 全集
-/// （空白不是魔法值——client 名恰为空串者不存在，也不代表"全部"）
+/// 过滤 → 仅该 client 的角色；省略/空白 → Realm 全集（空白不是魔法值——client 名恰为空串者不存在，也不代表"全部"）。
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_list_roles_client_id_filter(ctx: &mut SchemaTestContext) {
@@ -68,7 +61,6 @@ async fn test_scenario_list_roles_client_id_filter(ctx: &mut SchemaTestContext) 
     let b1 = insert_role_in_client(ctx, "filter-b-1", "filter-client-b").await;
     let (a1, a2, b1) = (a1.to_string(), a2.to_string(), b1.to_string());
 
-    // 过滤：仅 filter-client-a 的两个角色
     let (status, ids) = list_roles(&app, &token, "?clientId=filter-client-a").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -82,7 +74,6 @@ async fn test_scenario_list_roles_client_id_filter(ctx: &mut SchemaTestContext) 
         "other clients' roles must be filtered out"
     );
 
-    // 省略：Realm 全集（含两个种子 client 与内置角色命名空间）
     let (status, ids) = list_roles(&app, &token, "").await;
     assert_eq!(status, StatusCode::OK);
     assert!(ids.contains(&a1) && ids.contains(&a2) && ids.contains(&b1));
@@ -91,7 +82,6 @@ async fn test_scenario_list_roles_client_id_filter(ctx: &mut SchemaTestContext) 
         "unfiltered list must also include roles from other clients (builtin namespace)"
     );
 
-    // 空白：与省略等价，不作为魔法值
     let (status, ids_blank) = list_roles(&app, &token, "?clientId=%20%20").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(

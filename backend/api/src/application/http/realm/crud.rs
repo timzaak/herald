@@ -1,5 +1,3 @@
-// Realm CRUD handlers
-
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
@@ -158,7 +156,6 @@ pub async fn list_realms_paginated(
         "Listing realms with pagination"
     );
 
-    // Convert query to filters
     let filters = query.to_filters();
 
     let response = realm_service
@@ -260,7 +257,6 @@ pub async fn create_realm(
     headers: HeaderMap,
     Json(payload): Json<CreateRealmValidator>,
 ) -> Result<ApiResult<RealmResponse>, ApiError> {
-    // Validate request
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {e}")))?;
@@ -283,7 +279,6 @@ pub async fn create_realm(
         admin_user: payload.admin_user.into(),
     };
 
-    // Debug logging
     tracing::info!(
         realm_id_input = ?payload.id,
         realm_name = ?payload.name,
@@ -336,7 +331,6 @@ pub async fn update_realm(
     _headers: HeaderMap,
     Json(payload): Json<UpdateRealmValidator>,
 ) -> Result<ApiResult<RealmResponse>, ApiError> {
-    // Validate request
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {e}")))?;

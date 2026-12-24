@@ -16,9 +16,8 @@ interface CreateRoleDialogProps {
   realmId?: string // Optional for backward compatibility
 }
 
-// 引用必须稳定：CreateResourceDialog 会在 config.defaultValues 引用变化时
-// form.reset()，本组件会因 client 列表异步加载/选择而重渲染，内联对象会把
-// 已填字段清空。模块级常量保证 reset 只发生在对话框打开时。
+// 引用必须稳定：CreateResourceDialog 在 defaultValues 引用变化时 form.reset()，
+// 内联对象会在异步重渲染时清空已填字段。
 const DEFAULT_VALUES: CreateRoleFormData = { name: '', description: '' }
 
 export function CreateRoleDialog({
@@ -29,12 +28,10 @@ export function CreateRoleDialog({
   const storeRealmId = useRealmId()
   const realmId = realmIdProp ?? storeRealmId
 
-  // permissions.md §7：client_id 仅是管理命名空间。选择器列出 realm 内的
-  // Client App（需 clients.view）；加载失败时隐藏选择器，回落控制台命名空间。
+  // permissions.md §7：client_id 仅是管理命名空间；加载失败时回落控制台命名空间。
   const clientApps = useClientApps(realmId, open)
 
-  // undefined = 未手动选择，默认控制台命名空间。对话框任何关闭路径都经过
-  // onOpenChange，在那里重置选择，下次打开即回到默认。
+  // undefined = 未手动选择，默认控制台命名空间；关闭时经 onOpenChange 重置。
   const [selectedAppId, setSelectedAppId] = useState<string | undefined>(undefined)
   const handleOpenChange = (next: boolean) => {
     if (!next) {

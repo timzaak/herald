@@ -1,12 +1,6 @@
-// Handles subscription lifecycle events (paid, update, canceled) and refund events.
-// All handlers process events synchronously and return 200 OK.
-//
-// serde_json::Value indexing (`event["object"]["metadata"]["k"]`) is
-// panic-free by serde_json's design: a missing key or wrong type yields
-// `Value::Null`, which the `as_str`/`as_i64` chains below map to their
-// absence paths. clippy's indexing_slicing cannot see that contract, so it
-// is silenced file-wide; slice/array/str indexing must still use
-// `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free by design: missing/wrong-typed keys
+// yield Null and map to absence paths. clippy cannot see that contract;
+// slice/array/str indexing must still use `.get()`/`.first()`.
 #![allow(clippy::indexing_slicing)]
 
 use axum::extract::{Path, State};
@@ -43,11 +37,7 @@ use herald_core::domain::webhook_outbound::OutboundEventPublisher;
 
 struct CreemCheckoutCompletedPayload {
     event_id: String,
-    // Optional for old sessions. The unified
-    // `POST /api/bill/purchase/payment-attempts` entry does not carry a
-    // client app, so sessions it creates legitimately have no
-    // `herald_client_app_id` metadata. The placeholder rows written with this
-    // id are synthetic no-ops, so absence must not fail the webhook.
+    // The unified payment-attempts entry carries no client app; absence must not fail the webhook.
     client_app_id: Option<Uuid>,
     entitlement_key: String,
     is_trial: bool,
@@ -55,12 +45,8 @@ struct CreemCheckoutCompletedPayload {
     attempt_id: Option<Uuid>,
 }
 
-/// Resolve entitlement_key for a Creem webhook event via the price-aware resolver.
-/// Creem is price-less: `external_price_id` is always `None`,
-/// which the repository maps to `external_price_id IS NULL`. We never
-/// synthesize a product_id placeholder.
-///
-/// `metadata` is the event metadata object (may carry `herald_entitlement_key`).
+/// Price-aware resolver; Creem is price-less (`external_price_id` always None →
+/// `external_price_id IS NULL`), never a synthesized placeholder.
 async fn resolve_creem_entitlement(
     app_state: &AppState,
     realm_id: &str,
@@ -107,11 +93,8 @@ struct CreemSubscriptionPaidPayload {
     current_period_start: Option<DateTime<Utc>>,
     current_period_end: Option<DateTime<Utc>>,
     status: SubscriptionStatus,
-    // Renewal charge attribution. `last_transaction_id` is the
-    // idempotency anchor for the renewal charge; `amount`/`currency` are in
-    // smallest currency units. All optional because Creem may omit them on
-    // edge events; callers skip the renewal attempt + invoice write when
-    // `amount` is missing or zero (zero-yuan cycle).
+    // Renewal attribution: last_transaction_id is the idempotency anchor;
+    // amount/currency in smallest units, all optional (zero-yuan cycle skips the write).
     last_transaction_id: Option<String>,
     amount: Option<i64>,
     currency: Option<String>,
@@ -269,18 +252,9 @@ fn parse_optional_creem_datetime(value: &Value) -> Result<Option<DateTime<Utc>>,
 /// Normalize a Creem subscription object's billing period to a unique
 /// `(period_start, period_end)` pair (P0, symmetric to
 /// Stripe's `normalize_stripe_period`).
-///
-/// Creem exposes the period under several field-name variants
-/// (`currentPeriodStart` / `current_period_start` / `current_period_start_date`,
-/// and the matching `*End` / `*end_date`). This function tries each variant
-/// for both endpoints.
-///
-/// Returns `Some((start, end))` only when both endpoints resolve and form a
-/// valid window (`start < end`). Returns `None` on any partial / missing /
-/// unparseable / inverted result — per P0 the caller must then skip the
-/// grant, emit a structured warning, and await a later webhook / API
-/// compensation (never guess the period from event time, never write a
-/// ledger with an invented period).
+/// Tries all field-name variants for both endpoints; Some only for a complete
+/// valid window (`start < end`), None otherwise — caller skips the grant (P0,
+/// never guesses or invents a period).
 fn normalize_creem_period(object: &Value) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let start = read_creem_period_field(
         object,
@@ -312,8 +286,7 @@ fn read_creem_period_field(object: &Value, fields: &[&str]) -> Option<DateTime<U
         if v.is_null() {
             continue;
         }
-        // `parse_creem_datetime` returns Result; on error treat as absent so
-        // the P0 "skip + warn" path applies uniformly.
+        // Parse errors read as absent (P0 skip + warn).
         if let Ok(dt) = parse_creem_datetime(v, field) {
             return Some(dt);
         }
@@ -321,11 +294,7 @@ fn read_creem_period_field(object: &Value, fields: &[&str]) -> Option<DateTime<U
     None
 }
 
-/// Extract tax details from a Creem checkout.completed event object.
-///
-/// Creem (Merchant of Record) includes tax fields in the checkout object.
-/// Common field names: tax_amount, tax_rate, tax_country, tax_region.
-/// Returns None if no tax fields are present.
+/// Creem (MoR) tax fields (tax_amount/rate/country/region); None when absent.
 fn extract_creem_tax_details(object: &Value) -> Option<serde_json::Value> {
     let tax_amount = object.get("tax_amount").and_then(|v| v.as_i64());
     let tax_rate = object.get("tax_rate").and_then(|v| v.as_f64());
@@ -463,10 +432,8 @@ fn parse_subscription_paid_payload(
             .or_else(|_| parse_optional_creem_datetime(&object["current_period_end"]))
             .or_else(|_| parse_optional_creem_datetime(&object["current_period_end_date"]))?,
         status: parse_creem_status(object["status"].as_str(), cancel_at_period_end)?,
-        // Renewal attribution. `last_transaction_id` falls back to
-        // camelCase; amount reuses the checkout resolver priority
-        // (object.amount -> object.product.price) and is in smallest currency
-        // units; currency falls back to `currency_code`.
+        // Renewal attribution: last_transaction_id camelCase fallback; amount
+        // via the checkout resolver priority; currency from currency_code.
         last_transaction_id: object["last_transaction_id"]
             .as_str()
             .or_else(|| object["lastTransactionId"].as_str())
@@ -709,10 +676,7 @@ async fn sync_creem_subscription(
     .await
 }
 
-/// Handle checkout.completed events
-///
-/// For one-time products, completes payment attempt and grants topup_credit.
-/// For recurring products, records audit state and defers to subscription.paid.
+/// One-time: complete attempt + grant topup; recurring: defer to subscription.paid.
 async fn handle_checkout_completed(
     app_state: AppState,
     event: Value,
@@ -739,21 +703,18 @@ async fn handle_checkout_completed(
     let event_object = &event["object"];
 
     let billing_type = {
-        // Priority 1: metadata herald_billing_kind. Only a RECOGNIZED word
-        // form wins; an unrecognized one yields None and falls through.
+        // Priority 1: metadata herald_billing_kind (recognized word forms only).
         let from_metadata = metadata["herald_billing_kind"]
             .as_str()
             .and_then(herald_core::domain::billing::normalize_creem_billing_type_word_form);
 
-        // Priority 2: Creem product.billing_type — same rule: an unknown
-        // provider word form must not silently force recurring and short-
-        // circuit the operator-configured mapping below (vocabulary drift on
-        // the provider side should defer to local configuration).
+        // Priority 2: product.billing_type — provider vocabulary drift defers
+        // to the operator-configured mapping below.
         let from_product = event_object["product"]["billing_type"]
             .as_str()
             .and_then(herald_core::domain::billing::normalize_creem_billing_type_word_form);
 
-        // Priority 3: mapping lookup by provider product ID
+        // Priority 3: mapping lookup by provider product id
         let from_mapping = if from_metadata.is_none() && from_product.is_none() {
             app_state
                 .entitlement_mapping_service
@@ -783,7 +744,7 @@ async fn handle_checkout_completed(
         "Checkout completed -- dispatching by billing_type"
     );
 
-    // Extract amount/currency with fallback: event.object -> event.object.product -> payment_attempts -> skip with warn
+    // amount/currency fallback: event.object → payment_attempts → skip with warn
     let amount_from_event = event_object["amount"]
         .as_i64()
         .or_else(|| event_object["product"]["price"].as_i64());
@@ -814,8 +775,7 @@ async fn handle_checkout_completed(
                     Some(attempt.user_id),
                 ),
                 Ok(Some(attempt)) => {
-                    // The provider-reference lookup is realm-free; never
-                    // attribute another realm's attempt to this realm's invoice.
+                    // The provider-reference lookup is realm-free.
                     warn!(
                         realm_id = %realm_id,
                         event_id = %event_id,
@@ -865,8 +825,7 @@ async fn handle_checkout_completed(
             external_payload: Some(event.clone()),
             tax_details,
             account_id: resolved_account_id,
-            // Creem buyer-snapshot extraction is out of scope; left None and
-            // COALESCE-preserved on upsert.
+            // No Creem buyer snapshot; COALESCE-preserved on upsert.
             applicant_user_id: None,
             billing_name: None,
             billing_email: None,
@@ -875,13 +834,9 @@ async fn handle_checkout_completed(
             currency: resolved_currency,
             total: resolved_amount,
             status: InvoiceStatus::Paid,
-            // Attribute the checkout invoice to the originating checkout payment
-            // attempt (one-time or first-period recurring). `subscription_id`
-            // stays None here: for one-time there is no subscription; for
-            // recurring the subscription is created later by `subscription.paid`,
-            // whose first-period branch returns early and does NOT re-upsert this
-            // checkout invoice (P0 dedup — the checkout invoice is keyed by
-            // checkout id, the renewal invoice by transaction id).
+            // subscription_id stays None: the first-period subscription.paid
+            // branch returns early and does not re-upsert this checkout invoice
+            // (P0 dedup: checkout invoice keyed by checkout id, renewal by transaction id).
             subscription_id: None,
             payment_attempt_id: payload.attempt_id,
         };
@@ -910,9 +865,7 @@ async fn handle_checkout_completed(
         }
     }
 
-    // Placeholder transactions are synthetic no-ops (see the payload docs):
-    // sessions from the unified purchase entry carry no client app, so fall
-    // back to the nil-UUID sentinel shared with the other placeholder rows.
+    // Nil-UUID sentinel shared with the other placeholder rows.
     let client_app_id = payload.client_app_id.unwrap_or_else(Uuid::nil);
 
     match billing_type {
@@ -1051,7 +1004,7 @@ async fn handle_subscription_paid(
     let payload = parse_subscription_paid_payload(&event)?;
     let event_id = payload.event_id.as_str();
 
-    // Resolve user_id: prefer payload, fall back to existing subscription
+    // user_id: payload first, else the existing subscription
     let user_id = match payload.user_id {
         Some(uid) => uid,
         None => {
@@ -1075,10 +1028,7 @@ async fn handle_subscription_paid(
         "Processing subscription.paid event"
     );
 
-    // Resolve the price-level entitlement (projection key + strategy mapping).
-    // Always run the price-aware resolver so the strategy mapping is price-level
-    // (US-EM-008). Creem is price-less, so the resolver maps to
-    // `external_price_id IS NULL`.
+    // Price-aware resolver (US-EM-008); price-less → `external_price_id IS NULL`.
     let resolved =
         resolve_creem_entitlement(&app_state, realm_id, &payload.external_product_id, None).await?;
     let entitlement_key = if payload.entitlement_key.is_empty() {
@@ -1120,15 +1070,10 @@ async fn handle_subscription_paid(
         .await?;
     }
 
-    // Normalize the provider billing period (P0, symmetric
-    // to Stripe). When the period cannot be uniquely resolved we skip the
-    // grant and emit a structured warning — never guess the period from
-    // event time, never write a ledger with an invented period (P0).
+    // P0: unresolvable period skips the grant (never guess / invent).
     let normalized_period = normalize_creem_period(creem_event_object(&event));
 
-    // bucket_id was resolved eagerly above and bound at subscription creation.
-    // synced carries the persisted subscription_id (fallback to nil only when
-    // sync returned None — an edge case that should not occur for paid events).
+    // synced carries the persisted subscription_id (nil only if sync returned None).
     let subscription_id = synced
         .as_ref()
         .map(|(subscription, _)| subscription.id)
@@ -1160,9 +1105,7 @@ async fn handle_subscription_paid(
             source = "creem",
             "Creem period normalization failed; skipping subscription grant and awaiting compensation (P0)"
         );
-        // Mirrors the graceful-skip outcome of EntitlementMappingNotFound
-        // below: no grant is issued, the event is acknowledged, and a later
-        // webhook / API compensation can reprocess.
+        // Graceful-skip like EntitlementMappingNotFound below: no grant, acknowledged.
         None
     };
 
@@ -1180,20 +1123,14 @@ async fn handle_subscription_paid(
         }
     }
 
-    // Only the renewal branch reaches here: the first-period branch
-    // (`attempt_id` in metadata) returns early above, so this never duplicates
-    // the first-period invoice (P0 dedup).
-    // Zero-yuan cycle: when `amount` is missing or == 0 we SKIP both the
-    // renewal attempt and the invoice write (DB CHECK `amount > 0`,
-    // `20260408_unified_purchase.sql:100`). The subscription cycle / points
-    // grant above still ran. Best-effort: failures only warn and never block
-    // the already-completed cycle/points.
+    // Renewal branch only (first-period returned early; P0 dedup). Zero-yuan
+    // cycle: amount missing/0 skips the attempt+invoice (DB CHECK amount > 0);
+    // the cycle/points grant above already ran. Best-effort.
     if let Some(amount) = payload.amount {
         if amount > 0 {
             let currency = payload.currency.clone().unwrap_or_default();
-            // Idempotency key: creem_renewal:{ext_sub_id}:{last_transaction_id},
-            // falling back to current_period_start. Without either anchor we
-            // cannot dedup safely, so we warn and skip the attempt/invoice.
+            // Idempotency key creem_renewal:{ext_sub_id}:{tx}, falling back to period start;
+            // without an anchor we cannot dedup safely → skip.
             let provider_reference = payload
                 .last_transaction_id
                 .as_deref()
@@ -1254,9 +1191,7 @@ async fn handle_subscription_paid(
                 }
             };
 
-            // Upsert renewal invoice with attribution. external_invoice_id is
-            // the transaction id (fallback `{ext_sub_id}:{period_start}`); when
-            // no anchor at all is available we skip the invoice write.
+            // external_invoice_id is the transaction id (fallback period-start keyed).
             let external_invoice_id = payload.last_transaction_id.clone().or_else(|| {
                 payload
                     .current_period_start
@@ -1347,9 +1282,7 @@ async fn handle_subscription_paid(
     ))
 }
 
-/// Handle subscription.update events
-///
-/// Handles subscription upgrades and downgrades.
+/// Subscription upgrades and downgrades.
 async fn handle_subscription_updated(
     app_state: AppState,
     event: Value,
@@ -1383,11 +1316,7 @@ async fn handle_subscription_updated(
         "Processing subscription.update event"
     );
 
-    // Resolve the CURRENT (new) price-level entitlement (projection key +
-    // strategy mapping) via the price-aware chain (US-EM-008).
-    // Always run the resolver so the strategy mapping is price-level, killing
-    // shared-key ambiguity. Creem is price-less, so the resolver maps to
-    // `external_price_id IS NULL`.
+    // NEW price-level entitlement via the price-aware chain (US-EM-008).
     let current_resolved =
         resolve_creem_entitlement(&app_state, realm_id, &payload.external_product_id, None).await?;
     let current_entitlement_key = if payload.current_entitlement_key.is_empty() {
@@ -1397,7 +1326,7 @@ async fn handle_subscription_updated(
     };
     let new_mapping = current_resolved.mapping;
 
-    // Fetch existing subscription once — reuse for both entitlement resolution and sync
+    // Fetch once, reuse for resolution and sync.
     let existing_subscription_for_update = if payload.previous_entitlement_key.is_empty() {
         app_state
             .billing_repository
@@ -1424,10 +1353,7 @@ async fn handle_subscription_updated(
         payload.previous_entitlement_key.clone()
     };
 
-    // Resolve the PREVIOUS (old) price-level strategy mapping. The previous
-    // entitlement comes from the prior subscription state (no ResolvedEntitlement
-    // in scope here), so re-locate the price-level mapping by (entitlement_key,
-    // price). Creem is price-less, so this maps to `external_price_id IS NULL`.
+    // Re-locate the OLD price-level mapping by (entitlement_key, price = NULL).
     let old_mapping = app_state
         .billing_repository
         .find_entitlement_mapping_by_key_price(realm_id, &previous_entitlement_key, None)
@@ -1465,9 +1391,7 @@ async fn handle_subscription_updated(
     )
     .await?;
 
-    // If sync returned None we must NOT pass a nil subscription_id into the
-    // upgrade/downgrade handlers — they revoke the old entitlement by
-    // source_id and a nil would silently match zero rows. Fail loud instead.
+    // A nil subscription_id would silently match zero rows in the revoke — fail loud.
     let subscription_id = match synced.as_ref() {
         Some((subscription, _)) => subscription.id,
         None => {
@@ -1533,9 +1457,7 @@ async fn handle_subscription_updated(
     ))
 }
 
-/// Handle subscription.canceled events
-///
-/// Handles subscription cancellation (immediate or end-of-period).
+/// Subscription cancellation (immediate or end-of-period).
 async fn handle_subscription_canceled(
     app_state: AppState,
     event: Value,
@@ -1601,7 +1523,7 @@ async fn handle_subscription_canceled(
         (CancelMode::ImmediateCancel, None, Some(Utc::now()))
     };
 
-    // Resolve entitlement_key early for targeted revocation (price-less)
+    // entitlement_key for targeted revocation
     let entitlement_key = if let Some(key) = &payload.entitlement_key {
         if !key.is_empty() {
             key.clone()
@@ -1630,15 +1552,10 @@ async fn handle_subscription_canceled(
     )
     .await?;
 
-    // entitlement by `source_id = subscription_id`. No ledger-row reclaim; the
-    // quota model. Idempotent: no active entitlement ⟹ no-op.
+    // Idempotent: no active entitlement → no-op.
     //
-    // PRD §4.1: a missed role/quota revoke on a subscription cancel is a P0
-    // fault ("漏撤视为 P0 故障"). Passing `Uuid::nil()` as the source_id would
-    // match zero rows and silently skip the revoke. Instead, when sync returned
-    // None we fail loud: log a warning and skip the (no-op) call so the
-    // compensation framework / retry sweep can intervene, rather than masking
-    // the miss as an idempotent success.
+    // PRD §4.1: a missed revoke is a P0 fault; Uuid::nil() would match zero
+    // rows and mask the miss, so sync-None fails loud for the retry sweep.
     if let Some(ref synced_pair) = synced {
         let subscription_id = synced_pair.0.id;
         let _output = app_state
@@ -1681,9 +1598,7 @@ async fn handle_subscription_canceled(
     ))
 }
 
-/// Handle refund.created events
-///
-/// Revokes unused points based on refund type (topup vs subscription).
+/// Revokes points per refund type (topup vs subscription).
 async fn handle_refund_created(
     app_state: AppState,
     event: Value,
@@ -1711,12 +1626,9 @@ async fn handle_refund_created(
         "Processing refund - revoking points"
     );
 
-    // Resolve the originating payment_attempt so its id can anchor the
-    // rule-attributed revoke (revocation targets the same source the original
-    // grant was attributed to). Look up by provider reference (Creem
-    // payment_id). When no attempt snapshot exists, fail loud rather than
-    // revoke from an arbitrary implicit pool — over-revoking unrelated credits
-    // would be a silent bug.
+    // Resolve the originating attempt (Creem payment_id) so the revoke targets
+    // the same source as the grant; no snapshot → fail loud rather than
+    // over-revoke an arbitrary pool.
     let attempt = app_state
         .payment_attempt_service
         .get_payment_attempt_by_provider_reference("creem", &payload.payment_id)
@@ -1739,15 +1651,9 @@ async fn handle_refund_created(
                 payload.refund_id, payload.payment_id
             ))
         })?;
-    // Route the refund. Explicit `refundType` payment metadata (programmatic
-    // refunds) keeps its authority; a Dashboard-initiated refund carries none
-    // and the historical parse default ("subscription") hard-errored because
-    // one-time purchases also lack the subscriptionId field. Default instead
-    // to whichever side actually resolves: a resolvable subscription →
-    // subscription cancellation; a one-time purchase attempt → topup
-    // clawback; neither → keep the honest loud failure in the subscription
-    // branch. Mirrors the Stripe charge.refunded default routing
-    // (refund-clawback.md §5.1 FR-2: the two refund paths behave alike).
+    // Explicit refundType keeps authority; Dashboard refunds carry none, so
+    // default to whichever side resolves (refund-clawback.md §5.1 FR-2 parity
+    // with the Stripe charge.refunded routing).
     let subscription = match payload.external_subscription_id.as_deref() {
         Some(external_subscription_id) => {
             resolve_existing_creem_subscription(&app_state, external_subscription_id).await?
@@ -1761,11 +1667,7 @@ async fn handle_refund_created(
             if subscription.is_some() {
                 false
             } else {
-                // A failed mapping load must not fold into a subscription
-                // route — the refund would 400 with "Missing subscriptionId"
-                // while the actual DB error goes unlogged. Fail loud like
-                // the attempt lookup above so the provider retry / sweep
-                // re-runs it (mirrors the Stripe route_topup guard).
+                // A failed mapping load must not fold into the subscription route; fail loud.
                 app_state
                     .billing_repository
                     .find_entitlement_mapping_by_id(attempt.target_id)
@@ -1788,20 +1690,16 @@ async fn handle_refund_created(
     };
 
     if route_topup {
-        // The provider-reference lookup is realm-free; a refund signed for
-        // this realm must not revoke against another realm's attempt.
+        // The provider-reference lookup is realm-free.
         if attempt.realm_id != realm_id {
             return Err(CoreError::BadRequest(format!(
                 "Creem refund realm mismatch for payment_id {}",
                 payload.payment_id
             )));
         }
-        // Creem's payload amount is this refund's own amount (already the
-        // incremental input) and carries no cumulative figure — the
-        // cumulative total for the full-refund gate aggregates in-transaction
-        // from the recorded refund rows. The gate denominator is the local
-        // attempt snapshot by design; a divergence from the provider-declared
-        // original amount silently skews the gate — surface it.
+        // Payload amount is already incremental (no cumulative figure; the gate
+        // aggregates recorded refund rows). Gate denominator is the local snapshot;
+        // surface provider divergence.
         if payload.original_amount != attempt.amount {
             tracing::warn!(
                 realm_id = %realm_id,
@@ -1825,14 +1723,8 @@ async fn handle_refund_created(
             })
             .await?;
 
-        // Full-refund gate: a partial refund (any share, any count) keeps
-        // the payment-granted permanent roles; only a refund that brings
-        // the cumulative total to the original payment amount revokes
-        // them. A revoke failure propagates so the event stays unprocessed
-        // and the provider redelivery / retry sweep re-runs it; the whole
-        // handler is re-runnable (the payment_refunds dedup row above
-        // makes the points clawback a no-op, the role revoke is
-        // idempotent).
+        // Full-refund gate: only a cumulative refund reaching the original
+        // amount revokes payment-granted roles; failures propagate (re-runnable).
         if outcome.fully_refunded {
             revoke_payment_roles_for_source(
                 &app_state,
@@ -1841,8 +1733,7 @@ async fn handle_refund_created(
                 &attempt.id.to_string(),
             )
             .await?;
-            // A fully refunded topup has no subscription row — the event
-            // carries a null subscriptionId.
+            // Fully refunded topup has no subscription row → null subscriptionId.
             app_state
                 .webhook_outbound
                 .emit(vec![refunded_event(realm_id, payload.user_id, None)])
@@ -1861,12 +1752,7 @@ async fn handle_refund_created(
             "Topup refund - proportionally revoked topup credits"
         );
     } else {
-        // subscription's active quota entitlement by `source_id =
-        // broad `revoke_subscription_unused` ledger-row paths are retired
-        // under the window quota model. A refund targets the originating
-        // subscription; it was resolved above by external_subscription_id from
-        // the event payload. Idempotent: no active
-        // entitlement / already-revoked ⟹ no-op.
+        // Idempotent: no active entitlement / already-revoked → no-op.
         let subscription =
             subscription.ok_or_else(|| match payload.external_subscription_id.as_deref() {
                 Some(external_subscription_id) => CoreError::BadRequest(format!(
@@ -1877,12 +1763,9 @@ async fn handle_refund_created(
                     "Missing subscriptionId in subscription refund payload".to_string(),
                 ),
             })?;
-        // The lookup is realm-free (provider ids are globally unique per
-        // provider account); a refund signed for this realm must never
-        // cancel another realm's subscription — handle_subscription_cancel
-        // keys its revokes on the passed realm_id, so a foreign
+        // Provider ids are globally unique per provider account; a foreign
         // subscription would consume the refund while the owning realm's
-        // revoke silently no-ops (mirrors the sync_subscription guard).
+        // revoke silently no-ops.
         if subscription.realm_id != realm_id {
             return Err(CoreError::Forbidden(format!(
                 "Creem refund for subscription {} does not belong to realm {realm_id}",
@@ -1902,9 +1785,7 @@ async fn handle_refund_created(
             )
             .await?;
 
-        // Mirror Stripe's charge.refunded handling: record a subscription
-        // history event so provider behavior stays symmetric. Topup refunds
-        // have no subscription and skip this.
+        // Mirror Stripe: subscription refunds record a history event; topups skip.
         let history_event = SubscriptionHistoryService::create_subscription_refunded_event(
             &subscription,
             serde_json::json!({
@@ -2032,15 +1913,9 @@ async fn handle_subscription_lifecycle_status(
             .await?;
     }
 
-    // terminal lifecycle state; revoke the active quota entitlement
-    // immediately so the user's window availability drops to zero. This is
-    // idempotent because `revoke_quota_entitlement` is keyed by
-    // (realm_id, user_id, bucket_id, credit_type, source_id).
+    // Idempotent: revoke_quota_entitlement keys on (realm, user, bucket, type, source).
     //
-    // PRD §4.1: a missed revoke is a P0 fault. If sync returned no
-    // subscription we must NOT fall back to `Uuid::nil()` (that would match
-    // zero rows and silently skip the revoke). Instead fail loud so the
-    // compensation/retry sweep reconciles.
+    // PRD §4.1: missed revoke is P0; nil source_id would silently match zero rows.
     if status == SubscriptionStatus::Expired {
         match synced.as_ref() {
             Some((subscription, _)) => {
@@ -2158,10 +2033,7 @@ async fn handle_dispute_created(
     ))
 }
 
-/// Canonical Creem event-type routing function.
-///
-/// Called from both the normal webhook handler and `reprocess_creem_event`
-/// so that adding a new event type only requires updating one place.
+/// Canonical Creem event-type routing, shared by the live webhook and reprocess.
 async fn process_creem_event_once(
     app_state: AppState,
     event: &Value,
@@ -2352,10 +2224,7 @@ async fn get_or_create_creem_payment_event(
     operation_id = "creem_webhook_handler"
 )]
 #[tracing::instrument(
-    // Governance: `body` is the raw provider payload
-    // (Creem event bodies may carry PII / customer data); `headers` carries
-    // the `creem-signature` header; `realm_id` is conservatively skipped.
-    // Only the low-cardinality route template is recorded.
+    // body carries provider PII; headers carry the signature.
     skip(app_state, realm_id, headers, body),
     fields(http.route = "/api/billing/webhook")
 )]
@@ -2365,9 +2234,8 @@ pub async fn handle_creem_webhook(
     headers: HeaderMap,
     body: String,
 ) -> Result<StatusCode, CoreError> {
-    // Verify the signature BEFORE parsing the body (mirror of the Stripe
-    // handler): the parse must not run on attacker-controlled bytes
-    // (depth-limit bypass class, serde_json RUSTSEC-2026-0650).
+    // Verify the signature BEFORE parsing (mirror of the Stripe handler;
+    // serde_json RUSTSEC-2026-0650 class).
 
     let signature = headers
         .get("creem-signature")
@@ -2443,7 +2311,7 @@ pub async fn handle_creem_webhook(
             return Ok(StatusCode::OK);
         }
         CreemEventDedup::RetryExisting(existing) => {
-            // Previous attempt failed (processed=false): retry by reusing this row
+            // Prior attempt failed: retry on this row
             info!(
                 realm_id = %realm_id,
                 event_id = %event_id,
@@ -2589,9 +2457,7 @@ pub(crate) async fn reprocess_creem_event(
                 return Ok(());
             }
             CreemEventDedup::RetryExisting(existing) => {
-                // Exists but not processed: previous attempt failed — retry by
-                // reusing this row so the PaymentEventRetryJob backoff (not a
-                // silent Ok(())) governs persistent failures.
+                // Prior attempt failed: retry on its row (PaymentEventRetryJob governs).
                 info!(
                     realm_id = %realm_id,
                     event_id = %event_id,
@@ -2603,10 +2469,9 @@ pub(crate) async fn reprocess_creem_event(
             CreemEventDedup::Created(saved) => saved,
         };
 
-    // Synthetic idempotency key (not used for Redis, only passed to handlers)
+    // Synthetic key (not used for Redis, only passed to handlers)
     let idempotency_key = format!("compensation_creem_{}", event_id);
 
-    // Route to the same handler match branches via shared routing function
     let result = process_creem_event_once(
         app_state.clone(),
         event,
@@ -2617,12 +2482,9 @@ pub(crate) async fn reprocess_creem_event(
     )
     .await;
 
-    // Compensation payloads built from REST API lack webhook metadata.
-    // When the handler fails with a BadRequest indicating a missing field (e.g.
-    // clientAppId, entitlementKey), treat it as a best-effort skip rather than
-    // a hard failure that would inflate the failed-event counter.
-    // Revocation events are exempt: is_creem_revocation_event below
-    // keeps refund/chargeback rows pending instead of tombstoning them.
+    // REST compensation payloads lack webhook metadata; missing-field
+    // BadRequests are best-effort skips. Revocation events are exempt
+    // (kept pending by the tombstone predicate below).
     let result = match result {
         Err(CoreError::BadRequest(ref msg))
             if msg.contains("Missing or invalid") && !is_creem_revocation_event(event_type) =>
@@ -2634,7 +2496,7 @@ pub(crate) async fn reprocess_creem_event(
                 error = %msg,
                 "Creem compensation: skipping event due to missing metadata (expected for REST API compensation)"
             );
-            // Mark the saved event as processed so we don't retry it indefinitely.
+            // Tombstone so we don't retry indefinitely.
             let _ = app_state
                 .billing_repository
                 .mark_payment_event_processed(saved_event.id)
@@ -2642,14 +2504,8 @@ pub(crate) async fn reprocess_creem_event(
             return Ok(());
         }
         Err(CoreError::NotFound | CoreError::Forbidden(_)) => {
-            // Permanent-for-this-realm rejections: with multiple realms sharing
-            // one Creem account, every realm's sweep fetches the other realms'
-            // events. NotFound = the referenced attempt/mapping exists in no
-            // realm (deleted by data cleanup); Forbidden = a realm-ownership
-            // guard (the attempt/subscription exists but belongs to another
-            // realm). Neither can ever succeed on retry, so tombstone the row
-            // like the missing-metadata case above instead of failing it on
-            // every sweep forever.
+            // Multiple realms share one Creem account: NotFound/Forbidden can
+            // never succeed on retry — tombstone instead of failing every sweep.
             info!(
                 realm_id = %realm_id,
                 event_id = %event_id,
@@ -2715,17 +2571,12 @@ pub(crate) async fn reprocess_creem_event(
 mod tests {
     use super::*;
 
-    // 审计 run-2 回归（creem-compensation-refund-dispute-payload-unprocessable）：
-    // 补偿任务从 REST 状态派生的合成 payload 必须能被目标 handler 的 parser
-    // 接受（dispute），或以"Missing or invalid"家族消息失败（refund，REST 数据
-    // 本就缺少 paymentId/userId）。refund/dispute 是吊销类事件，
-    // 解析失败被墓碑谓词豁免——行保持 pending 可重试，绝不能被
-    // mark_payment_event_processed 静默收敛。
+    // 吊销类事件（refund/dispute）的合成补偿 payload 解析失败被墓碑谓词豁免：
+    // 行保持 pending 由 PaymentEventRetryJob 重试，绝不能被静默收敛。
 
     #[test]
     fn parse_dispute_created_accepts_compensation_synthetic_subscription() {
-        // webhook_compensation_job 构建的嵌套订阅对象同时携带
-        // `subscriptionId`（生命周期 parser）与 `id`（dispute parser）。
+        // 嵌套订阅对象同时携带 `subscriptionId` 与 `id`。
         let event: Value = serde_json::json!({
             "id": "tx_chargeback_1:dispute.created",
             "eventType": "dispute.created",
@@ -2746,10 +2597,7 @@ mod tests {
 
     #[test]
     fn parse_refund_created_synthetic_missing_payment_id_stays_retryable() {
-        // 回归：REST 状态数据没有 paymentId —— 合成 refund payload 必然
-        // 解析失败，但 refund.created 是吊销类事件：解析失败落在
-        // "Missing or invalid" 家族消息内的同时必须被墓碑谓词豁免（行保持
-        // pending 由 PaymentEventRetryJob 重试），不能被 tombstone 收敛。
+        // REST 数据没有 paymentId：解析必失败，但吊销类事件必须被豁免（保持 pending）。
         let event: Value = serde_json::json!({
             "id": "tx_refunded_1:refund.created",
             "eventType": "refund.created",
@@ -2792,11 +2640,8 @@ mod tests {
         assert!(!is_creem_revocation_event("subscription.paid"));
     }
 
-    // refund-clawback.md §5.1 FR-2（两条退款路径行为一致）：Dashboard 发起的
-    // Creem 退款不带 refundType 元数据。解析层必须把缺失呈现为 None 而不是
-    // 默认 "subscription" —— 该默认曾把一次性购买退款误路由进订阅分支 400，
-    // 积分/角色无法自动回收；路由层按"可解析侧"分流（对齐 Stripe
-    // charge.refunded 的解析式默认）。
+    // refund-clawback.md §5.1 FR-2: Dashboard 退款不带 refundType，解析为 None
+    // 而非默认 "subscription"；路由层按可解析侧分流（对齐 Stripe）。
 
     fn dashboard_refund_event() -> Value {
         serde_json::json!({
@@ -2883,9 +2728,7 @@ mod tests {
         assert!(payload.attempt_id.is_none());
     }
 
-    // Creem exposes the billing period under several field-name variants.
-    // The normalizer must resolve all of them or return None (P0: skip +
-    // warn, never guess).
+    // P0: resolve all field-name variants or return None; never guess.
 
     fn creem_ts(value: i64) -> DateTime<Utc> {
         DateTime::<Utc>::from_timestamp(value, 0).unwrap()
@@ -2953,15 +2796,8 @@ mod tests {
     }
 }
 
-// Governance tests.
-// Covers: billing `handle_creem_webhook` (webhook_handlers.rs) and
-// `handle_stripe_webhook` (stripe_webhook_handlers.rs) instrument skip
-// correctness.
-// WHY: webhook `body` is the raw provider payload (may carry PII / customer
-// data) and `headers` carry the provider signature header. If the
-// `#[instrument]` macro ever stops skipping those, raw PII / the signature
-// leaks into a span field. Source-scan baseline, anchored per
-// function to the immediately-preceding `#[tracing::instrument(...)]`.
+// Governance test: the webhook `#[instrument]`s must keep skipping `body`
+// (provider PII) and `headers` (signature), or they leak into span fields.
 #[cfg(test)]
 mod instrument_skip_tests {
     const CREEM_SRC: &str = include_str!("webhook_handlers.rs");

@@ -2,8 +2,6 @@ import { http, HttpResponse } from 'msw'
 
 const API_BASE_URL = 'http://localhost:3000'
 
-// ===== Grant Points Handlers =====
-
 export const grantPointsHandler = http.post(
   `${API_BASE_URL}/api/points/grant`,
   async ({ request, params }) => {
@@ -21,8 +19,6 @@ export const grantPointsHandler = http.post(
     })
   }
 )
-
-// ===== User Search Handlers =====
 
 const DEFAULT_USERS = [
   {
@@ -56,11 +52,7 @@ export const userSearchHandler = http.get(`${API_BASE_URL}/api/users`, ({ reques
   })
 })
 
-// ===== Export Handlers Array =====
-
 export const pointsHandlers = [grantPointsHandler]
-
-// ===== Error Scenario Helpers =====
 
 export function createGrantPointsErrorHandler(status: number, message: string) {
   return http.post(`${API_BASE_URL}/api/points/grant`, () => {

@@ -27,7 +27,6 @@ pub use provider_product_sync_service::*;
 pub use subscription_history::*;
 pub use subscription_history_service::*;
 
-// Test modules
 #[cfg(test)]
 mod entities_test;
 pub mod test_helpers;

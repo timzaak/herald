@@ -1,9 +1,6 @@
-// HTTP client abstraction for OAuth providers
 // This allows domain layer to be independent of HTTP implementation
 
 use std::collections::HashMap;
-
-/// HTTP client error type for domain layer
 #[derive(Debug, thiserror::Error)]
 pub enum HttpClientError {
     #[error("Network error: {0}")]
@@ -64,8 +61,6 @@ impl From<HttpClientError> for crate::common::entities::app_errors::CoreError {
         }
     }
 }
-
-/// HTTP response abstraction
 #[derive(Debug, Clone)]
 pub struct HttpClientResponse {
     pub status_code: u16,
@@ -74,7 +69,6 @@ pub struct HttpClientResponse {
 }
 
 impl HttpClientResponse {
-    /// Create a new HTTP response
     pub fn new(status_code: u16, body: Vec<u8>) -> Self {
         Self {
             status_code,
@@ -82,33 +76,23 @@ impl HttpClientResponse {
             headers: HashMap::new(),
         }
     }
-
-    /// Check if response is successful (2xx status code)
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status_code)
     }
-
-    /// Get response body as string
     pub fn body_as_string(&self) -> Result<String, HttpClientError> {
         std::str::from_utf8(&self.body)
             .map(|s| s.to_string())
             .map_err(|e| HttpClientError::ParseError(format!("Failed to decode body: {}", e)))
     }
-
-    /// Add header to response
     pub fn with_header(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.insert(key.into(), value.into());
         self
     }
-
-    /// Replace all headers with the provided map
     pub fn with_headers(mut self, headers: HashMap<String, String>) -> Self {
         self.headers = headers;
         self
     }
 }
-
-/// HTTP request builder
 #[derive(Debug, Clone)]
 pub struct HttpClientRequest {
     pub url: String,
@@ -126,35 +110,23 @@ pub enum HttpMethod {
     Delete,
     Patch,
 }
-
-/// HTTP client trait for OAuth providers
 pub trait HttpClient: Send + Sync {
-    /// Perform HTTP GET request
     fn get(
         &self,
         url: &str,
     ) -> impl Future<Output = Result<HttpClientResponse, HttpClientError>> + Send;
-
-    /// Perform HTTP POST request with body
     fn post(
         &self,
         url: &str,
         body: Vec<u8>,
     ) -> impl Future<Output = Result<HttpClientResponse, HttpClientError>> + Send;
-
-    /// Perform HTTP request with custom method
     fn request(
         &self,
         request: HttpClientRequest,
     ) -> impl Future<Output = Result<HttpClientResponse, HttpClientError>> + Send;
 }
-
-/// Helper trait for building HTTP requests
 pub trait HttpRequestBuilder {
-    /// Create a GET request builder
     fn get(url: impl Into<String>) -> HttpClientRequestBuilder;
-
-    /// Create a POST request builder
     fn post(url: impl Into<String>) -> HttpClientRequestBuilder;
 }
 

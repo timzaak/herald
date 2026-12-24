@@ -28,29 +28,18 @@ use test_context::AsyncTestContext;
 
 const SCHEMA_POOL_MAX_CONNECTIONS: u32 = 3;
 
-/// 确保 Redis Functions 只初始化一次
 static RATE_LIMIT_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 static IDEMPOTENCY_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 static AUTHENTICATION_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
-/// Schema 隔离的测试上下文
-///
-/// 每个测试创建独立的 PostgreSQL Schema，实现数据库隔离。
-/// Redis 隔离通过使用 DB 1 实现（test_mode=true），不再需要 UUID key prefix。
 pub struct SchemaTestContext {
-    /// 应用状态
     pub app_state: Arc<AppState>,
-    /// 应用状态的别名（与旧 TestContext 兼容）
+    /// Alias for legacy TestContext compatibility.
     pub _app_state: Arc<AppState>,
-    /// Schema 名称
     pub schema_name: String,
-    /// Realm ID
     pub _realm_id: String,
-    /// Client ID (external identifier like 'admin-web-console')
     pub _client_id: String,
-    /// Client App UUID (internal database ID)
     pub _client_app_id: String,
-    /// 原始连接池（用于清理）
     cleanup_pool: Arc<sqlx::PgPool>,
 }
 
@@ -58,10 +47,8 @@ impl AsyncTestContext for SchemaTestContext {
     async fn setup() -> Self {
         let _ = tracing_subscriber::fmt().try_init();
 
-        // 1. 获取共享容器（连接到主数据库）
         let shared = crate::shared::SharedContainers::get().await;
 
-        // 2. 生成唯一的 Schema 名称
         let schema_name = format!(
             "test_{}",
             uuid::Uuid::now_v7().to_string().replace("-", "_")
@@ -69,10 +56,8 @@ impl AsyncTestContext for SchemaTestContext {
 
         tracing::debug!("📦 创建测试 Schema: {}", schema_name);
 
-        // 3. 从模板 Schema 克隆新 Schema（避免重复运行迁移）
         clone_schema_from_template(&shared.pool, &shared.template_schema_name, &schema_name).await;
 
-        // 4. 创建带 Schema 的连接池
         let (pool_with_schema, sea_conn) = create_schema_scoped_connections(
             &shared.pg_host,
             shared.pg_port,
@@ -81,22 +66,15 @@ impl AsyncTestContext for SchemaTestContext {
         )
         .await;
 
-        // 5. 不再需要运行迁移 - 已从模板克隆
-
-        // 6. NEW: 创建 RedisConnectionManager（测试模式自动使用 DB 1）
-        // 修改 Redis URL 以直接使用 DB 1，确保测试隔离
-        // 查找最后一个斜杠后的数字并替换为 1
+        // Rewrite the Redis URL to DB 1 for test isolation.
         let redis_url_with_db = if let Some(last_slash_pos) = shared.redis_url.rfind('/') {
             let after_slash = &shared.redis_url[last_slash_pos + 1..];
             if after_slash.chars().all(|c| c.is_ascii_digit()) {
-                // URL 已包含 DB 编号，替换为 /1
                 format!("{}{}", &shared.redis_url[..last_slash_pos + 1], "1")
             } else {
-                // URL 不包含 DB 编号，添加 /1
                 format!("{}/1", shared.redis_url)
             }
         } else {
-            // URL 没有斜杠，添加 /1
             format!("{}/1", shared.redis_url)
         };
 
@@ -125,30 +103,22 @@ impl AsyncTestContext for SchemaTestContext {
             Arc::new(tokio::sync::RwLock::new(redis_cache)),
         ));
 
-        // 8. 构建 ApplicationService（必须在 init_admin_realm_rbac 之前）
         let application_service = ApplicationServiceBuilder::new()
             .with_database(Arc::new(sea_conn.clone()))
             .with_permission_checker(permission_checker.clone())
             .build()
             .expect("Failed to build ApplicationService");
 
-        // 9. 初始化 admin realm RBAC（必须在 init_admin_user 之前）
-        //    确保默认角色（realm-admin 和 user）已创建及其权限策略
         let rbac_init_service = application_service.realm_service().get_rbac_init_service();
         herald_core::admin::init_admin_realm_rbac(&pool_with_schema, rbac_init_service)
             .await
             .expect("Failed to initialize admin realm RBAC");
 
-        // 10. 初始化测试数据（创建管理员用户）
-        //    init_admin_user 会创建 admin 用户并加入已存在的 realm-admin 角色
         init_admin_user(&pool_with_schema, "test")
             .await
             .expect("Failed to initialize admin user");
 
-        // 11. 获取 realm_id 和 client_id（用于测试）
-        // NOTE: init_admin_realm_rbac inserts the "admin" realm, so a bare
-        // `LIMIT 1` is non-deterministic.  Filter out the admin realm so the
-        // returned realm_id is always the default (non-admin) test realm.
+        // init_admin_realm_rbac inserts the "admin" realm, so filter it out for determinism.
         let realm_id: String = sqlx::query("select id from realm where id != 'admin' limit 1")
             .fetch_one(&pool_with_schema)
             .await
@@ -162,14 +132,11 @@ impl AsyncTestContext for SchemaTestContext {
             .await
             .expect("Failed to get admin-web-console client_id and UUID");
 
-        // 12. 构建 AppState
-        // NEW: 使用 RedisConnectionManager（测试模式自动使用 DB 1，无需 UUID prefix）
         let user_repository = Arc::new(PostgresUserRepository::new(sea_conn.clone().into()));
         let billing_repository = Arc::new(
             herald_core::infrastructure::billing::PostgresBillingRepository::new(sea_conn.clone()),
         );
 
-        // Create entitlement mapping service with PermissionBasedBillingPolicy for testing
         use herald_core::domain::billing::EntitlementMappingService;
         use herald_core::infrastructure::authorization::policies::PermissionBasedBillingPolicy;
         let billing_policy = PermissionBasedBillingPolicy::new(permission_checker.clone());
@@ -189,7 +156,6 @@ impl AsyncTestContext for SchemaTestContext {
             ),
         );
 
-        // API Key cache and repository
         let api_key_cache =
             herald_core::infrastructure::client_api_keys::ApiKeyCache::new(cache.clone());
         let api_key_repo = Arc::new(
@@ -198,7 +164,6 @@ impl AsyncTestContext for SchemaTestContext {
             )),
         );
 
-        // Create points service with PermissionBasedPointsPolicy for testing
         let points_repository = Arc::new(PostgresPointsRepository::new(
             Arc::new(sea_conn.clone()),
             pool_with_schema.clone(),
@@ -209,15 +174,11 @@ impl AsyncTestContext for SchemaTestContext {
             points_policy.clone(),
         ));
 
-        // Build the user-role repository ahead of the subscription service so
-        // the subscription ImmediateCancel role revoke (BE-D05)
+        // Built ahead of the subscription service so the ImmediateCancel role revoke (BE-D05)
         // can be wired in at construction time.
         let user_role_repository =
             Arc::new(PostgresUserRoleRepository::new(pool_with_schema.clone()));
 
-        // Outbound-webhook fan-out service (real implementation over the
-        // schema-scoped pool — delivery scenarios assert against its
-        // fan-out rows).
         let webhook_outbound_service = Arc::new(
             herald_core::domain::webhook_outbound::WebhookOutboundService::new(
                 Arc::new(herald_core::infrastructure::webhook_outbound::PostgresWebhookSubscriptionRepository::new(Arc::new(pool_with_schema.clone()))),
@@ -228,8 +189,6 @@ impl AsyncTestContext for SchemaTestContext {
             dyn herald_core::domain::webhook_outbound::OutboundEventPublisher,
         > = webhook_outbound_service.clone();
 
-        // User-attribute service (user-attributes): definition face + the
-        // three value surfaces, on the same schema-scoped pool.
         let user_attribute_service = Arc::new(
             herald_core::domain::user_attributes::UserAttributeService::new(
                 Arc::new(
@@ -243,7 +202,6 @@ impl AsyncTestContext for SchemaTestContext {
             ),
         );
 
-        // Create subscription service
         let subscription_service = Arc::new(
             herald_core::domain::points::subscription_service::SubscriptionService::new(
                 points_service.clone(),
@@ -255,7 +213,6 @@ impl AsyncTestContext for SchemaTestContext {
             ),
         );
 
-        // Create registration service
         let registration_service = Arc::new(
             herald_core::domain::points::services::RegistrationService::new(
                 points_repository.clone(),
@@ -299,7 +256,6 @@ impl AsyncTestContext for SchemaTestContext {
             role_policy_repository.clone(),
             permission_checker.clone(),
         ));
-        // Create payment services
         let payment_attempt_repository = Arc::new(
             herald_core::infrastructure::payment_attempt::PostgresPaymentAttemptRepository::new(
                 Arc::new(sea_conn.clone()),
@@ -312,7 +268,6 @@ impl AsyncTestContext for SchemaTestContext {
             ),
         );
 
-        // Create fulfillment service
         let fulfillment_service = Arc::new(
             herald_core::infrastructure::purchase::PostgresFulfillmentService::new(
                 points_repository.clone(),
@@ -324,7 +279,6 @@ impl AsyncTestContext for SchemaTestContext {
             ),
         );
 
-        // Create purchase service
         let purchase_service =
             Arc::new(herald_core::infrastructure::purchase::PurchaseService::new(
                 pool_with_schema.clone(),
@@ -461,29 +415,20 @@ impl AsyncTestContext for SchemaTestContext {
                 Arc::new(sea_conn.clone()),
             )),
             custom_domain_cname_target: String::new(),
-            // Tests bypass build_app_state_with_migrations (which validates
-            // non-empty); empty keeps the authorize runtime mismatch path
-            // (any caller → 401) exercised without forcing every fixture to
-            // configure a key.
+            // Empty keeps the authorize runtime-mismatch path (any caller -> 401) exercised; the
+            // production build validates non-empty instead.
             custom_domain_ask_key: String::new(),
-            // Production default; scenarios that exercise the One Tap handler
-            // override this via `create_unified_test_router_with_state`.
+            // Production default; scenarios override via `create_unified_test_router_with_state`.
             google_jwks_url:
                 herald_core::infrastructure::oauth::google::GoogleOAuthProvider::GOOGLE_JWKS_URL
                     .to_string(),
-            // Production default; scenarios that exercise the Apple native
-            // login handler override this via
-            // `create_unified_test_router_with_state`.
+            // Production default; scenarios override via `create_unified_test_router_with_state`.
             apple_jwks_url: herald_core::infrastructure::oauth::apple::AppleOAuthProvider::JWKS_URL
                 .to_string(),
-            // Production adapter; LDAP scenarios replace it with a mock via
-            // `create_unified_test_router_with_state`.
+            // Production adapter; LDAP scenarios replace it with a mock.
             ldap_authenticator: std::sync::Arc::new(
                 herald_core::infrastructure::ldap::Ldap3Authenticator::default(),
             ),
-            // External MCP resource whitelist on the same schema-scoped
-            // connection; CIMD fetcher scenarios replace via the same
-            // private-AppState override.
             external_mcp_resource_repo: std::sync::Arc::new(
                 herald_core::infrastructure::mcp_resources::PostgresExternalMcpResourceRepository::new(
                     Arc::new(sea_conn.clone()),
@@ -492,10 +437,8 @@ impl AsyncTestContext for SchemaTestContext {
             cimd_metadata_fetcher: std::sync::Arc::new(
                 herald_core::infrastructure::client::cimd_fetcher::ReqwestCimdMetadataFetcher::new(),
             ),
-            // OIDC signing keys are sealed with a KEK derived from the test
-            // JWT secret. No key is generated here: RSA-2048 keygen per test
-            // schema would tax every unrelated scenario, and no consumer of
-            // this context exercises OIDC issuance today.
+            // No key generated: RSA-2048 keygen per test schema would tax every scenario, and no
+            // consumer exercises OIDC issuance today.
             oidc_signing_key_store: std::sync::Arc::new(
                 herald_core::infrastructure::oidc_signing_key::OidcSigningKeyStore::new(
                     pool_with_schema.clone(),
@@ -506,13 +449,11 @@ impl AsyncTestContext for SchemaTestContext {
             org_service,
         });
 
-        // Secret sealing uses a process-global KEK derived from
-        // the same test JWT secret; repo-level seal/unseal of is_secret
-        // realm_config values depends on it being initialized.
+        // Repo-level seal/unseal of is_secret realm_config values depends on this process-global KEK.
         herald_core::infrastructure::secret_sealing::init_secret_sealing(crate::TEST_JWT_SECRET)
             .expect("test JWT secret must initialize secret sealing");
 
-        // 13. 初始化 Redis Functions（只运行一次）
+        // Redis Functions are process-global; initialize once.
         RATE_LIMIT_INIT
             .get_or_init(|| async {
                 tracing::info!("🔧 初始化 Redis rate limiting functions");
@@ -562,7 +503,6 @@ impl AsyncTestContext for SchemaTestContext {
             ..
         } = self;
 
-        // 使用共享的 schema 清理逻辑
         let schema_pool = app_state.pool.clone();
         drop(app_state);
 
@@ -576,25 +516,14 @@ impl AsyncTestContext for SchemaTestContext {
     }
 }
 
-/// 创建带 Schema 的连接池（sqlx 和 sea-orm）
 impl SchemaTestContext {
-    /// 生成唯一的测试会话令牌
-    ///
-    /// NEW: 不再需要 UUID 前缀，因为测试使用 DB 1 隔离。
-    /// Token 可以是任意唯一字符串。
     pub fn generate_test_token(&self) -> String {
-        // 简单的唯一令牌（UUID v7），不再需要 key prefix
         uuid::Uuid::now_v7().to_string()
     }
 
-    /// 创建统一测试路由（包含所有 API）
-    ///
-    /// 用于场景测试，完全复用 create_api_routes() 确保测试路由与生产路由保持一致
+    /// Reuses the production `create_api_routes()` so test routers match prod routing.
     pub fn create_unified_test_router(&self) -> axum::Router {
-        // 所有 API 路由统一使用 AppState
         let state = (*self.app_state).clone();
-
-        // 完全复用生产环境的 API 路由定义（OAuth, Realm Config, Auth, Permission, Client, Roles, User, Users, Realms, Billing）
         let api_routes = herald_api::create_api_routes(self.app_state.clone());
 
         api_routes.with_state(state)
@@ -606,8 +535,7 @@ impl SchemaTestContext {
             self.app_state.clone(),
             frontend_url.to_owned(),
             None,
-            // No trusted proxies in tests → ClientIp falls back to socket IP.
-            // CORS tests don't depend on real-IP extraction.
+            // No trusted proxies in tests: ClientIp falls back to socket IP.
             herald_api::RealIpConfig::default(),
         )
     }
@@ -621,15 +549,8 @@ impl SchemaTestContext {
             .unwrap();
     }
 
-    /// Issue a reauthentication fixture that the consume path will reject as
-    /// expired.
-    ///
-    /// The Lua `reauth_consume` function enforces expiry via the Redis key TTL
-    /// (PTTL), not the business `expires_at` field — see
-    /// `infra::authentication::AUTHENTICATION_FUNCTION_CODE`. So an "expired"
-    /// fixture must write the key with a TTL that has already elapsed. We issue
-    /// with a 1-second TTL and sleep past it before returning, mirroring the
-    /// `reauth_expired_token_is_invalid` unit test in the infra crate.
+    /// Expired reauth fixture: `reauth_consume` enforces expiry via the Redis key TTL (PTTL),
+    /// not the business `expires_at` field, so the key must be written with an elapsed TTL.
     pub async fn issue_expired_reauth(
         &self,
         client_app_id: uuid::Uuid,

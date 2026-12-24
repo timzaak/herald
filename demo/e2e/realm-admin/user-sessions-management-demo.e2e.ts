@@ -1,46 +1,5 @@
-/**
- * User Sessions Management Demo Tests — US-RA-020 (scenarios 1–4 + S5 positive branch)
- *
- * User Story:
- *   docs/user-stories/core/realm-admin.md — US-RA-020 (故事 19), scenarios 1–4
- *   fully; scenario 5 covers the positive branch only (entry visible with
- *   users.manage). The S5 negative branch (view-only admin → entry hidden) is
- *   deferred to backend 403 scenario tests — see the GAP note at the S5 test.
- *
- * Selector calibration sources (all verified against current frontend):
- *   - frontend/src/components/users/user-table.tsx:131
- *       row entry button testid = `user-table-${row.index}-sessions-button`
- *       (rendered only when `onManageSessions` is passed — :127)
- *   - frontend/src/components/users/user-sessions-dialog.tsx
- *       :77/84  dialog root                  = `user-sessions-dialog`
- *       :89/99  revoke-all button (non-empty) = `user-sessions-revoke-all-button`
- *       :108/118 retry button (error state)   = `user-sessions-retry-button`
- *       :149/159 per-row revoke button        = `user-sessions-table-${index}-revoke-button`
- *       :180-182 revoke-one ConfirmDialog
- *                content                       = `user-sessions-revoke-confirm-dialog`
- *                cancel                        = `user-sessions-revoke-cancel-button`
- *                confirm                       = `user-sessions-revoke-confirm-button`
- *       :194-196 revoke-all ConfirmDialog
- *                content                       = `user-sessions-revoke-all-confirm-dialog`
- *                cancel                        = `user-sessions-revoke-all-cancel-button`
- *                confirm                       = `user-sessions-revoke-all-confirm-button`
- *       :114   empty-state is a bare <p> with NO testid — assert via
- *              `expectRevokeAllButtonAbsent` (revoke-all only renders when
- *              non-empty, :84 `{hasSessions && ...}`). Locale-independent.
- *
- * Key assertions are on PERSISTENT business state, not auto-dismissing toasts:
- *   - 401/200 on protected calls made with the target user's Bearer token
- *   - session-row counts inside the dialog
- *   - revoke-all button presence/absence (empty-state proxy)
- *   - row visibility in cross-realm isolation
- *
- * Route note (verified — NO manual navigation): the `usersPage` fixture's
- * `goto('admin')` clicks `sidebar-menu-users`, which resolves to
- * `customDomainPath('/manage/users')` (sidebar.tsx:168) → lands on
- * `/admin/manage/users`, which IS the `/$realmId/manage/users.tsx` route
- * rendering `<UserTable onManageSessions={canManage ? ...}>` (manage/users.tsx:177).
- * The sessions entry button is therefore on the page the fixture lands on.
- */
+// US-RA-020 scenarios 1-4 + S5 positive branch (entry visible with users.manage); the S5 negative
+// branch (view-only admin) is deferred to backend 403 scenario tests.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import type {
@@ -62,32 +21,11 @@ import { LoginPage } from '../pages/login-page'
 const ADMIN_REALM = 'admin'
 const REALM1 = 'realm1'
 
-/** Dedicated admin-realm target user for sessions scenarios 1/2/3/5. */
 const SESSIONS_USER_EMAIL = 'sessions-test@demo.com'
 const SESSIONS_USER_PASSWORD = 'TestPass123!'
 
 // ─── Backend base URL + admin-API helpers ────────────────────────────────────
 
-/**
- * Backend base URL. Mirrors the resolution used in
- * user-reset-password-demo.e2e.ts and helpers/diagnostics/api-validator.ts.
- *
- * ⚠️ Auth note (corrected): the `/api/users/{realmId}` CRUD endpoints and
- * `/api/client-apps/{realmId}` are mounted under `inject_token_identity`
- * (backend/api-base/.../identity_middleware.rs:34-47), which ONLY reads the
- * `Authorization: Bearer` header — it ignores cookies entirely. This project's
- * access token is held purely in-memory in the frontend
- * (`frontend/src/stores/auth-store.ts:45-57`, "is NEVER persisted") and injected
- * per-request by the SPA fetch interceptor (`frontend/src/lib/api-client.ts`).
- * `page.request.*` shares only the browser context's cookies and does NOT run
- * the SPA interceptor, so it carries no Bearer → 401 "missing bearer token".
- *
- * Therefore every admin-API call below is issued through a dedicated
- * Bearer-authenticated `APIRequestContext` built from an admin-web-console
- * access token captured via {@link createAdminBearerContext}. This matches the
- * pattern used by the sibling custom-domain suite
- * (`realm-admin-custom-domain-config-demo.e2e.ts:99-113`).
- */
 function backendBaseUrl(): string {
   return (
     process.env.API_BASE_URL ||
@@ -96,29 +34,6 @@ function backendBaseUrl(): string {
   )
 }
 
-/**
- * Log in as `realmId`'s admin in an isolated, disposable browser context and
- * return a Bearer-authenticated `APIRequestContext` carrying the
- * admin-web-console first-party access token (captured by
- * `LoginPage.loginAsAdmin`, which awaits `/api/auth/browser-token/switch-client`
- * and stores the post-switch token).
- *
- * Uses its OWN browser context (created from `browser`) so it does NOT disturb
- * the caller's `adminPage`/fixture UI state (cookies, in-memory token, current
- * route) — the fixtures' `usersPage`/`realmAdminPage` drive the sessions dialog
- * through that page after this helper returns, so logging the admin in on
- * `adminPage` would clobber the fixture session. The isolated context is
- * closed inside this helper after the token is captured; the returned
- * `APIRequestContext` is independent and must be disposed by the caller
- * (try/finally).
- *
- * `realmId` selects credentials via `REALM_ADMINS` (`admin`→`admin@cas.com`,
- * `realm1`→`realm1-admin@test.com`, ...), falling back to `DEMO_ADMIN`.
- *
- * Mirrors `loginAsAdminBearer` in
- * `realm-admin-custom-domain-config-demo.e2e.ts:99-113` but uses a disposable
- * context instead of a caller-supplied page.
- */
 export async function createAdminBearerContext(
   browser: Browser,
   realmId: string
@@ -140,13 +55,6 @@ export async function createAdminBearerContext(
   }
 }
 
-/**
- * Resolve a user's id by email via the admin user list API.
- *
- * GET /api/users?email={email} → PageResponse<{ id, email, ... }>
- *
- * @returns The matching user id, or '' when the user does not exist.
- */
 async function findUserIdByEmail(
   apiContext: APIRequestContext,
   realmId: string,
@@ -166,11 +74,6 @@ async function findUserIdByEmail(
   return match?.id ?? ''
 }
 
-/**
- * Idempotent delete of a user by email. Non-fatal on 404/missing — the create
- * step will surface any remaining conflict loudly. Reuses the same delete-then-
- * create pattern as user-reset-password-demo.e2e.ts:74-94.
- */
 async function deleteExistingUser(
   apiContext: APIRequestContext,
   realmId: string,
@@ -202,24 +105,6 @@ async function deleteExistingUser(
   }
 }
 
-/**
- * Resolve any valid role id in the realm for the create-user payload.
- *
- * The backend create-user API (`POST /api/users`) requires a
- * non-empty `roleIds` array (validator: `length(min = 1)`, see
- * backend/api-admin/.../admin_users). These tests validate session revoke, not
- * role permissions, so ANY role in the realm satisfies the constraint.
- *
- * Resolution order:
- *  1. GET `/api/roles/{realmId}/define` (admin role-definitions list; flat
- *     `Vec<RoleResponse>` per backend/api-admin/src/role_definitions/list.rs:81).
- *     Prefer a role named `user` (the demo seed provisions one in both the
- *     `admin` realm and `realm-001` — see scripts/lib/demo_seed.py:1224/499),
- *     falling back to the first role in the list.
- *
- * @returns A role id string suitable for `roleIds: [roleId]`.
- * @throws When the list call fails or the realm has no roles at all.
- */
 async function resolveAnyRoleId(
   apiContext: APIRequestContext,
   realmId: string
@@ -247,18 +132,6 @@ async function resolveAnyRoleId(
   return (userRole ?? roles[0]).id
 }
 
-/**
- * Ensure the target user exists as a Normal, no-2FA user. Idempotent:
- * delete-then-create. Creates via the admin user API directly (status: 1 =
- * Normal, no TOTP) so the user can log in with password only.
- *
- * `roleIds` MUST be non-empty (backend create-user validator
- * `length(min = 1)`); a role id is resolved in-realm via {@link
- * resolveAnyRoleId}. The specific role is irrelevant to these session-revoke
- * tests — only the validator constraint must be satisfied.
- *
- * @returns The new user id.
- */
 async function ensureTargetUser(
   apiContext: APIRequestContext,
   realmId: string,
@@ -284,7 +157,7 @@ async function ensureTargetUser(
       `ensureTargetUser: create user failed (HTTP ${response.status()}): ${body}`
     )
   }
-  // Resolve the id via search (the create response shape varies across stacks;
+  // Resolve the id by list search (create response shape varies across stacks);
   // search-by-email is the stable path used elsewhere in the demo suite).
   const userId = await findUserIdByEmail(apiContext, realmId, email)
   if (!userId) {
@@ -295,16 +168,6 @@ async function ensureTargetUser(
   return userId
 }
 
-/**
- * Resolve a first-party, enabled client app UUID in the realm.
- *
- * The login API REQUIRES `client_id` (backend/api-auth/src/login.rs:46), and
- * it must be a first-party client app for password login. The demo env seeds
- * such a client app for the `admin` realm; if none exists, throw a clear error
- * rather than silently passing.
- *
- * @returns The client app UUID string.
- */
 async function resolveFirstPartyClientId(
   apiContext: APIRequestContext,
   realmId: string
@@ -351,22 +214,9 @@ export interface TargetUserSession {
   /** Bearer access token from BrowserTokenResponse.accessToken. */
   accessToken: string
   userId: string
-  /** First-party client app UUID used to log in. */
   clientAppId: string
 }
 
-/**
- * Provision the target user (idempotent delete-then-create) and resolve the
- * first-party client id. Runs BEFORE any login.
- *
- * ⚠️ Ordering constraint (verified against source): `delete_user` revokes ALL
- * of the user's token families (backend/domain/src/user/services/admin.rs
- * delete_user → revoke_user_families, admin.rs:885-897). Provisioning must
- * therefore run exactly ONCE per test, before the first login; every
- * additional session that must COEXIST with earlier ones is created via
- * {@link createAdditionalTargetUserSession} (login-only, no delete/re-create)
- * — otherwise provisioning the second session silently revokes the first.
- */
 async function provisionTargetUser(
   browser: Browser,
   realmId: string,
@@ -394,26 +244,6 @@ async function provisionTargetUser(
   }
 }
 
-/**
- * Log the (already provisioned) target user in from a fresh browser context,
- * creating a real token family, and capture the Bearer access token for later
- * 401/200 assertions.
- *
- * Each call creates a NEW token family — backend create_family only adds a
- * family and never revokes existing ones
- * (backend/infra/src/authentication/mod.rs:358-470) — so repeated calls for
- * the same user yield independent coexisting sessions.
- *
- * Contract notes (verified against source):
- *  - POST /api/auth/{realmId}/login requires `client_id`
- *    (backend/api-auth/src/login.rs:46) → a first-party client app is resolved
- *    first during provisioning.
- *  - The top-level (no-TOTP, no-OAuth) success response is `BrowserTokenResponse`
- *    with camelCase `accessToken` (backend/api-auth/src/browser_token.rs:11-19;
- *    login.rs:624 returns `BrowserTokenResponse` directly for that branch).
- *  - The caller must pass a NO-2FA Normal user; if `requires_totp` is true the
- *    seed user was mis-provisioned — throw with a clear message.
- */
 async function loginTargetUserSession(
   browser: Browser,
   realmId: string,
@@ -550,26 +380,6 @@ async function loginTargetUserSession(
   }
 }
 
-/**
- * Create the FIRST session for a target user: provision the user
- * (idempotent delete-then-create, via a one-shot admin Bearer context built
- * from `browser`), then log the user in from an isolated context.
- *
- * See {@link provisionTargetUser} for the delete-revokes-all-families
- * constraint: scenarios needing MULTIPLE coexisting sessions must call this
- * exactly once and use {@link createAdditionalTargetUserSession} for every
- * further login.
- *
- * @param adminPage  Admin-authenticated page. Retained only for call-site
- *                   stability; it is NOT used for any API call here. The admin
- *                   API helpers require a Bearer token this page does not expose
- *                   (the access token lives in SPA memory, see {@link
- *                   backendBaseUrl} note), so a fresh admin Bearer context is
- *                   built from `browser` instead. Logging the admin in on
- *                   `adminPage` would clobber the fixture session the caller
- *                   needs for subsequent UI steps (e.g. opening the sessions
- *                   dialog), so this helper deliberately avoids mutating it.
- */
 export async function createTargetUserSession(
   browser: Browser,
   realmId: string,
@@ -581,22 +391,6 @@ export async function createTargetUserSession(
   return loginTargetUserSession(browser, realmId, email, password, provisioning)
 }
 
-/**
- * Create an ADDITIONAL session for a user already provisioned via
- * {@link createTargetUserSession} — login-only, NO delete/re-create.
- *
- * Why this exists: provisioning deletes the user first, and `delete_user`
- * revokes ALL of the user's token families
- * (backend/domain/src/user/services/admin.rs:885-897). Calling
- * {@link createTargetUserSession} again for a second session would therefore
- * silently revoke the FIRST session's family (US-RA-020 S2/S3 were
- * structurally unable to pass that way). Provision once, then use this helper
- * for every further login.
- *
- * @param existing  Any session previously created for the SAME user; only its
- *                  `userId` and `clientAppId` are read (no admin API call is
- *                  made, so no other session can be disturbed).
- */
 export async function createAdditionalTargetUserSession(
   browser: Browser,
   realmId: string,
@@ -610,30 +404,6 @@ export async function createAdditionalTargetUserSession(
   })
 }
 
-/**
- * Assert that a protected call from the target context returns 401 (the
- * revoked token is judged "not logged in" on its next request — US-RA-020/021).
- *
- * Uses an explicit `Authorization: Bearer` header against the self-service
- * `GET /api/auth/status` endpoint. That route is mounted under
- * `token_router` with ONLY `inject_token_identity`
- * (`backend/api/src/application/http/server/mod.rs:617-622`) — it is NOT
- * first-party-gated and requires no admin permission, so the 200/401 verdict
- * depends purely on whether the Bearer is still valid. `authenticate_bearer`
- * (`backend/api-base/.../identity_middleware.rs:32-56`) runs before any
- * permission check: a revoked access token fails `lookup_access_token` → 401,
- * regardless of credential class. This is the architecture-neutral revoke
- * probe — using the admin `/api/users/{realmId}/{userId}/sessions` endpoint
- * here would instead yield 403 for the target user's CustomUserUi token (first-
- * party credential required, `mod.rs:660-663`), masking the revoke signal.
- *
- * `realmId` is retained in the signature only to keep call sites stable and to
- * label the owning realm in failure messages; `/api/auth/status` takes no path
- * parameter.
- *
- * A short retry is used because revoke is immediate but the Redis DEL +
- * middleware round-trip may need one tick.
- */
 export async function assertContextUnauthorized(
   t: TargetUserSession,
   realmId: string
@@ -657,12 +427,6 @@ export async function assertContextUnauthorized(
     .toBe(401)
 }
 
-/**
- * Assert that a protected call from the target context returns 200 (still
- * authorized). Mirror of `assertContextUnauthorized` for the cross-session
- * isolation proof in scenario 2: the un-revoked sibling session must still be
- * able to access the system (US-RA-020 S2 "其他活跃会话不受影响，可继续访问").
- */
 async function assertContextAuthorized(
   t: TargetUserSession,
   realmId: string
@@ -688,22 +452,8 @@ async function assertContextAuthorized(
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
-/**
- * Track target-user sessions created during a test so afterEach can close
- * their contexts and delete the target users. Each test resets this.
- */
 const createdSessions: TargetUserSession[] = []
 
-/**
- * Close every tracked target context and delete the dedicated target users
- * (admin realm + realm1) via a fresh admin Bearer context, then run the shared
- * cleanup. All non-fatal.
- *
- * `adminPage` (the fixture's UI page) is NOT used for the deletes: the user-API
- * DELETE is gated on `Authorization: Bearer`, which `adminPage.request.*` cannot
- * supply (token is SPA in-memory only — see {@link backendBaseUrl} note). A
- * one-shot admin Bearer context is built from `browser` instead.
- */
 async function cleanupSessionsAndUsers(
   browser: Browser,
   adminUsersPage: { page: Page }
@@ -745,7 +495,6 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
     page,
     browser,
   }) => {
-    // Given: plant ≥1 real session for the target user.
     await test.step('Given a target user has an active session', async () => {
       const session = await createTargetUserSession(
         browser,
@@ -757,16 +506,15 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
       createdSessions.push(session)
     })
 
-    // When: admin opens the sessions dialog for that user.
     await test.step('When admin opens the sessions dialog', async () => {
       await usersPage.clickManageSessions(SESSIONS_USER_EMAIL)
       await usersPage.expectSessionsDialogOpen()
     })
 
-    // Then: the dialog shows at least one active session row (persistent
+    // The dialog shows at least one active session row (persistent
     // state — row count, not a toast).
     await test.step('Then the dialog lists the active session(s)', async () => {
-      // Retry-based: the dialog renders its shell immediately but rows appear
+      // The dialog renders its shell immediately but rows appear
       // only after the sessions useQuery resolves (loading Skeleton first,
       // user-sessions-dialog.tsx:70-95). A bare `.count()` is instantaneous
       // and reads 0 during that window even though the API already returned
@@ -786,9 +534,8 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
     page,
     browser,
   }) => {
-    // Given: plant TWO sessions (two token families, two contexts).
     await test.step('Given the target user has two active sessions', async () => {
-      // Provision ONCE, then add the second session via the login-only
+      // Provision the target user ONCE, then add the second session via the login-only
       // helper: provisioning again would delete+re-create the user, and
       // delete_user revokes ALL families — killing sessionA before the test
       // even reaches the revoke step (see createAdditionalTargetUserSession).
@@ -814,14 +561,12 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
       await assertContextAuthorized(sessionB, ADMIN_REALM)
     })
 
-    // When: revoke exactly one session (row index 0).
     await test.step('When admin revokes one session', async () => {
       await usersPage.clickManageSessions(SESSIONS_USER_EMAIL)
       await usersPage.expectSessionsDialogOpen()
       await usersPage.revokeSessionByIndex(0)
     })
 
-    // Then: the revoked session's token is 401, the other is still 200.
     // Persistent state assertion (HTTP status), not a toast.
     await test.step('Then only the revoked session is invalidated', async () => {
       // Row order is NON-DETERMINISTIC: the sessions list preserves the
@@ -869,7 +614,7 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
     page,
     browser,
   }) => {
-    // Given: plant two sessions. Provision once, then login-only for the
+    // The target user needs at least two sessions. Provision once, then login-only for the
     // second (provisioning again would delete+re-create the user and revoke
     // sessionA's family — see createAdditionalTargetUserSession).
     let sessionA!: TargetUserSession
@@ -893,21 +638,18 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
       createdSessions.push(sessionB)
     })
 
-    // When: revoke all.
     await test.step('When admin revokes all sessions', async () => {
       await usersPage.clickManageSessions(SESSIONS_USER_EMAIL)
       await usersPage.expectSessionsDialogOpen()
       await usersPage.revokeAllSessions()
     })
 
-    // Then: every session is 401, the dialog is now empty (revoke-all button
-    // absent — persistent empty-state proxy, NOT a toast), and the user can
-    // still log in again (account state unchanged).
+    // After revoke-all the dialog is empty (revoke-all button absent — persistent
+    // empty-state proxy, NOT a toast), and the user can still log in again (account state unchanged).
     await test.step('Then all sessions are invalidated and the user can re-login', async () => {
       await assertContextUnauthorized(sessionA, ADMIN_REALM)
       await assertContextUnauthorized(sessionB, ADMIN_REALM)
 
-      // Reopen the dialog and assert the empty state via button absence.
       await usersPage.closeSessionsDialog()
       await usersPage.clickManageSessions(SESSIONS_USER_EMAIL)
       await usersPage.expectSessionsDialogOpen()
@@ -934,7 +676,7 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
     page,
     browser,
   }) => {
-    // Given: a realm1 admin and a realm1 target user with an active realm1
+    // Setup: a realm1 admin and a realm1 target user with an active realm1
     // session. The `realmAdminPage` fixture logs in as realm1-admin@test.com.
     await test.step('Given a realm1 user has an active realm1 session', async () => {
       const realm1Session = await createTargetUserSession(
@@ -947,7 +689,6 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
       createdSessions.push(realm1Session)
     })
 
-    // When: the realm1 admin opens the sessions dialog for the realm1 user.
     await test.step('When realm1 admin views the realm1 user sessions', async () => {
       await realmAdminPage.clickManageSessions(SESSIONS_USER_EMAIL)
       await realmAdminPage.expectSessionsDialogOpen()
@@ -970,7 +711,7 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
     // cross-realm — but the demo asserts the data boundary directly).
     await test.step('Then the admin-realm user is not visible in realm1', async () => {
       await realmAdminPage.closeSessionsDialog()
-      // Search the realm1 table for the admin-realm target user email. The
+      // The search covers the realm1 table for the admin-realm target user email. The
       // dedicated admin-realm user may or may not exist; the point is that
       // searching realm1 by this email yields no matching row.
       await realmAdminPage.searchUsers(SESSIONS_USER_EMAIL)
@@ -997,28 +738,11 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
     })
   })
 
-  /**
-   * GAP + justification (US-RA-020 scenario 5, negative branch):
-   * There is no seed view-only (`users.view` without `users.manage`) account,
-   * and creating one via the UI requires role/permission-assignment
-   * infrastructure outside this slot's scope. We do NOT invent a seed account.
-   *
-   * This test covers the POSITIVE branch only: with the `usersPage` fixture
-   * (`admin@cas.com` has `users.manage`), the sessions entry button IS rendered
-   * for the target row. This proves the button is gated on `canManage` by
-   * source:
-   *   - user-table.tsx:127 `{onManageSessions && (...)}`
-   *   - manage/users.tsx:177 `onManageSessions={canManage ? handleManageSessions : undefined}`
-   *
-   * The NEGATIVE branch (no-manage → button absent) is DEFERRED to backend:
-   * BE-A01 already validated the 403 paths via scenario tests.
-   */
   test('[US-RA-020 S5] permission-gating of the sessions entry (positive branch)', async ({
     usersPage,
     page,
     browser,
   }) => {
-    // Given: the admin (has users.manage) and a target user exists.
     await test.step('Given a target user exists', async () => {
       const session = await createTargetUserSession(
         browser,
@@ -1030,7 +754,6 @@ test.describe('[US-RA-020] Realm Admin manages user sessions', () => {
       createdSessions.push(session)
     })
 
-    // Then: the sessions entry button IS rendered for the target row
     // (proves `canManage` gating on the positive branch).
     await test.step('Then the sessions entry button is visible (canManage=true)', async () => {
       // The fixture loaded this table before the API-side user create; reload

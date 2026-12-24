@@ -1,10 +1,6 @@
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
 use axum::{
@@ -47,10 +43,7 @@ use crate::mailflow;
 pub struct LoginRequestPayload {
     #[validate(length(min = 1, max = 36))]
     pub client_id: String,
-    // Bound the identifier: it is interpolated into Redis rate-limit keys
-    // (`rl:login:identifier:{...}`) and audit rows, so an unbounded value is
-    // a memory/keyspace DoS vector. Caps mirror RegisterRequest (an identifier
-    // longer than the register caps can never match an account).
+    // Feeds rate-limit keys and audit rows; caps mirror RegisterRequest (a longer identifier can never match).
     #[validate(length(min = 1, max = 36))]
     pub username: Option<String>, // Optional username login
     #[validate(length(min = 3, max = 254))]
@@ -87,30 +80,22 @@ pub struct LoginResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub redirect_to: Option<String>,
-    // Consent gate: mirrors `requires_totp` as a 200 flag — NO new
-    // status code. Present only when credentials+TOTP passed but the user's
-    // recorded consent is stale vs. the current effective agreement versions.
-    // When `Some(true)`, `agreements` carries the current effective summaries
-    // and NO session is issued. The front-end asks the user to accept those
-    // versions, then re-submits login with request `agreements`; the handler
-    // records re-consent after credentials/TOTP pass and before session issue.
-    // Absent (None) on every other branch → no frontend breakage.
+    // Consent gate: mirrors `requires_totp` as a 200 flag, no new status code. `Some(true)`
+    // carries current agreement summaries in `agreements` and issues NO session; the front-end
+    // re-submits login with `agreements`. Absent on every other branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub consent_required: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub agreements: Option<Vec<herald_core::domain::legal::LegalAgreementSummary>>,
-    /// Present only on a consent gate. The family is limited to
-    /// ProfileRead/DeleteAccount/Logout and cannot access application data.
+    /// Present only on a consent gate; the family is limited to ProfileRead/DeleteAccount/Logout.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub restricted_session: Option<BrowserTokenResponse>,
 }
 
-/// OAuth hand-off fields must arrive as a complete set: a client id without
-/// its redirect/state pair cannot round-trip through the authorize flow.
-/// Shared by every login entrance that accepts these fields.
+/// OAuth hand-off fields must arrive as a complete set; shared by every login entrance accepting them.
 pub(crate) fn ensure_oauth_redirect_fields(
     oauth_client_id: Option<&str>,
     redirect_uri: Option<&str>,
@@ -150,10 +135,7 @@ pub(crate) fn ensure_oauth_redirect_fields(
   )
 )]
 #[tracing::instrument(
-    // Governance: payload carries password (credential),
-    // turnstile_token, oauth state, email/username (PII); realm_id is
-    // conservatively skipped. state holds session/redis handles; headers may
-    // carry cookies. Only the low-cardinality operation type is recorded.
+    // Payload carries credentials/PII; only low-cardinality fields are recorded.
     skip(state, headers, payload, realm_id, ip),
     fields(db.system = "postgres", db.operation = "login")
 )]
@@ -166,7 +148,6 @@ pub async fn login(
 ) -> Result<impl IntoResponse, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // Custom validation: ensure at least username or email is provided
     if payload.email.is_none() && payload.username.is_none() {
         return Err(ApiError::bad_request(
             "Either username or email must be provided".to_string(),
@@ -179,15 +160,11 @@ pub async fn login(
         payload.state.as_deref(),
     )?;
 
-    // Normalize if it's an email
     let normalized_email = payload.email.as_ref().map(|e| normalize_email(e));
     let normalized_username = payload.username.clone();
 
-    // Phone-identifier transport: with the switch on and
-    // no email, the username is also tried as a phone (E.164); the raw username
-    // stays the fallback so pure-numeric usernames keep their exact-match path.
-    // A settings READ failure degrades to "switch off" — the phone branch must
-    // not take the username entrance down with a realm_config hiccup.
+    // With the switch on and no email, the username is also tried as a phone (E.164); the raw
+    // username stays the fallback. A settings READ failure degrades to "switch off".
     let phone_identifier = if normalized_email.is_none() && normalized_username.is_some() {
         let settings = match load_phone_login_settings(&state, &realm_id).await {
             Ok(settings) => settings,
@@ -217,16 +194,13 @@ pub async fn login(
         "Login attempt"
     );
 
-    // Resolve the Client App before Turnstile so the human-verification check
-    // can read the Client App's Turnstile configuration (D-PROTECT-01).
+    // Client App resolved before Turnstile so its Turnstile config is readable (D-PROTECT-01).
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
 
-    // turnstile 校验（按 Client App 配置，D-PROTECT-01）
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // ip + identifier 限流
     rate_limit_hit(
         &state,
         format!("rl:login:ip:{ip}"),
@@ -235,10 +209,8 @@ pub async fn login(
     )
     .await?;
 
-    // Rate limit by identifier, normalized (lowercased email / E.164 phone /
-    // raw username) — one bucket per provided identifier: the lookup below ORs
-    // all of them, so limiting only the first would let a throwaway email
-    // shield a victim-username brute force.
+    // Rate limit every identifier (normalized): the lookup below ORs them, so limiting only the
+    // first would let a throwaway email shield a victim-username brute force.
     for identifier in [&normalized_email, &phone_identifier, &normalized_username]
         .into_iter()
         .flatten()
@@ -252,7 +224,6 @@ pub async fn login(
         .await?;
     }
 
-    // Create login request for service
     let login_request = DomainLoginRequest {
         realm_id: realm_id.clone(),
         email: normalized_email.clone(),
@@ -261,7 +232,6 @@ pub async fn login(
         password: payload.password,
     };
 
-    // Call UserService for authentication
     let user = match state.service.user_service().login(login_request).await {
         Ok(u) => u,
         Err(e) => {
@@ -271,8 +241,7 @@ pub async fn login(
                 "Login failed"
             );
 
-            // Phone identifiers are PII: only the masked form goes into the
-            // audit trail (same policy as sms_otp::record_login_failure).
+            // Phone identifiers are PII: only the masked form goes into the audit trail.
             let actor_id = if let Some(e164) = phone_identifier.as_deref() {
                 mask_phone(e164).unwrap_or_else(|| "****".to_string())
             } else {
@@ -332,7 +301,6 @@ pub async fn login(
         "Password authentication successful"
     );
 
-    // Check if user has TOTP enabled
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let totp_config = totp_repo.get_config_by_user_id(user.id).await?;
     let has_totp = totp_config
@@ -340,17 +308,9 @@ pub async fn login(
         .map(|config| config.enabled)
         .unwrap_or(false);
 
-    // Check if user has passkeys registered for second-factor login.
-    //
-    // This passkey lookup is a best-effort probe to decide whether passkey is
-    // *one of several* optional second factors (credentials →
-    // TOTP → consent → session). Configuration failures (RP env vars unset,
-    // lookup outage) are tolerated so a password-only login never depends on
-    // global passkey RP config; caller-input failures (a crafted Origin
-    // header) fail CLOSED through the realm-wide credential check — the
-    // second-factor decision must not follow an attacker-chosen header.
-    // See `login_second_factor_has_passkey` for the contract shared
-    // with the LDAP and email-OTP entrances.
+    // Best-effort probe whether passkey is one of several optional second factors. Config failures
+    // are tolerated (password-only login never depends on global passkey RP config); caller-input
+    // failures (crafted Origin) fail CLOSED via the realm-wide credential check.
     let has_passkey = crate::passkey_rp::login_second_factor_has_passkey(
         &state,
         &user.realm_id,
@@ -368,7 +328,6 @@ pub async fn login(
         second_factors.push("passkey");
     }
 
-    // If a second factor is available, create temp session and require verification
     if !second_factors.is_empty() {
         tracing::debug!(
             user_id = %user.id,
@@ -376,11 +335,9 @@ pub async fn login(
             "User has second factor enabled, requiring verification"
         );
 
-        // Generate temp token
         let temp_token = format!("totp_login_{}", Uuid::now_v7());
         let temp_key = format!("totp:temp:{}", temp_token);
 
-        // Build temp session data, preserving OAuth context if present
         let mut temp_session_data = serde_json::json!({
             "user_id": user.id,
             "realm_id": realm_id,
@@ -405,8 +362,7 @@ pub async fn login(
             .await
             .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
 
-        // Return temp token instead of creating session. Consent is checked
-        // after the second factor succeeds in verify_totp.rs.
+        // No session yet; consent is checked after the second factor succeeds.
         return Ok(Json(LoginResponse {
             message: "ok".to_string(),
             user_id: user.id,
@@ -436,19 +392,8 @@ pub async fn login(
         "Login successful (no TOTP)"
     );
 
-    // Order: credentials → TOTP → consent → session. We
-    // only reach here after credentials AND TOTP have passed, so it is safe to
-    // evaluate consent now. `consent_status` resolves each type's current
-    // effective version and compares to the user's recorded consent; any item
-    // with `needs_reconsent` (or a missing type) means consent is stale.
-    //
-    // Stale → HTTP 200 + consent_required=true + current effective summaries,
-    // NO session issued (mirrors `requires_totp`). The front-end routes to
-    // re-consent and re-submits login with request `agreements`; this handler
-    // records Reconsent once credentials/TOTP have passed.
-    //
-    // Current → fall through to the existing OAuth/session issuance without
-    // recording another consent event.
+    // Order: credentials → TOTP → consent → session; stale consent answers 200 consent_required
+    // with current summaries and NO session (mirrors `requires_totp`).
     {
         if let Some(summaries) = crate::consent_gate::evaluate_login_consent_gate(
             &state,
@@ -484,12 +429,10 @@ pub async fn login(
             .into_response());
         }
     }
-    // Determine OAuth flow presence before any session creation
     let is_oauth_flow = payload.oauth_client_id.is_some()
         && payload.redirect_uri.is_some()
         && payload.state.is_some();
 
-    // OAuth flow: validate Redis state, generate authorization code, return JSON redirect
     if is_oauth_flow {
         let oauth_client_id = payload.oauth_client_id.as_deref().ok_or_else(|| {
             ApiError::bad_request("oauth_client_id is required for OAuth flow".to_string())
@@ -502,7 +445,7 @@ pub async fn login(
             .as_deref()
             .ok_or_else(|| ApiError::bad_request("state is required for OAuth flow".to_string()))?;
 
-        // Validate Redis state (atomic GET+DELETE for one-time use)
+        // Atomic GET+DEL: one-time use.
         let state_key = format!("oauth:state:{}", state_param);
         let state_json: Option<String> = state
             .cache
@@ -526,7 +469,6 @@ pub async fn login(
             ApiError::internal("Internal server error".to_string())
         })?;
 
-        // Validate that Redis state fields match the request payload
         let stored_client_id = state_data["client_id"].as_str().unwrap_or("");
         let stored_realm_id = state_data["realm_id"].as_str().unwrap_or("");
         let stored_redirect_uri = state_data["redirect_uri"].as_str().unwrap_or("");
@@ -547,20 +489,16 @@ pub async fn login(
             ));
         }
 
-        // The authorize endpoint checked the client when the flow started;
-        // the pending state can outlive a disable, so re-check at login
-        // completion before any code is minted.
+        // Pending state can outlive a client disable; re-check before minting any code.
         crate::oauth_oidc::ensure_mcp_client_still_enabled(&state, &realm_id, oauth_client_id)
             .await?;
 
-        // Generate authorization code
         let auth_code = format!("ac_{}", Uuid::now_v7());
         let code_challenge = state_data["code_challenge"]
             .as_str()
             .unwrap_or("")
             .to_string();
 
-        // Store authorization code in Redis
         let code_key = format!("oauth:code:{}", auth_code);
         let code_value = crate::oauth_oidc::build_oauth_code_record_from_state(
             &code_challenge,
@@ -581,7 +519,6 @@ pub async fn login(
             .await
             .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
 
-        // Record login success audit event
         if let Err(audit_err) = state
             .audit_event_repository
             .create(NewAuditEvent {
@@ -639,7 +576,6 @@ pub async fn login(
         .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
         .await?;
 
-    // Record login success audit event
     if let Err(audit_err) = state
         .audit_event_repository
         .create(NewAuditEvent {
@@ -669,18 +605,9 @@ pub async fn login(
     Ok(Json(BrowserTokenResponse::from(tokens)).into_response())
 }
 
-// Governance tests.
-//
-// Covers: `login` (login.rs) and `register` (register.rs) instrument
-// skip correctness.
-//
-// WHY: the login/register handlers take `payload` (carries password,
-// turnstile_token, email/username) and `headers` (may carry cookies). If the
-// `#[instrument]` macro ever stops skipping those, the credential/PII leaks
-// into a span field and is exported off-process. This source-scan is the
-// baseline governance assertion — anchored per function to the
-// immediately-preceding `#[tracing::instrument(...)]`, so it cannot match a
-// `skip(...)` in a comment/string/other function.
+// Governance: if #[instrument] ever stops skipping `payload`/`headers`, credentials/PII would be
+// exported off-process in span fields. The source-scan is anchored per function to the
+// immediately-preceding #[tracing::instrument(...)] so it cannot match elsewhere.
 #[cfg(test)]
 mod instrument_skip_tests {
     const LOGIN_SRC: &str = include_str!("login.rs");
@@ -695,10 +622,8 @@ mod instrument_skip_tests {
             .rfind("#[tracing::instrument(")
             .unwrap_or_else(|| panic!("no #[tracing::instrument( preceding fn {fn_name}"));
         let body_start = attr_start + "#[tracing::instrument(".len();
-        // Find the attribute close: the first line at/after body_start whose
-        // trimmed content is exactly `)]`. This handles indented closes (e.g.
-        // inside an `impl` block) and ignores inline `))]` sequences such as
-        // `#[validate(length(...))]` that appear on struct fields.
+        // Close = first line whose trimmed content is exactly `)]`; ignores inline `))]`
+        // sequences (e.g. `#[validate(length(...))]` on struct fields).
         let tail = &src[body_start..];
         let mut consumed = 0usize;
         for line in tail.lines() {
@@ -749,8 +674,7 @@ mod instrument_skip_tests {
 
     #[test]
     fn auth_sources_do_not_log_authorization_codes_or_plaintext_identifiers() {
-        // WHY: authorization codes are bearer credentials and login
-        // identifiers are PII; debug logging must not become a secret export.
+        // Authorization codes are bearer credentials and identifiers are PII; logging must not export them.
         let auth_code_field = ["auth_code", " = %auth_code"].concat();
         let login_email_field = ["email", " = ?normalized_email"].concat();
         let login_username_field = ["username", " = ?normalized_username"].concat();

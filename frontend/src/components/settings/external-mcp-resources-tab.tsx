@@ -28,14 +28,12 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
   const [editTarget, setEditTarget] = useState<ExternalMcpResourceItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ExternalMcpResourceItem | null>(null)
 
-  // Both locks are per-row sets: a blanket clear or a single-slot refactor
-  // would re-enable another row's switch while its own PUT is still flying
-  // or unconfirmed, inviting a second stale-snapshot submission.
+  // Per-row lock sets: a blanket clear would re-enable another row's switch while its
+  // own PUT is still unconfirmed, inviting a second stale-snapshot submission.
   const [statusErrorIds, setStatusErrorIds] = useState<string[]>([])
   const [togglingIds, setTogglingIds] = useState<string[]>([])
 
-  // A successful list fetch is authoritative: stale unconfirmed locks must
-  // not outlive it.
+  // A successful list fetch is authoritative: stale unconfirmed locks must not outlive it.
   useEffect(() => {
     setStatusErrorIds((previous) => (previous.length === 0 ? previous : []))
   }, [data])
@@ -53,8 +51,7 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
   })
 
   const { mutate: toggleMutate } = useFormMutation({
-    // The URI is immutable, so a toggle resubmits the row's full
-    // mutable-field set with the flipped enabled flag.
+    // URI is immutable: a toggle resubmits the row's full mutable-field set with flipped enabled.
     mutationFn: async (item: ExternalMcpResourceItem) => {
       const response = await updateExternalMcpResource({
         path: { resourceId: item.id },
@@ -77,8 +74,7 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
     invalidateQueries: [listKey],
   })
 
-  // A failed toggle may still have persisted server-side, so recovery must
-  // re-fetch the real state instead of trusting the pre-toggle row.
+  // A failed toggle may still have persisted server-side; re-fetch real state, don't trust the row.
   const refetchRealStatus = async (item: ExternalMcpResourceItem) => {
     try {
       const result = await refetch()
@@ -102,8 +98,7 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
     }
   }
 
-  // Rebuilt per render: cells read live toggle state, so a memo would
-  // invalidate on every interaction anyway and only hide stale closures.
+  // Not memoized: cells read live toggle state, so a memo would invalidate on every interaction.
   const columns: ColumnDef<ExternalMcpResourceItem>[] = [
     {
       id: 'displayName',
@@ -147,8 +142,7 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
       header: m['settings.external_mcp.column_status'](),
       cell: ({ row }) => {
         const statusUnconfirmed = statusErrorIds.includes(row.original.id)
-        // Serialize per row, not the whole table: an in-flight toggle must
-        // not block an urgent disable of an unrelated row.
+        // Per-row serialization: an in-flight toggle must not block disabling an unrelated row.
         const thisRowToggling = togglingIds.includes(row.original.id)
         return (
           <div className="flex flex-col gap-1">
@@ -173,8 +167,7 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
                   : m['settings.external_mcp.status_disabled']()}
               </Badge>
             </div>
-            {/* Every row carries the hint: the disable blast radius is
-                  uniform here, unlike client-apps' single built-in row. */}
+            {/* Every row carries the hint: the disable blast radius is uniform here. */}
             <p
               className="max-w-xs whitespace-normal text-xs text-muted-foreground"
               data-testid="external-mcp-disable-hint"
@@ -205,9 +198,8 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
       id: 'actions',
       header: m['settings.external_mcp.column_actions'](),
       cell: ({ row }) => {
-        // The unconfirmed lock covers the edit entry too: its PUT carries
-        // `enabled` seeded from this untrusted row, so editing could
-        // silently re-enable a resource the admin just disabled.
+        // The unconfirmed lock covers edit entry too: the edit PUT carries `enabled` seeded
+        // from this untrusted row and could silently re-enable a just-disabled resource.
         const editLocked = statusErrorIds.includes(row.original.id)
         return (
           <div className="flex items-center gap-2">
@@ -268,9 +260,8 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
         columns={columns}
         data={items}
         isLoading={isLoading}
-        // List-level error only when nothing is renderable: a failed
-        // post-toggle refetch keeps the table so the row can show its
-        // inline unconfirmed/retry recovery instead of an error panel.
+        // List-level error only when nothing is renderable: a failed post-toggle refetch
+        // keeps the table so rows show inline unconfirmed/retry recovery.
         error={data === undefined ? error : undefined}
         emptyMessage={m['settings.external_mcp.empty_list']()}
         data-testid="external-mcp-resources-list"
@@ -298,9 +289,7 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
         })}
         onConfirm={() => {
           if (deleteTarget)
-            // React Query v5 rethrows after onError; catch so the failed
-            // delete doesn't leak an unhandled rejection (onError already
-            // toasts).
+            // React Query v5 rethrows after onError; catch avoids an unhandled rejection.
             void deleteMutate(deleteTarget)
               .then(() => setDeleteTarget(null))
               .catch(() => {})

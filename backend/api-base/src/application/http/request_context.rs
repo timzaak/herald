@@ -4,8 +4,7 @@ tokio::task_local! {
     pub(crate) static REQUEST_ID: String;
 }
 
-/// Makes the request correlation id available while handlers build API errors.
-/// `SetRequestIdLayer` must run before this middleware.
+/// Makes the request correlation id available for API errors; `SetRequestIdLayer` must run before this.
 pub async fn bind_request_id(request: Request, next: Next) -> Response {
     let request_id = request
         .headers()

@@ -57,7 +57,6 @@ pub async fn list_api_keys(
     };
 
     let items: Vec<ApiKeyListItem> = {
-        // Batch load role summaries for the page's API key IDs
         let api_key_ids: Vec<String> = api_keys.iter().map(|k| k.id.clone()).collect();
         let role_summaries = if api_key_ids.is_empty() {
             Vec::new()

@@ -56,12 +56,8 @@ function CountdownTimer({
   )
 }
 
-/**
- * JSAPI (in-WeChat) pending state: invokes WeChat's built-in payment sheet
- * via WeixinJSBridge. The bridge result is user feedback only — the attempt
- * stays Pending until the server-side callback confirms the outcome, so
- * polling continues regardless of the bridge result.
- */
+// JSAPI (in-WeChat) pending state via WeixinJSBridge. The bridge result is user
+// feedback only: the attempt stays Pending until the server-side callback confirms.
 function WechatJsapiPayment({ params }: { params: WechatJsapiParams }) {
   const [invokeState, setInvokeState] = useState<'idle' | 'invoking' | WechatJsapiInvokeResult>(
     'idle'

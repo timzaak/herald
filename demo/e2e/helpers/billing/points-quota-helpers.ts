@@ -1,11 +1,4 @@
-/**
- * Points Quota Demo Helpers
- *
- * User stories covered:
- * - US-PU-010: 滚动窗口额度与充值余额的可用性体验
- * - US-PO-009: 配置多时间窗滚动配额
- * - US-FU-005: 免费周期积分改为滚动窗口配额
- */
+// US-PU-010 / US-PO-009 / US-FU-005
 
 import { Page, expect, type APIRequestContext, type Locator } from '@playwright/test'
 import { SELECTORS } from '../../selectors'
@@ -29,11 +22,6 @@ export interface ConsumePointsResult {
   body: unknown
 }
 
-/**
- * Clear all rows in a `MultiWindowQuotaEditor`.
- *
- * Repeatedly clicks the first delete button until no data rows remain.
- */
 export async function clearQuotaEditorRows(
   page: Page,
   prefix: string,
@@ -55,12 +43,7 @@ export async function clearQuotaEditorRows(
   }
 }
 
-/**
- * Fill a `MultiWindowQuotaEditor` with the supplied window configuration.
- *
- * The editor is normalized to `seconds` before each length input is filled,
- * avoiding surprises from the component's display-unit derivation.
- */
+// Editor is normalized to seconds before each fill, avoiding display-unit derivation surprises.
 export async function fillQuotaEditorRows(
   page: Page,
   prefix: string,
@@ -92,7 +75,6 @@ export async function fillQuotaEditorRows(
     await expect(unitTrigger).toBeVisible()
     await expect(limitInput).toBeVisible()
 
-    // Normalize to seconds so callers can pass raw windowSeconds.
     await unitTrigger.click()
     await page.getByRole('option', { name: 'seconds' }).click()
 
@@ -101,21 +83,8 @@ export async function fillQuotaEditorRows(
   }
 }
 
-/**
- * Create (or overwrite) multi-window quota configuration on an entitlement
- * mapping by driving the NEW `PointDistributionRuleEditor` flow.
- *
- * The entitlement-mappings refactor removed the per-price "Advanced"
- * collapsible + bare `MultiWindowQuotaEditor`. The detail panel now embeds a
- * `PointDistributionRuleEditor` directly inside each `PriceEditRow`; a rule's
- * grant-mode select (`point-rule-mode`) switches between `fixed` and `quota`,
- * and only `quota` mode reveals an embedded `MultiWindowQuotaEditor` whose
- * testid prefix is `point-rule-quota-${key}` (key = `rule.id ?? 'new-${index}'`).
- *
- * Flow: open the product detail panel, add a fresh rule on the FIRST price
- * row's editor (so we own its key), target the seeded `primary-pool` bucket,
- * switch the rule to quota mode, then fill the embedded quota editor and save.
- */
+// Detail panel embeds a PointDistributionRuleEditor per price row; the grant-mode select switches fixed/quota and
+// quota mode reveals an embedded MultiWindowQuotaEditor with prefix point-rule-quota-${key} (rule.id ?? new-${index}).
 export async function createEntitlementMappingWithQuotaWindows(
   page: Page,
   realmId: string,
@@ -133,17 +102,12 @@ export async function createEntitlementMappingWithQuotaWindows(
   await productRow.click()
   await expect(page.locator(SELECTORS.multiPriceMapping.mappingDetailPanel)).toBeVisible()
 
-  // Scope to the FIRST price-edit-row's PointDistributionRuleEditor. A product
-  // may carry multiple prices, each with its own editor + add/bucket/mode
-  // controls, so unscoped lookups would be ambiguous.
+  // Scope to the FIRST price row's editor — unscoped lookups are ambiguous when a product has multiple prices.
   const priceRow = page.locator('[data-testid^="price-edit-row-"]').first()
   await expect(priceRow).toBeVisible()
 
-  // Add a brand-new rule so we own its key. The editor assigns unsaved rules
-  // the React `key` `new-${index}` (index = array position); a freshly-added
-  // rule is appended, so its index === the pre-add rule count. NOTE the card
-  // testid uses the bare index (`point-rule-${index}`), while per-rule child
-  // testids and the embedded quota-editor prefix use the `new-${index}` key.
+  // Unsaved rules get the React key new-${index} (index === pre-add rule count); NOTE the card testid uses the
+    // bare index while child testids and the quota-editor prefix use the new-${index} key.
   const ruleList = priceRow.locator('[data-testid="point-rule-list"]')
   await expect(ruleList).toBeVisible()
   const ruleCountBefore = await ruleList.locator(':scope > div').count()
@@ -155,24 +119,16 @@ export async function createEntitlementMappingWithQuotaWindows(
   await expect(newRuleCard).toBeVisible()
   const ruleKey = `new-${ruleCountBefore}`
 
-  // Target the seeded primary pool. The demo seed (`scripts/lib/demo_seed.py`)
-  // creates the bucket with name "Primary Pool" (key `primary-pool`); the
-  // select option text is the bucket `name`, so match it case-insensitively.
+  // Select option text is the bucket NAME ("Primary Pool"); match case-insensitively.
   await newRuleCard.locator('[data-testid="point-rule-bucket"]').click()
   await page.getByRole('option', { name: /primary pool/i }).click()
 
-  // Switch grant-mode to quota. The mode select lists `fixed` first and
-  // `quota` second (only rendered when allowQuota — true for non-one-time
-  // prices). To avoid localization coupling we pick by ORDER: the second
-  // option in the open list is `quota`.
+  // Pick quota by ORDER (second option in the open list) to avoid localization coupling.
   await newRuleCard.locator('[data-testid="point-rule-mode"]').click()
   const quotaOption = page.locator('[role="option"]').nth(1)
   await expect(quotaOption).toBeVisible()
   await quotaOption.click()
 
-  // The embedded MultiWindowQuotaEditor is now visible. Its testid prefix is
-  // `point-rule-quota-${key}` (the React key, not the card index). Reuse the
-  // unchanged clear/fill helpers with this prefix.
   const prefix = `point-rule-quota-${ruleKey}`
   await expect(page.locator(SELECTORS.pointsQuotaEditor.editor(prefix))).toBeVisible()
 
@@ -183,12 +139,6 @@ export async function createEntitlementMappingWithQuotaWindows(
   await page.waitForLoadState('networkidle')
 }
 
-/**
- * Consume points through the external API.
- *
- * Thin wrapper around `makeExtApiRequest` for
- * `POST /api/ext/points/{realmId}/consume`.
- */
 export async function consumePointsViaExtApi(
   apiKey: string,
   realmId: string,
@@ -204,7 +154,6 @@ export async function consumePointsViaExtApi(
   return { status, body: responseBody }
 }
 
-/** Register a new user and assert the realm-default quota windows render. */
 export async function registerNewUserWithRealmDefaultQuota(
   page: Page,
   realmId: string,
@@ -225,8 +174,6 @@ export async function registerNewUserWithRealmDefaultQuota(
     page.locator(SELECTORS.pointsUsageDashboard.page),
   ).toBeVisible({ timeout: 15000 })
 
-  // Assert at least one window row exists for each configured window without
-  // requiring callers to know the bucket UUID up front.
   const windowRows = page.locator('[data-testid^="points-window-row-"]')
   await expect(windowRows).toHaveCount(2)
 }
@@ -239,11 +186,6 @@ export function getWindowRow(
   return page.locator(SELECTORS.pointsUsageDashboard.windowRow(bucketId, winKey))
 }
 
-/**
- * Read the "remaining" value from a window row.
- *
- * The row renders `remaining / limit · used`; this returns the first integer.
- */
 export async function getWindowRemaining(
   page: Page,
   bucketId: string,
@@ -256,11 +198,7 @@ export async function getWindowRemaining(
   return parseAmount(match?.[1])
 }
 
-/**
- * Read the resets-in copy from a window row.
- *
- * The dedicated testid is not emitted; the copy is the last text span inside the row.
- */
+// No dedicated testid is emitted; the copy is the last text span inside the row.
 export async function getWindowResetsIn(
   page: Page,
   bucketId: string,
@@ -275,11 +213,7 @@ export async function getWindowResetsIn(
   return text.trim()
 }
 
-/**
- * Resolve the backend base URL for direct wallets-API calls. The frontend
- * proxies through `:3000`, but the API lives on `:8080`; mirrors the other
- * helpers that read backend state out-of-band.
- */
+// Frontend proxies :3000; the API lives on :8080 (out-of-band reads).
 function walletsApiBaseUrl(): string {
   return (
     process.env.API_BASE_URL ||
@@ -288,27 +222,8 @@ function walletsApiBaseUrl(): string {
   )
 }
 
-/**
- * Fetch the wallets-by-bucket response for a realm.
- *
- * Auth note: Herald's frontend uses a Bearer-token auth model — it injects
- * `Authorization: Bearer {accessToken}` from an in-memory store
- * (`frontend/src/lib/api-client.ts`). `page.context().request` carries only
- * cookies, NOT the Bearer header, so it 401s with `"missing bearer token"`
- * (see `createAdminBearerContext` in `bucket-helpers.ts` for the same finding).
- *
- * Endpoint selection: the admin-facing `GET /api/points/{realmId}/wallets`
- * requires `points.manage` (regular users 403), whereas the user-facing
- * `GET /api/user/wallets` requires only the `points.view` (PointsRead) scope
- * every regular user holds and returns the SAME `ListWalletsByBucketResponse`
- * shape (server-side scoped to the caller). So when a Bearer `apiContext` is
- * supplied we hit `/api/user/wallets` (correct for regular users AND admins);
- * the legacy no-context fallback keeps the admin path for backward compat
- * (it 401s on cookies and returns 0, preserving prior behavior).
- *
- * Callers that need real values MUST pass a Bearer-authenticated `apiContext`
- * (e.g. built via `createBearerApiContext(loginPage.getAccessToken())`).
- */
+// Bearer-token model: page.context().request is cookies-only and 401s. With a Bearer context use the user-scoped
+// /api/user/wallets (points.view, same response shape); the no-context fallback keeps the legacy admin path (401 -> 0).
 export interface WalletsByBucketItem {
   bucketId?: string
   bucketTotal?: number | null
@@ -321,8 +236,6 @@ export async function fetchWalletsByBucket(
   apiContext?: APIRequestContext,
 ): Promise<WalletsByBucketItem[] | null> {
   const requestContext = apiContext ?? page.context().request
-  // Bearer context → user-scoped endpoint (points.view). Cookie fallback →
-  // legacy admin endpoint path (kept for backward compat; 401s → null → 0).
   const url = apiContext
     ? `${walletsApiBaseUrl()}/api/user/wallets`
     : `${walletsApiBaseUrl()}/api/points/wallets`
@@ -332,17 +245,8 @@ export async function fetchWalletsByBucket(
   return (body?.items ?? []) as WalletsByBucketItem[]
 }
 
-/**
- * Read the demo user's `spendable_from_pool` (topup + registration + granted
- * balances) for a bucket directly from the wallets API.
- *
- * Used by the total-formula test to assert `spendableNow === smallestRemaining
- * + pool` without hard-coding the pool value, which accumulates across demo
- * runs because the ext grant API has no idempotency key.
- *
- * Pass `apiContext` (a Bearer-authenticated request context built from the
- * logged-in user's access token) for correct values — see `fetchWalletsByBucket`.
- */
+// Lets the total-formula test assert spendableNow === smallestRemaining + pool without hardcoding the pool
+// (it accumulates across runs — the ext grant API has no idempotency key). Pass a Bearer apiContext.
 export async function getSpendableFromPool(
   page: Page,
   realmId: string,

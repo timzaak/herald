@@ -24,39 +24,20 @@ export interface PasskeyLoginFormProps {
   /** Forwarded OAuth context (complete triple) when present in the login URL. */
   oauth?: PasskeyOAuthRequest | null
   /**
-   * Called after a successful verify that does NOT require consent. The consent
-   * interlock (`isConsentRequired`) is re-checked inside this component and, if
-   * consent is required, an inline re-consent UI is shown — mirroring the TOTP
-   * form — so this callback only fires for a fully-completed login.
+   * The consent interlock is re-checked internally; fires only for a
+   * fully-completed login (re-consent UI shown inline otherwise).
    */
   onSuccess: (response: PasskeyVerifyResponse) => void
-  /**
-   * Called once during mount when the realm has passkey disabled (options 404)
-   * or the browser does not support WebAuthn, so the parent can hide the
-   * Passkey entry point. Failures are silent — the password form remains.
-   */
+  /** Mount-time signal that passkey is unavailable (options 404 / no WebAuthn); failures are silent. */
   onUnavailable?: () => void
 }
 
 /**
- * Passkey first-factor login (usernameless / conditional UI).
- *
- * On mount it fetches the WebAuthn challenge (`/login/passkey/options`) and
- * immediately arms the *conditional* UI (`navigator.credentials.get` with
- * `mediation: 'conditional'`), which stays pending until the user interacts
- * with the username autofill. The explicit "Use Passkey" button re-arms the
- * same challenge with `mediation: 'optional'`.
- *
- * The single `authToken` / `options` pair from the begin call is reused for
- * both paths. After the user selects a credential it is serialised and POSTed
- * to `/login/passkey/verify`; the consent interlock (`isConsentRequired`) is
- * re-checked — if consent is required, the last assertion is replayed with the
- * accepted agreements (identical to the TOTP form's re-consent flow) before
- * `onSuccess` fires.
- *
- * Error mapping: every failure (401 challenge mismatch, realm disabled 404,
- * assertion error, browser abort) collapses to the single user-facing
- * "Passkey verification failed" message — backend detail is never surfaced.
+ * WebAuthn conditional UI: on mount the begin challenge is fetched once and the
+ * conditional (autofill) request stays pending; the explicit button re-arms the
+ * same challenge with mediation 'optional'. If consent is required, the last
+ * assertion is replayed with the accepted agreements. All failures collapse to
+ * the single unified message — backend detail is never surfaced.
  */
 export function PasskeyLoginForm({
   realmId,
@@ -70,18 +51,14 @@ export function PasskeyLoginForm({
   const [error, setError] = useState<string | null>(null)
   const [verifying, setVerifying] = useState(false)
   const [pendingConsent, setPendingConsent] = useState<LegalAgreementSummary[] | null>(null)
-  // Reactive flag mirroring optionsRef.current so the "Use Passkey" button's
-  // disabled state updates once the begin challenge has loaded (refs alone do
-  // not trigger a re-render, so the button would stay disabled forever).
+  // Reactive mirror of optionsRef: refs alone don't re-render, so the button would stay disabled forever.
   const [optionsReady, setOptionsReady] = useState(false)
 
-  // Hold the begin-challenge in refs so the conditional UI and the explicit
-  // button share the same authToken/options without re-fetching.
+  // Begin-challenge held in refs so conditional UI and the explicit button share the same authToken/options.
   const authTokenRef = useRef<string | null>(null)
   const optionsRef = useRef<unknown>(null)
-  // Keep the last serialised assertion so the re-consent path can replay the
-  // verify with agreements (the assertion itself is single-use on the server,
-  // but the backend re-issues the challenge tied to the same authToken).
+  // Last assertion kept for the re-consent replay (assertion is single-use, but the
+  // backend re-issues the challenge tied to the same authToken).
   const lastAssertionRef = useRef<unknown>(null)
   const mountedRef = useRef(true)
 
@@ -92,14 +69,9 @@ export function PasskeyLoginForm({
     }
   }, [])
 
-  // Abort controller for the pending conditional-UI request, cancelled on
-  // unmount so a late credential selection after navigation does nothing.
+  // Cancelled on unmount so a late credential selection after navigation does nothing.
   const abortRef = useRef<AbortController | null>(null)
 
-  /**
-   * POST the serialised assertion to verify. When `agreements` is supplied it
-   * re-runs the same verify to complete the re-consent acceptance.
-   */
   async function postVerify(
     assertion: unknown,
     agreements?: ReturnType<typeof toAuthConsentAgreements>
@@ -116,17 +88,11 @@ export function PasskeyLoginForm({
     )
 
     if (!mountedRef.current) return null
-    // passkey verify returns the multi-branch login body; the SDK applies the
-    // token set itself on the success branch and throws on HTTP errors, so map
-    // the discriminated result back to the legacy shape the route consumes.
+    // The SDK applies the token set itself on the success branch; map the
+    // multi-branch result back to the legacy shape the route consumes.
     return mapLoginResultToResponse(result) as unknown as PasskeyVerifyResponse
   }
 
-  /**
-   * Run the full verify sequence for a freshly-selected credential:
-   * serialise → POST verify → consent interlock → success / consent UI.
-   * Shared by both the conditional-UI and the explicit-button paths.
-   */
   async function runVerify(credential: PublicKeyCredential): Promise<void> {
     const assertion = serializeAssertion(credential)
     lastAssertionRef.current = assertion
@@ -152,11 +118,6 @@ export function PasskeyLoginForm({
     }
   }
 
-  /**
-   * Arm the conditional (autofill) UI once the begin challenge is available.
-   * Stays pending until the user picks a credential via the autofill prompt;
-   * any AbortError / no-selection is swallowed silently.
-   */
   async function armConditional(): Promise<void> {
     const options = optionsRef.current
     if (!options) return
@@ -173,21 +134,14 @@ export function PasskeyLoginForm({
       if (!credential) return
       await runVerify(credential as PublicKeyCredential)
     } catch {
-      // Conditional UI is best-effort: an abort (unmount / button press) or a
-      // user dismissing the autofill is expected and must NOT show an error.
+      // Conditional UI is best-effort: abort (unmount / button) or autofill dismissal must NOT show an error.
     }
   }
 
-  /**
-   * Begin: fetch the WebAuthn challenge, then arm the conditional UI. A 404
-   * (realm passkey disabled) or any other error notifies the parent to hide
-   * the entry point; the password form keeps working regardless.
-   */
   async function beginAndArm(signal: AbortSignal): Promise<void> {
     try {
       const herald = ensureHeraldClient(realmId)
-      // The parent resolved the product client (console vs account center) for
-      // this flow — rebind the SDK's request-body clientId accordingly.
+      // The parent resolved the product client (console vs account center) — rebind the SDK's request-body clientId.
       herald.tokens.bindClientId(clientId)
       const data = await withTimeout(
         herald.passkey.loginBegin({
@@ -204,8 +158,6 @@ export function PasskeyLoginForm({
 
       await armConditional()
     } catch {
-      // 404 (realm passkey disabled), network, or timeout — passkey is
-      // unavailable; fall back silently.
       if (mountedRef.current) onUnavailable?.()
     }
   }
@@ -225,10 +177,6 @@ export function PasskeyLoginForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [realmId, clientId])
 
-  /**
-   * Explicit "Use Passkey" button: re-arm the same challenge with
-   * `mediation: 'optional'` to surface the native picker modal.
-   */
   async function handleUsePasskey(): Promise<void> {
     const options = optionsRef.current
     if (!options || verifying) return
@@ -246,12 +194,10 @@ export function PasskeyLoginForm({
       if (!credential) return
       await runVerify(credential as PublicKeyCredential)
     } catch {
-      // Dismissal / abort is silent. Genuine verify failures surface inside
-      // runVerify with the unified message.
+      // Dismissal / abort is silent; genuine verify failures surface inside runVerify.
     }
   }
 
-  /** Re-consent: replay the last assertion with the accepted agreements. */
   async function handleConsentAgree(): Promise<void> {
     if (!pendingConsent || !lastAssertionRef.current) return
     setError(null)

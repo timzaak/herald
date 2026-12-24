@@ -18,10 +18,7 @@ import {
   type LdapConfigState,
 } from '@/lib/schemas/realm-config'
 
-/**
- * Parses TOTP configuration from realm config array
- * Converts backend snake_case fields to frontend camelCase
- */
+/** Parse the TOTP settings row: backend snake_case → frontend camelCase. */
 export function parseTOTPConfig(configs: RealmConfigResponse[]): TOTPConfigForm {
   const totpSettings = configs.find((c) => c.configType === 'totp' && c.configKey === 'settings')
 
@@ -48,9 +45,8 @@ export function parseTOTPConfig(configs: RealmConfigResponse[]): TOTPConfigForm 
 }
 
 /**
- * Reads a single boolean realm-config row into a boolean. A missing or
- * non-'true' row reads as `false` (fail-closed): deployment defaults are
- * guaranteed by backend seed rows, never by the UI assuming them.
+ * A missing or non-'true' row reads as `false` (fail-closed): deployment
+ * defaults are guaranteed by backend seed rows, never by the UI assuming them.
  */
 export function parseBoolConfigValue(
   configs: RealmConfigResponse[],
@@ -61,10 +57,7 @@ export function parseBoolConfigValue(
   return row?.configValue === 'true'
 }
 
-/**
- * Reads a single string realm-config row, trimmed. A missing row reads as ''
- * (a clearable string setting stores nothing until it is first set).
- */
+/** A missing row reads as '' (a clearable setting stores nothing until first set). */
 export function parseStringConfigValue(
   configs: RealmConfigResponse[],
   configType: ConfigType,
@@ -74,10 +67,7 @@ export function parseStringConfigValue(
   return row?.configValue?.trim() ?? ''
 }
 
-/**
- * Builds TOTP config request for upsert operation
- * Converts frontend camelCase to backend snake_case
- */
+/** Frontend camelCase → backend snake_case for upsert. */
 export function buildTOTPConfigRequest(config: TOTPConfigForm) {
   return {
     configType: 'totp' as const,
@@ -124,9 +114,6 @@ export function buildStringConfigRow(
 /** Masked placeholder returned by backend for secret fields */
 const MASKED_SECRET = '••••••••'
 
-/**
- * Parses Email configuration from realm config array
- */
 export function parseEmailConfig(configs: RealmConfigResponse[]): EmailConfigForm {
   const emailConfigs = configs.filter((c) => c.configType === 'email')
 
@@ -145,9 +132,8 @@ export function parseEmailConfig(configs: RealmConfigResponse[]): EmailConfigFor
 }
 
 /**
- * Builds Email config request for upsert operation.
- * Secret fields (resendApiKey, smtpPassword) are only included when the user
- * has changed them (i.e. the value differs from the masked placeholder).
+ * Secret fields (resendApiKey, smtpPassword) are only included when changed
+ * (i.e. differing from the masked placeholder).
  */
 export function buildEmailConfigRequest(config: EmailConfigForm) {
   const entries: {
@@ -167,7 +153,6 @@ export function buildEmailConfigRequest(config: EmailConfigForm) {
     },
   ]
 
-  // Only include secret fields when the user has entered a new value
   if (config.resendApiKey && config.resendApiKey !== MASKED_SECRET) {
     entries.push({
       configKey: 'resend_api_key',
@@ -193,10 +178,8 @@ export function buildEmailConfigRequest(config: EmailConfigForm) {
 }
 
 /**
- * Parses SMS channel configuration from realm config rows
- * (`configType='sms'`)。键名与 `backend/core/src/third/sms.rs` 的
- * `SMS_CONFIG_KEYS` 同步；密文行（access_key_secret/auth_token）回显为
- * 服务端掩码值，保存时经 `buildSmsConfigRequest` 跳过未改动的掩码。
+ * 解析 `configType='sms'` 配置行（键名与 backend `SMS_CONFIG_KEYS` 同步）；
+ * 密文行回显服务端掩码，保存时经 `buildSmsConfigRequest` 跳过未改动掩码。
  */
 export function parseSmsConfig(configs: RealmConfigResponse[]): SmsConfigForm {
   const smsConfigs = configs.filter((c) => c.configType === 'sms')
@@ -217,10 +200,8 @@ export function parseSmsConfig(configs: RealmConfigResponse[]): SmsConfigForm {
 }
 
 /**
- * Builds SMS channel rows for the batch upsert operation. Secret fields
- * (aliyun_access_key_secret / twilio_auth_token) are only included when the
- * user has entered a new value — the masked placeholder never round-trips, so
- * unchanged credentials are preserved server-side (email form precedent).
+ * Secret fields only included when newly entered — the masked placeholder
+ * never round-trips, so unchanged credentials are preserved server-side.
  */
 export function buildSmsConfigRequest(config: SmsConfigForm): UpsertRealmConfigRequest[] {
   const entries: {
@@ -294,10 +275,9 @@ export function emptyLdapConfig(): LdapConfigState {
 }
 
 /**
- * Parses LDAP directory configuration from realm config rows
- * (`configType='ldap'`)：`settings` 行 JSON 回显（线传输 camelCase），畸形
- * JSON 回退默认值（fail-closed）；`bind_password` 行值恒掩码 null，密码字段
- * 一律置空并以行存在性推断 `hasBindPassword`。
+ * 解析 `configType='ldap'` 配置：`settings` 行 JSON 回显，畸形 JSON 回退默认值
+ * （fail-closed）；`bind_password` 行值恒掩码，密码字段置空并以行存在性推断
+ * `hasBindPassword`。
  */
 export function parseLdapConfig(configs: RealmConfigResponse[]): LdapConfigState {
   const defaults = emptyLdapConfig()
@@ -334,10 +314,8 @@ export function parseLdapConfig(configs: RealmConfigResponse[]): LdapConfigState
 }
 
 /**
- * Builds LDAP config rows for the batch upsert operation.
- * `settings` 行：行级 `enabled` 与 JSON `enabled` 同值提交（后端以 JSON 为
- * 唯一判定源，行级列仅作展示冗余）；`bind_password` 行仅在填写了新密码时
- * 提交——留空即省略该行，后端按“留空保留旧值”沿用已存密码。
+ * `settings` 行级 `enabled` 与 JSON `enabled` 同值提交（后端以 JSON 为唯一判定源）；
+ * `bind_password` 行仅在填写新密码时提交——留空即省略，后端按“留空保留旧值”沿用。
  */
 export function buildLdapConfigRequest(config: LdapConfigForm): UpsertRealmConfigRequest[] {
   const rows: UpsertRealmConfigRequest[] = [
@@ -372,10 +350,7 @@ export function buildLdapConfigRequest(config: LdapConfigForm): UpsertRealmConfi
   return rows
 }
 
-/**
- * Empty white-label form values. All fields default to `null` so the form
- * starts with no branding applied (terminal pages fall back to Herald defaults).
- */
+/** All fields default to `null` (terminal pages fall back to Herald defaults). */
 export function emptyWhiteLabelConfig(): WhiteLabelConfigForm {
   return {
     brandName: null,
@@ -392,9 +367,8 @@ export function emptyWhiteLabelConfig(): WhiteLabelConfigForm {
 }
 
 /**
- * Safely parses an unknown value (e.g. a backend `WhiteLabelConfig` object or
- * raw JSON) into a `WhiteLabelConfigForm`. Invalid or missing fields fall back
- * to `null`, so a malformed stored config never crashes the admin form.
+ * Safely parse an unknown value into a `WhiteLabelConfigForm`; invalid fields
+ * fall back to `null` so a malformed stored config never crashes the admin form.
  */
 export function normalizeWhiteLabelConfig(value: unknown): WhiteLabelConfigForm {
   const candidate =
@@ -409,9 +383,8 @@ export function normalizeWhiteLabelConfig(value: unknown): WhiteLabelConfigForm 
 }
 
 /**
- * Normalizes a single string field: trims whitespace and converts empty strings
- * to `null` (the backend treats `null` and empty string equivalently via its
- * own `normalize_optional_string`, but we send `null` to keep the wire shape clean).
+ * Trim and convert '' to `null`; the backend treats null/'' equivalently, but
+ * we send `null` to keep the wire shape clean.
  */
 function normalizeOptionalString(value: string | null): string | null {
   if (value === null) return null
@@ -419,10 +392,7 @@ function normalizeOptionalString(value: string | null): string | null {
   return trimmed === '' ? null : trimmed
 }
 
-/**
- * Normalizes the background field: a background with an empty `value` collapses
- * to `null` so the backend does not store a background with no value.
- */
+/** A background with an empty value collapses to `null`. */
 function normalizeBackground(
   background: WhiteLabelBackgroundForm | null
 ): WhiteLabelBackgroundForm | null {
@@ -432,11 +402,7 @@ function normalizeBackground(
   return { type: background.type, value: trimmedValue }
 }
 
-/**
- * Converts form values into the backend PUT /draft (or POST /publish) request
- * body. Empty strings are normalized to `null`; whitespace is trimmed. The
- * returned shape matches the generated `UpdateWhiteLabelConfigRequest`.
- */
+/** Form values → PUT /draft (or POST /publish) body: '' → `null`, whitespace trimmed. */
 export function toUpdateWhiteLabelConfigRequest(
   config: WhiteLabelConfigForm
 ): UpdateWhiteLabelConfigRequest {
@@ -454,10 +420,6 @@ export function toUpdateWhiteLabelConfigRequest(
   }
 }
 
-/**
- * Empty custom-domain form values. `hostname` defaults to `null` so the form
- * starts with no custom login domain configured.
- */
 export function emptyCustomDomainConfig(): CustomDomainConfigForm {
   return {
     hostname: null,
@@ -465,10 +427,8 @@ export function emptyCustomDomainConfig(): CustomDomainConfigForm {
 }
 
 /**
- * Safely parses an unknown value (e.g. a backend `CustomDomainConfig` object or
- * raw JSON) into a `CustomDomainConfigForm`. Invalid or missing fields fall back
- * to `emptyCustomDomainConfig()`, so a malformed stored config never crashes the
- * admin form. Used by the settings tab to normalize `published`.
+ * Safely parse an unknown value into a `CustomDomainConfigForm`; invalid input
+ * falls back to `emptyCustomDomainConfig()` so a malformed config never crashes.
  */
 export function normalizeCustomDomainConfig(value: unknown): CustomDomainConfigForm {
   const parsed = customDomainConfigSchema.safeParse(value)
@@ -478,11 +438,6 @@ export function normalizeCustomDomainConfig(value: unknown): CustomDomainConfigF
   return parsed.data
 }
 
-/**
- * Converts form values into the backend PUT request body. The hostname is
- * trimmed and empty strings are normalized to `null`. The returned shape matches
- * the generated `UpdateCustomDomainConfigRequest` (`{ hostname: string | null }`).
- */
 export function toUpdateCustomDomainConfigRequest(
   config: CustomDomainConfigForm
 ): UpdateCustomDomainConfigRequest {

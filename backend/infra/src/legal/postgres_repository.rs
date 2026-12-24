@@ -15,11 +15,6 @@ use herald_domain::legal::error::LegalError;
 use herald_domain::legal::ports::{LegalAgreementRepository, UserConsentRepository};
 use herald_entity::{legal_agreement_draft, legal_agreement_version, user_agreement_consent};
 
-/// PostgreSQL implementation of [`LegalAgreementRepository`].
-///
-/// Holds a SeaORM `DatabaseConnection` (same constructor/shape as
-/// `PostgresBillingRepository`). All row ↔ domain mapping happens here so the
-/// service layer (BE-D04) only handles domain types.
 pub struct PostgresLegalAgreementRepository {
     db: DatabaseConnection,
 }
@@ -29,12 +24,8 @@ impl PostgresLegalAgreementRepository {
         Self { db }
     }
 
-    /// Map a `legal_agreement_version` row to the domain entity.
-    ///
-    /// An `agreement_type` parse failure (a stray column value) is surfaced as
-    /// `CoreError::InternalServerError` rather than silently corrupting
-    /// resolution — the column is constrained to two values in practice, so a
-    /// third means schema/operator drift that callers must not mask.
+    /// A stray `agreement_type` value means schema/operator drift — surfaced,
+    /// never masked.
     fn to_domain(
         model: legal_agreement_version::Model,
     ) -> Result<LegalAgreementVersion, CoreError> {
@@ -54,9 +45,7 @@ impl PostgresLegalAgreementRepository {
         })
     }
 
-    /// Map a `legal_agreement_draft` row to the domain entity. An
-    /// `agreement_type` parse failure is surfaced as `InternalServerError`
-    /// (same policy as the version mapping above).
+    /// Same parse-failure policy as the version mapping above.
     fn to_draft_domain(
         model: legal_agreement_draft::Model,
     ) -> Result<LegalAgreementDraft, CoreError> {
@@ -74,12 +63,9 @@ impl PostgresLegalAgreementRepository {
         })
     }
 
-    /// Compute the next `version_no` for a custom (per-realm) publish:
-    /// `max(version_no)` over the realm's custom rows + 1, or 1 when the realm
-    /// has no custom version yet. Scoped to the realm's own rows only — the
-    /// platform default rows (`realm_id IS NULL`) never participate, so a realm
-    /// publishing for the first time starts at version_no = 1 alongside the
-    /// default seed (they live in different scopes of the unique index).
+    /// Next `version_no` = max over the realm's custom rows + 1 (platform
+    /// defaults excluded — different unique-index scope, so a first publish
+    /// starts at 1 alongside the default seed).
     async fn next_custom_version_no(
         &self,
         realm_id: &str,
@@ -94,10 +80,8 @@ impl PostgresLegalAgreementRepository {
         Ok(row.map(|m| m.version_no.saturating_add(1)).unwrap_or(1))
     }
 
-    /// Shared insert path behind `publish_custom_version` and the
-    /// default-follow marker: identical version_no race handling, differing
-    /// only in the `source` column, so the marker never exists as a `custom`
-    /// row awaiting correction.
+    /// Shared insert path: identical version_no race handling, differing only in
+    /// the `source` column.
     async fn publish_version_with_source(
         &self,
         realm_id: &str,
@@ -107,9 +91,6 @@ impl PostgresLegalAgreementRepository {
         published_by: &str,
         source: &str,
     ) -> Result<LegalAgreementVersion, CoreError> {
-        // Pre-extract owned/copied captures so the insert closure borrows no
-        // value that the retry path must also move. `as_str()` is `&'static str`
-        // (Copy); the owned strings are cloned once up front.
         let type_str = agreement_type.as_str();
         let realm_owned = realm_id.to_string();
         let by_owned = published_by.to_string();
@@ -145,14 +126,12 @@ impl PostgresLegalAgreementRepository {
                     "legal_agreement_version_scope_type_version_unique",
                 ) =>
             {
-                // Recompute under the now-corrected max and retry once.
                 let next = self
                     .next_custom_version_no(realm_id, &agreement_type)
                     .await?;
                 match attempt(next).await {
                     Ok(model) => Self::to_domain(model),
-                    // Still colliding — a concurrent publish raced ahead twice;
-                    // surface a conflict so the caller re-reads current effective.
+                    // Raced ahead twice → conflict; caller re-reads current effective.
                     Err(err2)
                         if is_unique_violation(
                             &err2,
@@ -170,9 +149,8 @@ impl PostgresLegalAgreementRepository {
 }
 
 impl LegalAgreementRepository for PostgresLegalAgreementRepository {
-    /// Effective resolution: latest realm-scoped custom row wins; if none
-    /// exists, fall back to the latest platform-default row. Returns
-    /// `Ok(None)` only when neither exists (caller decides 404 / deploy fault).
+    /// Latest realm-scoped custom row wins; else latest platform default.
+    /// `Ok(None)` only when neither exists.
     async fn current_effective(
         &self,
         realm_id: &str,
@@ -192,7 +170,6 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         self.current_default(agreement_type).await
     }
 
-    /// Latest platform-default row (`realm_id IS NULL`) for the type.
     async fn current_default(
         &self,
         agreement_type: AgreementType,
@@ -206,10 +183,8 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         row.map(Self::to_domain).transpose()
     }
 
-    /// History for the admin view: custom rows (version_no desc) first, then
-    /// platform-default rows (version_no desc), truncated to `limit`. This
-    /// ordering makes the realm's own evolution the dominant view and the
-    /// platform baseline available as a trailing reference.
+    /// Admin history: custom rows first (version_no desc), then platform
+    /// defaults, truncated to `limit`.
     async fn list_history(
         &self,
         realm_id: &str,
@@ -242,7 +217,6 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         Ok(combined)
     }
 
-    /// Fetch a single version by primary key (with full content body).
     async fn get_version_by_id(
         &self,
         version_id: Uuid,
@@ -253,7 +227,6 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         row.map(Self::to_domain).transpose()
     }
 
-    /// Whether the realm has any custom version for the type.
     async fn has_custom(
         &self,
         realm_id: &str,
@@ -270,8 +243,7 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         }))
     }
 
-    /// Get the staged draft for `(realm_id, agreement_type)`, if any. Drafts
-    /// live in a separate table and never feed into version resolution.
+    /// Drafts live in a separate table and never feed into version resolution.
     async fn get_draft(
         &self,
         realm_id: &str,
@@ -285,11 +257,7 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         row.map(Self::to_draft_domain).transpose()
     }
 
-    /// Upsert the draft. `INSERT ... ON CONFLICT (realm_id, agreement_type) DO
-    /// UPDATE` keeps exactly one draft per (realm, type); a repeat save
-    /// overwrites `content` / `version_label` / `updated_at` / `updated_by`
-    /// (last-write-wins). `id` is let-default on insert; on conflict the
-    /// existing id is retained.
+    /// One draft per (realm, type); repeat saves are last-write-wins.
     async fn upsert_draft(
         &self,
         realm_id: &str,
@@ -300,17 +268,12 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         external_url: Option<String>,
         updated_by: &str,
     ) -> Result<LegalAgreementDraft, CoreError> {
-        // Pre-extract owned/copied captures so the insert closure borrows no
-        // value the conflict-retry path must also move (mirrors
-        // `publish_custom_version`). `as_str()` is `&'static str` (Copy).
         let type_str = agreement_type.as_str();
         let realm_owned = realm_id.to_string();
         let by_owned = updated_by.to_string();
         let db = &self.db;
 
-        // Find-then-insert/update. The (realm_id, agreement_type) unique index
-        // is the arbiter; the whole row is small (one per scope) so the
-        // read-modify-write is cheap and matches the consent upsert pattern.
+        // Find-then-insert/update; the unique index is the arbiter.
         let existing = legal_agreement_draft::Entity::find()
             .filter(legal_agreement_draft::Column::RealmId.eq(realm_id))
             .filter(legal_agreement_draft::Column::AgreementType.eq(type_str))
@@ -343,7 +306,6 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         match active.insert(db).await {
             Ok(model) => Self::to_draft_domain(model),
             Err(err) if is_unique_violation(&err, "legal_agreement_draft_realm_type_unique") => {
-                // Lost the find-then-insert race: re-fetch and update in place.
                 let existing = legal_agreement_draft::Entity::find()
                     .filter(legal_agreement_draft::Column::RealmId.eq(&realm_owned))
                     .filter(legal_agreement_draft::Column::AgreementType.eq(type_str))
@@ -368,7 +330,6 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         }
     }
 
-    /// Delete the draft. Idempotent: deleting a missing draft is a no-op.
     async fn delete_draft(
         &self,
         realm_id: &str,
@@ -382,15 +343,8 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
         Ok(())
     }
 
-    /// Publish a per-realm custom version.
-    ///
-    /// `version_no = max(version_no of realm's custom rows) + 1`. The
-    /// `(COALESCE(realm_id,''), agreement_type, version_no)` expression unique
-    /// index guards concurrent publishes: on a unique violation we recompute the
-    /// next version_no once and retry; a second violation surfaces as
-    /// `LegalError::StaleVersion` → `CoreError::Conflict` so the caller can
-    /// re-read and decide. `id` / `published_at` rely on the DB column defaults
-    /// (`uuidv7()` / `now()`); `source` is explicitly `custom`.
+    /// Concurrent publishes are guarded by the expression unique index: one
+    /// recompute-and-retry, then `LegalError::StaleVersion` → Conflict.
     async fn publish_custom_version(
         &self,
         realm_id: &str,
@@ -481,7 +435,6 @@ impl LegalAgreementRepository for PostgresLegalAgreementRepository {
     }
 }
 
-/// PostgreSQL implementation of [`UserConsentRepository`].
 pub struct PostgresUserConsentRepository {
     db: DatabaseConnection,
 }
@@ -491,7 +444,6 @@ impl PostgresUserConsentRepository {
         Self { db }
     }
 
-    /// Map a `user_agreement_consent` row to the domain entity.
     fn to_domain(model: user_agreement_consent::Model) -> Result<UserAgreementConsent, CoreError> {
         Ok(UserAgreementConsent {
             id: model.id,
@@ -506,10 +458,8 @@ impl PostgresUserConsentRepository {
 }
 
 impl UserConsentRepository for PostgresUserConsentRepository {
-    /// Idempotent upsert on `(user_id, agreement_type)`. An existing row is
-    /// updated in place (refresh `consented_version_id`, `consented_at`,
-    /// `realm_id`); a missing row is inserted. The unique index
-    /// `user_agreement_consent_user_type_unique` is the final arbiter under
+    /// Idempotent upsert on `(user_id, agreement_type)`; the unique index is
+    /// the final arbiter under concurrency.
     /// concurrent consent for the same user — a collision during the
     /// find-then-insert window is retried as an update.
     async fn upsert_consent(

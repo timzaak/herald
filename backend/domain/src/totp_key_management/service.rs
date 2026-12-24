@@ -4,10 +4,8 @@ use rand::RngCore;
 use std::sync::Arc;
 
 /// Realm TOTP key management Service implementation
-///
 /// This service manages realm-level TOTP encryption keys.
 /// It generates random keys and stores them via the repository.
-///
 /// Note: Key rotation is NOT implemented. The key_version field is reserved for future extension.
 pub struct RealmTotpKeyServiceImpl<RKR>
 where
@@ -20,9 +18,6 @@ impl<RKR> RealmTotpKeyServiceImpl<RKR>
 where
     RKR: RealmTotpKeyRepository,
 {
-    /// Create a new RealmTotpKeyService instance
-    ///
-    /// # Arguments
     /// * `key_repository` - Repository for storing/retrieving realm keys
     pub fn new(key_repository: Arc<RKR>) -> Self {
         Self { key_repository }

@@ -37,7 +37,6 @@ export const Route = createFileRoute('/$realmId/manage/subscription-history')({
 export function SubscriptionHistoryRoute() {
   const realmId = useResolvedRealmId()
 
-  // Filter state
   const [filters, setFilters] = useState<HistoryFilters>({
     sortBy: 'timestamp',
     sortOrder: 'desc',
@@ -45,20 +44,17 @@ export function SubscriptionHistoryRoute() {
   const [page, setPage] = useState(1)
   const pageSize = 20
 
-  // Query subscription history
   const {
     data: historyData,
     isLoading,
     error,
   } = useQuery(globalSubscriptionHistoryQueryOptions(realmId, filters, page, pageSize))
 
-  // Handle filter changes
   function handleFiltersChange(newFilters: HistoryFilters) {
     setFilters(newFilters)
     setPage(1) // Reset to first page on filter change
   }
 
-  // Handle filter reset
   function handleResetFilters() {
     setFilters({
       sortBy: 'timestamp',
@@ -67,12 +63,10 @@ export function SubscriptionHistoryRoute() {
     setPage(1)
   }
 
-  // Handle page changes
   function handlePageChange(newPage: number) {
     setPage(newPage)
   }
 
-  // Handle sort changes
   function handleSortChange(sortBy: string) {
     setFilters((prev) => ({
       ...prev,

@@ -1,53 +1,7 @@
-/**
- * Live Stripe Payment Smoke Test
- *
- * Related User Stories: US-PA-001, US-PA-002, US-PA-003, US-PV-001, US-IF-004, US-IF-007, US-IF-008
- * Coverage: partial live smoke; Stripe checkout branch of US-PA-001; external invoice field
- *   coverage + provider filter (US-IF-004); Stripe credit note refund sync (US-IF-007/008).
- * Not Covered: complete payment-attempt matrix, frontend polling states, failure/expiry,
- *   webhook compensation, idempotency, or audit outcomes.
- * Live Dependency: real Stripe test credentials
- * Manual Step: no
- * Run Command:
- *   cd demo
- *   npx playwright test e2e/live/billing/payment-attempt/us-pa-001-stripe-checkout-live.e2e.ts --project=demo-fast --headed
- * Skip/Fail Policy:
- *   Fails loud when required Stripe credentials are absent.
- *
- * Validates that real Stripe test credentials from .env.demo are correctly
- * configured and accepted by the Stripe API, and that a complete checkout
- * flow can be performed using Stripe test cards.
- *
- * Prerequisites:
- *   - STRIPE_PUBLISHABLE_KEY, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
- *     STRIPE_PRODUCT_ID set in demo/.env.demo
- *   - Demo seed data loaded (admin realm, admin@cas.com user)
- *   - backend/config.demo.toml [frontend].url must point to a publicly
- *     reachable address (e.g. an ngrok tunnel) so Stripe can deliver
- *     webhook callbacks during checkout
- *
- * Stripe Dashboard Setup (https://dashboard.stripe.com/test):
- *   1. Developers → API Keys → Copy "Publishable key" (pk_test_*)
- *      and "Secret key" (sk_test_*) → set as STRIPE_PUBLISHABLE_KEY
- *      and STRIPE_SECRET_KEY in .env.demo
- *   2. Products → Add product:
- *      - Name: Herald Live Stripe Product
- *      - Price: Recurring, $10.00/month
- *      - Copy the Product ID (prod_*) → set as STRIPE_PRODUCT_ID in .env.demo
- *   3. Developers → Webhooks → Add endpoint:
- *      - URL: http://localhost:8080/api/third/pay/{realmId}/stripe/webhooks
- *      - Events: checkout.session.completed, customer.subscription.*, invoice.*,
- *        credit_note.created  (credit_note.created is required by Scenario 8)
- *      - Copy the Signing secret → set as STRIPE_WEBHOOK_SECRET in .env.demo
- *
- * Fixed test identifiers:
- *   - Entitlement Key: herald-live-stripe-entitlement
- *
- * Test mode: use sk_test_* API key, test card 4242 4242 4242 4242,
- *            expiry 12/34, CVC 123
- *
- * Fails loud when credentials are absent.
- */
+// US-PA-001 / US-IF-004 / US-IF-007/008 Stripe checkout live smoke. Requires real Stripe test
+// credentials in .env.demo and a publicly reachable [frontend].url (e.g. ngrok) so webhooks
+// (incl. credit_note.created, required by the refund scenario) can be delivered.
+// Fails loud when credentials are absent. Test card 4242 4242 4242 4242, 12/34, CVC 123.
 
 import { type APIRequestContext, type Page } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
@@ -63,32 +17,20 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
 const ENTITLEMENT_KEY = 'herald-live-stripe-entitlement'
 
-// This file drives checkout.stripe.com — honor DEMO_BROWSER_PROXY like the
-// Creem live files do (no-op when the env var is unset).
 applyHostedCheckoutBrowserProxy(test)
 
-/**
- * Get the admin user's wallet from the points API.
- *
- * `request` is a bearer-authenticated context (created via
- * `createAdminBearerContext`); admin billing/points routes now require an
- * `Authorization: Bearer` header rather than a forwarded session cookie.
- * The status route is registered on the realm-less `token_router()` at
- * `/api/auth/status` (NOT `/api/auth/{realmId}/status`, which is SPA fallback);
- * it serializes as camelCase, so `user_id` comes back as `userId`.
- */
+// Bearer-authenticated: admin billing/points routes require an Authorization header, not a
+// session cookie. /api/auth/status is mounted realm-less on token_router() (the realm-prefixed
+// path is SPA fallback) and serializes camelCase.
 async function getAdminWallet(
   page: Page,
   request: APIRequestContext,
 ): Promise<{ balance: number; totalPaidGranted: number; totalRecharged: number; totalConsumed: number; status: string }> {
-  // Get current user ID from auth status. token_router() mounts this at /api/auth/status
-  // (no realmId); use the bearer `request`, not page.request.
   const statusResp = await request.get(`${BASE_URL}/api/auth/status`)
   expect(statusResp.ok(), `Failed to get auth status: ${await statusResp.text().catch(() => '')}`).toBeTruthy()
   const { userId } = await statusResp.json()
   expect(userId, 'Expected userId in auth status').toBeTruthy()
 
-  // Use single-user endpoint which auto-creates the wallet if missing
   const walletResp = await request.get(
     `${BASE_URL}/api/points/wallets/${userId}`,
   )
@@ -96,16 +38,11 @@ async function getAdminWallet(
   return await walletResp.json()
 }
 
-/** Get the admin wallet balance (total balance). */
 async function getAdminWalletBalance(page: Page, request: APIRequestContext): Promise<number> {
   const wallet = await getAdminWallet(page, request)
   return wallet.balance
 }
 
-/**
- * Poll until the balance changes from the given baseline.
- * Returns the new balance once a change is detected.
- */
 async function pollForBalanceChange(page: Page, request: APIRequestContext, baseline: number, timeout = 30000): Promise<number> {
   const startTime = Date.now()
   let delay = 500
@@ -120,14 +57,10 @@ async function pollForBalanceChange(page: Page, request: APIRequestContext, base
     delay = Math.min(delay * 1.5, maxDelay)
   }
 
-  // Return current balance even if unchanged (caller decides what to assert)
+  // Unchanged on timeout: caller decides what to assert
   return await getAdminWalletBalance(page, request)
 }
 
-/**
- * Poll until balance stabilizes (same value across two consecutive reads).
- * Returns the stabilized balance.
- */
 async function pollForBalanceStable(page: Page, request: APIRequestContext, timeout = 15000): Promise<number> {
   const startTime = Date.now()
   let delay = 500
@@ -147,7 +80,6 @@ async function pollForBalanceStable(page: Page, request: APIRequestContext, time
   return lastBalance
 }
 
-/** Find or create a client app and return its UUID. */
 async function ensureClientApp(request: import('@playwright/test').APIRequestContext): Promise<string> {
   const listResp = await request.get(`${BASE_URL}/api/client`)
   if (listResp.ok()) {
@@ -171,14 +103,8 @@ async function ensureClientApp(request: import('@playwright/test').APIRequestCon
   return created.id
 }
 
-/**
- * Create a payment attempt for an entitlement mapping and return the Stripe
- * checkout URL plus the attempt id. This is the REAL purchase entry point
- * (registered as `POST /api/bill/{realmId}/purchase/payment-attempts`); the
- * older `POST .../client/{id}/checkout` route no longer exists and falls back
- * to the SPA index. Mirrors us-pw-003's helper but takes the bearer
- * APIRequestContext instead of `Page`.
- */
+// REAL purchase entry point (POST /api/bill/{realmId}/purchase/payment-attempts); the older
+// .../client/{id}/checkout route is gone (falls back to the SPA index)
 async function createPaymentAttemptAndGetCheckoutUrl(
   request: APIRequestContext,
   mappingId: string,
@@ -205,11 +131,6 @@ async function createPaymentAttemptAndGetCheckoutUrl(
   return { attemptId: body.id as string, checkoutUrl: checkoutUrl as string }
 }
 
-/**
- * Poll the invoice API until a Stripe external invoice appears.
- * Returns the first invoice with provider='stripe' and an external_invoice_id starting with 'in_'.
- * Throws on timeout.
- */
 async function waitForStripeInvoice(
   request: APIRequestContext,
   timeout = 30000,
@@ -243,12 +164,8 @@ async function waitForStripeInvoice(
   throw new Error(`Timed out waiting for Stripe external invoice after ${timeout}ms`)
 }
 
-/**
- * Snapshot existing Stripe invoice external_invoice_id values. Used to detect a
- * newly-created invoice in a fresh checkout — sibling scenarios share one realm,
- * so older Stripe invoices linger in the list and waitForStripeInvoice would
- * return them instead of the current run's invoice.
- */
+// Sibling scenarios share one realm, so older Stripe invoices linger — snapshot first so the
+// "new invoice" wait only accepts this run's checkout
 async function getExistingStripeInvoiceExternalIds(request: APIRequestContext): Promise<Set<string>> {
   const ids = new Set<string>()
   const resp = await request.get(`${BASE_URL}/api/bill/invoices?provider=stripe`)
@@ -266,10 +183,6 @@ async function getExistingStripeInvoiceExternalIds(request: APIRequestContext): 
   return ids
 }
 
-/**
- * Poll until a Stripe invoice appears whose external_invoice_id is NOT in the
- * `known` snapshot — i.e. the invoice created by the current checkout.
- */
 async function waitForNewStripeInvoice(
   request: APIRequestContext,
   known: Set<string>,
@@ -304,9 +217,7 @@ async function waitForNewStripeInvoice(
 }
 
 test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout payment attempt', () => {
-  // Real hosted checkout: iframe hydration (45s) + digit-by-digit fills +
-  // payment processing + redirect + webhook-driven polls exceed the default
-  // 120s per-test budget.
+  // Real hosted checkout + webhook polls exceed the default 120s budget
   test.describe.configure({ timeout: 300_000 })
 
   test.beforeEach(async ({ page, demoLogger }) => {
@@ -317,10 +228,8 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       requiredUsers: ['admin@cas.com'],
     })
 
-    // Single login that both navigates the browser to the admin console and
-    // returns the access token. Admin/billing routes now read ONLY the
-    // `Authorization: Bearer` header, so build a bearer-authenticated request
-    // context from that token for all API calls in this hook.
+    // Single login navigates to the admin console AND returns the access token; admin/billing
+    // routes read only the Authorization header, so build a bearer request context from it
     const apiRequest = await createAdminBearerContext(page, REALM_ID)
 
     await seedStripeConfig(apiRequest, REALM_ID, {
@@ -330,7 +239,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     })
     demoLogger.testCode.log('[Live] ✓ Stripe config seeded + admin login')
 
-    // Cleanup stale entitlement mappings from previous runs
     try {
       const mappingsResp = await apiRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings`,
@@ -357,8 +265,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
   test.afterEach(async ({ page, demoLogger }) => {
     try {
-      // afterEach is a separate hook and must obtain its own bearer token;
-      // the `/api/configs/...` cleanup route is admin-gated (Authorization only).
       const apiRequest = await createAdminBearerContext(page, REALM_ID)
       for (const key of ['publishable_key', 'api_key', 'webhook_secret']) {
         const resp = await apiRequest.delete(
@@ -445,14 +351,12 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     const apiRequest = await createAdminBearerContext(page, REALM_ID)
 
     await test.step('Given an entitlement mapping is configured', async () => {
-      // Sync provider products
       const syncResp = await apiRequest.post(
         `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
-      // Find and configure the mapping
       const mappingsResp = await apiRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
@@ -484,8 +388,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     })
 
     await test.step('When creating a checkout session', async () => {
-      // Real purchase entry point: POST /api/bill/{realmId}/purchase/payment-attempts.
-      // The create call returns the attempt id directly, so no list lookup is needed.
       const { attemptId: id, checkoutUrl: url } = await createPaymentAttemptAndGetCheckoutUrl(apiRequest, mappingId)
       attemptId = id
       checkoutUrl = url
@@ -517,7 +419,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       await page.screenshot({ path: 'test-results/stripe-checkout-redirect.png' })
       console.log(`[live] After payment, browser URL: ${page.url()}`)
 
-      // attemptId was returned by createPaymentAttemptAndGetCheckoutUrl above.
       if (attemptId) {
         const fulfillResult = await fulfillPayment(apiRequest, REALM_ID, attemptId)
         expect(
@@ -554,14 +455,12 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     const apiRequest = await createAdminBearerContext(page, REALM_ID)
 
     await test.step('Given an entitlement mapping is configured with a points grant rule', async () => {
-      // Sync provider products
       const syncResp = await apiRequest.post(
         `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'stripe' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
-      // Find and configure the mapping
       const mappingsResp = await apiRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=stripe`,
       )
@@ -574,9 +473,7 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       expect(targetMapping).toBeTruthy()
       mappingId = targetMapping.id
 
-      // Resolve a credit bucket to receive the points grant. The `admin` realm
-      // ships with enabled buckets (e.g. `primary-pool`); pick the first
-      // enabled one's id dynamically — never hardcode a UUID.
+      // Resolve an enabled credit bucket dynamically — never hardcode a UUID
       const bucketsResp = await apiRequest.get(
         `${BASE_URL}/api/bill/credit-buckets`,
       )
@@ -596,17 +493,9 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
         `[live-s6] Resolved credit bucket: ${enabledBucket.bucketKey ?? enabledBucket.name} (${bucketId})`,
       )
 
-      // Points are granted via distribution rules (the `pointRules` field), NOT
-      // the legacy flat fields (`pointsPerPeriod` / `grantOnSubscribe` /
-      // `grantPeriodType` / `validityDays`). `UpdateEntitlementMappingRequest`
-      // no longer carries those flat fields, so serde silently drops them, no
-      // `points_distribution_rules` row is created, the payment attempt's rule
-      // snapshot is empty, and fulfillment grants 0 points.
-      //
-      // Always PATCH with `pointRules` (the handler upserts the given rules and
-      // leaves other rules untouched, so this is idempotent and also repairs a
-      // mapping left without a rule by a previous run that only set the
-      // entitlementKey + enabled).
+      // Points are granted via distribution rules (pointRules), NOT the legacy flat fields —
+      // UpdateEntitlementMappingRequest drops them, leaving fulfillment to grant 0 points.
+      // Always PATCH with pointRules (upsert is idempotent and repairs rule-less mappings).
       const patchResp = await apiRequest.patch(
         `${BASE_URL}/api/bill/entitlement-mappings/${targetMapping.id}`,
         {
@@ -638,8 +527,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     })
 
     await test.step('When creating a checkout session and subscribing', async () => {
-      // Real purchase entry point: POST /api/bill/{realmId}/purchase/payment-attempts.
-      // The create call returns the attempt id directly, so no list lookup is needed.
       const { attemptId: id, checkoutUrl: url } = await createPaymentAttemptAndGetCheckoutUrl(apiRequest, mappingId)
       attemptId = id
       checkoutUrl = url
@@ -671,7 +558,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       await page.screenshot({ path: 'test-results/stripe-s6-checkout-redirect.png' })
       console.log(`[live-s6] After payment, browser URL: ${page.url()}`)
 
-      // attemptId was returned by createPaymentAttemptAndGetCheckoutUrl above.
       if (attemptId) {
         const fulfillResult = await fulfillPayment(apiRequest, REALM_ID, attemptId)
         expect(
@@ -711,19 +597,10 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     })
 
     await test.step('When canceling the subscription', async () => {
-      // Cancel is now user self-service: the route calls the Stripe cancel API
-      // and the local status is updated by the subsequent Stripe webhook
-      // (customer.subscription.deleted), NOT by this call.
-      //
-      // Expected rejections for this admin-console token on a user self-service
-      // route (both prove the route is wired and its authorization works):
-      //   - 403 "token is bound to a different Client App": the admin console
-      //     session token belongs to the console's own client app, not the
-      //     purchased app. Only a browser token for THAT client app may cancel.
-      //   - 404: subscriptions created via the internal fulfill path carry
-      //     client_app_id = None, so find_subscription_by_client_app_id cannot
-      //     resolve them (legacy data-lineage blocker, tracked separately).
-      // Any other status (401/500) indicates a real route defect.
+      // Cancel is user self-service: local status updates via the Stripe webhook, not this call.
+      // 403 (admin-console token bound to another Client App) and 404 (internal-fulfill
+      // subscriptions carry client_app_id=None, legacy lineage blocker) both prove the route is
+      // wired and authorized; 401/500 would indicate a real defect.
       clientAppId = await ensureClientApp(apiRequest)
       console.log(`[live-s6] Client App ID: ${clientAppId}`)
 
@@ -756,28 +633,21 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     await test.step('Then verify credits changed after cancellation', async () => {
       if (!cancelSucceeded) {
-        // Cancel did not reach the provider (403/404 above) — no webhook
-        // revoke will arrive, so the post-cancel balance assertion is N/A.
+        // Cancel never reached the provider — no webhook revoke will arrive
         console.log('[live-s6] Skipping credit-revoke verification: cancel did not reach the provider (self-service authorization / data lineage)')
         return
       }
 
-      // Wait for balance to reflect the cancellation
       const balanceBeforeCancel = await getAdminWalletBalance(page, apiRequest)
       console.log(`[live-s6] Balance at time of cancel query: ${balanceBeforeCancel}`)
 
-      // Poll for balance to decrease from post-subscription level
-      // The cancellation may revoke subscription credits
       const balanceAfterCancel = await pollForBalanceStable(page, apiRequest, 15000)
       console.log(`[live-s6] Balance after cancellation stabilized: ${balanceAfterCancel}`)
 
-      // After cancellation, totalPaidGranted or balance should reflect the change.
-      // The key assertion: the wallet's totalPaidGranted decreased or balance decreased.
       const wallet = await getAdminWallet(page, apiRequest)
       console.log(`[live-s6] Final wallet state: ${JSON.stringify(wallet)}`)
 
-      // The subscription cancellation should revoke the granted credits
-      // so balance should be lower than the post-subscription balance
+      // Cancellation revokes granted credits: balance must not exceed the post-subscribe level
       const postSubscribeBalance = balanceBeforeCancel
       expect(
         wallet.balance,
@@ -838,8 +708,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     })
 
     await test.step('When creating a checkout session and completing payment', async () => {
-      // Real purchase entry point: POST /api/bill/{realmId}/purchase/payment-attempts.
-      // The create call returns the attempt id directly, so no list lookup is needed.
       const { attemptId: id, checkoutUrl: url } = await createPaymentAttemptAndGetCheckoutUrl(apiRequest, mappingId)
       attemptId = id
       checkoutUrl = url
@@ -861,7 +729,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
         console.log(`[live-s7] Browser landed at ${page.url()} instead of success page`)
       })
 
-      // attemptId was returned by createPaymentAttemptAndGetCheckoutUrl above.
       if (attemptId) {
         const fulfillResult = await fulfillPayment(apiRequest, REALM_ID, attemptId)
         expect(fulfillResult.success, `Fulfillment failed: ${fulfillResult.error}`).toBeTruthy()
@@ -955,7 +822,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       }
     })
 
-    // Cleanup: cancel any subscription created in this test
     await test.step('Cleanup: cancel subscription if created', async () => {
       try {
         const cancelResp = await apiRequest.post(
@@ -981,8 +847,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
     const apiRequest = await createAdminBearerContext(page, REALM_ID)
 
-    // Snapshot existing Stripe invoices so we can identify THIS run's invoice among
-    // lingering invoices from sibling scenarios (all share the admin realm).
     const knownInvoiceIds = await getExistingStripeInvoiceExternalIds(apiRequest)
 
     await test.step('Given a paid Stripe subscription invoice exists', async () => {
@@ -1024,8 +888,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     })
 
     await test.step('When completing Stripe checkout and fulfillment', async () => {
-      // Real purchase entry point: POST /api/bill/{realmId}/purchase/payment-attempts.
-      // The create call returns the attempt id directly, so no list lookup is needed.
       const { attemptId: id, checkoutUrl: url } = await createPaymentAttemptAndGetCheckoutUrl(apiRequest, mappingId)
       attemptId = id
       checkoutUrl = url
@@ -1039,7 +901,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
 
       await page.waitForURL(/\/billing\/success/, { timeout: 30000 }).catch(() => {})
 
-      // attemptId was returned by createPaymentAttemptAndGetCheckoutUrl above.
       if (attemptId) {
         const fulfillResult = await fulfillPayment(apiRequest, REALM_ID, attemptId)
         expect(fulfillResult.success, `Fulfillment failed: ${fulfillResult.error}`).toBeTruthy()
@@ -1054,10 +915,9 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
       console.log(`[live-s8] Invoice ${invoice.externalInvoiceId} total=${invoice.total}; creating credit note amount=${creditNoteAmount}`)
       expect(invoice.amountRefunded, 'amountRefunded should be 0 before the credit note').toBe(0)
 
-      // Create the credit note via the Stripe API. Stripe fires `credit_note.created`,
-      // which Herald syncs to update the invoice's refund totals (requires webhook delivery).
-      // This hits Stripe directly (NOT our backend), so it keeps using page.request and
-      // the Stripe secret key — never our admin bearer token.
+      // Credit note is created via the Stripe API directly (NOT our backend): keep page.request
+      // + the Stripe secret key, never the admin bearer token. Stripe fires credit_note.created
+      // and Herald syncs the refund totals (webhook delivery required).
       const cnResp = await page.request.post('https://api.stripe.com/v1/credit_notes', {
         headers: { Authorization: `Bearer ${secrets.stripe.secretKey}` },
         form: {
@@ -1077,7 +937,6 @@ test.describe('[Live][Billing Payment Attempt] US-PA-001: Stripe checkout paymen
     await test.step('Then the invoice reflects the refund via credit note sync (US-IF-007)', async () => {
       const invoice = await waitForNewStripeInvoice(apiRequest, knownInvoiceIds, 10000)
 
-      // Poll the detail endpoint until the credit_note.created webhook lands and updates refund totals.
       const startTime = Date.now()
       let detail: any
       while (Date.now() - startTime < 60000) {

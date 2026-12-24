@@ -9,17 +9,11 @@ export type SourceType = 'default' | 'custom'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-/**
- * Helper for managing legal agreements from the Realm Admin Settings > Legal tab.
- */
 export class AdminLegalHelper extends BasePage {
   constructor(page: Page, logger?: UnifiedLogger) {
     super(page, logger)
   }
 
-  /**
-   * Log in as the realm admin (consent-aware) and open Settings > Legal.
-   */
   async gotoLegalTab(realmId: string): Promise<void> {
     await loginAsAdminWithConsent(this.page, realmId)
     await this.page.goto(`${BASE_URL}/${realmId}/manage/settings`, {
@@ -34,9 +28,6 @@ export class AdminLegalHelper extends BasePage {
     })
   }
 
-  /**
-   * Read the current version number for the given agreement type.
-   */
   async getCurrentVersion(agreementType: AgreementType): Promise<number> {
     const meta = this.page.locator(SELECTORS.legalConsent.legalAgreementMeta(agreementType))
     await expect(meta).toBeVisible()
@@ -48,15 +39,7 @@ export class AdminLegalHelper extends BasePage {
     return parseInt(match[1], 10)
   }
 
-  /**
-   * Publish a custom agreement version via the draft flow: fill the form,
-   * Save Draft (PUT .../draft), then Publish (POST .../publish). Waits for the
-   * version number to increase and the source badge to flip to custom.
-   *
-   * The admin UI publishes only from a saved draft — there is no "publish
-   * directly with content" entry. Saving the draft is a separate, non-binding
-   * step that lets the admin preview before committing.
-   */
+  // The admin UI publishes only from a saved draft (no direct-publish entry); saving the draft is non-binding preview.
   async publishCustomAgreement(
     agreementType: AgreementType,
     contentEn: string,
@@ -70,7 +53,6 @@ export class AdminLegalHelper extends BasePage {
     }
     await this.fillField(card.locator(SELECTORS.legalConsent.legalContentEnInput(agreementType)), contentEn)
 
-    // Step 1: Save the draft (PUT .../draft).
     const saveDraftResponsePromise = this.page.waitForResponse(
       response =>
         response.url().includes(`/api/legal/admin/`) &&
@@ -82,7 +64,6 @@ export class AdminLegalHelper extends BasePage {
     const saveDraftResponse = await saveDraftResponsePromise
     expect(saveDraftResponse.ok()).toBe(true)
 
-    // Step 2: Publish from the saved draft (POST .../publish).
     const publishResponsePromise = this.page.waitForResponse(
       response =>
         response.url().includes(`/api/legal/admin/`) &&
@@ -109,7 +90,8 @@ export class AdminLegalHelper extends BasePage {
     const modeSelect = card.locator(SELECTORS.legalConsent.legalModeSelect(agreementType))
     await modeSelect.selectOption('link')
 
-    // selectOption returns before React's onChange commits the TanStack Form
+    // selectOption returns before React commits the TanStack Form update; legal-external-url-input mounts only
+      // when mode === 'link'. Assert both anchors before touching the field — no fixed sleeps.
     // state update, and legal-external-url-input only mounts when mode === 'link'
     // (form.Subscribe conditional render). Wait for both anchors via assertion
     // before touching the field — no fixed sleeps.
@@ -131,11 +113,6 @@ export class AdminLegalHelper extends BasePage {
     await expect(card.locator(SELECTORS.legalConsent.legalModeBadge('link'))).toBeVisible()
   }
 
-  /**
-   * Save the form as a draft WITHOUT publishing, and assert the published
-   * version is unchanged. This is the "draft does not affect the live
-   * agreement" invariant (US-RA-019 extension).
-   */
   async saveDraftWithoutPublishing(
     agreementType: AgreementType,
     contentEn: string,
@@ -161,14 +138,11 @@ export class AdminLegalHelper extends BasePage {
     const saveDraftResponse = await saveDraftResponsePromise
     expect(saveDraftResponse.ok()).toBe(true)
 
-    // The published version must not move when only a draft is saved.
+    // Published version must not move when only a draft is saved.
     const afterVersion = await this.getCurrentVersion(agreementType)
     expect(afterVersion).toBe(beforeVersion)
   }
 
-  /**
-   * Open the Markdown preview dialog for the agreement and assert it renders.
-   */
   async openPreview(agreementType: AgreementType): Promise<void> {
     const card = this.agreementCard(agreementType)
     await this.smartClick(card.locator(SELECTORS.legalConsent.legalPreviewButton(agreementType)))
@@ -177,10 +151,6 @@ export class AdminLegalHelper extends BasePage {
     })
   }
 
-  /**
-   * Revert the agreement to the platform default template snapshot and wait
-   * for the effective source to flip back to default.
-   */
   async revertToDefault(agreementType: AgreementType): Promise<void> {
     const card = this.agreementCard(agreementType)
     const revertButton = card.locator(SELECTORS.legalConsent.legalRevertButton(agreementType))
@@ -191,7 +161,8 @@ export class AdminLegalHelper extends BasePage {
     )
     await this.smartClick(confirmButton)
 
-    // version_no is scoped per source (the platform default row and the
+    // version_no is scoped per source (default vs custom each number from 1), so a revert can land on a LOWER number;
+        // the durable signal is the effective source flipping back to default after the refetch.
     // realm's custom rows each number from 1), so a revert from custom v3 to
     // the default snapshot lands on a LOWER number — the version number is not
     // a progress signal across the default/custom boundary. The durable
@@ -200,22 +171,12 @@ export class AdminLegalHelper extends BasePage {
     await this.expectSourceBadge(agreementType, 'default')
   }
 
-  /**
-   * Locator for the effective version's source badge: scoped to the card
-   * header, where it lives. The history rows in the card body carry their own
-   * per-version source badges and would otherwise satisfy a card-wide lookup
-   * before the post-mutation refetch lands.
-   */
   private effectiveSourceBadge(agreementType: AgreementType, source: SourceType): Locator {
     return this.agreementCard(agreementType)
       .locator('[data-slot="card-header"]')
       .locator(SELECTORS.legalConsent.sourceBadge(source))
   }
 
-  /**
-   * Read the currently effective source (default | custom) from the card
-   * header. Throws when neither badge renders.
-   */
   async getSource(agreementType: AgreementType): Promise<SourceType> {
     for (const source of ['custom', 'default'] as const) {
       const visible = await this.effectiveSourceBadge(agreementType, source)
@@ -226,9 +187,6 @@ export class AdminLegalHelper extends BasePage {
     throw new Error(`Could not determine source badge for ${agreementType}`)
   }
 
-  /**
-   * Assert that the source badge for the agreement matches the expected source.
-   */
   async expectSourceBadge(agreementType: AgreementType, source: SourceType): Promise<void> {
     await expect(this.effectiveSourceBadge(agreementType, source)).toBeVisible()
   }

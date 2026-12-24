@@ -109,7 +109,6 @@ describe('RegisterForm', () => {
     expect(mockOnSuccess).not.toHaveBeenCalled()
   })
 
-  // 昵称是注册的必填项：为空时提交必须被前端校验拦下，不能发出注册请求。
   it('GIVEN nickname is empty WHEN submitting THEN blocks submit with a required error', async () => {
     const { user } = await renderForm()
     await user.type(screen.getByTestId('register-email-input'), 'user@example.com')
@@ -147,8 +146,7 @@ describe('RegisterForm', () => {
     expect(privacyLink).toHaveAttribute('href', `/${realmId}/legal/privacy_policy`)
   })
 
-  // 内部部署模式（legalConsentEnabled=false）：注册是"同意"的唯一前置，
-  // 关闭后不能因为没有勾选框而把用户卡死在提交上——否则整个注册入口失效。
+  // 内部部署模式：关闭同意门后不能因缺少勾选框卡死提交，否则注册入口失效。
   it('GIVEN legal consent is disabled WHEN rendering and submitting THEN no checkbox appears and submit succeeds without consent', async () => {
     const { user } = await renderForm(false)
     await fillRequiredFields(user)
@@ -163,8 +161,7 @@ describe('RegisterForm', () => {
     })
   })
 
-  // 忘了自己注册过的用户再次提交注册时，409 必须呈现为本地化引导
-  // （带登录和找回密码链接），而不是后端英文原文的 toast。
+  // 409 必须呈现为本地化引导（登录 + 找回密码链接），而非后端英文 toast。
   it('GIVEN the email already has an account WHEN submitting THEN shows guidance with login and reset links instead of a raw error', async () => {
     server.use(
       http.post('/api/auth/:realmId/register', () =>

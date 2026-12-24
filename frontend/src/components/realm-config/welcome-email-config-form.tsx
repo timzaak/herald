@@ -11,22 +11,13 @@ import {
 } from '@/lib/schemas/realm-config'
 
 interface WelcomeEmailConfigFormProps {
-  /**
-   * Initial form values. Field/button ids (`welcome-email-switch`,
-   * `welcome-email-reply-to-input`, `welcome-email-save-button`) are pinned by
-   * tests and demo selectors, so renaming them is a demo-breaking change.
-   */
+  // Field/button ids (welcome-email-*) are pinned by tests and demo selectors; renaming is demo-breaking.
   initialConfig?: WelcomeEmailConfigFormValues
   onSave: (config: WelcomeEmailConfigFormValues) => Promise<void>
   isLoading?: boolean
   disabled?: boolean
 }
 
-/**
- * Admin-realm welcome email card: the on/off switch plus the operator
- * Reply-To address. Not a `SingleSwitchConfigForm` consumer — the Reply-To
- * field makes it a two-field form.
- */
 export function WelcomeEmailConfigForm({
   initialConfig,
   onSave,
@@ -37,15 +28,13 @@ export function WelcomeEmailConfigForm({
 
   const form = useAppForm({
     schema: welcomeEmailConfigSchema,
-    // A missing config row must read as OFF (fail-closed): the deployment
-    // default ON is guaranteed by the backend seed row, never by the UI.
+    // A missing config row reads as OFF (fail-closed): the ON default is guaranteed by the backend seed row only.
     defaultValues: initialConfig ?? { enabled: false, replyTo: '' },
     onSubmit: async ({ value }) => {
       try {
         await submitConfig(value)
       } catch {
-        // useFormSubmit already logged; the parent's mutation onError toast
-        // is the user-facing error surface.
+        // useFormSubmit already logged; the parent's mutation onError toast is the user-facing surface.
       }
     },
   })

@@ -9,12 +9,6 @@ interface CreditBucketListItemProps {
   onSelect: () => void
 }
 
-/**
- * Left-column list row of the Bucket directory Master-Detail.
- *
- * Surfaces name, disabled state, display order, coverage counts, and the
- * number of distribution rules that reference the bucket.
- */
 export function CreditBucketListItem({ bucket, selected, onSelect }: CreditBucketListItemProps) {
   return (
     <button

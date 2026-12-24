@@ -10,7 +10,6 @@ use herald_domain::authorization::{
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_entity::{permissions, role_permissions, roles, user_roles};
 
-// Infrastructure implementations
 pub mod cache;
 pub mod cached_permission_checker;
 pub mod policies;
@@ -55,24 +54,20 @@ impl AuthorizationRepository for PermissionCheckerAuthorizationRepository {
     }
 
     async fn get_user_roles(&self, user_id: &str, realm_id: &str) -> Result<Vec<Role>, CoreError> {
-        // Query user's roles through the permission checker
         let role_ids = self
             .permission_checker
             .get_user_roles(realm_id, user_id)
             .await?;
 
-        // Convert role IDs to Role domain objects
         if role_ids.is_empty() {
             return Ok(vec![]);
         }
 
-        // Parse role IDs as UUIDs
         let role_uuids: Vec<Uuid> = role_ids
             .into_iter()
             .filter_map(|id| Uuid::parse_str(&id).ok())
             .collect();
 
-        // Query role details from database
         let repo = PostgresRoleRepository::new(self.db.clone());
         let roles = repo.find_by_ids(realm_id, role_uuids).await?;
 
@@ -120,7 +115,6 @@ impl RoleRepository for PostgresRoleRepository {
         }
 
         let now = chrono::Utc::now();
-        // 使用 UUID v7 生成角色 ID
         let id = herald_domain::common::entities::generate_uuid_v7();
 
         tracing::debug!(
@@ -258,7 +252,6 @@ impl PermissionRepository for PostgresPermissionRepository {
         }
 
         let now = chrono::Utc::now();
-        // 使用 UUID v7 生成权限 ID
         let id = herald_domain::common::entities::generate_uuid_v7();
 
         let active_model = permissions::ActiveModel {
@@ -438,7 +431,6 @@ impl UserRoleRepository for PostgresUserRoleRepository {
     }
 }
 
-/// Helper function to detect duplicate key errors
 pub fn is_duplicate_key_error(err: &sea_orm::DbErr) -> bool {
     matches!(err, sea_orm::DbErr::Exec(_) if err.to_string().contains("duplicate key"))
 }
@@ -450,7 +442,6 @@ impl RolePermissionRepository for PostgresRolePermissionRepository {
         permission_id: Uuid,
     ) -> Result<(), CoreError> {
         let now = chrono::Utc::now();
-        // 使用 UUID v7 生成角色-权限关联 ID
         let id = herald_domain::common::entities::generate_uuid_v7();
 
         let existing = role_permissions::Entity::find()
@@ -477,8 +468,6 @@ impl RolePermissionRepository for PostgresRolePermissionRepository {
 
         active_model.insert(&*self.db).await?;
 
-        // Invalidate cache for the realm
-        // Get realm_id from role
         let role = roles::Entity::find_by_id(role_id)
             .one(&*self.db)
             .await?
@@ -493,7 +482,6 @@ impl RolePermissionRepository for PostgresRolePermissionRepository {
         role_id: Uuid,
         permission_id: Uuid,
     ) -> Result<(), CoreError> {
-        // Get realm_id before deleting
         let role = roles::Entity::find_by_id(role_id)
             .one(&*self.db)
             .await?
@@ -505,7 +493,6 @@ impl RolePermissionRepository for PostgresRolePermissionRepository {
             .exec(&*self.db)
             .await?;
 
-        // Invalidate cache for the realm
         self.invalidate_cache(&role.realm_id).await?;
 
         Ok(())

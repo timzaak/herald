@@ -531,7 +531,6 @@ pub struct PointsRevocationRecord {
 }
 
 /// Points Wallet entity
-///
 /// The 5 per-type balance columns and
 /// `total_balance` are gone from `points_wallets`; available balance is a
 /// derived SUM over `points_credit_ledger`. This entity now carries only the
@@ -593,7 +592,6 @@ pub struct PointsTransaction {
 }
 
 /// Points Balance DTO
-///
 /// The 5 typed balance fields and `total_balance`
 /// are no longer read from `points_wallets` Stored columns. They are retained
 /// on this DTO (external contract) and populated exclusively by the derived
@@ -695,7 +693,6 @@ pub struct Paginated<T> {
 }
 
 /// Quota window snapshot (配额窗口快照) — captured at grant time (A2).
-///
 /// `key` is a stable display key derived from config (e.g. "5h"/"week"/"month"),
 /// NOT a row ordinal. Downstream DTO / frontend identifies a window row by `key`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

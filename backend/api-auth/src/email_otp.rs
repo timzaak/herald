@@ -1,16 +1,3 @@
-// Email OTP login.
-//
-// Two-phase unauthenticated flow: `send` issues a one-time code (or signals the
-// consent/email-not-registered branches), `verify` consumes it and either logs
-// an existing user in or auto-registers a new account, issuing a Bearer token
-// family via `RedisBrowserTokenService`. A public `status` endpoint exposes the
-// Realm enablement flag for front-end entry-point visibility.
-//
-// Reuses `verify_turnstile_for_client_app` and the `ConfigType::EmailOtp`
-// helpers + `security_constants` OTP rates. The auto-register consent
-// expression is enforced at `send` time (consent before code issuance);
-// `verify` only records register-as-consent best-effort.
-
 use axum::{
     Json,
     extract::{Path, State},
@@ -104,9 +91,8 @@ impl Validate for EmailOtpVerifyRequest {
         if !self.email.validate_email() {
             errors.add("email", validator::ValidationError::new("email"));
         }
-        // Bound the identifier: it feeds Redis rate-limit keys
-        // (`rl:otp:verify:email:{...}`), so an unbounded value is a
-        // memory/keyspace DoS vector.
+        // The email feeds Redis rate-limit keys — unbounded length is a
+        // keyspace DoS vector.
         if self.email.len() > 254 {
             errors.add("email", validator::ValidationError::new("length"));
         }
@@ -272,9 +258,6 @@ pub async fn send(
     ClientIp(ip): ClientIp,
     Valid(Json(payload)): Valid<Json<EmailOtpSendRequest>>,
 ) -> Result<Json<EmailOtpSendResponse>, ApiError> {
-    // 1. Realm must have OTP login enabled. Load the settings row once and
-    //    reuse the `auto_register` flag below (unregistered branch) instead of
-    //    re-reading the same row.
     let otp_settings = load_email_otp_settings(&state, &realm_id).await?;
     if !otp_settings.enabled {
         return Err(ApiError::bad_request(
@@ -282,17 +265,15 @@ pub async fn send(
         ));
     }
 
-    // 2. Resolve + validate the Client App before Turnstile (D-PROTECT-01).
+    // Resolve the Client App before Turnstile (D-PROTECT-01).
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
 
-    // 3. Client App-level Turnstile.
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
     let email = normalize_email(&payload.email);
 
-    // 4. IP + email rate limiting.
     rate_limit_hit(
         &state,
         rate_key_send(&ip),
@@ -308,11 +289,8 @@ pub async fn send(
     )
     .await?;
 
-    // 5. Decide whether a real code should be sent.
-    //
-    // Lookup tolerates NotFound (→ unregistered branch). Any other error is a
-    // genuine failure and must surface as 500 rather than a silent enumeration
-    // 200 (which would mask operational problems).
+    // Lookup tolerates NotFound (→ unregistered branch); any other error must
+    // 500 — a silent enumeration 200 would mask operational problems.
     let user_result = state
         .user_repository
         .get_user_by_email(&realm_id, &email)
@@ -335,11 +313,8 @@ pub async fn send(
         // Existing but non-active: enumeration-resistant 200, no code sent.
         Some(_) => false,
         None => {
-            // Unregistered → auto-register path.
-            // Realm registration policy takes precedence over the email-otp
-            // auto_register flag: auto-register must not bypass the Realm
-            // registration policy; when the Realm has registration disabled,
-            // an unregistered email is rejected without creating an account.
+            // Realm registration policy outranks the OTP auto_register flag —
+            // auto-register must not bypass it.
             if !is_registration_enabled(&state, &realm_id).await? {
                 tracing::debug!(
                     realm_id = %realm_id,
@@ -355,11 +330,8 @@ pub async fn send(
                 ));
             }
             ensure_email_eligible_for_registration(&state, &realm_id, &email).await?;
-            // Auto-register requires consent expression BEFORE code issuance
-            // (D-CONSENT-01). Missing agreements → 409 with current effective
-            // summaries so the front-end can render the consent checkboxes.
-            // While the switch is disabled the send gate is inert — no 409;
-            // the verify-side recorder skips likewise.
+            // Consent expression BEFORE code issuance (D-CONSENT-01); missing
+            // → 409 with effective summaries. Disabled switch → inert gate.
             if payload.agreements.as_deref().is_none_or(|a| a.is_empty())
                 && legal_consent_enabled_or_default(&state, &realm_id).await
             {
@@ -383,7 +355,6 @@ pub async fn send(
         }));
     }
 
-    // 6. Generate 6-digit code and store it with TTL.
     let code = generate_otp_code();
     let stored = StoredOtp {
         code: hash_otp_code(&code),
@@ -405,8 +376,7 @@ pub async fn send(
                 tracing::error!(error = %e, "Failed to store OTP code in the cache backend");
                 ApiError::internal("Redis operation error".to_string())
             })?;
-        // Fresh code → fresh attempt counter (any leftover counter from the
-        // previous code must not count against this one).
+        // Fresh code → fresh attempt counter (leftovers must not count).
         state.cache.del(&attempts_key).await.map_err(|e| {
             tracing::error!(error = %e, "Failed to reset OTP attempt counter");
             ApiError::internal("Redis operation error".to_string())
@@ -421,11 +391,8 @@ pub async fn send(
         .await?;
     }
 
-    // 7. Send the email through the template system (default English, like
-    // every other backend mail; per-locale stored templates resolve via
-    // `login_otp:{locale}`). Best-effort: send failure is observable but must
-    // not leak code state — the code is already stored in Redis. We surface
-    // the error as 500 so it is not silently lost.
+    // Default English like every other backend mail (per-locale templates via
+    // `login_otp:{locale}`); send failure surfaces as 500 so it is not silent.
     EmailService::send_login_otp_email(&state.pool, &realm_id, &email, &code, None)
         .await
         .map_err(|e| {
@@ -481,9 +448,6 @@ pub async fn verify(
 ) -> Result<impl IntoResponse, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // 1. Realm must have OTP login enabled. Load the settings row once and
-    //    reuse the `auto_register` flag below (auto-register branch) instead
-    //    of re-reading the same row — mirrors `send`.
     let otp_settings = load_email_otp_settings(&state, &realm_id).await?;
     if !otp_settings.enabled {
         return Err(ApiError::bad_request(
@@ -493,7 +457,6 @@ pub async fn verify(
 
     let email = normalize_email(&payload.email);
 
-    // 2. IP + email rate limiting.
     rate_limit_hit(
         &state,
         rate_key_verify(&ip),
@@ -509,11 +472,10 @@ pub async fn verify(
     )
     .await?;
 
-    // 3. Resolve + validate the Client App (carries the session family binding).
+    // The Client App carries the session family binding.
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
 
-    // 4. Client App-level Turnstile.
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
@@ -545,24 +507,20 @@ pub async fn verify(
         ApiError::internal("Redis operation error".to_string())
     })?;
 
-    // 6. Constant-time compare of the code digest (see `hash_otp_code`).
+    // Constant-time compare of the code digest (see `hash_otp_code`).
     let matches = constant_time_eq(&hash_otp_code(&payload.code), &stored.code);
 
     if !matches {
-        // Atomic INCR on the dedicated counter key. A GET/SET rewrite of a
-        // counter stored inside the code JSON would let concurrent guesses
-        // each read the same snapshot, undercount failures, and effectively
-        // multiply the brute-force budget beyond max_attempts.
+        // Dedicated INCR counter: a GET/SET counter inside the code JSON would
+        // undercount concurrent guesses and multiply the brute-force budget.
         let attempts: i64 = state.cache.incr(&attempts_key, 1).await.map_err(|e| {
             tracing::error!(error = %e, "Failed to increment OTP attempt counter");
             ApiError::internal("Redis operation error".to_string())
         })?;
         if attempts == 1 {
-            // First failure: carry over the code's remaining TTL so the
-            // counter cannot outlive the code it guards. TTL can return
-            // -1 (no expiry) / -2 (no key — the claim already deleted the
-            // code, so compute from the stored absolute expiry instead);
-            // skip when neither is available.
+            // Counter TTL = the code's remaining TTL so it cannot outlive the
+            // code it guards (Redis TTL −1/−2 → compute from the stored
+            // absolute expiry).
             let remaining_ttl: i64 = state.cache.ttl(&key).await.unwrap_or(-2);
             let remaining_secs = if remaining_ttl > 0 {
                 Some(remaining_ttl)
@@ -583,17 +541,15 @@ pub async fn verify(
             }
         }
         if attempts >= stored.max_attempts {
-            // Exhausted → the claim already deleted the code; drop the
-            // counter too (force re-send) and refuse to restore.
+            // Exhausted → the claim already deleted the code; drop the counter
+            // too (force re-send) and refuse to restore.
             state.cache.del(&attempts_key).await.map_err(|e| {
                 tracing::error!(error = %e, "Failed to delete exhausted OTP attempt counter");
                 ApiError::internal("Redis operation error".to_string())
             })?;
         } else {
-            // Not exhausted → restore the claimed code so the remaining
-            // attempts still work. NX: if a NEWER code was sent while we held
-            // the claim, the old code must not clobber it. Best-effort: a
-            // restore failure burns the code (fail-closed), not the security.
+            // Restore with NX so a newer code sent during the claim is not
+            // clobbered; a failed restore burns the code (fail-closed).
             if let Some(expires_at_ms) = stored.expires_at_ms {
                 let remaining_ms = expires_at_ms.saturating_sub(now_epoch_ms());
                 if remaining_ms > 0 {
@@ -621,14 +577,12 @@ pub async fn verify(
         ));
     }
 
-    // 7. Match → the claim already consumed the code; drop the counter and
-    //    proceed to user resolution / token issuance.
+    // Match → the claim already consumed the code; drop the counter too.
     state.cache.del(&attempts_key).await.map_err(|e| {
         tracing::error!(error = %e, "Failed to consume OTP attempt counter");
         ApiError::internal("Redis operation error".to_string())
     })?;
 
-    // 8. Resolve the user: existing (login) or auto-register.
     let user_result = state
         .user_repository
         .get_user_by_email(&realm_id, &email)
@@ -636,12 +590,9 @@ pub async fn verify(
     let user = match user_result {
         Ok(u) => u,
         Err(CoreError::NotFound) => {
-            // Auto-register policy gates must hold at consumption time too.
-            // The code was issued for an account that existed at `send`; if
-            // that account was deleted within the code's TTL, a realm that
-            // has since disabled registration (or auto-register) must not
-            // mint a fresh account from the stale code. Mirrors the send-side
-            // gates and the OAuth find_or_create consumption-time check.
+            // Gates re-checked at consumption: a stale code must not mint an
+            // account after registration/auto-register was disabled (the
+            // account may have been deleted within the code's TTL).
             if !is_registration_enabled(&state, &realm_id).await? || !otp_settings.auto_register {
                 tracing::warn!(
                     realm_id = %realm_id,
@@ -652,9 +603,8 @@ pub async fn verify(
                 ));
             }
             ensure_email_eligible_for_registration(&state, &realm_id, &email).await?;
-            // Auto-register path. create_user_without_password starts in
-            // WaitVerified (status 0); activate_user flips it to Normal before
-            // create_token_family (which requires an active user).
+            // create_user_without_password starts WaitVerified; activate
+            // before create_token_family (which requires an active user).
             let created = state
                 .service
                 .user_service()
@@ -700,8 +650,8 @@ pub async fn verify(
             )
             .await;
 
-            // JIT account creation is a registration for points purposes
-            // (mirrors register.rs; idempotent on `registration:{user_id}`).
+            // JIT creation counts as a registration for points (idempotent
+            // on `registration:{user_id}`).
             if let Err(e) = state
                 .registration_service
                 .handle_user_registration(created.id, &realm_id)
@@ -738,7 +688,7 @@ pub async fn verify(
         }
     };
 
-    // 9. Disabled accounts cannot log in (auto-register always yields active).
+    // Disabled accounts cannot log in (auto-register always yields active).
     if !user.is_active() {
         record_login_failure(
             &state,
@@ -752,11 +702,8 @@ pub async fn verify(
         return Err(ApiError::unauthorized("Account is disabled".to_string()));
     }
 
-    // 9.5 Second-factor gate (PRD email-otp-login.md §4.1: OTP login must not
-    //     bypass an existing TOTP/passkey second factor). Mirrors login.rs:
-    //     a user with an enabled TOTP config or a passkey for the resolved RP
-    //     gets a 5-minute temp session instead of tokens; verify-totp /
-    //     verify-passkey completes the login and re-runs the consent gate.
+    // Second-factor gate (PRD email-otp-login.md §4.1): OTP login must not
+    // bypass an existing TOTP/passkey — 5-minute temp session instead of tokens.
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let has_totp = totp_repo
         .get_config_by_user_id(user.id)
@@ -764,11 +711,8 @@ pub async fn verify(
         .map(|config| config.enabled)
         .unwrap_or(false);
 
-    // Shared second-factor probe (see `login_second_factor_has_passkey`):
-    // configuration failures stay tolerated so an OTP login never 500s on
-    // passkey RP config; caller-input failures (a crafted Origin header) fail
-    // CLOSED through the realm-wide credential check, preserving the
-    // "OTP login must not bypass an existing passkey second factor" invariant.
+    // Config failures tolerated (no 500 on passkey RP config); crafted-Origin
+    // input fails closed via the realm-wide credential check.
     let has_passkey = crate::passkey_rp::login_second_factor_has_passkey(
         &state,
         &user.realm_id,
@@ -830,10 +774,8 @@ pub async fn verify(
             tracing::warn!(error = %audit_err, "Failed to record OTP login audit event");
         }
 
-        // Same multi-branch 200 contract as password login — build the typed
-        // LoginResponse (ldap_login.rs does the same) so the camelCase shape
-        // stays locked to the password-login contract; the SDK maps
-        // `secondFactors` to its requires-second-factor branch.
+        // Typed LoginResponse keeps the camelCase shape locked to the
+        // password-login contract; the SDK maps `secondFactors`.
         return Ok(Json(crate::login::LoginResponse {
             message: "second factor required".to_string(),
             user_id: user.id,
@@ -850,8 +792,7 @@ pub async fn verify(
         .into_response());
     }
 
-    // 10. Login-as-consent gate for existing users. `Some` ⇒ 200 consent_required,
-    // no token issued (mirrors login.rs:433 / verify_totp.rs:353).
+    // Login-as-consent gate: `Some` ⇒ 200 consent_required, no token issued.
     if let Some(summaries) = crate::consent_gate::evaluate_login_consent_gate(
         &state,
         &user,
@@ -879,7 +820,6 @@ pub async fn verify(
         return Ok(Json(body).into_response());
     }
 
-    // 11. Issue token family + audit success.
     let tokens = state
         .browser_token_service
         .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
@@ -945,14 +885,10 @@ pub async fn status(
 }
 
 pub(crate) fn generate_otp_code() -> String {
-    // 6-digit zero-padded code derived from the random tail of a UUIDv7 (the
-    // 74 bits of UUIDv7 randomness are more than enough to sample a 6-digit
-    // space). This avoids adding a new RNG dependency to the crate while still
-    // being unpredictable.
+    // 6-digit code sampled from the random tail of a UUIDv7 — unpredictable
+    // without adding an RNG dependency.
     let id = Uuid::now_v7();
     let bytes = id.as_bytes();
-    // Use the trailing 8 bytes (the random node-id segment of UUIDv7) as a
-    // little-endian u64, then fold down to 0..1_000_000.
     let tail = u64::from_le_bytes([
         bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
     ]);
@@ -1024,15 +960,14 @@ async fn record_register_consent(
     agreements: Option<&[AuthConsentAgreement]>,
     ip: &str,
 ) {
-    // Nothing is recorded while disabled; the login gate covers these users
-    // once the switch is re-enabled.
+    // Nothing recorded while disabled; the login gate covers these users on
+    // re-enable.
     if !legal_consent_enabled_or_default(state, realm_id).await {
         return;
     }
 
-    // Prefer explicitly expressed agreements if provided; otherwise record the
-    // current effective ToS + Privacy (the send-phase consent gate guarantees
-    // expression happened, but the verifier payload may omit them on retry).
+    // Prefer explicit agreements; else record current effective versions (the
+    // verifier payload may omit them on retry).
     let mut items: Vec<(AgreementType, Uuid)> = Vec::new();
     if let Some(agreements) = agreements
         && !agreements.is_empty()
@@ -1148,8 +1083,7 @@ mod tests {
 
     #[test]
     fn otp_cache_key_normalizes_case_and_whitespace() {
-        // Same logical email must collapse to one key so casing/whitespace
-        // variations cannot fragment the code store or the attempt counter.
+        // Same logical email must collapse to one key (code store + counter).
         let upper = otp_cache_key("realm-1", "  Alice@Example.COM ");
         let lower = otp_cache_key("realm-1", "alice@example.com");
         assert_eq!(upper, lower);
@@ -1172,8 +1106,7 @@ mod tests {
 
     #[test]
     fn otp_attempts_key_shares_digest_with_code_key() {
-        // The counter key must address the same (realm, normalized email) as
-        // the code key so send/verify keep them in lockstep.
+        // The counter key must address the same identity as the code key.
         let code_key = otp_cache_key("realm-1", "  Alice@Example.COM ");
         let attempts_key = otp_attempts_cache_key("realm-1", "alice@example.com");
         assert_eq!(
@@ -1184,10 +1117,8 @@ mod tests {
 
     #[test]
     fn stored_otp_round_trips_plaintext_code() {
-        // The code is persisted as plaintext (not hashed) so the Demo/E2E flow
-        // can read it back from Redis. Serialization must preserve the exact
-        // code and the attempt limit unchanged (attempt counting itself lives
-        // in the dedicated INCR key).
+        // Serialization must preserve the exact code, attempt limit and expiry
+        // (attempt counting lives in the dedicated INCR key).
         let stored = StoredOtp {
             code: "123456".to_string(),
             max_attempts: OTP_MAX_ATTEMPTS,
@@ -1202,8 +1133,8 @@ mod tests {
         assert_eq!(back.code, "123456");
         assert_eq!(back.max_attempts, OTP_MAX_ATTEMPTS);
         assert_eq!(back.expires_at_ms, Some(1_700_000_000_000));
-        // Entries written before the field existed must still deserialize
-        // (restore is skipped for them — fail-closed, never a parse error).
+        // Legacy entries without the field still parse (restore skipped —
+        // fail-closed, never a parse error).
         let legacy: StoredOtp =
             serde_json::from_str(r#"{"code":"654321","max_attempts":5}"#).unwrap();
         assert_eq!(legacy.expires_at_ms, None);

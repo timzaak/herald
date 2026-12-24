@@ -35,19 +35,13 @@ import {
 import { m } from '@/paraglide/messages'
 import type { EffectivePermission, UserRoleDetail } from '@/lib/api-generated'
 
-/**
- * Read-only user detail page: basic info, the user's roles (each expandable
- * to its description), effective permissions (collapsed by default), and
- * active sessions. Mutating actions stay on the list page's edit dialog and
- * row actions menu.
- */
+// Read-only user detail page; mutating actions stay on the list page.
 export function UserDetailPage() {
   const realmId = useResolvedRealmId()
   const userId = useLastPathSegment(0)
   const { hasPermission } = usePermission()
 
-  // Gate before the suspense query: without users.view the fetch itself is a
-  // 403 — answer with the notice rather than an error boundary.
+  // Gate before the suspense query: without users.view the fetch itself 403s.
   if (!hasPermission(PERMISSION.USERS_VIEW)) {
     return <AccessDenied />
   }
@@ -78,10 +72,7 @@ function UserDetailContent({ realmId, userId }: { realmId: string; userId: strin
     [effectivePermissionsResponse?.permissions]
   )
 
-  // The sessions endpoint requires users.manage — a view-only admin would
-  // only get a 403, which must not render as a false "empty" state. Hide
-  // what the caller cannot read (same gating as the old list-page sessions
-  // entry).
+  // Sessions endpoint requires users.manage; a 403 must not render as a false "empty" state.
   const canViewSessions = hasPermission(PERMISSION.USERS_MANAGE)
 
   return (

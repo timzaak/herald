@@ -1,5 +1,3 @@
-// Realm white-label configuration handlers, DTOs, and helpers
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -340,10 +338,8 @@ pub async fn handle_publish_white_label_config(
         .map(|entry| entry.config)
         .unwrap_or_default();
 
-    // Atomically write both settings and previous_settings: if either write fails,
-    // neither is committed, so previous_settings never points at a stale snapshot
-    // and a failed publish leaves published branding untouched. Draft deletion is
-    // best-effort afterwards — a leftover draft does not corrupt published state.
+    // Atomic batch write: a failure commits neither row, so previous_settings never
+    // goes stale and a failed publish leaves published branding untouched.
     let batch = BatchUpsertRealmConfigRequest {
         configs: vec![
             build_white_label_upsert_request(PREVIOUS_SETTINGS_KEY, &current_published)?,
@@ -436,8 +432,7 @@ pub async fn handle_restore_white_label_config(
         .map(|entry| entry.config)
         .unwrap_or_default();
 
-    // Atomically swap settings and previous_settings: if either write fails,
-    // neither is committed, so a failed restore cannot destroy the rollback snapshot.
+    // Atomic batch swap: a failed restore cannot destroy the rollback snapshot.
     let batch = BatchUpsertRealmConfigRequest {
         configs: vec![
             build_white_label_upsert_request(PREVIOUS_SETTINGS_KEY, &current_published)?,
@@ -465,9 +460,7 @@ pub async fn handle_restore_white_label_config(
     )
     .await;
 
-    // Restore only swaps the published/previous pair; an untouched draft
-    // survives it and must still be reported (the admin UI otherwise drops
-    // the draft badge after a restore until the next GET).
+    // Restore only swaps published/previous; an untouched draft survives and must still be reported.
     let draft = load_config(&state, identity.clone(), realm_id.clone(), DRAFT_KEY).await?;
 
     Ok(Json(WhiteLabelLifecycleResponse {
@@ -485,8 +478,7 @@ struct LoadedWhiteLabelConfig {
     updated_at: String,
 }
 
-/// White-label lifecycle routes bypass the generic realm-config HTTP handlers,
-/// so they write the same realm_config audit family at this boundary.
+/// Lifecycle routes bypass the generic realm-config handlers, so the same realm_config audit family is written here.
 async fn audit_white_label_change(
     state: &AppState,
     identity: &Identity,
@@ -675,11 +667,8 @@ fn normalize_optional_string(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// `accent_color` reaches consumers through the same public-config channel
-/// as the background, so it gets a strict (not just advisory) format check:
-/// a CSS hex color only (#RGB / #RGBA / #RRGGBB / #RRGGBBAA). The admin UI's
-/// color picker emits exactly this form; anything else would be a hand-crafted
-/// value and is rejected rather than passed through to CSS.
+/// Strict hex check: `accent_color` reaches public-config consumers' CSS, so anything
+/// beyond the admin picker's format (#RGB/#RGBA/#RRGGBB/#RRGGBBAA) is rejected.
 fn validate_hex_color(value: &str) -> Result<(), ApiError> {
     let valid = matches!(value.len(), 4 | 5 | 7 | 9)
         && value.starts_with('#')
@@ -692,12 +681,8 @@ fn validate_hex_color(value: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The published background value is echoed verbatim by `/api/public-config`
-/// to every white-label consumer, including third-party custom login UIs that
-/// may interpolate it into raw CSS. Besides the format checks below, values
-/// must therefore never carry characters that could break out of a single
-/// CSS declaration (`;{}`), load external resources (`url(`), or smuggle
-/// markup (`<>`, quotes, backslash, control chars).
+/// Published verbatim to third-party white-label UIs that interpolate it into raw CSS, so
+/// values must never carry CSS-breakout chars (`;{}`), `url(`, markup, quotes, or control chars.
 const BACKGROUND_VALUE_MAX_LEN: usize = 500;
 const BACKGROUND_URL_MAX_LEN: usize = 2048;
 
@@ -742,9 +727,7 @@ fn validate_gradient(value: &str) -> Result<(), ApiError> {
             "background.value contains characters that are not allowed in a gradient",
         ));
     }
-    // Parens must nest (never dip below zero mid-value, end balanced).
-    // checked_sub keeps the "dipped below zero" signal — saturating would
-    // clamp it away and accept unbalanced input.
+    // checked_sub (not saturating) keeps the dipped-below-zero signal; saturating would accept unbalanced input.
     let mut depth: i32 = 0;
     for c in value.chars() {
         match c {
@@ -768,10 +751,8 @@ fn validate_gradient(value: &str) -> Result<(), ApiError> {
 mod background_validation_tests {
     use super::{validate_gradient, validate_http_url};
 
-    /// WHY: the published background value is served verbatim to third-party
-    /// white-label login UIs. A gradient carrying declaration breakouts (`;`,
-    /// `}`) or `url(` would let a realm admin smuggle extra CSS / external
-    /// resource loads into those UIs. Legit gradients must keep passing.
+    /// WHY: the background value is served verbatim to third-party login UIs; a gradient with
+    /// declaration breakouts or `url(` would smuggle CSS/external loads into them.
     #[test]
     fn legit_gradients_pass() {
         assert!(validate_gradient("linear-gradient(135deg, #1e3a8a, #2563eb)").is_ok());
@@ -784,18 +765,13 @@ mod background_validation_tests {
 
     #[test]
     fn css_breakout_attempts_are_rejected() {
-        // Extra declarations after the closing paren.
         assert!(
             validate_gradient("linear-gradient(red,blue)}body{background:url(//evil)").is_err()
         );
-        // url() resource load inside the gradient.
         assert!(validate_gradient("linear-gradient(red,url(https://evil.example/x))").is_err());
-        // Unbalanced / truncated function value.
         assert!(validate_gradient("linear-gradient(red,blue").is_err());
         assert!(validate_gradient("linear-gradient)(red,blue)(").is_err());
-        // Markup smuggle.
         assert!(validate_gradient("linear-gradient(red,<script>alert(1)</script>)").is_err());
-        // Single-quote escape (breaks out of CSS string contexts).
         assert!(validate_gradient("linear-gradient('red',blue)").is_err());
     }
 
@@ -818,10 +794,8 @@ mod background_validation_tests {
 mod accent_color_validation_tests {
     use super::validate_hex_color;
 
-    /// WHY: accent_color rides the same public-config channel as the
-    /// background, so a non-hex value (CSS function, declaration breakout,
-    /// free text) must be rejected server-side instead of trusting the
-    /// admin UI's color picker.
+    /// WHY: accent_color rides the same public-config channel as the background;
+    /// non-hex values must be rejected server-side, not trusted from the picker.
     #[test]
     fn hex_colors_pass() {
         assert!(validate_hex_color("#2563eb").is_ok());
@@ -832,13 +806,10 @@ mod accent_color_validation_tests {
 
     #[test]
     fn non_hex_values_are_rejected() {
-        // CSS function / resource load attempts.
         assert!(validate_hex_color("url(https://evil.example/x)").is_err());
         assert!(validate_hex_color("red;}body{display:none").is_err());
-        // Named colors / rgb() forms.
         assert!(validate_hex_color("red").is_err());
         assert!(validate_hex_color("rgb(37, 99, 235)").is_err());
-        // Bare hex without '#', wrong lengths, stray characters.
         assert!(validate_hex_color("2563eb").is_err());
         assert!(validate_hex_color("#").is_err());
         assert!(validate_hex_color("#2563e").is_err());

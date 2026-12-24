@@ -3,22 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 /**
- * Google One Tap gating on the login route (design §4.4.3).
- *
- * The route decides whether to mount `<OneTapLogin>` based on two conditions
- * encoded here as design invariants, not incidental behavior:
- *
- *  1. The realm must expose Google as an enabled provider with a client_id in
- *     publicConfig (otherwise the backend One Tap endpoint returns 404 and GIS
- *     has no client_id to initialize).
- *  2. The page must NOT be serving a third-party OAuth downstream login
- *     (`oauthParams` present). In that mode One Tap's direct-session flow would
- *     mint a first-party token, conflicting with the Code+PKCE grant the third
- *     party is waiting on; the redirect OAuth buttons already cover that case.
- *
- * `<OneTapLogin>` itself is mocked to a stable marker so we assert only the
- * route's mounting decision, not GIS internals (covered in
- * `components/auth/__tests__/one-tap-login.test.tsx`).
+ * Google One Tap gating on the login route (design §4.4.3): mount only when
+ * Google is enabled with a publicConfig client_id, and never during a
+ * third-party downstream login (`oauthParams` present — a direct-session token
+ * would collide with the pending Code+PKCE grant). OneTapLogin is a marker
+ * mock; we assert only the mounting decision.
  */
 
 const mockNavigate = vi.fn()

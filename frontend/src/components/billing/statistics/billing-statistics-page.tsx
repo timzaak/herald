@@ -17,10 +17,7 @@ export interface StatisticsSearch {
 
 interface BillingStatisticsPageProps {
   realmId: string
-  // The URL is the single source of truth for the section tab and the stats
-  // window: controls bind to `search` and every edit is a patch the route
-  // navigates with, so a refresh (or a shared deep link) restores the exact
-  // view the visitor had selected.
+  // URL is the single source of truth for tab/window (deep-link restore).
   search: StatisticsSearch
   onSearchChange: (patch: Partial<StatisticsSearch>) => void
 }
@@ -34,9 +31,7 @@ export function BillingStatisticsPage({
   const hasPayment = hasPermission(PERMISSION.BILLING_VIEW)
   const hasPoints = hasPermission(PERMISSION.POINTS_VIEW)
 
-  // The URL values are advisory; the permission set decides which section can
-  // actually render, so a missing/forbidden tab or window falls back to a
-  // permitted value instead of mounting a panel that would only 403.
+  // URL values are advisory; permissions decide the section (no panel that would 403).
   const tab: StatisticsSection =
     search.tab === 'points' && hasPoints ? 'points' : hasPayment ? 'payment' : 'points'
   const days: StatisticsWindow = search.days === 30 ? 30 : 7
@@ -83,9 +78,7 @@ export function BillingStatisticsPage({
             </Tabs>
           </div>
 
-          {/* A panel mounts only while its tab is active — an unmounted
-              panel never issues its query. The `tab` derivation above keeps
-              the active tab inside the permission set. */}
+          {/* Panels mount only while active, so inactive tabs never issue queries. */}
           <TabsContent value="payment" className="mt-4">
             <PaymentStatsPanel realmId={realmId} days={days} />
           </TabsContent>

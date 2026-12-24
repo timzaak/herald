@@ -21,32 +21,27 @@ use crate::signing::{
 
 const DEFAULT_BASE_URL: &str = "https://api.mch.weixin.qq.com";
 
-/// Process-wide HTTP client so the connection pool (TLS session to
-/// `api.mch.weixin.qq.com`) is shared across the per-request clients built by
-/// `get_wechat_client_for_realm`. `Client` clones are cheap (Arc inner).
+/// Process-wide HTTP client sharing the connection pool across per-request
+/// clients. `Client` clones are cheap (Arc inner).
 static SHARED_HTTP: Lazy<reqwest::Client> = Lazy::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        // Bound every outbound call: the webhook path reaches this client
-        // BEFORE the inbound signature is verified, so an unresponsive
-        // upstream must not pin request handlers indefinitely.
+        // The webhook path reaches this client BEFORE the inbound signature is
+        // verified, so an unresponsive upstream must not pin request handlers.
         .timeout(std::time::Duration::from_secs(10))
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .expect("default reqwest client construction cannot fail")
 });
 
-/// WeChat Pay v3 client for one merchant (realm). Constructed per-request from
-/// `realm_config` by `get_wechat_client_for_realm`; the HTTP client and the
-/// platform-certificate cache are shared process-wide so repeated webhook
-/// verification / order creation does not re-handshake or re-download.
+/// One merchant (realm), constructed per-request from `realm_config`; the HTTP
+/// client and certificate cache are shared process-wide.
 pub struct WechatPayClient {
     config: WechatPayConfig,
     http: reqwest::Client,
     base_url: String,
     certs: PlatformCertCache,
-    /// Merchant signing key, parsed from `config.private_key_pem` on first use
-    /// (the webhook path never signs, so it must not require a valid key).
+    /// Lazily parsed: the webhook path never signs, so it must not require a valid key.
     private_key: OnceCell<RsaPrivateKey>,
 }
 
@@ -83,15 +78,13 @@ impl WechatPayClient {
         })
     }
 
-    /// The parsed merchant signing key (lazily parsed once per client).
     fn signing_key(&self) -> Result<&RsaPrivateKey, WechatPayError> {
         self.private_key
             .get_or_try_init(|| parse_private_key(&self.config.private_key_pem))
     }
 
-    /// Create a unified order. `amount_fen` is the total in fen (cents); `expire`
-    /// sets WeChat's `time_expire` (RFC3339) so the QR / JSAPI session lifetime
-    /// matches `payment_attempts.expires_at` (DEC: ≤2h).
+    /// `amount_fen` is the total in fen (cents); `expire` sets `time_expire`
+    /// so the QR / JSAPI session lifetime matches `payment_attempts.expires_at` (DEC: ≤2h).
     pub async fn create_order(
         &self,
         scene: CreateOrderScene,
@@ -187,16 +180,10 @@ impl WechatPayClient {
         {
             return Ok(found.public_key_pem.clone());
         }
-        // Unknown serial (or a cold cache): WeChat's integration contract is
-        // to re-fetch /v3/certificates — the platform rotates its signing
-        // certificate on its own schedule, and a rotation landing inside the
-        // 6h cache TTL must converge on the first new-serial callback instead
-        // of failing every callback until the TTL expires (review 20260919
-        // finding 6; the old always-reject negative cache is exactly what
-        // broke this). The per-realm refetch throttle keeps the flip side
-        // bounded: an anonymous flood of made-up serials cannot force a
-        // signed outbound download per request (audit run-1:
-        // wechat-callback-platform-cert-download-before-signature-verification-no-negative-cache).
+        // Unknown serial: re-fetch /v3/certificates — cert rotation must converge
+        // on the first new-serial callback, not fail until the TTL expires (review
+        // 20260919 finding 6). The per-realm throttle bounds made-up-serial floods
+        // (audit: wechat-callback-platform-cert-download-before-signature-verification).
         if !self.certs.try_begin_refetch(realm_id).await {
             return Err(WechatPayError::PlatformCertNotFound(serial.to_string()));
         }
@@ -205,9 +192,7 @@ impl WechatPayClient {
             .iter()
             .find(|c| c.serial_no == serial)
             .map(|c| c.public_key_pem.clone());
-        // Cache the downloaded set even when the caller's serial missed: it
-        // IS the provider's current authoritative set, and it makes later
-        // known-serial lookups cache-only.
+        // Cache even on a miss: the set IS the provider's current authoritative one.
         self.certs.insert(realm_id, downloaded).await;
         public_key.ok_or_else(|| WechatPayError::PlatformCertNotFound(serial.to_string()))
     }
@@ -442,8 +427,7 @@ mod tests {
         }
     }
 
-    // A /v3/certificates response body: one AEAD_AES_256_GCM-encrypted
-    // placeholder certificate entry per serial, decryptable by the client.
+    // Fake /v3/certificates body: one encrypted placeholder cert entry per serial.
     fn cert_body(key: &[u8], serials: &[&str]) -> String {
         use aes_gcm::aead::{Aead, KeyInit, Payload};
         use base64::Engine;
@@ -472,17 +456,9 @@ mod tests {
         format!("[{}]", entries.join(","))
     }
 
-    // Intent (audit run-1:
-    // wechat-callback-platform-cert-download-before-signature-verification-no-negative-cache):
-    // the anonymous webhook route resolves the platform key for a
-    // caller-supplied serial BEFORE the inbound signature is checked, so
-    // made-up serials must never force one signed outbound download per
-    // request. The first unknown-serial call downloads once (the refetch
-    // contract) and consumes the realm's throttle slot; later unknown serials
-    // inside the window are rejected by the gate. A download that misses the
-    // caller's serial must still populate the cache (the set IS the
-    // provider's current one). Old code: every unknown-serial request
-    // re-downloaded.
+    // The anonymous webhook route resolves the platform key BEFORE the inbound
+    // signature is checked, so made-up serials must never cause one signed
+    // download per request (audit: ...-no-negative-cache).
     #[tokio::test]
     async fn unknown_serial_against_fresh_cache_is_rejected_without_download() {
         let key = b"0123456789abcdef0123456789abcdef";
@@ -504,8 +480,8 @@ mod tests {
                 .as_nanos()
         );
 
-        // Cold cache: the first unknown-serial call downloads once and — the
-        // fix — still caches the authoritative set despite the miss.
+        // Cold cache: the first unknown-serial call downloads once and still
+        // caches the authoritative set despite the miss.
         let err = client
             .get_platform_public_key(&realm, "made-up-serial")
             .await
@@ -516,8 +492,7 @@ mod tests {
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-        // Warm + fresh: a second unknown serial is answered from cache —
-        // zero further outbound downloads.
+        // Warm + fresh: a second unknown serial is answered from cache.
         let err = client
             .get_platform_public_key(&realm, "another-made-up-serial")
             .await
@@ -532,19 +507,13 @@ mod tests {
             "fresh cached set must reject unknown serials without re-downloading"
         );
 
-        // The known serial still resolves from the warm cache.
         let pem = client.get_platform_public_key(&realm, "S1").await.unwrap();
         assert!(pem.contains("BEGIN CERTIFICATE"));
     }
 
-    // Intent (review 20260919 finding 6): WeChat rotates its platform
-    // certificate on its own schedule — a rotation landing inside the 6h
-    // cache TTL makes callbacks arrive signed with a serial the cached set
-    // does not know. The old always-reject negative cache answered those
-    // with PlatformCertNotFound until the TTL expired, failing every
-    // callback in the rotation window; now the unknown serial refetches
-    // /v3/certificates (throttled), so the rotation converges as soon as the
-    // throttle window elapses.
+    // Regression (review 20260919 finding 6): cert rotation landing inside the
+    // 6h cache TTL must converge via the throttled refetch, not fail every
+    // callback until the TTL expires (the old always-reject negative cache).
     #[tokio::test]
     async fn rotated_serial_converges_after_refetch_throttle() {
         let key = b"0123456789abcdef0123456789abcdef";
@@ -555,8 +524,8 @@ mod tests {
             .mount_as_scoped(&server)
             .await;
 
-        // Same-module literal construction: the shared production cache's
-        // 5-minute throttle is not testable; this cache throttles per 100ms.
+        // The shared production cache's 5-minute throttle is not testable; this
+        // one throttles per 100ms.
         let client = WechatPayClient {
             config: test_config(server.uri()),
             http: SHARED_HTTP.clone(),
@@ -579,7 +548,6 @@ mod tests {
         assert!(pem.contains("BEGIN CERTIFICATE"));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-        // WeChat rotates: /v3/certificates now also returns S2.
         drop(mock_pre_rotation);
         Mock::given(method("GET"))
             .and(path("/v3/certificates"))
@@ -589,14 +557,12 @@ mod tests {
             .mount(&server)
             .await;
 
-        // Let the warm-up's gate lapse, then re-arm it: the in-window
-        // rejection below must not race the warm-up download against the
-        // 100ms throttle (flaky on a loaded CI runner).
+        // Re-arm the gate after the warm-up's lapses: the in-window rejection
+        // below must not race the warm-up download (flaky on loaded CI runners).
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         assert!(client.certs.try_begin_refetch(&realm).await);
 
-        // Inside the throttle window the rotated serial is still rejected
-        // without a download (flood bound) ...
+        // Inside the throttle window the rotated serial is still rejected without a download.
         assert!(
             client
                 .get_platform_public_key(&realm, "S2-rotated")
@@ -605,8 +571,7 @@ mod tests {
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-        // ... and converges once the window elapses: the unknown serial
-        // refetches and resolves the rotated key.
+        // Converges once the window elapses.
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         let pem = client
             .get_platform_public_key(&realm, "S2-rotated")
@@ -616,18 +581,13 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
-    // Intent (audit run-1: SHARED_HTTP-no-request-timeout-wechat-outbound):
-    // every outbound call is deadline-bounded. The webhook path reaches this
-    // client BEFORE the inbound signature is verified, so an upstream that
-    // accepts the connection and stalls must fail in bounded time instead of
-    // pinning request handlers until the environment intervenes. Old code had
-    // no timeout at all and would hang this test's 30s bound.
+    // Every outbound call must be deadline-bounded: the webhook path reaches this
+    // client before the inbound signature is verified (audit: SHARED_HTTP-no-request-timeout).
     #[tokio::test]
     async fn stalled_upstream_fails_within_bounded_time() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            // Accept connections forever; never answer.
             loop {
                 let _ = listener.accept().await;
             }

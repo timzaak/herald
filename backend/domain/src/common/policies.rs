@@ -2,7 +2,6 @@
 
 use crate::authentication::Identity;
 
-/// Resource types that can be accessed
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resource {
     User,
@@ -10,10 +9,8 @@ pub enum Resource {
     Client,
     OAuthConfig,
     RealmConfig,
-    // Future resources can be added here
 }
 
-/// Actions that can be performed on resources
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Create,
@@ -21,7 +18,6 @@ pub enum Action {
     Update,
     Delete,
     List,
-    // Future actions can be added here
 }
 
 impl Resource {

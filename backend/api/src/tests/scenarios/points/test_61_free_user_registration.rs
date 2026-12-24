@@ -1,16 +1,4 @@
-// **User Story**: US-FU-01 (Registration grants initial bonus points)
-// **Priority**: P0
-// **Scenarios**:
-// 1. Registration grants initial bonus points
-// 2. Prevent duplicate registration bonuses
-// 3. Registration points with custom realm config
-// 4. Registration creates user_points_config record
-// 5. Registration with daily points disabled
-// 6. Concurrent registration with same email
-// 7. Concurrent registration with same username
-// 8. Registration during realm maintenance
-// 9. Registration with invalid email format
-// 10. Registration with weak password (rejected by policy)
+// Free-user registration (US-FU-01): initial bonus, duplicate prevention, custom config, concurrency, invalid inputs.
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -25,11 +13,7 @@ use std::sync::Arc;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// ============================================================================
-/// Scenario 1: Registration grants initial bonus points
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-01
-// Covers: 验收标准 1.1, 1.2
+// US-FU-01
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut TestContext) {
@@ -38,9 +22,7 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
     let registration_bonus: i64 = 1000;
     let free_periodic_amount: i64 = 50;
 
-    // Given: realm-1 has default config: registration_bonus_points = 1000 and a
-    // free-periodic quota window (points-grant-redesign BE-D07: the grant is a
-    // `points_quota_entitlements` row, not a ledger row).
+    // Free-periodic quota window (BE-D07): the grant is a points_quota_entitlements row, not a ledger row.
     println!("[Step 1] Set up realm default config");
 
     crate::tests::helpers::points_helpers::seed_realm_registration_rules(
@@ -53,7 +35,6 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
     )
     .await;
 
-    // Enable registration for the realm
     sqlx::query(
         r#"
         INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -69,15 +50,13 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
 
     println!("[Step 1] ✓ Realm default config created");
 
-    // Materialize the realm's registration-pool bucket so both the registration
-    // ledger grant and the free-periodic quota entitlement land there.
+    // Materialize the realm's registration-pool bucket so both the registration ledger grant and the free-periodic entitlement land there.
     crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
         &ctx._app_state.pool,
         &realm_id,
     )
     .await;
 
-    // When: A new user registers in realm-1
     println!("[Step 2] New user registers");
 
     let email = "newuser@example.com";
@@ -109,7 +88,6 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
 
     println!("[Step 2] ✓ User registered: {}", user_id);
 
-    // Then: The user receives 1000 registration_credit points as a ledger row
     println!("[Step 3] Verify registration credit grant");
 
     let registration_ledgers =
@@ -132,7 +110,6 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
         "Registration credit should be permanent (expires_at = NULL)"
     );
 
-    // Check that a transaction record exists with type = 'registration_grant'
     let transaction_type: String = sqlx::query_scalar(
         "SELECT type FROM points_transactions WHERE user_id = $1 AND type = 'registration_grant'",
     )
@@ -143,7 +120,6 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
 
     assert_eq!(transaction_type, "registration_grant");
 
-    // And: the user receives the free-periodic grant as a quota entitlement.
     let free_entitlements = crate::tests::helpers::points_helpers::get_user_quota_entitlements(
         ctx,
         user_id,
@@ -163,8 +139,6 @@ async fn test_scenario_free_user_registration_grants_initial_bonus(ctx: &mut Tes
         free_periodic_amount
     );
 
-    // Total derived available balance includes the ledger-based registration
-    // credit plus the window-based free-periodic availability.
     let total_balance =
         crate::tests::helpers::points_helpers::get_derived_total_balance(ctx, user_id, &realm_id)
             .await;
@@ -236,11 +210,7 @@ async fn test_multi_wallet_grant_rule_registration_and_free_periodic_multi_accou
     assert_eq!(results, 2, "both registration rule families must execute");
 }
 
-/// ============================================================================
-/// Scenario 2: Prevent duplicate registration bonuses
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-01
-// Covers: 验收标准 1.3
+// US-FU-01
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &mut TestContext) {
@@ -249,7 +219,6 @@ async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &m
     let registration_bonus: i64 = 1000;
     let free_periodic_amount: i64 = 50;
 
-    // Given: A user has already received registration bonus points
     println!("[Step 1] Create user with registration bonus");
 
     crate::tests::helpers::points_helpers::seed_realm_registration_rules(
@@ -262,7 +231,6 @@ async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &m
     )
     .await;
 
-    // Enable registration for the realm
     sqlx::query(
         r#"
         INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -329,7 +297,6 @@ async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &m
         user_id
     );
 
-    // When: The same user attempts to register again (duplicate email)
     println!("[Step 2] Attempt duplicate registration");
 
     let duplicate_payload = json!({
@@ -349,7 +316,6 @@ async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &m
 
     let duplicate_response = app.clone().oneshot(duplicate_request).await.unwrap();
 
-    // Then: The system returns error "Email already registered"
     assert_eq!(duplicate_response.status(), StatusCode::CONFLICT);
 
     let error_body = extract_error_body(duplicate_response).await;
@@ -358,7 +324,6 @@ async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &m
             || error_body.contains("already registered")
     );
 
-    // And: No additional points or quota entitlements are granted.
     let final_balance =
         crate::tests::helpers::points_helpers::get_derived_total_balance(ctx, user_id, &realm_id)
             .await;
@@ -397,23 +362,16 @@ async fn test_scenario_free_user_registration_prevents_duplicate_bonuses(ctx: &m
     println!("[Step 2] ✓ Duplicate registration prevented, balance unchanged");
 }
 
-/// ============================================================================
-/// Scenario 5: Registration with periodic points disabled
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-01
-// Covers: 验收标准 1.5
+// US-FU-01
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_free_user_registration_periodic_points_disabled(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     let realm_id = ctx._realm_id.clone();
 
-    // Given: realm-1 has config: free_periodic_quota_windows empty (periodic points disabled)
     println!("[Step 1] Set up realm config with periodic points disabled");
 
-    // Periodic-disabled: seed ONLY the registration rule (no free_periodic_grant
-    // rule). The registration event then produces a registration_credit ledger
-    // row and zero periodic quota entitlements.
+    // Periodic-disabled: seed ONLY the registration rule — the event produces a registration_credit ledger row and zero periodic entitlements.
     crate::tests::helpers::points_helpers::seed_realm_registration_rules(
         &ctx._app_state.pool,
         &realm_id,
@@ -424,7 +382,6 @@ async fn test_scenario_free_user_registration_periodic_points_disabled(ctx: &mut
     )
     .await;
 
-    // Enable registration for the realm
     sqlx::query(
         r#"
         INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -446,7 +403,6 @@ async fn test_scenario_free_user_registration_periodic_points_disabled(ctx: &mut
     )
     .await;
 
-    // When: A new user registers in realm-1
     println!("[Step 2] New user registers");
 
     let email = "nodailyuser@example.com";
@@ -479,7 +435,6 @@ async fn test_scenario_free_user_registration_periodic_points_disabled(ctx: &mut
 
     println!("[Step 2] ✓ User registered: {}", user_id);
 
-    // Then: The user receives registration_credit points but NO periodic quota entitlement
     println!("[Step 3] Verify registration credit and no periodic grant");
 
     let registration_credit_amount: i64 = sqlx::query_scalar(
@@ -506,24 +461,11 @@ async fn test_scenario_free_user_registration_periodic_points_disabled(ctx: &mut
     println!("[Step 3] ✓ Registration credit (1000) verified, no periodic quota entitlement");
 }
 
-/// ============================================================================
-/// Free-periodic on-time grant + two distinct sources
-/// **User Story**: US-FU-004 (按时获得每期免费积分) + US-FU-002 (免费定期积分按时发放)
-/// **Priority**: P0
-/// **Design refs**: `.ai/design/point-time.md`
-///
-/// points-grant-redesign (BE-D07): free-periodic grants are window-quota
-/// entitlements (`points_quota_entitlements`), not ledger rows. Registration
-/// credits remain ledger rows. These tests assert that split.
-/// ============================================================================
+// BE-D07: free-periodic grants are window-quota entitlements, registration credits remain ledger rows — these tests assert that split.
 use herald_core::domain::points::GrantScheduler;
 
-/// ============================================================================
-/// Scenario 1: Free-periodic first period is immediately available
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-004
-// Covers: first-period free-periodic grant is a quota entitlement that is active
-//         and immediately available (effective_from <= now).
+// US-FU-004
+// First-period free-periodic grant is an active, immediately available quota entitlement (effective_from <= now).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestContext) {
@@ -533,8 +475,6 @@ async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestCon
 
     crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(pool, &realm_id).await;
 
-    // Configure a realm where free periodic is enabled and registration bonus
-    // is zero, so the only grant is the free-periodic quota entitlement.
     crate::tests::helpers::points_helpers::seed_realm_registration_rules(
         pool,
         &realm_id,
@@ -558,8 +498,6 @@ async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestCon
     .await
     .expect("Failed to enable registration");
 
-    // Register a new user via the real HTTP path — this triggers
-    // registration_service which writes the free-periodic quota entitlement.
     let app = ctx.create_unified_test_router();
     let email = format!("free-periodic-first-{}@test.com", uuid::Uuid::now_v7());
     let registration_payload = json!({
@@ -585,7 +523,6 @@ async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestCon
         .expect("Failed to fetch registered user id");
     let user_id = uuid::Uuid::parse_str(&user_id_str).expect("Invalid user ID");
 
-    // Exactly one active FreePeriodicCredit entitlement exists.
     let entitlements = crate::tests::helpers::points_helpers::get_user_quota_entitlements(
         ctx,
         user_id,
@@ -605,7 +542,6 @@ async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestCon
         "first-period entitlement must be effective immediately"
     );
 
-    // No free_periodic_credit ledger row should exist under the window model.
     let free_periodic_ledgers =
         crate::tests::helpers::points_helpers::get_user_ledgers_by_credit_type(
             ctx,
@@ -618,7 +554,6 @@ async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestCon
         "free_periodic_credit must NOT be written to points_credit_ledger"
     );
 
-    // Window availability equals the configured per-period amount.
     crate::tests::helpers::points_helpers::assert_derived_balance(
         ctx,
         user_id,
@@ -629,16 +564,8 @@ async fn test_free_periodic_first_period_immediately_available(ctx: &mut TestCon
     .await;
 }
 
-/// ============================================================================
-/// Scenario 2: Registration credit and free_periodic first period are
-/// two distinct sources
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-001 + US-FU-002
-// Covers: "注册初始积分与 free_periodic 首期作为两笔不同来源".
-// WHY this test exists: registration initial bonus points and the free_periodic
-// grant are TWO DIFFERENT entitlement sources. Registration remains a ledger
-// row; free_periodic is a quota entitlement. They must not substitute for each
-// other.
+// US-FU-001 + US-FU-002
+// Registration bonus and free_periodic first period are TWO DIFFERENT sources (ledger vs quota entitlement) — they must not substitute for each other.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_registration_credit_and_free_periodic_two_distinct_sources(ctx: &mut TestContext) {
@@ -647,8 +574,6 @@ async fn test_registration_credit_and_free_periodic_two_distinct_sources(ctx: &m
     let registration_bonus: i64 = 1000;
     let free_periodic_amount: i64 = 50;
 
-    // Configure the realm with BOTH a registration bonus AND a non-zero
-    // free-periodic quota window.
     crate::tests::helpers::points_helpers::seed_realm_registration_rules(
         pool,
         &realm_id,
@@ -674,7 +599,6 @@ async fn test_registration_credit_and_free_periodic_two_distinct_sources(ctx: &m
 
     crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(pool, &realm_id).await;
 
-    // Register a new user via the real HTTP path.
     let app = ctx.create_unified_test_router();
     let email = format!("two-sources-{}@test.com", uuid::Uuid::now_v7());
     let registration_payload = json!({
@@ -700,7 +624,6 @@ async fn test_registration_credit_and_free_periodic_two_distinct_sources(ctx: &m
         .expect("Failed to fetch registered user id");
     let user_id = uuid::Uuid::parse_str(&user_id_str).expect("Invalid user ID");
 
-    // Invariant: one registration ledger row and one free-periodic entitlement.
     let registration_ledgers =
         crate::tests::helpers::points_helpers::get_user_ledgers_by_credit_type(
             ctx,
@@ -751,7 +674,6 @@ async fn test_registration_credit_and_free_periodic_two_distinct_sources(ctx: &m
         "free_periodic amount must be the configured per-period amount"
     );
 
-    // Derived balances: each pool holds its own amount independently.
     crate::tests::helpers::points_helpers::assert_derived_balance(
         ctx,
         user_id,
@@ -778,14 +700,8 @@ async fn test_registration_credit_and_free_periodic_two_distinct_sources(ctx: &m
     );
 }
 
-/// ============================================================================
-/// Scenario 3: Future-effective entitlement is active but unavailable until
-/// its effective_from boundary is reached
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-004
-// Covers: an active entitlement with effective_from in the future contributes
-// zero window availability; moving effective_to the past makes it available
-// immediately.
+// US-FU-004
+// A future-effective_from entitlement is active but contributes zero window availability until the boundary; moving effective_from to the past makes it available.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_free_periodic_pre_grant_lead_time_effective_at_future(ctx: &mut TestContext) {
@@ -818,7 +734,6 @@ async fn test_free_periodic_pre_grant_lead_time_effective_at_future(ctx: &mut Te
     .await
     .expect("Failed to enable registration");
 
-    // Register to create the entitlement (effective_from = registration time).
     let app = ctx.create_unified_test_router();
     let email = format!("pre-grant-{}@test.com", uuid::Uuid::now_v7());
     let registration_payload = json!({
@@ -855,7 +770,6 @@ async fn test_free_periodic_pre_grant_lead_time_effective_at_future(ctx: &mut Te
     let bucket_id =
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(pool, &realm_id).await;
 
-    // Simulate a future period: keep the row active but move effective_from ahead.
     let now = chrono::Utc::now();
     let future = now + chrono::Duration::hours(2);
     sqlx::query(
@@ -867,7 +781,6 @@ async fn test_free_periodic_pre_grant_lead_time_effective_at_future(ctx: &mut Te
     .await
     .expect("Failed to move entitlement effective_from to the future");
 
-    // The row is still active, but it is not yet within its effective interval.
     let entitlements_after = crate::tests::helpers::points_helpers::get_user_quota_entitlements(
         ctx,
         user_id,
@@ -910,7 +823,6 @@ async fn test_free_periodic_pre_grant_lead_time_effective_at_future(ctx: &mut Te
     )
     .await;
 
-    // Simulate the clock catching up: move effective_from into the past.
     sqlx::query(
         "UPDATE points_quota_entitlements SET effective_from = $1, updated_at = NOW() WHERE id = $2",
     )
@@ -941,14 +853,8 @@ async fn test_free_periodic_pre_grant_lead_time_effective_at_future(ctx: &mut Te
     .await;
 }
 
-/// ============================================================================
-/// Scenario 4: Quota entitlement expiry is swept by the scheduler when
-/// effective_until lapses
-/// ============================================================================
-// User Story: docs/user-stories/points-free-user.md#US-FU-004
-// Covers: under the window-quota model the free-periodic entitlement is ongoing
-// (effective_until = NULL). The scheduler's job is to sweep any entitlement
-// whose effective_until has passed and mark it expired.
+// US-FU-004
+// Under the window model the free-periodic entitlement is ongoing (effective_until=NULL); the scheduler sweeps any entitlement whose effective_until has passed.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_free_periodic_expires_anchored_to_grant_time(ctx: &mut TestContext) {
@@ -981,7 +887,6 @@ async fn test_free_periodic_expires_anchored_to_grant_time(ctx: &mut TestContext
     .await
     .expect("Failed to enable registration");
 
-    // Register to create the free-periodic entitlement.
     let app = ctx.create_unified_test_router();
     let email = format!("expires-anchor-{}@test.com", uuid::Uuid::now_v7());
     let registration_payload = json!({
@@ -1007,7 +912,6 @@ async fn test_free_periodic_expires_anchored_to_grant_time(ctx: &mut TestContext
         .expect("Failed to fetch registered user id");
     let user_id = uuid::Uuid::parse_str(&user_id_str).expect("Invalid user ID");
 
-    // The free-periodic entitlement created at registration is ongoing.
     let free_entitlements = crate::tests::helpers::points_helpers::get_user_quota_entitlements(
         ctx,
         user_id,
@@ -1020,8 +924,6 @@ async fn test_free_periodic_expires_anchored_to_grant_time(ctx: &mut TestContext
         "free_periodic entitlement must be ongoing (effective_until = NULL)"
     );
 
-    // Create a separate entitlement with effective_until in the past to verify
-    // the scheduler sweeps lapsed rows.
     let bucket_id =
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(pool, &realm_id).await;
     let past = chrono::Utc::now() - chrono::Duration::hours(1);
@@ -1068,7 +970,6 @@ async fn test_free_periodic_expires_anchored_to_grant_time(ctx: &mut TestContext
         "scheduler must mark lapsed effective_until rows as expired"
     );
 
-    // The original ongoing entitlement remains active.
     let ongoing = crate::tests::helpers::points_helpers::get_user_quota_entitlements(
         ctx,
         user_id,
@@ -1081,8 +982,6 @@ async fn test_free_periodic_expires_anchored_to_grant_time(ctx: &mut TestContext
     assert_eq!(ongoing.status, QuotaEntitlementStatus::Active);
 }
 
-/// Helper Functions
-/// ============================================================================
 async fn extract_error_body(response: axum::response::Response) -> String {
     let body_bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     String::from_utf8(body_bytes.to_vec())

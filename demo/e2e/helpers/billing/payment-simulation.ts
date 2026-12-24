@@ -1,13 +1,6 @@
-/**
- * Payment Simulation Helper
- *
- * Simulates payment fulfillment for demo tests without real payment processing.
- * Uses the internal fulfillment API to complete payment flows.
- */
 
 import { type APIRequestContext } from '@playwright/test'
 
-// Constants
 const API_TIMEOUT = 10000
 const POLL_TIMEOUT = 5000
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
@@ -29,9 +22,6 @@ function getInternalApiKey(): string {
   return apiKey
 }
 
-/**
- * Common payment status update helper
- */
 async function updatePaymentStatus(
   request: APIRequestContext,
   realmId: string,
@@ -87,21 +77,6 @@ async function updatePaymentStatus(
   }
 }
 
-/**
- * Simulates successful payment fulfillment
- *
- * This calls the internal fulfillment endpoint which:
- * 1. Validates the payment attempt exists
- * 2. Updates payment attempt status to Succeeded
- * 3. Grants points to user account
- * 4. Creates transaction record
- * 5. Triggers webhook notification
- *
- * @param request - APIRequestContext for making HTTP requests
- * @param realmId - Realm ID
- * @param attemptId - Payment attempt ID to fulfill
- * @returns Response data
- */
 export async function fulfillPayment(
   request: APIRequestContext,
   realmId: string,
@@ -130,7 +105,6 @@ export async function fulfillPayment(
     }
   }
 
-  // Fetch additional details
   try {
     const response = await request.get(
       `${BASE_URL}/api/bill/purchase/payment-attempts/${attemptId}`,
@@ -159,16 +133,6 @@ export async function fulfillPayment(
   }
 }
 
-/**
- * Simulates failed payment
- *
- * Updates payment attempt status to Failed.
- *
- * @param request - APIRequestContext for making HTTP requests
- * @param realmId - Realm ID
- * @param attemptId - Payment attempt ID to fail
- * @returns Response data
- */
 export async function failPayment(
   request: APIRequestContext,
   realmId: string,
@@ -184,16 +148,6 @@ export async function failPayment(
   }
 }
 
-/**
- * Waits for payment attempt to reach a specific status
- *
- * @param request - APIRequestContext for making HTTP requests
- * @param realmId - Realm ID
- * @param attemptId - Payment attempt ID
- * @param targetStatus - Target status to wait for
- * @param timeout - Maximum time to wait (ms)
- * @returns Final status
- */
 export async function waitForPaymentStatus(
   request: APIRequestContext,
   realmId: string,
@@ -227,7 +181,6 @@ export async function waitForPaymentStatus(
       // Ignore errors and retry
     }
 
-    // Exponential backoff with jitter
     await new Promise((resolve) => setTimeout(resolve, delay))
     delay = Math.min(delay * 1.5, maxDelay)
   }
@@ -235,14 +188,6 @@ export async function waitForPaymentStatus(
   throw new Error(`Payment did not reach status ${targetStatus} within ${timeout}ms`)
 }
 
-/**
- * Gets current payment attempt status
- *
- * @param request - APIRequestContext for making HTTP requests
- * @param realmId - Realm ID
- * @param attemptId - Payment attempt ID
- * @returns Payment status data
- */
 export async function getPaymentStatus(
   request: APIRequestContext,
   realmId: string,
@@ -277,10 +222,8 @@ export async function getPaymentStatus(
   }
 }
 
-/** Cleanup must target exactly the subscription created by this attempt.
- * The payment-attempt status endpoint never serializes `fulfillment`, so the
- * subscription is derived from the buyer's own list, matched on the
- * entitlement key the attempt purchased. */
+// The payment-attempt status endpoint never serializes fulfillment, so the subscription is derived from the
+// buyer's own list matched on the purchased entitlement key.
 export async function purchasedSubscriptionId(
   request: APIRequestContext,
   attemptId: string,

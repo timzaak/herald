@@ -150,10 +150,8 @@ describe('TransactionHistoryTable', () => {
   })
 
   describe('bucket column', () => {
-    // Locks the fix for the TanStack Table v8 column-id / getValue mismatch:
-    // the bucket column declares `id: 'bucket'` + `accessorKey: 'bucketId'`,
-    // so the cell must NOT call `row.getValue('bucketId')` (which resolves to
-    // no column and logs "Column with id 'bucketId' does not exist").
+    // Locks the TanStack Table v8 column-id/getValue mismatch: id 'bucket' + accessorKey
+    // 'bucketId' means getValue('bucketId') resolves to no column and logs a console.error.
     const bucketId = 'bucket-aaaaaaaa1111'
     const txnWithBucket = {
       ...mockRechargeTransaction,
@@ -173,9 +171,7 @@ describe('TransactionHistoryTable', () => {
 
       const bucketCell = screen.getByTestId('transaction-bucket-0')
       expect(bucketCell).toHaveTextContent('Primary Pool')
-      // Must NOT fall back to the UUID prefix when a name is resolvable.
       expect(bucketCell).not.toHaveTextContent(bucketId.slice(0, 8))
-      // The v8 column-id mismatch surfaces as a console.error; assert silence.
       expect(consoleError).not.toHaveBeenCalled()
       const offending = consoleError.mock.calls.find((args) =>
         String(args[0] ?? '').includes("Column with id 'bucketId' does not exist")

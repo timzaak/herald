@@ -13,16 +13,9 @@ import type {
   LegalAgreementSummary,
 } from '@/lib/api-generated'
 
-/**
- * Passkey second-factor form (FE-D04). Holds a tempToken (password already
- * verified). On mount it fetches 2fa/options, then "Use Passkey" calls
- * navigator.credentials.get → serializeAssertion → 2fa/verify. The "Use TOTP
- * instead" link is shown only when secondFactors also includes 'totp'.
- */
+// Holds a tempToken (password already verified); navigator.credentials stubbed.
 
-// The re-consent view renders <Link> (from @tanstack/react-router) via
-// AgreementLinks; without a RouterProvider the router's <Link> throws. Stub a
-// minimal <Link> (matches the pattern used by totp-consent.test.tsx).
+// <Link> throws without a RouterProvider; stub a minimal one (totp-consent pattern).
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')
@@ -94,11 +87,7 @@ function makeAgreementSummary(
   }
 }
 
-/**
- * Success body per the real backend contract (DEC-js-sdk-011): 2FA passkey
- * verify answers 200 with a `BrowserTokenResponse`; the SDK applies the token
- * set and the form surfaces completion via `onSuccess`.
- */
+// Real backend contract (DEC-js-sdk-011): 2FA verify answers 200 with BrowserTokenResponse.
 function makeSuccessResponse(): BrowserTokenResponse {
   return {
     accessToken: 'at-passkey-2fa',
@@ -173,7 +162,7 @@ describe('Passkey2FaForm (second factor)', () => {
     verifyResponse = makeSuccessResponse()
     verifyBodies = []
     getMock = vi.fn()
-    // Token state lives in the Herald SDK client now — reset it between cases.
+    // Token state lives in the Herald SDK client — reset between cases.
     getActiveHeraldClient()?.tokens.clear()
     getMock.mockResolvedValue(null)
 
@@ -211,7 +200,6 @@ describe('Passkey2FaForm (second factor)', () => {
     it('GIVEN form mounts WHEN WebAuthn supported THEN should fetch 2fa options and render the use-passkey button', async () => {
       renderForm({ secondFactors: ['passkey'] })
 
-      // options must be fetched before the button enables.
       await waitFor(() => {
         expect(screen.getByTestId('passkey-login-button')).not.toBeDisabled()
       })
@@ -255,7 +243,6 @@ describe('Passkey2FaForm (second factor)', () => {
       await waitFor(() => {
         expect(onSuccess).toHaveBeenCalledTimes(1)
       })
-      // The success branch applied the issued token set inside the Herald SDK.
       expect(getActiveHeraldClient()?.tokens.getAccessToken()).toBe('at-passkey-2fa')
 
       const body = verifyBodies[0] as {
@@ -371,7 +358,6 @@ describe('Passkey2FaForm (second factor)', () => {
       await waitFor(() => {
         expect(onSuccess).toHaveBeenCalledTimes(1)
       })
-      // The post-consent success applied the token set inside the Herald SDK.
       expect(getActiveHeraldClient()?.tokens.getAccessToken()).toBe('at-passkey-2fa')
 
       const second = verifyBodies[1] as {

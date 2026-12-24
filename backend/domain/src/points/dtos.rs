@@ -56,7 +56,6 @@ pub struct GrantPointsInput {
 }
 
 impl GrantPointsInput {
-    /// Validate grant points input
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.amount <= 0 {
             return Err(CoreError::bad_request(
@@ -135,7 +134,6 @@ pub struct RevokePointsOutput {
 }
 
 impl RevokePointsOutput {
-    /// Create an empty revocation result (no ledgers revoked).
     /// Used for idempotency guards and account-not-found early returns.
     pub fn empty() -> Self {
         Self {

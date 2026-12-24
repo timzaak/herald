@@ -1,9 +1,5 @@
-//! Payment provider directory handlers.
-//!
-//! Lists all configured payment providers for a realm (Stripe / Creem /
-//! Apple IAP / Google Play Billing). These handlers are provider-agnostic;
-//! per-provider CRUD lives in the dedicated `<provider>_config_handlers`
-//! modules.
+//! Provider directory (Stripe / Creem / Apple IAP / Google Play / WeChat);
+//! per-provider CRUD lives in the dedicated config-handler modules.
 
 use axum::{
     Json,
@@ -46,12 +42,9 @@ pub async fn list_payment_providers(
         "list payment providers",
     )?;
 
-    // The provider-config lookups are independent; run them concurrently
-    // rather than as sequential DB roundtrips. A provider appears in the
-    // directory iff its "configured-signal" key is present in realm_config:
-    //   stripe → publishable_key, creem → api_key,
-    //   apple  → issuer_id,        google → service_account_json,
-    //   wechat → mch_id.
+    // Independent lookups run concurrently. A provider appears iff its
+    // configured-signal key exists in realm_config (stripe→publishable_key,
+    // creem→api_key, apple→issuer_id, google→service_account_json, wechat→mch_id).
     let (stripe, creem, apple, google, wechat) = tokio::try_join!(
         load_configured_provider(
             &state,
@@ -120,10 +113,8 @@ async fn load_configured_provider(
 
     let last_updated = configs.iter().map(|rc| rc.updated_at).max();
 
-    // Stripe exposes its non-secret publishable key so a mobile app's Stripe
-    // SDK can initialize for the PaymentIntent wallet flow (the
-    // stripe-payment PRD allows client exposure of the publishable key
-    // only). Other providers expose no key material.
+    // Stripe exposes its non-secret publishable key only (stripe-payment PRD);
+    // other providers expose no key material.
     let publishable_key = if provider == "stripe" {
         configs
             .iter()

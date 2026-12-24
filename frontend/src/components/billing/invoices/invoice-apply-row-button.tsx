@@ -11,32 +11,17 @@ interface InvoiceApplyRowButtonProps {
   realmId: string
   referenceType: ReferenceType
   referenceId: string
-  /**
-   * Called only when the resource is eligible for a manual Herald invoice
-   * (route === 'manual_fallback', canApply === true).
-   */
+  /** Called only when eligible for a manual invoice (route manual_fallback, canApply true). */
   onApply: () => void
-  /** Label shown next to the FileText icon (omitted for icon-only buttons). */
   label?: string
-  /** Screen-reader-only label. */
   srLabel?: string
-  /** Variant for the enabled (manual_fallback) button. */
   variant?: 'ghost' | 'outline'
-  /** Test id prefix; the disabled reason span uses `${prefix}-reason`. */
   testIdPrefix: string
 }
 
 /**
- * Per-row Invoice button that reflects the apply-eligibility verdict BEFORE
- * submit (P1-4):
- *  - `manual_fallback` (`canApply=true`): enabled; clicking invokes onApply.
- *  - `disabled`: disabled; surfaces the backend `reason` inline.
- *  - `external_provider`: disabled; surfaces "Managed by {provider} — see My Invoices".
- *
- * The eligibility query fires per rendered row (lists are paginated/small);
- * react-query dedupes/caches by [realmId, referenceType, referenceId]. Callers
- * gate rendering on realm-level `invoicesVisible` (outer gate) and only mount
- * this button when that gate is open, so the query stays off otherwise.
+ * Reflects the apply-eligibility verdict before submit; callers gate rendering
+ * on realm-level `invoicesVisible` so the per-row query stays off otherwise.
  */
 export function InvoiceApplyRowButton({
   realmId,

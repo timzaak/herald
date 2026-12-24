@@ -1,30 +1,13 @@
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
-//! Shared helpers for the minimal OpenID Connect identity layer layered on
-//! the existing Authorization Code + PKCE flow.
-//!
-//! The only scope semantics Herald implements is presence detection of the
-//! literal `openid` token; any other scope tokens are carried through
-//! verbatim and never parsed, validated, or rejected.
+//! Scope semantics: presence detection of the literal `openid` token only; other scope
+//! tokens pass through verbatim, never parsed, validated, or rejected.
 
-/// Append the authorization `code` and `state` pair to a downstream redirect
-/// URI as properly percent-encoded query parameters.
-///
-/// `state` is client-controlled (it round-trips through the browser), so raw
-/// string concatenation lets `&`/`#`/`%` inside it truncate or rewrite the
-/// query. Every login entrance that hands a code back to the OAuth
-/// redirect_uri must build the URL through here.
-///
-/// `iss` (RFC 9207) is the issuer seeded by /authorize into the state
-/// record; `Some` appends it, `None` (states seeded before the field
-/// existed) omits the parameter entirely.
+/// Appends percent-encoded `code`/`state` query params; `state` is client-controlled, so raw
+/// concatenation would let `&`/`#`/`%` rewrite the query. `iss` (RFC 9207) appended when seeded.
 pub fn append_code_and_state(
     redirect_uri: &str,
     code: &str,
@@ -39,19 +22,12 @@ pub fn append_code_and_state(
             append_iss(&mut url, iss);
             url.into()
         }
-        // The redirect_uri was validated at /authorize time, so this arm is
-        // unreachable in practice; keep the legacy concatenation rather than
-        // failing the whole login on a defensive path.
+        // redirect_uri validated at /authorize; keep legacy concatenation rather than failing login.
         Err(_) => format!("{redirect_uri}?code={code}&state={state}"),
     }
 }
 
-/// Append an RFC 6749 §4.1.2.1 `error` code and `state` pair to a downstream
-/// redirect URI as properly percent-encoded query parameters — the error
-/// counterpart of [`append_code_and_state`], used when an authorization is
-/// denied. Same encoding rationale: `state` is client-controlled, so raw
-/// concatenation could truncate or rewrite the query. RFC 9207 `iss`
-/// semantics match the code side.
+/// Error counterpart of [`append_code_and_state`]; same encoding rationale and RFC 9207 `iss` semantics.
 pub fn append_error_and_state(
     redirect_uri: &str,
     error: &str,
@@ -66,42 +42,30 @@ pub fn append_error_and_state(
             append_iss(&mut url, iss);
             url.into()
         }
-        // The redirect_uri was validated at /authorize time, so this arm is
-        // unreachable in practice; keep the legacy concatenation rather than
-        // failing the denial on a defensive path.
+        // redirect_uri validated at /authorize; keep legacy concatenation on this defensive path.
         Err(_) => format!("{redirect_uri}?error={error}&state={state}"),
     }
 }
 
-/// Append the RFC 9207 `iss` parameter to a redirect URL — `None` (states
-/// seeded before the field existed) omits it entirely. The single home of
-/// the parameter's encode-or-omit semantics; every redirect builder that
-/// may carry `iss` routes through here.
+/// RFC 9207 `iss`: append-or-omit (absence for pre-field states); single home of that semantics.
 pub fn append_iss(url: &mut url::Url, iss: Option<&str>) {
     if let Some(iss) = iss {
         url.query_pairs_mut().append_pair("iss", iss);
     }
 }
 
-/// The RFC 9207 issuer `/authorize` seeded into the state record, read at
-/// redirect-construction time. Single home of the read convention (key
-/// name, absence tolerance) the login entrances and the consent decision
-/// all share.
+/// Reads the RFC 9207 issuer /authorize seeded into the state record; absence-tolerant.
 pub fn state_iss(state_data: &serde_json::Value) -> Option<&str> {
     state_data.get("iss").and_then(serde_json::Value::as_str)
 }
 
-/// Whether a space-delimited scope string requests the `openid` scope.
-/// OIDC scope tokens are case-sensitive: `OPENID` or `openidprofile` do not
-/// count.
+/// OIDC scope tokens are case-sensitive: `OPENID` or `openidprofile` do not count.
 pub fn scope_requests_openid(scope: Option<&str>) -> bool {
     scope.is_some_and(|s| s.split_whitespace().any(|token| token == "openid"))
 }
 
-/// The optional authorize-transaction parameters that ride the state and
-/// authorization-code records: the OIDC `scope`/`nonce` pair, the MCP
-/// RFC 8707 `resource` indicator, and the CIMD `client_name` display label
-/// resolved once at authorize (absent for every registered client).
+/// Optional authorize-transaction parameters riding the state/code records: OIDC `scope`/`nonce`,
+/// MCP RFC 8707 `resource`, and the CIMD `client_name` label resolved once at authorize.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OptionalAuthorizeParams<'a> {
     pub scope: Option<&'a str>,
@@ -110,12 +74,8 @@ pub struct OptionalAuthorizeParams<'a> {
     pub client_name: Option<&'a str>,
 }
 
-/// Add the optional OIDC `scope`/`nonce`, MCP `resource` and CIMD
-/// `client_name` parameters to a JSON record being written.
-///
-/// Keys are only added when the parameter is present, so a flow that never
-/// carried them produces a byte-identical record — the zero-regression
-/// guarantee for pre-OIDC clients.
+/// Keys added only when present, so a flow without them produces byte-identical records —
+/// the zero-regression guarantee for pre-OIDC clients.
 pub fn insert_optional_oidc_fields(
     value: &mut serde_json::Value,
     params: OptionalAuthorizeParams<'_>,
@@ -135,10 +95,8 @@ pub fn insert_optional_oidc_fields(
     }
 }
 
-/// Serialize the authorization-code record stored under `oauth:code:{code}` —
-/// the write side of the `/token` read contract. One builder for every login
-/// entrance and the OAuth downstream path, so the five base fields plus the
-/// optional OIDC/MCP parameters can only drift in one place.
+/// Write side of the `oauth:code:{code}` record for /token; one builder for every login
+/// entrance and the OAuth path so the fields can only drift in one place.
 pub fn build_oauth_code_record(
     code_challenge: &str,
     client_id: &str,
@@ -158,11 +116,9 @@ pub fn build_oauth_code_record(
     value.to_string()
 }
 
-/// [`build_oauth_code_record`] with the OIDC/MCP parameters sourced from the
-/// stored authorize-state JSON (the login-entrance shape): `scope`/`nonce`/
-/// `resource` are copied from the state record, everything else is passed
-/// explicitly. The authorize endpoint only copies these fields from its own
-/// server-side state — login pages and callbacks can never grant them.
+/// [`build_oauth_code_record`] with OIDC/MCP parameters copied from the stored authorize-state
+/// JSON; /authorize only grants these from its own server-side state — login pages and
+/// callbacks can never grant them.
 pub fn build_oauth_code_record_from_state(
     code_challenge: &str,
     client_id: &str,
@@ -190,12 +146,8 @@ pub fn build_oauth_code_record_from_state(
     )
 }
 
-/// Re-verify that the OAuth Client App a pending authorization transaction
-/// belongs to is still enabled, at login completion. `/authorize` checked it
-/// when the flow started, but the state (and the user's browser) can outlive
-/// a disable by minutes; a disabled MCP client must not mint codes from
-/// in-flight flows. Non-MCP clients keep their existing behavior (the token
-/// exchange remains the authoritative enablement gate).
+/// Re-verify at login completion that the pending transaction's MCP client is still enabled:
+/// state (and the browser) can outlive a disable by minutes. Non-MCP clients keep existing behavior.
 pub async fn ensure_mcp_client_still_enabled(
     state: &herald_api_base::application::http::state::AppState,
     realm_id: &str,
@@ -212,15 +164,13 @@ pub async fn ensure_mcp_client_still_enabled(
         .get_client_app_by_client_id(realm_id, oauth_client_id)
         .await
         .map_err(|error| match error {
-            // A missing row means the seed is gone; that reads as "not
-            // enabled" for the in-flight flow this guard exists for.
+            // A missing row reads as "not enabled" for the in-flight flow this guard exists for.
             herald_core::domain::common::entities::app_errors::CoreError::NotFound => {
                 herald_api_base::application::http::server::api_entities::ApiError::bad_request(
                     "OAuth client app is not enabled".to_string(),
                 )
             }
-            // An infrastructure failure must surface as 5xx, not as a
-            // permanent-looking "client disabled".
+            // Infrastructure failure must surface as 5xx, not a permanent-looking "client disabled".
             _ => herald_api_base::application::http::server::api_entities::ApiError::internal(
                 "Internal server error".to_string(),
             ),
@@ -235,14 +185,9 @@ pub async fn ensure_mcp_client_still_enabled(
     Ok(())
 }
 
-/// Load the pending authorize transaction's stored fields and check them
-/// against the request — the one-time-state ritual every completion path
-/// (login entrances and the consent endpoints) performs: the stored record
-/// was written by `/authorize` only after it validated the client, redirect
-/// URI, and realm, so a mismatch here means the request's parameters were
-/// substituted after the fact and the flow must restart. When `consume` is
-/// false the state stays pending (consent probe); when true the GETDEL makes
-/// the load one-shot (completion).
+/// One-time-state ritual shared by every completion path: /authorize wrote the record only after
+/// validating client/redirect/realm, so a mismatch means parameters were substituted post hoc.
+/// `consume=false` keeps the state pending (consent probe); `consume=true` GETDELs (one-shot).
 pub async fn load_and_match_state(
     cache: &herald_core::infrastructure::cache::CacheBackend,
     oauth_client_id: &str,
@@ -300,10 +245,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // WHY: the detection matrix is the entire scope semantics of the OIDC
-    // layer — everything else must pass through untouched. Each row pins a
-    // distinct rule: absent vs empty, token boundaries (so "openidprofile"
-    // is not a match), and OIDC's case-sensitive scope-token comparison.
+    // The detection matrix is the OIDC layer's entire scope semantics; each row pins a distinct
+    // rule: absent vs empty, token boundaries ("openidprofile" is not a match), case sensitivity.
     #[test]
     fn scope_detection_matches_only_the_literal_openid_token() {
         assert!(!scope_requests_openid(None));
@@ -318,9 +261,7 @@ mod tests {
         assert!(!scope_requests_openid(Some("profile")));
     }
 
-    // WHY: the code record is the /token read contract — the builder must copy
-    // the OIDC parameters from the state record verbatim and keep every
-    // pre-existing base field intact.
+    // The code record is the /token read contract: copy OIDC params verbatim, keep base fields intact.
     #[test]
     fn state_record_builder_copies_scope_and_nonce_when_present() {
         let state = json!({
@@ -346,9 +287,7 @@ mod tests {
         assert_eq!(value["realm_id"], json!("r-1"));
     }
 
-    // WHY: this is the zero-regression anchor — an authorization flow without
-    // OIDC parameters must serialize to exactly the same code record bytes as
-    // before the OIDC layer existed, or existing clients' behavior changes.
+    // Zero-regression anchor: no-OIDC flows must serialize to the exact pre-OIDC bytes.
     #[test]
     fn state_record_builder_without_oidc_fields_matches_pre_oidc_bytes() {
         let state = json!({
@@ -370,8 +309,7 @@ mod tests {
         );
     }
 
-    // WHY: a state record whose scope/nonce are JSON null must behave like
-    // absent keys — null must never leak into the code record.
+    // JSON null scope/nonce must behave like absent keys — null must never leak into the record.
     #[test]
     fn state_record_builder_ignores_null_state_values() {
         let state = json!({"scope": serde_json::Value::Null, "nonce": null});
@@ -388,9 +326,7 @@ mod tests {
         assert!(value.get("nonce").is_none());
     }
 
-    // WHY: authorize and the downstream code writer feed Options (not a
-    // state object) into the same zero-regression rule — None must add no
-    // key, Some must add exactly the given string.
+    // None must add no key, Some exactly the given string (same zero-regression rule as the state path).
     #[test]
     fn insert_optional_fields_writes_only_present_parameters() {
         let mut value = json!({"client_id": "client"});
@@ -412,9 +348,7 @@ mod tests {
         assert!(value.get("resource").is_none());
     }
 
-    // WHY: the resource key is the MCP audience binding the token exchange
-    // re-checks — it must ride the state → code path verbatim, and a null
-    // state value must behave like an absent key.
+    // `resource` is the MCP audience binding re-checked at token exchange; must ride state → code verbatim.
     #[test]
     fn state_record_builder_copies_resource_when_present() {
         let state = json!({

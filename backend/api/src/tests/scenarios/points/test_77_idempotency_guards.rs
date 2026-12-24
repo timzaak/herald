@@ -1,18 +1,5 @@
-//
-// Tests that verify DB-level idempotency guards prevent duplicate operations.
-//
-// 1. grant_points_internal idempotency prevents duplicate ledger rows for
-//    topup/granted/registration_credit.
-// 2. subscription_service.revoke_quota_entitlement is idempotent by
-//    `(realm_id, user_id, bucket_id, credit_type, source_id)`: a second call
-//    finds no active entitlement and is a no-op.
-// 3. revoke_topup_proportional_atomic idempotency prevents duplicate topup
-//    ledger revocation.
-//
-// Subscription grants themselves are idempotent via the UNIQUE constraint on
-// `(realm_id, user_id, bucket_id, credit_type, idempotency_key)` on
-// `points_quota_entitlements`.
-//
+// DB-level idempotency guards: grant_points_internal (no duplicate ledger rows), revoke_quota_entitlement (idempotent by (realm,user,bucket,type,source_id)),
+// revoke_topup_proportional_atomic (no duplicate revocation); subscription grants idempotent via the UNIQUE (…, idempotency_key) constraint on points_quota_entitlements.
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::scenarios::points::fixtures::*;
@@ -25,9 +12,7 @@ use herald_core::domain::points::ports::PointsRepository;
 use test_context::test_context;
 use uuid::Uuid;
 
-/// Seed a `subscription` row bound to the realm's legacy test bucket. Used by
-/// the period-level business-idempotency test below so the schedule's
-/// `subscription_id` is known ahead of the service call.
+/// Seeds a subscription row bound to the realm's legacy test bucket (so the schedule's subscription_id is known ahead of the service call).
 async fn seed_subscription_row_77(
     ctx: &mut SchemaTestContext,
     user_id: Uuid,
@@ -56,14 +41,7 @@ async fn seed_subscription_row_77(
     subscription_id
 }
 
-//
-// User Story: As a billing system, when I retry a grant-points request with
-// an explicit idempotency key, I must not create a duplicate ledger or
-// inflate the user's balance.
-//
-// Covers: grant_points_atomic idempotency guard (line ~3864-3889)
-// Idempotency key: caller-provided via grant_points_internal parameter
-//
+// Retrying a grant-points request with the same explicit idempotency key must not create a duplicate ledger or inflate balance (grant_points_atomic guard).
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestContext) {
@@ -76,17 +54,11 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
     let source_id = Uuid::now_v7().to_string();
     let idempotency_key = format!("grant:AdminGrant:{}", source_id);
 
-    // Credit-bucket: grant/revoke now require an explicit bucket_id target.
-    // The wallet above was created on the realm's legacy bucket (see
-    // `points_helpers::ensure_test_bucket_for_realm`), so the grant, the
-    // idempotent replay and the balance read below must all target that SAME
-    // bucket — otherwise the grant would silently land on a second pool while
-    // the unscoped `WHERE user_id` read stayed on the empty legacy wallet.
-    // This test is about grant idempotency, not bucket routing.
+    // Grant/revoke require an explicit bucket_id: the wallet lives on the realm's legacy bucket, so grant/replay/read must all target that SAME bucket —
+    // otherwise the grant silently lands on a second pool while the unscoped read stays on the empty legacy wallet. This test is about idempotency, not routing.
     use crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm;
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
 
-    // First grant should succeed
     let result1 = ctx
         .app_state
         .points_service
@@ -98,7 +70,6 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
             CreditSourceType::AdminGrant,
             500,
             None,
-            // effective_at: None ⟺ immediately available.
             None,
             Some(source_id.clone()),
             Some("idempotency test: first grant".to_string()),
@@ -108,7 +79,6 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
 
     assert!(result1.is_ok(), "First grant should succeed: {:?}", result1);
 
-    // Second grant with the same idempotency key should be idempotent
     let result2 = ctx
         .app_state
         .points_service
@@ -120,7 +90,6 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
             CreditSourceType::AdminGrant,
             500,
             None,
-            // effective_at: None ⟺ immediately available.
             None,
             Some(source_id.clone()),
             Some("idempotency test: duplicate grant".to_string()),
@@ -134,7 +103,6 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
         result2
     );
 
-    // Verify only one real ledger exists for this user
     let ledgers = get_user_ledgers(ctx, user_id).await;
     let non_idempotency_ledgers: Vec<_> = ledgers
         .iter()
@@ -151,9 +119,6 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
         "Real ledger should have granted_amount=500"
     );
 
-    // Verify the wallet balance is not inflated. point-time:
-    // `points_wallets.total_balance` was dropped; available balance is derived
-    // from `points_credit_ledger` using the same predicate as consumption.
     let balance: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
                     WHERE l.status = 'active' AND l.remaining_amount > 0
@@ -178,15 +143,7 @@ async fn test_grant_idempotency_prevents_duplicate_ledger(ctx: &mut SchemaTestCo
     );
 }
 
-//
-// User Story: As a billing system, when I retry a subscription credit
-// revocation with the same source_id, I must not create a duplicate
-// entitlement or alter the revoked entitlement.
-//
-// Covers: subscription_service.revoke_quota_entitlement
-// Idempotency: no active entitlement matches after the first revoke, so replays
-// are no-ops.
-//
+// Retrying a subscription-credit revocation with the same source_id must not duplicate or alter the revoked entitlement (revoke_quota_entitlement).
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_revoke_subscription_quota_entitlement_idempotency(ctx: &mut SchemaTestContext) {
@@ -200,7 +157,6 @@ async fn test_revoke_subscription_quota_entitlement_idempotency(ctx: &mut Schema
     let source_id = Uuid::now_v7().to_string();
     let now = chrono::Utc::now();
 
-    // Seed an active SubscriptionCredit quota entitlement for this user.
     grant_quota_entitlement_for_test(
         ctx,
         &realm_id,
@@ -215,7 +171,6 @@ async fn test_revoke_subscription_quota_entitlement_idempotency(ctx: &mut Schema
     )
     .await;
 
-    // First revocation should succeed and mark the entitlement revoked.
     let result1 = ctx
         .app_state
         .subscription_service
@@ -251,7 +206,6 @@ async fn test_revoke_subscription_quota_entitlement_idempotency(ctx: &mut Schema
         "Revoked entitlement should have effective_until set"
     );
 
-    // Second revocation with the same source_id should be idempotent.
     let result2 = ctx
         .app_state
         .subscription_service
@@ -284,13 +238,7 @@ async fn test_revoke_subscription_quota_entitlement_idempotency(ctx: &mut Schema
     );
 }
 
-//
-// User Story: As a billing system, when I retry a topup proportional
-// revocation with the same refund_id, I must not revoke additional credits.
-//
-// Covers: revoke_topup_proportional_atomic (line ~3621-3634)
-// Idempotency key: "refund:topup:{refund_id}"
-//
+// Retrying a topup proportional revocation with the same refund_id must not revoke additional credits ("refund:topup:{refund_id}").
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext) {
@@ -300,7 +248,6 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Create a topup credit ledger
     let source_id = Uuid::now_v7().to_string();
     let ledger_id = create_credit_ledger_entry_v2(
         ctx,
@@ -316,18 +263,11 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
 
     let refund_id = Uuid::now_v7().to_string();
 
-    // Credit-bucket: revoke now requires an explicit bucket_id target.
-    // The wallet and the topup ledger above were both created on the realm's
-    // legacy bucket (`create_points_wallet` + `create_credit_ledger_entry_v2`
-    // route through `ensure_test_bucket_for_realm`), and
-    // `revoke_topup_proportional_atomic` scopes its ledger lookup by
-    // `bucket_id`. Revoke on any other bucket would find no ledger to revoke.
-    // Target the SAME bucket the ledger actually lives in so the test
-    // exercises revoke idempotency rather than bucket routing.
+    // Revoke requires an explicit bucket_id: the ledger lives on the realm's legacy bucket and revoke_topup_proportional_atomic scopes by bucket_id —
+    // revoking on any other bucket finds nothing. Target the SAME bucket so this exercises revoke idempotency, not routing.
     use crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm;
     let topup_bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
 
-    // First revocation: revoke half (1000 out of 2000)
     let result1: Result<RevokePointsOutput, _> = ctx
         .app_state
         .points_repository
@@ -353,17 +293,14 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
         output1.total_revoked
     );
 
-    // Verify the ledger was partially revoked
     let ledger = get_ledger_by_id(ctx, ledger_id).await;
     assert!(
         ledger.revoked_amount > 0,
         "Ledger should show some revoked amount after first revoke"
     );
 
-    // Record revocation count before second call
     let revocation_count_before = get_revocation_records(ctx, user_id).await.len();
 
-    // Second revocation with the same refund_id should be idempotent
     let result2: Result<RevokePointsOutput, _> = ctx
         .app_state
         .points_repository
@@ -392,7 +329,6 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
         "Second revoke should return empty ledger_ids"
     );
 
-    // Verify no additional revocation record was created
     let revocation_count_after = get_revocation_records(ctx, user_id).await.len();
     assert_eq!(
         revocation_count_before, revocation_count_after,
@@ -400,27 +336,12 @@ async fn test_revoke_topup_proportional_idempotency(ctx: &mut SchemaTestContext)
     );
 }
 
-//
-// Layer 1 — PERIOD / SCHEDULE business idempotency:
-//   `points_grant_records(schedule_id, period_number)` UNIQUE. The pre-grant
-//   path and the formal renewal webhook converge here. A second write for the
-//   same (schedule_id, period_number) is rejected by the UNIQUE constraint;
-//   production code (subscription_service) treats a pre-existing record as a
-//   no-re-grant signal.
-//
-// Layer 2 — PROVIDER EVENT idempotency:
-//   The webhook layer caches provider events by `creem_{event_id}`. Duplicate
-//   webhook deliveries with the same event_id hit the cached result and never
-//   re-enter `handle_subscription_paid`.
-//
-// The two layers are defense-in-depth; both must hold independently.
+// Two defense-in-depth idempotency layers (must hold independently):
+// (1) PERIOD/SCHEDULE: points_grant_records(schedule_id, period_number) UNIQUE — pre-grant path and renewal webhook converge here; a duplicate is rejected and treated as no-re-grant;
+// (2) PROVIDER EVENT: the webhook layer caches creem_{event_id} — duplicate deliveries never re-enter handle_subscription_paid.
 
-/// User Story: US-EM-004 scenario 2 — period-level business idempotency dedup.
-/// Covers (P1 — business idempotency dimension shift from event
-/// to schedule/period): the `points_grant_records(schedule_id, period_number)`
-/// UNIQUE constraint is the single source of truth. A second insert for the
-/// same key MUST be rejected at the DB level; the grantRecord for that period
-/// resolves to exactly one ledger row.
+/// US-EM-004 场景2
+/// The (schedule_id, period_number) UNIQUE constraint is the single source of truth: a second insert MUST be rejected at the DB level.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_period_schedule_business_idempotency_dedup(ctx: &mut SchemaTestContext) {
@@ -494,7 +415,6 @@ async fn test_period_schedule_business_idempotency_dedup(ctx: &mut SchemaTestCon
             .await
             .len();
 
-    // period_number) is attempted directly at the DB layer.
     let duplicate_insert_result = sqlx::query(
         "INSERT INTO points_grant_records
             (id, schedule_id, user_id, realm_id, period_number, granted_amount, grant_time, ledger_id, created_at)

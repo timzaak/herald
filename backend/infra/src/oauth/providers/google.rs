@@ -1,5 +1,3 @@
-// Google OAuth provider implementation
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::{
     entities::ProviderType,
@@ -21,35 +19,24 @@ impl GoogleOAuthProvider {
     const TOKEN_URL: &'static str = "https://oauth2.googleapis.com/token";
     const USER_INFO_URL: &'static str = "https://www.googleapis.com/oauth2/v2/userinfo";
 
-    /// Production Google JWKS endpoint. Public so handlers in other crates
-    /// can inject it as the `jwks_url` argument to
-    /// [`verify_google_id_token`]. Tests inject a wiremock URL instead.
     pub const GOOGLE_JWKS_URL: &'static str = "https://www.googleapis.com/oauth2/v3/certs";
 
-    /// Accepted Google ID Token issuers (Google OIDC serves both forms).
     const ISSUERS: [&'static str; 2] = ["accounts.google.com", "https://accounts.google.com"];
 }
 
-// `pub` (not `pub(crate)`) because this is the return type of the cross-crate
-// `pub async fn verify_google_id_token`; `pub(crate)` would trigger E0446
-// (private type in public interface).
 #[derive(Debug, Deserialize)]
 pub struct GoogleIdTokenClaims {
     pub sub: String,
     pub iss: String,
-    /// Must equal the Realm's Google `client_id`; enforced via `Validation::set_audience`.
     pub aud: String,
     pub exp: u64,
     pub email: Option<String>,
-    /// Google may serialize this as `true`/`false` (bool) or `"true"`/`"false"` (string).
     pub email_verified: Option<StringOrBool>,
     pub name: Option<String>,
     pub picture: Option<String>,
 }
 
-/// Untagged enum to tolerate Google's `email_verified` being either a bool or
-/// a string. Public because the handler pattern-matches its variants across
-/// crates.
+/// Tolerates Google's `email_verified` arriving as bool or string.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum StringOrBool {
@@ -57,7 +44,6 @@ pub enum StringOrBool {
     Str(String),
 }
 
-// JWKS response types; private, only used inside `verify_google_id_token`.
 #[derive(Debug, Deserialize)]
 struct GoogleJwks {
     keys: Vec<GoogleJwk>,
@@ -95,10 +81,7 @@ impl OAuthProviderHandler for GoogleOAuthProvider {
             .set_token_uri(TokenUrl::new(Self::TOKEN_URL.to_string())?)
             .set_redirect_uri(RedirectUrl::new(config.redirect_uri.clone())?);
 
-        // Honor realm-configured scopes; fall back to OIDC defaults if the
-        // config carries none (legacy/abnormal data path). `openid` yields the
-        // ID Token, `email` yields email + email_verified, `profile` yields
-        // name/picture.
+        // Realm-configured scopes; OIDC defaults if none (legacy data path).
         let scopes: Vec<Scope> = if config.scopes.is_empty() {
             vec![
                 Scope::new("openid".to_string()),
@@ -156,7 +139,6 @@ impl OAuthProviderHandler for GoogleOAuthProvider {
 
             let access_token = token_result.access_token().secret();
 
-            // Get user info using the HTTP client abstraction
             let response = http_client
                 .request(
                     HttpClientRequestBuilder::new(Self::USER_INFO_URL, HttpMethod::Get)
@@ -197,16 +179,9 @@ impl OAuthProviderHandler for GoogleOAuthProvider {
     }
 }
 
-/// Verify a Google ID Token (JWT) issued by Google One Tap / GIS.
-///
-/// Verifies signature (via Google JWKS), `aud` (must equal `client_id`),
-/// `iss` (one of [`GoogleOAuthProvider::ISSUERS`]) and `exp`. Returns the
-/// decoded claims on success. `email_verified` judgement is left to the
-/// caller (handler) — this function does not hardcode a "reject unverified"
-/// policy.
-///
-/// `jwks_url` is a parameter so tests can inject a wiremock URL; production
-/// callers pass [`GoogleOAuthProvider::GOOGLE_JWKS_URL`].
+/// Verifies signature (JWKS), `aud` = client_id, `iss`, `exp`. The
+/// `email_verified` judgement is left to the caller — no hardcoded
+/// "reject unverified" policy. `jwks_url` injectable for tests.
 pub async fn verify_google_id_token<H>(
     id_token: &str,
     client_id: &str,
@@ -271,10 +246,7 @@ mod tests {
         }
     }
 
-    // Intent: realm-configured scopes must reach Google's authorize endpoint.
-    // If a realm admin edits scopes in the settings UI, those scopes — not a
-    // hardcoded constant — must appear in the redirect URL. This test fails
-    // the moment get_auth_url stops honoring config.scopes.
+    // Realm-configured scopes must reach the authorize URL, not a hardcoded constant.
     #[test]
     fn get_auth_url_honors_realm_configured_scopes() {
         let url = GoogleOAuthProvider
@@ -284,12 +256,10 @@ mod tests {
             )
             .expect("auth url");
 
-        // oauth2 encodes space-separated scopes in the `scope` query param.
         assert!(url.contains("scope=openid+email"), "url was: {url}");
     }
 
-    // Intent: when no scopes are configured (legacy/abnormal data), fall back
-    // to OIDC defaults so login still works — never emit an empty scope.
+    // No configured scopes (legacy data) → OIDC defaults, never an empty scope.
     #[test]
     fn get_auth_url_falls_back_to_oidc_defaults_when_scopes_empty() {
         let url = GoogleOAuthProvider

@@ -4,12 +4,7 @@ import { AuthPageWrapper } from '../auth-page-wrapper'
 import { LocaleProvider } from '@/components/shared/locale-provider'
 import type { PublicWhiteLabelConfig } from '@/lib/api-generated/types.gen'
 
-/**
- * jsdom's built-in `Image()` never fires `load`/`error`, which would leave the
- * background preload pending forever. We install a minimal fake that records the
- * handlers and lets each test drive them (or auto-fails) so we can assert both
- * the success and fallback paths deterministically.
- */
+// jsdom's Image() never fires load/error; a minimal fake lets tests drive both paths deterministically.
 type FakeImage = {
   onload: (() => void) | null
   onerror: (() => void) | null
@@ -20,8 +15,7 @@ type ImageMode = 'success' | 'error'
 
 function installFakeImage(mode: ImageMode) {
   const instances: FakeImage[] = []
-  // A real constructor (not an arrow fn) so `new Image()` works; vitest can spy
-  // on its calls via `ctor.mock`.
+  // Real constructor so `new Image()` works; vitest spies via ctor.mock.
   const Ctor = vi.fn(function (this: FakeImage) {
     let backingSrc = ''
     const img: FakeImage = { onload: null, onerror: null, src: '' }
@@ -46,7 +40,6 @@ function installFakeImage(mode: ImageMode) {
       },
       set(value: string) {
         backingSrc = value
-        // Mimic the native async decode + dispatch on the next macrotask.
         setTimeout(() => {
           if (mode === 'error') img.onerror?.()
           else img.onload?.()
@@ -59,10 +52,7 @@ function installFakeImage(mode: ImageMode) {
   return { ctor: Ctor, instances }
 }
 
-// The default (no white-label background) skin is the flat paper background.
-// Tenant gradients/images are applied as inline backgroundImage styles, so the
-// class itself stays on the root in every case; fallback tests pair it with
-// the absence of `background-image` in the style attribute.
+// Tenant gradients/images are inline backgroundImage styles; the default class stays on the root.
 const DEFAULT_BG_CLASS = 'bg-background'
 
 function rootEl(container: HTMLElement): HTMLElement {
@@ -137,7 +127,6 @@ describe('AuthPageWrapper', () => {
         </AuthPageWrapper>
       )
       const logo = screen.getByTestId('auth-brand-logo')
-      // React wires `onError` to the native error event; fire it like a broken load.
       fireEvent.error(logo)
       expect(screen.queryByTestId('auth-brand-logo')).not.toBeInTheDocument()
       const text = screen.getByTestId('auth-brand-text')
@@ -210,7 +199,6 @@ describe('AuthPageWrapper', () => {
       )
       const root = rootEl(screen.container)
       const style = root.getAttribute('style') ?? ''
-      // Assert presence of the CSS variable overrides (never on className).
       expect(style).toContain('--primary: #2563eb')
       expect(style).toContain('--ring: #2563eb')
       expect(root.className).not.toContain('#2563eb')
@@ -239,8 +227,7 @@ describe('AuthPageWrapper', () => {
       const footer = screen.getByTestId('auth-brand-footer')
       expect(footer).toBeInTheDocument()
       expect(footer).toHaveTextContent('Example Inc.')
-      // The tenant's own footer replaces the vendor default — the white-label
-      // promise is that a configured realm presents its brand, not ours.
+      // White-label promise: a configured realm presents its own brand, not ours.
       expect(screen.queryByTestId('auth-powered-by')).not.toBeInTheDocument()
     })
 
@@ -257,9 +244,7 @@ describe('AuthPageWrapper', () => {
     })
 
     it('GIVEN the default Powered by link WHEN rendering THEN opens the official site in a new tab with noopener', async () => {
-      // Users reach this footer mid-login, typing credentials into the page;
-      // the link must never navigate this tab away, and `noopener` keeps the
-      // opened site from controlling it back via window.opener.
+      // Mid-login users must never navigate away; noopener keeps the opened site from controlling this tab.
       const screen = render(
         <AuthPageWrapper whiteLabel={{}}>
           <div>child</div>
@@ -327,7 +312,6 @@ describe('AuthPageWrapper', () => {
         const style = root.getAttribute('style') ?? ''
         expect(style).not.toContain('background-image')
       })
-      // Default gradient class remains intact as the fallback.
       expect(root.className).toContain(DEFAULT_BG_CLASS)
     })
 
@@ -342,7 +326,6 @@ describe('AuthPageWrapper', () => {
       )
       const root = rootEl(screen.container)
       const style = root.getAttribute('style') ?? ''
-      // jsdom normalizes the hex stops to rgb(), so assert on the stable prefix.
       expect(style).toContain('background-image: linear-gradient(to right')
     })
 

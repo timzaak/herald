@@ -13,10 +13,8 @@ import type { InvoiceDetailResponse, CreditNoteResponse } from '@/lib/api-genera
 import { server } from '@/test/mocks/server'
 import { usePermission } from '@/hooks/use-permission'
 
-// Button uses Radix Slot when asChild=true. Slot.Children.only(null) throws
-// in dev mode when Button renders {isLoading && <Spinner />}{children} because
-// the boolean `false` counts as a child alongside the <a> element.
-// Mock Button to avoid the Slot crash while keeping functional behavior.
+// Button uses Radix Slot when asChild=true; Slot.Children.only(null) throws in dev
+// mode with the boolean isLoading child — mock Button to avoid the Slot crash.
 vi.mock('@/components/ui/button', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const React = require('react')
@@ -58,9 +56,7 @@ vi.mock('@/components/ui/button', () => {
   return { Button, buttonVariants: () => '' }
 })
 
-// The dialog imports Link from @tanstack/react-router. Link needs a router
-// context that JSDOM does not provide; render a plain <a> so the
-// attribution-link testid stays queryable. Mirrors invoice-detail-dialog.test.tsx.
+// Link needs a router context JSDOM lacks; render a plain <a>.
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
     to,
@@ -246,15 +242,12 @@ function setupDetailDialog(
   )
 }
 
-// ==================== Tests ====================
-
 describe('record refund button visibility gate', () => {
   beforeEach(() => {
     defaultOnOpenChange.mockClear()
   })
 
-  // Manual credit notes are irreversible (no UI undo), so the trigger button
-  // is strictly gated rather than disabled. Any unmet condition hides it.
+  // Manual credit notes are irreversible: the trigger is strictly gated (hidden), never merely disabled.
   it.each([
     {
       name: 'manual+paid+billing.manage renders button (irreversible action needs strict gate)',
@@ -379,11 +372,9 @@ describe('record refund dialog submission', () => {
       expect(postCalled).toBe(true)
     })
 
-    // Amount is sent in cents; display value 50.00 -> 5000.
     expect(requestBody).toEqual({ amount: 5000, memo: 'Partial refund' })
     expect(defaultOnOpenChange).toHaveBeenCalledWith(false)
 
-    // Success invalidates the detail query so breakdown + list refresh automatically.
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ['invoices', REALM_ID, 'detail', INVOICE_ID],
     })
@@ -500,13 +491,11 @@ describe('record refund dialog submission', () => {
       />
     )
 
-    // amountRemaining is 5000 cents = 50.00 display; 100.00 exceeds it.
     await user.type(screen.getByTestId('record-refund-amount-input'), '100.00')
     await user.type(screen.getByTestId('record-refund-reason-input'), 'Over refund')
     await user.click(screen.getByTestId('record-refund-submit-button'))
 
-    // The input max attribute (and the JS fallback guard) prevent submission;
-    // no network request is sent and the dialog stays open.
+    // Input max + JS guard block submission; no network request, dialog stays open.
     expect(postCalled).toBe(false)
     expect(defaultOnOpenChange).not.toHaveBeenCalled()
   })

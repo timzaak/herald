@@ -1,8 +1,3 @@
-//! Permission router
-//!
-//! Provides endpoints for managing permissions, policies, roles, and user assignments
-//! Mounted at /api/permission
-
 use axum::Router;
 use herald_api_base::application::http::state::AppState;
 
@@ -11,8 +6,7 @@ pub mod user_roles;
 
 pub fn permission_router() -> Router<AppState> {
     Router::new()
-        // Note: /check endpoint is defined at server level without auth middleware
-        // Permission definitions — realm is
+        // /check is defined at server level without auth middleware; realm is
         // session-derived (admin console token pins it).
         .nest("/define", crate::admin::permission_definitions::router())
         .nest("/roles", role_policies::router())

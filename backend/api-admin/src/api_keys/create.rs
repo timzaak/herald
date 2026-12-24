@@ -43,11 +43,9 @@ pub async fn create_api_key(
         .require_permission(&state, "api_keys", "manage")
         .await?;
 
-    // Generate plaintext key and hash
     let plaintext_key = ClientApiKeyService::generate_api_key();
     let api_key_hash = ClientApiKeyService::hash_api_key(&plaintext_key);
 
-    // Parse optional expiration
     let expires_at = payload
         .expires_at
         .as_deref()

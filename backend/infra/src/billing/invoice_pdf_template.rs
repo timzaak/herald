@@ -7,7 +7,6 @@ const COLOR_BORDER: &str = "#e2e8f0";
 const COLOR_MUTED: &str = "#718096";
 const COLOR_SUBTLE: &str = "#cbd5e0";
 
-/// Render an InvoiceDetail to an HTML string suitable for PDF conversion.
 /// All dynamic text is HTML-escaped to prevent injection.
 pub fn render_invoice_html(detail: &InvoiceDetail) -> String {
     let inv = &detail.invoice;
@@ -244,7 +243,6 @@ pub fn render_invoice_html(detail: &InvoiceDetail) -> String {
     )
 }
 
-/// Format a cents value as a decimal string (e.g., 1234 -> "12.34").
 fn format_cents(cents: i64) -> String {
     let abs = cents.unsigned_abs();
     let whole = abs / 100;
@@ -256,7 +254,6 @@ fn format_cents(cents: i64) -> String {
     }
 }
 
-/// Escape characters that are special in HTML.
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -265,7 +262,6 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// Wrap an optional string in a `<div>` with HTML escaping.
 fn opt_div(val: &Option<String>) -> String {
     val.as_deref()
         .map_or(String::new(), |s| format!("<div>{}</div>", html_escape(s)))

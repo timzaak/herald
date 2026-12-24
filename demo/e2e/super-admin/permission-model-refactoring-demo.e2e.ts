@@ -1,25 +1,5 @@
-/**
- * Permission Model Refactoring Demo E2E Test
- *
- * Test Coverage:
- * - US-BP-001: Default role and permission protection (new permissions present and protected)
- * - US-RA-010: Dashboard user activity overview (requires dashboard.view)
- * - US-RA-012: Dashboard quick navigation (permission filtering)
- *
- * Verifies the permission model refactoring:
- * - New permissions exist: dashboard.view, audit.view, api_keys.view, realm.manage
- * - Legacy permissions absent: realm.create, realm.admin
- * - Built-in permissions are protected (badge present, delete disabled)
- * - Sidebar menus visible under full admin permissions (positive path only)
- * - Dashboard recent-activity cards visible under full admin permissions (positive path only)
- * - Dashboard stats render under dashboard.view
- *
- * 范围声明：本 demo 以全权限 admin 登录，只做「有权限→可见」的正向断言；
- * 「无权限→菜单/Dashboard 卡片 隐藏」的过滤负向断言不在本文件覆盖范围，
- * 且当前 demo 体系内无其他文件承接该负向路径（US-RA-012 过滤断言为已知缺口）。
- *
- * @note Uses single browser session pattern (one test with multiple steps)
- */
+// US-BP-001/US-RA-010/US-RA-012 - new permissions present + protected, legacy absent, positive visibility only.
+// The "no-permission -> hidden" negative path is a known gap with no demo coverage (US-RA-012).
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { SELECTORS } from '../selectors'
@@ -28,13 +8,6 @@ import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { PermissionsPage } from '../pages/permissions-page'
 import { DashboardPage } from '../pages/dashboard-page'
 
-/**
- * Permission Model Refactoring Verification
- *
- * Single browser session with multiple steps covering the
- * permission model refactoring from legacy (realm.admin, realm.create)
- * to new granular model (dashboard.view, audit.view, api_keys.view, realm.manage).
- */
 test.describe('Permission Model Refactoring', () => {
   test.beforeEach(async ({ page }) => {
     await verifyTestEnvironment(page, {
@@ -186,7 +159,6 @@ test.describe('Permission Model Refactoring', () => {
     // The 6-card QuickNav was replaced by the recent-activity tables; each card
     // is rendered only when the admin holds its permission.
     await test.step('Step 3: Verify dashboard navigation cards for admin user', async () => {
-      // Navigate to dashboard via sidebar
       const dashboardPage = new DashboardPage(page, demoLogger)
       await dashboardPage.goto()
 

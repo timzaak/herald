@@ -1,8 +1,3 @@
-// Device token polling endpoint (RFC 8628 section 3.4, 3.5)
-//
-// CLI tools poll this endpoint to obtain an access token after the user
-// has authorized the device code on the verification page.
-
 use axum::{
     Form, Json,
     extract::{Path, State},
@@ -26,8 +21,7 @@ pub struct DeviceTokenRequest {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DeviceTokenResponse {
     pub access_token: String,
-    /// Refresh token of the issued browser-token family (present so CLI
-    /// consumers can rotate; the access token alone cannot be refreshed).
+    /// Present so CLI consumers can rotate; the access token alone cannot be refreshed.
     pub refresh_token: String,
     pub token_type: String,
     pub expires_in: u64,
@@ -59,7 +53,6 @@ pub async fn device_token(
     State(state): State<AppState>,
     Form(payload): Form<DeviceTokenRequest>,
 ) -> Result<Json<DeviceTokenResponse>, ApiError> {
-    // Validate grant_type
     if payload.grant_type != "urn:ietf:params:oauth:grant-type:device_code" {
         return Err(ApiError::bad_request_json(DeviceTokenErrorResponse {
             error: "invalid_request".to_string(),
@@ -68,7 +61,6 @@ pub async fn device_token(
         }));
     }
 
-    // Validate device_code is present
     if payload.device_code.is_empty() {
         return Err(ApiError::bad_request_json(DeviceTokenErrorResponse {
             error: "invalid_request".to_string(),
@@ -85,10 +77,8 @@ pub async fn device_token(
     let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
 
     if ok {
-        // Success: authorized -> consumed. Issue a REAL browser-token family
-        // (PRD device-code.md §2.3/§8.1: the device token endpoint reuses the
-        // Session Token mechanism) so the CLI's Bearer token is accepted by
-        // the standard middleware — a self-signed JWT is not.
+        // Issue a REAL browser-token family (PRD §2.3/§8.1: reuse the Session Token mechanism)
+        // so the CLI's Bearer token is accepted by the standard middleware — a self-signed JWT is not.
         let user_id: uuid::Uuid = parsed
             .get("user_id")
             .and_then(|v| v.as_str())
@@ -126,12 +116,9 @@ pub async fn device_token(
             }));
         }
 
-        // Login consent gate, defense in depth (legal-consent PRD §4.1): the
-        // confirm endpoint already refuses to authorize for a stale-consent
-        // user, but the issuance point itself must never mint a full family
-        // for one either — e.g. an agreement published in the confirm→poll
-        // window. Fail closed: the poll consumes the device code and answers
-        // 403; the user re-consents and restarts the device flow.
+        // Consent gate, defense in depth (PRD §4.1): the confirm endpoint already refuses
+        // stale-consent users, but the issuance point must never mint a full family either
+        // (e.g. an agreement published in the confirm→poll window). Fail closed: 403, restart.
         if herald_api_auth::consent_gate::evaluate_login_consent_gate(
             &state, &user, &realm_id, None, None, None,
         )
@@ -206,7 +193,6 @@ pub async fn device_token(
             expires_in: tokens.expires_in,
         }))
     } else {
-        // Error response
         let error = parsed
             .get("error")
             .and_then(|v| v.as_str())
@@ -243,10 +229,8 @@ pub async fn device_token(
 
 #[cfg(test)]
 mod tests {
-    // WHY (device-code.md / RFC 8628 3.1 & 3.4; same defect class as the
-    // /token annotation drift): the handlers extract `Form(...)`, so the wire
-    // contract is form-encoded only — a JSON-rendered requestBody makes
-    // standard OpenAPI-generated clients submit JSON and get rejected.
+    // The handlers extract `Form(...)`, so the wire contract is form-encoded only — a
+    // JSON-rendered requestBody makes OpenAPI-generated clients submit JSON and get rejected.
     #[test]
     fn openapi_device_request_bodies_declare_form_urlencoded() {
         use utoipa::OpenApi as _;
@@ -268,9 +252,6 @@ mod tests {
                 .request_body
                 .as_ref()
                 .unwrap_or_else(|| panic!("{path} must declare a request body"));
-            // utoipa 6: `request_body` is `RefOr<RequestBody>`; the
-            // #[utoipa::path] macro always inlines it — a $ref would leave
-            // the form path undocumented.
             let content = match request_body {
                 utoipa::openapi::RefOr::T(body) => &body.content,
                 utoipa::openapi::RefOr::Ref(_) => panic!("{path} requestBody must be inline"),

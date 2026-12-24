@@ -1,13 +1,4 @@
-/**
- * i18n Persistence and Browser Detection Demo Tests
- *
- * Covers US-I18N-001 Scenarios 2, 3, 4:
- * - Scenario 2: Language preference persists after page reload
- * - Scenario 3: Browser language zh defaults to Chinese (via localStorage simulation)
- * - Scenario 4: Unsupported locale falls back to English
- *
- * @see docs/user-stories/core/i18n.md (US-I18N-001)
- */
+// US-I18N-001 Scenarios 2-4
 
 import { test, expect, loginPageTest } from './fixtures/demo-auth.fixtures'
 import { SELECTORS } from './selectors'
@@ -20,13 +11,6 @@ import {
 } from './helpers/i18n-helpers'
 
 test.describe('[i18n] US-I18N-001: Persistence and Browser Detection', () => {
-  /**
-   * US-I18N-001 Scenario 2: Language preference persists after page reload
-   *
-   * Verifies that switching to Chinese and reloading the page preserves
-   * the Chinese locale. Both the localStorage value and the sidebar text
-   * must remain Chinese after reload.
-   */
   test('US-I18N-001 Scenario 2: Language preference persists after page reload', async ({
     authenticatedPage,
   }) => {
@@ -53,20 +37,9 @@ test.describe('[i18n] US-I18N-001: Persistence and Browser Detection', () => {
     expect(localeAfterReload).toBe('zh-CN')
   })
 
-  /**
-   * US-I18N-001 Scenario 3: Browser language zh defaults to Chinese
-   *
-   * LIMITATION: Playwright config sets --lang=en-US, so we cannot truly
-   * test navigator.language-based browser detection. Instead, we simulate
-   * the outcome of browser detection by setting localStorage to 'zh-CN'
-   * before login. This verifies that the LocaleProvider correctly reads
-   * the persisted locale and renders the UI in Chinese on fresh load.
-   *
-   * The explicit page.goto('/admin/auth/login') before setLocaleInStorage
-   * is required because page.evaluate() needs the page to be on the correct
-   * origin to access localStorage. The subsequent loginAsAdmin call will
-   * navigate again, but localStorage persists by origin.
-   */
+  // Playwright forces --lang=en-US, so browser detection is simulated by pre-setting localStorage 'zh-CN'.
+  // The explicit goto before setLocaleInStorage is required: page.evaluate needs the page on the right origin
+  // to access localStorage; loginAsAdmin re-navigates but localStorage persists by origin.
   loginPageTest(
     'US-I18N-001 Scenario 3: Browser language zh defaults to Chinese',
     async ({ page, loginPage, demoLogger }) => {
@@ -84,18 +57,6 @@ test.describe('[i18n] US-I18N-001: Persistence and Browser Detection', () => {
     },
   )
 
-  /**
-   * US-I18N-001 Scenario 4: Unsupported locale falls back to English
-   *
-   * Verifies that setting localStorage to an unsupported locale ('fr')
-   * causes the LocaleProvider to fall back to English. The sidebar
-   * dashboard text should display "Dashboard" (English), not broken
-   * or missing text.
-   *
-   * The explicit page.goto('/admin/auth/login') before setLocaleInStorage
-   * is required because page.evaluate() needs the page to be on the correct
-   * origin to access localStorage.
-   */
   loginPageTest(
     'US-I18N-001 Scenario 4: Unsupported locale falls back to English',
     async ({ page, loginPage, demoLogger }) => {

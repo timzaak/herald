@@ -1,81 +1,6 @@
-/**
- * Support Paywall — purchase → grant → third-party RBAC → alreadyOwned demo
- * (US-PW-002/003/004/006)
- *
- * Verifies the END-USER half of the paywall grant chain on the demo
- * environment:
- *  - US-PW-002: a one_time "pure-entitlement" purchase (role grant, no points)
- *    completes WITHOUT erroring.
- *  - US-PW-003 场景1: a successful one_time payment auto-grants the mapped role
- *    (permanent — buy-once).
- *  - US-PW-006 场景1: a third-party app can use Herald's existing RBAC
- *    (`POST /api/ext/permission/check`) to gate on the granted role — one line,
- *    source-agnostic.
- *  - US-PW-004 场景1: once owned, the alreadyOwned card is DISABLED with a
- *    reason row, and a direct repeat purchase attempt is rejected by the backend
- *    with 409 `already_owned`.
- *  - US-PW-004 场景2 (contrast): a points-only mapping (no role grant) can be
- *    purchased repeatedly (NO 409 on repeat).
- *
- * User Story:
- *   docs/user-stories/billing/support-paywall.md → US-PW-002/003/004/006.
- *
- * Frontend/backend contracts verified against:
- * - frontend/src/routes/$realmId/user/purchase-points.tsx (alreadyOwned card:
- *   onClick=undefined + `purchase-price-card-${priceId}-reason` child;
- *   hosted checkout since 533ec22d + a71c72a4: stripe attempts redirect the
- *   SAME TAB to checkout.stripe.com — the flow below aborts that redirect and
- *   resumes via `?attemptId=` through unified-purchase-helpers).
- * - frontend/src/components/shared/role-selector.tsx (RoleSelector).
- * - backend/api-ext/src/permission.rs (request `{accessToken, rules:[{resource,action}]}`
- *   — `accessToken` since f3b8d48a replaced the `sessionToken` field —
- *   response `{allowed, userId?, error?}`; `resource` matched EXACTLY against
- *   role_policies, action hierarchy: manage > create > view).
- * - backend/infra/src/authorization/redis_permission_checker.rs (matches_policy:
- *   resource MUST match exactly — no wildcard).
- *
- * Permission rule mapping (resolved from source, NOT guessed):
- *   Demo Seed (scripts/lib/demo_seed.py L355-356) provisions the builtin
- *   permission `billing.view` with resource=`billing`, action=`view` in
- *   realm-001. We bind it to the granted role (admin UI) and check the rule
- *   `{resource:'billing', action:'view'}` — an EXACT match, which `matches_policy`
- *   grants. This is the load-bearing US-PW-006 claim (third party gates on the
- *   role's bound permission, source-agnostic).
- *
- * API-key scoping (resolved from source):
- *   `/permission/check` (permission.rs L150-162) rejects a client-app-SCOPED
- *   api key whose bound app differs from the session's client_id, UNLESS the
- *   bound app is `admin-api-client` (ADMIN_API_CLIENT_ID — `is_admin_api_key`
- *   returns true → check skipped). We therefore mint the test key bound to the
- *   realm's auto-provisioned `admin-api-client` client app so the check is
- *   source-agnostic and never trips the cross-client guard. The key carries a
- *   custom role with `billing.view` so it is itself permitted to mint/operate
- *   (createTestApiKeyWithPermission assigns the permission via a role).
- *
- * Assertion discipline: every assertion lands on the HTTP response body, the
- * persistent permission/check `allowed` flag, the disabled-card DOM state, or
- * the backend 409 body. No toast-only assertions.
- *
- * Demo-Seed facts (verified against the live demo DB + source):
- *  - realm-001's grant mapping is `realm001-product-subscription`
- *    (`professional`: stripe, RECURRING, NULL external_price_id → priceKey IS
- *    the mappingId). beforeAll pins it by external product id (never "first
- *    product" — the admin list reorders between runs).
- *  - The alreadyOwned gate (card-disable AND the 409) fires ONLY for
- *    `one_time` + non-empty granted_role_ids (purchase_service.rs L407-430,
- *    handlers.rs L561-591). The recurring seed is therefore NEVER gated: 用例2
- *    asserts the documented recurring contract (card stays purchasable, repeat
- *    POST succeeds) and keeps the full one_time disabled-card + 409 semantics
- *    behind a billingType branch for a future one_time seed.
- *  - Cross-run idempotency: the shared demo user keeps payment-granted role
- *    rows across runs. beforeAll RESETS them (charge.refunded webhook chain,
- *    see resetGrantOwnership) and afterAll cancels this run's subscriptions so
- *    each run starts — and leaves — "not owning" the grant.
- *  - The permission checker caches denials for 60s with best-effort SCAN
- *    invalidation (redis_permission_checker.rs) — 用例1's post-purchase
- *    permission/check therefore POLLS (bounded by the TTL), it does not
- *    single-shot.
- */
+// US-PW-002/003/004/006 - one_time role-grant purchase -> auto-grant -> third-party RBAC check -> alreadyOwned
+// 409 already_owned (points-only mappings stay repeatable). Hosted checkout redirects the SAME TAB; the flow
+// aborts that navigation and resumes via ?attemptId= (unified-purchase-helpers).
 
 import {
   expect,
@@ -128,7 +53,6 @@ const CHECK_RULE = { resource: 'billing', action: 'view' }
 // is treated as an admin/unscoped api-key identity (ADMIN_API_CLIENT_ID).
 const ADMIN_API_CLIENT_ID = 'admin-api-client'
 
-// Seeded external product id of the realm-001 grant mapping
 // (`professional`: stripe, recurring, NULL external_price_id — Demo Seed
 // scripts/lib/demo_seed.py L905). PINNED instead of "first product" because
 // the admin master list reorders between runs (a save bumps updated_at), and a
@@ -137,28 +61,15 @@ const ADMIN_API_CLIENT_ID = 'admin-api-client'
 // final2 entered its purchase branch on a different first product).
 const GRANT_PRODUCT_ID = 'realm001-product-subscription'
 
-/**
- * Lazily-resolved setup context. `beforeAll` populates this; individual tests
- * read from it. Throws if accessed before `beforeAll` has run (defensive).
- */
 interface SetupContext {
   apiKey: ApiKeyWithPermission
-  /** priceKey of the configured grant mapping (externalPriceId ?? mappingId). */
   priceKey: string
-  /** mappingId the checkout resolves (targetId for payment-attempt POST). */
   mappingId: string
-  /** billing type of the configured mapping ('recurring' | 'one_time'). */
   billingType: string
-  /** UUID of the demo regular user (resolved in beforeAll for the reset/cleanup). */
   userId: string
 }
 let setupCtx: SetupContext | null = null
 
-/**
- * Payment attempts fulfilled by THIS run (recorded by the tests, consumed by
- * the afterAll cleanup so the run leaves the shared demo user "not owning"
- * the grant — see the reset note in beforeAll).
- */
 const runAttemptIds: string[] = []
 
 // beforeAll — admin: configure grant mapping + bind permission + mint RBAC key
@@ -206,7 +117,7 @@ test.beforeAll(async ({ browser }) => {
       await rolesPage.setPermission(BOUND_PERMISSION_NAME, true)
       await rolesPage.savePermissions()
 
-      // Resolve the roleId for the granted role (needed to select it on the
+      // findRoleIdByName resolves the roleId for the granted role (needed to select it on the
       // mappings page RoleSelector).
       const roleId = await findRoleIdByName(adminApi, TEST_REALM, TEST_ROLE_NAME)
       if (!roleId) {
@@ -230,7 +141,7 @@ test.beforeAll(async ({ browser }) => {
       const rowTestid = (await firstRow.getAttribute('data-testid')) ?? ''
       const priceKey = rowTestid.replace(/^price-edit-row-/, '')
 
-      // Read the mapping's billing type so the test knows whether the one_time
+      // Read the price's billing type so the test knows whether the one_time
       // alreadyOwned path applies or the recurring grant chain is exercised. The
       // billing-type field renders as a read-only Input under testid
       // `price-billing-type-${priceKey}` (frontend
@@ -241,7 +152,6 @@ test.beforeAll(async ({ browser }) => {
       const billingTypeRaw = await billingTypeInput.inputValue().catch(() => '')
       const billingType = billingTypeRaw.toLowerCase().includes('one') ? 'one_time' : 'recurring'
 
-      // Resolve the mappingId (targetId for the purchase payment-attempt POST).
       // For the seeded Stripe row with NULL external_price_id, the priceKey IS
       // the mappingId. For a real external price id, the mappingId must be read
       // separately — attempt both lookups.
@@ -366,7 +276,6 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
       requiredRealms: [TEST_REALM],
       requiredUsers: [REGULAR_USER_EMAIL],
     })
-    // Login as the regular user whose role grant we will observe.
     await loginPage.loginAsUser(REGULAR_USER_EMAIL, REGULAR_USER_PASSWORD, TEST_REALM)
   })
 
@@ -440,7 +349,6 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
     })
 
     await test.step('Then: 用户被授予 role（第三方凭 role 放行 — US-PW-006 场景1）', async () => {
-      // Resume the purchase page the way the provider bounce does
       // (`?attemptId=`): the stripe redirect was aborted by the initiate
       // helper, so the tab sits on an error document until this deliberate
       // navigation. The page re-enters processing, polls, and renders the
@@ -552,7 +460,6 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
 
     await test.step('Given: 确保用户已拥有该授 role 权益', async () => {
       if (isOneTime) {
-        // Navigate to the purchase page and inspect the target card.
         await page.evaluate(() => localStorage.removeItem('cas-purchase-flow'))
         await page.goto(`/${TEST_REALM}/user/purchase-points`)
         await expect(page.locator(SELECTORS.purchasePoints.page)).toBeVisible()
@@ -583,7 +490,6 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
               timeout: 20000,
             })
 
-            // Reload purchase page — the card should now be disabled + reason.
             await page.evaluate(() => localStorage.removeItem('cas-purchase-flow'))
             await page.goto(`/${TEST_REALM}/user/purchase-points`)
             await expect(page.locator(SELECTORS.purchasePriceCard.page)).toBeVisible()
@@ -753,7 +659,6 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
   })
 })
 
-/** Backend base URL for direct API calls (port 8080). */
 function purchaseBaseUrl(): string {
   return (
     process.env.API_BASE_URL ||
@@ -762,23 +667,6 @@ function purchaseBaseUrl(): string {
   )
 }
 
-/**
- * Capture the user's CURRENT access token from the wire: register a request
- * listener, navigate once, and read the `Authorization: Bearer` header off
- * the page's own authenticated API calls (e.g. /api/user/roles), then let the
- * post-login token dance settle — the handler's LAST write wins.
- *
- * Why: `loginPage.getAccessToken()` returns the token captured at login
- * completion, which the page's token engine can revoke moments later
- * (final3: switch-client → admin-web-console captured by the login helper's
- * waitForResponse FIRST when the post-login landing transiently hit /manage,
- * then browser-token/refresh + the real switch-client → user-account-center
- * revoked that family — node-side calls seconds later 401'd). The access
- * token is NOT in localStorage (auth-store partialize keeps only routing +
- * PKCE state; the token family lives in the Herald SDK's memory), so the
- * wire is the only live source. A token observed on the wire after the dance
- * settles is valid by construction.
- */
 async function captureLiveUserToken(page: Page, url: string): Promise<string> {
   let liveToken = ''
   const onRequest = (req: Request) => {
@@ -803,15 +691,6 @@ async function captureLiveUserToken(page: Page, url: string): Promise<string> {
   return liveToken
 }
 
-/**
- * `page.goto` guarded against the aborted-navigation race: after the unified
- * purchase helper aborts the stripe hosted-checkout redirect, the tab sits on
- * a `chrome-error://` error document whose load can still be settling, and a
- * goto fired in that window fails with "interrupted by another navigation to
- * chrome-error://" (observed in the final2 run's ?attemptId bounce-back).
- * Pattern: settle with `waitForLoadState`, and on an interrupt/ERR_ABORTED
- * match retry after 200ms, at most 3 attempts.
- */
 async function gotoWithInterruptRetry(
   page: Page,
   url: string,
@@ -837,8 +716,6 @@ async function gotoWithInterruptRetry(
   }
 }
 
-/** Resolve a user's UUID by email via the admin users list endpoint
- * (mirrors the revoke demo's resolveUserIdByEmail — Bearer-only route). */
 async function resolveUserIdByEmail(
   apiContext: APIRequestContext,
   realmId: string,
@@ -864,11 +741,6 @@ async function resolveUserIdByEmail(
   return hit ? hit.id : null
 }
 
-/**
- * Read a user's role rows via the admin GET user-roles endpoint. Returns
- * `{name, source, sourceId}` per row (UserRoleDetail, camelCase). Fails LOUD
- * on non-2xx (same discipline as the revoke demo's readUserRoles).
- */
 async function readUserRoleRows(
   apiContext: APIRequestContext,
   realmId: string,
@@ -883,7 +755,6 @@ async function readUserRoleRows(
     )
   }
   const body = await resp.json()
-  // UserRolesResponse → { roles: [{id, name, source, sourceId, ...}] }
   const roles: unknown = (body as { roles?: unknown }).roles ?? []
   if (!Array.isArray(roles)) return []
   return roles
@@ -898,15 +769,6 @@ async function readUserRoleRows(
     .filter((row) => row.name !== '')
 }
 
-/**
- * Reset the demo user to "not owning the grant": revoke every payment-granted
- * TEST_ROLE_NAME row left by prior runs, via the signed Stripe
- * `charge.refunded` webhook chain (refundType='subscription' resolves the
- * subscription by its INTERNAL uuid — the `sourceId` on the role row — and
- * ImmediateCancel revokes `revoke_roles_by_payment_source`). Fails LOUD if
- * any TEST_ROLE_NAME row survives (a manual row would need a different
- * removal path; surface it rather than silently continuing).
- */
 async function resetGrantOwnership(
   apiContext: APIRequestContext,
   realmId: string,
@@ -950,14 +812,6 @@ async function resetGrantOwnership(
   }
 }
 
-/**
- * Resolve a role id by name via the backend role-definitions API.
- *
- * Uses the supplied Bearer-authenticated `apiContext` (admin endpoints 401
- * `"missing bearer token"` on cookie-only requests under the auth-rewrite —
- * `page.context().request` carries no Bearer header, so it must NOT be used
- * here; the caller builds the context from `loginPage.getAccessToken()`).
- */
 async function findRoleIdByName(
   apiContext: APIRequestContext,
   realmId: string,
@@ -973,15 +827,6 @@ async function findRoleIdByName(
   return hit ? hit.id : null
 }
 
-/**
- * Resolve the client-app UUID for a given client_id in a realm. The list
- * endpoint returns a PageResponse<ClientAppItem> whose items live under
- * `data` (camelCase-serialized: `clientId`). Tolerate bare-array / items too.
- *
- * Uses the supplied Bearer-authenticated `apiContext` — the admin client-list
- * endpoint 401s on cookie-only requests under the auth-rewrite (see
- * `findRoleIdByName` for the full rationale).
- */
 async function resolveClientAppId(
   apiContext: APIRequestContext,
   realmId: string,
@@ -1009,16 +854,6 @@ async function resolveClientAppId(
   return hit.id
 }
 
-/**
- * Resolve the mappingId for a priceKey. For a Creem NULL-price row the priceKey
- * IS the mappingId; for a Stripe row with a real external_price_id we must look
- * it up. We try both: first assume priceKey is the mappingId (works for the
- * seeded Stripe+NULL row), else query the mappings list.
- *
- * Uses the supplied Bearer-authenticated `apiContext` — the entitlement-mapping
- * endpoints 401 on cookie-only requests under the auth-rewrite (see
- * `findRoleIdByName` for the full rationale).
- */
 async function resolveMappingId(
   apiContext: APIRequestContext,
   realmId: string,
@@ -1054,14 +889,6 @@ async function resolveMappingId(
   return priceKey
 }
 
-/**
- * Resolve a mappingId whose granted_role_ids is empty (points-only), for the
- * US-PW-004 场景2 contrast. Returns null if none exists.
- *
- * Uses the supplied Bearer-authenticated `apiContext` — the entitlement-mapping
- * list endpoint 401s on cookie-only requests under the auth-rewrite (see
- * `findRoleIdByName` for the full rationale).
- */
 async function findPointsOnlyMappingId(
   apiContext: APIRequestContext,
   realmId: string,
@@ -1083,20 +910,6 @@ async function findPointsOnlyMappingId(
   return hit ? hit.id : null
 }
 
-/**
- * Read the logged-in user's assigned ROLE NAMES via the self-service
- * `/api/user/roles` endpoint. The backend resolves role ids to names
- * server-side (`UserProfileRolesResponse` → `{roles: [names], permissions:
- * [names]}`), so callers match on the role NAME, not the id.
- *
- * `/api/user/*` is Bearer-only under the auth-rewrite (the realm rides inside
- * the Bearer token — the browser carries NO session cookie), so this MUST use
- * a Bearer context built from the login access token; `page.context().request`
- * carries only cookies and 401s. Fails LOUD on non-2xx responses: the previous
- * cookie-only call silently swallowed the 401 into [] and broke the
- * assigned-roles assertion (same failure class the revoke demo's readUserRoles
- * documents).
- */
 async function readAssignedRoleNames(accessToken: string): Promise<string[]> {
   const api = await createBearerApiContext(accessToken)
   try {
@@ -1106,7 +919,6 @@ async function readAssignedRoleNames(accessToken: string): Promise<string[]> {
       throw new Error(`GET /api/user/roles failed: ${resp.status()} ${body}`)
     }
     const body = await resp.json()
-    // UserProfileRolesResponse → { roles: [names] }. Tolerate a wrapped
     // {data:{roles}} shape too, but NOT a silent [] on failure — non-2xx
     // throws above.
     const roles: unknown =

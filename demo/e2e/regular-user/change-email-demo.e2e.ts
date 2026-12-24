@@ -1,39 +1,6 @@
-/**
- * Change Email Demo Tests
- *
- * User story: US-RU-016 (docs/user-stories/core/regular-user.md)
- *
- * Scenario A (gating): when the realm has no email channel configured, the
- * profile page hides the "Change Email" entry and shows the reason instead.
- * (US-RU-016 scenario 7)
- *
- * Scenario B (main path): with a fake-Resend channel configured, the user
- * reauthenticates with their password, submits a new address, and completes
- * the change through the confirmation link. The demo environment cannot
- * deliver mail: the request handler persists the code to
- * `email_verification_code` (type='change_email', email column = the NEW
- * address) BEFORE the send attempt, and the fake Resend key then makes the
- * send fail with a 500 — which the dialog reports honestly instead of
- * pretending the mail went out. The flow reads the code from the database
- * via helpers/login-methods/verification-code-db-helper.ts (exactly what the emailed link would
- * carry) and opens the confirmation page as the logged-in owner.
- * (US-RU-016 scenario 1)
- *
- * NOT-COVERED here (asserted by the backend scenario tests in
- * backend/api/src/tests/scenarios/change_email_scenarios.rs instead):
- * US-RU-016 scenario 2 (resend invalidates the previous link — newest-wins),
- * scenario 3 (expired/invalid confirmation link), scenario 4 (new email
- * already in use in the same realm — 409), scenario 5 (reauth failure), and
- * scenario 6 (restricted session cannot initiate).
- *
- * Backend endpoints:
- *   POST /api/auth/{realmId}/change_email/request   — reauth ticket + new email
- *   GET  /api/auth/{realmId}/change_email/confirm/{code}
- *
- * Frontend routes:
- *   /$realmId/user/profile                      — entry + email row
- *   /$realmId/user/change-email/confirm?code=   — auto-confirm page
- */
+// US-RU-016 - change email: gating without email channel (S7) + main path (S1). Demo cannot deliver mail:
+// the code is persisted to email_verification_code before the fake-Resend send fails 500 (reported honestly),
+// then read from the DB as the emailed link would carry. Scenarios 2-6 are backend-test coverage.
 
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -125,13 +92,6 @@ test.describe('[Regular User] Change Email Demo Tests', () => {
     await adminApi.dispose()
   })
 
-  /**
-   * Create a throwaway user with a known password via the admin API
-   * (POST /api/users — camelCase body per UserCreateRequest) and return its
-   * id for teardown. The seed accounts are never touched: the email is the
-   * account's login credential, and changing it on a seed user would break
-   * every other demo.
-   */
   async function createThrowawayUser(api: APIRequestContext, email: string): Promise<string> {
     const response = await api.post(`${BASE_URL}/api/users`, {
       data: {

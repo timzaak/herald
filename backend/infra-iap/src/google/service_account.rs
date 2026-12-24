@@ -1,13 +1,6 @@
-//! Google service-account JWT grant (design §5.6).
-//!
-//! Implements RFC 7523 JWT bearer authorization grant for Google service
-//! accounts: self-sign an RS256 JWT with `iss = client_email`,
-//! `aud = token_uri`, exchange it at the OAuth token endpoint for an access
-//! token, and cache the token until 60s before its `expires_in`.
-//!
-//! Reuses the workspace `jsonwebtoken` 9.3 and `reqwest`; no new crypto deps.
-//! The private key is the RSA PEM from the downloaded service-account JSON
-//! (`private_key` field).
+//! RFC 7523 JWT bearer grant: self-sign an RS256 JWT (`iss = client_email`,
+//! `aud = token_uri`), exchange it at Google's token endpoint for an access
+//! token, and cache it until 60s before its `expires_in`.
 
 use crate::error::IapError;
 use chrono::{DateTime, Duration, Utc};
@@ -16,23 +9,15 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-/// Default token endpoint for Google service-account JWT grants.
 pub const GOOGLE_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 
-/// Refresh margin: refresh the cached token when it would otherwise expire
-/// within this many seconds. Keeps callers from racing the exact expiry.
+/// Refresh the cached token when it would otherwise expire within this window.
 const REFRESH_MARGIN_SECONDS: i64 = 60;
 
-/// Standard Play Developer API scope (read + write for the 6 endpoints we use).
 pub const PLAY_DEV_SCOPE: &str = "https://www.googleapis.com/auth/androidpublisher";
 
-/// Service-account JWT grant authorizer with an in-memory access-token cache.
-///
-/// Construct once per realm's Google credentials; cloning is cheap (the cached
-/// token lives behind an `Arc<Mutex<...>>`). The cache is process-local; if
-/// multiple processes serve the same realm they will each maintain their own
-/// cache and independently call the token endpoint (acceptable — Google tokens
-/// are cheap and the cache only exists to avoid per-request round trips).
+/// In-memory access-token cache; cloning is cheap (`Arc<Mutex<...>>`). The cache
+/// is process-local — multiple processes per realm each call the token endpoint.
 #[derive(Clone)]
 pub struct GoogleServiceAccountAuth {
     client_email: String,
@@ -44,22 +29,17 @@ pub struct GoogleServiceAccountAuth {
 #[derive(Clone)]
 struct CachedToken {
     token: String,
-    /// Absolute expiry timestamp (server-supplied `expires_in` projected from
-    /// issue time).
     expires_at: DateTime<Utc>,
 }
 
 impl GoogleServiceAccountAuth {
-    /// Build an authorizer from a parsed service-account credential.
-    ///
-    /// `private_key_pem` is the raw bytes of the `private_key` field from the
-    /// downloaded service-account JSON (PEM-encoded RSA private key).
+    /// `private_key_pem` is the `private_key` field bytes from the
+    /// service-account JSON (PEM-encoded RSA private key).
     pub fn new(client_email: String, private_key_pem: Vec<u8>) -> Self {
         Self::with_token_uri(client_email, private_key_pem, GOOGLE_TOKEN_URI.to_string())
     }
 
-    /// Build an authorizer with a custom token URI (for tests that point at a
-    /// mock server).
+    /// Custom token URI (test mock).
     pub fn with_token_uri(
         client_email: String,
         private_key_pem: Vec<u8>,
@@ -73,23 +53,16 @@ impl GoogleServiceAccountAuth {
         }
     }
 
-    /// Obtain a valid access token for the given scope, refreshing the cache
-    /// when the cached token is missing or about to expire.
-    ///
-    /// The `http: &reqwest::Client` argument is passed in (rather than stored)
-    /// so callers share Herald's connection pool. `scope` is typically
-    /// [`PLAY_DEV_SCOPE`].
+    /// `http` is passed in (not stored) so callers share the connection pool.
     pub async fn access_token(
         &self,
         http: &reqwest::Client,
         scope: &str,
     ) -> Result<String, IapError> {
-        // Fast path: cached and not within the refresh margin.
         {
             let cache = self.cached.lock().await;
             if let Some(token) = cache.as_ref()
-                // An overflowed margin (unreachable for real clocks) simply reads as
-        // "not fresh", which schedules a refresh — the safe direction.
+                // An overflowed margin reads as "not fresh" — the safe direction.
         && Utc::now()
             .checked_add_signed(Duration::seconds(REFRESH_MARGIN_SECONDS))
             .is_none_or(|margin| token.expires_at > margin)
@@ -98,7 +71,6 @@ impl GoogleServiceAccountAuth {
             }
         }
 
-        // Slow path: mint a fresh JWT, exchange for an access token, cache it.
         let jwt = self.sign_grant_jwt(scope)?;
         let token = self.exchange_grant(http, &jwt).await?;
 
@@ -112,9 +84,7 @@ impl GoogleServiceAccountAuth {
         Ok(token.access_token)
     }
 
-    /// Sign the service-account JWT grant (RFC 7523). Exposed as a separate
-    /// method so tests can assert the exact `iss` / `aud` / `exp` claims
-    /// without going through the HTTP exchange.
+    /// Separate method so tests can assert the grant claims without the HTTP exchange.
     fn sign_grant_jwt(&self, scope: &str) -> Result<String, IapError> {
         let now = Utc::now();
         let claims = ServiceAccountClaims {
@@ -128,8 +98,7 @@ impl GoogleServiceAccountAuth {
                 .timestamp(),
         };
         let header = Header::new(Algorithm::RS256);
-        // Google does not require a `kid` for service-account JWTs (the key is
-        // identified by `iss`); leaving it unset.
+        // No `kid`: Google identifies service-account JWT keys by `iss`.
         let encoding_key = EncodingKey::from_rsa_pem(&self.private_key).map_err(|e| {
             IapError::ServiceAccountAuth(format!("invalid RSA private key PEM: {e}"))
         })?;
@@ -185,21 +154,9 @@ struct TokenResponse {
 
 #[cfg(test)]
 mod tests {
-    //! Google service-account JWT grant tests (design §6.1).
-    //!
-    //! Covers:
-    //! - JWT grant claims correctness (`iss`, `aud`, `exp`, `iat`, `scope`) by
-    //!   intercepting the `assertion` form field and decoding the JWT.
-    //! - access token caching: a second `access_token` call within the expiry
-    //!   window reuses the cached token (no second HTTP hit).
-    //! - access token expiry refresh: after simulating expiry, a new HTTP call
-    //!   is made.
-    //! - error status mapping: a non-2xx from the token endpoint surfaces as
-    //!   `ServiceAccountAuth`.
-    //!
-    //! The RSA private key is generated at runtime via the `rsa` crate
-    //! (dev-only dependency) so each test has a cryptographically valid key
-    //! pair without shipping a static PEM fixture.
+    //! Covers grant claims correctness, token caching / expiry refresh, and
+    //! error status mapping. RSA keys are generated at runtime (dev-only `rsa`
+    //! dep) instead of shipping a static PEM fixture.
 
     use super::*;
     use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
@@ -210,9 +167,7 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// Generate a fresh 2048-bit RSA keypair and return the private key as a
-    /// PKCS#1 PEM string. Slow (~tens of ms) but runs once per test; avoids
-    /// shipping a static key fixture.
+    /// Fresh 2048-bit RSA keypair as PKCS#1 PEM (slow, ~tens of ms, avoids a static fixture).
     fn fresh_rsa_pem() -> Vec<u8> {
         let mut rng = OsRng;
         let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate RSA keypair");
@@ -222,7 +177,6 @@ mod tests {
             .to_vec()
     }
 
-    /// Decoded JWT grant claims (subset of [`ServiceAccountClaims`] asserted on).
     #[derive(Debug, Deserialize, PartialEq)]
     struct GrantClaims {
         iss: String,
@@ -239,13 +193,9 @@ mod tests {
             .expect("test http client")
     }
 
-    /// Decode the assertion JWT from a token-endpoint request body to inspect
-    /// the grant claims. The JWT is signed by the same test key the decoder
-    /// loads, so signature verification succeeds and we assert claim contents.
-    ///
-    /// `signing_pem` is the PKCS#1 *private* key PEM; we derive the public
-    /// components (n, e) from it to build a `DecodingKey` —
-    /// `jsonwebtoken`'s `from_rsa_pem` only accepts *public* key PEMs.
+    /// Decodes the assertion JWT from the recorded token request; the signature
+    /// verifies via public components derived from `signing_pem` (`from_rsa_pem`
+    /// only accepts public key PEMs).
     async fn capture_assertion_claims(server: &MockServer, signing_pem: &[u8]) -> GrantClaims {
         use base64::Engine;
         use rsa::pkcs1::DecodeRsaPrivateKey;
@@ -259,7 +209,6 @@ mod tests {
             .iter()
             .find(|r| r.url.path() == "/token")
             .expect("at least one token request recorded");
-        // Body is form-urlencoded: grant_type=...&assertion=<jwt>
         let form: std::collections::HashMap<String, String> =
             url::form_urlencoded::parse(&token_req.body)
                 .into_owned()
@@ -285,9 +234,7 @@ mod tests {
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(private_key.e().to_bytes_be());
         let decoding_key = DecodingKey::from_rsa_components(&n_b64, &e_b64)
             .expect("build RSA decoding key from public components");
-        // The grant JWT carries an `aud` + `exp` claim; we assert their values
-        // directly on the decoded claims below, so disable jsonwebtoken's own
-        // `aud` validation (no expected audience is configured here).
+        // aud/exp are asserted directly below, so disable jsonwebtoken's aud validation.
         let mut validation = Validation::new(Algorithm::RS256);
         validation.validate_aud = false;
         let token_data = decode::<GrantClaims>(&assertion, &decoding_key, &validation)
@@ -349,8 +296,6 @@ mod tests {
 
     #[tokio::test]
     async fn access_token_cache_reuses_token_within_expiry_window() {
-        // Cache hit: a second call within the expiry window must NOT trigger a
-        // second HTTP request to the token endpoint.
         let server = MockServer::start().await;
 
         Mock::given(method("POST"))
@@ -360,7 +305,6 @@ mod tests {
                 "expires_in": 3600,
                 "token_type": "Bearer",
             })))
-            // Expect exactly 1 call: the second access_token() must hit cache.
             .expect(1)
             .mount(&server)
             .await;
@@ -390,16 +334,12 @@ mod tests {
 
     #[tokio::test]
     async fn access_token_cache_refreshes_after_expiry() {
-        // Refresh: simulate expiry with a tiny expires_in and sleep past the
-        // refresh margin. The second call must trigger a second HTTP request.
         let server = MockServer::start().await;
 
         Mock::given(method("POST"))
             .and(path("/token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "access_token": "ya29.first",
-                // Tiny TTL so the cache entry is past the 60s refresh margin
-                // immediately.
                 "expires_in": 1,
                 "token_type": "Bearer",
             })))
@@ -427,8 +367,6 @@ mod tests {
             .access_token(&http, PLAY_DEV_SCOPE)
             .await
             .expect("first token");
-        // expires_in=1 -> expires_at ~= now+1s; after a short sleep the next
-        // call is past the 60s refresh margin and must hit the endpoint again.
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         let second = auth
             .access_token(&http, PLAY_DEV_SCOPE)

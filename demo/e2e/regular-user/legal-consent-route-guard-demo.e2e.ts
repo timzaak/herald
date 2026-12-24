@@ -1,23 +1,4 @@
-/**
- * Route Guard Re-consent Demo Tests
- *
- * User story: US-RU-012
- *
- * Scenarios:
- * - Core route guard: an already-logged-in regular user, after an admin
- *   publishes a new agreement version, navigates to a core route (/user/profile)
- *   and sees the post-login ReconsentDialog. Agreeing dismisses the dialog and
- *   allows navigation to complete.
- * - Logout from dialog: the same prompt offers a logout option. Clicking
- *   it signs the user out and redirects to the login page.
- * - Non-core route exemption: while re-consent is pending, navigating to
- *   a public legal agreement page does not show the ReconsentDialog.
- *
- * Compliance rules:
- * - All operations go through the UI (no direct API calls).
- * - Shared selectors are used for all DOM assertions.
- * - Test users are cleaned up after each test while preserving the realm admin.
- */
+// US-RU-012 - route-guard re-consent: agree dismisses, logout option, public legal pages exempt.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -52,10 +33,6 @@ test.describe('[Regular User] Route Guard Re-consent Demo Tests', () => {
     })
   })
 
-  /**
-   * Register a fresh regular user through the UI, then log them in while keeping
-   * the same browser context open.
-   */
   async function registerAndLoginUser(
     page: Page,
     loginPage: LoginPage,
@@ -98,10 +75,6 @@ test.describe('[Regular User] Route Guard Re-consent Demo Tests', () => {
     return { email, password }
   }
 
-  /**
-   * Publish a new custom Terms of Service version from a separate admin browser
-   * context so the regular user's session on the main page is preserved.
-   */
   async function publishNewAgreementVersion(
     browser: Browser,
     logger: UnifiedLogger | undefined

@@ -1,13 +1,9 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code (tests exempt — no allow-in-tests switch);
+// CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
-
-// Herald API OAuth Module
-// OAuth provider authentication handlers
 
 pub mod apple_native;
 pub mod authorize;
@@ -55,7 +51,6 @@ pub use token::*;
 pub use wechat::*;
 pub use wechat_miniprogram::*;
 
-/// OpenAPI specification for OAuth module
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(

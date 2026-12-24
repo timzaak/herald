@@ -1,11 +1,5 @@
 /**
  * @vitest-environment jsdom
- *
- * Change-email dialog flow tests: the three-factor reauth step machine,
- * error-class routing (verify vs request), the sent panel, and the resend
- * restart. The mail-link confirm half of the flow is covered by
- * change-email-confirm.test.tsx; the gated entry visibility and the full
- * happy path are covered by the Playwright demo.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
@@ -55,14 +49,12 @@ function renderDialog() {
   )
 }
 
-/** Drive the dialog from mount through password verification to the email step. */
 async function advanceToEmailStep(user: ReturnType<typeof userEvent.setup>) {
   await user.type(await screen.findByTestId('change-email-password-input'), 'correct-password')
   await user.click(screen.getByTestId('change-email-verify-button'))
   await screen.findByTestId('change-email-new-email-input')
 }
 
-/** Minimal WebAuthn credential for serializeAssertion round-trips. */
 function fakeCredential() {
   const bytes = new Uint8Array([1, 2, 3])
   return {
@@ -112,7 +104,6 @@ describe('ChangeEmailDialog', () => {
       expect(await screen.findByTestId('change-email-factor-password-radio')).toBeChecked()
       expect(screen.getByTestId('change-email-factor-totp-radio')).toBeInTheDocument()
       expect(screen.getByTestId('change-email-factor-passkey-radio')).toBeInTheDocument()
-      // The default factor is the first one, so the password input shows.
       expect(screen.getByTestId('change-email-password-input')).toBeInTheDocument()
     })
 
@@ -182,9 +173,7 @@ describe('ChangeEmailDialog', () => {
   })
 
   describe('request-step error routing', () => {
-    // The request endpoint has no email-conflict precheck, so a 409 there is
-    // always ticket-class: the flow must restart at verification, not claim
-    // an email conflict.
+    // No email-conflict precheck on request: a 409 there is always ticket-class (restart, not email conflict).
     it('GIVEN the request fails with 409 WHEN submitting the new email THEN the dialog returns to verification and begins a fresh reauth', async () => {
       renderDialog()
       await advanceToEmailStep(user)
@@ -201,7 +190,6 @@ describe('ChangeEmailDialog', () => {
       )
       expect(screen.getByTestId('change-email-password-input')).toBeInTheDocument()
       expect(screen.queryByTestId('change-email-new-email-input')).not.toBeInTheDocument()
-      // The consumed ticket is useless: restart issues a new begin.
       await waitFor(() => expect(mockBeginReauth).toHaveBeenCalledTimes(2))
     })
 
@@ -267,7 +255,7 @@ describe('ChangeEmailDialog', () => {
 
       await user.click(screen.getByTestId('change-email-resend-button'))
 
-      // The ticket is single-use, so resend goes back through verification.
+      // Ticket is single-use: resend goes back through verification.
       expect(await screen.findByTestId('change-email-password-input')).toBeInTheDocument()
       await user.type(screen.getByTestId('change-email-password-input'), 'correct-password')
       await user.click(screen.getByTestId('change-email-verify-button'))

@@ -45,7 +45,6 @@ fn build_consume_request(
         .unwrap()
 }
 
-/// Parse the JSON body from a response into a serde_json::Value.
 async fn parse_response_body(response: axum::response::Response) -> serde_json::Value {
     let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -53,8 +52,6 @@ async fn parse_response_body(response: axum::response::Response) -> serde_json::
     serde_json::from_slice(&body_bytes).expect("Failed to parse JSON")
 }
 
-/// Return the single primary per-bucket transaction from a multi-bucket
-/// consume response. Single-pool consumes have exactly one.
 fn primary_transaction(body: &serde_json::Value) -> &serde_json::Value {
     let txns = body["transactions"]
         .as_array()
@@ -72,7 +69,6 @@ fn primary_transaction(body: &serde_json::Value) -> &serde_json::Value {
 async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with balance 5000
     let user_id =
         create_test_user(&ctx._app_state.pool, &ctx._realm_id, "user15a@example.com").await;
     let initial_balance: i64 = 5000;
@@ -84,7 +80,6 @@ async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut Tes
 
     let idempotency_key = format!("req-15a-{}", Uuid::now_v7());
 
-    // When: consume 100 with idempotency_key
     let request1 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -118,7 +113,6 @@ async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut Tes
         "First response balanceAfter should be 4900"
     );
 
-    // When: consume 100 again with the SAME idempotency_key
     let request2 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -138,7 +132,6 @@ async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut Tes
     let body2 = parse_response_body(response2).await;
     let txn2 = primary_transaction(&body2);
 
-    // Then: second response returns cached result (same transaction)
     assert_eq!(
         txn2["transactionId"].as_str(),
         Some(txn_id_1),
@@ -155,7 +148,6 @@ async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut Tes
         "Second response balanceAfter should be 4900"
     );
 
-    // Then: balance is still 4900 and only one consume transaction exists
     let (final_balance,): (i64,) =
         sqlx::query_as("SELECT COALESCE(SUM(l.remaining_amount) FILTER (WHERE l.status = 'active' AND l.remaining_amount > 0 AND (l.effective_at IS NULL OR l.effective_at <= NOW()) AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0)::BIGINT AS total_balance FROM points_wallets w LEFT JOIN points_credit_ledger l ON l.realm_id = w.realm_id AND l.user_id = w.user_id AND l.bucket_id = w.bucket_id WHERE w.user_id = $1 GROUP BY w.id")
             .bind(user_id)
@@ -190,7 +182,6 @@ async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut Tes
 async fn test_scenario_consume_idempotency_different_keys_independent(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with balance 5000
     let user_id =
         create_test_user(&ctx._app_state.pool, &ctx._realm_id, "user15b@example.com").await;
     let initial_balance: i64 = 5000;
@@ -203,7 +194,6 @@ async fn test_scenario_consume_idempotency_different_keys_independent(ctx: &mut 
     let key_a = format!("req-15b-a-{}", Uuid::now_v7());
     let key_b = format!("req-15b-b-{}", Uuid::now_v7());
 
-    // When: consume 100 with idempotency_key
     let request1 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -226,7 +216,6 @@ async fn test_scenario_consume_idempotency_different_keys_independent(ctx: &mut 
         Some(4900)
     );
 
-    // When: consume 200 with a DIFFERENT idempotency_key
     let request2 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -249,7 +238,6 @@ async fn test_scenario_consume_idempotency_different_keys_independent(ctx: &mut 
         Some(4700)
     );
 
-    // Then: balance is 4700 and two consume transactions exist
     let (final_balance,): (i64,) =
         sqlx::query_as("SELECT COALESCE(SUM(l.remaining_amount) FILTER (WHERE l.status = 'active' AND l.remaining_amount > 0 AND (l.effective_at IS NULL OR l.effective_at <= NOW()) AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0)::BIGINT AS total_balance FROM points_wallets w LEFT JOIN points_credit_ledger l ON l.realm_id = w.realm_id AND l.user_id = w.user_id AND l.bucket_id = w.bucket_id WHERE w.user_id = $1 GROUP BY w.id")
             .bind(user_id)
@@ -282,7 +270,6 @@ async fn test_scenario_consume_idempotency_different_keys_independent(ctx: &mut 
 async fn test_scenario_consume_idempotency_no_key_normal_consumption(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with balance 5000
     let user_id =
         create_test_user(&ctx._app_state.pool, &ctx._realm_id, "user15c@example.com").await;
     let initial_balance: i64 = 5000;
@@ -292,7 +279,6 @@ async fn test_scenario_consume_idempotency_no_key_normal_consumption(ctx: &mut T
     let client_app_id = create_test_client_app(&ctx._app_state.pool, &ctx._realm_id).await;
     let api_key = create_test_api_key(&ctx._app_state.pool, &ctx._realm_id, client_app_id).await;
 
-    // When: consume 100 without idempotency_key
     let request1 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -315,7 +301,6 @@ async fn test_scenario_consume_idempotency_no_key_normal_consumption(ctx: &mut T
         Some(4900)
     );
 
-    // When: consume 100 again without idempotency_key
     let request2 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -338,7 +323,6 @@ async fn test_scenario_consume_idempotency_no_key_normal_consumption(ctx: &mut T
         Some(4800)
     );
 
-    // Then: balance is 4800 and two consume transactions exist
     let (final_balance,): (i64,) =
         sqlx::query_as("SELECT COALESCE(SUM(l.remaining_amount) FILTER (WHERE l.status = 'active' AND l.remaining_amount > 0 AND (l.effective_at IS NULL OR l.effective_at <= NOW()) AND (l.expires_at IS NULL OR l.expires_at > NOW())), 0)::BIGINT AS total_balance FROM points_wallets w LEFT JOIN points_credit_ledger l ON l.realm_id = w.realm_id AND l.user_id = w.user_id AND l.bucket_id = w.bucket_id WHERE w.user_id = $1 GROUP BY w.id")
             .bind(user_id)
@@ -362,10 +346,6 @@ async fn test_scenario_consume_idempotency_no_key_normal_consumption(ctx: &mut T
     assert_eq!(txn_count, 2, "Should have exactly two consume transactions");
 }
 
-// 一个幂等键只应回应"同一请求"的重放。旧代码在 Cached 分支不比对请求指纹：
-// 同键不同 amount/user 的请求会拿到第一次消费的流水、却回显第二次请求的
-// amount —— 一个从未发生的扣减记录，破坏第三方侧的财务对账。现在：同键
-// 不同负载 → 409 idempotency_conflict；同键同负载 → 照常 200 重放。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
@@ -382,7 +362,6 @@ async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
 
     let idempotency_key = format!("req-15d-{}", Uuid::now_v7());
 
-    // First consume: 100, records the fingerprint for this key.
     let request1 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -397,9 +376,6 @@ async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
     let body1 = parse_response_body(response1).await;
     assert_eq!(body1["amount"].as_i64(), Some(100));
 
-    // Same key, DIFFERENT payload (amount 999) must conflict, not fabricate a
-    // replay response (old code: 200 with the first consume's transactions
-    // next to amount=999).
     let request2 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -421,8 +397,6 @@ async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
         "the conflict response must not carry the original consume's transactions: {body2}"
     );
 
-    // Same key + IDENTICAL payload still replays 200 (the guard is a
-    // fingerprint equality check, not a blanket rejection).
     let request3 = build_consume_request(
         &ctx._realm_id,
         &api_key,
@@ -441,8 +415,6 @@ async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
     let body3 = parse_response_body(response3).await;
     assert_eq!(body3["amount"].as_i64(), Some(100));
 
-    // Exactly one consume transaction may exist — the conflicting replay
-    // neither deducted nor fabricated a second record.
     let (txn_count,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM points_transactions WHERE user_id = $1 AND type = 'consume'",
     )
@@ -453,18 +425,13 @@ async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
     assert_eq!(txn_count, 1, "exactly one consume may take effect");
 }
 
-/// SCAN 出与给定幂等键相关的全部 Redis 键（主记录 / :status / reqfp 指纹）。
-/// scope 由 realm 与 API key 身份组成，测试直接按模式扫描避免重建命名。
 async fn scan_idempotency_keys(ctx: &TestContext, pattern: &str) -> Vec<String> {
     let conn = &ctx._app_state.cache;
     conn.scan_keys(pattern).await.unwrap()
 }
 
-/// 回归（审计 run-2：domain/points/idempotency/status-loss-failopen-double-consume）：
-/// check_or_create 曾把"主键存在但状态标记非 Processing"当作新请求（fail
-/// open）—— 状态键丢失（60s TTL 到期、写入失败、进程崩溃）后，字节相同的
-/// 重放会再次扣减。修复后：主键存在 + 状态未知/已完成 → 409 失败关闭；
-/// 正常缓存重放（状态键完好）不受影响。
+/// 回归（status-loss-failopen-double-consume）：check_or_create 曾把"主键存在但状态非 Processing"当新请求（fail open）——状态键丢失后字节相同的重放会再次扣减。
+/// 修复后：主键存在 + 状态未知/已完成 → 409 失败关闭；正常缓存重放不受影响。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut TestContext) {
@@ -493,11 +460,9 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
         )
     };
 
-    // 首次消费成功。
     let response = app.clone().oneshot(request(100)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 正向对照：状态键完好时，同键重放返回缓存结果。
     let replay = app.clone().oneshot(request(100)).await.unwrap();
     assert_eq!(
         replay.status(),
@@ -505,9 +470,7 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
         "cached replay must keep working"
     );
 
-    // 模拟完成标记丢失（60s TTL 到期 / 写入失败 / save_result 前崩溃）：
-    // 主键回退为请求 JSON（完成结果从未写入），并删除 :status 键 ——
-    // get_from_cache 因此不可解析，判定落到 lock/status 分类上。
+    // 模拟完成标记丢失：主键回退为请求 JSON 并删除 :status 键（get_from_cache 不可解析，判定落到 lock/status 分类）。
     let main_keys = scan_idempotency_keys(ctx, &format!("idempotency:*:{}", idempotency_key)).await;
     let main_key = main_keys
         .iter()
@@ -531,7 +494,6 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
         .unwrap();
     conn.delete_keys(&status_keys).await.unwrap();
 
-    // 字节相同的重放必须失败关闭（旧代码：重新执行 → 第二次扣减）。
     let after_loss = app.clone().oneshot(request(100)).await.unwrap();
     assert_eq!(
         after_loss.status(),
@@ -539,7 +501,6 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
         "a lost state marker must fail closed instead of re-executing"
     );
 
-    // 账本仍只有一笔 consume。
     let (txn_count,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM points_transactions WHERE user_id = $1 AND type = 'consume'",
     )
@@ -550,11 +511,8 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
     assert_eq!(txn_count, 1, "no second deduction may land");
 }
 
-/// 回归（审计 run-2：consume-idempotency-fingerprint-horizon-gap）：
-/// 指纹 TTL（请求起点 24h+1h）与缓存记录 TTL（完成时点 24h）的覆盖前提
-/// 曾无强制 —— 完成滞后超过 1h 时指纹先亡，异载重放会以新 amount 回放旧
-/// 交易（捏造金额）。修复后：ext 路由有 60s 请求上限（前提强制），且指纹
-/// 层防御性地把"缓存记录比指纹活得久"判为时域违规 → 409。
+/// 回归（fingerprint-horizon-gap）：指纹 TTL（起点 24h+1h）与缓存 TTL（完成时点 24h）的覆盖前提曾无强制——完成滞后 >1h 时指纹先亡，异载重放以新 amount 回放旧交易。
+/// 修复后：ext 路由 60s 请求上限（前提强制），指纹层把"缓存记录比指纹活得久"判为时域违规 → 409。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_idempotency_fingerprint_horizon_violation_conflicts(
@@ -588,14 +546,12 @@ async fn test_scenario_consume_idempotency_fingerprint_horizon_violation_conflic
     let response = app.clone().oneshot(request(100)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 模拟指纹先于缓存记录过期：删除 reqfp 键，主键（已完成事务）存活。
     let fp_keys =
         scan_idempotency_keys(ctx, &format!("idempotency:reqfp:*:{}", idempotency_key)).await;
     assert!(!fp_keys.is_empty(), "the fingerprint key should exist");
     let conn = &ctx._app_state.cache;
     conn.delete_keys(&fp_keys).await.unwrap();
 
-    // 异载重放：不得以 200 + 新 amount 回放旧交易，必须 409。
     let replay = app.oneshot(request(200)).await.unwrap();
     assert_eq!(
         replay.status(),
@@ -613,10 +569,8 @@ async fn test_scenario_consume_idempotency_fingerprint_horizon_violation_conflic
     assert_eq!(txn_count, 1, "no second deduction may land");
 }
 
-/// 回归（审计 run-2：consume-idempotency-key-uncapped-redis-retention）：
-/// 调用方选定的 idempotency_key 曾以任意长度进入三个 Redis 键名与存储值
-/// （24h+ TTL、失败路径不清理），一个已授权 API key 即可在共享 Redis 上
-/// 留下无上限的持久字节。修复后：超 255 字节的键 400，且不留任何幂等键。
+/// 回归（key-uncapped-redis-retention）：调用方选定的 idempotency_key 曾以任意长度进入 Redis 键名与存储值（24h+ TTL、失败不清理）——已授权 API key 可留下无上限持久字节。
+/// 修复后：超 255 字节的键 400，且不留任何幂等键。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_idempotency_oversized_key_rejected(ctx: &mut TestContext) {
@@ -649,7 +603,6 @@ async fn test_scenario_consume_idempotency_oversized_key_rejected(ctx: &mut Test
         "an oversized idempotency key must be rejected before any Redis write"
     );
 
-    // 不得留下任何以该键为后缀的 Redis 键。
     let leftover = scan_idempotency_keys(ctx, "*x{64}*").await;
     let leftover = leftover
         .into_iter()
@@ -657,7 +610,6 @@ async fn test_scenario_consume_idempotency_oversized_key_rejected(ctx: &mut Test
         .count();
     assert_eq!(leftover, 0, "no idempotency Redis keys may be written");
 
-    // 账本零扣减。
     let (txn_count,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM points_transactions WHERE user_id = $1 AND type = 'consume'",
     )

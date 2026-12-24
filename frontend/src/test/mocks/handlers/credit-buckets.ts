@@ -38,8 +38,6 @@ export const creditBucketsHandlers = [
   ),
 ]
 
-// ===== Error-scenario factories (consumed via server.use) =====
-
 /** 409 `bucket_in_use` body. */
 export function deleteBucketInUseHandler(body: BucketInUseErrorBody) {
   return http.delete(`${BASE}/:bucketId`, () => HttpResponse.json(body, { status: 409 }))

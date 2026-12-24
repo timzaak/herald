@@ -12,8 +12,6 @@ pub struct Model {
     pub client_id: String,
     pub name: String,
     pub description: Option<String>,
-
-    // New fields for Client App settings
     pub redirect_uris: JsonValue,
     pub allowed_origins: JsonValue,
     pub email_verify_return_url: Option<String>,
@@ -25,15 +23,12 @@ pub struct Model {
     pub client_secret: Option<String>,
     pub device_code_grant_enabled: bool,
 
-    // Turnstile (Cloudflare human-verification), delegated to the Client App
-    // (D-PROTECT-01). When `turnstile_enabled` is false the other two columns
-    // are ignored.
+    // Turnstile (D-PROTECT-01): site/secret keys ignored when `turnstile_enabled` is false
     pub turnstile_enabled: bool,
     pub turnstile_site_key: Option<String>,
     pub turnstile_secret_key: Option<String>,
 
-    /// MCP disable generation (DEC-mcp-server-006): bumped by the atomic
-    /// disable UPDATE on the built-in MCP client; 0 for every other client.
+    /// MCP disable generation (DEC-mcp-server-006): bumped by the atomic disable UPDATE on the built-in MCP client
     pub mcp_token_generation: i64,
 
     pub created_at: DateTimeWithTimeZone,
@@ -45,7 +40,6 @@ pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
 
-// 辅助方法：UUID 转换
 impl Model {
     pub fn id_as_string(&self) -> String {
         self.id.to_string()

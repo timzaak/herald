@@ -477,9 +477,7 @@ export function InvoiceAdminPage({
   const invoices = data?.data ?? []
   const total = data?.total ?? 0
 
-  // Pre-gate Create Invoice on realm-level eligibility returned by
-  // feature-availability (policy + seller config), so users do not fill the
-  // form only to be rejected by the backend on submit.
+  // Pre-gate on feature-availability so users don't fill the form only to be rejected on submit.
   const noPolicy = eligibility?.policy === 'none' || eligibility?.canCreateManualInvoice === false
   const noSeller = eligibility?.hasSellerConfig === false
   const createDisabled = !!onCreateInvoice && !!eligibility && (noPolicy || noSeller)

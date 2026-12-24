@@ -1,21 +1,8 @@
 /**
- * Authentication Store (Zustand)
- *
- * Centralized state management for authentication and authorization.
- * UI authentication state stays in this tab's memory. Only a pending PKCE
- * transaction is persisted in sessionStorage so 2FA/reload can complete it.
- *
- * Token model (Bearer access/refresh token family), owned by the
- * `herald-auth-web` SDK client (`lib/herald-client.ts`):
- * - The rotating **refresh token** is persisted by the SDK's storage adapter
- *   (`herald.refreshToken:{realmId}`, one slot per realm) so the app can
- *   restore the session on startup by refreshing; it is no longer part of
- *   this store.
- * - The short-lived **access token** lives only in the SDK's in-memory holder
- *   and is NEVER persisted. A full page reload clears it and triggers a
- *   refresh-first restore in `initializeAuth`.
- * - User, permissions and product binding are restored from the realm's
- *   credential and are never hydrated from a shared authentication snapshot.
+ * Auth UI state lives in this tab's memory; only a pending PKCE transaction is
+ * persisted in sessionStorage so 2FA/reload can complete it. The token family
+ * is owned by the `herald-auth-web` SDK client (RT persisted per-realm in its
+ * storage adapter, AT only in memory — never persisted).
  */
 
 import { create } from 'zustand'
@@ -42,17 +29,12 @@ export interface PersistedPkceState {
   state: string
 }
 
-/**
- * Authentication state
- */
 export interface AuthState {
-  // Authentication status
   isAuthenticated: boolean
   isLoading: boolean
   realmId: string | null
   clientAppId: string | null
 
-  // User data
   user: UserProfile | null
   permissions: string[]
   roles: string[]
@@ -67,15 +49,10 @@ export interface AuthState {
   pkceState: PersistedPkceState | null
 }
 
-/**
- * Authentication actions
- */
 export interface AuthActions {
-  // Status actions
   setAuthStatus: (authenticated: boolean, realmId?: string, clientAppId?: string) => void
   setIsLoading: (isLoading: boolean) => void
 
-  // User data actions
   setUserPermissions: (permissions: string[], roles: string[]) => void
   setUserProfile: (user: UserProfile | null) => void
 
@@ -92,14 +69,10 @@ export interface AuthActions {
   /** Read the pending PKCE state — null when no unexpired flow is in progress. */
   getPkceState: () => PersistedPkceState | null
 
-  // Store actions
   reset: () => void
   clearStorage: () => void
 }
 
-/**
- * Initial state
- */
 const initialState: AuthState = {
   isAuthenticated: false,
   isLoading: false,
@@ -112,16 +85,12 @@ const initialState: AuthState = {
   pkceState: null,
 }
 
-/**
- * Create the authentication store
- */
 export const useAuthStore = create<AuthState & AuthActions>()(
   devtools(
     persist(
       (set, get) => ({
         ...initialState,
 
-        // Status actions
         setAuthStatus: (authenticated, realmId, clientAppId) =>
           set({
             isAuthenticated: authenticated,

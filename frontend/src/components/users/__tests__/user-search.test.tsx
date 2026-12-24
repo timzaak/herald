@@ -6,16 +6,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { UserSearch } from '../user-search'
 
-/**
- * URL-sync semantics of the users email filter box.
- *
- * `email` is the URL-driven value (deep links like /manage/users?email=…,
- * back/forward, programmatic navigation); the box LEADS the URL only while
- * the user types (debounced onSearchChange → navigate). The box must follow
- * URL changes when pristine, but never clobber uncommitted keystrokes when a
- * debounced round-trip lands mid-edit — losing either side breaks the
- * bookmark/filter contract the admin console relies on.
- */
+// URL-sync semantics: email is URL-driven (deep links); the box leads while typing
+// (debounced) but must follow URL changes when pristine without clobbering keystrokes.
 
 // 6x the 500ms debounce in useUrlSyncedInput — headroom for CI jitter.
 const DEBOUNCE_WAIT_MS = 3000
@@ -36,7 +28,6 @@ describe('UserSearch URL sync', () => {
     const { view } = setup('a@example.com')
     expect(screen.getByTestId('users-search-input')).toHaveValue('a@example.com')
 
-    // Deep link / back-forward changes the URL email; the box must follow.
     view.rerender(<UserSearch email="b@example.com" onSearchChange={vi.fn()} />)
     await waitFor(() => {
       expect(screen.getByTestId('users-search-input')).toHaveValue('b@example.com')
@@ -49,12 +40,11 @@ describe('UserSearch URL sync', () => {
 
     const input = screen.getByTestId('users-search-input')
     await user.type(input, 'ty')
-    // debounce (500ms) fires → parent navigates → URL email becomes 'ty'
     await waitFor(() => expect(onSearchChange).toHaveBeenCalledWith('ty'), {
       timeout: DEBOUNCE_WAIT_MS,
     })
 
-    // user keeps typing before the URL update is applied
+    // user keeps typing before the URL update lands
     await user.type(input, 'p')
     view.rerender(<UserSearch email="ty" onSearchChange={onSearchChange} />)
 

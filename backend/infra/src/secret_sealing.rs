@@ -1,26 +1,9 @@
-//! At-rest sealing for secret `realm_config` values.
-//!
-//! Secret rows (`is_secret = true`: SMTP/Resend credentials, SMS keys,
-//! WeChat merchant material, Stripe/Creem API keys, webhook secrets, OAuth
-//! client secrets, realm TOTP keys) are stored as AES-256-GCM ciphertext,
-//! mirroring the OIDC signing-key envelope (`oidc_signing_key.rs`): the KEK
-//! is derived as SHA256(domain-separation prefix + `[jwt] secret`), and the
-//! stored value is `"enc1:" || URL_SAFE_NO_PAD(nonce(12B) || ciphertext)`.
-//! Deriving the KEK from the existing `[jwt] secret` adds no configuration
-//! surface; the cost is that rotating `[jwt] secret` invalidates stored
-//! ciphertexts — the same trade-off the OIDC signing-key store documents.
-//!
-//! The KEK is process-global and initialized once at startup
-//! ([`init_secret_sealing`], called from `build_app_state`) so the raw-SQL
-//! config readers scattered across `core/third`, `infra`, `api-billing` and
-//! the worker can seal/unseal without threading the secret through dozens of
-//! call signatures.
-//!
-//! Compatibility: rows written before this change hold plaintext. Detection
-//! is by the `enc1:` prefix (the URL_SAFE_NO_PAD alphabet never emits `:`),
-//! so [`unseal_secret`] passes legacy plaintext through unchanged — readers
-//! work across the deploy window without a data migration. Re-sealing legacy
-//! rows happens lazily on their next admin write.
+//! Secret `realm_config` rows are AES-256-GCM ciphertext
+//! (`"enc1:" || base64(nonce(12B) || ct)`), KEK = SHA256(prefix + `[jwt] secret`)
+//! — rotating `[jwt] secret` invalidates stored ciphertexts. The KEK is
+//! process-global (init at startup), so raw-SQL readers need no threading.
+//! Legacy plaintext rows pass through unchanged (`enc1:` prefix detection; the
+//! base64 alphabet never emits `:`); re-sealing is lazy on the next write.
 
 use aes_gcm::{
     Aes256Gcm,
@@ -31,13 +14,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
-/// Ciphertext version prefix. The `:` separator cannot appear in the
-/// URL_SAFE_NO_PAD base64 payload, so prefix detection is unambiguous.
+/// `:` never appears in the base64 payload, so prefix detection is unambiguous.
 const CIPHERTEXT_PREFIX: &str = "enc1:";
 
-/// Domain-separation prefix for the realm-config KEK. Keeps the derived key
-/// independent from any other direct use of the raw `[jwt] secret` (distinct
-/// from the OIDC signing-key KEK prefix).
+/// Distinct from the OIDC signing-key KEK prefix.
 const REALM_CONFIG_SECRET_KEK_PREFIX: &str = "herald:v1:realm-config-secret:";
 
 static GLOBAL_KEK: OnceLock<[u8; 32]> = OnceLock::new();
@@ -57,11 +37,8 @@ fn derive_kek(jwt_secret: &str) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// Initialize the process-global KEK from the configured `[jwt] secret`.
-/// Called from `build_app_state` — every binary and test context that builds
-/// an AppState gets it. Idempotent: re-initialization with the SAME secret is
-/// a no-op; a DIFFERENT secret would silently corrupt every stored
-/// ciphertext written under the first KEK, so it fails loud.
+/// Idempotent for the same secret; a DIFFERENT secret would corrupt every
+/// stored ciphertext, so it fails loud.
 pub fn init_secret_sealing(jwt_secret: &str) -> Result<(), SecretSealingError> {
     if jwt_secret.is_empty() {
         return Err(SecretSealingError::Crypto(
@@ -69,8 +46,7 @@ pub fn init_secret_sealing(jwt_secret: &str) -> Result<(), SecretSealingError> {
         ));
     }
     let kek = derive_kek(jwt_secret);
-    // OnceLock::set's Err carries back the REJECTED value, not the stored
-    // one — re-read the stored KEK to compare against it.
+    // OnceLock::set's Err carries the REJECTED value — re-read to compare.
     if GLOBAL_KEK.set(kek).is_ok() {
         return Ok(());
     }
@@ -96,7 +72,6 @@ fn encrypt_value(kek: &[u8; 32], plaintext: &str) -> Result<String, SecretSealin
     let ciphertext = cipher
         .encrypt(&nonce, plaintext.as_bytes())
         .map_err(|e| SecretSealingError::Crypto(format!("encryption failed: {e}")))?;
-    // Stored layout: "enc1:" || base64(nonce(12B) || ciphertext).
     let mut stored = nonce.to_vec();
     stored.extend_from_slice(&ciphertext);
     Ok(format!(
@@ -121,7 +96,6 @@ fn decrypt_value(kek: &[u8; 32], stored: &str) -> Result<String, SecretSealingEr
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| SecretSealingError::Crypto(format!("KEK invalid: {e}")))?;
     let plaintext = cipher.decrypt(nonce.into(), ciphertext).map_err(|_| {
-        // Most common cause: [jwt] secret changed after this row was written.
         SecretSealingError::Crypto(
             "secret decryption failed (was [jwt] secret rotated?)".to_string(),
         )
@@ -130,15 +104,11 @@ fn decrypt_value(kek: &[u8; 32], stored: &str) -> Result<String, SecretSealingEr
         .map_err(|e| SecretSealingError::Crypto(format!("decrypted secret not UTF-8: {e}")))
 }
 
-/// Seal a secret value for at-rest storage. Plaintext never hits the DB.
 pub fn seal_secret(plaintext: &str) -> Result<String, SecretSealingError> {
     encrypt_value(&global_kek()?, plaintext)
 }
 
-/// Unseal a stored secret value. Values without the `enc1:` prefix are
-/// legacy plaintext rows and pass through unchanged (compat read across the
-/// deploy window; see the module docs). A prefixed value that fails to
-/// decrypt is a loud error — most commonly a rotated `[jwt] secret`.
+/// Legacy plaintext passes through; a prefixed value that fails to decrypt is a loud error.
 pub fn unseal_secret(stored: &str) -> Result<String, SecretSealingError> {
     if !stored.starts_with(CIPHERTEXT_PREFIX) {
         return Ok(stored.to_string());
@@ -146,30 +116,16 @@ pub fn unseal_secret(stored: &str) -> Result<String, SecretSealingError> {
     decrypt_value(&global_kek()?, stored)
 }
 
-/// Unseal that degrades to the stored value when sealing is not initialized.
-///
-/// WHY this exists: unit tests (and any code path that runs without
-/// `build_app_state`) may exercise repos before [`init_secret_sealing`] ran.
-/// Reads must not fail there — the passthrough keeps legacy-shaped values
-/// intact, and ciphertext-shaped values only exist after a sealing write,
-/// which itself requires initialization.
-///
-/// BEHAVIOR for a prefixed value that fails to decrypt (e.g. a rotated
-/// `[jwt] secret`): the failure is logged loudly, then the STORED STRING IS
-/// RETURNED VERBATIM — the caller receives the `enc1:...` ciphertext, not a
-/// usable credential, and the upstream provider auth will fail with a
-/// confusing "wrong credential" error. Callers that must distinguish
-/// decryption failure from a merely-unconfigured deployment should use
-/// [`unseal_secret`] (which returns the error) instead of this wrapper.
+/// Passthrough wrapper: reads before init (unit tests without
+/// `build_app_state`) must not fail. An undecryptable prefixed value is logged
+/// loudly and returned verbatim — the caller gets the ciphertext, and provider
+/// auth fails downstream; use [`unseal_secret`] to see the error itself.
 pub fn unseal_secret_or_passthrough(stored: &str) -> String {
     unseal_secret(stored).unwrap_or_else(|error| {
         if matches!(error, SecretSealingError::NotInitialized) {
             return stored.to_string();
         }
-        // A prefixed value that cannot decrypt is unusable either way, but
-        // this wrapper has no error channel: log loudly (the log line names
-        // the real cause, which the caller-side "invalid credential" error
-        // will hide) and return the stored string as-is.
+        // No error channel here: log the real cause, return the stored string as-is.
         tracing::error!(error = %error, "Failed to unseal realm-config secret");
         stored.to_string()
     })
@@ -179,21 +135,13 @@ pub fn unseal_secret_or_passthrough(stored: &str) -> String {
 mod tests {
     use super::*;
 
-    // WHY: the KEK must be a pure function of the configured secret — two
-    // processes built from the same secret must decrypt each other's rows,
-    // or a restart/redeploy would lock every stored credential.
-    /// All global-init tests share ONE secret: the process-global KEK is
-    /// set once, and under in-process parallel test runners every
-    /// init with the same secret is the idempotent path regardless of
-    /// which test runs first.
+    // The KEK is a pure function of the secret — cross-process decrypt must hold.
     const SEALING_TEST_SECRET: &str = "sealing-test-shared-secret";
 
     #[test]
     fn kek_derivation_is_deterministic_and_secret_sensitive() {
         assert_eq!(derive_kek("secret-a"), derive_kek("secret-a"));
         assert_ne!(derive_kek("secret-a"), derive_kek("secret-b"));
-        // Domain separation from the OIDC signing-key KEK (same [jwt] secret
-        // must derive different KEKs for the two subsystems).
         assert_ne!(derive_kek("shared-secret"), {
             let mut hasher = Sha256::new();
             hasher.update(b"herald:v1:oidc-signing-key:");
@@ -222,8 +170,7 @@ mod tests {
         assert_eq!(unseal_secret(&b).unwrap(), "same-value");
     }
 
-    // WHY: material sealed under one [jwt] secret must be unreadable under
-    // another — a rotated secret must fail loud, not yield garbage.
+    // A rotated secret must fail loud, not yield garbage.
     #[test]
     fn unseal_under_wrong_secret_fails_loud() {
         let kek = derive_kek("secret-a");
@@ -234,7 +181,6 @@ mod tests {
 
     #[test]
     fn legacy_plaintext_passes_through() {
-        // No init needed: the passthrough path is KEK-free by design.
         assert_eq!(
             unseal_secret("legacy-plaintext").unwrap(),
             "legacy-plaintext"

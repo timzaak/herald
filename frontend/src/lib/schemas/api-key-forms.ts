@@ -1,11 +1,7 @@
 import { z } from 'zod'
 import { m } from '@/paraglide/messages'
 
-/**
- * Converts a datetime-local input value (e.g. "2026-12-31T23:59") to RFC 3339
- * format (e.g. "2026-12-31T23:59:00.000Z").
- * Returns undefined for empty strings so the field is omitted from the request.
- */
+/** datetime-local value → RFC 3339; `undefined` for empty so the field is omitted. */
 function normalizeExpiresAt(value: string): string | undefined {
   if (!value) return undefined
   // datetime-local gives "YYYY-MM-DDTHH:mm" — append seconds and UTC zone

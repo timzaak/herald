@@ -1,4 +1,5 @@
-/** US-PL-004: channel configuration gates phone login and survives a real save. */
+// US-PL-004: channel configuration gates phone login and survives a real save.
+
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { REALM_ADMINS, createBearerApiContext } from '../helpers/auth'
@@ -10,7 +11,6 @@ import { SELECTORS } from '../selectors'
 
 const REALM_ID = 'realm-001'
 
-/** Read the realm's phone-login config with the admin's post-login token. */
 async function readPhoneLoginConfig(adminLogin: LoginPage) {
   const api = await createBearerApiContext(adminLogin.getAccessToken())
   try {

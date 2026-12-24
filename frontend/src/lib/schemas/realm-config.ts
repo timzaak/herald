@@ -1,20 +1,15 @@
 import { z } from 'zod'
 import { m } from '@/paraglide/messages'
 
-// TOTP 配置 Schema
-// ✅ 前端 Schema 使用 camelCase（符合 JavaScript 约定）
+// TOTP 配置 Schema（前端 camelCase）
 export const totpConfigSchema = z.object({
   enabled: z.boolean(), // Realm 是否启用 TOTP
-  forceEnabled: z.boolean(), // ✅ camelCase：是否强制所有用户启用 TOTP
+  forceEnabled: z.boolean(), // camelCase：是否强制所有用户启用 TOTP
 })
 
-// Passkey 配置 Schema
-// ✅ camelCase：对齐后端 `GetRealmPasskeyConfigResponse` /
-//    `UpdateRealmPasskeyConfigRequest`（均为 camelCase 线传输）。
-//    实测字段：enabled（必填）+ P1 策略字段
-//    userVerification / crossPlatformAuthenticator。
-//    userVerification 在 wire 上为 string（后端枚举 "preferred"|"required"），
-//    在此收窄为枚举并提供默认值，保证表单缺省时的可空安全。
+// Passkey 配置 Schema（camelCase，对齐后端 Get/Update RealmPasskeyConfig
+// 线传输）。userVerification 在 wire 上为 string（后端枚举
+// "preferred"|"required"），在此收窄为枚举并提供默认值。
 export const passkeyConfigSchema = z.object({
   enabled: z.boolean(), // Realm 是否启用 Passkey
   forceEnabled: z.boolean().default(false), // 强制模式：引导未注册用户注册 Passkey（仅前端引导，不阻断登录）
@@ -22,30 +17,26 @@ export const passkeyConfigSchema = z.object({
   crossPlatformAuthenticator: z.boolean().default(true), // P1：是否要求跨平台 authenticator
 })
 
-// Email-OTP 配置 Schema
-// ✅ camelCase：对齐后端 `GetRealmEmailOtpConfigResponse` /
-//    `UpdateRealmEmailOtpConfigRequest`（均为 camelCase 线传输）。
-//    实测字段：enabled（是否启用邮箱验证码登录）/
-//    autoRegister（未注册邮箱验证成功后是否自动注册并激活账户）。
+// Email-OTP 配置 Schema（camelCase，对齐后端 Get/Update RealmEmailOtpConfig 线传输）。
 export const emailOtpConfigSchema = z.object({
   enabled: z.boolean(), // Realm 是否启用邮箱验证码登录
-  autoRegister: z.boolean(), // ✅ camelCase：未注册邮箱是否自动注册
+  autoRegister: z.boolean(), // camelCase：未注册邮箱是否自动注册
 })
 
 // Registration 配置 Schema
 export const registrationConfigSchema = z.object({
   enabled: z.boolean(), // 是否允许注册
-  requireEmailVerification: z.boolean(), // ✅ camelCase：是否需要邮箱验证
+  requireEmailVerification: z.boolean(), // camelCase：是否需要邮箱验证
 })
 
 // Platform self-service signup 配置 Schema
-// ✅ admin realm 独有：控制公开自助开通 Realm 的总闸 (DEC-009/013)。
+// admin realm 独有：控制公开自助开通 Realm 的总闸 (DEC-009/013)。
 //    存于 realm_config(platform_signup, enabled) 单行，缺失 = false (fail-closed)。
 export const platformSignupConfigSchema = z.object({
   enabled: z.boolean(), // 是否允许公开自助开通 Realm
 })
 
-// ✅ admin realm 独有：`enabled` 开关 + `reply_to` 运营者联系邮箱（存于
+// admin realm 独有：`enabled` 开关 + `reply_to` 运营者联系邮箱（存于
 //    realm_config(welcome_email, reply_to) 单行）。`replyTo` 留空 = 不带
 //    Reply-To；非空时必须是邮箱（服务端按 SMTP 可解析地址权威校验）。
 export const welcomeEmailConfigSchema = z.object({
@@ -71,7 +62,7 @@ export const emailConfigSchema = z.object({
 })
 
 // White-label 背景配置 Schema
-// ✅ camelCase：对齐后端 `WhiteLabelBackground` / `WhiteLabelBackgroundType`
+// camelCase：对齐后端 `WhiteLabelBackground` / `WhiteLabelBackgroundType`
 //    （均为 camelCase 线传输）。`type` 对应 wire 上的 "image" | "gradient"。
 export const whiteLabelBackgroundSchema = z.object({
   type: z.enum(['image', 'gradient']),
@@ -79,7 +70,7 @@ export const whiteLabelBackgroundSchema = z.object({
 })
 
 // White-label 配置 Schema
-// ✅ camelCase：对齐后端 `WhiteLabelConfig` / `UpdateWhiteLabelConfigRequest`
+// camelCase：对齐后端 `WhiteLabelConfig` / `UpdateWhiteLabelConfigRequest`
 //    （均为 camelCase 线传输）。表单允许 `null` 或空字符串，保存时空字符串
 //    normalize 为 `null`（见 realm-config-utils 的 toUpdateWhiteLabelConfigRequest）。
 // 白标主色：空串 = 未设置（保存时 normalize 为 null），否则仅接受 CSS
@@ -106,7 +97,7 @@ export const whiteLabelConfigSchema = z.object({
 })
 
 // LDAP 目录配置 Schema
-// ✅ camelCase：对齐后端 `LdapDirectorySettings` 线传输（serde camelCase）。
+// camelCase：对齐后端 `LdapDirectorySettings` 线传输（serde camelCase）。
 // cross-field 规则镜像后端保存校验的最小集（不放宽，服务端 400 为权威兜底）：
 // 凭据信道必须加密（ldap:// ⇒ starttls，ldaps:// ⇒ !starttls）、
 // 过滤模板恰一个 {login} 占位符、括号配平。
@@ -185,7 +176,7 @@ export const ldapConfigSchema = z
   })
 
 // Custom-domain 配置 Schema
-// ✅ camelCase：对齐后端 `CustomDomainConfig` / `UpdateCustomDomainConfigRequest`
+// camelCase：对齐后端 `CustomDomainConfig` / `UpdateCustomDomainConfigRequest`
 //    （均为 camelCase 线传输）。`hostname` 为精确域名（如 `login.acme.com`），
 //    表单允许 `null` 或空字符串，保存时空字符串 normalize 为 `null`
 //    （见 realm-config-utils 的 toUpdateCustomDomainConfigRequest）。
@@ -195,7 +186,7 @@ export const customDomainConfigSchema = z.object({
 })
 
 // SMS 通道配置 Schema
-// ✅ camelCase：对齐后端短信通道 KV 行（config_type="sms"）与
+// camelCase：对齐后端短信通道 KV 行（config_type="sms"）与
 //    `SmsStatusResponse`（configured/provider/missingFields）。
 //    provider 判别决定可见字段集；字段不设必填（对齐 emailConfigSchema：
 //    完整性由服务端行校验权威把关，前端以 missingFields 徽章反馈）；
@@ -215,7 +206,7 @@ export const smsConfigSchema = z.object({
 })
 
 // 「手机号登录」开关 Schema
-// ✅ camelCase：对齐后端 `PhoneLoginConfigRequest` / `PhoneLoginConfigResponse`。
+// camelCase：对齐后端 `PhoneLoginConfigRequest` / `PhoneLoginConfigResponse`。
 //    defaultCountryCode 为 ISO 3166-1 alpha-2 大写（服务端校验可解析性）。
 export const phoneLoginConfigSchema = z.object({
   enabled: z.boolean(),

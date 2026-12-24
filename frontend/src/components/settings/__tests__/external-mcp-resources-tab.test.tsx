@@ -11,11 +11,7 @@ import { server } from '@/test/mocks/server'
 import { renderWithProviders } from '@/test/utils/render'
 import { ExternalMcpResourcesTab } from '../external-mcp-resources-tab'
 
-// FE tests for the Settings "External MCP Servers" tab (US-MSA-001/002).
-// WHY: this panel is the tenant's authorization blast-radius control — each
-// test pins a contract whose loss would silently widen or misreport that
-// radius.
-
+// US-MSA-001/002: each test pins a contract whose loss would widen the tenant's authorization blast radius.
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -47,9 +43,7 @@ const EMPTY_ITEM = {
 function renderTab(canManage: boolean) {
   const client = new QueryClient({
     defaultOptions: {
-      // refetchOnWindowFocus stays off: userEvent's focus events would
-      // inject background refetches and break the recovery test's
-      // deterministic fetch sequence.
+      // refetchOnWindowFocus off: userEvent focus events would inject background refetches.
       queries: { retry: false, refetchOnWindowFocus: false },
       mutations: { retry: false },
     },
@@ -70,7 +64,6 @@ describe('ExternalMcpResourcesTab', () => {
     expect(await screen.findByTestId('external-mcp-row-res-001-display-name')).toHaveTextContent(
       'Example MCP'
     )
-    // An empty scope list must read as 0, not as an error or a blank.
     expect(screen.getAllByTestId('external-mcp-row-scope-count')[0]).toHaveTextContent('Scopes: 1')
     expect(screen.getAllByTestId('external-mcp-row-scope-count')[1]).toHaveTextContent('Scopes: 0')
   })
@@ -95,8 +88,7 @@ describe('ExternalMcpResourcesTab', () => {
     await user.click(screen.getByTestId('external-mcp-submit-button'))
 
     await waitFor(() => expect(posts).toHaveLength(1))
-    // Empty scopes are submittable by design (strictest authorization);
-    // enabled defaults on.
+    // Empty scopes submittable by design (strictest authorization); enabled defaults on.
     expect(posts[0]).toEqual({
       resourceUri: 'https://new.example.com',
       displayName: 'New MCP',
@@ -127,9 +119,7 @@ describe('ExternalMcpResourcesTab', () => {
     await user.type(screen.getByTestId('external-mcp-display-name-input'), 'Insecure')
     await user.click(screen.getByTestId('external-mcp-submit-button'))
 
-    // The mirror must block submission in-browser: the admin gets the
-    // field-level reason, and no request may leak (the server would 400 it
-    // anyway).
+    // The mirror must block in-browser: no request may leak (the server would 400 anyway).
     expect(await screen.findByRole('alert')).toHaveTextContent(/https/i)
     expect(posts).toHaveLength(0)
     expect(screen.getByTestId('external-mcp-resource-dialog')).toBeInTheDocument()
@@ -175,8 +165,7 @@ describe('ExternalMcpResourcesTab', () => {
     await user.type(screen.getByTestId('external-mcp-display-name-input'), 'Raced')
     await user.click(screen.getByTestId('external-mcp-submit-button'))
 
-    // The authoritative rejection stays under the URI field and the dialog
-    // remains open — closing it would read as "saved" (US-MSA-001 S3).
+    // The rejection stays under the URI field and the dialog stays open — closing would read as "saved" (US-MSA-001 S3).
     expect(await screen.findByTestId('external-mcp-uri-server-error')).toHaveTextContent(
       /already registered/i
     )
@@ -205,7 +194,7 @@ describe('ExternalMcpResourcesTab', () => {
     renderTab(true)
     await user.click(await screen.findByTestId('external-mcp-row-res-001-edit-button'))
 
-    // The URI is the token audience; it must not be editable in place.
+    // The URI is the token audience; not editable in place.
     expect(await screen.findByTestId('external-mcp-uri-input')).toBeDisabled()
 
     await user.type(screen.getByTestId('external-mcp-scope-input-field'), 'notes:write')
@@ -231,16 +220,14 @@ describe('ExternalMcpResourcesTab', () => {
     )
 
     renderTab(true)
-    // The hint is per-row and standing: every entry's disable has the same
-    // blast radius here (unlike client-apps' single built-in row).
+    // Per-row standing hint: every entry's disable has the same blast radius here.
     const hints = await screen.findAllByTestId('external-mcp-disable-hint')
     expect(hints).toHaveLength(2)
     expect(hints[0]).toHaveTextContent(/re-enabling does not restore/i)
 
     await user.click(screen.getAllByTestId('external-mcp-enabled-switch')[0])
 
-    // US-MSA-002 S1: the switch submits immediately — no confirm dialog in
-    // between (the delete-equivalence confirm belongs to delete only).
+    // US-MSA-002 S1: submits immediately, no confirm dialog (confirm belongs to delete).
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(screen.queryByTestId('delete-confirmation-dialog')).not.toBeInTheDocument()
     expect(puts[0]).toEqual({
@@ -257,19 +244,16 @@ describe('ExternalMcpResourcesTab', () => {
         HttpResponse.json({ code: 'internal', message: 'boom' }, { status: 500 })
       )
     )
-    // The recovery refetch fails twice (query options pin retry: 1, so the
-    // failed refetch retries once) before the row locks as "unconfirmed";
-    // the retry button's refetch then succeeds.
+    // Recovery refetch fails twice (query options pin retry: 1) before the row locks
+    // "unconfirmed"; the retry button's refetch then succeeds.
     let listFetchCount = 0
     server.use(
       http.get('/api/mcp-resources', () => {
         listFetchCount += 1
         if (listFetchCount <= 1) {
-          // initial load succeeds
           return HttpResponse.json({ items: [ITEM] })
         }
         if (listFetchCount <= 3) {
-          // recovery refetch + its query-level retry: both fail
           return HttpResponse.json({ message: 'gateway down' }, { status: 502 })
         }
         return HttpResponse.json({ items: [{ ...ITEM, enabled: false }] })
@@ -279,15 +263,11 @@ describe('ExternalMcpResourcesTab', () => {
     renderTab(true)
     await user.click((await screen.findAllByTestId('external-mcp-enabled-switch'))[0])
 
-    // Toggle and recovery refetch both failed: the row must not trust the
-    // pre-toggle state — lock as "unconfirmed" + retry until a real fetch
-    // lands.
+    // Row must not trust the pre-toggle state: locked "unconfirmed" until a real fetch lands.
     const statusError = await screen.findByTestId('external-mcp-status-error')
     expect(statusError).toHaveTextContent(/unconfirmed/i)
     expect(screen.getAllByTestId('external-mcp-enabled-switch')[0]).toBeDisabled()
-    // The lock covers the edit entry too: its PUT carries `enabled` seeded
-    // from this untrusted row, so editing could silently re-enable the
-    // resource this failed toggle may have just disabled.
+    // The lock covers edit entry too: its PUT seeds enabled from the untrusted row.
     expect(screen.getByTestId('external-mcp-row-res-001-edit-button')).toBeDisabled()
 
     await user.click(screen.getByTestId('external-mcp-status-retry-button'))
@@ -306,9 +286,7 @@ describe('ExternalMcpResourcesTab', () => {
     })
     server.use(
       http.put('/api/mcp-resources/:resourceId', async ({ params }) => {
-        // res-001's PUT is held until the test releases it; res-002's
-        // completes immediately — the finishing order that breaks a
-        // single-slot lock.
+        // res-001's PUT held; res-002 completes immediately — the finishing order that breaks a single-slot lock.
         if (params.resourceId === 'res-001') {
           await firstPut
           return HttpResponse.json({ ...ITEM, enabled: false })
@@ -322,9 +300,8 @@ describe('ExternalMcpResourcesTab', () => {
     await user.click(switches[0]) // res-001: PUT held in flight
     await user.click(screen.getAllByTestId('external-mcp-enabled-switch')[1]) // res-002: completes
 
-    // res-002 finishing first must release only its own lock: a single-slot
-    // lock would re-enable res-001's switch mid-PUT and invite a second,
-    // stale-snapshot PUT flipping the row back.
+    // res-002 finishing first releases only its own lock; a single-slot lock would
+    // invite a second stale-snapshot PUT flipping res-001 back.
     await waitFor(() =>
       expect(screen.getAllByTestId('external-mcp-enabled-switch')[1]).toBeEnabled()
     )
@@ -349,8 +326,7 @@ describe('ExternalMcpResourcesTab', () => {
     renderTab(true)
     await user.click(await screen.findByTestId('external-mcp-row-res-001-delete-button'))
 
-    // The confirm copy must carry the equivalence semantics: the admin is
-    // choosing an immediate cut of new authorizations AND renewals.
+    // Confirm copy carries the equivalence: an immediate cut of new authorizations AND renewals.
     const dialog = await screen.findByTestId('delete-confirmation-dialog')
     expect(dialog).toHaveTextContent(/equivalent to disabling/i)
     expect(dialog).toHaveTextContent(/renewals are rejected/i)
@@ -369,9 +345,8 @@ describe('ExternalMcpResourcesTab', () => {
     renderTab(true)
     await user.click(await screen.findByTestId('external-mcp-row-res-001-edit-button'))
 
-    // An inner space survives trimming but the server 400s it on submit,
-    // and a submit-time 400 in edit mode would land under the immutable URI
-    // field — the entry mirror must reject it before it becomes a chip.
+    // An inner space survives trimming but 400s on submit — and in edit mode that 400 lands
+    // under the immutable URI field; the entry mirror must reject it before it becomes a chip.
     await user.type(screen.getByTestId('external-mcp-scope-input-field'), 'notes read')
     await user.click(screen.getByTestId('external-mcp-scope-add-button'))
 
@@ -400,9 +375,8 @@ describe('ExternalMcpResourcesTab', () => {
     await user.click(screen.getByTestId('external-mcp-scope-add-button'))
     await user.click(screen.getByTestId('external-mcp-submit-button'))
 
-    // The edit PUT carries no resourceUri: a 400 here belongs to
-    // displayName/scopes, and pinning the server's message under the
-    // disabled URI input would point the admin at a field they cannot edit.
+    // The edit PUT carries no resourceUri: a 400 belongs to displayName/scopes; pinning it
+    // under the disabled URI input would point the admin at a field they cannot edit.
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/1-128 bytes/))
     )

@@ -11,23 +11,11 @@ import { server } from '@/test/mocks/server'
 import { queryKeys } from '@/data/query-options'
 
 /**
- * FE-T02 — Settings custom-domain Tab save integration.
- *
- * Renders the real `SettingsPage` against MSW so the page's own mutation runs
- * end-to-end (no internal mutation functions are mocked). The suite verifies:
- *   - the request payload the save action sends (PUT /config/custom-domain with
- *     `{ hostname }`),
- *   - the query cache invalidation boundary: save changes the published config
- *     + host→realm mapping in one step, so BOTH `customDomainRealmConfig` AND
- *     `publicConfig` are invalidated — otherwise terminal-user auth pages keep
- *     serving the stale published domain.
- *   - the 409 conflict path: when the PUT handler returns 409 "Custom domain
- *     already in use", the mutation rejects, `onError` runs and `toast.error`
- *     fires with the localized message.
- *
- * Invalidation is asserted via `vi.spyOn(queryClient, 'invalidateQueries')` —
- * the only reliable signal for `publicConfig`, which the Settings page does NOT
- * mount.
+ * FE-T02 — Settings custom-domain save: real SettingsPage over MSW, asserting
+ * the PUT payload, the 409 conflict path, and that save invalidates BOTH
+ * `customDomainRealmConfig` AND `publicConfig` (else auth pages serve the
+ * stale published domain; asserted via an invalidateQueries spy — the page
+ * never mounts publicConfig).
  */
 
 const API_BASE_URL = 'http://localhost:3000'
@@ -40,7 +28,6 @@ vi.mock('sonner', () => ({
   },
 }))
 
-// --- Route + auth mocks ------------------------------------------------------
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')
@@ -81,8 +68,6 @@ vi.mock('@/components/settings/LegalAgreementTab', () => ({
 
 import { SettingsPage } from '../settings'
 import { toast } from 'sonner'
-
-// --- Fixtures ----------------------------------------------------------------
 
 const PUBLISHED_HOSTNAME = 'login.published.example.com'
 

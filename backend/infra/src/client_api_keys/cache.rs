@@ -1,9 +1,3 @@
-// Redis Cache Service for Client API Keys
-//
-// This module provides Redis caching for client API keys to improve
-// authentication performance. The cache uses a TTL-based strategy with
-// an expected hit rate of ~90%.
-
 use crate::cache::CacheBackend;
 use crate::cache::CacheError;
 use chrono::{DateTime, Utc};
@@ -11,39 +5,26 @@ use herald_domain::client_api_keys::entities::ClientApiKey;
 use serde::{Deserialize, Serialize};
 use uuid;
 
-/// Cached API Key value (stored in Redis)
-///
-/// This is a lightweight version of ClientApiKey optimized for
-/// Redis storage. We use ISO 8601 strings for timestamps instead of
-/// DateTime objects to reduce serialization overhead.
+/// Cached value; ISO 8601 timestamp strings keep serialization cheap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiKeyCacheValue {
-    /// API Key ID
     pub id: String,
 
-    /// Human-readable name
     pub name: String,
 
-    /// API Key hash (for verification)
     pub api_key_hash: String,
 
-    /// Realm ID
     pub realm_id: String,
 
-    /// Client App ID (1:1 relationship, optional for backward compatibility)
     pub client_app_id: Option<uuid::Uuid>,
 
-    /// Whether the key is enabled
     pub enabled: bool,
 
-    /// Whether the associated Client App is enabled.
-    /// Defaults to true for backward compatibility (keys without client_app_id).
+    /// Defaults true for keys without client_app_id (backward compatibility).
     pub client_app_enabled: bool,
 
-    /// Expiration time (ISO 8601 string, None = never expires)
     pub expires_at: Option<String>,
 
-    /// Creation time (ISO 8601 string)
     pub created_at: String,
 }
 
@@ -95,28 +76,16 @@ impl TryFrom<ApiKeyCacheValue> for ClientApiKey {
 }
 
 impl ApiKeyCacheValue {
-    /// Flip a row's cache value into a disabled-key tombstone.
-    ///
-    /// Built from the row's own value so the tombstone keeps carrying the
-    /// row's realm_id/id — `delete_by_realm` matches cache entries on them
-    /// to sweep stale rows — with `enabled` cleared so a cache hit fails
-    /// fast instead of resurrecting a deleted/disabled key. Admin paths
-    /// write the result back with a last-writer-wins
-    /// `ApiKeyCache::set`, which racing `set_if_absent` auth writes
-    /// cannot clobber.
+    /// Tombstone keeps the row's realm_id/id (for `delete_by_realm` sweeps) with
+    /// `enabled` cleared so a cache hit fails fast instead of resurrecting the
+    /// key. Admin writes use last-writer-wins `set`, which racing `set_if_absent`
+    /// auth writes cannot clobber.
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
         self
     }
 }
 
-/// Redis cache service for client API keys
-///
-/// # Performance
-/// - Expected cache hit rate: ~90%
-/// - Cache hit latency: < 5ms
-/// - Cache miss latency: < 50ms (includes DB query)
-///
 /// # Cache Strategy
 /// - **Key format**: `api_key:{plaintext_key}` where {plaintext_key} is the raw API key
 /// - **TTL**: 300 seconds (5 minutes) with randomization (±10s) to prevent cache stampede

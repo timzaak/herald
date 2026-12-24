@@ -1,17 +1,6 @@
-// =============================================================================
-// Creem Webhook One-Time Dispatch Scenario Tests
-// =============================================================================
-//
-// Tests for:
-// 1. One-time checkout.completed -> immediate fulfillment (topup_credit)
-// 2. Recurring checkout.completed -> deferred to subscription.paid
-// 3. billing_type resolution via 3-tier fallback (metadata > product > mapping)
-// 4. Creem "onetime" normalization to domain "one_time"
-// 5. One-time checkout without attemptId -> audit only, no fulfillment
-//
-// User Story: US-PA-003 (payment success fulfillment), US-PU-006 (one-time purchase)
-//
-// =============================================================================
+// US-PA-003, US-PU-006 — Creem checkout.completed one-time dispatch: immediate
+// fulfillment vs recurring deferral, 3-tier billing_type resolution (metadata >
+// product > mapping), "onetime" normalization, audit-only no-attemptId path.
 
 #[cfg(test)]
 mod tests {
@@ -26,11 +15,6 @@ mod tests {
 
     use SchemaTestContext as CreemOneTimeTestContext;
 
-    // =========================================================================
-    // Helpers
-    // =========================================================================
-
-    /// Set Creem webhook secret for a realm.
     async fn set_webhook_secret(ctx: &SchemaTestContext, webhook_secret: &str) {
         ctx.with_creem_config(
             &ctx._realm_id,
@@ -41,7 +25,6 @@ mod tests {
         .await;
     }
 
-    /// Create a user in the test realm and return their UUID.
     async fn create_test_user(ctx: &SchemaTestContext, email: &str) -> Uuid {
         let user_id = Uuid::now_v7();
         sqlx::query(
@@ -59,7 +42,6 @@ mod tests {
         user_id
     }
 
-    /// Create a points wallet for a user.
     async fn create_points_wallet(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) {
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
@@ -80,8 +62,6 @@ mod tests {
         .expect("Failed to create points wallet");
     }
 
-    /// Create a one-time entitlement mapping for Creem provider.
-    /// Returns the mapping ID.
     async fn create_one_time_mapping(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -133,8 +113,6 @@ mod tests {
         mapping_id
     }
 
-    /// Create a recurring entitlement mapping for Creem provider.
-    /// Returns the mapping ID.
     async fn create_recurring_mapping(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -164,8 +142,6 @@ mod tests {
         mapping_id
     }
 
-    /// Create a pending payment attempt targeting an entitlement mapping.
-    /// Returns the attempt ID.
     async fn create_pending_payment_attempt(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -189,8 +165,6 @@ mod tests {
         .execute(&ctx.app_state.pool)
         .await
         .expect("Failed to create pending payment attempt");
-        // Mirror production `create_payment_attempt`: snapshot the mapping's
-        // enabled `topup` rules so checkout.completed fulfillment replays them.
         crate::tests::helpers::points_helpers::snapshot_attempt_rules_for_mapping(
             &ctx.app_state.pool,
             attempt_id,
@@ -202,7 +176,6 @@ mod tests {
         attempt_id
     }
 
-    /// Get the status of a payment attempt.
     async fn get_payment_attempt_status(
         ctx: &SchemaTestContext,
         attempt_id: Uuid,
@@ -214,7 +187,6 @@ mod tests {
             .unwrap()
     }
 
-    /// Get wallet balances for a user.
     async fn get_wallet_balances(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -247,7 +219,6 @@ mod tests {
         row.unwrap_or((0, 0))
     }
 
-    /// Count points_credit_ledger entries for a user with a given credit_type.
     async fn count_ledger_entries(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -265,7 +236,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Count payment_event entries for a given external event ID.
     async fn count_payment_events(ctx: &SchemaTestContext, event_id: &str) -> i64 {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM payment_event WHERE external_event_id = $1 AND payment_provider = 'creem'",
@@ -276,7 +246,6 @@ mod tests {
         .unwrap()
     }
 
-    /// Build a checkout.completed payload with herald_billing_kind in metadata.
     fn build_checkout_completed_with_billing_kind(
         event_id: &str,
         entitlement_key: &str,
@@ -319,8 +288,6 @@ mod tests {
         })
     }
 
-    /// Build a checkout.completed payload without herald_billing_kind metadata
-    /// but with product billing_type field.
     fn build_checkout_completed_no_metadata_billing_kind(
         event_id: &str,
         entitlement_key: &str,
@@ -357,8 +324,6 @@ mod tests {
         })
     }
 
-    /// Build a checkout.completed payload without any billing_type information
-    /// (neither in metadata nor in product field).
     fn build_checkout_completed_no_billing_info(
         event_id: &str,
         entitlement_key: &str,
@@ -393,15 +358,6 @@ mod tests {
         })
     }
 
-    // =========================================================================
-    // Test 1: One-time fulfillment
-    // =========================================================================
-
-    /// User Story: US-PA-003, US-PU-006
-    ///
-    /// Given a one-time entitlement mapping with 800 points and a pending payment attempt,
-    /// when checkout.completed arrives with herald_billing_kind=one_time and the attempt's ID,
-    /// the payment attempt completes and 800 topup_credit is granted.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_one_time_fulfills_immediately(
@@ -451,7 +407,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify payment attempt status is Succeeded
         let status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -460,7 +415,6 @@ mod tests {
             "Payment attempt should be marked Succeeded after one-time fulfillment"
         );
 
-        // Verify topup_balance increased by 800
         let (topup_balance, subscription_balance) =
             get_wallet_balances(ctx, user_id, &realm_id).await;
         assert!(
@@ -470,13 +424,11 @@ mod tests {
             topup_balance,
         );
 
-        // Verify subscription_balance remains 0
         assert_eq!(
             subscription_balance, 0,
             "subscription_balance should remain 0 for one-time purchase"
         );
 
-        // Verify points_credit_ledger has at least 1 topup_credit entry
         let ledger_count = count_ledger_entries(ctx, user_id, &realm_id, "topup_credit").await;
         assert!(
             ledger_count >= 1,
@@ -485,15 +437,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 2: Recurring defers to subscription.paid
-    // =========================================================================
-
-    /// User Story: US-PA-003
-    ///
-    /// Given a recurring entitlement mapping, when checkout.completed arrives with
-    /// herald_billing_kind=subscription, no points are granted and no payment attempt
-    /// is completed (defers to subscription.paid).
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_recurring_defers_to_subscription_paid(
@@ -537,7 +480,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify no points were granted (balance remains 0)
         let (topup_balance, subscription_balance) =
             get_wallet_balances(ctx, user_id, &realm_id).await;
         assert_eq!(
@@ -549,7 +491,6 @@ mod tests {
             "subscription_balance should remain 0 when recurring defers to subscription.paid"
         );
 
-        // Verify payment event was recorded (audit trail)
         let event_count = count_payment_events(ctx, &event_id).await;
         assert_eq!(
             event_count, 1,
@@ -557,15 +498,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 3: billing_type from metadata priority
-    // =========================================================================
-
-    /// User Story: US-PA-003
-    ///
-    /// Given a mapping configured as billing_type=recurring in DB, when checkout.completed
-    /// arrives with herald_billing_kind=one_time in metadata, the handler interprets the
-    /// event as one-time (metadata overrides DB mapping).
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_billing_type_from_metadata_priority(
@@ -585,7 +517,6 @@ mod tests {
         let user_id = create_test_user(ctx, "creem-meta-priority@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Create mapping as billing_type=recurring in DB
         let mapping_id = create_recurring_mapping(
             ctx,
             &realm_id,
@@ -596,7 +527,6 @@ mod tests {
         )
         .await;
 
-        // But send webhook with herald_billing_kind=one_time (should override)
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, 999).await;
 
@@ -615,7 +545,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify the one-time path was taken: payment attempt succeeded
         let status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -625,15 +554,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 4: billing_type from product field fallback
-    // =========================================================================
-
-    /// User Story: US-PA-003
-    ///
-    /// Given no herald_billing_kind in metadata, when the Creem product has
-    /// billing_type=onetime, the handler normalizes it to one_time and triggers
-    /// the one-time fulfillment path.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_billing_type_from_product_field_fallback(
@@ -653,7 +573,6 @@ mod tests {
         let user_id = create_test_user(ctx, "creem-prod-fallback@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Create mapping (billing_type does not matter -- we are testing product field fallback)
         let mapping_id = create_one_time_mapping(
             ctx,
             &realm_id,
@@ -667,7 +586,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, 999).await;
 
-        // No herald_billing_kind in metadata, product field has billing_type=onetime
         let payload = build_checkout_completed_no_metadata_billing_kind(
             &event_id,
             entitlement_key,
@@ -682,7 +600,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify one-time fulfillment path: payment attempt succeeded
         let status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -692,15 +609,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 5: onetime normalized to one_time
-    // =========================================================================
-
-    /// User Story: US-PA-003
-    ///
-    /// Given Creem product sends billing_type=onetime, the handler correctly
-    /// normalizes it to the domain BillingType::OneTime without parsing errors
-    /// or fallback to recurring.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_onetime_normalized_to_domain_one_time(ctx: &mut CreemOneTimeTestContext) {
@@ -731,7 +639,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, 999).await;
 
-        // Use herald_billing_kind=onetime (Creem's raw format) to test normalization
         let payload = build_checkout_completed_with_billing_kind(
             &event_id,
             entitlement_key,
@@ -747,7 +654,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify the one-time path was taken: payment attempt succeeded
         let status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -756,7 +662,6 @@ mod tests {
             "onetime should normalize to one_time and trigger one-time fulfillment"
         );
 
-        // Verify points were granted as topup_credit
         let (topup_balance, _) = get_wallet_balances(ctx, user_id, &realm_id).await;
         assert!(
             topup_balance >= points_amount,
@@ -766,15 +671,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 6: billing_type from mapping lookup fallback
-    // =========================================================================
-
-    /// User Story: US-PA-003
-    ///
-    /// Given no herald_billing_kind in metadata AND no billing_type in product field,
-    /// when the handler looks up the mapping by provider product ID and finds
-    /// billing_type=one_time, the one-time fulfillment path is triggered.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_billing_type_from_mapping_lookup_fallback(
@@ -794,7 +690,6 @@ mod tests {
         let user_id = create_test_user(ctx, "creem-map-lookup@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Create mapping with billing_type=one_time in DB
         let mapping_id = create_one_time_mapping(
             ctx,
             &realm_id,
@@ -808,7 +703,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, 999).await;
 
-        // No herald_billing_kind and no product billing_type -- falls back to mapping lookup
         let payload = build_checkout_completed_no_billing_info(
             &event_id,
             entitlement_key,
@@ -822,7 +716,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify one-time fulfillment path: payment attempt succeeded
         let status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -832,13 +725,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-PA-003
-    ///
-    /// Given checkout.completed whose product.billing_type carries an
-    /// UNRECOGNIZED word form (and no herald_billing_kind metadata), the
-    /// unknown form must not silently force the recurring default and
-    /// short-circuit the mapping lookup — the operator-configured mapping's
-    /// billing_type (one_time) wins and drives one-time fulfillment.
+    // US-PA-003 — an unrecognized product billing_type word must not force the recurring
+    // default: the operator-configured mapping's billing_type wins.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_unknown_word_form_falls_back_to_mapping(
@@ -858,7 +746,6 @@ mod tests {
         let user_id = create_test_user(ctx, "creem-unknown-word@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Mapping carries the operator-configured billing_type=one_time
         let mapping_id = create_one_time_mapping(
             ctx,
             &realm_id,
@@ -872,7 +759,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, 999).await;
 
-        // product.billing_type is present but NOT a recognized Creem word form
         let payload = build_checkout_completed_no_metadata_billing_kind(
             &event_id,
             entitlement_key,
@@ -896,15 +782,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 7: No attemptId -- audit only
-    // =========================================================================
-
-    /// User Story: US-PA-003
-    ///
-    /// Given checkout.completed with herald_billing_kind=one_time but no attemptId
-    /// in metadata, the handler returns OK but does not grant points or complete
-    /// any payment attempt. An audit event is recorded.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_creem_checkout_completed_no_attempt_id_logs_only(
@@ -934,7 +811,6 @@ mod tests {
         )
         .await;
 
-        // No attemptId in metadata
         let payload = build_checkout_completed_with_billing_kind(
             &event_id,
             entitlement_key,
@@ -948,21 +824,18 @@ mod tests {
         );
 
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
-        // Handler returns OK (audit-only path)
         assert!(
             response.status() == StatusCode::OK || response.status() == StatusCode::ACCEPTED,
             "Expected OK or ACCEPTED for checkout.completed without attemptId, got {}",
             response.status(),
         );
 
-        // Verify no points were granted
         let (topup_balance, _) = get_wallet_balances(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_balance, 0,
             "topup_balance should remain 0 when no attemptId is provided"
         );
 
-        // Verify audit event was recorded (payment_event exists)
         let event_count = count_payment_events(ctx, &event_id).await;
         assert_eq!(
             event_count, 1,
@@ -970,13 +843,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // =========================================================================
-
-    /// Create a Creem one-time entitlement mapping that grants `role_ids` on
-    /// payment (the buyout shape). Mirrors the file-local
-    /// `create_one_time_mapping` but also binds `granted_role_ids`, which the
-    /// role-revocation test requires.
     async fn create_creem_one_time_mapping_with_role(
         ctx: &CreemOneTimeTestContext,
         realm_id: &str,
@@ -1028,10 +894,6 @@ mod tests {
         mapping_id
     }
 
-    /// Create a Creem `payment_attempts` snapshot in the Succeeded state with
-    /// `provider_reference = payment_id` so the Creem refund handler can resolve
-    /// the attempt + routing bucket (mirrors the Stripe
-    /// `create_stripe_succeeded_attempt` but for `payment_provider='creem'`).
     async fn create_creem_succeeded_attempt(
         ctx: &CreemOneTimeTestContext,
         realm_id: &str,
@@ -1066,8 +928,6 @@ mod tests {
         attempt_id
     }
 
-    /// Count `user_roles` rows for a user with `source='payment'` and a given
-    /// `source_id`. Mirrors `paywall_m4_revoke_sweep_scenarios`.
     async fn count_payment_roles_by_source_id(
         ctx: &CreemOneTimeTestContext,
         user_id: Uuid,
@@ -1084,13 +944,6 @@ mod tests {
         .unwrap()
     }
 
-    /// User Story: US-PM-008 (Creem one_time refund → permanent role revoked;
-    ///             points revoked; manual grants untouched).
-    ///
-    /// A Succeeded Creem one_time (buyout) payment grants a permanent payment-
-    /// source role + topup points. A `refund.created` webhook (refundType=topup)
-    /// full-channel role clawback). This is the Creem counterpart to the
-    /// Stripe `test_pay_model_stripe_one_time_refund_revokes_role` test.
     #[test_context(CreemOneTimeTestContext)]
     #[tokio::test]
     async fn test_pay_model_creem_one_time_refund_revokes_role(ctx: &mut CreemOneTimeTestContext) {
@@ -1099,7 +952,6 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         set_webhook_secret(ctx, webhook_secret).await;
 
-        // Buyout role in this realm.
         let token = crate::tests::helpers::billing_helpers::setup_billing_admin_session(
             ctx,
             "pm-creem-refund-role-admin@test.com",
@@ -1114,7 +966,6 @@ mod tests {
         )
         .await;
 
-        // Creem one-time mapping: grants the role + 500 points.
         let entitlement_key = "pm-creem-refund-role";
         let external_product_id = format!("prod_creem_{entitlement_key}");
         let mapping_id = create_creem_one_time_mapping_with_role(
@@ -1130,14 +981,11 @@ mod tests {
         let user_id = create_test_user(ctx, "pm-creem-refund-role@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
 
-        // Seed a Succeeded Creem attempt with provider_reference = payment_id.
         let payment_id = format!("pay_creem_refund_{}", Uuid::now_v7());
         let attempt_id =
             create_creem_succeeded_attempt(ctx, &realm_id, user_id, mapping_id, &payment_id, 500)
                 .await;
 
-        // Seed the payment-source role grant (source_id = attempt.id) + a
-        // topup_credit ledger entry (500) the proportional revocation claws back.
         sqlx::query(
             "INSERT INTO user_roles
                 (id, user_id, role_id, realm_id, client_id, principal_type, principal_id,
@@ -1166,7 +1014,6 @@ mod tests {
             )
             .await;
 
-        // Pre-condition: 1 payment role grant + 500 topup.
         assert_eq!(
             count_payment_roles_by_source_id(ctx, user_id, &attempt_id.to_string()).await,
             1,
@@ -1175,7 +1022,6 @@ mod tests {
         let (topup_before, _) = get_wallet_balances(ctx, user_id, &realm_id).await;
         assert_eq!(topup_before, 500, "pre-condition: 500 topup granted");
 
-        // Exercise: refund.created (topup). Uses the shared
         // `build_refund_created_event_with_user_and_type` builder.
         let refund_event_id = generate_test_event_id();
         let refund_id = format!("re_pm_creem_{refund_event_id}");
@@ -1203,7 +1049,6 @@ mod tests {
             "Creem one_time refund must revoke the permanent payment-source role (DEC-pay_model-004)"
         );
 
-        // And: the topup points were also revoked (decoupled revocation).
         let (topup_after, _) = get_wallet_balances(ctx, user_id, &realm_id).await;
         assert_eq!(
             topup_after, 0,

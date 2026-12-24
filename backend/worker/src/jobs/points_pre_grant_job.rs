@@ -6,10 +6,8 @@ use herald_core::infrastructure::authorization::PermissionBasedPointsPolicy;
 use herald_core::infrastructure::points::PostgresPointsRepository;
 use std::sync::Arc;
 
-/// Summary of one quota-expiry cleanup tick. `expired_count` mirrors
-/// `GrantSummary::processed` (total rows swept across all drain batches). The
-/// other `GrantSummary` fields (`skipped` / `failed` / `total_granted`)
-/// have no meaning under the expiry model and are dropped here.
+/// One quota-expiry cleanup tick; `expired_count` mirrors `GrantSummary::processed` and the other
+/// `GrantSummary` fields are dropped (meaningless under the expiry model).
 #[derive(Debug, Default, Clone)]
 pub struct QuotaExpirationSummary {
     pub schedules_processed: u64,
@@ -17,8 +15,6 @@ pub struct QuotaExpirationSummary {
     pub expired_count: u64,
 }
 
-/// Quota-entitlement expiry cleanup job. Concrete (non-generic) — mirrors how
-/// `ExpirationService<PostgresPointsRepository>` is pinned in `WorkerConfig`.
 pub struct PointsQuotaExpirationJob {
     grant_scheduler: Arc<GrantScheduler<PostgresPointsRepository, PermissionBasedPointsPolicy>>,
 }
@@ -31,9 +27,7 @@ impl PointsQuotaExpirationJob {
     }
 
     #[tracing::instrument(
-        // Governance: root span — no inbound request context.
-        // `self` holds the GrantScheduler (repository handle).
-        // Only the low-cardinality job name is recorded.
+        // Governance: root span (no inbound context); only the low-cardinality job name is recorded.
         skip(self),
         fields(job.name = "points_quota_expiration")
     )]

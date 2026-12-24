@@ -11,8 +11,6 @@ import type { InvoiceResponse, InvoiceListResponse } from '@/lib/api-generated'
 import { server } from '@/test/mocks/server'
 import { renderWithProviders } from '@/test/utils/render'
 
-// ==================== Test Helpers ====================
-
 const REALM_ID = 'test-realm'
 const BASE_URL = 'http://localhost:3000'
 
@@ -46,8 +44,6 @@ function makeListResponse(
     ...overrides,
   }
 }
-
-// ==================== Tests ====================
 
 describe('InvoiceUserPage', () => {
   const defaultInvoices: InvoiceResponse[] = [
@@ -110,8 +106,6 @@ describe('InvoiceUserPage', () => {
     setupDefaultHandlers()
   })
 
-  // ==================== PDF Download Visibility ====================
-
   describe('PDF download button visibility', () => {
     it('shows PDF download button for issued invoice', async () => {
       const invoice = makeInvoice({ id: 'inv-issued', status: 'issued' })
@@ -163,11 +157,7 @@ describe('InvoiceUserPage', () => {
     })
   })
 
-  // The standalone Apply Invoice button (and its realm-level eligibility gating)
-  // was removed in P1-3. Apply is now only reachable from history rows with a
-  // pre-filled resource, gated by the per-resource apply-eligibility API.
-
-  // ==================== Pagination ====================
+  // Standalone Apply button removed in P1-3; apply is row-only, gated by per-resource eligibility.
 
   describe('pagination', () => {
     const MANY_INVOICES: InvoiceResponse[] = Array.from({ length: 45 }, (_, i) =>
@@ -202,7 +192,6 @@ describe('InvoiceUserPage', () => {
 
       renderWithProviders(<InvoiceUserPage realmId={REALM_ID} />)
 
-      // Wait for initial load (page 0)
       await waitFor(() => {
         expect(capturedPage).toBe(0)
       })
@@ -211,7 +200,6 @@ describe('InvoiceUserPage', () => {
         expect(screen.getByText('INV-P001')).toBeInTheDocument()
       })
 
-      // Click next
       const nextButton = screen.getByTestId('invoice-user-pagination-next')
       await user.click(nextButton)
 
@@ -219,23 +207,18 @@ describe('InvoiceUserPage', () => {
         expect(capturedPage).toBe(1)
       })
 
-      // Page 0 items should be gone, page 1 items should appear
       await waitFor(() => {
         expect(screen.getByText('INV-P021')).toBeInTheDocument()
       })
 
-      // Click previous to go back to page 0
       const prevButton = screen.getByTestId('invoice-user-pagination-previous')
       await user.click(prevButton)
 
-      // Verify we're back on page 0 by checking page 0 content appears
       await waitFor(() => {
         expect(screen.getByText('INV-P001')).toBeInTheDocument()
       })
     })
   })
-
-  // ==================== External Invoice Provider Badge ====================
 
   describe('provider badge', () => {
     it('shows provider badge for external invoice (stripe)', async () => {
@@ -253,7 +236,6 @@ describe('InvoiceUserPage', () => {
       renderWithProviders(<InvoiceUserPage realmId={REALM_ID} />)
 
       await waitFor(() => {
-        // Provider badge appears in both the provider column and the status badge
         const stripeBadges = screen.getAllByText('Stripe')
         expect(stripeBadges.length).toBeGreaterThanOrEqual(1)
       })
@@ -277,13 +259,10 @@ describe('InvoiceUserPage', () => {
         expect(screen.getByTestId('invoice-user-table')).toBeInTheDocument()
       })
 
-      // "Provider" header exists but no badge value in that column
       expect(screen.queryByText('Stripe')).not.toBeInTheDocument()
       expect(screen.queryByText('Creem')).not.toBeInTheDocument()
     })
   })
-
-  // ==================== External Invoice Actions ====================
 
   describe('external invoice actions', () => {
     it('shows PDF download link for external invoice with externalPdfUrl', async () => {
@@ -374,13 +353,10 @@ describe('InvoiceUserPage', () => {
       await waitFor(() => {
         const button = screen.getByTestId('invoice-download-pdf-inv-manual-pdf')
         expect(button).toBeInTheDocument()
-        // Manual invoice uses onClick button, not <a> link
         expect(button.closest('a')).toBeNull()
       })
     })
   })
-
-  // ==================== Refund Summary Pill ====================
 
   describe('refund summary pill', () => {
     it.each([
@@ -407,8 +383,7 @@ describe('InvoiceUserPage', () => {
         expectPill: true,
       },
       {
-        // Creem is Merchant of Record; Herald does not maintain refund credit notes for Creem invoices,
-        // so the refund dimension (and its summary pill) is not exposed to users.
+        // Creem is Merchant of Record: no Herald refund credit notes, no refund pill for users.
         name: 'creem invoice hides pill (MoR excludes refund dimension)',
         invoice: {
           id: 'inv-creem-refund',
@@ -439,7 +414,6 @@ describe('InvoiceUserPage', () => {
 
       renderWithProviders(<InvoiceUserPage realmId={REALM_ID} />)
 
-      // Wait for actual data row (table testid exists during loading state).
       await waitFor(() => {
         expect(screen.getByText('INV-001')).toBeInTheDocument()
       })
@@ -473,7 +447,6 @@ describe('InvoiceUserPage', () => {
       expect(pill).toHaveTextContent(/Refunded/)
       expect(pill).toHaveTextContent(/50\.00/)
       expect(pill).toHaveTextContent(/99\.00/)
-      // Users are not exposed to internal credit note identifiers or provenance tags.
       expect(pill).not.toHaveTextContent(/CN-/i)
       expect(pill).not.toHaveTextContent(/NOTE-/i)
     })
@@ -494,7 +467,6 @@ describe('InvoiceUserPage', () => {
 
       renderWithProviders(<InvoiceUserPage realmId={REALM_ID} />)
 
-      // Wait for actual data row (table testid exists during loading state).
       await waitFor(() => {
         expect(screen.getByText('INV-001')).toBeInTheDocument()
       })

@@ -9,16 +9,6 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { UserAttributesPanel } from '../user-attributes-panel'
 
-/**
- * FE tests for the Settings "User Attributes" panel (US-UA-001).
- *
- * WHY: the panel is the declaration management face — the write-entry
- * permission gate (settings.manage) and the 409 conflict presentation are
- * the two UI contracts the story pins. A write button enabled without the
- * permission is a guaranteed-403 broken entry; a conflict without its
- * count/samples leaves the admin unable to decide (widen vs fix values).
- */
-
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -130,8 +120,6 @@ describe('UserAttributesPanel', () => {
     await user.type(screen.getByTestId('attribute-display-name-input'), 'Plan')
     await user.click(screen.getByTestId('attribute-definition-submit-button'))
 
-    // The dialog stays open and renders the count + samples; the admin can
-    // decide (widen rules or fix the stored values first).
     expect(await screen.findByTestId('attribute-conflict-count')).toHaveTextContent('2')
     const samples = await screen.findByTestId('attribute-conflict-samples')
     expect(samples).toHaveTextContent('user-001')

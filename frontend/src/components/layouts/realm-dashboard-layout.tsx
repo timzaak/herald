@@ -11,7 +11,6 @@ export function RealmDashboardLayout() {
   const navigate = useNavigate()
   const { realmId, isCustomDomain } = useResolvedRealmContext()
 
-  // Define admin page patterns
   const adminPages = [
     /\/users/,
     /\/client-apps/,
@@ -21,11 +20,8 @@ export function RealmDashboardLayout() {
     /\/settings/,
   ]
 
-  // Check if accessing admin page
   const isAccessingAdminPage = adminPages.some((regex) => regex.test(location.pathname))
 
-  // Redirect unauthorized users to profile
-  // Only redirect when NOT loading and NOT authorized
   useEffect(() => {
     if (isAccessingAdminPage && !isLoading && !hasAdminPermissionValue) {
       navigate({ to: realmPath({ realmId, isCustomDomain }, '/user/profile') })

@@ -11,17 +11,10 @@ import { server } from '@/test/mocks/server'
 import type { RealmConfigResponse, UpsertRealmConfigRequest } from '@/lib/api-generated/types.gen'
 
 /**
- * US-WE-002 — Settings Platform tab, welcome-email card save integration.
- *
- * Renders the real `SettingsPage` as the admin realm against MSW so the page's
- * own mutations run end-to-end (no internal mutation functions are mocked).
- *
- * The card saves two config rows whose write rules differ. The switch is a
- * plain upsert. The Reply-To address can only be *set* through an upsert: the
- * write boundary refuses a blank value (only a parseable mailbox may be
- * stored), so clearing it must delete the row instead — and if that delete
- * fails the save must stop, because the address is still in effect and saving
- * the switch alone would misreport the outcome.
+ * US-WE-002 — welcome-email card save (real SettingsPage over MSW). The switch
+ * is a plain upsert; the Reply-To can only be SET via upsert, so clearing it
+ * must delete the row — and a failed delete must stop the save, else the
+ * still-effective address is misreported as cleared.
  */
 
 const API_BASE_URL = 'http://localhost:3000'

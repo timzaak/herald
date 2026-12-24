@@ -11,24 +11,11 @@ import { server } from '@/test/mocks/server'
 import { queryKeys } from '@/data/query-options'
 
 /**
- * FE-T03 — Settings white-label Tab lifecycle integration.
- *
- * Renders the real `SettingsPage` against MSW so the page's own mutations run
- * end-to-end (no internal mutation functions are mocked). The suite verifies:
- *   - the request payload each action sends (PUT /draft, POST /publish,
- *     DELETE /draft, POST /restore),
- *   - the query cache invalidation boundary from design §4.4.2:
- *       save-draft / discard-draft → only `whiteLabelRealmConfig(realmId)`,
- *       publish / restore           → `whiteLabelRealmConfig` AND `publicConfig`.
- *
- * Invalidation is asserted two ways for robustness:
- *   1. MSW request observation — `whiteLabelRealmConfig` IS mounted by the
- *      page, so invalidating it triggers a refetch the spy handler observes.
- *   2. A `vi.spyOn(queryClient, 'invalidateQueries')` call record — this is the
- *      only reliable signal for `publicConfig`, which the Settings page does
- *      NOT mount, so its GET handler would never be re-invoked even when
- *      correctly invalidated. Asserting the call args directly tests the
- *      boundary contract and fails if the invalidate is missing.
+ * FE-T03 — Settings white-label Tab lifecycle: real SettingsPage over MSW,
+ * asserting each action's request payload and the §4.4.2 invalidation boundary
+ * (draft ops → whiteLabelRealmConfig only; publish/restore → + publicConfig).
+ * `publicConfig` is asserted via an invalidateQueries spy — the page never
+ * mounts it, so no MSW handler would observe the refetch.
  */
 
 const API_BASE_URL = 'http://localhost:3000'
@@ -37,12 +24,9 @@ const API_BASE_URL = 'http://localhost:3000'
 // by `createFileRoute` at module load). Stub the router so params resolve, and
 // stub `useAuth` so the user holds both `settings.view` and `settings.manage`.
 //
-// `importActual` is required because the TanStack Router Vite plugin rewrites
-// `createFileRoute(...)({ component })` to wrap the component in
-// `lazyRouteComponent` (auto code-splitting) — the mock must preserve the real
-// module's exports. The test imports `SettingsPage` directly so it renders
-// synchronously, sidestepping the `lazyRouteComponent` Suspense dance that
-// under parallel suite load left the first render stuck in JSDOM.
+// `importActual` is required: the router plugin wraps components in
+// `lazyRouteComponent`, so the mock must preserve the real module's exports
+// (direct import also avoids a Suspense stall under parallel suite load).
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')

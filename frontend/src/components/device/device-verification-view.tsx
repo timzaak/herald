@@ -25,8 +25,7 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
   const [verifyResponse, setVerifyResponse] = useState<DeviceVerifyResponse | null>(null)
   const [resultCode, setResultCode] = useState<'approved' | 'denied' | null>(null)
   const [userCode, setUserCode] = useState(initialCode ?? '')
-  // Set when the backend consent gate blocks an approval: the device stays
-  // verified, so recording consent and re-confirming completes the flow.
+  // Consent gate blocked an approval: device stays verified; re-confirming completes the flow.
   const [consentAgreements, setConsentAgreements] = useState<LegalAgreementSummary[] | null>(null)
 
   const verifyMutation = useMutation({
@@ -94,7 +93,6 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
     },
   })
 
-  // Auto-submit verify on mount when initialCode is provided
   useEffect(() => {
     if (initialCode) {
       const formatted = filterAndFormat(initialCode)

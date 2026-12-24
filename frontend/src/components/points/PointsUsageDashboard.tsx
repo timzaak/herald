@@ -13,11 +13,6 @@ interface PointsUsageDashboardProps {
 // Windows within this fraction of their limit are flagged "near limit".
 const NEAR_LIMIT_THRESHOLD = 0.9
 
-/**
- * Format a `resetsAt` ISO timestamp as a coarse human duration for the
- * `points.window_resets_in` interpolation (e.g. "3h", "2d"). Returns `null`
- * when the timestamp is missing or already in the past.
- */
 function formatResetsDuration(resetsAt?: string | null): string | null {
   if (!resetsAt) {
     return null
@@ -71,10 +66,8 @@ export function PointsUsageDashboard({ card, loading }: PointsUsageDashboardProp
 
   const anyWindowExhausted = windows.some((window) => window.exhausted)
   const empty = !hasWindows && spendableFromQuota === 0 && spendableFromPool === 0
-  // `insufficient` (bucket had a balance model but is now drained) excludes
-  // the empty state, so a brand-new user sees the onboarding empty-state
-  // instead of a contradictory "transaction rejected" alert with no
-  // transaction in progress.
+  // `insufficient` excludes the empty state so a new user sees onboarding, not a
+  // contradictory "rejected" alert with no transaction in progress.
   const insufficient = !empty && spendableTotal <= 0 && !anyWindowExhausted
   const overspendTopup = anyWindowExhausted && spendableFromPool > 0 && spendableTotal > 0
 
@@ -86,14 +79,12 @@ export function PointsUsageDashboard({ card, loading }: PointsUsageDashboardProp
 
   return (
     <div className="space-y-4" data-testid={`points-usage-dashboard-${bucketId}`}>
-      {/* Tightest constraint alert (quota is the limiting factor) */}
       {spendableFromQuota >= 0 && hasWindows && (
         <Alert className="border-warning/50 text-warning ">
           <AlertDescription>{m['points.tightest_constraint']()}</AlertDescription>
         </Alert>
       )}
 
-      {/* Key state alerts */}
       {empty && (
         <Alert
           variant="default"
@@ -122,7 +113,6 @@ export function PointsUsageDashboard({ card, loading }: PointsUsageDashboardProp
         </Alert>
       )}
 
-      {/* Per-window rows */}
       {hasWindows && (
         <div className="space-y-4">
           {sortedWindows.map((window) => {
@@ -163,7 +153,6 @@ export function PointsUsageDashboard({ card, loading }: PointsUsageDashboardProp
                   </div>
                 </div>
 
-                {/* Custom progress bar (no new deps) */}
                 <div
                   className="h-2 w-full overflow-hidden rounded-full bg-muted"
                   data-testid={`points-window-bar-${bucketId}-${winKey}`}
@@ -197,7 +186,6 @@ export function PointsUsageDashboard({ card, loading }: PointsUsageDashboardProp
         </div>
       )}
 
-      {/* Pool balance summary (topup/registration/granted) */}
       {spendableFromPool > 0 && (
         <div className="border-t pt-3">
           <div className="text-muted-foreground text-sm">{m['points.balance_pool']()}</div>

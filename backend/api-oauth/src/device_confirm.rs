@@ -1,9 +1,3 @@
-// Device confirm endpoint (user approves or denies on confirmation page)
-//
-// After verifying the user_code, the user sees the client app info and
-// chooses to approve or deny. This endpoint transitions the device state
-// from "verified" to "authorized" or "denied".
-
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -34,11 +28,8 @@ pub struct DeviceConfirmRequest {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DeviceConfirmResponse {
     pub status: String,
-    /// Present when the login consent gate blocked an approval: the device was
-    /// NOT authorized. The browser session must record consent (POST
-    /// /api/user/consent) for the listed agreements and re-confirm;
-    /// the device state stays "verified" so the retry completes without
-    /// restarting the device flow.
+    /// Present when the legal consent gate blocked an approval: record consent for the listed
+    /// agreements and re-confirm; the device state stays "verified" so the retry completes.
     pub consent_required: Option<bool>,
     pub agreements: Option<Vec<LegalAgreementSummary>>,
 }
@@ -71,9 +62,8 @@ pub async fn device_confirm(
         ));
     }
 
-    // Same per-user throttle as device_verify: confirm also probes live
-    // user_codes, and an unthrottled confirm endpoint would give a bound
-    // guesser a second brute-force channel against the code space.
+    // Same per-user throttle as device_verify: an unthrottled confirm endpoint would be a second
+    // brute-force channel against the live user_code space.
     rate_limit_hit(
         &state,
         format!("rl:device-confirm:user:{}", identity.user_id()),
@@ -82,11 +72,9 @@ pub async fn device_confirm(
     )
     .await?;
 
-    // user_code is stored uppercased (device_verify normalizes before the
-    // index write); normalize here too or a lowercase confirm silently 404s.
+    // user_code is stored uppercased; normalize here or a lowercase confirm silently 404s.
     let user_code = payload.user_code.to_uppercase();
 
-    // Lookup device_code from user_code index
     let user_code_key = format!("deviceUserCode:{}", user_code);
     let device_code: Option<String> = state.cache.get(&user_code_key).await.map_err(|e| {
         tracing::error!(error = %e, "GET failed: user code lookup");
@@ -103,15 +91,10 @@ pub async fn device_confirm(
         ));
     };
 
-    // Login consent gate (legal-consent PRD §4.1 — the rule covers every login
-    // entrance, device code included): approving a device authorization is a
-    // business function whose poll endpoint mints a full token family for the
-    // CLI, so a stale-consent session (including a consent-restricted family)
-    // must not pass it. The gate runs on the session identity only — the
-    // device state is validated solely by the FCALL below. The device state
-    // deliberately stays "verified" — the user records consent via
-    // POST /api/user/consent and simply re-confirms. Denials are not gated:
-    // they issue nothing.
+    // Legal consent gate (PRD §4.1 covers every login entrance, device code included): the poll
+    // endpoint mints a full token family, so a stale-consent session must not pass. The gate runs
+    // on the session identity only; the device state stays "verified" for retry. Denials issue
+    // nothing and are not gated.
     if payload.approved {
         let confirm_user_id = uuid::Uuid::parse_str(&identity.user_id())
             .map_err(|_| ApiError::unauthorized("Invalid session identity"))?;
@@ -137,11 +120,9 @@ pub async fn device_confirm(
         }
     }
 
-    // Transition to authorized or denied. The FCALL is the single validation
-    // authority: status/realm/user are checked atomically with the write, so
-    // a concurrent confirm cannot overwrite a terminal state (device-code
-    // PRD: transitions are irreversible) — the losing caller gets
-    // already_used.
+    // The FCALL is the single validation authority: status/realm/user checked atomically with the
+    // write, so a concurrent confirm cannot overwrite a terminal state (transitions are
+    // irreversible) — the losing caller gets already_used.
     let device_key = format!("device:{}", device_code);
     let parsed = crate::device_functions::device_confirm_transition(
         &state.cache,

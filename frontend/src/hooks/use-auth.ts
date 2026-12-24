@@ -1,10 +1,3 @@
-/**
- * Authentication Hook
- *
- * Unified hook for accessing authentication state and actions.
- * Provides a convenient API for components to interact with auth state.
- */
-
 import { useShallow } from 'zustand/react/shallow'
 import { useAuthStore, useAuthActions, usePermissions } from '@/stores/auth-store'
 import {
@@ -13,11 +6,7 @@ import {
   DEFAULT_ADMIN_REDIRECT,
 } from '@/lib/constants/auth-constants'
 
-/**
- * Authentication hook return type
- */
 export interface UseAuthReturn {
-  // State
   isAuthenticated: boolean
   isLoading: boolean
   realmId: string | null
@@ -25,10 +14,8 @@ export interface UseAuthReturn {
   permissions: string[]
   roles: string[]
 
-  // Computed properties
   hasAdminPermission: boolean
 
-  // Actions
   login: (realmId: string) => void
   logout: () => void
   setAuthStatus: (authenticated: boolean, realmId?: string) => void
@@ -38,11 +25,6 @@ export interface UseAuthReturn {
   reset: () => void
 }
 
-/**
- * Hook for accessing authentication state and actions
- *
- * @returns Authentication state and actions
- */
 export function useAuth(): UseAuthReturn {
   const [isAuthenticated, isLoading, realmId, user, permissions, roles] = useAuthStore(
     useShallow((state) => [
@@ -57,7 +39,6 @@ export function useAuth(): UseAuthReturn {
 
   const actions = useAuthActions()
 
-  // Compute derived properties directly in the return
   return {
     isAuthenticated,
     isLoading,

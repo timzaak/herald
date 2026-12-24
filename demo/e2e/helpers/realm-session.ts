@@ -1,16 +1,5 @@
-/**
- * Realm-scoped session persistence helpers.
- *
- * After the auth-rewrite the access token is in-memory only and the Zustand
- * `auth-storage` snapshot no longer contains the token family (its partialize
- * excludes it — frontend/src/stores/auth-store.ts). The one persisted session
- * artifact is the refresh token the Herald SDK client stores per realm under
- * `herald.refreshToken:{realmId}` (frontend/src/lib/herald-client.ts
- * heraldRefreshTokenStorageKey — one slot per realm so a login in one realm
- * never evicts another realm's session). The token lands asynchronously after
- * the post-login PKCE exchange and clears asynchronously on logout, so tests
- * must poll localStorage instead of sampling it once.
- */
+// Post-auth-rewrite the access token is in-memory only; the persisted session artifact is the SDK refresh token
+// under herald.refreshToken:{realmId} (one slot per realm). It lands/clears asynchronously — poll, never sample once.
 
 import { expect, type Page } from '@playwright/test'
 

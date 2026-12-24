@@ -1,11 +1,3 @@
-/**
- * Login Page Object
- *
- * Encapsulates login page operations.
- * Provides methods for user authentication.
- *
- */
-
 import { Page, Locator, expect, type Response } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { BasePage } from './base-page'
@@ -13,30 +5,14 @@ import { dismissOnboardingWelcomeDialogIfPresent } from '../helpers/onboarding-d
 import { waitForRealmSessionPersisted } from '../helpers/realm-session'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
-/**
- * Login credentials interface
- */
 export interface LoginCredentials {
   email: string
   password: string
 }
 
-/**
- * Login Page Object
- *
- * Represents the login page at /{realmId}/auth/login
- *
- * @example
- * ```typescript
- * const loginPage = new LoginPage(page, logger)
- * await loginPage.goto()
- * await loginPage.login({ email: 'admin@cas.com', password: 'password' })
- * ```
- */
 export class LoginPage extends BasePage {
   private accessToken: string | null = null
 
-  // Selectors
   readonly container: Locator
   readonly title: Locator
   readonly emailInput: Locator
@@ -54,12 +30,6 @@ export class LoginPage extends BasePage {
     this.errorMessage = page.locator(SELECTORS.login.errorMessage)
   }
 
-  /**
-   * Navigate to login page
-   *
-   * @param realmId Realm ID (default: 'admin')
-   * @param clientId Optional client ID for the login (default: undefined, uses frontend default)
-   */
   async goto(realmId: string = 'admin', clientId?: string): Promise<void> {
     let url = `/${realmId}/auth/login`
     if (clientId) {
@@ -71,17 +41,11 @@ export class LoginPage extends BasePage {
     // Wait a moment for the page to fully load and process any redirects
     await this.page.waitForTimeout(500)
 
-    // Wait for navigation to complete (check if redirected to dashboard/profile/realm)
     const currentUrl = this.page.url()
     console.log(`[LoginPage] Current URL: ${currentUrl}`)
 
-    // Check if we've been redirected to a dashboard/profile page (user is already logged in).
-    // Support URLs with or without query parameters (e.g., /admin, /admin/, /admin?param=value).
-    //
-    // The admin console and user account center live at TOP-LEVEL paths with NO
-    // realm prefix (/manage, /user/profile); realm-scoped variants are kept for
-    // backward-compat. Authenticated users visiting an auth page are sent to
-    // /manage (admin) or /user/profile (regular user).
+    // Admin console and user account center live at TOP-LEVEL paths with no realm
+    // prefix (/manage, /user/profile); realm-scoped variants kept for backward-compat.
     const BASE_URL_NO_SLASH = BASE_URL.replace(/\/$/, '')
     const isRedirectedToDashboard = currentUrl.includes(`/${realmId}/manage`)
       || currentUrl.startsWith(`${BASE_URL_NO_SLASH}/manage`)
@@ -97,13 +61,9 @@ export class LoginPage extends BasePage {
       return
     }
 
-    // Wait for login page to load
     await expect(this.container).toBeVisible()
   }
 
-  /**
-   * Wait for login page to be visible
-   */
   async waitForReady(): Promise<void> {
     await expect(this.container).toBeVisible()
     await expect(this.title).toBeVisible()
@@ -112,41 +72,19 @@ export class LoginPage extends BasePage {
     await expect(this.submitButton).toBeVisible()
   }
 
-  /**
-   * Fill login form
-   *
-   * @param credentials Login credentials
-   */
   async fillLoginForm(credentials: LoginCredentials): Promise<void> {
     await this.fillField(this.emailInput, credentials.email)
     await this.fillField(this.passwordInput, credentials.password)
   }
 
-  /**
-   * Submit login form
-   */
   async submit(): Promise<void> {
     await this.smartClick(this.submitButton)
     // Note: Don't wait for networkidle here - it's handled in login() method
   }
 
-  /**
-   * Force a clean login page by clearing localStorage (auth-storage) and
-   * reloading the login URL.
-   *
-   * Under the browser Bearer token model (commit f3b8d48a) the session is
-   * persisted in localStorage under `auth-storage`, NOT in a cookie. A leftover
-   * `auth-storage` from a previous test or worker makes the root loader's
-   * "authenticated → redirect away from auth pages" guard fire, so the login
-   * card never renders and the subsequent form-fill times out.
-   *
-   * localStorage can only be cleared while the page is on the app origin, so
-   * this must be called AFTER goto() has navigated to localhost:3000. We
-   * unconditionally clear + reload (never short-circuit on the current URL)
-   * because the root loader's auth redirect is asynchronous: a URL that reads
-   * as `/auth/login` immediately after goto() can still redirect to /manage a
-   * tick later, and an early-return here would let that redirect win.
-   */
+  // Bearer sessions persist in localStorage `auth-storage` (not cookies); a leftover store
+  // keeps the root loader redirecting away from auth pages, so clear + reload unconditionally —
+  // the loader's redirect is async and a URL reading /auth/login can still redirect a tick later.
   private async forceFreshLoginPage(realmId: string = 'admin'): Promise<void> {
     const beforeUrl = this.page.url()
     console.log(`[LoginPage] Forcing fresh login page for realm ${realmId} (was on: ${beforeUrl})`)
@@ -160,20 +98,12 @@ export class LoginPage extends BasePage {
       // page not on an http origin yet — ignore; the goto below lands on origin
     }
 
-    // Reload to the realm login page so the root loader re-evaluates auth with
-    // cleared storage and renders the login card. Use load state so the SPA has
-    // finished its initial render before we assert the card.
     const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
     await this.page.goto(`${BASE_URL}/${realmId}/auth/login`, {
       waitUntil: 'load',
     })
 
-    // The root loader may still issue an async redirect even after a cleared
-    // store (e.g. a raced rehydrate). Wait for the URL to settle on the login
-    // page, then assert the card. If a raced rehydrate still pulled the URL off
-    // /auth/login (observed intermittently when the previous test left a stale
-    // auth-storage that rehydrated after waitForURL resolved), re-navigate once
-    // so the now-cleared store yields a stable login page.
+    // A raced rehydrate can still pull the URL off /auth/login; settle, else re-navigate once
     await this.page.waitForURL(/\/auth\/login/, { timeout: 10000 }).catch(() => {})
     const onLoginUrl = /\/auth\/login/.test(this.page.url())
     const cardVisible = await this.container
@@ -188,11 +118,6 @@ export class LoginPage extends BasePage {
     await expect(this.container).toBeVisible()
   }
 
-  /**
-   * Login with credentials
-   *
-   * @param credentials Login credentials
-   */
   async login(credentials: LoginCredentials): Promise<Response | null> {
     await this.fillLoginForm(credentials)
 
@@ -215,12 +140,8 @@ export class LoginPage extends BasePage {
       console.log(`[LoginPage] Login API response status: ${loginResponse.status()}`)
     }
 
-    // Handle login-time legal re-consent. Newly created users (or users with
-    // outdated agreement versions) are presented with a reconsent view after
-    // successful credential check instead of being redirected to their profile.
-    // The view offers "Agree and Continue" / "Decline and return to login".
-    // Without accepting, the user stays on /auth/login and downstream profile
-    // assertions fail. Mirrors helpers/auth.ts `acceptLoginReconsentIfPresent`.
+    // Login-time legal re-consent: without accepting, the user stays on /auth/login
+    // and downstream profile assertions fail (mirrors helpers/auth.ts).
     const reconsentView = this.page.locator(SELECTORS.legalConsent.loginReconsentView)
     const needsReconsent = await reconsentView.isVisible({ timeout: 3000 }).catch(() => false)
     if (needsReconsent) {
@@ -232,46 +153,26 @@ export class LoginPage extends BasePage {
     return loginResponse
   }
 
-  /**
-   * Login as admin
-   *
-   * Always performs a fresh login by clearing cookies first.
-   * This prevents stale authentication state from causing navigation failures.
-   *
-   * @param email Admin email (default: 'admin@cas.com')
-   * @param password Admin password (default: 'password')
-   * @param realmId Realm ID (default: 'admin')
-   * @returns The userId from the login response
-   */
+  // Fresh login: always clears cookies first to avoid stale auth state
   async loginAsAdmin(
     email: string = 'admin@cas.com',
     password: string = 'password',
     realmId: string = 'admin'
   ): Promise<string> {
     this.accessToken = null
-    // Always clear cookies before login. (localStorage is cleared per-test by
-    // the test's beforeEach on the app origin, so we do NOT blanket-clear it
-    // here — that would log out an already-correct session established by a
-    // fixture, forcing a wasteful and flaky re-login.)
+    // localStorage is cleared per-test by the test's beforeEach on the app origin, so do NOT
+    // blanket-clear here — it would log out a fixture-established session, forcing a re-login.
     await this.page.context().clearCookies()
     console.log(`[LoginPage] Cookies cleared for fresh authentication`)
 
     console.log(`[LoginPage] Logging in as ${email} to realm ${realmId}`)
 
-    // Navigate to login page. goto() detects the "already logged in" redirect
-    // (top-level /manage or /user/...) and returns early in that case.
     await this.goto(realmId)
 
-    // If goto() short-circuited because we're already on an authenticated
-    // route, check whether the existing session is already the requested admin.
-    // If so, skip re-login (matches legacy behavior and avoids a flaky forced
-    // re-login). Only force a fresh login page when the login card did NOT
-    // render (e.g. stale session redirected us off the login page).
+    // Skip re-login when the existing session already matches; force a fresh page
+    // only if the login card did not render (e.g. stale session redirected us away).
     const onLoginCard = await this.container.isVisible({ timeout: 1000 }).catch(() => false)
     if (!onLoginCard) {
-      // Not on the login card — either already authenticated or stuck. If the
-      // current session user matches the requested admin email, reuse it;
-      // otherwise force a fresh login.
       const sessionUser = await this.page
         .evaluate(() => {
           try {
@@ -290,7 +191,6 @@ export class LoginPage extends BasePage {
         return ''
       }
 
-      // Stale/different session — force a clean login page.
       await this.forceFreshLoginPage(realmId)
     }
 
@@ -372,11 +272,8 @@ export class LoginPage extends BasePage {
 
     await expect(this.page).toHaveURL(/\/manage(?:\/|\?|$)/)
 
-    // Same contract as helpers/auth.ts loginAsAdmin: every fresh browser
-    // context lacks the onboarding completion marker, so the modal welcome
-    // dialog mounts on the console and intercepts every click until dismissed.
-    // Guidance demos that must keep the dialog use the auth helpers with
-    // dismissOnboarding: false instead of this page object.
+    // Fresh browser contexts lack the onboarding marker, so the welcome dialog mounts and
+    // intercepts clicks until dismissed; demos keeping the dialog use dismissOnboarding: false.
     await dismissOnboardingWelcomeDialogIfPresent(this.page)
 
     return userId
@@ -389,17 +286,7 @@ export class LoginPage extends BasePage {
     return this.accessToken
   }
 
-  /**
-   * Login as a regular user in the target realm.
-   *
-   * Unlike admin login, regular users are expected to land on user-facing routes
-   * such as profile or points pages instead of admin console routes.
-   *
-   * @param email User email
-   * @param password User password
-   * @param realmId Realm ID
-   * @param clientId Optional client ID (default: undefined, uses frontend default)
-   */
+  // Regular users land on user-facing routes (profile/points), not admin console routes
   async loginAsUser(
     email: string,
     password: string,
@@ -414,8 +301,6 @@ export class LoginPage extends BasePage {
 
     await this.goto(realmId, clientId)
 
-    // If the login card did not render (e.g. a stale session redirected us off
-    // the login page), force a clean login page. See loginAsAdmin.
     const onLoginCard = await this.container.isVisible({ timeout: 1000 }).catch(() => false)
     if (!onLoginCard) {
       await this.forceFreshLoginPage(realmId)
@@ -428,15 +313,9 @@ export class LoginPage extends BasePage {
       { timeout: 10000 },
     ).catch(() => null)
 
-    // The frontend ALWAYS runs the client-switch gate on login
-    // (frontend/src/lib/auth-utils.ts:278): when the authenticated session's
-    // clientId !== targetClientId, it calls switchFirstPartyClient(targetClientId),
-    // which the backend implements (backend/api-auth/src/browser_token.rs:127-228)
-    // by creating a NEW first-party token family and REVOKING the source token
-    // family (revoke_family(context.family_id) at line 182). So the OAuth/PKCE
-    // access_token captured above is the SOURCE token, which is then revoked.
-    // getAccessToken() must therefore return the POST-switch token, which
-    // supersedes the revoked source token. Mirrors loginAsAdmin's handling.
+    // Frontend always runs the client-switch gate on login: switching creates a NEW first-party
+    // token family and REVOKES the source, so the captured OAuth token is revoked and
+    // getAccessToken() must return the post-switch token (mirrors loginAsAdmin).
     const switchResponsePromise = this.page.waitForResponse(
       response =>
         new URL(response.url()).pathname === '/api/auth/browser-token/switch-client'
@@ -472,19 +351,12 @@ export class LoginPage extends BasePage {
       throw new Error('[LoginPage] Login completed without an access token')
     }
 
-    // Post route-refactor (commit 03eeb456): regular users land on the top-level
-    // /user/profile (NO realm prefix). Accept /user/... or the legacy realm root
-    // /{realmId} for backward-compat.
     await this.page.waitForURL(
       new RegExp(`^http://localhost:3000/(user|${realmId})(/|\\?|$)`),
       { timeout: 15000 }
     )
 
-    // The client-switch (if any) runs after the authenticated route settles.
-    // Tolerate its absence: if no switch happened (response null) the OAuth/
-    // direct accessToken remains authoritative; if the switch succeeded it
-    // supersedes the now-revoked source token. Do NOT hard-fail on a missing
-    // switch — the gate is conditional on clientId mismatch.
+    // Tolerate a missing switch — the gate is conditional on clientId mismatch
     const switchResponse = await switchResponsePromise
     if (switchResponse) {
       if (!switchResponse.ok()) {
@@ -509,29 +381,16 @@ export class LoginPage extends BasePage {
     await waitForRealmSessionPersisted(this.page, realmId)
   }
 
-  /**
-   * Get error message text
-   *
-   * @returns Error message text (empty string if no error)
-   */
   async getErrorMessage(): Promise<string> {
     const visible = await this.isVisible(this.errorMessage)
     if (!visible) return ''
     return await this.getText(this.errorMessage)
   }
 
-  /**
-   * Check if error message is visible
-   *
-   * @returns true if error message is visible
-   */
   async hasError(): Promise<boolean> {
     return await this.isVisible(this.errorMessage)
   }
 
-  /**
-   * Verify we are on the login page
-   */
   async isOnLoginPage(): Promise<boolean> {
     const url = this.getUrl()
     return url.includes('/login') && await this.isVisible(this.container)

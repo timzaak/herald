@@ -1,15 +1,4 @@
-/**
- * Credit Note User Visibility Demo Tests
- *
- * User Story:
- * - US-IF-009: Regular user sees refund summary in invoice list/detail without
- *   exposure to internal Credit Note numbers/operators.
- *
- * Covers:
- * - Scenario A: manual invoice refund is visible to the user (list pill + detail
- *   breakdown), but Credit Note lists are absent.
- * - Scenario B: Creem external invoices do not show any refund dimension.
- */
+// US-IF-009 - user sees the refund summary without internal Credit Note exposure; Creem invoices show no refund dimension.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN, DEMO_USERS, loginAsAdmin, loginWithCredentials } from '../helpers/auth'

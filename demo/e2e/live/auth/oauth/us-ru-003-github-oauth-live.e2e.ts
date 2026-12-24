@@ -1,68 +1,8 @@
-/**
- * Live GitHub OAuth Full Flow Test (Manual-Assisted)
- *
- * Related User Story: US-RU-003 OAuth 第三方登录
- * Coverage: partial live smoke; covers only US-RU-003 Scenario 2 (GitHub success).
- * Not Covered: Google success, rejected authorization, hidden unconfigured provider,
- *   email association, and Realm Admin OAuth provider configuration UI.
- * Live Dependency: real GitHub OAuth app credentials
- * Manual Step: required for GitHub login, CAPTCHA, 2FA, and consent
- * Run Command:
- *   cd demo
- *   npx playwright test e2e/live/auth/oauth/us-ru-003-github-oauth-live.e2e.ts --project=demo-fast --headed
- * Skip/Fail Policy:
- *   Skips when GitHub credentials or HEADED=1 are absent.
- *
- * End-to-end smoke test that validates the live GitHub OAuth success path.
- * The test automates all setup and initiates the OAuth redirect,
- * then pauses for manual GitHub login (CAPTCHA / 2FA cannot be automated),
- * and finally verifies the callback result.
- *
- * Skips when credentials or headed mode are absent.
- *
- * HOW TO RUN
- *
- * 1. Start backend and frontend
- *
- *    # Terminal 1: backend (port 8080)
- *    cd backend && cargo run
- *
- *    # Terminal 2: frontend (port 3000)
- *    cd frontend && npm run dev
- *
- * 2. Make sure demo/.env.demo has real GitHub OAuth credentials:
- *
- *    GITHUB_CLIENT_ID=Ov23li...
- *    GITHUB_CLIENT_SECRET=9227...
- *
- *    Get these from https://github.com/settings/developers
- *    The GitHub OAuth App's "Authorization callback URL" must be:
- *      http://localhost:8080/api/oauth/{realmId}/github/callback
- *    And backend config.toml's public_base_url must match:
- *      public_base_url = "http://localhost:8080"
- *
- *    If you need GitHub to reach your local machine (e.g. remote server),
- *    use ngrok:
- *      uv run scripts/ngrok-tunnel.py --port 8080
- *    Then set public_base_url to the ngrok URL and update the GitHub
- *    OAuth App's callback URL accordingly.
- *
- * 3. Run this test in headed mode (so you can see and operate the browser):
- *
- *    cd demo
- *    npx playwright test e2e/live/auth/oauth/us-ru-003-github-oauth-live.e2e.ts --project=demo-fast --headed
- *
- *    Or with Playwright UI for better visibility:
- *    npx playwright test e2e/live/auth/oauth/us-ru-003-github-oauth-live.e2e.ts --ui
- *
- * 4. When the test pauses on the GitHub login page, manually:
- *    a) Log in with your GitHub account
- *    b) Handle CAPTCHA / 2FA if prompted
- *    c) Click "Authorize" on the consent screen
- *
- *    The test will auto-continue once the callback returns.
- *    You have up to 2 minutes for the manual step.
- */
+// Live GitHub OAuth success smoke (US-RU-003 Scenario 2 only; manual-assisted).
+// Requires real GitHub OAuth app credentials in demo/.env.demo and HEADED=1; skips otherwise.
+// Callback URL must be http://localhost:8080/api/oauth/{realmId}/github/callback and backend public_base_url must
+// match (use scripts/ngrok-tunnel.py for remote hosts). The test pauses on the GitHub login page — complete
+// CAPTCHA/2FA/consent manually within 2 minutes and it auto-continues.
 
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
 import { secrets, hasGitHubOAuth } from '../../../secrets/env'

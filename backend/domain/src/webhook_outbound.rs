@@ -1,6 +1,5 @@
-// Outbound webhook event push (webhook-event-push): deliberately one flat
-// module with no event bus — emit points hand events straight to the fan-out
-// service.
+// Outbound webhook push (webhook-event-push): one flat module, no event bus — emit points hand
+// events straight to the fan-out service.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -107,8 +106,7 @@ impl WebhookSubscriptionStatus {
     }
 }
 
-/// Target states an administrator may set through the status endpoint.
-/// `paused` is system-only and intentionally not representable here.
+/// States an administrator may set through the status endpoint; `paused` is system-only, not representable here
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebhookStatusTarget {
     Active,
@@ -125,13 +123,11 @@ impl WebhookStatusTarget {
     }
 }
 
-/// The JSON body POSTed to subscriber endpoints. Serialized camelCase.
-/// Serialize-only: Herald produces envelopes, it never consumes them.
+/// The JSON body POSTed to subscriber endpoints (camelCase); Serialize-only — Herald never consumes envelopes
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutboundEventEnvelope<'a> {
-    /// eventId — globally unique idempotency key, identical across every
-    /// delivery of the same state change.
+    /// eventId — globally unique idempotency key, identical across every delivery of the same state change
     pub id: Uuid,
     pub r#type: &'a str,
     pub realm_id: &'a str,
@@ -159,8 +155,7 @@ impl RoleEventSource {
         }
     }
 
-    /// Inverse of the DB encoding used by `as_str`; unknown values decode to
-    /// `Manual` (payment provenance is the only special case).
+    /// Inverse of the DB encoding used by `as_str`; unknown values decode to `Manual` (payment is the only special case)
     pub fn from_db_str(value: &str) -> Self {
         if value == "payment" {
             RoleEventSource::Payment
@@ -174,8 +169,7 @@ impl RoleEventSource {
 pub struct RoleEventData {
     pub user_id: Uuid,
     pub role_id: Uuid,
-    /// Snapshot of the role name at event time; `None` lets the fan-out
-    /// service resolve it from the roles table.
+    /// Snapshot of the role name at event time; `None` = fan-out resolves it from the roles table
     pub role_name: Option<String>,
     pub source: RoleEventSource,
     pub expires_at: Option<DateTime<Utc>>,
@@ -198,8 +192,7 @@ pub enum OutboundEventData {
 }
 
 impl OutboundEventData {
-    /// Missing role names are filled from `names`; absent lookups serialize
-    /// as `null` rather than blocking the event.
+    /// Missing role names filled from `names`; absent lookups serialize as `null` rather than blocking the event
     fn to_payload(&self, names: &HashMap<Uuid, String>) -> serde_json::Value {
         match self {
             OutboundEventData::User(d) => serde_json::json!({ "userId": d.user_id }),
@@ -230,8 +223,7 @@ pub struct OutboundEventInput {
 }
 
 impl OutboundEventInput {
-    /// Single-user lifecycle event (`user.created` / `user.disabled` /
-    /// `user.deleted`) — the payload is just the user id.
+    /// Single-user lifecycle event (`user.created` / `user.disabled` / `user.deleted`)
     pub fn user_event(
         realm_id: impl Into<String>,
         event_type: OutboundEventType,
@@ -249,9 +241,8 @@ impl OutboundEventInput {
 
 type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Post-commit, best-effort outbound event fan-out. Implementations must
-/// never propagate errors to business callers; delivery outcome must never
-/// affect an already-committed business change.
+/// Post-commit, best-effort fan-out. Implementations must never propagate errors to business
+/// callers — delivery outcome must never affect an already-committed business change.
 pub trait OutboundEventPublisher: Send + Sync {
     fn emit<'a>(&'a self, events: Vec<OutboundEventInput>) -> BoxFut<'a, ()>;
 }
@@ -288,8 +279,7 @@ pub struct WebhookSubscription {
 }
 
 impl WebhookSubscription {
-    /// Last 4 secret characters for confirming which key version is live;
-    /// never the secret itself.
+    /// Last 4 secret characters for confirming which key version is live; never the secret itself
     pub fn secret_hint(&self) -> String {
         let tail: String = self.secret.chars().rev().take(4).collect();
         let tail: String = tail.chars().rev().collect();
@@ -315,8 +305,7 @@ pub trait WebhookSubscriptionRepository: Send + Sync {
         id: Uuid,
     ) -> impl Future<Output = Result<Option<WebhookSubscription>, WebhookOutboundError>> + Send;
 
-    /// Persists URL/category replacement; `reset_failures` clears the
-    /// consecutive-failure counter when the endpoint URL changed.
+    /// Persists URL/category replacement; `reset_failures` clears the failure counter when the endpoint URL changed
     fn update(
         &self,
         id: Uuid,
@@ -326,8 +315,7 @@ pub trait WebhookSubscriptionRepository: Send + Sync {
         reset_failures: bool,
     ) -> impl Future<Output = Result<WebhookSubscription, WebhookOutboundError>> + Send;
 
-    /// `reset_failure_state` clears the failure counter and `paused_at`
-    /// marker (resume semantics).
+    /// `reset_failure_state` clears the failure counter and `paused_at` marker (resume semantics)
     fn set_status(
         &self,
         id: Uuid,
@@ -363,8 +351,7 @@ pub trait WebhookSubscriptionRepository: Send + Sync {
 }
 
 pub trait OutboundEventRepository: Send + Sync {
-    /// Single-transaction insert of the event row plus one pending delivery
-    /// row per subscription (atomic fan-out snapshot).
+    /// Single-transaction insert of the event row plus one pending delivery row per subscription (atomic fan-out snapshot)
     fn insert_event_with_deliveries(
         &self,
         event_id: Uuid,
@@ -456,8 +443,6 @@ where
             .find_by_id_in_realm(realm_id, id)
             .await?
             .ok_or(WebhookOutboundError::NotFound)?;
-        // A changed endpoint starts with a clean failure history — new
-        // address, new reliability track record.
         let reset_failures = existing.endpoint_url != endpoint_url.as_str();
         self.subscription_repository
             .update(
@@ -470,9 +455,8 @@ where
             .await
     }
 
-    /// `paused` cannot be requested through the management face; the auto
-    /// pause belongs to the delivery pipeline alone. Returns the previous
-    /// status (for audit from→to diffs) alongside the post-update row.
+    /// `paused` cannot be requested through the management face — auto-pause belongs to the delivery
+    /// pipeline alone. Returns the previous status (for audit from→to diffs) alongside the post-update row.
     pub async fn set_status(
         &self,
         realm_id: &str,
@@ -492,9 +476,8 @@ where
         if existing.status == target_status {
             return Ok((previous_status, existing));
         }
-        // Any resume clears the failure counter and the paused_at marker so
-        // a recovered subscription cannot trip the auto-pause again
-        // instantly (including the paused → disabled → active detour).
+        // Any resume clears the failure counter + paused_at so a recovered subscription cannot
+        // instantly re-trip auto-pause (including the paused → disabled → active detour).
         let reset_failure_state = target_status == WebhookSubscriptionStatus::Active;
         let updated = self
             .subscription_repository
@@ -550,10 +533,8 @@ where
             .await
     }
 
-    /// Fan-out algorithm: only realms with a matching active subscription
-    /// get an event row; everything else stays zero-growth. Each input
-    /// becomes exactly one event row (its UUIDv7 id) plus one pending
-    /// delivery per matched subscription.
+    /// Only realms with a matching active subscription get an event row (zero-growth otherwise);
+    /// each input becomes exactly one event row plus one pending delivery per matched subscription.
     async fn fan_out(&self, events: Vec<OutboundEventInput>) {
         for event in events {
             if let Err(error) = self.fan_out_one(&event).await {
@@ -646,8 +627,7 @@ pub fn validate_webhook_url_shape(raw: &str) -> Result<Url, WebhookUrlError> {
     if url.scheme() != "http" && url.scheme() != "https" {
         return Err(WebhookUrlError::NotPublic);
     }
-    // Empty hosts parse successfully for some inputs ("https:///cb") — they
-    // are not usable callback targets either.
+    // Empty hosts parse successfully for some inputs ("https:///cb") — not usable callback targets either
     if url.host_str().map(str::is_empty).unwrap_or(true) {
         return Err(WebhookUrlError::NotPublic);
     }
@@ -660,9 +640,8 @@ pub fn validate_webhook_url_shape(raw: &str) -> Result<Url, WebhookUrlError> {
     Ok(url)
 }
 
-/// Registration-time check: URL shape plus every resolved IP must be
-/// public. Unresolvable hosts are rejected so a name cannot slip through
-/// registration only to resolve privately later.
+/// Registration-time check: URL shape plus every resolved IP must be public. Unresolvable hosts are
+/// rejected so a name cannot pass registration and resolve privately later.
 pub async fn validate_public_endpoint(raw: &str) -> Result<Url, WebhookUrlError> {
     let url = validate_webhook_url_shape(raw)?;
     let host = url.host_str().expect("shape check guarantees a host");
@@ -690,9 +669,8 @@ pub async fn validate_public_endpoint(raw: &str) -> Result<Url, WebhookUrlError>
     Ok(url)
 }
 
-/// Rejection list covering loopback, private, CGNAT, link-local (incl. cloud
-/// metadata 169.254.169.254), benchmarking, multicast and reserved ranges.
-/// IPv4-mapped IPv6 addresses are judged by their embedded IPv4 rule.
+/// Rejection list: loopback, private, CGNAT, link-local (incl. cloud metadata), benchmarking,
+/// multicast, reserved. IPv4-mapped IPv6 addresses are judged by their embedded IPv4 rule.
 pub fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_public_ipv4(v4),
@@ -748,10 +726,8 @@ fn is_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
         || in_range([240, 0], 4))
 }
 
-/// reqwest DNS resolver that filters resolved IPs through `is_public_ip` at
-/// connection time — closes the TOCTOU window between registration-time
-/// validation and the dial. All-private resolutions become connection
-/// errors (counted as delivery failures).
+/// reqwest DNS resolver filtering resolved IPs through `is_public_ip` at dial time — closes the
+/// TOCTOU window between registration validation and the dial. All-private = connection error.
 pub struct SafeDnsResolver;
 
 impl reqwest::dns::Resolve for SafeDnsResolver {
@@ -810,17 +786,14 @@ pub fn parse_categories(
     Ok(parsed)
 }
 
-/// `[webhook_delivery]` runtime tuning knobs (consumed by the delivery job
-/// and the ApiConfig `[webhook_delivery]` section). Operational defaults,
-/// not a product contract — all values may be overridden per deployment.
+/// `[webhook_delivery]` runtime tuning knobs (delivery job + ApiConfig section). Operational
+/// defaults, not a product contract — all values may be overridden per deployment.
 #[derive(Debug, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct WebhookDeliveryConfig {
-    /// Sweep cadence; also bounds first-delivery latency (p99 ≈ sweep +
-    /// HTTP timeout).
+    /// Sweep cadence; also bounds first-delivery latency (p99 ≈ sweep + HTTP timeout)
     #[serde(default = "default_sweep_interval_secs")]
     pub sweep_interval_secs: u64,
-    /// Realms claimed per tick (with batch_per_realm, caps the per-tick
-    /// claim volume against retry storms).
+    /// Realms claimed per tick (with batch_per_realm, caps per-tick claim volume against retry storms)
     #[serde(default = "default_realms_per_tick")]
     pub realms_per_tick: i64,
     #[serde(default = "default_batch_per_realm")]
@@ -829,8 +802,7 @@ pub struct WebhookDeliveryConfig {
     pub http_concurrency: usize,
     #[serde(default = "default_http_timeout_secs")]
     pub http_timeout_secs: u64,
-    /// Backoff: min(base × 2^(attempt-1), max), no jitter — storm smoothing
-    /// is carried by the per-realm/tick batch caps.
+    /// Backoff: min(base × 2^(attempt-1), max), no jitter — storm smoothing is carried by the batch caps
     #[serde(default = "default_backoff_base_secs")]
     pub backoff_base_secs: i64,
     #[serde(default = "default_backoff_max_secs")]
@@ -884,16 +856,8 @@ impl Default for WebhookDeliveryConfig {
 mod tests {
     use super::*;
 
-    /// User Story: US-WEP-002 (integration contract — signature scheme).
-    /// Covers: HMAC-SHA256 over "{timestamp}.{body}" with the subscription
-    /// secret, rendered as `v1={hex}`.
-    ///
-    /// WHY: consumers verify this signature with their own HMAC
-    /// recomputation; any drift in the signed-bytes layout, the hex
-    /// encoding, or the `v1=` prefix silently breaks every integration in
-    /// the field while our own tests still pass (they recompute with the
-    /// same code). A fixed vector pins the wire format independently of the
-    /// implementation.
+    /// US-WEP-002 — fixed vectors pin the signature wire format: consumers recompute HMAC with the
+    /// same code, so drift in layout/hex/`v1=` prefix breaks integrations while our tests still pass.
     #[test]
     fn sign_delivery_matches_fixed_vectors() {
         let body = br#"{"type":"user.created"}"#;
@@ -903,22 +867,14 @@ mod tests {
             sign_delivery("whsec_test_key", 1763640000, body),
             "v1=03d317fbd891f5d25a1b48149824ef6a4cb981d249b5c029fd792720d418d0c0"
         );
-        // Empty-body edge: the "." separator is still signed.
         assert_eq!(
             sign_delivery("whsec_test_key", 1763640000, b""),
             "v1=5175027c75fed714286b89d9b4cbf090d701a102b61128d91adf3886103099cf"
         );
     }
 
-    /// User Story: US-WEP-001 (security baseline — private/loopback callback
-    /// URLs must be rejected).
-    /// Covers: every rejected range plus representative public passes.
-    ///
-    /// WHY: the callback URL is tenant-controlled and Herald dials it — a
-    /// range missed here is an SSRF path into the deployment's internal
-    /// network (cloud metadata, admin panels). The matrix pins each range
-    /// from the security review so a future refactor of the range checks
-    /// cannot silently reopen one.
+    /// US-WEP-001 — the callback URL is tenant-controlled and Herald dials it: a missed range is an
+    /// SSRF path into the internal network. The matrix pins every range from the security review.
     #[test]
     fn is_public_ip_rejects_the_full_private_matrix() {
         let rejected = [
@@ -975,13 +931,8 @@ mod tests {
         }
     }
 
-    /// User Story: US-WEP-001 (early rejection — URL shape validation).
-    /// Covers: userinfo, fragment, non-http scheme, missing host, overlong.
-    ///
-    /// WHY: these malformed/misleading shapes are rejected before any DNS
-    /// resolution; letting one through would either push a broken URL into
-    /// the delivery loop or reintroduce a parser-differential surface
-    /// between validation and the HTTP client.
+    /// US-WEP-001 — reject malformed/misleading shapes before any DNS resolution, avoiding a
+    /// parser-differential surface between validation and the HTTP client.
     #[test]
     fn validate_webhook_url_shape_rejects_structural_violations() {
         assert!(validate_webhook_url_shape("https://example.com/cb").is_ok());
@@ -990,19 +941,15 @@ mod tests {
         assert!(validate_webhook_url_shape("ftp://example.com/cb").is_err());
         assert!(validate_webhook_url_shape("https://user:pass@example.com/cb").is_err());
         assert!(validate_webhook_url_shape("https://example.com/cb#frag").is_err());
-        // True empty host ("https://:8443/cb"). Note "https:///cb" is NOT
-        // one — the URL parser collapses the extra slash and reads "cb" as
-        // the host; that shape is rejected later by the DNS resolution
-        // stage of validate_public_endpoint.
+        // True empty host ("https://:8443/cb"); "https:///cb" is NOT one — the parser reads "cb"
+        // as host, rejected later by the DNS stage of validate_public_endpoint.
         assert!(validate_webhook_url_shape("https://:8443/cb").is_err());
         assert!(validate_webhook_url_shape("not a url").is_err());
         let overlong = format!("https://example.com/{}", "a".repeat(WEBHOOK_URL_MAX_LEN));
         assert!(validate_webhook_url_shape(&overlong).is_err());
     }
 
-    /// User Story: US-WEP-001 (security baseline — IP-literal endpoints).
-    /// Covers: private IP literals rejected without DNS, public literals
-    /// pass. Runs without a network: the literal branch never resolves.
+    /// US-WEP-001 — private IP literals rejected without DNS (runs without a network)
     #[tokio::test]
     async fn validate_public_endpoint_judges_ip_literals_without_dns() {
         assert!(
@@ -1028,13 +975,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-WEP-002 (category filtering — catalog membership).
-    /// Covers: empty list, unknown values, dedup.
-    ///
-    /// WHY: the fan-out query filters on these exact strings; an unknown
-    /// value accepted here would create a subscription that matches nothing
-    /// while appearing configured, and a missed dedup would inflate the
-    /// overlap query.
+    /// US-WEP-002 — the fan-out query filters on these exact strings: an unknown value accepted
+    /// here would create a subscription that matches nothing while appearing configured.
     #[test]
     fn parse_categories_validates_and_dedups() {
         assert!(parse_categories(&[]).is_err());
@@ -1053,14 +995,8 @@ mod tests {
         assert_eq!(all.len(), 3);
     }
 
-    /// User Story: US-WEP-002 (integration contract — event catalog).
-    /// Covers: every event type round-trips its wire name and maps to the
-    /// right category.
-    ///
-    /// WHY: the wire names are the integration contract (docs-web publishes
-    /// them verbatim) and the DB CHECK constraint accepts exactly these
-    /// nine strings; a rename here would strand stored rows and consumer
-    /// switches while the stringly-typed columns keep compiling.
+    /// US-WEP-002 — wire names are the published integration contract and the DB CHECK accepts
+    /// exactly these nine strings; changing one strands stored rows while stringly columns keep compiling.
     #[test]
     fn event_catalog_wire_names_and_categories_are_stable() {
         let expected: &[(&str, OutboundEventCategory)] = &[
@@ -1107,14 +1043,8 @@ mod tests {
         }
     }
 
-    /// User Story: US-WEP-001 (secret lifecycle — one-time reveal).
-    /// Covers: whsec_ prefix, base64url charset, 32-byte entropy body, and
-    /// secret_hint exposing only the last 4 characters.
-    ///
-    /// WHY: the hint is the only secret-derived value ever returned after
-    /// create/rotate; if it ever leaked more than the tail, the "shown once"
-    /// promise is broken. The charset/prefix pins the format consumers see
-    /// in the reveal page and docs.
+    /// US-WEP-001 — the hint is the only secret-derived value returned after create/rotate: it must
+    /// never leak more than the tail or the "shown once" promise breaks.
     #[test]
     fn generate_secret_shape_and_hint_never_leak_the_key() {
         let secret = generate_webhook_secret();

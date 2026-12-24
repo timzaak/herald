@@ -19,14 +19,10 @@ where
     }
 
     /// Scan and expire points that have passed their expiration date
-    ///
     /// This method finds all ledgers that have expired and marks them as expired,
     /// creates revocation records, and updates account balances accordingly.
-    ///
-    /// # Arguments
     /// * `batch_size` - Maximum number of ledgers to process in one batch
     ///
-    /// # Returns
     /// Summary of expiration operation
     pub async fn scan_and_expire_points(
         &self,

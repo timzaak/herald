@@ -8,14 +8,8 @@ import {
 } from '../provider-product-info'
 import { m } from '@/paraglide/messages'
 
-// Unit-level contracts for the four pure helpers exported from
-// provider-product-info.ts: the sole `unknown`-narrowing accessor
-// (readProviderProductInfo) and the three derived label/rules helpers.
-//
-// These are pure functions with no React, no MSW, no rendering — they are
-// high-value fast-feedback regression targets. We assert the CONTRACT
-// (defensive JSON narrowing, snake_case→camelCase mapping, label fallback,
-// period mapping, the one-time field-set rule) directly.
+// Unit contracts for provider-product-info.ts pure helpers: defensive JSON narrowing,
+// snake_case→camelCase mapping, label fallback, period mapping, one-time field rule.
 
 describe('readProviderProductInfo — defensive JSON narrowing', () => {
   it('returns {} for null', () => {
@@ -27,8 +21,7 @@ describe('readProviderProductInfo — defensive JSON narrowing', () => {
   })
 
   it('returns {} for an array input (typeof array === "object" but not a record)', () => {
-    // Arrays pass the `typeof === 'object'` guard, so the accessor walks known
-    // keys and finds none — every pick returns undefined, deep-equal to {}.
+    // Arrays pass the typeof 'object' guard; every pick finds nothing → deep-equal {}.
     expect(readProviderProductInfo([])).toEqual({})
   })
 
@@ -44,13 +37,8 @@ describe('readProviderProductInfo — defensive JSON narrowing', () => {
       priceMetadata: { interval: 'month' },
     })
 
-    // The accessor reads ONLY the documented backend JSONB keys. Four of those
-    // keys (`name`, `description`, `price`, `currency`) are spelled identically
-    // in camelCase and snake_case, so a well-formed camelCase object surfaces
-    // those four verbatim. The other four backend keys are snake_case-only
-    // (`billing_type`, `billing_period`, `product_metadata`, `price_metadata`),
-    // so the camelCase variants on this object are NOT read and come back
-    // undefined → the returned object deep-equals the four shared keys only.
+    // Only backend snake_case JSONB keys are read; camelCase-only variants of the
+    // snake_case-only keys are NOT read and come back undefined.
     expect(info).toEqual({
       name: 'Pro',
       description: 'd',
@@ -88,8 +76,7 @@ describe('readProviderProductInfo — defensive JSON narrowing', () => {
   })
 
   it('maps each snake_case JSONB key to its camelCase TS field individually', () => {
-    // Pin each mapping independently so a regression on a single key surfaces
-    // a precise failure (rather than only a whole-object deep-equal).
+    // Pin each mapping independently so a single-key regression fails precisely.
     const info = readProviderProductInfo({
       product_metadata: { a: 1 },
       price_metadata: { b: 2 },
@@ -115,26 +102,21 @@ describe('readProviderProductInfo — defensive JSON narrowing', () => {
   })
 
   it('treats a malformed metadata value defensively (returns it as-is, no throw)', () => {
-    // passes the value through unchanged (the `as T` cast is the ONLY
-    // coercion). A non-object `product_metadata` is therefore returned
-    // verbatim — the accessor does NOT validate/transform nested shapes, it
-    // only narrows the top-level envelope. This is defensive in the sense
-    // that it never throws; downstream consumers must tolerate the raw value.
+    // The as-T cast is the only coercion: nested shapes are returned verbatim,
+    // never validated — downstream consumers must tolerate raw values.
     const asString = readProviderProductInfo({ product_metadata: 'not-an-object' })
     expect(asString.productMetadata).toBe('not-an-object')
 
     const asNumber = readProviderProductInfo({ product_metadata: 7 })
     expect(asNumber.productMetadata).toBe(7)
 
-    // And a null metadata collapses to undefined (treated as an absent field),
-    // so the returned object deep-equals {}.
+    // Null metadata collapses to undefined → deep-equal {}.
     const asNull = readProviderProductInfo({ product_metadata: null })
     expect(asNull).toEqual({})
   })
 
   it('treats null values on known keys as absent (collapsed to undefined)', () => {
-    // `pick` maps `null` → `undefined`, so explicit-null fields are dropped
-    // from the deep-equal snapshot rather than preserved as `null`.
+    // pick maps null → undefined, so explicit-null fields drop out of the deep-equal.
     const info = readProviderProductInfo({
       name: null,
       billing_type: null,
@@ -181,10 +163,7 @@ describe('primaryProductLabel', () => {
   )
 
   it('treats an empty-string name as present (no fallback); the page composes `|| placeholder`', () => {
-    // (`name ?? externalProductId ?? ''`), so an empty-string name is NOT
-    // nullish and does not fall back here. The page renders the i18n placeholder
-    // via `primaryProductLabel(...) || m['billing.product_name_empty']()`,
-    // so empty-string still surfaces as the placeholder at the page layer.
+    // Empty-string name is not nullish and does not fall back; the page renders the placeholder itself.
     expect(primaryProductLabel('', 'prod_1')).toBe('')
   })
 
@@ -207,9 +186,7 @@ describe('isOneTimeMapping', () => {
 })
 
 describe('isNonRenewingMapping', () => {
-  // Symmetric to `isOneTimeMapping`: the two decision points are disjoint —
-  // one_time and non_renewing are each exclusive. non_renewing shares the
-  // but differs in showing serviceDurationDays instead of validityDays
+  // Disjoint from isOneTimeMapping: each billing type is exclusive.
   it('returns true only for non_renewing', () => {
     expect(isNonRenewingMapping('non_renewing')).toBe(true)
   })

@@ -15,7 +15,6 @@ use crate::points::{
 };
 
 /// Row-level locator for pre-grant reclaim.
-///
 /// `points_credit_ledger` itself carries no `schedule_id`/`period_number`
 /// columns — the business idempotency key `(schedule_id, period_number)` lives
 /// only in `points_grant_records`. So reclaim must resolve to the unique
@@ -40,7 +39,6 @@ pub enum ReclaimLocator {
 }
 
 /// Request for a single provider-refund topup revocation.
-///
 /// The idempotency unit is the provider refund id (`refund_id`), not the
 /// webhook event id: the same refund re-pushed under a different event id
 /// must not revoke twice. `refund_amount` is that single refund's own amount
@@ -143,13 +141,11 @@ pub enum LedgerUpdate {
 
 /// Delta applied to a wallet row's lifetime analytics columns by the single
 /// writer `apply_wallet_delta_in_tx`.
-///
 /// The 5 per-type balance delta fields are gone
 /// (the underlying `points_wallets` balance columns were physically dropped;
 /// available balance is now a derived SUM over `points_credit_ledger`).
 /// Only the 4 monotonic lifetime analytics columns remain Stored, so this
 /// delta only describes how to advance them.
-///
 /// `total_*_granted` and `total_consumed` are monotonic lifetime totals —
 /// grant/consume writers add positive deltas; revocation/refund writers leave
 /// them unchanged (revocation does not "un-consume" or "un-grant", it only
@@ -197,20 +193,17 @@ pub type AvailableBalancesWithExpiry = (
 /// Repository for points operations
 #[cfg_attr(test, mockall::automock)]
 pub trait PointsRepository: Send + Sync {
-    /// Find points wallet by user ID
     fn find_by_user_id(
         &self,
         realm_id: &str,
         user_id: Uuid,
     ) -> impl Future<Output = Result<Option<PointsWallet>, CoreError>> + Send;
 
-    /// Find points wallet by ID
     fn find_by_id(
         &self,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<PointsWallet>, CoreError>> + Send;
 
-    /// Create a new points wallet
     fn create_wallet(
         &self,
         account: PointsWallet,
@@ -225,21 +218,17 @@ pub trait PointsRepository: Send + Sync {
         status: crate::points::entities::WalletStatus,
     ) -> impl Future<Output = Result<Option<PointsWallet>, CoreError>> + Send;
 
-    /// Create a points transaction
     fn create_transaction(
         &self,
         transaction: PointsTransaction,
     ) -> impl Future<Output = Result<PointsTransaction, CoreError>> + Send;
 
-    /// Find transactions with filters
     fn find_transactions(
         &self,
         realm_id: &str,
         filters: TransactionFilters,
     ) -> impl Future<Output = Result<Paginated<PointsTransaction>, CoreError>> + Send;
 
-    /// Find expired recharge transactions for a user
-    ///
     /// Returns all recharge transactions that have expired (expires_at < NOW())
     /// and have not yet been processed for expiration.
     fn find_expired_recharge_transactions(
@@ -248,7 +237,6 @@ pub trait PointsRepository: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = Result<Vec<PointsTransaction>, CoreError>> + Send;
 
-    /// Find a single transaction by ID
     fn find_transaction_by_id(
         &self,
         realm_id: &str,
@@ -275,7 +263,6 @@ pub trait PointsRepository: Send + Sync {
         transaction_id: Uuid,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Find transaction by external reference ID (for idempotency check)
     /// DEPRECATED: Use check_idempotency_key instead
     fn find_transaction_by_ref(
         &self,
@@ -284,7 +271,6 @@ pub trait PointsRepository: Send + Sync {
         external_ref_id: &str,
     ) -> impl Future<Output = Result<Option<PointsTransaction>, CoreError>> + Send;
 
-    /// List accounts with filters
     fn list_wallets(
         &self,
         realm_id: &str,
@@ -298,13 +284,11 @@ pub trait PointsRepository: Send + Sync {
         filters: &WalletFilters,
     ) -> impl Future<Output = Result<u64, CoreError>> + Send;
 
-    /// Create a new credit ledger entry
     fn create_ledger(
         &self,
         ledger: PointsCreditLedger,
     ) -> impl Future<Output = Result<PointsCreditLedger, CoreError>> + Send;
 
-    /// Find ledgers by user ID with filters
     fn find_ledgers_by_user_id(
         &self,
         realm_id: &str,
@@ -312,20 +296,17 @@ pub trait PointsRepository: Send + Sync {
         filters: LedgerFilters,
     ) -> impl Future<Output = Result<Paginated<PointsCreditLedger>, CoreError>> + Send;
 
-    /// Find a single ledger by ID
     fn find_ledger_by_id(
         &self,
         ledger_id: Uuid,
     ) -> impl Future<Output = Result<Option<PointsCreditLedger>, CoreError>> + Send;
 
-    /// Find a single ledger by source_id (e.g., payment_attempt_id for idempotency checks)
     fn find_ledger_by_source_id(
         &self,
         realm_id: &str,
         source_id: &str,
     ) -> impl Future<Output = Result<Option<PointsCreditLedger>, CoreError>> + Send;
 
-    /// Find consumption allocations for ALL transactions sharing a consume
     /// `correlation_id`. Used by the SDK consume response
     /// to surface the ledger-level truth source of a multi-bucket consume without
     /// re-deducting. Legacy single-pool rows (NULL correlation_id) are excluded.
@@ -337,20 +318,17 @@ pub trait PointsRepository: Send + Sync {
         correlation_id: &str,
     ) -> impl Future<Output = Result<Vec<ConsumptionAllocationView>, CoreError>> + Send;
 
-    /// Create a revocation record
     fn create_revocation_record(
         &self,
         record: PointsRevocationRecord,
     ) -> impl Future<Output = Result<PointsRevocationRecord, CoreError>> + Send;
 
-    /// Find expired ledgers for cleanup
     fn find_expired_ledgers(
         &self,
         expiration_time: chrono::DateTime<chrono::Utc>,
         limit: usize,
     ) -> impl Future<Output = Result<Vec<PointsCreditLedger>, CoreError>> + Send;
 
-    /// Find active grant schedules due for granting
     fn find_due_grant_schedules(
         &self,
         before: chrono::DateTime<chrono::Utc>,
@@ -390,7 +368,6 @@ pub trait PointsRepository: Send + Sync {
         idempotency_key: Option<String>,
     ) -> impl Future<Output = Result<RevokePointsOutput, CoreError>> + Send;
 
-    /// Revoke all remaining points from a specific ledger identified by source_id.
     /// Unlike `revoke_points_by_credit_type_atomic`, this only targets the single
     /// ledger whose `source_id` matches, avoiding over-broad revocation.
     fn revoke_points_by_source_id_atomic(
@@ -415,7 +392,6 @@ pub trait PointsRepository: Send + Sync {
         refund_id: &str,
     ) -> impl Future<Output = Result<RevokePointsOutput, CoreError>> + Send;
 
-    /// Revoke topup points for a single provider refund, atomically binding
     /// the refund's persistent dedup row, the cumulative-refund gate decision
     /// and the per-grant proportional revocation in one transaction.
     /// Returns the dedup/gate outcome so the caller can gate role revocation.
@@ -469,7 +445,6 @@ pub trait PointsRepository: Send + Sync {
     /// expires_at>now)` grouped by `credit_type`. Same source as consumption
     /// selection — "seen balance == spendable balance". Replaces reading
     /// `points_wallets` Stored balance columns for available-balance semantics.
-    ///
     /// `bucket_ids` semantics: empty slice ⟺ aggregate across ALL the user's
     /// buckets (for `get_balance`'s user-total view); non-empty ⟺ restrict to
     /// the listed buckets (for per-bucket grant responses). The infra impl
@@ -598,7 +573,6 @@ pub trait PointsRepository: Send + Sync {
     ) -> impl Future<Output = Result<usize, CoreError>> + Send;
 
     /// Locate active quota entitlements for the consume / balance read path.
-    ///
     /// Maps to `status = 'active' AND effective_from <= now
     /// AND (effective_until IS NULL OR effective_until > now)` scoped by
     /// `(realm_id, user_id, credit_type)`. When `bucket_id` is `Some`, the
@@ -639,7 +613,6 @@ pub trait PointsRepository: Send + Sync {
         entitlement: PointsQuotaEntitlement,
     ) -> impl Future<Output = Result<PointsQuotaEntitlement, CoreError>> + Send;
 
-    /// Revoke the active quota entitlement identified by
     /// `(realm_id, user_id, bucket_id, credit_type, source_id)`. Sets
     /// `status = 'revoked'` and `effective_until = revoke_at`; already-consumed
     /// usage is NOT reverse-adjusted (it ages out via window slide).
@@ -667,15 +640,12 @@ pub trait PointsRepository: Send + Sync {
         batch_size: usize,
     ) -> impl Future<Output = Result<usize, CoreError>> + Send;
 
-    /// Execute a multi-rule distribution event atomically and idempotently.
-    ///
     /// First execution is all-or-nothing: fixed points, quota entitlements and
     /// the first-period schedule of every matched rule, plus the
     /// `points_distribution_events` completion record, all commit in one
     /// transaction; any failure rolls the whole thing back. A completed event —
     /// including a zero-rule event — is finalized with `result_count` and
     /// `completed_at`.
-    ///
     /// Replay: when the `(realm, user, trigger, event_key)` row already exists
     /// as `completed`, the executor locks it, reconstructs the FIRST-run result
     /// set by querying ledger / quota entitlement / schedule rows by
@@ -684,7 +654,6 @@ pub trait PointsRepository: Send + Sync {
     /// returns the reconstructed results WITHOUT reading the current
     /// rule / bucket config. Concurrent callers are serialized by the unique
     /// constraint.
-    ///
     /// Attribution: every result row this executor creates carries BOTH
     /// `distribution_event_id` and `distribution_rule_id` (non-null). Direct
     /// writes (admin/sdk grant, demo/test-only internal quota) bypass this
@@ -695,7 +664,6 @@ pub trait PointsRepository: Send + Sync {
         selection: DistributionRuleSelection,
     ) -> impl Future<Output = Result<Vec<DistributionGrantResult>, CoreError>> + Send;
 
-    /// Revoke every rule-attributed fixed/quota result produced for a business
     /// source, across all target buckets. The original event/rule attribution
     /// is the only locator; current rule configuration is never consulted.
     fn revoke_distribution_source_atomic(

@@ -1,17 +1,7 @@
 // OAuth resource-server authentication + scope preflight for /mcp/{realmId}.
-//
-// Transport form: `Authorization: Bearer <opaque MCP user token>` only. A
-// Bearer credential is never interpreted as a Client API Key (that path is
-// gone), and browser credentials are rejected by the audience gate inside
-// `authenticate_bearer_for` — the MCP face requires the exact canonical
-// resource URI and a current token generation.
-//
-// Pipeline (backend.md §9.4): realm/canonical resolution → OAuth Bearer
-// verification → per-user rate limit → (POST) bounded body buffering →
-// strict JSON-RPC preflight → restore the same body and inject
-// Identity/Context/ScopePreflight → rmcp. Failures before rmcp render as
-// RFC 9728-aware challenges (WWW-Authenticate with resource_metadata) so
-// compliant agent clients can bootstrap the browser authorization flow.
+// Bearer MCP-user-token only (browser credentials rejected by the audience gate in
+// `authenticate_bearer_for`). Pre-rmcp failures render RFC 9728-aware WWW-Authenticate
+// challenges so agent clients can bootstrap the browser authorization flow.
 
 use axum::{
     body::Body,
@@ -34,26 +24,17 @@ use serde_json::json;
 use std::collections::HashSet;
 use tracing::{info, warn};
 
-/// Per-user quota: 60 requests / 60s. Read-only, agent-paced traffic —
-/// comfortably above interactive use, far below abuse throughput. The key is
-/// the authenticated user id scoped to the realm, so quotas never leak
-/// across users or realms. Enforced in dev/test so scenario suites exercise
-/// the real path.
+/// Key is the authenticated user scoped to the realm, so quotas never leak across
+/// users/realms; enforced in dev/test so scenario suites exercise the real path.
 pub const MCP_RATE_LIMIT: RateLimitConfig = RateLimitConfig {
     max_requests: 60,
     window_secs: 60,
     enforce_in_dev: true,
 };
 
-/// Per-IP cap enforced BEFORE authentication. The transport's
-/// pre-auth path does two DB reads per request (realm lookup + canonical
-/// origin resolution) — the same cost rationale the sibling OAuth endpoints
-/// cite for their per-IP caps. 120/60s = 2× the per-user quota, so a single
-/// user behind a shared egress IP is never throttled by this layer while
-/// unsourced credential-stuffing still gets bounded. Not enforced in dev:
-/// oneshot test requests share one (empty) IP key through the common test
-/// Redis, and the per-user quota above already exercises the real limit
-/// machinery.
+/// Per-IP, pre-auth: the pre-auth path costs two DB reads per request. 120/60s = 2× the per-user
+/// quota so a single user behind a shared egress IP is never throttled while credential stuffing
+/// is bounded. Not enforced in dev: oneshot test requests share one (empty) IP key.
 pub const MCP_TRANSPORT_IP_RATE_LIMIT: RateLimitConfig = RateLimitConfig {
     max_requests: 120,
     window_secs: 60,
@@ -63,10 +44,8 @@ pub const MCP_TRANSPORT_IP_RATE_LIMIT: RateLimitConfig = RateLimitConfig {
 /// JSON-RPC POST body buffer ceiling, unified with rmcp's own limit.
 const MCP_MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// Marker inserted for an authenticated `tools/call` whose scope preflight
-/// already passed. The matching tool handler re-checks tool-name equality —
-/// a missing or drifted marker is an internal contract error (zero reads),
-/// never a silent downgrade to a tool-level message.
+/// Marker for an authenticated `tools/call` whose scope preflight passed; the handler re-checks
+/// tool-name equality — a missing/drifted marker is an internal contract error, never a silent downgrade.
 #[derive(Debug, Clone)]
 pub struct ScopePreflight {
     pub tool: &'static str,
@@ -78,17 +57,14 @@ enum PreflightError {
     Malformed,
     /// JSON-RPC batch array: rejected whole, nothing dispatched.
     Batch,
-    /// Duplicate object keys anywhere in the envelope (outside/rmcp
-    /// interpretation drift).
+    /// Duplicate object keys anywhere (serde Value would silently collapse them).
     DuplicateKeys,
-    /// A known self tool called without its required scope. Carries the
-    /// required scope wire token.
+    /// Known self tool called without its required scope.
     InsufficientScope(&'static str),
 }
 
-/// The four self-face tools and their required scopes. Admin tools and any
-/// unknown name require no transport-level scope (their gate is the
-/// tool-layer RBAC check / rmcp's unknown-tool error).
+/// Admin tools and unknown names require no transport-level scope — their gate is the
+/// tool-layer RBAC check / rmcp's unknown-tool error.
 fn required_scope_for_tool(name: &str) -> Option<(&'static str, CredentialScope)> {
     match name {
         "get_my_profile" => Some(("get_my_profile", CredentialScope::McpProfileRead)),
@@ -105,9 +81,7 @@ fn required_scope_for_tool(name: &str) -> Option<(&'static str, CredentialScope)
     }
 }
 
-/// Extract the realm path segment from `/mcp/{realmId}`. Anything else (no
-/// realm, empty, multi-segment) is not this endpoint's shape — the router
-/// already rejects most of these; the middleware re-checks defensively.
+/// Anything else is not this endpoint's shape — the router rejects most; the middleware re-checks defensively.
 fn realm_from_path(path: &str) -> Option<&str> {
     let rest = path.strip_prefix("/mcp/")?;
     if rest.is_empty() || rest.contains('/') {
@@ -116,12 +90,9 @@ fn realm_from_path(path: &str) -> Option<&str> {
     Some(rest)
 }
 
-/// Per-request DNS-rebinding gate for the transport, replacing rmcp's static
-/// allowed-hosts list (which cannot track custom domains enabled at
-/// runtime): the request Host must be the realm's canonical origin host —
-/// the same `realm_public_url_parts` result the audience binding uses — or
-/// a loopback literal for dev/test. The Host never feeds the audience; this
-/// only stops rebound or foreign hosts from reaching the protocol layer.
+/// Per-request DNS-rebinding gate replacing rmcp's static allowed-hosts (which cannot track
+/// runtime custom domains): the request Host must equal the realm's canonical origin host —
+/// the same origin the audience binding uses — or a loopback literal. The Host never feeds the audience.
 fn host_is_acceptable(host_header: &str, canonical_origin: &str) -> bool {
     let Ok(authority) = axum::http::uri::Authority::try_from(host_header.trim()) else {
         return false;
@@ -130,10 +101,8 @@ fn host_is_acceptable(host_header: &str, canonical_origin: &str) -> bool {
     if request_host == "localhost" {
         return true;
     }
-    // `Authority::host()` keeps the brackets on IPv6 literals while
-    // `IpAddr::from_str` rejects them — unbracket only for the parse; the
-    // origin comparison below stays bracketed on both sides (url's
-    // `host_str()` keeps brackets too).
+    // `Authority::host()` keeps brackets on IPv6 literals while `IpAddr::from_str` rejects them —
+    // unbracket only for the parse; the origin comparison stays bracketed on both sides.
     let ip_literal = request_host
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
@@ -172,10 +141,8 @@ fn challenge_body(error: &str, description: &str) -> Body {
     )
 }
 
-/// Assemble a challenge response; the WWW-Authenticate value embeds the
-/// configured origin, which an operator could set to a non-ASCII string —
-/// answering 500 beats panicking the connection on every unauthenticated
-/// request, so the header value is validated instead of expected.
+/// The WWW-Authenticate value embeds the configured origin, which an operator could set
+/// non-ASCII — answering 500 beats panicking the connection on every unauthenticated request.
 fn challenge_response(
     status: StatusCode,
     challenge: String,
@@ -197,9 +164,8 @@ fn challenge_response(
     }
 }
 
-/// 401 with the RFC 9728 bootstrap challenge. A missing token on the initial
-/// connection also hints the minimal scope so the client can request the
-/// smallest useful authorization.
+/// 401 with the RFC 9728 bootstrap challenge; a missing token also hints the minimal scope
+/// so the client can request the smallest useful authorization.
 fn unauthorized_challenge(resource_metadata: &str, token_was_present: bool) -> Response {
     let (error, description, scope_hint) = if token_was_present {
         (
@@ -223,8 +189,7 @@ fn unauthorized_challenge(resource_metadata: &str, token_was_present: bool) -> R
     )
 }
 
-/// 403 with the RFC 6750 insufficient_scope challenge: the client must
-/// re-authorize with the named scope; no data has been read.
+/// 403 insufficient_scope challenge: the client must re-authorize with the named scope; no data has been read.
 fn insufficient_scope_challenge(resource_metadata: &str, required_scope: &str) -> Response {
     let challenge = bearer_challenge(
         resource_metadata,
@@ -252,10 +217,8 @@ pub async fn mcp_oauth_auth_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    // Per-IP cap BEFORE any DB work — the pre-auth path costs two
-    // reads (realm lookup + canonical origin) and must not be probed at
-    // scale. Extracted via the shared ClientIp resolver so trusted-proxy
-    // handling matches every other endpoint.
+    // Per-IP cap BEFORE any DB work: the pre-auth path costs two reads and must not be probed
+    // at scale. Shared ClientIp resolver so trusted-proxy handling matches every other endpoint.
     let (mut parts, body) = req.into_parts();
     let ClientIp(ip) = ClientIp::from_request_parts(&mut parts, &state)
         .await
@@ -269,11 +232,8 @@ pub async fn mcp_oauth_auth_middleware(
     )
     .await
     {
-        // Only a genuine limit rejection becomes a 429; an infrastructure
-        // failure (e.g. Redis down maps to ApiError::internal) keeps its
-        // real status — same semantics as the per-user block below and
-        // every `rate_limit_hit(...)?` call site, so monitoring does not
-        // read an outage as throttling.
+        // Only a genuine limit rejection becomes a 429; an infrastructure failure keeps its
+        // real status so monitoring does not read an outage as throttling.
         if e.status() == StatusCode::TOO_MANY_REQUESTS {
             warn!(ip = %ip, error = %e, "MCP transport per-IP rate limit exceeded");
             return plain_json_error(
@@ -295,10 +255,8 @@ pub async fn mcp_oauth_auth_middleware(
     };
     let realm_id = realm_id.to_string();
 
-    // Unknown realm: 404 before any challenge, so an agent never bootstraps
-    // an authorization flow against a nonexistent tenant. An infrastructure
-    // failure is NOT a missing realm — collapsing the two would tell
-    // RFC 9728 clients the tenant permanently does not exist.
+    // 404 before any challenge, so an agent never bootstraps authorization against a nonexistent
+    // tenant; an infrastructure failure is NOT a missing realm (that would read as permanent).
     match realm_exists(&state.pool, &realm_id).await {
         Ok(true) => {}
         Ok(false) => {
@@ -329,9 +287,8 @@ pub async fn mcp_oauth_auth_middleware(
     let canonical = mcp_resource_uri(&origin, &realm_id);
     let prm = mcp_prm_uri(&origin, &realm_id);
 
-    // Host gate (see host_is_acceptable): the transport's static list cannot
-    // follow custom domains enabled at runtime, so the check lives here with
-    // the same live canonical the audience uses.
+    // Host gate: rmcp's static list cannot follow runtime custom domains, so the check
+    // lives here with the same live canonical the audience uses.
     let request_host = req
         .headers()
         .get(header::HOST)
@@ -346,8 +303,7 @@ pub async fn mcp_oauth_auth_middleware(
         );
     }
 
-    // OAuth Bearer verification against the MCP face. The token was never an
-    // API key; a Bearer missing entirely is the bootstrap case.
+    // OAuth Bearer verification; a Bearer missing entirely is the bootstrap case.
     let token_was_present = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -367,8 +323,6 @@ pub async fn mcp_oauth_auth_middleware(
         }
     };
 
-    // Per-user rate limit after successful auth (quota key is the
-    // authenticated user, scoped to the realm).
     if let Err(e) = rate_limit(
         &state,
         format!("rl:mcp:{realm_id}:{}", identity.user_id()),
@@ -388,8 +342,7 @@ pub async fn mcp_oauth_auth_middleware(
     req.extensions_mut().insert(identity);
     req.extensions_mut().insert(credential_context.clone());
 
-    // POST carries the JSON-RPC envelope: buffer it (bounded), run the
-    // strict preflight, then hand the SAME bytes to rmcp.
+    // POST carries the JSON-RPC envelope: buffer it (bounded), preflight, then hand the SAME bytes to rmcp.
     if req.method() == axum::http::Method::POST {
         let (mut parts, body) = req.into_parts();
         let bytes = match axum::body::to_bytes(body, MCP_MAX_BODY_BYTES).await {
@@ -410,8 +363,6 @@ pub async fn mcp_oauth_auth_middleware(
                 }
             }
             Err(PreflightError::InsufficientScope(required_scope)) => {
-                // Rejected before any business read — the client can only
-                // proceed by re-authorizing with the scope.
                 return insufficient_scope_challenge(&prm, required_scope);
             }
             Err(PreflightError::Batch) => {
@@ -444,18 +395,9 @@ pub async fn mcp_oauth_auth_middleware(
     next.run(req).await
 }
 
-/// Strict JSON-RPC envelope preflight (POST bodies only).
-///
-/// * the body must parse as one JSON object (arrays = batch, rejected whole;
-///   scalars = malformed);
-/// * no object anywhere in the envelope may carry duplicate keys — serde's
-///   `Value` would silently collapse them, creating an interpretation gap
-///   between this preflight and rmcp's typed parse;
-/// * for `method == "tools/call"` with a known self tool name, the required
-///   scope must already be on the credential, else `InsufficientScope`
-///   (rendered as the 403 challenge by the caller, before any read);
-/// * malformed `method`/`params` shapes are NOT judged here — rmcp's own
-///   invalid-params error is the response contract for those.
+/// Strict JSON-RPC POST preflight: one object only (batch rejected whole), no duplicate keys
+/// anywhere (serde Value would silently collapse them — an interpretation gap vs rmcp's parse),
+/// and self-tool scope must already be on the credential. Malformed method/params shapes are rmcp's contract.
 fn preflight(
     body: &[u8],
     scopes: &HashSet<CredentialScope>,
@@ -469,9 +411,8 @@ fn preflight(
         });
     };
 
-    // The JSON is syntactically valid at this point, so any strict-scan
-    // failure is a duplicate key (serde's `Value` above already collapsed
-    // it — the scan reads the raw bytes to catch what it hid).
+    // Syntactically valid here, so any strict-scan failure is a duplicate key the Value above
+    // already collapsed — the scan reads the raw bytes to catch what it hid.
     strict_no_duplicate_keys(body)?;
 
     if object.get("method").and_then(|m| m.as_str()) != Some("tools/call") {
@@ -495,8 +436,7 @@ fn preflight(
     }
 }
 
-/// Walk the raw JSON with a custom visitor so duplicate keys surface as
-/// errors before serde's `Value` collapses them.
+/// Walks the raw JSON with a strict visitor so duplicate keys surface before serde's Value collapses them.
 fn strict_no_duplicate_keys(body: &[u8]) -> Result<(), PreflightError> {
     let mut deserializer = serde_json::Deserializer::from_slice(body);
     deserializer
@@ -506,9 +446,8 @@ fn strict_no_duplicate_keys(body: &[u8]) -> Result<(), PreflightError> {
     Ok(())
 }
 
-/// Recursing stand-in for `serde::de::IgnoredAny`: nested values must go
-/// through the same strict visitor, or duplicate keys one level down (e.g.
-/// inside `params`) would be consumed unseen.
+/// Recursing stand-in for `IgnoredAny`: nested values must go through the same strict visitor,
+/// or duplicate keys one level down (e.g. inside `params`) would be consumed unseen.
 #[derive(Debug)]
 struct StrictJson;
 
@@ -599,9 +538,7 @@ mod tests {
         list.iter().copied().collect()
     }
 
-    // WHY: a scope-less call reaching the tool layer would turn the
-    // challenge contract into a 200 tool message — the exact regression the
-    // transport-side preflight exists to prevent.
+    // A scope-less call reaching the tool layer would turn the challenge contract into a 200 tool message.
     #[test]
     fn preflight_rejects_self_tool_without_scope() {
         let body = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_my_profile","arguments":{}}}"#;
@@ -621,9 +558,7 @@ mod tests {
         assert_eq!(marker.tool, "list_my_subscriptions");
     }
 
-    // WHY: admin tools gate on tool-layer RBAC, not transport scope — a
-    // scope-less-but-authenticated caller must reach the tool to get the
-    // agent-readable permission guidance.
+    // Admin tools gate on tool-layer RBAC: a scope-less caller must reach the tool for agent-readable guidance.
     #[test]
     fn preflight_leaves_admin_tools_and_discovery_alone() {
         let admin = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query_users","arguments":{}}}"#;
@@ -636,8 +571,7 @@ mod tests {
         assert!(preflight(tools_list, &scopes(&[])).unwrap().is_none());
     }
 
-    // WHY: a batch run partially server-side would execute some calls before
-    // failing the rest — the whole batch is refused before dispatch.
+    // A partially-executed batch would run some calls before failing the rest; refused whole before dispatch.
     #[test]
     fn preflight_rejects_batches_whole() {
         let body = br#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"ping"}]"#;
@@ -647,9 +581,7 @@ mod tests {
         ));
     }
 
-    // WHY: duplicate keys parse differently for this preflight (serde Value
-    // collapses to the last) and for rmcp's typed parse — rejecting them raw
-    // closes the interpretation gap.
+    // serde Value collapses duplicate keys to the last; rejecting raw closes the interpretation gap vs rmcp's parse.
     #[test]
     fn preflight_rejects_duplicate_keys_at_envelope_and_params_level() {
         let envelope = br#"{"jsonrpc":"2.0","jsonrpc":"2.0","id":1,"method":"ping"}"#;
@@ -680,9 +612,7 @@ mod tests {
         }
     }
 
-    // WHY: a malformed method/params shape is rmcp's contract (invalid
-    // params), not this preflight's — string method + non-object params must
-    // pass through untouched.
+    // Malformed method/params is rmcp's contract (invalid params); must pass through untouched.
     #[test]
     fn preflight_passes_malformed_params_to_rmcp() {
         let body = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":"not-an-object"}"#;
@@ -692,9 +622,7 @@ mod tests {
         assert!(preflight(no_method, &scopes(&[])).unwrap().is_none());
     }
 
-    // WHY: tools/call on an unknown tool name must surface rmcp's
-    // unknown-tool error, not a scope challenge for a name outside the
-    // fixed table.
+    // Unknown tool names must surface rmcp's unknown-tool error, not a scope challenge.
     #[test]
     fn preflight_ignores_unknown_tool_names() {
         let body = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"future_tool","arguments":{}}}"#;
@@ -709,8 +637,7 @@ mod tests {
         assert_eq!(realm_from_path("/other/acme"), None);
     }
 
-    // WHY: the WWW-Authenticate header is the contract agent clients parse;
-    // its parameter order and quoting are pinned here.
+    // The WWW-Authenticate header is the contract agent clients parse; parameter order and quoting pinned.
     #[test]
     fn bearer_challenge_parameter_shape() {
         assert_eq!(
@@ -731,10 +658,7 @@ mod tests {
         );
     }
 
-    // WHY: custom domains are enabled at runtime, so the Host gate must
-    // accept the live canonical host (rmcp's static list cannot) while still
-    // rejecting rebound/foreign hosts — the DNS-rebinding protection the
-    // transport expects does not disappear with the static list.
+    // The Host gate must accept the live canonical host (rmcp's static list cannot) while still rejecting rebound hosts.
     #[test]
     fn host_gate_accepts_canonical_loopback_and_custom_domain() {
         let origin = "https://api.example.com";
@@ -753,13 +677,10 @@ mod tests {
     fn host_gate_rejects_foreign_and_rebound_hosts() {
         let origin = "https://api.example.com";
         assert!(!host_is_acceptable("evil.example.net", origin));
-        // Unbracketing for the loopback parse must not widen the gate: a
-        // bracketed non-loopback IPv6 literal is neither loopback nor the
-        // canonical host.
+        // Unbracketing for the loopback parse must not widen the gate: a bracketed non-loopback
+        // IPv6 literal is neither loopback nor the canonical host.
         assert!(!host_is_acceptable("[2001:db8::1]", origin));
-        // A loopback Host with a non-loopback canonical origin is dev/test
-        // traffic; a PUBLIC Host against a loopback canonical origin is the
-        // classic rebinding shape and must fail.
+        // A PUBLIC Host against a loopback canonical origin is the classic rebinding shape and must fail.
         assert!(!host_is_acceptable(
             "evil.example.net",
             "http://localhost:8080"

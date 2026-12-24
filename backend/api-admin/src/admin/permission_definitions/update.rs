@@ -15,7 +15,6 @@ use herald_api_base::application::http::state::AppState;
 use herald_core::domain::audit::{AuditAction, AuditResult};
 use herald_core::domain::authorization::PermissionService;
 
-/// Update permission
 #[utoipa::path(
     put,
     path = "/api/permission/define/{permissionDefinitionId}",
@@ -47,8 +46,6 @@ pub async fn update_permission(
     admin
         .require_permission(&state, "permissions", "manage")
         .await?;
-    // 从 name 中解析 resource 和 action
-    // 格式: "resource.action" (如 "users.manage")
     let parts: Vec<&str> = payload.name.split('.').collect();
     if parts.len() != 2 {
         super::record_permission_failure(
@@ -64,13 +61,12 @@ pub async fn update_permission(
             "Permission name must be in format 'resource.action' (e.g., 'users.manage')",
         ));
     }
-    // Exactly two dot-separated parts (the len()==2 guard above).
     let (Some(resource), Some(action)) = (parts.first().copied(), parts.get(1).copied()) else {
         unreachable!("len()==2 is enforced above")
     };
 
-    // Security: same wildcard guard as create (renaming an unassigned
-    // definition to All/* would otherwise reopen what create refuses).
+    // Same wildcard guard as create: renaming an unassigned definition to All/*
+    // would otherwise reopen what create refuses.
     if super::super::middleware::is_reserved_wildcard(resource, action) {
         super::record_permission_failure(
             &state,
@@ -112,10 +108,8 @@ pub async fn update_permission(
         ));
     }
 
-    // Security: same sensitive-name guard as create — renaming a definition
-    // to `realm.manage` would otherwise recreate outside the admin realm
-    // exactly what create refuses (permissions.md §4.1: sensitive permission
-    // definitions are admin-realm-only).
+    // Same sensitive-name guard as create: renaming to `realm.manage` outside
+    // the admin realm would recreate what create refuses (permissions.md §4.1).
     if payload.name != permission.name
         && let Err(e) = super::super::middleware::validate_sensitive_permission_creation(
             &payload.name,
@@ -134,10 +128,8 @@ pub async fn update_permission(
         return Err(e);
     }
 
-    // resource/action are mirrored into role_policies (runtime authorization)
-    // and role_permissions (admin display), so changing them on an assigned
-    // permission would leave runtime grants and the admin UI out of sync.
-    // Mirror the delete path: refuse while the permission is referenced.
+    // resource/action are mirrored into role_policies (runtime) and
+    // role_permissions (display); refuse while referenced, mirroring delete.
     if (resource, action) != (permission.resource.as_str(), permission.action.as_str())
         && super::permission_in_use(
             &state,
@@ -221,8 +213,7 @@ pub async fn update_permission(
         }
     };
 
-    // Authorization caches are keyed by resource/action, so only a rename
-    // (not a description-only edit) requires dropping cached results.
+    // Caches are keyed by resource/action; only key-field changes need invalidation.
     if (row.resource.as_str(), row.action.as_str())
         != (permission.resource.as_str(), permission.action.as_str())
     {
@@ -232,8 +223,7 @@ pub async fn update_permission(
             .await;
     }
 
-    // Record audit event (mirrors role-definitions update; permissions.md
-    // [US-AU-005] requires permission-definition changes to be audited).
+    // permissions.md [US-AU-005]: permission-definition changes are audited.
     super::record_permission_audit(
         &state,
         &admin,

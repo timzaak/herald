@@ -1,21 +1,4 @@
-/**
- * Billing Subscription Demo Tests
- *
- * User Story:
- * - US-BI-006: View Subscription List
- *
- * 测试覆盖:
- * - US-BI-006 Scene 1: 验证订阅列表页面显示（列表或空状态） ✅
- * - US-BI-006 Scene 2: Filter subscriptions by status (commented out, pending subscription API)
- * - US-BI-006 Scene 3: View single subscription details (commented out, pending subscription API)
- *
- * User Stories: docs/user-stories/billing/subscription.md
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- * - Logs are saved to demo/test-results/console-logs/
- */
+// US-BI-006
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN } from '../helpers/auth'
@@ -24,7 +7,6 @@ import { ClientAppsPage } from '../pages/client-apps-page'
 import { SELECTORS } from '../selectors'
 
 test.describe('[Billing Admin] Subscription View Demo Tests', () => {
-  // Verify test environment before each test
   test.beforeEach(async ({ page }) => {
     await verifyTestEnvironment(page, {
       requiredRealms: [DEMO_ADMIN.realmId],
@@ -32,17 +14,13 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
     })
   })
 
-  // Single test.afterEach for cleanup
   test.afterEach(async ({ page, demoLogger, testStartTime }) => {
-    // ⚠️ MANDATORY: 清理测试数据
     await cleanupTestData(page, DEMO_ADMIN.realmId, {
       keepUsers: [DEMO_ADMIN.email],
       timestamp: testStartTime,
     })
     demoLogger.testCode.log('[Test] ✓ Test data cleaned up')
   })
-
-  // User Story US-BI-006: View Subscription List
 
   test.describe('US-BI-006: View Subscription List', () => {
     test('should view subscription page (no subscription)', async ({
@@ -81,8 +59,7 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
       })
 
       await test.step('Then: 验证页面显示订阅列表或无订阅空状态', async () => {
-        // US-BI-006 Scene 1: the seeded data may or may not include
-        // subscriptions, so either the table or the empty state passes.
+        // Seeded data may or may not include subscriptions, so either the table or the empty state passes.
         const subscriptionList = page.locator(SELECTORS.adminSubscriptionList.table)
         const emptyState = page.locator(SELECTORS.adminSubscriptionList.emptyState)
         await expect(subscriptionList.or(emptyState)).toBeVisible()
@@ -90,59 +67,11 @@ test.describe('[Billing Admin] Subscription View Demo Tests', () => {
       })
     })
 
-    // Note: For the following tests, we would need:
-    // 1. A way to create subscriptions via API (not database)
-    // 2. Or a backend endpoint specifically for testing
-    // For now, these tests are skipped as they require subscription data
-
-    /*
-    test('should view subscription details', async ({
-      page,
-      loginPage,
-      demoLogger,
-      testStartTime,
-    }) => {
-      // TODO: Implement when subscription creation API is available
-      // or when backend provides test-only subscription creation endpoint
-    })
-
-    test('should cancel subscription', async ({
-      page,
-      loginPage,
-      demoLogger,
-      testStartTime,
-    }) => {
-      // TODO: Implement when subscription creation API is available
-      // or when backend provides test-only subscription creation endpoint
-    })
-    */
+    // Skipped scenes below need a subscription-creation API (or test-only endpoint) that does not exist yet.
   })
 
-  // P2 场景: US-BI-006 场景 2 - Filter subscriptions by status
-  // NOTE: 功能未实现 - 需要订阅列表页面和筛选功能
+  // P2 TODO: US-BI-006 场景2 (按状态筛选) — 功能未实现，需订阅列表筛选功能。
 
-  /*
-  test('should filter subscriptions by status', async ({
-    page,
-    loginPage,
-    demoLogger,
-    testStartTime,
-  }) => {
-    // TODO: Implement when subscription creation API is available
-  })
-  */
+  // P2 TODO: US-BI-006 场景3 (查看订阅详情) — 功能未实现，需订阅详情页面。
 
-  // P2 场景: US-BI-006 场景 3 - View single subscription details
-  // NOTE: 功能未实现 - 需要订阅列表表格和详情页面
-
-  /*
-  test('should view single subscription details', async ({
-    page,
-    loginPage,
-    demoLogger,
-    testStartTime,
-  }) => {
-    // TODO: Implement when subscription creation API is available
-  })
-  */
 })

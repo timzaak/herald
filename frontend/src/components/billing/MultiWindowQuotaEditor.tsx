@@ -31,22 +31,14 @@ export interface QuotaWindowFieldError {
 }
 
 export interface MultiWindowQuotaEditorProps {
-  /** Controlled array of quota windows. */
   value: QuotaWindowInput[]
-  /** Emits the next full array on any edit / add / remove. */
   onChange: (value: QuotaWindowInput[]) => void
-  /** Disables all controls (inputs, select, add, delete). */
   disabled?: boolean
-  /** Drives only the impact-alert wording; no behavioral difference. */
   context: QuotaEditorContext
-  /** Base for `data-testid` attributes. Defaults to `quota-window`. */
   testIdPrefix?: string
   /**
-   * Optional per-row validation errors keyed by row index. Each entry may
-   * carry a `windowSeconds` and/or `limit` message; when present the
-   * corresponding input renders in an error state with an inline message.
-   * The editor itself stays page-agnostic — pages own cross-row validation
-   * (e.g. uniqueness) and the save gate.
+   * Per-row validation errors keyed by row index. The editor stays
+   * page-agnostic — pages own cross-row validation and the save gate.
    */
   error?: Record<number, QuotaWindowFieldError>
 }
@@ -54,12 +46,7 @@ export interface MultiWindowQuotaEditorProps {
 /** Design §6: hard cap on the number of windows. */
 const MAX_WINDOWS = 8
 
-/**
- * Supported unit selector options. The last option (months-30d) is fixed at
- * 30 days to keep the editor deterministic; `month` is intentionally avoided
- * as a calendar unit since `windowSeconds` cannot represent variable-length
- * months.
- */
+// `month` is intentionally absent: windowSeconds cannot represent variable-length months (months-30d is fixed at 30d).
 const WINDOW_UNITS = [
   { value: 'seconds', factor: 1, label: 'seconds' },
   { value: 'minutes', factor: 60, label: 'minutes' },
@@ -71,11 +58,6 @@ const WINDOW_UNITS = [
 
 type WindowUnitValue = (typeof WINDOW_UNITS)[number]['value']
 
-/**
- * Derives the largest unit that divides `windowSeconds` evenly, so the length
- * input shows a readable number (e.g. 5 hours instead of 18000 seconds).
- * Falls back to seconds when no larger unit divides evenly.
- */
 function deriveUnit(windowSeconds: number): { unit: WindowUnitValue; amount: number } {
   for (let i = WINDOW_UNITS.length - 1; i >= 0; i -= 1) {
     const { factor, value } = WINDOW_UNITS[i]
@@ -90,19 +72,7 @@ function unitFactor(unit: WindowUnitValue): number {
   return WINDOW_UNITS.find((u) => u.value === unit)?.factor ?? 1
 }
 
-/**
- * MultiWindowQuotaEditor — controlled, page-agnostic row editor for
- * multi-window quota definitions.
- *
- * Embeddable in the entitlement-mapping page (`context="entitlement-mapping"`)
- * and the realm-default free-period page (`context="realm-default"`). The only
- * `context`-driven difference is the impact-alert wording. Behavior is driven
- * purely by props. Accepts and emits `QuotaWindowInput[]`; per-window
- * validation rules (`windowSeconds > 0`, `limit >= 0`, max 8 windows) are
- * declared in `quotaWindowSchema` / `quotaWindowsSchema` in
- * `@/lib/schemas/points-forms`; pages compose those schemas for their save
- * gate.
- */
+/** Page-agnostic editor; validation rules live in `@/lib/schemas/points-forms` and pages own the save gate. */
 export function MultiWindowQuotaEditor({
   value,
   onChange,
@@ -114,11 +84,7 @@ export function MultiWindowQuotaEditor({
   const atWindowCap = value.length >= MAX_WINDOWS
   const addDisabled = disabled || atWindowCap
 
-  // Per-row display-unit overrides. `deriveUnit` picks a default unit from the
-  // stored `windowSeconds`, but operators may switch the unit to enter/inspect
-  // a length in friendlier terms (e.g. view 86400s as 24h). The override is
-  // purely presentational — `windowSeconds` is the only value on the wire — so
-  // it lives in local state and never flows through `onChange`.
+  // Display-unit overrides are purely presentational — windowSeconds is the only value on the wire.
   const [unitOverrides, setUnitOverrides] = useState<Record<number, WindowUnitValue>>({})
 
   const updateRow = (index: number, next: Partial<QuotaWindowInput>) => {
@@ -131,7 +97,6 @@ export function MultiWindowQuotaEditor({
 
   const addRow = () => {
     if (addDisabled) return
-    // Design step 4: default new window is 1 hour, limit 0.
     onChange([...value, { windowSeconds: 3600, limit: 0 }])
   }
 
@@ -219,11 +184,7 @@ export function MultiWindowQuotaEditor({
                     value={unit}
                     disabled={disabled}
                     onValueChange={(next) => {
-                      // Switching the unit reinterprets the displayed length
-                      // number in the new unit (so "5" stays "5"), recomputing
-                      // the absolute windowSeconds accordingly. This keeps the
-                      // number stable and predictable while the unit selector
-                      // acts as a true unit-conversion control.
+                      // Reinterprets the displayed number in the new unit ("5" stays "5").
                       const nextUnit = next as WindowUnitValue
                       const currentAmount = window.windowSeconds / unitFactor(unit)
                       const nextSeconds = Math.max(

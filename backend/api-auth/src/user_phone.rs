@@ -1,7 +1,3 @@
-// Self-service phone bind/rebind/unbind (US-PL-001), behind the first-party-only
-// `CredentialScope::PhoneManage`. Bind-confirm needs no reauth: possession of
-// the SMS code is the proof; until it verifies, the old binding is untouched.
-
 use axum::{
     Json,
     extract::{Extension, State},
@@ -55,8 +51,7 @@ pub fn router() -> axum::Router<AppState> {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPhoneStatusResponse {
-    /// Bound ⇒ possession was verified (no separate flag — phones only ever
-    /// land via a verified SMS code).
+    /// Bound ⇒ possession was verified (phones only ever land via a verified SMS code).
     pub bound: bool,
     pub masked_phone: Option<String>,
     /// Realm switch state (fail-closed).
@@ -203,8 +198,7 @@ pub async fn user_phone_bind_send(
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
     let realm_id = user.realm_id.clone();
 
-    // Switch gate: a realm without phone login must refuse self-service
-    // binding outright (US-PL-001).
+    // A realm without phone login refuses self-service binding (US-PL-001).
     let settings = load_phone_login_settings(&state, &realm_id).await?;
     if !settings.enabled {
         return Err(ApiError::bad_request(
@@ -223,8 +217,7 @@ pub async fn user_phone_bind_send(
     let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
 
-    // Channel check BEFORE the single-use reauth ticket is consumed (same
-    // precedence as change_email): a dead end must not burn the ticket.
+    // Channel check BEFORE the reauth ticket is consumed: a dead end must not burn the ticket.
     if !is_sms_configured(&state, &realm_id).await? {
         return Err(ApiError::bad_request(
             "SMS channel is not configured for this realm".to_string(),
@@ -240,11 +233,8 @@ pub async fn user_phone_bind_send(
     )
     .await?;
 
-    // Uniqueness pre-check AFTER the reauth ticket (same position as
-    // change_email's occupancy check): the 409 vs 401 difference would
-    // otherwise let any session probe which numbers are bound — without a
-    // valid ticket — and it must not burn the unified budget either. The DB
-    // partial index remains the final guard.
+    // Uniqueness pre-check AFTER the reauth ticket: the 409-vs-401 difference would otherwise
+    // let any session probe bound numbers without a valid ticket (DB partial index is the final guard).
     match state
         .user_repository
         .get_user_by_phone(&realm_id, &e164)
@@ -255,9 +245,8 @@ pub async fn user_phone_bind_send(
         Err(e) => return Err(ApiError::from(e)),
     }
 
-    // The unified per-(realm, phone) budget is charged only once the request
-    // will actually mint a paid SMS: free rejections (401/409) must not let
-    // an attacker occupy a victim's 1/min slot at zero cost.
+    // Unified budget charged only once a paid SMS will be minted: free rejections must not
+    // let an attacker occupy a victim's 1/min slot at zero cost.
     rate_limit_hit(
         &state,
         unified_sms_budget_key(&realm_id, &e164),
@@ -362,8 +351,7 @@ pub async fn user_phone_bind_confirm(
         return Err(sms_otp_failure_error(failure));
     }
 
-    // Single UPDATE; a concurrent same-phone bind loses here (409) via the
-    // partial unique index — the final-consistency guard behind the pre-check.
+    // A concurrent same-phone bind loses here (409) via the partial unique index.
     let had_previous = state
         .user_repository
         .get_user_by_id(user.id)
@@ -445,16 +433,14 @@ pub async fn user_phone_unbind(
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
     let realm_id = user.realm_id.clone();
 
-    // Switch gate: a disabled realm keeps the retained binding manageable
-    // only via an admin, not self-service (US-PL-004 degradation semantics).
+    // Disabled realm: retained binding manageable only via an admin, not self-service (US-PL-004).
     if !is_phone_login_enabled(&state, &realm_id).await? {
         return Err(ApiError::bad_request(
             "Phone login is not enabled for this realm".to_string(),
         ));
     }
 
-    // Dead-end check BEFORE the single-use reauth ticket is consumed (same
-    // rule as bind_send): a "no binding" rejection must not burn the ticket.
+    // Dead-end check BEFORE the reauth ticket is consumed: a "no binding" rejection must not burn the ticket.
     let current = state
         .user_repository
         .get_user_by_id(user.id)
@@ -515,8 +501,7 @@ mod tests {
 
     #[test]
     fn bind_keys_are_user_and_phone_scoped() {
-        // Two users binding the SAME phone in one realm must not share code
-        // storage; one user binding two phones must not either.
+        // Two users binding the SAME phone must not share code storage; one user binding two phones must not either.
         let a = bind_otp_key("r1", uuid::Uuid::nil(), "+8613800138000");
         let b = bind_attempts_key("r1", uuid::Uuid::nil(), "+8613800138000");
         assert!(a.starts_with("smsotp:bind:r1:"));

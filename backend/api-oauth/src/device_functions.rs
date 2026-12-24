@@ -1,16 +1,6 @@
-// Single Redis Function library for the device flow (RFC 8628).
-//
-// One FUNCTION LOAD REPLACE registers every device-flow function atomically
-// under the `herald_device` library:
-//
-// * device_verify_transition  -- atomic pending -> verified (device_verify.rs)
-// * device_confirm_transition -- atomic verified -> authorized/denied
-//   (device_confirm.rs)
-// * device_token_poll         -- poll state machine + interval enforcement
-//   (device_token.rs)
-//
-// Each function is the single validation authority for its transition; the
-// handlers never pre-validate the device state on a plain read.
+// One FUNCTION LOAD REPLACE registers the device-flow functions atomically under `herald_device`.
+// Each function is the single validation authority for its transition (handlers never pre-validate
+// on a plain read); the realm check always runs FIRST — a wrong-realm caller never learns or advances state.
 
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
@@ -20,58 +10,21 @@ use herald_core::infrastructure::redis::RedisConnectionManager;
 
 const DEVICE_FUNCTION_LIBRARY: &str = "herald_device";
 
-/// Lua source of the `herald_device` library. The realm check always runs
-/// FIRST, in every function: a wrong-realm caller never learns or advances
-/// the state (an error-priority choice pinned across verify/confirm/token).
+/// Lua source of the `herald_device` library.
 ///
-/// device_verify_transition -- atomic pending -> verified transition. The
-/// user_code -> user binding must be written atomically: two concurrent verify
-/// calls on the same pending code must not both succeed (the later writer
-/// would silently steal the earlier caller's binding after that caller
-/// already received a 200). A single FCALL closes the GET -> decide -> SET
-/// race, mirroring the `device_token_poll` pattern.
+/// device_verify_transition -- atomic pending -> verified: the user_code → user binding must be
+/// written atomically, or two concurrent verifies could both succeed and the later writer would
+/// silently steal the earlier caller's binding after that caller already got a 200.
 ///
-/// Operation order:
-/// 1. Key missing                  -> not_found
-/// 2. realm mismatch               -> realm_mismatch (a wrong-realm caller
-///    never learns or advances the state)
-/// 3. denied/consumed/authorized   -> already_confirmed (terminal)
-/// 4. verified + same user         -> ok, idempotent (no write)
-/// 5. verified + different user    -> already_used
-/// 6. pending                      -> write verified + user binding -> ok
+/// device_confirm_transition -- atomic verified -> authorized/denied: the terminal write is
+/// conditional on the state still being verified in the same realm for the same user, closing the
+/// gate→write race between concurrent confirms (state machine stays irreversible). The login
+/// consent gate needs DB access, so the handler gates on the session user and this function is
+/// the single validation authority at the write.
 ///
-/// device_confirm_transition -- atomic verified -> authorized/denied
-/// transition. The terminal write is conditional: it only lands when the
-/// state is still `verified` in the same realm for the same user. This closes
-/// the gate -> write race where two concurrent confirms (approve/deny) could
-/// overwrite each other's terminal state — the second FCALL observes the
-/// first one's terminal status and returns already_used instead, keeping the
-/// state machine irreversible. The login consent gate cannot live inside the
-/// function (it needs DB access), so the handler gates on the session user
-/// first and this function is the single validation authority at the write.
-///
-/// Operation order:
-/// 1. Key missing            -> not_found
-/// 2. realm mismatch         -> realm_mismatch
-/// 3. status == pending      -> not_verified
-/// 4. status != verified     -> already_used (terminal)
-/// 5. user mismatch          -> already_used
-/// 6. verified + same user   -> write authorized/denied -> ok
-///
-/// device_token_poll -- atomic device token polling state management: all
-/// state transitions and interval enforcement in a single FCALL invocation,
-/// eliminating race conditions between concurrent poll requests.
-///
-/// Operation order (realm check first, terminal states next):
-/// 1. Key missing           -> expired_token
-/// 2. realm mismatch        -> invalid_request (PRD device-code.md §4.2:
-///    every endpoint answers a wrong-realm poll with invalid_request,
-///    whatever the status — pending/verified included)
-/// 3. status == consumed    -> invalid_request
-/// 4. status == denied      -> access_denied
-/// 5. status == authorized  -> consume + return user data
-/// 6. interval too fast     -> slow_down (interval += slow-down increment)
-/// 7. pending / verified    -> authorization_pending
+/// device_token_poll -- all poll transitions and interval enforcement in one FCALL, eliminating
+/// races between concurrent polls. A wrong-realm poll answers invalid_request whatever the status
+/// (PRD device-code.md §4.2) and never learns or advances the state.
 const DEVICE_FUNCTION_CODE: &str = "#!lua name=herald_device\n\
 \n\
 local function device_verify_transition(keys, args)\n\
@@ -235,9 +188,7 @@ pub async fn init_device_functions(state: &AppState) -> Result<(), ApiError> {
         .arg("LOAD")
         .arg("REPLACE")
         .arg(
-            // {SLOW_DOWN_INCREMENT} is a placeholder so the increment stays
-            // defined by DEVICE_CODE_SLOW_DOWN_INCREMENT_SECONDS rather than a
-            // second, drifting copy inside the Lua source.
+            // Placeholder so the increment stays defined by the constant, not a drifting copy in the Lua source.
             DEVICE_FUNCTION_CODE.replace(
                 "{SLOW_DOWN_INCREMENT}",
                 &DEVICE_CODE_SLOW_DOWN_INCREMENT_SECONDS.to_string(),

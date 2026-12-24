@@ -24,8 +24,7 @@ impl CreditNoteSource {
         }
     }
 
-    /// Actor to attribute invoice_history rows to: Manual refunds are operator-driven,
-    /// Stripe refunds originate from webhooks (system).
+    /// Actor for invoice_history rows: Manual refunds are operator-driven, Stripe refunds come from webhooks (system)
     pub fn default_actor_type(self) -> ActorType {
         match self {
             Self::Stripe => ActorType::System,
@@ -51,12 +50,8 @@ impl std::str::FromStr for CreditNoteSource {
     }
 }
 
-/// Lifecycle of a credit note.
-///
-/// - `Active`: applies to the invoice (refund amount deducted from `amount_remaining`).
-/// - `Voided`: reversed; the refund amount was added back to `amount_remaining`.
-///
-/// Stripe voids a credit note via `credit_note.voided` events.
+/// Lifecycle: `Active` applies to the invoice (deducted from `amount_remaining`); `Voided` reverses
+/// it (added back). Stripe voids via `credit_note.voided` events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CreditNoteStatus {
@@ -90,28 +85,25 @@ impl std::str::FromStr for CreditNoteStatus {
     }
 }
 
-/// Credit note entity — persisted in the `credit_note` table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreditNote {
     pub id: Uuid,
     pub invoice_id: Uuid,
     pub realm_id: String,
-    /// Refund amount in the smallest currency unit (positive integer).
+    /// Refund amount in the smallest currency unit (positive integer)
     pub amount: i64,
     pub currency: String,
     pub source: CreditNoteSource,
-    /// Lifecycle: active (applies to invoice) or voided (refund reversed).
     pub status: CreditNoteStatus,
-    /// Stripe credit note ID; present only for `source = Stripe` (used as idempotency key).
+    /// Stripe credit note ID; present only for `source = Stripe` (idempotency key)
     pub external_credit_note_id: Option<String>,
-    /// Memo supplied by the administrator or synchronized from Stripe.
+    /// Memo supplied by the administrator or synchronized from Stripe
     pub memo: Option<String>,
-    /// User who created the credit note; present only for `source = Manual`.
+    /// Creator; present only for `source = Manual`
     pub created_by_user_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
 }
 
-/// Input for creating a new credit note.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewCreditNote {
     pub invoice_id: Uuid,
@@ -125,24 +117,21 @@ pub struct NewCreditNote {
     pub created_by_user_id: Option<Uuid>,
 }
 
-/// Repository for credit note persistence operations.
 #[allow(clippy::manual_async_fn)]
 pub trait CreditNoteRepository: Send + Sync {
-    /// List all credit notes for a given invoice (within a realm).
     fn find_by_invoice_id(
         &self,
         realm_id: &str,
         invoice_id: Uuid,
     ) -> impl Future<Output = Result<Vec<CreditNote>, CoreError>> + Send;
 
-    /// Look up a credit note by its external (Stripe) ID. Used for idempotency in
-    /// `credit_note.created` webhook handlers.
+    /// Lookup by external (Stripe) ID; idempotency for `credit_note.created` webhook handlers
     fn find_by_external_id(
         &self,
         external_credit_note_id: &str,
     ) -> impl Future<Output = Result<Option<CreditNote>, CoreError>> + Send;
 
-    /// Synchronize provider memo without applying the refund a second time.
+    /// Synchronize provider memo without applying the refund a second time
     fn update_external_memo(
         &self,
         realm_id: &str,
@@ -150,18 +139,15 @@ pub trait CreditNoteRepository: Send + Sync {
         memo: Option<String>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Transactional: create the credit note AND atomically update the parent invoice's
-    /// `amount_refunded` / `amount_remaining`. Must reject if `amount` would push
-    /// `amount_refunded` beyond `total`.
+    /// Transactional: create the note AND atomically update the invoice's `amount_refunded`/`amount_remaining`.
+    /// Must reject if `amount` would push `amount_refunded` beyond `total`.
     fn create_credit_note_and_update_invoice(
         &self,
         input: NewCreditNote,
     ) -> impl Future<Output = Result<CreditNote, CoreError>> + Send;
 
-    /// Transactional: mark a credit note as voided and reverse its amount on the parent
-    /// invoice (`amount_refunded -= amount`, `amount_remaining += amount`). Idempotent:
-    /// if the credit note is already voided, the existing row is returned. Writes an
-    /// `invoice_history` row with `event_type = credit_note_voided`.
+    /// Transactional: void + reverse on the parent invoice. Idempotent (already-voided returns the
+    /// existing row); writes an `invoice_history` row with `event_type = credit_note_voided`.
     fn void_credit_note_by_external_id(
         &self,
         realm_id: &str,

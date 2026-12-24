@@ -1,12 +1,6 @@
 /**
- * Outbound webhook signature verification and event envelope parsing for Herald.
- *
- * Mirrors `sign_delivery` and `OutboundEventEnvelope` in
- * `backend/domain/src/webhook_outbound.rs`:
- *   signedPayload = `${X-Herald-Timestamp}.${rawBodyBytes}`
- *   X-Herald-Signature = `v1=${hex(HMAC-SHA256(secret, signedPayload))}`
- *
- * Zero runtime dependencies — uses Node's built-in `node:crypto`.
+ * Outbound webhook signature verification for Herald, mirroring `sign_delivery`
+ * in `backend/domain/src/webhook_outbound.rs` (HMAC-SHA256 over `<ts>.<rawBody>`).
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
@@ -174,8 +168,7 @@ function assertValidWebhookSignature(options: VerifyWebhookSignatureOptions): Bu
   const tolerance = options.toleranceSeconds === undefined ? DEFAULT_TOLERANCE_SECONDS : options.toleranceSeconds
   if (tolerance !== null) {
     if (!Number.isFinite(tolerance) || tolerance < 0) {
-      // A caller-side config bug — throw loudly (mirrors withHttpTimeout's
-      // RangeError) instead of masquerading as a replay-window rejection.
+      // Caller-side config bug — throw loudly instead of masquerading as a replay-window rejection.
       throw new RangeError('toleranceSeconds must be a non-negative finite number (or null to disable replay checks)')
     }
     const now = options.nowSeconds ?? Date.now() / 1000
@@ -188,8 +181,7 @@ function assertValidWebhookSignature(options: VerifyWebhookSignatureOptions): Bu
   }
 
   // Degrade unset/invalid secrets (README's rotation snippet reads env vars
-  // with `!`, yielding undefined elements outside a rotation window) to the
-  // typed rejection below instead of a native TypeError from `.length`.
+  // with `!`, yielding undefined elements) to the typed rejection below.
   const secretCandidates: readonly unknown[] = typeof options.secret === 'string'
     ? [options.secret]
     : Array.isArray(options.secret)
@@ -202,9 +194,7 @@ function assertValidWebhookSignature(options: VerifyWebhookSignatureOptions): Bu
     throw new HeraldWebhookError('invalid-signature', 'at least one non-empty signing secret is required')
   }
 
-  // Reject non-raw payloads (e.g. a route misconfigured with express.json()
-  // hands a parsed object) with the typed code instead of Buffer.from's
-  // native TypeError.
+  // Reject parsed bodies (e.g. express.json() misconfig) with the typed code instead of Buffer.from's TypeError.
   if (typeof options.payload !== 'string' && !(options.payload instanceof Uint8Array)) {
     throw new HeraldWebhookError(
       'invalid-payload',
@@ -231,10 +221,8 @@ function assertValidWebhookSignature(options: VerifyWebhookSignatureOptions): Bu
 
 /**
  * Verify a Herald outbound webhook delivery's HMAC-SHA256 signature and replay
- * timestamp window in constant time.
- *
- * Supports passing a single secret or an array of secrets for zero-downtime
- * key rotation. Returns `false` on any failure without throwing.
+ * timestamp window in constant time. Supports a single secret or an array for
+ * zero-downtime rotation. Returns `false` on any failure, never throws.
  */
 export function verifyWebhookSignature(options: VerifyWebhookSignatureOptions): boolean {
   try {
@@ -257,12 +245,9 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 /**
- * Verify a Herald outbound webhook signature and parse the raw request body
- * into a typed {@link HeraldWebhookEvent} envelope.
- *
- * Signature verification always runs before `JSON.parse`; invalid signatures,
- * missing headers, expired timestamps, or malformed envelopes throw
- * {@link HeraldWebhookError} with a machine-readable `code`.
+ * Verify a Herald outbound webhook signature and parse the raw body into a
+ * typed {@link HeraldWebhookEvent}. Verification always runs before `JSON.parse`;
+ * failures throw {@link HeraldWebhookError} with a machine-readable `code`.
  */
 export function verifyAndParseWebhookEvent(options: VerifyWebhookSignatureOptions): HeraldWebhookEvent {
   const rawBytes = assertValidWebhookSignature(options)

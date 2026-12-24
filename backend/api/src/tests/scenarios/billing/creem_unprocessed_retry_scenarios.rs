@@ -1,24 +1,5 @@
-// =============================================================================
-// Creem Unprocessed-Event Retry Scenario Tests
-// =============================================================================
-//
-// Regression (audit run-1 confirmed finding
-// herald.api-billing/webhook_handlers.rs/
-// creem-webhook-unprocessed-event-acked-and-tombstoned):
-//
-// A Creem event whose first processing fails must remain retryable. The
-// webhook duplicate check must be processed-aware (200 only for
-// processed=true rows; a processed=false row is a prior failed attempt and
-// must be retried by reusing the row), and the compensation/reprocess path
-// must reuse unprocessed rows instead of skipping them — mirroring the
-// Stripe sibling contract — so a failed refund/revoke can never be
-// acknowledged and then tombstoned by the PaymentEventRetryJob without its
-// side effects ever running (PRD 4.1: a missed revoke is a P0 fault).
-//
-// The Stripe arm is the positive control: the same fail-then-retry sequence
-// must work through the Stripe handler, pinning the contract the Creem side
-// was aligned to.
-// =============================================================================
+// A Creem event whose first processing fails must stay retryable: the duplicate
+// check is processed-aware and the retry job reuses unprocessed rows.
 
 #[cfg(test)]
 mod tests {
@@ -62,10 +43,8 @@ mod tests {
         .expect("payment_event row should exist")
     }
 
-    /// US：Creem 首投失败的事件必须保持可重试 —— 重投不被判重分支 200 吞掉，
-    /// retry job 用真实 WebhookEventProcessorImpl 重跑后 revoke 真正执行。
-    /// 旧代码：重投直接 200（processed 仍 false），retry job 把行 tombstone 成
-    /// processed=true 而 revoke 从未执行 —— 钱已退、点数未收回。
+    /// 首投失败的事件重投不得被判重 200 吞掉；retry job 用真实处理器重跑后
+    /// revoke 真正执行（旧代码：tombstone 成 processed=true 而 revoke 从未执行）。
     #[test_context(SchemaTestContext)]
     #[tokio::test]
     async fn test_creem_failed_event_redelivery_retries_and_retry_job_revokes(
@@ -73,9 +52,7 @@ mod tests {
     ) {
         let realm_id = ctx._realm_id.clone();
         let user_id = create_test_user(ctx, &realm_id, "creem-retry@test.com").await;
-        // Deliberately NO payment_attempt snapshot for this payment yet — the
-        // refund handler fails deterministically (BadRequest: cannot resolve
-        // bucket), standing in for any first-delivery failure.
+        // 故意不建 payment_attempt snapshot：refund handler 确定性失败，充当首投失败。
         let payment_id = format!("payment_creem_retry_{}", Uuid::now_v7());
 
         create_points_wallet(ctx, user_id, &realm_id).await;
@@ -110,9 +87,6 @@ mod tests {
         );
         assert!(next_retry_at.is_none(), "row is sweep-eligible immediately");
 
-        // Step 2: redelivering the same event while the failure persists must
-        // NOT be acknowledged as a duplicate — the handler re-runs and fails
-        // again (old code returned 200 here and swallowed the event).
         let response =
             send_webhook_with_signature(&app, &realm_id, event.clone(), "test_webhook_secret")
                 .await;
@@ -127,8 +101,7 @@ mod tests {
             "still-failing redelivery must keep processed=false"
         );
 
-        // Step 3: repair the data state (create the attempt snapshot + ledger
-        // the refund claws back against).
+        // Step 3: repair the data state.
         let bucket_id = get_wallet_bucket_id(ctx, &realm_id, user_id).await;
         let (attempt_id, mapping_id, rule_id) =
             create_payment_attempt_snapshot(ctx, &realm_id, user_id, &payment_id, bucket_id, 1000)
@@ -138,10 +111,8 @@ mod tests {
         )
         .await;
 
-        // Step 4: run the PaymentEventRetryJob once with the REAL
-        // WebhookEventProcessorImpl — the unprocessed row must be re-processed
-        // for real and the revoke applied (old code: Ok(()) skip tombstoned
-        // the row without any revoke).
+        // Step 4: retry job with the REAL processor — unprocessed rows must be
+        // re-processed for real (old code tombstoned them without side effects).
         let job = PaymentEventRetryJob::new(
             ctx.app_state.pool.clone(),
             Arc::new(WebhookEventProcessorImpl::new((*ctx.app_state).clone())),
@@ -168,8 +139,6 @@ mod tests {
         assert_eq!(ledger.remaining_amount, 7000);
     }
 
-    /// 阳性对照：同样的“首投失败→修复数据→重投”序列在 Stripe 一侧成立，
-    /// 固化 Creem 侧被对齐的兄弟契约。
     #[test_context(SchemaTestContext)]
     #[tokio::test]
     async fn test_stripe_failed_event_redelivery_retries_positive_control(
@@ -201,8 +170,7 @@ mod tests {
         )
         .await;
 
-        // First delivery: refund payload WITHOUT the refunds list → 400
-        // (pinned behavior), leaving the row unprocessed.
+        // 移除 refunds 字段触发确定性 400，留下 unprocessed 行。
         let event_id = generate_test_event_id();
         let mut bad_event = build_stripe_charge_refunded_topup_event(
             &event_id,
@@ -227,8 +195,7 @@ mod tests {
             "failed Stripe delivery must leave processed=false"
         );
 
-        // Redelivery of the SAME event id with the refunds list present must
-        // reuse the unprocessed row and complete the revoke.
+        // Redelivery of the same event id reuses the unprocessed row.
         let good_event = build_stripe_charge_refunded_topup_event(
             &event_id,
             &realm_id,

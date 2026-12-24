@@ -1,16 +1,5 @@
-// Outbound webhook delivery scenario tests (end-to-end): drives the real
-// fan-out + delivery pipeline against a wiremock receiver — signing,
-// envelope shape, category filtering, realm isolation, payment and manual
-// triggers, Granted-only idempotency, exponential-backoff retry, auto-pause
-// with pending-drop and no-replay-after-resume.
-//
-// User Stories: US-WEP-002 (state changes generate and deliver signed
-// events), US-WEP-003 (retry with backoff, auto-pause on sustained failure).
-//
-// The delivery job is constructed with a plain test client pointed at the
-// loopback wiremock receiver — production always installs the
-// SafeDnsResolver, which would correctly refuse to dial it (that behavior
-// has its own unit and registration-400 coverage).
+// Outbound webhook delivery scenarios (US-WEP-002/003): real fan-out + delivery pipeline against a wiremock receiver — signing, envelope, category filtering, realm isolation,
+// payment/manual triggers, Granted-only idempotency, backoff retry, auto-pause with pending-drop and no-replay-after-resume. Plain test client: production installs SafeDnsResolver which would refuse loopback (covered elsewhere).
 
 use crate::tests::helpers::auth_helpers::create_admin_session_with_role;
 use crate::tests::helpers::points_helpers::{
@@ -35,7 +24,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const KNOWN_SECRET: &str = "whsec_scenario_key";
 
-/// Plain HTTP client for the delivery job (loopback wiremock target).
 fn test_delivery_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
@@ -53,9 +41,7 @@ async fn run_delivery_job(ctx: &TestContext) -> anyhow::Result<DeliveryStats> {
     job.run().await
 }
 
-/// Run the sweep until the queue for this realm is drained — the per-realm
-/// claim cap (batch_per_realm=4/tick) is real behavior, so suites that
-/// queue more than four deliveries must sweep repeatedly.
+/// Runs the sweep until this realm's queue drains — the per-realm claim cap (batch_per_realm=4/tick) is real behavior, so suites queueing more than four deliveries must sweep repeatedly.
 async fn drain_delivery_job(ctx: &TestContext) -> anyhow::Result<DeliveryStats> {
     let mut total = DeliveryStats::default();
     for _ in 0..5 {
@@ -73,9 +59,7 @@ async fn drain_delivery_job(ctx: &TestContext) -> anyhow::Result<DeliveryStats> 
     Ok(total)
 }
 
-/// Seed a subscription row directly: delivery scenarios bypass the
-/// registration-time public-URL check on purpose (the receiver is loopback)
-/// — that check has its own management-face coverage.
+/// Seeds a subscription row directly: delivery scenarios bypass the registration-time public-URL check on purpose (loopback receiver); that check has its own management-face coverage.
 async fn seed_subscription(
     ctx: &TestContext,
     realm_id: &str,
@@ -98,7 +82,6 @@ async fn seed_subscription(
     id
 }
 
-/// Direct account insert (no session needed for emit targets).
 async fn seed_user(ctx: &TestContext, realm_id: &str, email: &str) -> Uuid {
     let user_id = Uuid::now_v7();
     sqlx::query(
@@ -116,8 +99,7 @@ async fn seed_user(ctx: &TestContext, realm_id: &str, email: &str) -> Uuid {
     user_id
 }
 
-/// Grant `role_ids` to `user_id` through the manual roles endpoint — the
-/// fan-out trigger under test.
+/// Grants role_ids through the manual roles endpoint — the fan-out trigger under test.
 async fn admin_grant_roles(app: &axum::Router, token: &str, user_id: Uuid, role_ids: &[Uuid]) {
     let resp = app
         .clone()
@@ -137,8 +119,7 @@ async fn admin_grant_roles(app: &axum::Router, token: &str, user_id: Uuid, role_
     assert_eq!(resp.status(), StatusCode::CREATED);
 }
 
-/// One-time mapping granting `role_ids` on payment (no points rule — the
-/// pure-role case needs no bucket snapshot state).
+/// One-time mapping granting role_ids on payment (no points rule — pure-role case needs no bucket snapshot state).
 async fn seed_one_time_mapping_with_role(
     ctx: &TestContext,
     realm_id: &str,
@@ -163,8 +144,7 @@ async fn seed_one_time_mapping_with_role(
     mapping_id
 }
 
-/// Pending payment attempt (mirrors the paywall W1 fixture; the rule
-/// snapshot stays empty for pure-role mappings).
+/// Pending payment attempt (mirrors the paywall W1 fixture; rule snapshot empty for pure-role mappings).
 async fn seed_pending_attempt(
     ctx: &TestContext,
     realm_id: &str,
@@ -197,8 +177,7 @@ async fn seed_pending_attempt(
     attempt_id
 }
 
-/// Fulfill a pending attempt through the internal handler (same entry the
-/// provider webhook path uses).
+/// Fulfill a pending attempt through the internal handler (same entry the provider webhook path uses).
 async fn fulfill_attempt(ctx: &TestContext, attempt_id: Uuid, provider_tx_id: &str) {
     let payload = serde_json::json!({
         "realmId": ctx._realm_id,
@@ -286,16 +265,8 @@ async fn admin_disable_user(app: &axum::Router, token: &str, user_id: Uuid) {
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
-// User Story: US-WEP-002 / PRD 验收线 1 (paywall 解锁)
-// Covers: payment-driven grant fans out, is HMAC-signed over
-// "{timestamp}.{body}", carries the documented headers and envelope, and a
-// 2xx marks the delivery delivered with the failure counter reset.
-//
-// WHY: this is the paywall-unlock acceptance line — consumers bind business
-// logic (entitlement unlock) to this push. A signature that doesn't verify
-// with the consumer's recomputation, a missing header, or a delivery that
-// never flips to delivered each break that integration in the field while
-// local tests stay green.
+// US-WEP-002 / PRD 验收线 1 (paywall 解锁): payment-driven grant fans out, HMAC-signed over "{timestamp}.{body}", documented headers + envelope, 2xx marks delivered with counter reset.
+// WHY: consumers bind entitlement-unlock logic to this push — a signature that fails consumer recomputation, a missing header, or a never-delivered event each break the integration in the field while local tests stay green.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_payment_grant_signed_push(ctx: &mut TestContext) {
@@ -365,7 +336,6 @@ async fn test_scenario_delivery_payment_grant_signed_push(ctx: &mut TestContext)
             .is_some()
     );
 
-    // 2xx accounting: delivered + counter reset.
     let (status, failures): (String, i32) = sqlx::query_as(
         "SELECT d.status, s.consecutive_failures \
          FROM outbound_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id \
@@ -379,13 +349,8 @@ async fn test_scenario_delivery_payment_grant_signed_push(ctx: &mut TestContext)
     assert_eq!(failures, 0);
 }
 
-// User Story: US-WEP-002 / PRD 验收线 2 (禁用下线)
-// Covers: the admin disable flip emits and delivers user.disabled; a
-// no-op update (nickname only) does not.
-//
-// WHY: the "instant takedown" acceptance line; also pins the
-// transition-only semantics — re-asserting Forbidden or editing a nickname
-// must not spam consumers with phantom disables.
+// US-WEP-002 / PRD 验收线 2 (禁用下线): the admin disable flip emits and delivers user.disabled; a nickname-only update does not.
+// WHY: pins transition-only semantics — re-asserting Forbidden or editing a nickname must not spam consumers with phantom disables.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_user_disabled_push(ctx: &mut TestContext) {
@@ -399,7 +364,6 @@ async fn test_scenario_delivery_user_disabled_push(ctx: &mut TestContext) {
     let token = create_admin_session_with_role(ctx, "delivery-disable-admin@test.com", 1800).await;
     seed_subscription(ctx, &ctx._realm_id, &server.uri(), &["user_lifecycle"]).await;
 
-    // Nickname-only update first: no lifecycle transition, no delivery.
     let user_id = admin_create_user(&app, &token, "delivery-disable-target@test.com").await;
     run_delivery_job(ctx).await.unwrap(); // drain the user.created push
     let before = server.received_requests().await.unwrap().len();
@@ -415,25 +379,18 @@ async fn test_scenario_delivery_user_disabled_push(ctx: &mut TestContext) {
     assert_eq!(env["data"]["userId"], user_id.to_string());
     assert!(verify_signature(&requests[before]));
 
-    // Re-asserting forbidden: no transition → no new delivery.
     admin_disable_user(&app, &token, user_id).await;
     let stats = run_delivery_job(ctx).await.unwrap();
     assert_eq!(stats.delivered, 0, "no transition, no event");
 }
 
-// User Story: US-WEP-002 场景 4 (类别过滤) + 场景 5 (Realm 隔离)
-// Covers: a role_events-only subscription receives nothing for user.created;
-// a subscription in another realm receives nothing for this realm's events.
-//
-// WHY: filtering and tenancy are the two noise/leak axes — a misrouted event
-// either spams a consumer that opted out or hands one tenant another
-// tenant's user data.
+// US-WEP-002 场景4+5 (类别过滤 + Realm 隔离): a role_events-only subscription gets nothing for user.created; another realm's subscription gets nothing for these events.
+// WHY: filtering and tenancy are the two noise/leak axes — a misrouted event either spams an opted-out consumer or hands one tenant another tenant's user data.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_category_filter_and_realm_isolation(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // This realm subscribes ONLY to role_events.
     let role_receiver = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
@@ -441,7 +398,6 @@ async fn test_scenario_delivery_category_filter_and_realm_isolation(ctx: &mut Te
         .await;
     seed_subscription(ctx, &ctx._realm_id, &role_receiver.uri(), &["role_events"]).await;
 
-    // Another realm subscribes to everything.
     let other_receiver = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
@@ -460,7 +416,6 @@ async fn test_scenario_delivery_category_filter_and_realm_isolation(ctx: &mut Te
     )
     .await;
 
-    // Trigger: user created in THIS realm (user_lifecycle category).
     let token = create_admin_session_with_role(ctx, "delivery-filter-admin@test.com", 1800).await;
     admin_create_user(&app, &token, "delivery-filter-user@test.com").await;
 
@@ -478,9 +433,7 @@ async fn test_scenario_delivery_category_filter_and_realm_isolation(ctx: &mut Te
     );
 }
 
-// User Story: US-WEP-002 场景 2 (与管理端手工授予同等投递)
-// Covers: admin console assignment fans out role.granted with
-// source="manual" and the role name snapshot.
+// US-WEP-002 场景2: admin console assignment fans out role.granted with source="manual" and the role name snapshot.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_manual_role_grant(ctx: &mut TestContext) {
@@ -509,14 +462,8 @@ async fn test_scenario_delivery_manual_role_grant(ctx: &mut TestContext) {
     assert!(verify_signature(&requests[0]));
 }
 
-// User Story: US-WEP-002 场景 3 (订阅生命周期) + US-WEP-003 (幂等重放)
-// Covers: handle_subscription_paid with is_renewal grants the role (payment
-// source) AND emits subscription.renewed; a re-run of the grant for the same
-// source (AlreadyExists) emits NO second role.granted.
-//
-// WHY: providers redeliver paid events; the Granted-only rule is what keeps
-// replay from pushing duplicate unlock events to consumers that may have
-// side effects on each push.
+// US-WEP-002 场景3 + US-WEP-003 (幂等重放): handle_subscription_paid with is_renewal grants (payment source) AND emits subscription.renewed; a re-run for the same source (AlreadyExists) emits NO second role.granted.
+// WHY: providers redeliver paid events; the Granted-only rule keeps replay from pushing duplicate unlock events to consumers with side effects on each push.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_renewal_and_granted_only_idempotency(ctx: &mut TestContext) {
@@ -597,9 +544,7 @@ async fn test_scenario_delivery_renewal_and_granted_only_idempotency(ctx: &mut T
     );
     assert_eq!(renewed["data"]["entitlementKey"], "renew-key");
 
-    // Replay the same grant source: AlreadyExists must not re-emit
-    // role.granted (the renewal emit itself is gated in production by the
-    // payment_event processed flag this direct call bypasses).
+    // Replay: AlreadyExists must not re-emit role.granted (production gates the renewal emit via the payment_event processed flag this direct call bypasses).
     ctx._app_state
         .subscription_service
         .handle_subscription_paid(
@@ -626,13 +571,8 @@ async fn test_scenario_delivery_renewal_and_granted_only_idempotency(ctx: &mut T
     );
 }
 
-// User Story: US-WEP-003 场景 1 (失败重试直至送达)
-// Covers: a 500 keeps the row pending with a future next_retry_at; the
-// next sweep does not re-claim it; after the receiver recovers (and the
-// cooldown elapses) the backlog delivers.
-//
-// WHY: this is the at-least-once heart — a consumer outage must neither
-// drop the event nor hammer the endpoint every sweep.
+// US-WEP-003 场景1 (失败重试直至送达): a 500 keeps the row pending with future next_retry_at; the next sweep doesn't re-claim it; after recovery + cooldown the backlog delivers.
+// WHY: the at-least-once heart — a consumer outage must neither drop the event nor hammer the endpoint every sweep.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_backoff_then_backlog_delivered(ctx: &mut TestContext) {
@@ -648,10 +588,8 @@ async fn test_scenario_delivery_backoff_then_backlog_delivered(ctx: &mut TestCon
     let user_id = seed_user(ctx, &ctx._realm_id, "delivery-backoff-user@test.com").await;
     seed_subscription(ctx, &ctx._realm_id, &server.uri(), &["role_events"]).await;
 
-    // Manual grant creates the pending delivery.
     admin_grant_roles(&app, &token, user_id, &[role_id]).await;
 
-    // First sweep: 500 → failure accounting with a backoff ~60s out.
     let stats = run_delivery_job(ctx).await.unwrap();
     assert_eq!(stats.failed, 1);
     let row: (String, i32, Option<chrono::DateTime<chrono::Utc>>, String) = sqlx::query_as(
@@ -669,15 +607,12 @@ async fn test_scenario_delivery_backoff_then_backlog_delivered(ctx: &mut TestCon
     );
     assert_eq!(row.3, "HTTP 500");
 
-    // Second sweep before the cooldown: not re-claimed.
     let stats = run_delivery_job(ctx).await.unwrap();
     assert_eq!(stats.claimed, 0, "cooldown must prevent immediate re-claim");
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
-    // Receiver recovers; cooldown elapses (simulated by clearing
-    // next_retry_at — the wall-clock wait is covered by the backoff pin
-    // test). reset() clears the 500 stub so the recovered endpoint answers
-    // 200 (mount order must not decide which stub wins).
+    // Receiver recovers; cooldown simulated by clearing next_retry_at (wall-clock wait covered by the backoff pin test).
+    // reset() clears the 500 stub so the recovered endpoint answers 200 (mount order must not decide which stub wins).
     server.reset().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
@@ -697,22 +632,13 @@ async fn test_scenario_delivery_backoff_then_backlog_delivered(ctx: &mut TestCon
     assert_eq!(status, "delivered");
 }
 
-// User Story: US-WEP-003 场景 2/3 (自动暂停、暂停期不投递恢复不补发)
-// Covers: reaching the threshold pauses ONLY that subscription, drops its
-// pending deliveries in the same transaction, writes the system audit row,
-// leaves a sibling subscription in the same realm untouched, and after
-// resume only NEW events arrive — the dropped ones never revive.
-//
-// WHY: unbounded retry storms against a dead endpoint and silent event loss
-// are the two failure modes the pause machine exists to prevent; a pause
-// that leaked into sibling subscriptions would multiply the blast radius.
+// US-WEP-003 场景2/3 (自动暂停、暂停期不投递、恢复不补发): threshold pauses ONLY that subscription, drops pending in the same transaction, writes system audit, sibling untouched, post-resume only NEW events.
+// WHY: unbounded retry storms and silent event loss are the two failure modes the pause machine prevents; a pause leaking into siblings would multiply the blast radius.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Endpoint that always fails (this subscription) and one that succeeds
-    // (sibling).
     let dead = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(500))
@@ -728,16 +654,12 @@ async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestCont
     let dead_sub = seed_subscription(ctx, &ctx._realm_id, &dead.uri(), &["role_events"]).await;
     let alive_sub = seed_subscription(ctx, &ctx._realm_id, &alive.uri(), &["role_events"]).await;
 
-    // Push the dead subscription to one failure below the threshold so a
-    // single failing sweep crosses it.
     sqlx::query("UPDATE webhook_subscription SET consecutive_failures = 15 WHERE id = $1")
         .bind(dead_sub)
         .execute(&ctx._app_state.pool)
         .await
         .unwrap();
 
-    // One manual grant fans out to BOTH subscriptions: the dead one's
-    // delivery carries attempt_count=15 (pre-failed), the sibling's is fresh.
     let role_id = create_role(ctx, &ctx._realm_id, &token, "delivery-pause-role", "role").await;
     let user_id = seed_user(ctx, &ctx._realm_id, "delivery-pause-user@test.com").await;
     admin_grant_roles(&app, &token, user_id, &[role_id]).await;
@@ -752,8 +674,6 @@ async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestCont
     assert_eq!(stats.paused, 1, "threshold crossing must pause: {stats:?}");
     assert_eq!(stats.delivered, 1, "sibling delivery succeeds");
 
-    // Paused: only this subscription; its pending rows dropped; audit row
-    // written by the system actor.
     let dead_status: String =
         sqlx::query_scalar("SELECT status FROM webhook_subscription WHERE id = $1")
             .bind(dead_sub)
@@ -788,8 +708,6 @@ async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestCont
 
     let delivered_before_resume = alive.received_requests().await.unwrap().len();
 
-    // While paused: a NEW grant in the realm fans out only to the active
-    // sibling; the paused subscription gets no delivery row at all.
     let role2 = create_role(ctx, &ctx._realm_id, &token, "delivery-pause-role-2", "role").await;
     admin_grant_roles(&app, &token, user_id, &[role2]).await;
     let stats = run_delivery_job(ctx).await.unwrap();
@@ -805,7 +723,6 @@ async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestCont
         "paused subscription gets no new delivery rows (fan-out skips it)"
     );
 
-    // Resume via the admin API.
     let resp = app
         .clone()
         .oneshot(
@@ -821,9 +738,7 @@ async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestCont
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Post-resume event: a third grant reaches the (recovered) endpoint; the
-    // dropped row from the pause never revives. reset() clears the 500 stub
-    // so the recovered endpoint answers 200.
+    // Post-resume: the dropped row never revives; reset() clears the 500 stub so the recovered endpoint answers 200.
     dead.reset().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200))
@@ -857,15 +772,8 @@ async fn test_scenario_delivery_auto_pause_drop_and_no_replay(ctx: &mut TestCont
     );
 }
 
-// User Story: US-WEP-002 场景 3 (订阅生命周期事件投递)
-// Covers: entry into the has_access set emits subscription.activated (with
-// subscriptionId + entitlementKey), the flip into expired emits
-// subscription.expired, and the two events carry distinct event ids.
-//
-// WHY: the entry/flip predicates in emit_subscription_lifecycle are the
-// only untested business judgments of this feature — a wrong predicate
-// (e.g. emitting on every sync, or missing the first-activation case)
-// pushes wrong contract events to every subscriber.
+// US-WEP-002 场景3 (订阅生命周期事件投递): entering has_access emits subscription.activated (subscriptionId + entitlementKey), the flip to expired emits subscription.expired, distinct event ids.
+// WHY: the entry/flip predicates in emit_subscription_lifecycle are the only untested business judgments — a wrong predicate pushes wrong contract events to every subscriber.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_subscription_activated_then_expired(ctx: &mut TestContext) {
@@ -892,8 +800,6 @@ async fn test_scenario_delivery_subscription_activated_then_expired(ctx: &mut Te
     .await;
     let user_id = seed_user(ctx, &ctx._realm_id, "delivery-lifecycle-user@test.com").await;
 
-    // Seed a no-access subscription; the provider lifecycle events then
-    // walk it incomplete → active (activation) → expired (flip).
     let external_sub = format!("sub_lifecycle_{}", Uuid::now_v7());
     let subscription_id = Uuid::now_v7();
     sqlx::query(
@@ -979,8 +885,7 @@ async fn test_scenario_delivery_subscription_activated_then_expired(ctx: &mut Te
             types[idx]
         );
     }
-    // Distinct event ids — one id per state change, the idempotency key
-    // consumers deduplicate on.
+    // Distinct event ids: one id per state change — the idempotency key consumers deduplicate on.
     let ids: Vec<&str> = envelopes
         .iter()
         .map(|e| e["id"].as_str().unwrap())
@@ -988,14 +893,8 @@ async fn test_scenario_delivery_subscription_activated_then_expired(ctx: &mut Te
     assert_ne!(ids[0], ids[1]);
 }
 
-// User Story: US-WEP-002 场景 2 (退款触发自动撤销) + 目录 subscription.refunded
-// Covers: a full subscription refund revokes the payment-granted role
-// (role.revoked, source=payment, via the pre-read snapshot) and emits
-// subscription.refunded carrying the subscription id.
-//
-// WHY: the revoke snapshot is taken BEFORE the delete (rows are unrecoverable
-// after) — a broken ordering emits role.revoked with no roleId or drops the
-// event entirely, and consumers keep entitlements for refunded users.
+// US-WEP-002 场景2 (退款触发自动撤销) + subscription.refunded: full refund revokes the payment-granted role (role.revoked, source=payment, pre-read snapshot) and emits subscription.refunded.
+// WHY: the revoke snapshot is taken BEFORE the delete (rows unrecoverable after) — a broken ordering emits role.revoked with no roleId or drops the event, and consumers keep entitlements for refunded users.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_refund_revokes_role_and_refunds(ctx: &mut TestContext) {
@@ -1024,17 +923,13 @@ async fn test_scenario_delivery_refund_revokes_role_and_refunds(ctx: &mut TestCo
     let role_id = create_role(ctx, &ctx._realm_id, &token, "delivery-refund-role", "role").await;
     let user_id = seed_user(ctx, &ctx._realm_id, "delivery-refund-user@test.com").await;
 
-    // The refund handler resolves the originating payment_attempt by
-    // paymentId before routing (bucket resolution); seed that snapshot
-    // through the standard helper and use its paymentId.
+    // The refund handler resolves the originating payment_attempt by paymentId (bucket resolution) — seed that snapshot via the standard helper and use its paymentId.
     let bucket_id = ensure_test_bucket_for_realm(&ctx._app_state.pool, &ctx._realm_id).await;
     let payment_id = format!("pay_refund_{}", Uuid::now_v7());
     let (_attempt_id, _mapping_id, _rule_id) =
         create_payment_attempt_snapshot(ctx, &ctx._realm_id, user_id, &payment_id, bucket_id, 999)
             .await;
 
-    // Active subscription + a payment-granted role keyed on it (exactly the
-    // rows the refund revoke path consumes).
     let external_sub = format!("sub_refund_{}", Uuid::now_v7());
     let subscription_id = Uuid::now_v7();
     sqlx::query(
@@ -1122,16 +1017,8 @@ async fn test_scenario_delivery_refund_revokes_role_and_refunds(ctx: &mut TestCo
     );
 }
 
-// User Story: US-WEP-002 (触发源全覆盖) / US-WEP-001 (角色全量同步差集)
-// Covers: admin-create → user.created; PUT roles {A,B} → granted A+B;
-// PUT {A} → revoked B (diff, original source); single-role DELETE →
-// revoked A; admin user delete → user.deleted — all delivered with
-// distinct event ids.
-//
-// WHY: the replace-diff in roles.rs derives granted/revoked sets from a
-// pre-read snapshot — a wrong diff direction or a lost pre-read emits the
-// opposite event for every bulk role edit, and user.deleted is the
-// takedown signal consumers act on immediately.
+// US-WEP-002 (触发源全覆盖) / US-WEP-001 (角色全量同步差集): admin-create → user.created; PUT {A,B} → granted A+B; PUT {A} → revoked B; single DELETE → revoked A; user delete → user.deleted; distinct ids.
+// WHY: the replace-diff derives granted/revoked from a pre-read snapshot — a wrong direction or lost pre-read emits the opposite event for every bulk edit; user.deleted is the takedown signal.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_user_lifecycle_and_role_diff(ctx: &mut TestContext) {
@@ -1236,8 +1123,6 @@ async fn test_scenario_delivery_user_lifecycle_and_role_diff(ctx: &mut TestConte
         "delivered event set"
     );
 
-    // The diff revoke carries role_b (removed by the replace), the manual
-    // revoke carries role_a; user.deleted carries the user id.
     let revoked_roles: Vec<Uuid> = envelopes
         .iter()
         .filter(|e| e["type"] == "role.revoked")
@@ -1253,7 +1138,6 @@ async fn test_scenario_delivery_user_lifecycle_and_role_diff(ctx: &mut TestConte
         .unwrap();
     assert_eq!(deleted["data"]["userId"], user_id.to_string());
 
-    // Idempotency keys: all six state changes carry distinct ids.
     let ids: std::collections::HashSet<&str> = envelopes
         .iter()
         .map(|e| e["id"].as_str().unwrap())
@@ -1261,9 +1145,7 @@ async fn test_scenario_delivery_user_lifecycle_and_role_diff(ctx: &mut TestConte
     assert_eq!(ids.len(), 6, "each state change has a distinct eventId");
 }
 
-// User Story: US-WEP-002 (用户创建覆盖全部创建来源)
-// Covers: the public register endpoint also fans out user.created — the
-// "user exists now" fact is source-independent by design.
+// US-WEP-002 (用户创建覆盖全部创建来源): the public register endpoint also fans out user.created — "user exists now" is source-independent by design.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_delivery_register_source_user_created(ctx: &mut TestContext) {

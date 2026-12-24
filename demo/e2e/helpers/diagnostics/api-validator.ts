@@ -1,22 +1,8 @@
-/**
- * Backend API Validator for Demo Tests
- *
- * Provides comprehensive backend health validation with:
- * - Schema validation
- * - Error code analysis
- * - Request ID tracking for log correlation
- * - Detailed diagnostics with actionable suggestions
- *
- * Enhanced version of the simple health check in environment-setup.ts
- */
 
 import { APIRequestContext, request } from '@playwright/test'
 
 const API_BASE_URL = process.env.API_BASE_URL || 'http://localhost:8080'
 
-/**
- * Backend health check response schema
- */
 export interface BackendHealthResponse {
   status: 'healthy' | 'unhealthy' | 'degraded'
   database: boolean
@@ -29,9 +15,6 @@ export interface BackendHealthResponse {
   details?: Record<string, any>
 }
 
-/**
- * Validation result with diagnostics
- */
 export interface ValidationResult {
   success: boolean
   healthy: boolean
@@ -42,9 +25,6 @@ export interface ValidationResult {
   duration: number
 }
 
-/**
- * Validation error with actionable suggestions
- */
 export interface ValidationError {
   code: string
   message: string
@@ -53,34 +33,20 @@ export interface ValidationError {
   severity: 'critical' | 'error' | 'warning'
 }
 
-/**
- * Validation warning (non-blocking)
- */
 export interface ValidationWarning {
   code: string
   message: string
   suggestion: string
 }
 
-/**
- * Validation options
- */
 export interface ValidationOptions {
-  /** Maximum number of retry attempts */
   maxRetries?: number
-  /** Initial retry delay in milliseconds */
   retryDelay?: number
-  /** Request timeout in milliseconds */
   timeout?: number
-  /** Whether to validate response schema strictly */
   strictSchema?: boolean
-  /** Whether to skip request ID extraction */
   skipRequestId?: boolean
 }
 
-/**
- * Error code mappings to diagnostics
- */
 const ERROR_CODE_MAP: Record<string, { message: string; suggestion: string }> = {
   DB_CONNECTION_FAILED: {
     message: 'Database connection failed',
@@ -100,25 +66,6 @@ const ERROR_CODE_MAP: Record<string, { message: string; suggestion: string }> = 
   },
 }
 
-/**
- * Validate backend health with comprehensive diagnostics
- *
- * @param options Validation options
- * @returns Validation result with detailed diagnostics
- *
- * @example
- * ```typescript
- * const result = await validateBackendHealth({
- *   maxRetries: 3,
- *   retryDelay: 1000,
- *   timeout: 5000,
- * })
- *
- * if (!result.success) {
- *   console.error(formatValidationErrors(result))
- * }
- * ```
- */
 export async function validateBackendHealth(
   options: ValidationOptions = {}
 ): Promise<ValidationResult> {
@@ -137,16 +84,13 @@ export async function validateBackendHealth(
   let requestId: string | undefined
   let lastError: Error | null = null
 
-  // Retry loop with exponential backoff
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      // Create API request context
       const apiContext = await request.newContext({
         baseURL: API_BASE_URL,
         timeout,
       })
 
-      // Make health check request
       const apiResponse = await apiContext.get('/health', {
         headers: {
           'Accept': 'application/json',
@@ -154,14 +98,12 @@ export async function validateBackendHealth(
         },
       })
 
-      // Extract request ID from response headers
       if (!skipRequestId) {
         requestId = apiResponse.headers()['x-request-id'] ||
                      apiResponse.headers()['x-cas-request-id'] ||
                      generateRequestId()
       }
 
-      // Parse response body
       const bodyText = await apiResponse.text()
       let body: any
 
@@ -171,12 +113,10 @@ export async function validateBackendHealth(
         throw new Error(`Invalid JSON response: ${bodyText.substring(0, 200)}`)
       }
 
-      // Validate HTTP status
       if (apiResponse.status() !== 200) {
         throw new Error(`HTTP ${apiResponse.status()}: ${bodyText}`)
       }
 
-      // Validate response schema
       const schemaErrors = validateHealthSchema(body, strictSchema)
       if (schemaErrors.length > 0) {
         errors.push(...schemaErrors)
@@ -184,9 +124,7 @@ export async function validateBackendHealth(
 
       response = body as BackendHealthResponse
 
-      // Check health status
       if (response.status !== 'healthy') {
-        // Analyze error codes
         if (response.error_code) {
           const errorInfo = ERROR_CODE_MAP[response.error_code]
           if (errorInfo) {
@@ -206,7 +144,6 @@ export async function validateBackendHealth(
           }
         }
 
-        // Check individual components
         if (!response.database) {
           errors.push({
             code: 'DB_CONNECTION_FAILED',
@@ -226,7 +163,6 @@ export async function validateBackendHealth(
         }
       }
 
-      // Check for optional fields
       if (!response.version) {
         warnings.push({
           code: 'MISSING_VERSION',
@@ -235,7 +171,6 @@ export async function validateBackendHealth(
         })
       }
 
-      // Success - break retry loop
       await apiContext.dispose()
       break
 
@@ -247,7 +182,6 @@ export async function validateBackendHealth(
         console.warn(`  Health check failed, retrying in ${backoffDelay}ms... (${attempt}/${maxRetries})`)
         await new Promise(resolve => setTimeout(resolve, backoffDelay))
       } else {
-        // All retries exhausted
         errors.push({
           code: 'HEALTH_CHECK_FAILED',
           message: `Health check failed after ${maxRetries} attempts: ${lastError.message}`,
@@ -273,20 +207,12 @@ export async function validateBackendHealth(
   }
 }
 
-/**
- * Validate health response schema
- *
- * @param body Response body
- * @param strict Whether to use strict validation
- * @returns List of validation errors
- */
 function validateHealthSchema(
   body: any,
   strict: boolean
 ): ValidationError[] {
   const errors: ValidationError[] = []
 
-  // Check required fields
   if (typeof body.status !== 'string') {
     errors.push({
       code: 'INVALID_SCHEMA',
@@ -325,7 +251,6 @@ function validateHealthSchema(
     })
   }
 
-  // Optional fields (warnings only)
   if (strict && !body.version) {
     errors.push({
       code: 'MISSING_OPTIONAL_FIELD',
@@ -339,20 +264,6 @@ function validateHealthSchema(
   return errors
 }
 
-/**
- * Format validation errors for human-readable output
- *
- * @param result Validation result
- * @returns Formatted error string
- *
- * @example
- * ```typescript
- * const result = await validateBackendHealth()
- * if (!result.success) {
- *   console.error(formatValidationErrors(result))
- * }
- * ```
- */
 export function formatValidationErrors(result: ValidationResult): string {
   const lines: string[] = []
 
@@ -367,7 +278,6 @@ export function formatValidationErrors(result: ValidationResult): string {
     lines.push('')
   }
 
-  // Critical errors
   const criticalErrors = result.errors.filter(e => e.severity === 'critical')
   if (criticalErrors.length > 0) {
     lines.push('CRITICAL ERRORS:')
@@ -379,7 +289,6 @@ export function formatValidationErrors(result: ValidationResult): string {
     }
   }
 
-  // Regular errors
   const regularErrors = result.errors.filter(e => e.severity === 'error')
   if (regularErrors.length > 0) {
     lines.push('ERRORS:')
@@ -395,7 +304,6 @@ export function formatValidationErrors(result: ValidationResult): string {
     }
   }
 
-  // Warnings
   if (result.warnings.length > 0) {
     lines.push('WARNINGS:')
     lines.push('-'.repeat(60))
@@ -406,7 +314,6 @@ export function formatValidationErrors(result: ValidationResult): string {
     }
   }
 
-  // Response info
   if (result.response) {
     lines.push('RESPONSE:')
     lines.push('-'.repeat(60))
@@ -422,7 +329,6 @@ export function formatValidationErrors(result: ValidationResult): string {
     lines.push('')
   }
 
-  // Quick commands
   lines.push('QUICK DIAGNOSTICS:')
   lines.push('-'.repeat(60))
   lines.push('  # Check backend health manually')
@@ -441,30 +347,12 @@ export function formatValidationErrors(result: ValidationResult): string {
   return lines.join('\n')
 }
 
-/**
- * Generate a request ID for tracking
- */
 function generateRequestId(): string {
   const timestamp = Date.now().toString(36)
   const random = Math.random().toString(36).substring(2, 9)
   return `req-${timestamp}-${random}`
 }
 
-/**
- * Quick health check (simplified version for compatibility)
- *
- * @returns Promise that resolves if backend is healthy
- *
- * @example
- * ```typescript
- * try {
- *   await quickHealthCheck()
- *   console.log('Backend is healthy')
- * } catch (error) {
- *   console.error('Backend health check failed:', error)
- * }
- * ```
- */
 export async function quickHealthCheck(): Promise<void> {
   const result = await validateBackendHealth({
     maxRetries: 1,

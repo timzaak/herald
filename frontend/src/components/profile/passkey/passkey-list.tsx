@@ -36,10 +36,6 @@ const deletePasswordSchema = z.object({
 })
 
 interface PasskeyListProps {
-  /**
-   * Called when the user clicks the "Add Passkey" affordance — the parent
-   * decides whether to open the register form in-place or navigate.
-   */
   onAdd: () => void
 }
 
@@ -48,10 +44,7 @@ interface RenameState {
   nickname: string
 }
 
-/**
- * Rename form rendered inside its dialog. Kept as its own component so each
- * rename target gets a fresh form instance seeded with the current nickname.
- */
+// Own component so each editing target gets a fresh form instance seeded with the current nickname.
 function PasskeyRenameForm({ target, onClose }: { target: RenameState; onClose: () => void }) {
   const renameMutation = useFormMutation({
     mutationFn: async (vars: { credentialId: string; nickname: string }) => {
@@ -136,16 +129,7 @@ function PasskeyRenameForm({ target, onClose }: { target: RenameState; onClose: 
   )
 }
 
-/**
- * Lists the current user's passkeys with rename and delete actions.
- *
- * - Rename: PATCH via `handleRenamePasskeyCredential` then invalidate the list.
- * - Delete: DELETE via `handleDeletePasskeyCredential`. When the credential is
- *   the LAST one, a risk-confirmation dialog is shown first (US-PK-009).
- *
- * Errors are mapped to a generic "operation failed" message — backend details
- * are never surfaced to the user.
- */
+// Deleting the LAST credential (US-PK-009) shows a risk-confirmation dialog first.
 export function PasskeyList({ onAdd }: PasskeyListProps) {
   const queryClient = useQueryClient()
   const { data, isLoading } = useQuery(passkeyListQueryOptions)
@@ -153,7 +137,6 @@ export function PasskeyList({ onAdd }: PasskeyListProps) {
 
   const [renameTarget, setRenameTarget] = useState<RenameState | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<PasskeyCredentialViewResponse | null>(null)
-  // Whether the credential pending deletion is the last one (drives risk dialog).
   const isLastCredential = deleteTarget !== null && credentials.length <= 1
 
   const [isDeleting, setIsDeleting] = useState(false)
@@ -167,9 +150,7 @@ export function PasskeyList({ onAdd }: PasskeyListProps) {
     },
   })
 
-  // Subscribe reactively: reading `deleteForm.state.values.password` directly in
-  // render does not re-render on change (TanStack Form v1), so the confirm
-  // button would stay disabled after typing.
+  // Reading deleteForm.state.values.password directly in render does not re-render (TanStack Form v1).
   const deletePasswordValue = useStore(deleteForm.store, (state) => state.values.password)
 
   const confirmDelete = async (password: string) => {
@@ -177,8 +158,7 @@ export function PasskeyList({ onAdd }: PasskeyListProps) {
     setIsDeleting(true)
     setDeletePasswordError(null)
     try {
-      // Remove-authenticator reauth: obtain a single-use ticket with the user's
-      // password, then delete the credential with it.
+      // Single-use reauth ticket from the user's password, then delete with it.
       const reauthToken = await obtainReauthToken('remove_authenticator', password)
       const response = await withTimeout(
         handleDeletePasskeyCredential({
@@ -193,8 +173,7 @@ export function PasskeyList({ onAdd }: PasskeyListProps) {
       toast.success(m['profile.passkey_list_delete_success']())
       setDeleteTarget(null)
     } catch (error) {
-      // Surface reauth-specific failures (wrong password / expired) inline;
-      // other backend errors map to the generic delete-failed toast.
+      // Reauth failures (wrong password / expired) inline; other errors map to the generic failed toast.
       const status = (error as { status?: number }).status
       if (status === 401 || status === 409) {
         setDeletePasswordError(

@@ -9,8 +9,7 @@ import { m } from '@/paraglide/messages'
 import { WebhookStatusBadge } from '@/components/webhooks/webhook-status-badge'
 import { WebhookPausedReasonPopover } from '@/components/webhooks/webhook-paused-reason-popover'
 
-// Backend state machine → the single transition each status offers (paused is
-// system-only, so its only action is resume).
+// Single transition per status; paused is system-only, so its only action is resume.
 const STATUS_ACTION: Record<
   string,
   { label: () => string; target: 'active' | 'disabled'; testId: string }

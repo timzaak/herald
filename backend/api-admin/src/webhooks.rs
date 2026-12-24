@@ -28,9 +28,8 @@ pub struct CreateWebhookSubscriptionRequest {
     pub endpoint_url: String,
 
     /// Non-empty subset of `user_lifecycle`, `role_events`,
-    /// `subscription_lifecycle`. Emptiness and unknown values are judged in
-    /// the handler so the contract's `invalid_event_categories` code (not a
-    /// generic 422) is returned.
+    /// `subscription_lifecycle`; judged in the handler for the contract's
+    /// `invalid_event_categories` code (not a generic 422).
     pub event_categories: Vec<String>,
 }
 
@@ -207,8 +206,7 @@ fn validated_categories(raw: &[String]) -> Result<Vec<OutboundEventCategory>, Ap
     })
 }
 
-/// Best-effort management audit (same pattern as the permission user-role
-/// write audit).
+/// Best-effort management audit.
 async fn record_webhook_audit(
     state: &AppState,
     identity: &Identity,
@@ -268,8 +266,7 @@ pub async fn list_webhook_subscriptions(
     admin.require_permission(&state, "webhooks", "view").await?;
 
     let page_size = query.page_size.clamp(1, 100);
-    // Negative or oversized pages resolve like the shared pagination
-    // normalizer instead of producing a negative/overflowed SQL OFFSET.
+    // Avoid a negative/overflowed SQL OFFSET on bad pages.
     let offset = query.page.max(0).saturating_mul(page_size);
     let (subscriptions, total) = state
         .webhook_outbound
@@ -533,7 +530,7 @@ pub async fn rotate_webhook_secret(
     Ok(ApiResult::ok(to_item_with_secret(&subscription, &secret)))
 }
 
-/// Enable / disable a subscription (and resume from auto-pause)
+/// Enable / disable (also resumes from auto-pause).
 #[utoipa::path(
     post,
     path = "/api/webhooks/{subscriptionId}/status",

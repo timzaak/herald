@@ -35,10 +35,7 @@ export function resolveConfigSaveErrorMessage(error: unknown): string {
   }
 }
 
-/**
- * Shared mutation hook for billing config forms.
- * Handles error toast + success toast + query invalidation + navigation.
- */
+/** Billing config form mutation: error/success toasts + invalidation + navigation. */
 export function useSaveConfigMutation<T>({
   realmId,
   mutationFn,

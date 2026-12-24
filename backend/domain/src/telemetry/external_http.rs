@@ -11,10 +11,8 @@
 //! Only **low-cardinality, non-sensitive** attributes are ever recorded, on
 //! both the span and the histogram:
 //!
-//! | attribute        | source                  | example            |
-//! |------------------|-------------------------|--------------------|
-//! | `external.host`  | URL host (domain only)  | `api.stripe.com`   |
-//! | `http.request.method` | reqwest method     | `POST`            |
+//! - `external.host` — URL host (domain only), e.g. `api.stripe.com`
+//! - `http.request.method` — reqwest method, e.g. `POST`
 //!
 //! The following are **never** recorded, by construction:
 //!
@@ -51,7 +49,6 @@ const METER_NAME: &str = "herald-api";
 
 /// Strip a URL or `host:port` string down to the bare host (no scheme, no
 /// port, no path, no query).
-///
 /// Governance defense-in-depth: callers are expected to pass the host only,
 /// but if a full URL leaks in we still reduce it to a domain so that no path
 /// segment / query parameter (which may carry tokens or ids) can ever reach a
@@ -71,11 +68,8 @@ fn sanitize_host(raw: &str) -> &str {
     }
 }
 
-/// Create a tracing span for an outbound HTTP request.
-///
 /// Records only `external.host` (domain, no path/query) and
 /// `http.request.method`. See the module docs for the full governance stance.
-///
 /// The returned span is **not** entered; the caller wraps the actual reqwest
 /// `send().await` in a `let _enter = span.enter();` (or uses `Instrument`) so
 /// the span covers the network round-trip.
@@ -88,12 +82,9 @@ pub fn external_http_span(host: &str, method: &str) -> Span {
     )
 }
 
-/// Record an outbound HTTP request duration on the global meter.
-///
 /// `elapsed` is the wall-clock duration of the request (e.g. measured with
 /// `std::time::Instant`). The only attribute recorded is `external.host`
 /// (sanitized to the bare domain).
-///
 /// If no meter provider has been registered (e.g. before main
 /// startup), `global::meter(...)` returns a no-op meter and this call is
 /// effectively free.
@@ -114,7 +105,6 @@ pub fn record_external_http_duration(host: &str, elapsed: std::time::Duration) {
 }
 
 /// Convenience guard returned by [`timed_external_http_span`].
-///
 /// On drop it records the elapsed duration via
 /// [`record_external_http_duration`]. Combine with `span.enter()` for full
 /// coverage.
@@ -139,8 +129,6 @@ impl Drop for ExternalHttpTiming {
     }
 }
 
-/// Create a span + duration guard in one call.
-///
 /// The caller should enter the span (via `.span().clone().enter()` or by
 /// instrumenting the future) so the span covers the network call; the
 /// [`ExternalHttpTiming`] guard records the histogram on drop.

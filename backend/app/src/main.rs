@@ -1,6 +1,4 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code; tests exempt (no allow-in-tests switch); CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
@@ -31,7 +29,6 @@ use herald_worker::PaymentEventRetryJob;
 use herald_worker::PointsQuotaExpirationJob;
 use herald_worker::WorkerConfig;
 
-/// Herald Application
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
 struct Args {
@@ -42,31 +39,24 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Parse command line arguments
     let args = Args::parse();
 
-    // Export OpenAPI JSON if requested
     if let Some(output_path) = args.export_openapi {
         return herald_api::export_openapi_to_file(&output_path);
     }
 
-    // Load configuration
     let config_path = env::var("HERALD_CONFIG").unwrap_or("config/config.toml".to_owned());
     let config = ApiConfig::load(&config_path)?;
 
-    // Initialize observability: meter provider is always built (metrics on);
-    // traces layer is built only when `traces_enabled=true` (baseline = off,
-    // P0 back-pressure mitigation). The traces provider is
-    // spliced into the handles so `shutdown` can flush it at exit.
+    // Meter provider always built (metrics on); traces layer only when `traces_enabled=true`
+    // (baseline = off, P0 back-pressure mitigation). The tracer provider is spliced into the
+    // handles so shutdown can flush it at exit.
     let mut handles = observability::build_meter_provider(&config.observability);
     let traces = observability::build_traces_layer(&config.observability);
     handles = handles.with_tracer_provider(traces.provider);
 
-    // EnvFilter: honor RUST_LOG when present, otherwise fall back to the
-    // configured `server.log_level`. Then silence high-volume transport
-    // crates so they never spam stdout regardless of the base level. These
-    // `=off` directives override the base level for the named targets
-    // (tracing-subscriber: more specific directives win).
+    // Honor RUST_LOG, else `server.log_level`; `=off` directives silence high-volume transport
+    // crates (tracing-subscriber: more specific directives win).
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(config.server.log_level.clone()))
         .add_directive("hyper=off".parse::<Directive>().expect("static directive"))
@@ -78,19 +68,10 @@ async fn main() -> Result<()> {
                 .expect("static directive"),
         );
 
-    // Conditionally attach the OTel traces layer.
-    // The traces layer is `Box<dyn Layer<Registry>>`. Two composability
-    // constraints drive the structure:
-    //   1. It is only composable on a *bare* `Registry` (not generic over
-    //      the subscriber type), so it must be layered on first.
-    //   2. `fmt::Layer<S>` captures the subscriber type `S` at construction
-    //      via inference, so each arm builds its own fmt layer — the two
-    //      arms have different concrete subscriber types and must not share
-    //      a single fmt layer value.
-    // Under the baseline (`traces_enabled=false`) `traces.layer` is `None`
-    // and NOTHING is installed — traces do not leave the process. Branching
-    // here (rather than `.with(Option<...>)`) is what makes the baseline a
-    // structural guarantee rather than a runtime toggle.
+    // The traces layer is only composable on a bare `Registry`, and `fmt::Layer<S>` captures the
+    // subscriber type at construction, so each arm builds its own fmt layer. Under the baseline
+    // (`traces_enabled=false`) NOTHING is installed; branching here (rather than
+    // `.with(Option<...>)`) makes the baseline structural, not a runtime toggle.
     match traces.layer {
         Some(otel_layer) => tracing_subscriber::registry()
             .with(otel_layer)
@@ -124,34 +105,26 @@ async fn main() -> Result<()> {
     info!("Bind address: {}", config.server.bind_address);
     info!("Frontend URL: {}", config.frontend.url);
 
-    // Build shared application state (database, Redis, all services)
     let state = herald_api::build_app_state(&config).await?;
 
-    // Initialize services for worker. Reuse AppState's already-constructed
-    // points repository / points service (policy-bound) so the worker's
-    // GrantScheduler shares the same policy as the API path.
+    // Reuse AppState's points repository/service so the worker's GrantScheduler shares the API path's policy.
     let expiration_service = Arc::new(ExpirationService::new(state.points_repository.clone()));
     let invoice_repo = Arc::new(
         herald_core::infrastructure::billing::PostgresInvoiceRepository::new((*state.db).clone()),
     );
 
-    // Construct the free-periodic schedule and quota-expiry worker.
     let grant_scheduler = Arc::new(GrantScheduler::new(
         state.points_repository.clone(),
         state.points_service.clone(),
     ));
     let quota_expiration_job = Arc::new(PointsQuotaExpirationJob::new(grant_scheduler));
 
-    // Construct webhook compensation processor
     let event_processor: Arc<dyn WebhookEventProcessor> =
         Arc::new(WebhookEventProcessorImpl::new(state.as_ref().clone()));
 
-    // Construct the payment-event retry sweep job. Shares the same
-    // WebhookEventProcessor as WebhookCompensationJob — both
-    // call reprocess_event, which is idempotent at webhook + business layers.
-    // batch_size mirrors the compensation
-    // job's page size; backoff aligns with the sweep interval so a failed
-    // event retries on roughly the next run.
+    // Shares the WebhookEventProcessor with WebhookCompensationJob — reprocess_event is idempotent at
+    // webhook + business layers. batch_size mirrors the compensation page size; backoff aligns with
+    // the sweep interval so a failed event retries on roughly the next run.
     let payment_event_retry_job = Arc::new(PaymentEventRetryJob::new(
         state.pool.clone(),
         event_processor.clone(),
@@ -159,8 +132,7 @@ async fn main() -> Result<()> {
         300,
     ));
 
-    // Payment-attempt expiry sweep ([US-PA-004]): closes pending attempts
-    // whose expires_at has passed (e.g. unscanned WeChat native QR orders).
+    // [US-PA-004]: closes pending attempts whose expires_at has passed (e.g. unscanned WeChat QR orders).
     let payment_attempt_expiry_job = Arc::new(PaymentAttemptExpiryJob::new(Arc::new(
         herald_core::infrastructure::payment_attempt::PostgresPaymentAttemptRepository::new(
             state.db.clone(),
@@ -168,11 +140,9 @@ async fn main() -> Result<()> {
         ),
     )));
 
-    // IAP reconciliation (support-iap §4.1/§5.1): Apple notification-history
-    // compensation + getAllSubscriptionStatuses drift fallback, Google
-    // lifecycle polling. The per-provider intervals size the lookback windows
-    // (Apple 1800s / Google 900s defaults); the sweep cadence is
-    // `iap_reconciliation_interval_secs` on the worker (same 1800s default).
+    // IAP reconciliation (support-iap §4.1/§5.1): Apple notification-history compensation +
+    // getAllSubscriptionStatuses drift fallback, Google lifecycle polling. Per-provider intervals
+    // size the lookback windows (1800s/900s defaults).
     let apple_interval_secs = std::env::var("WORKER_IAP_APPLE_INTERVAL_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -188,15 +158,11 @@ async fn main() -> Result<()> {
         google_interval_secs,
     ));
 
-    // Outbound-webhook delivery sweep: the only delivery path for
-    // subscription event push. Tuning comes from [webhook_delivery] in
-    // ApiConfig (the worker's env-var interval family is in migration to
-    // AppConfig — new parameters go to TOML).
+    // Outbound-webhook delivery sweep: the only delivery path for subscription event push. Tuning
+    // comes from [webhook_delivery] in ApiConfig — new parameters go to TOML.
     let webhook_delivery_cfg = config.webhook_delivery;
-    // Fail fast on nonsensical tuning instead of stalling or panicking the
-    // worker at runtime: a zero sweep interval panics tokio's interval, zero
-    // concurrency deadlocks the delivery loop, non-positive limits fail
-    // every sweep, and a non-positive backoff base disables retry backoff.
+    // Fail fast on nonsensical tuning: zero sweep interval panics tokio's interval, zero concurrency
+    // deadlocks the delivery loop, non-positive limits fail every sweep.
     let wd_invalid = [
         (
             "sweep_interval_secs",
@@ -231,14 +197,12 @@ async fn main() -> Result<()> {
         webhook_delivery_cfg,
     ));
 
-    // Start API server
     info!("Starting API server on {}", config.server.bind_address);
     let api_config = config.clone();
     let api_state = state.clone();
     let api_handle =
         tokio::spawn(async move { herald_api::start_server(api_state, api_config).await });
 
-    // Start Worker
     info!("Starting Worker service");
     let worker_config = WorkerConfig::new(expiration_service, invoice_repo, state.pool.clone())
         .with_event_processor(event_processor)
@@ -252,7 +216,6 @@ async fn main() -> Result<()> {
         );
     let worker_handle = herald_worker::start(worker_config)?;
 
-    // Wait for either service to complete or shutdown signal
     tokio::select! {
         result = api_handle => {
             match result {
@@ -272,9 +235,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Flush + shut down OTel providers (meter always; tracer only when
-    // traces were enabled). Takes handles by value and never panics — a
-    // failing exporter cannot crash the process on exit.
+    // Flush + shut down OTel providers; never panics — a failing exporter cannot crash the process on exit.
     observability::shutdown(handles);
 
     info!("Herald Application shutdown complete");

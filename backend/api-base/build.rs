@@ -1,35 +1,10 @@
 // A build script's job is to fail the build loudly on unrecoverable errors.
 #![allow(clippy::panic)]
 
-// Fetch the disposable-email domain blocklist at build time.
-//
-// The list is deliberately NOT stored in the repository. This build script
-// downloads it from a pinned upstream commit into OUT_DIR, where
-// `include_str!` in src/application/http/auth/util.rs picks it up. Pinning
-// the commit and verifying the sha256 keeps every build byte-identical
-// despite the network fetch: a moved/rewritten upstream ref can never change
-// what lands in the binary, and bumping the pin below is the reviewed diff
-// that ships a list update.
-//
-// Source:  https://github.com/disposable-email-domains/disposable-email-domains
-// License: CC0 1.0 (public domain, no attribution required)
-//
-// To bump the pinned list:
-//   1. curl -sSL -o /tmp/list.conf \
-//      https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/<NEW_SHA>/disposable_email_blocklist.conf
-//   2. sha256sum /tmp/list.conf
-//   3. update UPSTREAM_COMMIT_SHA and EXPECTED_SHA256 below
-//
-// Caching & offline builds: the fetched copy is cached at TWO levels. The
-// per-user shared cache (one file under ~/.cargo/herald-build-cache/, keyed
-// by the pinned sha256) is fingerprint-independent: cargo gives every build
-// fingerprint (check/test/nextest/rust-analyzer, incremental on or off) its
-// own OUT_DIR, and without the shared level each new fingerprint would have
-// to re-download — on a network that cannot reach raw.githubusercontent.com
-// that fails the whole build. The OUT_DIR copy keeps the hot path
-// allocation-free. Set HERALD_DISPOSABLE_LIST_URL to fetch from a mirror
-// instead of raw.githubusercontent.com; the content is still
-// hash-verified, so a mirror can serve the pinned bytes but nothing else.
+// Fetches the disposable-email blocklist from a pinned upstream commit, sha256-verified so builds stay
+// byte-identical (not stored in the repo; used via include_str! in http/auth/util.rs). Bump = update the two
+// constants; HERALD_DISPOSABLE_LIST_URL may serve a mirror (still hash-verified).
+// Source: https://github.com/disposable-email-domains/disposable-email-domains (CC0 1.0).
 
 use std::fs;
 use std::path::PathBuf;
@@ -60,8 +35,7 @@ fn matches_expected_sha256(bytes: &[u8]) -> bool {
 }
 
 fn main() {
-    // Source edits must not trigger network I/O; refetch only when the pin
-    // itself (this file) or the mirror override changes.
+    // Refetch only when the pin (this file) or mirror override changes; source edits must not trigger network I/O.
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=HERALD_DISPOSABLE_LIST_URL");
 
@@ -74,8 +48,7 @@ fn main() {
         return; // pinned copy already fetched by an earlier build
     }
 
-    // Fingerprint-independent second chance: a download that succeeded for
-    // ANY earlier build fingerprint serves this one too.
+    // Shared cache serves downloads from ANY earlier build fingerprint.
     if let Some(shared) = shared_cache_path()
         && let Ok(cached) = fs::read(&shared)
         && matches_expected_sha256(&cached)
@@ -84,10 +57,7 @@ fn main() {
         return;
     }
 
-    // An exported-but-empty override (CI rendering an unset variable, an
-    // empty build-arg) must fall back to the pinned URL, not poison the
-    // fetch: ureq on an empty URL can only fail, and the panic message would
-    // point at the very variable causing it.
+    // An exported-but-empty override (CI rendering an unset variable) must fall back to the pinned URL, not fail the fetch.
     let url = std::env::var("HERALD_DISPOSABLE_LIST_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -121,9 +91,7 @@ fn main() {
          (expected sha256 {EXPECTED_SHA256}, got {actual})"
     );
 
-    // Seed the shared cache first so later fingerprints (and later crates in
-    // this very build) never re-download; a read-only home only costs the
-    // next fingerprint one download, so failures stay best-effort.
+    // Seed the shared cache best-effort so later build fingerprints never re-download.
     if let Some(shared) = shared_cache_path()
         && let Some(parent) = shared.parent()
         && fs::create_dir_all(parent).is_ok()

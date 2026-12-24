@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// Pagination request parameters
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct PaginationRequest {
     pub page: i64,
@@ -9,9 +8,6 @@ pub struct PaginationRequest {
 }
 
 impl PaginationRequest {
-    /// 规范化分页参数
-    /// - page 不能小于 0
-    /// - page_size 必须在 1-100 之间，默认 20
     pub fn normalize(&self) -> NormalizedPagination {
         let page = if self.page < 0 { 0 } else { self.page };
         let page_size = if self.page_size <= 0 {
@@ -24,14 +20,12 @@ impl PaginationRequest {
     }
 }
 
-/// 规范化后的分页参数
 #[derive(Debug, Clone, Copy)]
 pub struct NormalizedPagination {
     pub page: i64,
     pub page_size: i64,
 }
 
-/// 计算总页数
 pub fn calculate_total_pages(total_count: i64, page_size: i64) -> i64 {
     if page_size > 0 {
         // i64::div_ceil is still unstable; hop through u64 where it is not.

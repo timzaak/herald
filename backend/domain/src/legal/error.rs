@@ -1,9 +1,6 @@
 use crate::common::entities::app_errors::CoreError;
 
-/// Domain-level errors for legal agreement / consent operations.
-///
-/// Implementations convert these into `CoreError` (see the `From` impl below)
-/// before crossing into application/HTTP layers.
+/// Legal-domain errors; converted to `CoreError` before crossing into application layers
 #[derive(Debug, thiserror::Error)]
 pub enum LegalError {
     #[error("agreement version not found")]
@@ -22,13 +19,10 @@ impl From<LegalError> for CoreError {
     fn from(err: LegalError) -> Self {
         match err {
             LegalError::VersionNotFound => CoreError::NotFound,
-            // Stale version on revert → 409 Conflict (caller must re-read
-            // current effective version before retrying).
+            // Caller must re-read the current effective version before retrying
             LegalError::StaleVersion => CoreError::Conflict(err.to_string()),
             LegalError::Forbidden => CoreError::Forbidden(err.to_string()),
-            // Publish-from-draft with no staged draft → 404 (caller must save a
-            // draft first). Discarding a missing draft is idempotent and does
-            // not surface this error.
+            // Caller must save a draft first; discarding a missing draft is idempotent and never errors
             LegalError::DraftNotFound => CoreError::NotFound,
             LegalError::InvalidExternalUrl => CoreError::BadRequest(err.to_string()),
         }

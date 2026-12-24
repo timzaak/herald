@@ -1,21 +1,4 @@
-// =============================================================================
-// Payment Attempt Status Guard Scenario Tests
-// =============================================================================
-//
-// Tests for the update_payment_attempt_with_status_guard method that enforces
-// expected-status-before-update semantics, preventing inconsistent concurrent
-// state transitions on payment attempts.
-//
-// - Concurrent transition rejection: two callers race to transition from
-//   Pending to Succeeded; exactly one wins, the other gets an error.
-// - Idempotent same-state transition: re-transitioning to the current state
-//   succeeds without error.
-// - Invalid transition enforcement: transitioning from a terminal state
-//   (e.g. Cancelled) to another terminal state (e.g. Succeeded) is rejected.
-//
-// User Story: US-PA-001 (payment attempt lifecycle)
-// Covers: Status guard in postgres_repository update_payment_attempt_with_status_guard
-// =============================================================================
+// US-PA-001 — expected-status-before-update guard prevents inconsistent concurrent transitions.
 
 #[cfg(test)]
 mod tests {
@@ -29,12 +12,7 @@ mod tests {
 
     use SchemaTestContext as StatusGuardTestContext;
 
-    // =========================================================================
-    // Status Guard Test Helpers
-    // =========================================================================
-
-    /// Set a payment attempt's status directly via SQL, bypassing the status guard.
-    /// Used for test setup to place an attempt into a specific starting state.
+    /// Direct SQL update that bypasses the status guard, for placing the starting state.
     async fn force_set_attempt_status(
         ctx: &StatusGuardTestContext,
         attempt_id: Uuid,
@@ -48,9 +26,7 @@ mod tests {
             .expect("Failed to force-set attempt status");
     }
 
-    /// Execute the status-guarded update via SQL directly, mirroring the production
-    /// `update_payment_attempt_with_status_guard` logic including valid transition
-    /// checking. Returns (rows_affected, new_status).
+    /// Mirrors the production update_payment_attempt_with_status_guard logic via SQL; returns (rows_affected, new_status).
     async fn guarded_update_status(
         ctx: &StatusGuardTestContext,
         attempt_id: Uuid,
@@ -91,33 +67,18 @@ mod tests {
         (result.rows_affected(), new_status)
     }
 
-    // =========================================================================
-    // Test 1: Concurrent status transition rejected (only one wins)
-    // =========================================================================
-
-    /// User Story: US-PA-001
-    /// Covers: Status guard prevents concurrent duplicate transitions
-    ///
-    /// Given: A Pending payment attempt
-    /// When: Two concurrent callers try to transition it to Succeeded simultaneously
-    /// Then: Exactly one succeeds (rows_affected = 1); the other sees 0 rows affected
-    ///       and the current status is already Succeeded, confirming the other won.
-    /// Why: The core concurrency safety guarantee: under concurrent webhook delivery
-    ///      or parallel processing, the status guard ensures at most one transition
-    ///      succeeds, preventing double-fulfillment or inconsistent state.
+    /// US-PA-001 — 并发下最多一个 Pending→Succeeded 成功，防止双重履约。
     #[test_context(StatusGuardTestContext)]
     #[tokio::test]
     async fn test_concurrent_status_transition_rejected(ctx: &mut StatusGuardTestContext) {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "sg-concurrent";
 
-        // Setup: mapping + user + wallet
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "sg-concurrent@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Verify pre-condition: attempt is Pending
         let status_before = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -126,7 +87,6 @@ mod tests {
             "Pre-condition: attempt should be Pending"
         );
 
-        // Exercise: two concurrent guarded updates from Pending -> Succeeded
         let pool = ctx.app_state.pool.clone();
         let realm_id_clone = realm_id.clone();
 
@@ -168,7 +128,6 @@ mod tests {
         let rows1 = handle1.await.expect("Task 1 panicked");
         let rows2 = handle2.await.expect("Task 2 panicked");
 
-        // Verify: exactly one succeeded (rows_affected = 1), the other saw 0
         let total_affected = rows1 + rows2;
         assert_eq!(
             total_affected, 1,
@@ -176,7 +135,6 @@ mod tests {
             rows1, rows2
         );
 
-        // Verify: final status is Succeeded
         let status_after = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -186,37 +144,20 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 2: Idempotent same-status transition succeeds
-    // =========================================================================
-
-    /// User Story: US-PA-001
-    /// Covers: Status guard allows idempotent re-transition to the same state
-    ///
-    /// Given: A payment attempt already in Succeeded status
-    /// When: A guarded update attempts to transition from Succeeded to Succeeded
-    /// Then: The operation succeeds without error (rows_affected = 1), and the
-    ///       status remains Succeeded.
-    /// Why: Idempotency is critical for webhook redelivery: payment providers may
-    ///      send the same success event multiple times. The system must treat a
-    ///      "Succeeded -> Succeeded" transition as a no-op success, not an error,
-    ///      to avoid false alerting and ensure exactly-once processing semantics.
+    /// US-PA-001 — webhook 重投要求同状态重转换按无操作成功处理，不得报错。
     #[test_context(StatusGuardTestContext)]
     #[tokio::test]
     async fn test_idempotent_same_status_transition(ctx: &mut StatusGuardTestContext) {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "sg-idempotent";
 
-        // Setup: mapping + user + wallet
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "sg-idempotent@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Force set to Succeeded (simulating a completed payment)
         force_set_attempt_status(ctx, attempt_id, "Succeeded").await;
 
-        // Verify pre-condition
         let status_before = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -225,11 +166,9 @@ mod tests {
             "Pre-condition: attempt should be Succeeded"
         );
 
-        // Exercise: guarded update Succeeded -> Succeeded (idempotent)
         let (rows_affected, new_status) =
             guarded_update_status(ctx, attempt_id, &realm_id, "Succeeded", "Succeeded").await;
 
-        // Verify: the idempotent transition succeeds (1 row affected)
         assert_eq!(
             rows_affected, 1,
             "Idempotent same-status transition should affect 1 row"
@@ -240,36 +179,20 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 3: Invalid status transition rejected
-    // =========================================================================
-
-    /// User Story: US-PA-001
-    /// Covers: Status guard rejects invalid transitions from terminal states
-    ///
-    /// Given: A payment attempt in Cancelled status (terminal state)
-    /// When: A guarded update attempts to transition from Cancelled to Succeeded
-    /// Then: The update is rejected (rows_affected = 0), and the status remains
-    ///       Cancelled. The caller should treat this as an error.
-    /// Why: Once a payment is cancelled, it must never be retroactively marked as
-    ///      Succeeded. This guard prevents race conditions where a cancellation and
-    ///      a success webhook arrive out of order — the first terminal state wins.
+    /// US-PA-001 — 终态不可逆：取消/成功 webhook 乱序时先到的终态赢。
     #[test_context(StatusGuardTestContext)]
     #[tokio::test]
     async fn test_invalid_status_transition(ctx: &mut StatusGuardTestContext) {
         let realm_id = ctx._realm_id.clone();
         let entitlement_key = "sg-invalid";
 
-        // Setup: mapping + user + wallet
         let mapping_id = create_one_time_mapping(ctx, &realm_id, entitlement_key, 500).await;
         let user_id = create_test_user(ctx, &realm_id, "sg-invalid@test.com").await;
         create_points_wallet(ctx, user_id, &realm_id).await;
         let attempt_id = create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id).await;
 
-        // Force set to Cancelled (terminal state)
         force_set_attempt_status(ctx, attempt_id, "Cancelled").await;
 
-        // Verify pre-condition
         let status_before = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Attempt should exist");
@@ -278,11 +201,9 @@ mod tests {
             "Pre-condition: attempt should be Cancelled"
         );
 
-        // Exercise: guarded update Cancelled -> Succeeded (invalid transition)
         let (rows_affected, new_status) =
             guarded_update_status(ctx, attempt_id, &realm_id, "Cancelled", "Succeeded").await;
 
-        // Verify: the invalid transition is rejected (0 rows affected)
         assert_eq!(
             rows_affected, 0,
             "Invalid transition Cancelled -> Succeeded should affect 0 rows"

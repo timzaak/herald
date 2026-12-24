@@ -1,22 +1,3 @@
-/**
- * Phone Binding Database Helper for Demo Tests
- *
- * Seeds and inspects account phone bindings directly in the demo database.
- * Neither the self-service side nor the admin side offers a
- * "bind without SMS verification" entry (verification IS the proof of
- * possession, DEC-phone-login-003), so demos that need a pre-bound user
- * (US-PL-002 login) can only seed the binding at the DB level — the same
- * rationale as `totp-db-helper.ts` / `verification-code-db-helper.ts`.
- *
- * The bind-key Redis helper (`sms-otp-redis-helper.injectSmsBindCode`) needs
- * the account id, so `getUserIdByEmail` doubles as the lookup for it.
- *
- * Phone values are stored E.164-normalized (DEC-phone-login-004); callers
- * pass the bare CN national form and this helper derives `+86` + 11 digits
- * (the demo realm's default country code is CN).
- *
- * @see ../../../../backend/app/migrations/0006_account_phone.sql (phone column, unique per realm)
- */
 
 import { Pool, QueryResult } from 'pg'
 import { toE164 } from './phone-format'
@@ -50,9 +31,6 @@ async function queryAccountByEmail(
   }
 }
 
-/**
- * Look up the account id for an email — the bind-family Redis key embeds it.
- */
 export async function getUserIdByEmail(
   email: string,
   realmId: string
@@ -61,10 +39,6 @@ export async function getUserIdByEmail(
   return row?.id ?? null
 }
 
-/**
- * Read back the stored (E.164) phone binding for an account, or null when
- * the account has no binding / does not exist.
- */
 export async function getUserPhoneByEmail(
   email: string,
   realmId: string
@@ -73,13 +47,6 @@ export async function getUserPhoneByEmail(
   return row?.phone ?? null
 }
 
-/**
- * Seed a phone binding for an existing demo account (idempotent overwrite of
- * that account's own binding; does NOT free the number from another account —
- * demos use dedicated numbers to avoid the per-realm unique index).
- *
- * @returns The account id, or null when the account does not exist.
- */
 export async function bindUserPhoneByEmail(
   email: string,
   bareCnPhone: string,
@@ -101,10 +68,6 @@ export async function bindUserPhoneByEmail(
   }
 }
 
-/**
- * Clear the phone binding for an account (test cleanup — restores the seed
- * user's pristine no-phone state).
- */
 export async function clearUserPhoneByEmail(email: string, realmId: string): Promise<void> {
   const client = await pool.connect()
   try {

@@ -317,7 +317,7 @@ pub enum ConfigType {
     /// {
     ///   "config_type": "apple",
     ///   "config_key": "private_key_p8",
-    ///   "config_value": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
+    ///   "config_value": "<full PEM text, incl. BEGIN/END PRIVATE KEY marker lines>",
     ///   "is_secret": true,
     ///   "enabled": true
     /// }
@@ -803,8 +803,6 @@ pub struct CustomDomainStatus {
     pub checked_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-// Hostname normalization + validation
-
 const MAX_HOSTNAME_LEN: usize = 253;
 const MAX_LABEL_LEN: usize = 63;
 
@@ -822,8 +820,6 @@ const MAX_LABEL_LEN: usize = 63;
 ///
 /// Returns the normalized hostname.
 pub fn normalize_and_validate_hostname(raw: &str) -> Result<String, CoreError> {
-    // Strip surrounding whitespace first so accidental leading/trailing spaces
-    // don't trip the empty check or leave stray characters.
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CoreError::bad_request(
@@ -832,8 +828,6 @@ pub fn normalize_and_validate_hostname(raw: &str) -> Result<String, CoreError> {
         ));
     }
 
-    // Reject scheme prefixes and protocol-relative URLs up front — these indicate
-    // the caller pasted a full URL rather than a hostname.
     let lowered = trimmed.to_lowercase();
     if lowered.starts_with("http://")
         || lowered.starts_with("https://")
@@ -845,7 +839,6 @@ pub fn normalize_and_validate_hostname(raw: &str) -> Result<String, CoreError> {
         ));
     }
 
-    // Strip a single trailing dot (FQDN form) but keep the inner structure.
     let without_trailing_dot = lowered.strip_suffix('.').unwrap_or(&lowered);
     if without_trailing_dot.is_empty() {
         return Err(CoreError::bad_request(
@@ -854,8 +847,8 @@ pub fn normalize_and_validate_hostname(raw: &str) -> Result<String, CoreError> {
         ));
     }
 
-    // Reject wildcards before IDNA conversion so `*` cannot be interpreted as
-    // a non-host delimiter by a permissive conversion mode.
+    // Reject wildcards before IDNA — a permissive conversion mode could treat
+    // `*` as a non-host delimiter.
     if without_trailing_dot.starts_with("*.")
         || without_trailing_dot == "*"
         || without_trailing_dot.split('.').any(|label| label == "*")
@@ -874,8 +867,8 @@ pub fn normalize_and_validate_hostname(raw: &str) -> Result<String, CoreError> {
     })?;
     let normalized = ascii.to_ascii_lowercase();
 
-    // Length bounds apply to the DNS wire representation (ASCII/Punycode),
-    // not to the pre-conversion Unicode spelling.
+    // Length bounds apply to the DNS wire form (ASCII/Punycode), not the
+    // pre-conversion Unicode spelling.
     if normalized.len() > MAX_HOSTNAME_LEN {
         return Err(CoreError::bad_request(
             "custom domain hostname",
@@ -901,7 +894,6 @@ pub fn normalize_and_validate_hostname(raw: &str) -> Result<String, CoreError> {
                 ),
             ));
         }
-        // Labels must not start or end with a hyphen.
         if label.starts_with('-') || label.ends_with('-') {
             return Err(CoreError::bad_request(
                 "custom domain hostname",
@@ -952,8 +944,6 @@ mod config_type_tests {
             ConfigType::try_from_str("PLATFORM_SIGNUP").unwrap(),
             ConfigType::PlatformSignup
         );
-        // The From<String> fallback quirk must NOT silently turn the toggle
-        // into Turnstile — it must resolve to PlatformSignup.
         let ct: ConfigType = "platform_signup".to_string().into();
         assert_eq!(ct, ConfigType::PlatformSignup);
         assert_ne!(ct, ConfigType::Turnstile);
@@ -973,8 +963,6 @@ mod config_type_tests {
             ConfigType::try_from_str("WELCOME_EMAIL").unwrap(),
             ConfigType::WelcomeEmail
         );
-        // The From<String> fallback quirk must NOT silently turn the welcome
-        // rows into Turnstile — they must resolve to WelcomeEmail.
         let ct: ConfigType = "welcome_email".to_string().into();
         assert_eq!(ct, ConfigType::WelcomeEmail);
         assert_ne!(ct, ConfigType::Turnstile);

@@ -40,8 +40,7 @@ pub async fn status(
     let user = identity
         .as_user()
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
-    // The realm RBAC grant list is profile-level data: custom-UI credentials
-    // only see it when ProfileRead was granted. First-party tokens always do.
+    // RBAC grants are profile-level data: custom-UI credentials see them only with ProfileRead.
     let may_read_profile_grants = match context.credential_class {
         CredentialClass::FirstParty => true,
         CredentialClass::CustomUserUi => context

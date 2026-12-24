@@ -10,11 +10,6 @@ interface OtpCodeInputProps {
   ariaLabel: string
 }
 
-/**
- * 6-digit one-time-code input shared by the OTP forms (login, phone
- * bind/rebind dialogs): a single row of digit inputs with uniform styling and
- * per-digit testids/aria-labels.
- */
 export function OtpCodeInput({
   value,
   onChange,

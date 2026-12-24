@@ -1,16 +1,6 @@
-// Entitlement Mapping CRUD + Sync Scenario Tests
-//
-// Tests for:
-// 1. GET list entitlement mappings (empty, with data, filter by provider, filter by enabled)
-// 2. GET detail entitlement mapping (existing, not found)
-// 3. PATCH update entitlement mapping (enable, set key, set points policy, invalid key, permission)
-// 4. POST sync provider products (creates mappings, Stripe partial failure, Creem sync)
-// 5. DB CHECK constraint verification
-// 6. Migration schema verification
-//
-// User Story: US-EM-001, US-EM-002, US-EM-004
-// Covers: Entitlement mapping list/filter/detail/update/sync, key validation, schema
-//
+// US-EM-001, US-EM-002, US-EM-004 — entitlement mapping CRUD, provider sync,
+// key validation, schema checks; plus mapping-rule collection (US-MWGR-001/004)
+// and DEC-005 atomic upsert regressions.
 
 #[cfg(test)]
 mod tests {
@@ -27,7 +17,6 @@ mod tests {
 
     use SchemaTestContext as EntitlementTestContext;
 
-    // Helper: build request with admin auth cookie
     fn auth_request(method: &str, uri: String, token: &str, body: Option<Body>) -> Request<Body> {
         let mut builder = Request::builder()
             .method(method)
@@ -41,10 +30,6 @@ mod tests {
         }
     }
 
-    // GET /api/bill/entitlement-mappings
-
-    /// User Story: US-EM-001
-    /// Covers: List returns all mappings across providers
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_list_entitlement_mappings_with_data(ctx: &mut EntitlementTestContext) {
@@ -52,7 +37,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "em-list-data@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Create 3 mappings from different providers
         setup_test_entitlement_mapping(ctx, &realm_id, "stripe", "prod_stripe_1", "basic-plan")
             .await;
         setup_test_entitlement_mapping(ctx, &realm_id, "creem", "prod_creem_1", "pro-plan").await;
@@ -84,8 +68,6 @@ mod tests {
         assert_eq!(json["items"].as_array().unwrap().len(), 3);
     }
 
-    /// User Story: US-EM-001
-    /// Covers: Filter by paymentProvider=stripe returns only Stripe mappings
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_list_entitlement_mappings_filter_by_provider(ctx: &mut EntitlementTestContext) {
@@ -116,8 +98,6 @@ mod tests {
         assert_eq!(items[0]["paymentProvider"], "stripe");
     }
 
-    /// User Story: US-EM-001
-    /// Covers: Filter by enabled=true returns only enabled mappings
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_list_entitlement_mappings_filter_by_enabled(ctx: &mut EntitlementTestContext) {
@@ -159,8 +139,6 @@ mod tests {
         assert_eq!(items[0]["enabled"], true);
     }
 
-    /// User Story: US-EM-001
-    /// Covers: No billing.view permission returns 403
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_list_entitlement_mappings_requires_billing_view_permission(
@@ -168,14 +146,12 @@ mod tests {
     ) {
         let app = ctx.create_unified_test_router();
 
-        // Create user without billing permissions
         let (token, _user_id) = crate::tests::helpers::create_admin_session_with_user(
             ctx,
             "no-billing-view@test.com",
             1800,
         )
         .await;
-        // Do NOT grant realm admin role -- user has no billing permissions
 
         let _realm_id = ctx._realm_id.clone();
 
@@ -193,10 +169,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
-    // GET /api/bill/entitlement-mappings/{mappingId}
-
-    /// User Story: US-EM-001, US-EM-004
-    /// Covers: Get existing mapping returns full mapping with points policy fields
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_get_entitlement_mapping_detail(ctx: &mut EntitlementTestContext) {
@@ -234,10 +206,6 @@ mod tests {
         assert_eq!(json["entitlementKey"], "detail-plan");
         assert_eq!(json["enabled"], true);
         assert_eq!(json["paymentProvider"], "stripe");
-        // Distribution-rules model: the subscribe grant surfaces as a fixed
-        // `subscription_initial` rule under `pointRules`, not as mapping-level
-        // fields. The rule must be present so a regression that drops it fails
-        // here.
         let rules = json["pointRules"]
             .as_array()
             .expect("pointRules must be an array");
@@ -247,10 +215,6 @@ mod tests {
         assert_eq!(rules[0]["triggerSources"][0], "subscription_initial");
     }
 
-    // PATCH /api/bill/entitlement-mappings/{mappingId}
-
-    /// User Story: US-EM-004
-    /// Covers: Setting enabled=true via PATCH
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_update_entitlement_mapping_enable(ctx: &mut EntitlementTestContext) {
@@ -287,8 +251,6 @@ mod tests {
         assert_eq!(json["enabled"], true);
     }
 
-    /// User Story: US-EM-004
-    /// Covers: Setting entitlement_key to a valid value via PATCH
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_update_entitlement_mapping_set_entitlement_key(ctx: &mut EntitlementTestContext) {
@@ -325,8 +287,6 @@ mod tests {
         assert_eq!(json["entitlementKey"], "updated-pro-plan");
     }
 
-    /// User Story: US-EM-004
-    /// Covers: PATCH upserts a distribution rule (fixed grant) on the mapping
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_update_entitlement_mapping_set_points_policy(ctx: &mut EntitlementTestContext) {
@@ -334,10 +294,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "em-setpolicy@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Distribution-rules model: the grant policy is a distribution rule owned
-        // by the mapping. Seed a recurring mapping + bucket so a
-        // `subscription_initial` fixed rule can be upserted through PATCH (the
-        // handler validates the rule against the mapping's billing_type).
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -393,8 +349,6 @@ mod tests {
         assert_eq!(rules[0]["triggerSources"][0], "subscription_initial");
     }
 
-    /// User Story: US-EM-004
-    /// Covers: entitlement_key with uppercase/special chars returns 400
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_update_entitlement_mapping_invalid_key_format(ctx: &mut EntitlementTestContext) {
@@ -406,7 +360,6 @@ mod tests {
             setup_test_entitlement_mapping(ctx, &realm_id, "stripe", "prod_invkey_1", "valid-key")
                 .await;
 
-        // Uppercase letters are invalid
         let payload = json!({"entitlementKey": "INVALID-Key"});
 
         let response = app
@@ -423,8 +376,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
-    /// User Story: US-EM-004
-    /// Covers: Only billing.view permission (not billing.manage) returns 403
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_update_entitlement_mapping_requires_billing_manage(
@@ -433,20 +384,17 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Create a mapping first with admin
         let _admin_token = setup_billing_admin_session(ctx, "em-admin-manage@test.com").await;
         let mapping_id =
             setup_test_entitlement_mapping(ctx, &realm_id, "stripe", "prod_perm_1", "perm-plan")
                 .await;
 
-        // Create a viewer-only user (realm-admin has billing.manage, so use a plain user)
         let (viewer_token, _viewer_id) = crate::tests::helpers::create_admin_session_with_user(
             ctx,
             "viewer-only@test.com",
             1800,
         )
         .await;
-        // Do NOT grant realm admin -- plain user has no billing permissions
 
         let payload = json!({"enabled": true});
 
@@ -464,10 +412,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
-    // POST /api/bill/entitlement-mappings/sync
-
-    /// User Story: US-EM-002
-    /// Covers: Sync creates mappings and returns productsSynced count
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_sync_provider_products_creates_mappings(ctx: &mut EntitlementTestContext) {
@@ -475,7 +419,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "em-sync@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Set up Creem config for the realm so sync can attempt
         ctx.with_creem_config(
             &realm_id,
             Some("test_api_key"),
@@ -497,8 +440,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Sync will likely fail with test credentials, but the endpoint should be reachable
-        // and return either 200 (if mock) or 500 (if real API call fails)
         let status = response.status();
         assert!(
             status == StatusCode::OK || status == StatusCode::INTERNAL_SERVER_ERROR,
@@ -513,8 +454,6 @@ mod tests {
         }
     }
 
-    /// User Story: US-EM-002
-    /// Covers: Stripe partial sync: products succeed but prices fail -> syncStatus=partial
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_sync_provider_products_partial_failure(ctx: &mut EntitlementTestContext) {
@@ -522,7 +461,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "em-syncpartial@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Set up Stripe config for the realm
         setup_stripe_config(ctx, &realm_id, "sk_test_fake", "whsec_test_fake").await;
 
         let payload = json!({"paymentProvider": "stripe"});
@@ -538,7 +476,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Sync will fail with test credentials; verify the endpoint is reachable
         let status = response.status();
         assert!(
             status == StatusCode::OK || status == StatusCode::INTERNAL_SERVER_ERROR,
@@ -558,8 +495,6 @@ mod tests {
         }
     }
 
-    /// User Story: US-EM-002
-    /// Covers: Creem sync path: single-step Product API call, syncStatus=completed
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_sync_creem_provider_products_creates_mappings(ctx: &mut EntitlementTestContext) {
@@ -567,7 +502,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "em-synccreem@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Set up Creem config
         ctx.with_creem_config(
             &realm_id,
             Some("test_api_key"),
@@ -589,7 +523,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Verify the Creem-specific sync path is reachable
         let status = response.status();
         assert!(
             status == StatusCode::OK || status == StatusCode::INTERNAL_SERVER_ERROR,
@@ -600,7 +533,6 @@ mod tests {
         if status == StatusCode::OK {
             let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
             let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            // Creem uses single-step sync, so no partialErrors expected
             assert!(
                 json.get("partialErrors").is_none()
                     || json["partialErrors"]
@@ -611,22 +543,18 @@ mod tests {
         }
     }
 
-    /// User Story: US-EM-002
-    /// Covers: Only billing.view permission (not billing.manage) returns 403
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_sync_provider_products_requires_billing_manage(ctx: &mut EntitlementTestContext) {
         let app = ctx.create_unified_test_router();
         let _realm_id = ctx._realm_id.clone();
 
-        // Create a plain user without billing permissions
         let (viewer_token, _) = crate::tests::helpers::create_admin_session_with_user(
             ctx,
             "sync-viewer@test.com",
             1800,
         )
         .await;
-        // Do NOT grant realm admin
 
         let payload = json!({"paymentProvider": "stripe"});
 
@@ -644,16 +572,12 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
-    /// User Story: US-EM-002
-    /// Covers: Sync without provider configured returns 400
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_sync_provider_products_no_provider_configured(ctx: &mut EntitlementTestContext) {
         let app = ctx.create_unified_test_router();
         let token = setup_billing_admin_session(ctx, "em-syncnoprovider@test.com").await;
         let _realm_id = ctx._realm_id.clone();
-
-        // Do NOT set up any provider config for this realm
 
         let payload = json!({"paymentProvider": "stripe"});
 
@@ -668,7 +592,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Without provider credentials, sync should fail with 500 or 400
         let status = response.status();
         assert!(
             status == StatusCode::BAD_REQUEST || status == StatusCode::INTERNAL_SERVER_ERROR,
@@ -677,10 +600,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-MWGR-001, US-MWGR-004
-    /// Source: `docs/user-stories/billing/multi-wallet-grant-rules.md`
-    /// Covers: Mapping rule collection CRUD/batch semantics, validation,
-    /// tenant isolation, and the billing/points permission overlay.
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_multi_wallet_grant_rule_mapping_crud_and_permission_matrix(
@@ -972,7 +891,6 @@ mod tests {
     }
 
     // DEC-005 atomic upsert — repository-level rollback regression
-    //
     // `create_entitlement_mapping_with_rules` and `upsert_mapping_with_rules`
     // must write the mapping base row and the rule set in ONE transaction so a
     // rule-write error rolls the base write back. The trigger here is a rule
@@ -982,10 +900,6 @@ mod tests {
     // changes (upsert). The repository is called directly to isolate the
     // atomicity contract from the HTTP/validation layers.
 
-    /// DEC-005: when the rule write of `create_entitlement_mapping_with_rules`
-    /// fails, the just-inserted mapping base row must NOT survive. Passes on the
-    /// atomic code; FAILS on the prior non-atomic code (base INSERT on
-    /// `&self.db` committed before the rule conflict was raised).
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_create_mapping_with_rules_rolls_back_base_row_on_rule_conflict(
@@ -998,9 +912,6 @@ mod tests {
 
         let realm_id = ctx._realm_id.clone();
 
-        // Foreign realm + bucket: a rule targeting this bucket is rejected by
-        // upsert_rules_in_tx (bucket realm != mapping realm) AFTER the base-row
-        // INSERT, which is the mid-transaction failure we need.
         let foreign_realm_id = format!("foreign-{}", Uuid::now_v7());
         sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
             .bind(&foreign_realm_id)
@@ -1059,8 +970,6 @@ mod tests {
             "expected distribution_rule_conflict, got {err:?}"
         );
 
-        // The base mapping row MUST roll back — no row may survive the aborted
-        // transaction. On the non-atomic code the INSERT already committed.
         let surviving: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM provider_entitlement_mappings WHERE id = $1")
                 .bind(mapping_id)
@@ -1073,10 +982,6 @@ mod tests {
         );
     }
 
-    /// DEC-005: when the rule write of `upsert_mapping_with_rules` fails, the
-    /// base-field UPDATE must roll back, leaving the existing row's fields
-    /// unchanged. Passes on the atomic code; FAILS on the prior non-atomic code
-    /// (base UPDATE on `&self.db` committed before the rule conflict).
     #[test_context(EntitlementTestContext)]
     #[tokio::test]
     async fn test_upsert_mapping_with_rules_rolls_back_base_fields_on_rule_conflict(
@@ -1089,9 +994,6 @@ mod tests {
 
         let realm_id = ctx._realm_id.clone();
 
-        // Seed an existing mapping with known base fields (enabled=false,
-        // entitlement_key='original-key') to verify they survive the rollback.
-        // Column list mirrors multi_wallet_grant_rule_scenarios::seed_mapping.
         let mapping_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO provider_entitlement_mappings \
@@ -1106,7 +1008,6 @@ mod tests {
         .await
         .expect("seed existing mapping");
 
-        // Foreign realm + bucket to force a mid-transaction rule conflict.
         let foreign_realm_id = format!("foreign-{}", Uuid::now_v7());
         sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
             .bind(&foreign_realm_id)
@@ -1122,8 +1023,6 @@ mod tests {
             )
             .await;
 
-        // Attempt to flip enabled->true and change entitlement_key, paired with a
-        // rule set that errors mid-transaction.
         let now = chrono::Utc::now();
         let updated_mapping = EntitlementMapping {
             id: mapping_id,
@@ -1166,8 +1065,6 @@ mod tests {
             "expected distribution_rule_conflict, got {err:?}"
         );
 
-        // The base-field UPDATE MUST roll back — enabled and entitlement_key stay
-        // at their original values. On the non-atomic code they were overwritten.
         let row: (bool, String) = sqlx::query_as(
             "SELECT enabled, entitlement_key FROM provider_entitlement_mappings WHERE id = $1",
         )

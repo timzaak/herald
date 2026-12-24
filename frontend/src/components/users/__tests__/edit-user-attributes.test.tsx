@@ -11,19 +11,8 @@ import { EditUserDialog } from '../edit-user-dialog'
 import type { UserResponse } from '@/lib/api-generated'
 import { makeUserResponse } from '@/test/fixtures/user'
 
-/**
- * FE tests for the edit dialog's attribute region (US-UA-002).
- *
- * WHY: the save-order invariant — "attributes first, base profile second;
- * a rejected attribute write issues NO base update" — is the dialog's core
- * promise (zero-writes on validation failure). A partial write here would
- * persist data the admin believed was rejected. Also pinned: the dialog
- * never calls the settings.view-gated definitions endpoint (a delegated
- * admin with users.manage but no settings.view must still get the region),
- * the change-key payload (untouched keys are omitted), and the read-only
- * render without users.manage.
- */
-
+// US-UA-002: pins the save-order invariant (attributes first; a rejected attribute
+// write issues NO base update) and the change-key payload (DEC-007).
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -38,8 +27,7 @@ vi.mock('@/stores/auth-store', () => ({
 const USER: UserResponse = makeUserResponse({
   id: 'user-001',
   email: 'user@test.com',
-  // A non-empty nickname keeps the base form valid on submit (the
-  // updateUserSchema mirror rejects empty strings).
+  // Non-empty nickname keeps the base form valid on submit (updateUserSchema mirror).
   nickname: 'tester',
   realmId: 'test-realm',
   createdAt: '2026-12-01T00:00:00Z',
@@ -95,7 +83,6 @@ function renderDialog(props: { canManage?: boolean }) {
 
 const BASE = 'http://localhost:3000'
 
-/** Track every request the dialog issues, keyed by method+path. */
 function makeTracker() {
   const seen: string[] = []
   const track = (method: string) => (path: string) => {
@@ -117,10 +104,8 @@ describe('EditUserDialog attribute region', () => {
   it('renders the attribute fields from the value endpoint (embedded definitions)', async () => {
     renderDialog({})
     expect(await screen.findByTestId('user-attributes-section')).toBeInTheDocument()
-    // Enum attribute renders a select; the plain text attribute an input.
     expect(screen.getByTestId('user-attribute-plan-select')).toBeInTheDocument()
     expect(screen.getByTestId('user-attribute-required_note-input')).toBeInTheDocument()
-    // No value yet → no clear affordance on the optional enum select.
     expect(screen.queryByTestId('user-attribute-plan-clear')).not.toBeInTheDocument()
   })
 
@@ -134,8 +119,7 @@ describe('EditUserDialog attribute region', () => {
     await waitFor(() => {
       expect(seen).toContain('GET /api/users/user-001/attributes')
     })
-    // The dialog renders the region purely from the value endpoint —
-    // zero requests to the settings.view-gated definition list.
+    // Zero requests to the settings.view-gated definition list.
     expect(seen.filter((entry) => entry.includes('/api/user-attributes'))).toEqual([])
     server.events.removeAllListeners()
   })
@@ -175,11 +159,10 @@ describe('EditUserDialog attribute region', () => {
     await user.type(await screen.findByTestId('user-attribute-required_note-input'), 'nope')
     await user.click(screen.getByTestId('user-edit-submit-button'))
 
-    // The field-level message lands next to the attribute…
     expect(await screen.findByTestId('user-attribute-required_note-error')).toHaveTextContent(
       'pattern'
     )
-    // …and the base update was never issued (zero-writes invariant).
+    // Base update never issued (zero-writes invariant).
     await waitFor(() => {
       expect(baseUpdates).toEqual([])
     })
@@ -226,17 +209,13 @@ describe('EditUserDialog attribute region', () => {
     await user.type(await screen.findByTestId('user-attribute-required_note-input'), 'hello')
     await user.click(screen.getByTestId('user-edit-submit-button'))
 
-    // Wait for the save to fully settle (base update runs after the
-    // attribute step) before counting.
+    // Wait for the save to settle (base update runs after the attribute step).
     await waitFor(() => {
       expect(baseUpdates).toBeGreaterThan(0)
     })
-    // One save is exactly one attribute write — a duplicated write would
-    // re-send the merge payload and double the audit events.
+    // Exactly one attribute write (a duplicate would double the audit events);
+    // untouched, never-set required attribute omitted (DEC-007).
     expect(attributeWrites).toBe(1)
-    // The touched key is the ONLY attribute key in the payload — the
-    // untouched, never-set required attribute is omitted (DEC-007: no user
-    // is forced to fill a required attribute to save anything else).
     expect(Object.keys(attributeBody?.attributes as object)).toEqual(['required_note'])
   })
 
@@ -279,8 +258,7 @@ describe('EditUserDialog attribute region', () => {
     const noteInput = await screen.findByTestId('user-attribute-required_note-input')
     await user.type(noteInput, 'hello')
 
-    // Concurrent server-side change (or the post-save echo): the next fetch
-    // returns different values for both attributes.
+    // Simulate a concurrent server-side change (or the post-save echo).
     server.use(
       http.get(BASE + '/api/users/user-001/attributes', () =>
         HttpResponse.json({
@@ -291,17 +269,14 @@ describe('EditUserDialog attribute region', () => {
         })
       )
     )
-    // Deterministic refetch (focus refetch would respect the staleTime
-    // window); invalidateQueries refetches the active query immediately.
+    // invalidateQueries refetches the active query immediately (deterministic).
     await client.invalidateQueries({
       queryKey: ['user-attributes', 'test-realm', 'user-001'],
     })
-    // The echo's plan value lands (clear affordance appears on the
-    // untouched optional enum attribute — the server state was adopted).
+    // Server state adopted (clear affordance appears)…
     await screen.findByTestId('user-attribute-plan-clear')
-    // The unsaved edit must survive the reseed — an unconditional reset
-    // here silently dropped edits typed while a save round-trip was in
-    // flight (and cleared the partial-save banner with them).
+    // …but the unsaved edit must survive the reseed (an unconditional reset would
+    // drop edits typed while a save round-trip was in flight).
     expect(screen.getByTestId('user-attribute-required_note-input')).toHaveValue('hello')
   })
 
@@ -309,7 +284,6 @@ describe('EditUserDialog attribute region', () => {
     const user = userEvent.setup()
     let attributeBody: Record<string, unknown> | undefined
     server.use(
-      // The echo holds a value for the optional enum attribute.
       http.get(BASE + '/api/users/user-001/attributes', () =>
         HttpResponse.json({
           attributes: [{ ...ATTRIBUTES[0], values: ['pro'] }, ATTRIBUTES[1]],
@@ -330,9 +304,7 @@ describe('EditUserDialog attribute region', () => {
     await waitFor(() => {
       expect(attributeBody).toBeDefined()
     })
-    // The clear submits null (the wire's clear intent) for the touched key
-    // — the server contract allows it for non-required attributes
-    // (DEC-007), and the UI must be able to express it.
+    // The clear submits null (the wire's clear intent, DEC-007).
     expect(Object.keys(attributeBody?.attributes as object)).toEqual(['plan'])
     expect((attributeBody?.attributes as Record<string, unknown>).plan).toBeNull()
   })

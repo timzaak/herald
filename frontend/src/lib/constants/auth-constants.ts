@@ -1,9 +1,3 @@
-/**
- * Authentication Constants
- *
- * Centralized constants and utility functions for authentication and authorization.
- */
-
 // Permission string constants - single source of truth matching backend rbac_init/services.rs
 export const PERMISSION = {
   REALM_VIEW: 'realm.view',
@@ -60,12 +54,6 @@ export const ADMIN_PERMISSIONS = [
   PERMISSION.WEBHOOKS_MANAGE,
 ] as const
 
-/**
- * Check if user has any admin permission
- *
- * @param permissions - List of permission strings
- * @returns true if user has any admin permission
- */
 export function hasAdminPermission(permissions?: string[]): boolean {
   const normalizedPermissions = permissions?.map((permission) => permission.replace(':', '.'))
   return ADMIN_PERMISSIONS.some((perm) => normalizedPermissions?.includes(perm))
@@ -109,12 +97,6 @@ const ALLOWED_REDIRECT_PATTERNS = [
   /^\/manage(\/.*)?$/, // Management related paths (relative, without realm prefix)
 ]
 
-/**
- * Validate redirect path to prevent open redirect vulnerabilities
- *
- * @param redirectPath - The redirect path to validate
- * @returns true if the path is safe to redirect to
- */
 export function validateRedirectPath(redirectPath: string | undefined): boolean {
   if (!redirectPath) return true
 
@@ -144,13 +126,6 @@ export function validateRedirectPath(redirectPath: string | undefined): boolean 
   return ALLOWED_REDIRECT_PATTERNS.some((pattern) => pattern.test(redirectPath))
 }
 
-/**
- * Get safe redirect path or fallback
- *
- * @param redirectPath - The requested redirect path
- * @param fallbackPath - The fallback path if redirectPath is invalid
- * @returns The safe redirect path
- */
 export function getSafeRedirectPath(
   redirectPath: string | undefined,
   fallbackPath: string

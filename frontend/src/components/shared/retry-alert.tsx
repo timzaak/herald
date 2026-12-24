@@ -10,11 +10,6 @@ interface RetryAlertProps {
   className?: string
 }
 
-/**
- * Shared query-failure block: an alert-role message plus a retry button
- * wired to the failed query's refetch. Gated data pages must not re-inline
- * this markup.
- */
 export function RetryAlert({
   message,
   onRetry,

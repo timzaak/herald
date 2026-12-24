@@ -7,7 +7,6 @@ use validator::Validate;
 
 /// Custom validator for client_id (alphanumeric, hyphen, underscore only)
 fn validate_client_id(client_id: &str) -> Result<(), validator::ValidationError> {
-    // Allow alphanumeric characters, hyphens, and underscores (URL-safe)
     if client_id
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -22,34 +21,23 @@ fn validate_client_id(client_id: &str) -> Result<(), validator::ValidationError>
 #[derive(Serialize, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientAppCreateRequest {
-    /// OAuth client identifier (3-36 characters)
-    ///
-    /// Used as the client_id in OAuth flows. Must be unique within the realm.
-    /// Can contain alphanumeric characters only.
+    /// OAuth client identifier (3-36 characters); unique within the realm.
     #[validate(length(min = 3, max = 36))]
     #[validate(custom(function = "validate_client_id"))]
     #[schema(example = "mywebapp")]
     pub client_id: String,
 
-    /// Human-readable application name (1-100 characters)
-    ///
-    /// Display name shown to users in authorization screens and admin panels.
+    /// Human-readable application name (1-100 characters).
     #[validate(length(min = 1, max = 100))]
     #[schema(example = "My Web Application")]
     pub name: String,
 
-    /// Detailed description of the client application (max 500 characters)
-    ///
-    /// Optional description explaining the purpose and functionality of the application.
+    /// Description of the application (max 500 characters).
     #[validate(length(max = 500))]
     #[schema(example = "Internal admin dashboard for organization management")]
     pub description: Option<String>,
 
-    /// Allowed OAuth redirect URIs
-    ///
-    /// List of valid redirect URIs for OAuth flows. Must be valid HTTPS URLs
-    /// (http://localhost is allowed for development). Users will only be redirected
-    /// to these URIs after authentication.
+    /// Valid OAuth redirect URIs; must be HTTPS (http://localhost allowed for dev).
     #[schema(example = json!(["https://example.com/callback", "http://localhost:3000/auth/callback"]))]
     pub redirect_uris: Option<Vec<String>>,
     pub allowed_origins: Option<Vec<String>>,
@@ -57,26 +45,19 @@ pub struct ClientAppCreateRequest {
     pub password_reset_return_url: Option<String>,
     pub browser_refresh_absolute_ttl_seconds: Option<i32>,
 
-    /// Whether this client application is active
-    ///
-    /// When set to false, the client cannot be used for new OAuth flows.
+    /// When false, the client cannot be used for new OAuth flows.
     #[schema(example = "true")]
     pub enabled: Option<bool>,
 
-    /// URL to client application icon (favicon, logo)
-    ///
-    /// Optional URL to an image file that will be displayed as the app icon.
-    /// Should be a valid HTTPS URL to an image resource.
+    /// URL to client application icon (favicon, logo).
     #[schema(example = "https://example.com/logo.png")]
     pub icon_url: Option<String>,
 
     pub device_code_grant_enabled: Option<bool>,
 
-    /// Enable Cloudflare Turnstile human-verification for this Client App
-    /// (D-PROTECT-01). Defaults to false.
+    /// Cloudflare Turnstile human-verification for this Client App (D-PROTECT-01); defaults false.
     pub turnstile_enabled: Option<bool>,
-    /// Cloudflare Turnstile site key (public). Optional; only used when
-    /// Turnstile is enabled.
+    /// Turnstile site key (public); only used when Turnstile is enabled.
     pub turnstile_site_key: Option<String>,
     /// Cloudflare Turnstile secret key (server-side, sensitive). Write-only:
     /// never echoed back in responses.
@@ -86,31 +67,21 @@ pub struct ClientAppCreateRequest {
 // Client ID regex: alphanumeric only
 // Allows letters and numbers (e.g., "testclient123")
 
-/// Request to update an existing OAuth client application
-///
-/// All fields are optional - only provided fields will be updated.
+/// Update request; all fields optional, only provided fields are updated.
 #[derive(Serialize, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientAppUpdateRequest {
-    /// Client application name (1-100 characters)
-    ///
-    /// Updates the display name shown to users in authorization screens.
+    /// Client application name (1-100 characters).
     #[validate(length(min = 1, max = 100))]
     #[schema(example = "Updated Web App")]
     pub name: Option<String>,
 
-    /// Detailed description of the client application (max 500 characters)
-    ///
-    /// Updates the description explaining the purpose of the application.
+    /// Description of the application (max 500 characters).
     #[validate(length(max = 500))]
     #[schema(example = "Updated admin dashboard with new features")]
     pub description: Option<String>,
 
-    /// Allowed OAuth redirect URIs
-    ///
-    /// Updates the list of valid redirect URIs for OAuth flows. Must be valid HTTPS URLs
-    /// (http://localhost is allowed for development). Users will only be redirected
-    /// to these URIs after authentication.
+    /// Valid OAuth redirect URIs; must be HTTPS (http://localhost allowed for dev).
     #[schema(example = json!(["https://example.com/callback", "https://app.example.com/auth/callback"]))]
     pub redirect_uris: Option<Vec<String>>,
     pub allowed_origins: Option<Vec<String>>,
@@ -118,24 +89,16 @@ pub struct ClientAppUpdateRequest {
     pub password_reset_return_url: Option<String>,
     pub browser_refresh_absolute_ttl_seconds: Option<i32>,
 
-    /// Whether this client application is active
-    ///
-    /// When set to false, the client cannot be used for new OAuth flows.
+    /// When false, the client cannot be used for new OAuth flows.
     #[schema(example = "true")]
     pub enabled: Option<bool>,
 
-    /// URL to client application icon (favicon, logo)
-    ///
-    /// Updates the URL to an image file that will be displayed as the app icon.
-    /// Should be a valid HTTPS URL to an image resource.
+    /// URL to client application icon (favicon, logo).
     #[schema(example = "https://example.com/new-logo.png")]
     pub icon_url: Option<String>,
 
-    /// Regenerate client secret
-    ///
-    /// Set to true to generate a new client_secret. The old secret will be immediately
-    /// invalidated and cannot be recovered. The new secret will be returned in the response.
-    /// **Store this securely** - it will not be retrievable after this response.
+    /// Set true to generate a new client_secret; the old one is invalidated
+    /// immediately and the new secret is returned only in this response.
     #[schema(example = "false")]
     pub regenerate_secret: Option<bool>,
 
@@ -150,7 +113,6 @@ pub struct ClientAppUpdateRequest {
     pub turnstile_secret_key: Option<String>,
 }
 
-// Database model (used with sqlx::FromRow)
 #[derive(Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientAppDbModel {
@@ -160,7 +122,6 @@ pub struct ClientAppDbModel {
     pub name: String,
     pub description: Option<String>,
 
-    // New fields for Client App settings
     pub redirect_uris: Json<Vec<String>>,
     pub allowed_origins: Json<Vec<String>>,
     pub email_verify_return_url: Option<String>,
@@ -180,44 +141,30 @@ pub struct ClientAppDbModel {
     pub mcp_token_generation: i64,
 }
 
-// API response model (used for OpenAPI documentation)
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientAppItem {
-    /// Client application UUID
-    ///
-    /// Internal unique identifier for the client application.
+    /// Client application UUID.
     #[schema(example = "01234567-89ab-cdef-0123-456789abcdef")]
     pub id: Uuid,
 
-    /// Realm this client belongs to
-    ///
-    /// The realm ID that this client application is associated with.
+    /// Realm this client belongs to.
     #[schema(example = "my-realm")]
     pub realm_id: String,
 
-    /// OAuth client_id (used in OAuth flows)
-    ///
-    /// The public identifier used in OAuth authorization flows.
+    /// OAuth client_id used in authorization flows.
     #[schema(example = "my-web-app")]
     pub client_id: String,
 
-    /// Human-readable application name
-    ///
-    /// Display name shown to users in authorization screens and admin panels.
+    /// Display name shown in authorization screens and admin panels.
     #[schema(example = "My Web Application")]
     pub name: String,
 
-    /// Detailed description
-    ///
-    /// Description explaining the purpose and functionality of the application.
+    /// Description of the application.
     #[schema(example = "Internal admin dashboard for organization management")]
     pub description: Option<String>,
 
-    /// Allowed OAuth redirect URIs
-    ///
-    /// List of valid redirect URIs for OAuth flows. Users will only be redirected
-    /// to these URIs after authentication.
+    /// Valid OAuth redirect URIs for authorization flows.
     #[schema(example = json!(["https://example.com/callback", "http://localhost:3000/auth/callback"]))]
     pub redirect_uris: Vec<String>,
     pub allowed_origins: Vec<String>,
@@ -226,23 +173,16 @@ pub struct ClientAppItem {
     pub browser_refresh_absolute_ttl_seconds: i32,
     pub is_first_party: bool,
 
-    /// Whether this client is currently enabled
-    ///
     /// When false, the client cannot be used for new OAuth flows.
     #[schema(example = "true")]
     pub enabled: bool,
 
-    /// Application icon URL
-    ///
-    /// URL to an image file that will be displayed as the app icon.
+    /// Application icon URL.
     #[schema(example = "https://example.com/logo.png")]
     pub icon_url: Option<String>,
 
-    /// OAuth client secret (only shown during creation)
-    ///
-    /// The secret key used for confidential client authentication in OAuth flows.
-    /// **Store this securely** - it will not be retrievable after the initial creation response.
-    /// This field will be null in update and list responses.
+    /// OAuth client secret; shown only in the create/regenerate response.
+    /// Null in update and list responses.
     #[schema(example = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")]
     pub client_secret: Option<String>,
 
@@ -255,14 +195,12 @@ pub struct ClientAppItem {
     /// `None` when Turnstile is disabled.
     pub turnstile_site_key: Option<String>,
 
-    /// Read-only resource-protection flag: true for the two built-in UI
-    /// clients, the built-in API Key client, and the built-in MCP client.
-    /// Not a user permission — callers still need `clients.view`/`manage`.
+    /// Read-only flag: true for the built-in UI/API-Key/MCP clients. Not a
+    /// user permission — callers still need `clients.view`/`manage`.
     pub is_system_builtin: bool,
 }
 
-// Conversion from the domain entity to API response model. `client_secret`
-// defaults to None: it is write-only and must never be echoed unless a handler
+// `client_secret` defaults to None: write-only, never echoed unless a handler
 // explicitly overrides it (create / secret-regenerate paths).
 impl From<ClientApp> for ClientAppItem {
     fn from(app: ClientApp) -> Self {
@@ -290,7 +228,6 @@ impl From<ClientApp> for ClientAppItem {
     }
 }
 
-// Conversion from DB model to API response model
 impl From<ClientAppDbModel> for ClientAppItem {
     fn from(db_model: ClientAppDbModel) -> Self {
         let client_id = db_model.client_id.clone();
@@ -308,8 +245,7 @@ impl From<ClientAppDbModel> for ClientAppItem {
             is_first_party: db_model.is_first_party,
             enabled: db_model.enabled,
             icon_url: db_model.icon_url,
-            // Secrets are show-once: never echoed through a DB-model
-            // conversion, only on create/regenerate handler responses.
+            // Secrets are show-once: never echoed through a DB-model conversion.
             client_secret: None,
             device_code_grant_enabled: db_model.device_code_grant_enabled,
             // turnstile_secret_key is intentionally NOT echoed in responses.
@@ -327,11 +263,10 @@ pub struct ListQuery {
     pub page: i64,
     #[serde(default = "default_page_size")]
     pub page_size: i64,
-    // Removed realm_id - it will be extracted from path parameter
 }
 
 fn default_page() -> i64 {
-    0 // Start from 0 consistently
+    0
 }
 
 fn default_page_size() -> i64 {

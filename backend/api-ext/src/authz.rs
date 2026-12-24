@@ -1,8 +1,3 @@
-// Principal-based authorization helpers
-//
-// Reusable authorization checks for management API handlers.
-// These helpers resolve Identity -> PrincipalRef and call the RBAC system.
-
 use axum::http::StatusCode;
 
 use herald_api_base::application::http::common::error_codes::ErrorCode;

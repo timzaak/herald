@@ -1,8 +1,4 @@
-// PostgreSQL implementation for Invoice repository
-//
-// Uses raw sqlx queries because invoice tables do not have SeaORM entity definitions
-// in herald-entity. This follows the same pattern as oauth/config_repository.rs and
-// realm_config/mod.rs in this crate.
+// Raw sqlx: invoice tables have no SeaORM entities (same pattern as oauth/config_repository.rs).
 
 use chrono::{DateTime, Datelike, Utc};
 use sea_orm::DatabaseConnection;
@@ -41,7 +37,6 @@ struct InvoiceRow {
     payment_attempt_id: Option<Uuid>,
     status: String,
     currency: String,
-    // Provider fields
     provider: String,
     payment_provider: Option<String>,
     external_invoice_id: Option<String>,
@@ -51,7 +46,6 @@ struct InvoiceRow {
     external_pdf_url: Option<String>,
     external_payload: Option<serde_json::Value>,
     tax_details: Option<serde_json::Value>,
-    // Dates
     issue_date: Option<chrono::NaiveDate>,
     due_date: Option<chrono::NaiveDate>,
     issued_at: Option<DateTime<Utc>>,
@@ -169,8 +163,7 @@ fn parse_actor_type(s: &str) -> Result<ActorType, CoreError> {
     }
 }
 
-/// Insert a single invoice_history row within an existing transaction.
-/// Generates the history id and created_at timestamp internally.
+/// Inserts an invoice_history row inside an existing transaction.
 async fn insert_invoice_history(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     invoice_id: Uuid,
@@ -398,15 +391,11 @@ impl InvoiceRepository for PostgresInvoiceRepository {
 
         let mut tx = self.db.get_postgres_connection_pool().begin().await?;
 
-        // Authoritative duplicate-coverage guard (audit run-2:
-        // external_sync_invoice_exists-non-atomic-check-then-insert). The
-        // handlers' pre-check is advisory only — a webhook-driven
-        // upsert_external_invoice for the same attribution could commit
-        // between that check and this insert. The advisory lock serializes
-        // this insert against the external writer (which takes the same
-        // lock), and the EXISTS re-check inside the locked transaction
-        // decides on a committed snapshot. Standalone manual invoices with
-        // no resource attribution take neither lock nor check.
+        // Authoritative duplicate-coverage guard (audit: external_sync_invoice_exists-
+        // non-atomic-check-then-insert): handler pre-checks are advisory only, so the
+        // advisory lock serializes this insert against the external writer and the
+        // EXISTS re-check decides on a committed snapshot. Standalone manual invoices
+        // (no attribution) take neither lock nor check.
         if input.payment_attempt_id.is_some() || input.subscription_id.is_some() {
             lock_invoice_attribution_tx(
                 &mut tx,
@@ -452,7 +441,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             .bind(input.payment_attempt_id)
             .bind(InvoiceStatus::Draft.as_str())
             .bind(&input.currency)
-            // Provider fields — manual invoices
             .bind(InvoiceProvider::Manual.as_str()) // provider
             .bind(None::<String>) // payment_provider
             .bind(None::<String>) // external_invoice_id
@@ -462,7 +450,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             .bind(None::<String>) // external_pdf_url
             .bind(None::<serde_json::Value>) // external_payload
             .bind(None::<serde_json::Value>) // tax_details
-            // Dates
             .bind(None::<chrono::NaiveDate>) // issue_date
             .bind(input.due_date)
             .bind(None::<DateTime<Utc>>) // issued_at
@@ -473,7 +460,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             .bind(amounts.tax_amount)
             .bind(amounts.shipping_amount)
             .bind(amounts.total)
-            // Refund aggregates — new manual invoices start with no refunds.
             .bind(0i64) // amount_refunded
             .bind(amounts.total) // amount_remaining
             .bind(input.discount_mode.map(|m| m.as_str()))
@@ -543,7 +529,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         let now = chrono::Utc::now();
         let mut tx = self.db.get_postgres_connection_pool().begin().await?;
 
-        // Lock the invoice row and verify status is draft
         let existing = sqlx::query_as::<_, InvoiceRow>(&format!(
             "SELECT {cols} FROM invoice WHERE id = $1 AND realm_id = $2 FOR UPDATE",
             cols = INVOICE_COLUMNS_READ
@@ -626,7 +611,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
                         .map_err(|e| CoreError::DatabaseError(format!("Failed to insert line item: {}", e)))?;
             }
 
-            // Recalculate amounts from new line items
             let amounts = calculate_invoice_amounts(
                 items,
                 discount_mode,
@@ -644,7 +628,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
                 amounts.total,
             )
         } else {
-            // Recalculate amounts from existing line items if adjustment inputs changed
             let existing_items = sqlx::query_as::<_, LineItemRow>(
                     "SELECT id, invoice_id, sort_order, name, description, quantity::text, unit_price, subtotal FROM invoice_line_item WHERE invoice_id = $1 ORDER BY sort_order"
                 )
@@ -681,15 +664,13 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             )
         };
 
-        // Recompute amount_remaining so the cached column tracks the new total.
-        // (Invariant: amount_remaining = total - amount_refunded.)
+        // Invariant: amount_remaining = total - amount_refunded.
         let amount_remaining = total.checked_sub(existing.amount_refunded).ok_or_else(|| {
             CoreError::InternalServerError(
                 "invoice amount_remaining underflowed (refunded > total)".to_string(),
             )
         })?;
 
-        // Update invoice row
         let updated = sqlx::query_as::<_, InvoiceRow>(&format!(
             "UPDATE invoice SET
                 billing_name = $1, billing_address = $2, billing_email = $3, billing_phone = $4,
@@ -737,7 +718,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to update invoice: {}", e)))?;
 
-        // Record history
         let changes = serde_json::json!({"action": "updated"});
         insert_invoice_history(
             &mut tx,
@@ -860,9 +840,8 @@ impl InvoiceRepository for PostgresInvoiceRepository {
 
         let current = row_to_invoice(current)?;
 
-        // The row is locked by the FOR UPDATE read above, so comparing here is
-        // atomic with the UPDATE below: a concurrently committed state (e.g.
-        // Paid/Void) can no longer be overwritten by a stale-caller write.
+        // Locked by the FOR UPDATE read above, so this compare is atomic with the
+        // UPDATE below (no stale-caller overwrite of a concurrently committed state).
         if current.status != input.expected_current_status {
             return Err(CoreError::Conflict(format!(
                 "Invoice no longer in status '{}'; refusing transition to '{}'",
@@ -871,9 +850,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             )));
         }
 
-        // Enforce active-credit-note exclusion atomically under the invoice
-        // FOR UPDATE lock so a concurrent credit-note creation cannot slip in
-        // between the handler's pre-check and this status commit.
+        // Active-credit-note exclusion holds atomically under the FOR UPDATE lock.
         if input.target_status == InvoiceStatus::Void {
             let has_active_credit_note: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM credit_note WHERE invoice_id = $1 AND realm_id = $2 AND status = 'active')",
@@ -964,7 +941,6 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to update status: {}", e)))?;
 
-        // Record history event
         let event_type = match input.target_status {
             InvoiceStatus::Issued => InvoiceEventType::Issued,
             InvoiceStatus::Paid => InvoiceEventType::Paid,
@@ -1108,27 +1084,16 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             .unwrap_or(data.provider.as_str());
         let status = data.status.as_str();
 
-        // The two branches share the same INSERT + VALUES + bind sequence.
-        // Only the ON CONFLICT clause differs.
-        //
-        // The buyer attribution/snapshot fields (account_id, applicant_user_id,
-        // billing_name/email/phone/address) are COALESCE-preserved on update so
-        // the first event to resolve them wins. This matters for one-time
-        // Checkout purchases: `checkout.session.completed` lands first and
-        // resolves account_id from session metadata, but the buyer snapshot
-        // (customer_name/email/...) only arrives with the subsequent
-        // `invoice.*` events — both must be merged onto the same row.
+        // Both branches share the INSERT + VALUES + bind sequence; only ON CONFLICT
+        // differs. Buyer attribution/snapshot fields are COALESCE-preserved so the
+        // first event to resolve them wins: for one-time Checkout purchases,
+        // `checkout.session.completed` resolves account_id but the buyer snapshot
+        // only arrives with the later `invoice.*` events.
         let on_conflict = if data.external_invoice_id.is_some() {
-            // Branch A: match on (realm_id, external_invoice_id)
-            //
-            // `external_hosted_url` / `external_pdf_url` use COALESCE(EXCLUDED, invoice)
-            // for the same reason as the attribution fields: a re-upsert from the
-            // renewal path (`invoice.payment_succeeded`) carries `None` for these when
-            // its payload omits `hosted_invoice_url`/`invoice_pdf` (the common case for
-            // renewals). Without COALESCE the NULL would overwrite the URL written by
-            // the earlier `invoice.finalized` sync event.
-            // When EXCLUDED is non-NULL (sync path) it still overrides, preserving the
-            // sync semantics.
+            // Branch A: match on (realm_id, external_invoice_id). The URL columns
+            // COALESCE like the attribution fields: renewal `invoice.payment_succeeded`
+            // payloads commonly omit hosted/pdf URLs, and a bare NULL would overwrite
+            // the URLs written by the earlier `invoice.finalized` event.
             "ON CONFLICT (realm_id, external_invoice_id) WHERE external_invoice_id IS NOT NULL
              DO UPDATE SET
                 external_status = EXCLUDED.external_status,
@@ -1148,14 +1113,9 @@ impl InvoiceRepository for PostgresInvoiceRepository {
                 status = EXCLUDED.status,
                 updated_at = NOW()"
         } else {
-            // Branch B: match on (realm_id, external_order_id)
-            //
-            // This branch matches by external_order_id and is not exercised by the
-            // Stripe invoice.finalized/payment_succeeded sync paths (which always
-            // carry external_invoice_id). The two URL columns are left out of the
-            // UPDATE here because the carrier value (EXCLUDED.external_hosted_url /
-            // external_pdf_url) is the same as on the freshly-inserted row, and the
-            // existing row's URL set must be preserved verbatim.
+            // Branch B: match on (realm_id, external_order_id) — not exercised by the
+            // Stripe sync paths (they always carry external_invoice_id). URL columns are
+            // left out of the UPDATE so the existing row's URL set is preserved verbatim.
             "ON CONFLICT (realm_id, external_order_id) WHERE external_order_id IS NOT NULL
              DO UPDATE SET
                 external_status = EXCLUDED.external_status,
@@ -1173,10 +1133,8 @@ impl InvoiceRepository for PostgresInvoiceRepository {
                 updated_at = NOW()"
         };
 
-        // Bind order follows the column order exactly ($1..$26). Literal
-        // amount columns (subtotal/discount/tax/shipping/amount_refunded = 0,
-        // total = amount_remaining = $22) are inlined to keep the parameter
-        // list linear and avoid the prior out-of-order placeholder trick.
+        // Bind order follows column order exactly ($1..$26); literal amount columns
+        // are inlined to keep the parameter list linear.
         let sql = format!(
             "INSERT INTO invoice (
                 id, realm_id, invoice_number, source,
@@ -1210,13 +1168,11 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             cols = INVOICE_COLUMNS_READ
         );
 
-        // Authoritative coexistence guard for the insert path (audit run-2:
-        // external_sync_invoice_exists-non-atomic-check-then-insert). Run in
-        // one transaction under the SAME attribution advisory lock the manual
-        // create path takes, so a manual invoice cannot commit between this
-        // writer's check and its insert either. Only the would-INSERT path is
-        // gated: when an external row already exists for the conflict keys the
-        // ON CONFLICT branch is an UPDATE of that row and runs untouched.
+        // Coexistence guard for the insert path (audit: external_sync_invoice_exists-
+        // non-atomic-check-then-insert): same attribution advisory lock as the manual
+        // create path, so a manual invoice cannot commit between check and insert.
+        // Only the would-INSERT path is gated; an existing external row goes through
+        // the ON CONFLICT UPDATE untouched.
         let mut tx = self.db.get_postgres_connection_pool().begin().await?;
         if data.payment_attempt_id.is_some() || data.subscription_id.is_some() {
             lock_invoice_attribution_tx(
@@ -1330,19 +1286,12 @@ impl InvoiceRepository for PostgresInvoiceRepository {
     }
 }
 
-/// Attribution lock keys for the invoice coverage advisory lock (realm + one
-/// key per PRESENT attribution id), shared by the manual `create_invoice` path
-/// and the webhook-driven `upsert_external_invoice` path (audit run-2:
-/// external_sync_invoice_exists-non-atomic-check-then-insert).
-///
-/// The coverage checks on both writers match
-/// `payment_attempt_id = X OR subscription_id = Y`, so the lock partition must
-/// be per-attribution-id: any two writers sharing ONE attribution id — e.g. a
-/// manual (None, S) and an external (A, S) for the same subscription — must
-/// contend on a shared key. A single AND-composed key would partition those
-/// two apart and let both pass their uncommitted-snapshot checks. Keys are
-/// returned in a fixed order (attempt before subscription) so concurrent
-/// multi-attribution writers cannot deadlock.
+/// Attribution lock keys for the invoice coverage advisory lock, shared by the
+/// manual and webhook writers (audit: external_sync_invoice_exists-non-atomic-
+/// check-then-insert). Coverage checks match `attempt = X OR subscription = Y`,
+/// so keys are per-attribution-id — a single AND-composed key would let a manual
+/// (None, S) and external (A, S) writer for the same subscription pass their
+/// uncommitted-snapshot checks. Fixed key order prevents deadlocks.
 fn invoice_attribution_lock_keys(
     realm_id: &str,
     payment_attempt_id: Option<Uuid>,
@@ -1358,12 +1307,9 @@ fn invoice_attribution_lock_keys(
     keys
 }
 
-/// Take the invoice-coverage advisory locks on `tx` for every attribution id
-/// the writer carries. Both invoice writers run their duplicate-coverage
-/// checks under these locks so a manual invoice and a webhook-driven external
-/// invoice for a shared attribution decide on snapshots that cannot interleave
-/// — the mutual exclusion exists only because BOTH sides call this one
-/// function.
+/// Both invoice writers run duplicate-coverage checks under these locks so a
+/// manual and a webhook-driven external invoice for a shared attribution decide
+/// on snapshots that cannot interleave.
 async fn lock_invoice_attribution_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     realm_id: &str,
@@ -1383,14 +1329,12 @@ async fn lock_invoice_attribution_tx(
 }
 
 impl PostgresInvoiceRepository {
-    /// Reserve the next invoice number within an existing transaction.
-    /// Uses SELECT FOR UPDATE for row-level locking to prevent concurrent counter collisions.
+    /// SELECT FOR UPDATE on the counter row prevents concurrent collisions.
     async fn reserve_invoice_number_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         realm_id: &str,
         year: i32,
     ) -> Result<String, CoreError> {
-        // Try to lock existing counter row
         let existing: Option<(i64,)> = sqlx::query_as(
             "SELECT next_seq FROM invoice_number_counter WHERE realm_id = $1 AND year = $2 FOR UPDATE"
         )
@@ -1402,7 +1346,6 @@ impl PostgresInvoiceRepository {
 
         let seq = match existing {
             Some((current_seq,)) => {
-                // Update existing counter
                 sqlx::query(
                     "UPDATE invoice_number_counter SET next_seq = next_seq + 1, updated_at = NOW() WHERE realm_id = $1 AND year = $2"
                 )
@@ -1414,7 +1357,6 @@ impl PostgresInvoiceRepository {
                 current_seq
             }
             None => {
-                // First invoice for this realm+year: insert with next_seq=2, return seq=1
                 sqlx::query(
                     "INSERT INTO invoice_number_counter (realm_id, year, next_seq, updated_at) VALUES ($1, $2, 2, NOW())"
                 )
@@ -1430,7 +1372,6 @@ impl PostgresInvoiceRepository {
         Ok(format_invoice_number(year, seq))
     }
 
-    /// Shared implementation for list_admin and list_user queries.
     async fn list_invoices(
         pool: &sqlx::PgPool,
         realm_id: &str,
@@ -1441,7 +1382,6 @@ impl PostgresInvoiceRepository {
         let page_size = filters.page_size.unwrap_or(20).clamp(1, 100);
         let offset = page.saturating_sub(1).saturating_mul(page_size);
 
-        // Build WHERE conditions
         let mut conditions = vec!["realm_id = $1".to_string()];
         let mut param_idx = 2u32;
 
@@ -1468,10 +1408,7 @@ impl PostgresInvoiceRepository {
             param_idx = param_idx.saturating_add(1);
         }
 
-        // external_only — read-path filter for invoice policy `none` (list
-        // only externally-synced invoices). Static condition (no bind), so it
-        // does not consume a param index — same pattern as the attribution
-        // filter below.
+        // `external_only` — static condition, no param index consumed.
         if filters.external_only {
             conditions.push("provider <> 'manual'".to_string());
         }
@@ -1496,9 +1433,7 @@ impl PostgresInvoiceRepository {
             param_idx = param_idx.saturating_add(1);
         }
 
-        // attribution=missing — externally-synced invoice with no local
-        // attribution. Static condition (no bind), so it does not consume a
-        // param index. See domain::billing::invoice::AttributionFilter.
+        // `attribution=missing` — static condition, see AttributionFilter.
         if matches!(filters.attribution, Some(AttributionFilter::Missing)) {
             conditions.push(
                 "(provider <> 'manual' AND subscription_id IS NULL AND payment_attempt_id IS NULL)"
@@ -1508,7 +1443,6 @@ impl PostgresInvoiceRepository {
 
         let where_clause = conditions.join(" AND ");
 
-        // Count query
         let count_sql = format!(
             "SELECT COUNT(*) as count FROM invoice WHERE {}",
             where_clause
@@ -1543,7 +1477,6 @@ impl PostgresInvoiceRepository {
             .map_err(|e| CoreError::DatabaseError(format!("Failed to count invoices: {}", e)))?
             .count as u64;
 
-        // Data query
         let data_sql = format!(
             "SELECT {summary_cols} FROM invoice WHERE {where} ORDER BY created_at DESC LIMIT ${limit_idx} OFFSET ${offset_idx}",
             summary_cols = SUMMARY_COLUMNS,

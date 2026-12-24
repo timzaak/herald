@@ -1,7 +1,3 @@
-// Permission Check API for Third-Party Integration
-//
-// Allows third-party apps to check user permissions using API Key authentication.
-
 use axum::{
     Json,
     extract::{Extension, State},
@@ -195,15 +191,10 @@ pub async fn check_permission(
         Ok(value) => value,
         Err(_) => return Ok(denied_response(Some("internal_error".to_string()))),
     };
-    // The principal recheck runs through the same lookup identity_middleware
-    // uses on every /api/user/* Bearer route, so the two surfaces cannot
-    // drift: a disabled or deleted Client App row rejects the token outright.
-    // Disabling/deleting also revokes the app's browser token families
-    // (api-admin client_apps update/delete), but that revocation is
-    // after-persist best-effort — on its failure tokens survive to natural
-    // expiry, so this recheck must not assume they are gone. The enabled
-    // state must be evaluated
-    // for admin/unbound keys too, not only inside the bound-key comparison.
+    // Same lookup identity_middleware uses, so the surfaces cannot drift.
+    // Family revocation on disable/delete is best-effort — tokens may survive
+    // to natural expiry, so the enabled state must be checked for
+    // admin/unbound keys too, not only in the bound-key comparison.
     let token_client_id =
         match lookup_token_client_app(&state, token_data.client_app_id, &token_data.realm_id)
             .await?
@@ -268,12 +259,9 @@ pub async fn check_permission(
         }
     };
 
-    // Defense in depth, mirroring identity_middleware: a Forbidden/Deleted
-    // user's token families are revoked on the normal status-transition path,
-    // but a direct-DB edit or a failed/lagged revocation must not leave the
-    // introspection endpoint answering allowed=true (with the userId) for a
-    // credential every Bearer route rejects. WaitVerified keeps access so
-    // users can complete email verification.
+    // Defense in depth mirroring identity_middleware: a direct-DB edit or
+    // failed revocation must not leave introspection answering allowed=true
+    // for a credential every Bearer route rejects. WaitVerified keeps access.
     if user.status.is_disabled() {
         tracing::warn!(
             token_user_id = %token_data.user_id,
@@ -282,7 +270,6 @@ pub async fn check_permission(
         return Ok(denied_response(Some("invalid_token".to_string())));
     }
 
-    // 3. Check all permission rules
     let permission_checker = &state.permission_checker;
 
     let mut all_allowed = true;

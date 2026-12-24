@@ -49,7 +49,6 @@ export function RegisterPage() {
   const whiteLabel = publicConfig?.whiteLabel ?? null
   const state = getRegisterPageState(publicConfig, isLoading, error)
 
-  // Force refetch on mount to ensure fresh data
   useEffect(() => {
     queryClient.invalidateQueries({ queryKey: queryKeys.publicConfig(realmId) })
   }, [realmId, queryClient])

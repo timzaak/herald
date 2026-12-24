@@ -54,10 +54,8 @@ pub async fn get_profile(
 ) -> Result<ApiResult<UserProfile>, ApiError> {
     require_token_scope(&identity, &context, CredentialScope::ProfileRead)?;
 
-    // Use repository to access data
     let user_repo = PostgresUserRepository::new(state.db.clone());
 
-    // Get user
     let user_id = uuid::Uuid::parse_str(&identity.user_id()).map_err(|e| {
         tracing::error!("Invalid user_id format: {}", e);
         ApiError::internal("Invalid user_id format")
@@ -68,7 +66,6 @@ pub async fn get_profile(
         ApiError::internal("Failed to get user profile")
     })?;
 
-    // Try to get profile for additional nickname
     let nickname = match user_repo.get_profile(user_id).await {
         Ok(profile) => profile.nickname,
         Err(_) => user.nickname.clone(), // Fallback to user.nickname if profile doesn't exist
@@ -103,7 +100,6 @@ pub async fn update_profile(
 ) -> Result<ApiResult<UserProfile>, ApiError> {
     require_token_scope(&identity, &context, CredentialScope::ProfileWriteNickname)?;
 
-    // Use repository to access data
     let user_repo = PostgresUserRepository::new(state.db.clone());
 
     let user_id = uuid::Uuid::parse_str(&identity.user_id()).map_err(|e| {
@@ -111,9 +107,6 @@ pub async fn update_profile(
         ApiError::internal("Invalid user_id format")
     })?;
 
-    // Update profile if any field is provided; create the row when missing.
-    // Both write paths return the stored row, so the response is built from it
-    // without re-reading the profile table.
     let mut updated_profile: Option<Profile> = None;
     if payload.nickname.is_some() {
         match user_repo
@@ -122,7 +115,6 @@ pub async fn update_profile(
         {
             Ok(profile) => updated_profile = Some(profile),
             Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {
-                // Profile doesn't exist, create it
                 let now = chrono::Utc::now();
                 let profile = Profile {
                     id: user_id,
@@ -143,13 +135,11 @@ pub async fn update_profile(
         }
     }
 
-    // Fetch updated user and profile
     let user = user_repo.get_user_by_id(user_id).await.map_err(|e| {
         tracing::error!("Failed to fetch updated profile: {}", e);
         ApiError::internal("Failed to fetch updated profile")
     })?;
 
-    // The no-write path (no fields provided) still reads the stored profile.
     let nickname = match updated_profile {
         Some(profile) => profile.nickname,
         None => match user_repo.get_profile(user_id).await {
@@ -188,10 +178,9 @@ pub async fn change_password(
 ) -> Result<ApiResult<serde_json::Value>, ApiError> {
     require_token_scope(&identity, &context, CredentialScope::ChangePassword)?;
 
-    // Byte-length gate before the single-use reauth ticket is consumed: the
-    // character-count validator alone lets a multi-byte password exceed
-    // bcrypt's 72-byte window (same gate as the domain register path), and an
-    // invalid password must not burn the reauth ticket.
+    // Byte-length gate before the single-use reauth ticket is consumed: the char-count
+    // validator alone lets multi-byte passwords exceed bcrypt's 72-byte window, and an
+    // invalid password must not burn the ticket.
     herald_core::domain::user::services::ensure_password_byte_length(&payload.new_pass)?;
 
     consume_reauth(
@@ -203,7 +192,6 @@ pub async fn change_password(
     )
     .await?;
 
-    // Use repository to access data
     let user_repo = PostgresUserRepository::new(state.db.clone());
 
     let user_id = uuid::Uuid::parse_str(&identity.user_id()).map_err(|e| {
@@ -211,13 +199,11 @@ pub async fn change_password(
         ApiError::internal("Invalid user_id format")
     })?;
 
-    // Hash new password
     let new_password_hash = bcrypt::hash(&payload.new_pass, DEFAULT_BCRYPT_COST).map_err(|e| {
         tracing::error!("Failed to hash password: {}", e);
         ApiError::internal("Failed to hash password")
     })?;
 
-    // Update password using repository
     user_repo
         .change_password(&identity.realm_id(), user_id, new_password_hash)
         .await
@@ -226,11 +212,8 @@ pub async fn change_password(
             ApiError::internal("Failed to update password")
         })?;
 
-    // After a successful password change, revoke all of the user's other
-    // sessions (every device/browser except the current one). The current
-    // session is preserved so the user stays logged in. Best-effort: the
-    // password has already been changed, so a revocation failure is logged but
-    // does not block the response.
+    // Revoke every other session (the current one is preserved); best-effort —
+    // the password is already changed, so a revocation failure must not block the response.
     let token_service = &state.browser_token_service;
     let current_family_id = context.family_id;
     match token_service.list_user_sessions(&identity.user_id()).await {

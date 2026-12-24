@@ -1,17 +1,4 @@
-/**
- * sync-payment demo E2E
- *
- * User story source: `docs/user-stories/billing/entitlement-mapping.md`
- *   US-BL-SYNC-001~004（故事 10~13）：同步携带商户 metadata、产品名识别、
- *   价格按 provider 单位展示、计费周期以 Stripe 为准且只读
- *
- * Selector calibration against frontend/src/components/billing/entitlement-mappings-page.tsx:
- * - `price-metadata-block-${price.externalPriceId ?? price.id}` -> SELECTORS.multiPriceMapping.priceMetadataBlock
- * - `metadata-entry-${scope}-${key}` -> SELECTORS.multiPriceMapping.metadataEntry
- * - `price-billing-type-${price.externalPriceId ?? price.id}` -> SELECTORS.multiPriceMapping.priceBillingType
- * - reused: detailHead, mappingProductRow, mappingDetailPanel, providerSyncButton/syncButton,
- *   syncResultProducts/syncResultPrices.
- */
+// US-BL-SYNC-001 ~ US-BL-SYNC-004
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'

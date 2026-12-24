@@ -50,9 +50,8 @@ pub async fn delete_client_app(
         "Deleting client app"
     );
 
-    // Delete through the service layer first: the realm boundary check and the
-    // rejection guards (built-in client app, bound API keys) all run inside, so
-    // a rejected delete returns before any session side effect.
+    // Service call first: realm-boundary and rejection guards (built-in app,
+    // bound API keys) run inside, so a rejected delete precedes any session side effect.
     let client_service = state.service.client_service();
     client_service
         .delete_client_app(admin.identity().clone(), id)
@@ -76,11 +75,9 @@ pub async fn delete_client_app(
             }
         })?;
 
-    // Revoke browser token families only after the deletion persisted, so a
-    // deleted OAuth client cannot keep validating tokens. A revocation failure
-    // here surfaces as 500 with the row already gone — the client is deleted
-    // either way; retrying the delete answers 404, and outstanding tokens die
-    // at their natural expiry.
+    // Revoke token families only after deletion persisted, so a deleted OAuth
+    // client cannot keep validating tokens. On failure the row is already gone
+    // (retry answers 404) and outstanding tokens die at natural expiry.
     state
         .browser_token_service
         .revoke_client_families(id)

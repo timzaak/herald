@@ -1,22 +1,3 @@
-//! Internal quota-entitlement endpoints (demo/test-only).
-//!
-//! These routes bypass normal user authentication and are guarded solely by
-//! `internal_api_key_middleware` (the shared `X-Internal-API-Key` /
-//! `INTERNAL_API_KEY` secret). They let fast demo E2E tests construct a
-//! `PointsQuotaEntitlement` directly — replicating what the Stripe webhook path
-//! (`handle_subscription_paid` → `subscription_service.grant_quota_entitlement`)
-//! would produce — without driving a real Stripe checkout.
-//!
-//! See `.ai/task/support-multiple-price/demo/dev/DE-D01-shared-infra-and-seed.md`
-//! §27: seeded Stripe price IDs are placeholders and must never be driven through
-//! real Stripe. Fast demos therefore grant quota via these endpoints instead of
-//! the purchase flow.
-//!
-//! These endpoints deliberately carry no utoipa annotations and are excluded
-//! from the public OpenAPI spec (points PRD §6): they are a bypass around
-//! distribution rules and must not be publicly documented, only guarded by the
-//! internal API key.
-
 use axum::{
     Json,
     extract::{Path, State},
@@ -171,13 +152,8 @@ pub async fn grant_quota_entitlement(
         })
         .collect::<Vec<_>>();
 
-    // Per-grant-unique idempotency key. The demo revoke→grant baseline pattern
-    // revokes the prior active entitlement (by `source_id`) then re-grants; a
-    // fixed key would hit the UNIQUE constraint and return the still-revoked
-    // row (see `grant_quota_entitlement_atomic`'s DO-NOTHING replay path).
-    // Using a fresh UUID per grant lets each grant insert a new active row while
-    // `source_id` remains the revoke locator. Idempotent-replay semantics are
-    // not needed for the internal demo seeding path.
+    // Fresh UUID per grant: a fixed key would hit the UNIQUE constraint and
+    // replay the still-revoked row; source_id stays the revoke locator.
     let idempotency_key = format!("internal:{}:{}", input.source_id, Uuid::now_v7());
 
     let granted = state

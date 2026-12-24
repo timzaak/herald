@@ -108,7 +108,6 @@ pub struct ServerConfig {
 pub struct FrontendConfig {
     #[serde(default = "default_frontend_url")]
     pub url: String,
-    /// 静态文件目录路径，用于 SPA 托管。None 则不托管静态文件
     #[serde(default)]
     pub static_dir: Option<String>,
 }

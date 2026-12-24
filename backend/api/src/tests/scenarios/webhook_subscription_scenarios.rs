@@ -1,10 +1,4 @@
-// Webhook subscription management-face scenario tests: verifies the
-// /api/webhooks management surface — secret one-time reveal, private-address
-// rejection, category validation, duplicates, status machine, rotation,
-// deletion, the per-realm cap, permission split, cross-realm 404, and the
-// builtin-permission migration seed.
-//
-// User Story: US-WEP-001 (configure webhook event subscriptions).
+// Webhook subscription management face (US-WEP-001): secret one-time reveal, private-address rejection, category validation, duplicates, status machine, rotation, deletion, per-realm cap, permission split, cross-realm 404, builtin-permission migration seed.
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_role, create_admin_session_with_user,
@@ -63,13 +57,8 @@ async fn body_json(resp: axum::response::Response) -> serde_json::Value {
     serde_json::from_slice(&body).unwrap()
 }
 
-// User Story: US-WEP-001
-// Covers: secret one-time reveal — create echoes it, list/get never do.
-//
-// WHY: the reveal-once promise is the whole security model of the signing
-// secret; a list/get that leaks it makes every later "rotate to recover"
-// meaningless and silently breaks the consumer's assumption that only they
-// hold the key.
+// US-WEP-001 (secret one-time reveal): create echoes it, list/get never do.
+// WHY: the reveal-once promise is the whole security model of the signing secret — a list/get that leaks it makes "rotate to recover" meaningless.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_secret_shown_once_on_create(ctx: &mut TestContext) {
@@ -95,7 +84,6 @@ async fn test_scenario_webhook_secret_shown_once_on_create(ctx: &mut TestContext
     );
     let subscription_id = created["id"].as_str().unwrap().to_string();
 
-    // List and get expose only the hint.
     let resp = get(&app, &token, "/api/webhooks?page=0&pageSize=20".into()).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let list = body_json(resp).await;
@@ -120,8 +108,7 @@ async fn test_scenario_webhook_secret_shown_once_on_create(ctx: &mut TestContext
     );
     assert_eq!(detail["status"], "active");
 
-    // No storage path beyond create stores a recoverable copy either: the
-    // audit row for create carries the URL/categories, never the secret.
+    // No storage path stores a recoverable copy: the audit row carries URL/categories, never the secret.
     let leaked: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM audit_events WHERE details::text LIKE '%' || $1 || '%'",
     )
@@ -132,14 +119,8 @@ async fn test_scenario_webhook_secret_shown_once_on_create(ctx: &mut TestContext
     assert_eq!(leaked, 0, "the secret must not appear in any audit payload");
 }
 
-// User Story: US-WEP-001 (security baseline — SSRF).
-// Covers: loopback, RFC1918, CGNAT, link-local (cloud metadata), IPv6
-// loopback/ULA all rejected with 400 invalid_endpoint_url.
-//
-// WHY: Herald dials tenant-controlled URLs; any accepted private range is a
-// direct SSRF path into the deployment's internal network (metadata service,
-// admin panels). The single error code intentionally does not reveal which
-// range tripped, shrinking the probing surface.
+// US-WEP-001 (SSRF baseline): loopback, RFC1918, CGNAT, link-local (cloud metadata), IPv6 loopback/ULA → 400 invalid_endpoint_url.
+// WHY: Herald dials tenant-controlled URLs; any accepted private range is a direct SSRF path. The single error code intentionally hides which range tripped (smaller probing surface).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_private_url_matrix_rejected(ctx: &mut TestContext) {
@@ -170,7 +151,6 @@ async fn test_scenario_webhook_private_url_matrix_rejected(ctx: &mut TestContext
         assert_eq!(err["code"], "invalid_endpoint_url", "{url}");
     }
 
-    // No rows were created by the rejected attempts.
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM webhook_subscription")
         .fetch_one(&ctx._app_state.pool)
         .await
@@ -178,12 +158,8 @@ async fn test_scenario_webhook_private_url_matrix_rejected(ctx: &mut TestContext
     assert_eq!(count, 0);
 }
 
-// User Story: US-WEP-001 / US-WEP-002 (category filtering is a contract).
-// Covers: empty and unknown category lists rejected with 400.
-//
-// WHY: the fan-out query matches on these exact strings — accepting an
-// unknown value would create a subscription that can never match anything
-// while looking configured.
+// US-WEP-001/002 (category filtering is a contract): empty and unknown category lists → 400.
+// WHY: the fan-out query matches on these exact strings — an accepted unknown value creates a subscription that can never match anything while looking configured.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_invalid_categories_rejected(ctx: &mut TestContext) {
@@ -206,12 +182,8 @@ async fn test_scenario_webhook_invalid_categories_rejected(ctx: &mut TestContext
     }
 }
 
-// User Story: US-WEP-001
-// Covers: the (realm_id, endpoint_url) uniqueness is surfaced as 409, not 500.
-//
-// WHY: a raw unique-violation 500 would both leak internals and break the
-// admin UI's duplicate handling; two identical configs would also double
-// every push.
+// US-WEP-001: (realm_id, endpoint_url) uniqueness surfaced as 409, not 500.
+// WHY: a raw unique-violation 500 would leak internals and break the admin UI's duplicate handling; two identical configs would double every push.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_duplicate_url_conflict(ctx: &mut TestContext) {
@@ -229,17 +201,13 @@ async fn test_scenario_webhook_duplicate_url_conflict(ctx: &mut TestContext) {
     assert_eq!(err["code"], "duplicate_endpoint_url");
 }
 
-// User Story: US-WEP-001 (realm boundary).
-// Covers: another realm's subscription is 404, not 403 (no existence leak).
-//
-// WHY: confirming existence of another tenant's callback URL is itself
-// information; the admin-face precedent (admin_users) is cross-realm 404.
+// US-WEP-001 (realm boundary): another realm's subscription is 404, not 403.
+// WHY: confirming existence of another tenant's callback URL is itself information; precedent (admin_users) is cross-realm 404.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_cross_realm_404(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // A subscription belonging to a different realm.
     sqlx::query("INSERT INTO realm (id, name) VALUES ($1, 'webhook-other-realm')")
         .bind("webhook-other-realm")
         .execute(&ctx._app_state.pool)
@@ -261,13 +229,8 @@ async fn test_scenario_webhook_cross_realm_404(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
-// User Story: US-WEP-001 (access control).
-// Covers: webhooks.view grants list; view-only cannot create; no-permission
-// user gets 403.
-//
-// WHY: subscription rows expose callback URLs and failure telemetry — they
-// must sit behind the same admin-console permission face as the rest of the
-// console, with manage strictly stronger than view.
+// US-WEP-001 (access control): webhooks.view grants list; view-only cannot create; no-permission 403.
+// WHY: subscription rows expose callback URLs and failure telemetry — same admin-console permission face as the rest of the console, manage strictly stronger than view.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_permission_split(ctx: &mut TestContext) {
@@ -300,14 +263,8 @@ async fn test_scenario_webhook_permission_split(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::FORBIDDEN, "no permission → 403");
 }
 
-// User Story: US-WEP-001 / US-WEP-003
-// Covers: disable → disabled; resume resets failure state; requesting
-// `paused` through the API is 400; same-state is idempotent 200.
-//
-// WHY: `paused` is written exclusively by the delivery pipeline's
-// conditional flip; letting an admin set it (or letting resume keep a stale
-// failure counter) would let a subscription re-pause instantly or fake
-// system state.
+// US-WEP-001/003 (status machine): disable → disabled; resume resets failure state; requesting paused via API is 400; same-state idempotent 200.
+// WHY: paused is written exclusively by the delivery pipeline's conditional flip — an admin setting it (or resume keeping a stale failure counter) would re-pause instantly or fake system state.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_status_machine(ctx: &mut TestContext) {
@@ -326,7 +283,6 @@ async fn test_scenario_webhook_status_machine(ctx: &mut TestContext) {
     let created = body_json(resp).await;
     let id = created["id"].as_str().unwrap().to_string();
 
-    // paused is system-only.
     let resp = post_json(
         &app,
         &token,
@@ -336,7 +292,6 @@ async fn test_scenario_webhook_status_machine(ctx: &mut TestContext) {
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
-    // Simulate the pipeline having paused it, then resume: counters clear.
     sqlx::query(
         "UPDATE webhook_subscription SET status='paused', consecutive_failures=9, \
          paused_at=NOW(), last_error='HTTP 500' WHERE id=$1",
@@ -362,7 +317,6 @@ async fn test_scenario_webhook_status_machine(ctx: &mut TestContext) {
     );
     assert!(resumed["pausedAt"].is_null(), "resume clears pausedAt");
 
-    // Same-state transition is idempotent.
     let resp = post_json(
         &app,
         &token,
@@ -372,7 +326,6 @@ async fn test_scenario_webhook_status_machine(ctx: &mut TestContext) {
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Disable, then re-enable.
     let resp = post_json(
         &app,
         &token,
@@ -391,13 +344,8 @@ async fn test_scenario_webhook_status_machine(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
-// User Story: US-WEP-001
-// Covers: rotation returns the new secret once; the hint changes; the audit
-// payload carries only the hint.
-//
-// WHY: rotation exists precisely because the old key may have leaked — if
-// rotation didn't immediately change the stored key (or echoed it into
-// audit), the recovery operation itself would be broken.
+// US-WEP-001 (rotation): new secret returned once, hint changes, audit payload carries only the hint.
+// WHY: rotation exists because the old key may have leaked — rotation that didn't immediately change the stored key (or echoed it into audit) would break the recovery operation itself.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_rotate_secret(ctx: &mut TestContext) {
@@ -430,7 +378,6 @@ async fn test_scenario_webhook_rotate_secret(ctx: &mut TestContext) {
     assert!(new_secret.starts_with("whsec_"));
     assert_ne!(rotated["secretHint"].as_str().unwrap(), old_hint);
 
-    // The stored key really changed.
     let stored: String = sqlx::query_scalar("SELECT secret FROM webhook_subscription WHERE id=$1")
         .bind(uuid::Uuid::parse_str(&id).unwrap())
         .fetch_one(&ctx._app_state.pool)
@@ -439,8 +386,7 @@ async fn test_scenario_webhook_rotate_secret(ctx: &mut TestContext) {
     assert_eq!(stored, new_secret);
 }
 
-// User Story: US-WEP-001
-// Covers: delete returns 204; the row (and its cascade) is gone; repeat 404.
+// US-WEP-001 (delete): 204, row and cascade gone, repeat 404.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_delete(ctx: &mut TestContext) {
@@ -475,20 +421,14 @@ async fn test_scenario_webhook_delete(ctx: &mut TestContext) {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
-// User Story: US-WEP-001 (engineering guard).
-// Covers: the 21st subscription in a realm is rejected 400
-// subscription_limit_exceeded.
-//
-// WHY: fan-out cost scales with subscription count per realm; without a cap
-// one tenant can multiply every event push twenty-fold per URL.
+// US-WEP-001 (engineering guard): the 21st subscription in a realm is rejected 400 subscription_limit_exceeded.
+// WHY: fan-out cost scales with subscription count per realm; without a cap one tenant can multiply every event push twenty-fold per URL.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_subscription_cap(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     let token = create_admin_session_with_role(ctx, "webhook-admin-cap@test.com", 1800).await;
 
-    // Seed the 20 allowed rows directly (the cap is the subject here, not
-    // the create path).
     for i in 0..20 {
         sqlx::query(
             "INSERT INTO webhook_subscription (id, realm_id, endpoint_url, secret, event_categories)
@@ -516,13 +456,7 @@ async fn test_scenario_webhook_subscription_cap(ctx: &mut TestContext) {
     assert_eq!(err["code"], "subscription_limit_exceeded");
 }
 
-// User Story: US-WEP-001
-// Covers: the migration attached webhooks.view/manage to the builtin
-// realm-admin role of this (pre-existing) test realm.
-//
-// WHY: rbac_init only runs at realm creation; without the seed migration
-// every existing realm's admins would see the Webhooks menu permission-
-// denied forever.
+// Migration seed: webhooks.view/manage attached to the builtin realm-admin role of this pre-existing realm — rbac_init only runs at realm creation, so without the migration existing realms' admins would be permission-denied forever.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_webhook_builtin_permissions_seeded(ctx: &mut TestContext) {

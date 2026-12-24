@@ -1,21 +1,6 @@
-/**
- * Quota Entitlement Internal Helpers (demo/test-only)
- *
- * Drives the internal `/api/internal/points/{realmId}/quota-entitlement/*`
- * endpoints to construct a `PointsQuotaEntitlement` directly, replicating what
- * the Stripe webhook path (`handle_subscription_paid` →
- * `subscription_service.grant_quota_entitlement`) would produce — without
- * driving a real Stripe checkout.
- *
- * Why this exists: seeded Stripe price IDs are placeholders (DE-D01 §27) and
- * must never be driven through real Stripe, so fast demo E2E tests cannot use
- * the purchase flow to obtain a window-quota entitlement. These helpers let the
- * dashboard UI tests seed quota directly.
- *
- * Auth model: shared `X-Internal-API-Key` header / `INTERNAL_API_KEY` env var,
- * identical to `payment-simulation.ts` (the runner injects the generated
- * per-installation key from `log/runtime/demo-internal-api-key`).
- */
+// Constructs PointsQuotaEntitlement directly via /api/internal/points/{realmId}/quota-entitlement/*, replicating
+// the Stripe webhook path — seeded Stripe price ids are placeholders, so demos cannot drive real Stripe checkout.
+// Auth: X-Internal-API-Key / INTERNAL_API_KEY env (same as payment-simulation.ts).
 
 import { type APIRequestContext } from '@playwright/test'
 
@@ -45,21 +30,12 @@ export interface GrantQuotaEntitlementOptions {
   /** Stable anchor identifying this grant. Revoke targets the same value. */
   sourceId: string
   windows: QuotaWindowFixture[]
-  /** `subscription_credit` (default) or `free_periodic_credit`. */
   creditType?: string
-  /** `subscription_initial` (default). */
   sourceType?: string
-  /** RFC3339 timestamp; omit for an entitlement that never expires. */
   effectiveUntil?: string
 }
 
-/**
- * Grant (or idempotently re-grant) a window-quota entitlement.
- *
- * The backend derives the idempotency key from `sourceId`, so a replayed grant
- * converges on the same row. Pair with `revokeQuotaEntitlement` using the same
- * `sourceId` to obtain a clean baseline between tests.
- */
+// Idempotency derives from sourceId: a re-grant converges on the same row; revoke with the same sourceId for a clean baseline.
 export async function grantQuotaEntitlement(
   request: APIRequestContext,
   realmId: string,
@@ -116,15 +92,10 @@ export interface RevokeQuotaEntitlementOptions {
   userId: string
   bucketId: string
   sourceId: string
-  /** `subscription_credit` (default) or `free_periodic_credit`. */
   creditType?: string
 }
 
-/**
- * Revoke the active quota entitlement identified by `sourceId`. Idempotent: a
- * no-match returns `{ success: true }` (the post-condition "no active
- * entitlement" holds).
- */
+// Idempotent: a no-match returns { success: true } (post-condition: no active entitlement).
 export async function revokeQuotaEntitlement(
   request: APIRequestContext,
   realmId: string,

@@ -1,13 +1,4 @@
-// =============================================================================
-// Test: Refund Created Webhook
-// =============================================================================
-//
-// Tests for refund.created webhook events.
-//
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PO-06 (Refund revokes unused points proportionally)
-//
-// =============================================================================
+// refund.created webhook tests (US-PO-06: refund revokes unused points proportionally).
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::helpers::webhook_helpers::*;
@@ -20,16 +11,10 @@ use sqlx::Row;
 use test_context::test_context;
 use uuid::Uuid;
 
-// ============================================================================
-// Test 1: Topup Refund - Proportional Recovery
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PO-06 场景 1 - 充值退款按未使用比例回收
+// US-PO-06
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_refund_topup_proportional_recovery(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user1@example.com").await;
     let event_id = generate_test_event_id();
@@ -38,17 +23,10 @@ async fn test_refund_topup_proportional_recovery(ctx: &mut SchemaTestContext) {
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Configure Creem webhook for this realm
     ctx.with_creem_config(&realm_id, None, None, None).await;
 
-    // Seed the payment_attempt snapshot (the Creem refund webhook resolves the
-    // originating attempt by provider_reference; without it the handler fails
-    // loud with "no payment_attempt for payment_id") AND a rule-attributed
-    // topup ledger mirroring `fulfill_one_time_purchase` output, so the refund's
-    // `revoke_topup_source_proportional(source_id = attempt.id)` finds and
-    // proportionally revokes the grant. A raw unattributed ledger is silently
-    // skipped (the revoke JOINs distribution_events on source_id and requires
-    // distribution_rule_id IS NOT NULL).
+    // Seeds the payment_attempt snapshot (the refund resolves the originating attempt by provider_reference; without it the handler fails loud) AND a rule-attributed topup ledger mirroring fulfill_one_time_purchase,
+    // so revoke_topup_source_proportional(source_id = attempt.id) finds and proportionally revokes. A raw unattributed ledger is silently skipped (revoke JOINs distribution_events, requires distribution_rule_id IS NOT NULL).
     let bucket_id = get_wallet_bucket_id(ctx, &realm_id, user_id).await;
     let (attempt_id, mapping_id, rule_id) =
         create_payment_attempt_snapshot(ctx, &realm_id, user_id, &payment_id, bucket_id, 10000)
@@ -59,10 +37,8 @@ async fn test_refund_topup_proportional_recovery(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Consume 3000, remaining 7000
     consume_points_from_ledger(ctx, ledger_id, 3000).await;
 
-    // DEBUG: Verify ledger was created
     let all_ledgers = get_all_ledgers_for_user(ctx, user_id, &realm_id)
         .await
         .expect("Failed to query ledgers");
@@ -75,7 +51,6 @@ async fn test_refund_topup_proportional_recovery(ctx: &mut SchemaTestContext) {
         );
     }
 
-    // When: Refund of 5000 (50% of original 10000)
     let event = build_refund_created_event_with_user(
         event_id,
         refund_id.clone(),
@@ -89,11 +64,8 @@ async fn test_refund_topup_proportional_recovery(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
     let response = send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
 
-    // Then
     assert_webhook_success(&response);
 
-    // Proportional revoke uses the ratio vs the ORIGINAL grant:
-    // (10000 * 5000 + 10000/2) / 10000 = 5000, capped at remaining 7000 -> 5000
     let ledger = get_ledger_by_id(ctx, ledger_id).await;
     assert_eq!(
         ledger.remaining_amount, 2000,
@@ -105,7 +77,6 @@ async fn test_refund_topup_proportional_recovery(ctx: &mut SchemaTestContext) {
     );
     assert_eq!(ledger.used_amount, 3000, "Used amount unchanged");
 
-    // Verify revocation record
     let revocations = get_revocation_records(ctx, user_id).await;
     assert_eq!(revocations.len(), 1);
     assert_eq!(revocations[0].revocation_type, RevocationType::RefundRevoke);
@@ -126,16 +97,10 @@ async fn test_multi_wallet_grant_rule_refund_recovers_each_original_result(
     .await;
 }
 
-// ============================================================================
-// Test 2: Subscription Refund - Revoke Active Quota Entitlement
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PO-06 场景 2 - 会员退款回收该订阅的窗口配额授权
+// US-PO-06
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user@example.com").await;
     let plan_id = Uuid::now_v7();
@@ -151,7 +116,6 @@ async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
 
     let bucket_id = get_wallet_bucket_id(ctx, &realm_id, user_id).await;
 
-    // Pre-insert the originating subscription row.
     sqlx::query(
         "INSERT INTO subscription
             (id, realm_id, user_id, status, entitlement_key,
@@ -172,7 +136,6 @@ async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
     .await
     .expect("seed subscription");
 
-    // Seed an active SubscriptionCredit quota entitlement keyed by subscription_id.
     let effective_from = chrono::Utc::now() - chrono::Duration::days(1);
     let effective_until = Some(chrono::Utc::now() + chrono::Duration::days(30));
     seed_attributed_subscription_quota(
@@ -189,8 +152,6 @@ async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Consume 2000 of the quota; 3000 nominally remains, but a full refund
-    // revokes the entire active entitlement under the window-quota model.
     seed_quota_consume_for_test(
         ctx,
         &realm_id,
@@ -202,11 +163,8 @@ async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Seed the payment_attempts snapshot the Creem refund webhook resolves the
-    // routing bucket from.
     create_payment_attempt_snapshot(ctx, &realm_id, user_id, &payment_id, bucket_id, 5000).await;
 
-    // When: Full subscription refund
     let mut event = build_refund_created_event_with_user_and_type(
         event_id,
         refund_id.clone(),
@@ -223,10 +181,8 @@ async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
     let response = send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
 
-    // Then
     assert_webhook_success(&response);
 
-    // The active entitlement for this subscription is revoked.
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(entitlements.len(), 1);
@@ -237,17 +193,14 @@ async fn test_refund_subscription_only_unused(ctx: &mut SchemaTestContext) {
         "subscription refund must revoke the entitlement keyed by subscription source_id"
     );
 
-    // Derived balance drops to zero because no active entitlement remains.
     assert_derived_balance(ctx, user_id, &realm_id, CreditType::SubscriptionCredit, 0).await;
 }
 
-/// Get all ledgers for user (debug function)
 async fn get_all_ledgers_for_user(
     ctx: &SchemaTestContext,
     user_id: Uuid,
     realm_id: &str,
 ) -> Result<Vec<(Uuid, String, String, i64)>, Box<dyn std::error::Error>> {
-    // DEBUG: Check schema
     let (current_schema, backend_pid): (Option<String>, Option<i32>) =
         sqlx::query_as("SELECT current_schema(), pg_backend_pid()")
             .fetch_one(&ctx.app_state.pool)
@@ -283,16 +236,10 @@ async fn get_all_ledgers_for_user(
     Ok(result)
 }
 
-// ============================================================================
-// Test 3: Refund Created Event Idempotency
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PO-06 场景 - refund.created 幂等性，相同 event_id 不重复回收积分
+// US-PO-06
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_refund_created_idempotency(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx.app_state.pool, &realm_id, "user3@example.com").await;
     let event_id = generate_test_event_id();
@@ -301,10 +248,8 @@ async fn test_refund_created_idempotency(ctx: &mut SchemaTestContext) {
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Configure Creem webhook for this realm
     ctx.with_creem_config(&realm_id, None, None, None).await;
 
-    // Grant 10000 topup credits
     let bucket_id = get_wallet_bucket_id(ctx, &realm_id, user_id).await;
     let (attempt_id, mapping_id, rule_id) =
         create_payment_attempt_snapshot(ctx, &realm_id, user_id, &payment_id, bucket_id, 10000)
@@ -314,10 +259,8 @@ async fn test_refund_created_idempotency(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Consume 3000, remaining 7000
     consume_points_from_ledger(ctx, ledger_id, 3000).await;
 
-    // Build refund event with a shared event_id
     let event = build_refund_created_event_with_user(
         event_id.clone(),
         refund_id.clone(),
@@ -330,17 +273,14 @@ async fn test_refund_created_idempotency(ctx: &mut SchemaTestContext) {
 
     let app = ctx.create_unified_test_router();
 
-    // When: First processing
     let response1 =
         send_webhook_with_signature(&app, &realm_id, event.clone(), "test_webhook_secret").await;
     assert_webhook_success(&response1);
 
-    // When: Second processing (same event_id)
     let response2 =
         send_webhook_with_signature(&app, &realm_id, event, "test_webhook_secret").await;
     assert_webhook_success(&response2);
 
-    // Then: Should only create one revocation record
     let revocations = get_revocation_records(ctx, user_id).await;
     assert_eq!(
         revocations.len(),
@@ -353,7 +293,6 @@ async fn test_refund_created_idempotency(ctx: &mut SchemaTestContext) {
         "ratio vs original grant (10000*5000/10000) = 5000"
     );
 
-    // Verify ledger state is correct (not double-revoked)
     let ledger = get_ledger_by_id(ctx, ledger_id).await;
     assert_eq!(
         ledger.revoked_amount, 5000,
@@ -362,8 +301,7 @@ async fn test_refund_created_idempotency(ctx: &mut SchemaTestContext) {
     assert_eq!(ledger.remaining_amount, 2000);
 }
 
-// Covers retry after outer webhook bookkeeping fails: a different webhook event id
-// carrying the same refund id must not revoke topup credits again.
+// Retry after outer webhook bookkeeping fails: a different event id carrying the same refund id must not revoke topup credits again.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_refund_topup_same_refund_id_different_event_id_is_idempotent(
@@ -412,8 +350,7 @@ async fn test_refund_topup_same_refund_id_different_event_id_is_idempotent(
     assert_eq!(ledger.remaining_amount, 2000);
 }
 
-// Covers retry after outer webhook bookkeeping fails: subscription refund revoke
-// must use the refund id as business idempotency, not only the webhook event id.
+// Subscription refund revoke must use the refund id as business idempotency, not only the webhook event id.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_refund_subscription_same_refund_id_different_event_id_is_idempotent(
@@ -433,7 +370,6 @@ async fn test_refund_subscription_same_refund_id_different_event_id_is_idempoten
 
     let bucket_id = get_wallet_bucket_id(ctx, &realm_id, user_id).await;
 
-    // Pre-insert the originating subscription row.
     sqlx::query(
         "INSERT INTO subscription
             (id, realm_id, user_id, status, entitlement_key,
@@ -454,7 +390,6 @@ async fn test_refund_subscription_same_refund_id_different_event_id_is_idempoten
     .await
     .expect("seed subscription");
 
-    // Seed an active SubscriptionCredit quota entitlement keyed by subscription_id.
     let effective_from = chrono::Utc::now() - chrono::Duration::days(1);
     let effective_until = Some(chrono::Utc::now() + chrono::Duration::days(30));
     seed_attributed_subscription_quota(
@@ -471,8 +406,6 @@ async fn test_refund_subscription_same_refund_id_different_event_id_is_idempoten
     )
     .await;
 
-    // Seed the payment_attempts snapshot the Creem refund webhook resolves the
-    // routing bucket from.
     create_payment_attempt_snapshot(ctx, &realm_id, user_id, &payment_id, bucket_id, 5000).await;
 
     let app = ctx.create_unified_test_router();
@@ -495,7 +428,6 @@ async fn test_refund_subscription_same_refund_id_different_event_id_is_idempoten
         assert_webhook_success(&response);
     }
 
-    // Exactly one entitlement row exists and it is revoked.
     assert_eq!(
         count_subscription_quota_entitlements(ctx, user_id).await,
         1,

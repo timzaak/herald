@@ -99,7 +99,7 @@ export function PaymentProvidersPage({ realmId }: PaymentProvidersPageProps) {
         configType: deleteProviderType,
         configKey,
       }))
-      // Delete all keys, ignoring 404s for keys that don't exist
+      // Ignore 404s for keys that don't exist.
       await Promise.all(
         configKeys.map((k) =>
           deleteRealmConfig({ path: { ...k } }).catch((e) => {

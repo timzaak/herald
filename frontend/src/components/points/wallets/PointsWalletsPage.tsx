@@ -41,41 +41,22 @@ const BALANCES_BY_TYPE_KEYS = [
   'granted',
 ] as const
 
-/**
- * Admin wallets view: realm-wide balances grouped by `(user, bucket)`.
- *
- * Source: `walletsByBucketQueryOptions` (`listWallets` SDK,
- * `points.view`). Unlike the user-facing page we consume the FULL
- * `items` set (every realm user × bucket) and the realm `crossBucketTotal`.
- *
- * LOUD (tech-debt resolution): this page previously consumed the
- * temporary `pointsWalletsQueryOptions` legacy adapter. The adapter and its
- * legacy view-model were removed in this item; rows are now driven directly by
- * `WalletByBucketResponse`. `WalletByBucketResponse.name`/`enabled` are
- * server-side "currently unset" (types.gen.ts), so we resolve name/enabled
- * via `useBuckets` by `bucketId`, falling back to a label when unresolved.
- */
 export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
   const { hasPermission } = usePermission()
   const [grantDialogOpen, setGrantDialogOpen] = useState(false)
 
-  // UI state
   const [bucketFilter, setBucketFilter] = useState<string>(FILTER_ALL_VALUE)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [selectedRow, setSelectedRow] = useState<{ userId: string; bucketId: string } | null>(null)
 
-  // Ephemeral transaction filters (type/dates/client-app). `userId` and
-  // `bucketId` are derived from the selected row and merged below.
   const [transactionFilters, setTransactionFilters] = useState<TransactionFilters>({})
   const [transactionsPage, setTransactionsPage] = useState(1)
 
-  // Queries — full realm items + realm cross-bucket total.
   const { data: walletsData, isLoading: walletsLoading } = useQuery(
     walletsByBucketQueryOptions(realmId)
   )
 
-  // All buckets (incl. disabled) feed the Bucket filter Select and provide
-  // name/enabled resolution (server returns these unset on wallet rows).
+  // Wallet rows leave name/enabled unset server-side; buckets provide the resolution.
   const { buckets } = useBuckets(realmId)
 
   const bucketsById = useMemo(() => {
@@ -87,9 +68,7 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
   const items = useMemo(() => walletsData?.items ?? [], [walletsData?.items])
   const crossBucketTotal = walletsData?.crossBucketTotal ?? 0
 
-  // Client-side bucket + search filtering (endpoint has no client-side userId
-  // filter; bucket filter is also applied locally since the page renders the
-  // full realm cross-section).
+  // listWallets has no userId filter param, so bucket/search filtering happens client-side.
   const filteredItems = useMemo(() => {
     return items.filter((row) => {
       if (bucketFilter !== FILTER_ALL_VALUE && (row.bucketId ?? '') !== bucketFilter) {
@@ -105,7 +84,6 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
     })
   }, [items, bucketFilter, searchQuery])
 
-  // Resolve display names for every distinct user in the filtered set.
   const walletUserIds = useMemo(
     () => [...new Set(filteredItems.map((row) => row.userId))],
     [filteredItems]
@@ -129,7 +107,6 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
     return users
   }, [walletUserQueries])
 
-  // Transactions for the drilled-down (user, bucket) row.
   const { data: transactionsData, isLoading: transactionsLoading } = useQuery(
     pointsTransactionsQueryOptions(realmId, {
       userId: selectedRow?.userId,
@@ -140,11 +117,6 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
     })
   )
 
-  /**
-   * Resolve a bucket's display name. `WalletByBucketResponse.name` is
-   * server-side "currently unset", so we prefer `useBuckets` and fall back to
-   * the row's own `name`, a truncated id, or an unassigned label.
-   */
   function resolveBucketName(bucketId: string, rowName?: string | null): string {
     if (!bucketId) return m['points.admin_wallets_bucket_unassigned']()
     const resolved = bucketsById.get(bucketId)

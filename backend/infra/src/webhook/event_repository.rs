@@ -1,9 +1,3 @@
-//! Webhook Event Repository
-//!
-//! Provides specialized repository for webhook event handling with idempotency
-//! and transaction management. This repository encapsulates the common pattern
-//! of storing payment events, checking idempotency, and marking events as processed.
-
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row, Transaction};
 use uuid::Uuid;
@@ -11,20 +5,12 @@ use uuid::Uuid;
 use herald_domain::billing::PaymentEvent;
 use herald_domain::common::entities::app_errors::CoreError;
 
-/// Result of processing a webhook event with idempotency check
 pub enum IdempotencyResult {
-    /// Event is claimed by this request and should be processed
     Claimed { event_id: Uuid },
-    /// Event was already processed, should be skipped
     AlreadyProcessed { event_id: Uuid },
-    /// Event is currently being processed by another request
     InProgress { event_id: Uuid },
 }
 
-/// Repository for webhook event handling
-///
-/// This repository provides high-level methods for webhook processing,
-/// encapsulating idempotency checks and transaction management.
 pub struct WebhookEventRepository {
     pool: PgPool,
 }
@@ -36,7 +22,6 @@ impl WebhookEventRepository {
         Self { pool }
     }
 
-    /// Begin a new database transaction for webhook processing
     pub async fn begin_transaction(
         &self,
     ) -> Result<Transaction<'static, sqlx::Postgres>, CoreError> {
@@ -46,23 +31,7 @@ impl WebhookEventRepository {
             .map_err(|e| CoreError::DatabaseError(e.to_string()))
     }
 
-    /// Create a new payment event record with idempotency check
-    ///
-    /// This method inserts a payment event record and checks if it has already been processed.
-    /// Uses a transaction to ensure atomicity and FOR UPDATE to lock the event row.
-    ///
-    /// # Arguments
-    /// * `tx` - The database transaction to use
-    /// * `realm_id` - The realm ID
-    /// * `external_event_id` - The external event ID from payment provider
-    /// * `payment_provider` - The payment provider (e.g., "stripe", "creem")
-    /// * `event_type` - The event type (e.g., "subscription_contracts/create")
-    /// * `payload` - The event payload as JSON
-    ///
-    /// # Returns
-    /// * `IdempotencyResult::Claimed` with event_id if the event is new or lease expired
-    /// * `IdempotencyResult::AlreadyProcessed` with event_id if already processed
-    /// * `IdempotencyResult::InProgress` with event_id if another request holds the lease
+    /// Insert + FOR UPDATE lock; the claimed row decides Claimed / AlreadyProcessed / InProgress.
     pub async fn create_event_with_idempotency_check(
         &self,
         tx: &mut Transaction<'static, sqlx::Postgres>,
@@ -72,7 +41,6 @@ impl WebhookEventRepository {
         event_type: &str,
         payload: &serde_json::Value,
     ) -> Result<IdempotencyResult, CoreError> {
-        // Insert the event with ON CONFLICT to handle duplicates
         let event_id = Uuid::now_v7();
         sqlx::query(
             r#"
@@ -93,7 +61,6 @@ impl WebhookEventRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // Lock and check the event status
         let event_row = sqlx::query(
             r#"
             SELECT id, processed, processing_started_at
@@ -127,8 +94,7 @@ impl WebhookEventRepository {
 
         let lease_expired = processing_started_at
             .map(|started_at| {
-                // An overflowed cutoff (unreachable for real clocks) reads as
-                // expired, which is the recoverable direction.
+                // An overflowed cutoff reads as expired — the recoverable direction.
                 Utc::now()
                     .checked_sub_signed(Self::PROCESSING_LEASE_TIMEOUT)
                     .is_none_or(|cutoff| started_at <= cutoff)
@@ -148,10 +114,6 @@ impl WebhookEventRepository {
         Ok(IdempotencyResult::Claimed { event_id })
     }
 
-    /// Mark a payment event as processed
-    ///
-    /// # Arguments
-    /// * `event_id` - The payment event ID to mark as processed
     pub async fn mark_event_processed(&self, event_id: Uuid) -> Result<(), CoreError> {
         sqlx::query(
             "UPDATE payment_event
@@ -179,15 +141,6 @@ impl WebhookEventRepository {
         Ok(())
     }
 
-    /// Find a payment event by external event ID and provider
-    ///
-    /// # Arguments
-    /// * `external_event_id` - The external event ID from payment provider
-    /// * `payment_provider` - The payment provider (e.g., "stripe", "creem")
-    ///
-    /// # Returns
-    /// * `Some(PaymentEvent)` if the event exists
-    /// * `None` if the event does not exist
     pub async fn find_event_by_external_id(
         &self,
         external_event_id: &str,
@@ -250,15 +203,6 @@ impl WebhookEventRepository {
         }
     }
 
-    /// Check if an event has been processed
-    ///
-    /// # Arguments
-    /// * `external_event_id` - The external event ID from payment provider
-    /// * `payment_provider` - The payment provider (e.g., "stripe", "creem")
-    ///
-    /// # Returns
-    /// * `true` if the event has been processed
-    /// * `false` if the event has not been processed or does not exist
     pub async fn is_event_processed(
         &self,
         external_event_id: &str,

@@ -90,11 +90,8 @@ export function InvoiceFormPage({ mode, realmId, invoice }: InvoiceFormPageProps
     schema,
     defaultValues,
     onSubmit: async ({ value }) => {
-      // The mutations' `onError` surface the failure toast and log the error.
-      // Catch the rejection so it doesn't propagate as an unhandled rejection
-      // (per vitest config, rejections are expected to be handled in
-      // components). On failure, stay on the form — navigating away would
-      // unmount it and discard the operator's unsaved input.
+      // onError already toasts; swallow the rejection. On failure stay on the form
+      // — navigating away would discard the operator's unsaved input.
       try {
         if (isEditing) {
           await updateMutation.mutateAsync(value as InvoiceEditFormData)
@@ -113,7 +110,6 @@ export function InvoiceFormPage({ mode, realmId, invoice }: InvoiceFormPageProps
 
   const isSubmitting = createMutation.isPending || updateMutation.isPending
 
-  // In create mode, reset form when seller config loads to populate seller fields
   useEffect(() => {
     if (!isEditing && sellerConfig !== undefined) {
       form.reset(defaultValues)
@@ -147,7 +143,7 @@ export function InvoiceFormPage({ mode, realmId, invoice }: InvoiceFormPageProps
     })
   }, [invoicesParams, invoicesPath, navigate])
 
-  // Guard: redirect external invoices back to list — they cannot be edited
+  // External invoices cannot be edited — redirect back to the list.
   useEffect(() => {
     if (isEditing && invoice && isExternalInvoice(invoice.provider)) {
       navigate({ to: invoicesPath, params: invoicesParams })

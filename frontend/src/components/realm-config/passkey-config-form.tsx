@@ -45,8 +45,6 @@ export function PasskeyConfigForm({
       try {
         await onSave(value)
       } catch (error) {
-        // Log error for visibility but don't re-throw
-        // The parent component should handle display of error messages
         console.error('Failed to save configuration:', error)
       } finally {
         setIsSubmitting(false)
@@ -69,7 +67,6 @@ export function PasskeyConfigForm({
             }}
             className="space-y-4"
           >
-            {/* Enable Passkey */}
             <form.Field
               name="enabled"
               children={(field) => (
@@ -85,7 +82,6 @@ export function PasskeyConfigForm({
               )}
             />
 
-            {/* Force mode: guide users without a passkey to register one */}
             <form.Field
               name="forceEnabled"
               children={(field) => (

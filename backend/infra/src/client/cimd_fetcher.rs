@@ -1,14 +1,6 @@
-// Reqwest CIMD metadata fetcher — the hardened outbound face behind
-// `domain::client::cimd::CimdMetadataFetcher`.
-//
-// Hardening set: https-only targets, redirects forbidden, strict total
-// timeout, DNS resolution pinned to pre-filtered public addresses (closing
-// the check-to-use DNS rebinding window), response size capped via
-// Content-Length precheck + streaming truncation, JSON-only bodies, and
-// full document validation (identity match, redirect list bounds,
-// public-client auth method). Rejections surface as typed errors; the
-// api-oauth orchestration owns the `cimd_fetch_rejected` warn (it also
-// knows the realm).
+// Hardened CIMD fetcher: https-only, redirects forbidden, strict timeout,
+// DNS pinned to pre-filtered public addresses (closes the check-to-use DNS
+// rebinding window), size-capped streaming, JSON-only, full document validation.
 
 use herald_domain::client::cimd::{
     CimdFetchError, ClientMetadataDocument, cimd_metadata_url, is_loopback_http_host,
@@ -20,9 +12,7 @@ use herald_domain::security_constants::{
 use std::net::SocketAddr;
 use std::time::Duration;
 
-/// Reqwest-backed fetcher. A one-off client per fetch: CIMD pulls are
-/// low-frequency and doubly rate-limited, so connection pooling is not
-/// worth sharing the redirect/DNS-pin configuration across origins.
+/// One-off client per fetch: pooling is not worth sharing the redirect/DNS-pin config across origins.
 #[derive(Default)]
 pub struct ReqwestCimdMetadataFetcher;
 
@@ -48,9 +38,7 @@ impl herald_domain::client::cimd::CimdMetadataFetcher for ReqwestCimdMetadataFet
 }
 
 async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdFetchError> {
-    // The URL shape was already gated by `is_cimd_client_id` at the authorize
-    // entry; re-derive defensively so the fetcher stays safe if ever called
-    // from a path that skipped the gate.
+    // Re-derive defensively even though the authorize entry gates the URL shape.
     let url = url::Url::parse(client_id)
         .map_err(|_| CimdFetchError::InvalidDocument("client_id is not a valid URL"))?;
     if url.scheme() != "https" {
@@ -62,12 +50,9 @@ async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdF
         .ok_or(CimdFetchError::NonPublicAddress)?
         .to_string();
     let port = url.port_or_known_default().unwrap_or(443);
-    // `Url::host_str()` bracket-serializes IPv6 literals
-    // (`[2606:4700::1]`), which getaddrinfo rejects as a node name — the
-    // SSRF matrix explicitly allows public v6 literals, so the DNS node
-    // is rebuilt from the parsed host (literals stay literal; domains are
-    // unchanged). `resolve_to_addrs` keeps the URL-serialized form, which
-    // is what the client keys its pin on.
+    // `Url::host_str()` bracket-serializes IPv6 literals, which getaddrinfo
+    // rejects — the DNS node is rebuilt from the parsed host (v6 literals stay
+    // literal; domains unchanged).
     let dns_host = match url.host() {
         Some(url::Host::Domain(domain)) => domain.to_string(),
         Some(url::Host::Ipv4(ip)) => ip.to_string(),
@@ -79,10 +64,9 @@ async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdF
         "client_id is not a valid https URL",
     ))?;
 
-    // Resolve first, filter every resolved address through the SSRF matrix,
-    // then PIN the resolved set onto the client: the connection can only
-    // reach addresses that were public at check time, so a rebinding DNS
-    // answer between validation and connect cannot reach an internal target.
+    // Resolve, filter through the SSRF matrix, then PIN the resolved set: a
+    // rebinding DNS answer between validation and connect cannot reach an
+    // internal target.
     let resolved = tokio::net::lookup_host((dns_host.as_str(), port))
         .await
         .map_err(|_| CimdFetchError::Network)?;
@@ -113,9 +97,8 @@ async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdF
     })?;
 
     let status = response.status();
-    // Policy::none() surfaces 3xx as successful responses, never as send
-    // errors: intercept them here — redirects are a hard no for an
-    // identity source (the Location target is unvalidated).
+    // Policy::none() surfaces 3xx as success, so intercept here: redirects are a
+    // hard no for an identity source (Location target unvalidated).
     if status.is_redirection() {
         return Err(CimdFetchError::InvalidDocument(
             "redirect responses are not followed",
@@ -124,8 +107,7 @@ async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdF
     if status != reqwest::StatusCode::OK {
         return Err(CimdFetchError::HttpStatus(status.as_u16()));
     }
-    // The document origin's freshness hint feeds the orchestrator's
-    // positive-cache TTL (capped there); absent → the default TTL.
+    // Freshness hint feeds the orchestrator's positive-cache TTL; absent → default.
     let cache_control = response
         .headers()
         .get(reqwest::header::CACHE_CONTROL)
@@ -156,8 +138,7 @@ async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdF
         return Err(CimdFetchError::TooLarge);
     }
 
-    // Stream with a hard cap — a lying Content-Length must not change the
-    // memory ceiling.
+    // Hard cap: a lying Content-Length must not change the memory ceiling.
     let mut body: Vec<u8> = Vec::with_capacity(usize::min(CIMD_DOC_MAX_BYTES, 8 * 1024));
     let mut response = response;
     loop {
@@ -181,9 +162,7 @@ async fn fetch_metadata(client_id: &str) -> Result<ClientMetadataDocument, CimdF
     Ok(document)
 }
 
-/// Extract `max-age=N` (seconds) from a Cache-Control header, if present.
-/// Directive names are case-insensitive (RFC 9111 §5.2): `Max-Age=3600`
-/// must not silently fall back to the default TTL.
+/// Extracts `max-age=N`; directive names are case-insensitive (RFC 9111 §5.2).
 fn parse_cache_max_age(cache_control: &str) -> Option<u64> {
     cache_control.split(',').find_map(|directive| {
         let directive = directive.trim();
@@ -194,9 +173,7 @@ fn parse_cache_max_age(cache_control: &str) -> Option<u64> {
     })
 }
 
-/// Validate the metadata document into [`ClientMetadataDocument`]. Extra
-/// fields are accepted and ignored — real clients send heterogeneous
-/// metadata sets (same posture as the pass-through registration gate).
+/// Extra fields accepted and ignored (real clients send heterogeneous metadata).
 fn validate_document(
     document: &serde_json::Value,
     client_id: &str,
@@ -211,9 +188,7 @@ fn validate_document(
         .ok_or(CimdFetchError::InvalidDocument(
             "client_id must be a string",
         ))?;
-    // The document's declared identity must EXACTLY equal the https client_id
-    // it was fetched from (CIMD §4) — otherwise a host could mint documents
-    // for other clients' identities.
+    // Declared identity must EXACTLY equal the fetched client_id (CIMD §4).
     if doc_client_id != client_id {
         return Err(CimdFetchError::InvalidDocument(
             "document client_id does not match the fetch URL",
@@ -249,9 +224,8 @@ fn validate_document(
         }
     }
 
-    // Public clients only: an absent method defaults to "none"; anything
-    // else (client_secret_jwt, private_key_jwt, ...) is not a client Herald
-    // can self-assert.
+    // Public clients only: absent method defaults to "none"; Herald cannot
+    // self-assert confidential methods.
     let auth_method = object
         .get("token_endpoint_auth_method")
         .and_then(serde_json::Value::as_str);
@@ -281,11 +255,8 @@ fn validate_document(
     })
 }
 
-/// Shape gate for a declared callback: https with any host, or http on a
-/// loopback host (RFC 8252 native-app callbacks); userinfo, query and
-/// fragment are refused everywhere. Exact matching against the authorize
-/// request happens later in authorize — this only bounds the accepted
-/// shapes so a hostile document cannot seed exotic targets.
+/// Callback shape gate: https anywhere, http only on loopback (RFC 8252);
+/// userinfo/query/fragment refused everywhere. Exact matching happens in authorize.
 fn valid_redirect_uri_shape(uri: &str) -> bool {
     let Ok(url) = url::Url::parse(uri) else {
         return false;
@@ -307,10 +278,7 @@ fn valid_redirect_uri_shape(uri: &str) -> bool {
 mod tests {
     use super::*;
 
-    // WHY: the document validation is the CIMD trust anchor — a host serving
-    // a document for someone else's identity, a loopback-less redirect zoo,
-    // or a confidential client's auth method would each undermine a
-    // different gate (identity, callback bounds, client class).
+    // Document validation is the CIMD trust anchor for identity, callback bounds, and client class.
     #[test]
     fn validate_document_accepts_a_conforming_public_client() {
         let doc: serde_json::Value = serde_json::json!({
@@ -365,8 +333,7 @@ mod tests {
         ));
     }
 
-    // WHY: loopback http callbacks are the desktop-client contract; every
-    // other http host is an attacker-controlled downgrade target.
+    // Loopback http is the desktop-client contract; other http hosts are downgrade targets.
     #[test]
     fn redirect_shape_accepts_https_and_loopback_http_only() {
         for accepted in [
@@ -389,10 +356,7 @@ mod tests {
         }
     }
 
-    // WHY: the origin's freshness hint is the positive-cache TTL; a
-    // case-sensitive parse would silently ignore `Max-Age=…` (legal per RFC
-    // 9111 §5.2) and refetch at the default cadence, and a missing-value or
-    // zero parse must not be mistaken for absence.
+    // Case-insensitive parse: `Max-Age=…` is legal per RFC 9111 §5.2 and must not fall back to the default TTL.
     #[test]
     fn parse_cache_max_age_is_case_insensitive_and_exact() {
         assert_eq!(parse_cache_max_age("max-age=3600"), Some(3600));

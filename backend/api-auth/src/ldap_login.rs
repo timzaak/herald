@@ -1,23 +1,6 @@
-// LDAP enterprise-directory login.
-//
-// Dedicated public endpoint mirroring the password-login pipeline (DEC-006):
-// Client App resolution → Turnstile → shared rl:login:* rate limits →
-// directory authentication via the `LdapAuthenticator` port → user matching
-// (DN → email → JIT provisioning, DEC-008) → second-factor probe → consent
-// gate → OAuth code branch → token family. `login.rs` itself is NOT modified.
-//
-// Anti-enumeration (DEC-009): every credential-side failure (no unique search
-// hit, bind rejected) is a generic 401 "invalid credentials", identical to
-// password login. Directory-side failures are a generic 503; the adapter's
-// error detail goes to tracing only.
-
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
 use axum::{
@@ -74,13 +57,10 @@ const LDAP_PLACEHOLDER_EMAIL_DOMAIN: &str = "ldap.placeholder";
 pub struct LdapLoginRequest {
     #[validate(length(min = 1, max = 36))]
     pub client_id: String,
-    // Directory login identifier (uid / sAMAccountName / UPN). Wider than the
-    // local username caps because the directory owns this namespace; the
-    // bound still feeds Redis rate-limit keys, so it must not be unbounded.
+    // Directory namespace (uid/sAMAccountName/UPN); feeds rate-limit keys, so bounded.
     #[validate(length(min = 1, max = 254))]
     pub username: String,
-    // Directory password policy belongs to the enterprise directory; this
-    // bound only fences DoS, hence wider than the local 8..=36 policy.
+    // Directory owns password policy; this bound only fences DoS.
     #[validate(length(min = 1, max = 512))]
     pub password: String,
     #[serde(default)]
@@ -106,28 +86,21 @@ pub struct LdapStatusResponse {
     pub enabled: bool,
 }
 
-/// Outcome of the DN → email → JIT matching chain (DEC-008). Matched and
-/// JIT-provisioned accounts are treated identically downstream, so they
-/// share one variant; the carried match level is recorded on the login
-/// audit row so owners can review which chain step resolved the account —
-/// in particular every level-2 directory-email match into an existing local
-/// account (the DEC-008 trust basis) stays visible in the audit trail.
+/// DN → email → JIT matching outcome (DEC-008); the match level lands on the
+/// login audit row so directory-email matches into local accounts stay reviewable.
 enum LdapUserResolution {
     Resolved(User, LdapMatchLevel),
-    /// JIT branch: consent must be expressed before any account is created
-    /// (US-LD-002 scenario 5). No account row exists when this is returned.
+    /// JIT branch: consent before account creation (US-LD-002 scenario 5); no account row exists yet.
     ConsentRequired(Vec<LegalAgreementSummary>),
 }
 
-/// Which step of the DEC-008 matching chain resolved the login.
 #[derive(Clone, Copy)]
 enum LdapMatchLevel {
     /// Level 1: existing (realm, "ldap", DN) link row.
     DnLink,
-    /// Level 2: directory-maintained mail attribute matched an existing
-    /// local account and the DN link was (re)bound to it.
+    /// Level 2: directory mail matched a local account; DN link (re)bound to it.
     DirectoryEmail,
-    /// Level 3: JIT-provisioned a new account for this login.
+    /// Level 3: JIT-provisioned a new account.
     JitProvisioned,
 }
 
@@ -157,9 +130,7 @@ impl LdapMatchLevel {
   ),
   request_body = LdapLoginRequest,
   responses(
-    // 200 carries the login-family dual shape: final success is a
-    // BrowserTokenResponse, in-flight branches (second factor / consent /
-    // OAuth redirect) reuse login.rs's LoginResponse flag form.
+    // 200 is the login-family dual shape: BrowserTokenResponse or login.rs's branch-flag form.
     (status = 200, description = "Login succeeded (token) or an in-flight branch flag.", body = BrowserTokenResponse),
     (status = 400, description = "Bad request / LDAP login not enabled for this realm", body = ErrorResponse),
     (status = 401, description = "Invalid credentials (generalized) / Turnstile failed", body = ErrorResponse),
@@ -171,9 +142,7 @@ impl LdapMatchLevel {
   )
 )]
 #[tracing::instrument(
-    // Governance: payload carries the directory password (credential) and
-    // username (PII); realm_id is conservatively skipped. Only the
-    // low-cardinality operation type is recorded — same shape as login.rs.
+    // Payload carries credentials/PII; only low-cardinality fields are recorded.
     skip(state, headers, payload, realm_id, ip),
     fields(db.system = "postgres", db.operation = "ldap_login")
 )]
@@ -192,23 +161,19 @@ pub async fn ldap_login(
 
     let user_agent = user_agent_from_headers(&headers);
 
-    // 1. LDAP must be enabled for the realm — checked before the Client App,
-    //    Turnstile, rate limits, and the directory, so a disabled realm never
-    //    touches the directory nor creates anything (US-LD-001 scenario 5).
+    // Checked first so a disabled realm never touches the directory (US-LD-001 scenario 5).
     let Some(ldap_config) = load_ldap_config(&state, &realm_id).await? else {
         return Err(ApiError::bad_request(
             "LDAP login is not enabled for this realm".to_string(),
         ));
     };
 
-    // 2. Client App resolution + per-Client-App Turnstile (mirror login.rs).
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // 3. Shared login rate-limit budget (same keys and thresholds as password
-    //    login — deliberately NOT a separate, weaker budget).
+    // Same rate-limit budget as password login — deliberately not a weaker separate one.
     rate_limit_hit(
         &state,
         format!("rl:login:ip:{ip}"),
@@ -224,7 +189,6 @@ pub async fn ldap_login(
     )
     .await?;
 
-    // 4. Directory authentication.
     let ldap_user = match state
         .ldap_authenticator
         .authenticate(&ldap_config, &payload.username, &payload.password)
@@ -268,17 +232,15 @@ pub async fn ldap_login(
         }
     };
 
-    // 5. DN → email → JIT matching chain (DEC-008; realm-scoped throughout).
-    // The chain also returns the (realm, "ldap", DN) link row when its level-1
-    // lookup already loaded it, so step 6 need not repeat that query.
+    // DN → email → JIT matching chain (DEC-008, realm-scoped); returns the loaded DN link row
+    // so the link step need not repeat that query.
     let (resolution, known_link) =
         find_or_provision_ldap_user(&state, &realm_id, &ldap_user, payload.agreements.as_deref())
             .await?;
 
     let (user, match_level) = match resolution {
         LdapUserResolution::ConsentRequired(summaries) => {
-            // No account was created; the front-end collects consent and
-            // re-submits (directory re-authenticates) with `agreements`.
+            // No account created; front-end re-submits with `agreements` after directory re-auth.
             return Ok(Json(LoginResponse {
                 message: "consent required".to_string(),
                 user_id: Uuid::nil(),
@@ -297,8 +259,7 @@ pub async fn ldap_login(
         LdapUserResolution::Resolved(user, match_level) => (user, match_level),
     };
 
-    // 6. Disabled accounts are rejected even though directory credentials
-    //    were valid (account state takes precedence, PRD §4.1).
+    // Account state takes precedence over valid directory credentials (PRD §4.1).
     if !user.is_active() {
         record_ldap_login_failure(
             &state,
@@ -313,12 +274,9 @@ pub async fn ldap_login(
         return Err(ApiError::forbidden("Account is disabled".to_string()));
     }
 
-    // 7. Second-factor probe (mirror login.rs; a JIT account has no factors
-    //    yet, so the probe is naturally empty for first logins).
-    //
-    //    NOTE: Do NOT persist the (realm, "ldap", DN) -> user link before 2FA
-    //    succeeds — otherwise a directory login that fails a victim's second
-    //    factor would still mutate the local account with a durable DN link.
+    // Second-factor probe (a JIT account has no factors yet, so naturally empty on first login).
+    // Do NOT persist the DN→user link before 2FA succeeds: a directory login that fails a
+    // victim's second factor must not still attach a durable DN link to the local account.
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let totp_config = totp_repo.get_config_by_user_id(user.id).await?;
     let has_totp = totp_config
@@ -326,10 +284,8 @@ pub async fn ldap_login(
         .map(|config| config.enabled)
         .unwrap_or(false);
 
-    // Shared second-factor probe (see `login_second_factor_has_passkey`):
-    // configuration failures stay tolerated so LDAP login never depends on
-    // global passkey RP config; caller-input failures (a crafted Origin
-    // header) fail CLOSED through the realm-wide credential check.
+    // Config failures tolerated (LDAP login never depends on global passkey RP config);
+    // caller-input failures (crafted Origin) fail CLOSED via the realm-wide credential check.
     let has_passkey = crate::passkey_rp::login_second_factor_has_passkey(
         &state,
         &user.realm_id,
@@ -410,8 +366,6 @@ pub async fn ldap_login(
             tracing::warn!(error = %audit_err, "Failed to record audit event");
         }
 
-        // The existing /login/verify-totp and /login/passkey/2fa/* endpoints
-        // consume this same temp session — zero changes needed there.
         return Ok(Json(LoginResponse {
             message: "ok".to_string(),
             user_id: user.id,
@@ -433,9 +387,8 @@ pub async fn ldap_login(
         .into_response());
     }
 
-    // 8. Link the directory identity after account-state enforcement and
-    //    confirming no second factor is pending (when 2FA is required,
-    //    verify_totp / verify_passkey persists `pending_ldap_link` after 2FA).
+    // Link only after account-state enforcement and no pending 2FA
+    // (verify_totp / verify_passkey persists `pending_ldap_link` post-2FA).
     ensure_ldap_provider_linked(
         &state,
         &realm_id,
@@ -446,8 +399,7 @@ pub async fn ldap_login(
     )
     .await?;
 
-    // 9. Login-as-consent gate for existing users (mirror login.rs order:
-    //    credentials → 2FA → consent → session).
+    // Consent gate (pipeline order: credentials → 2FA → consent → session).
     if let Some(summaries) = crate::consent_gate::evaluate_login_consent_gate(
         &state,
         &user,
@@ -482,7 +434,7 @@ pub async fn ldap_login(
         .into_response());
     }
 
-    // 10. Downstream OAuth authorization-code branch (mirror login.rs).
+    // Downstream OAuth authorization-code branch.
     let is_oauth_flow = payload.oauth_client_id.is_some()
         && payload.redirect_uri.is_some()
         && payload.state.is_some();
@@ -543,9 +495,7 @@ pub async fn ldap_login(
             ));
         }
 
-        // The authorize endpoint checked the client when the flow started;
-        // the pending state can outlive a disable, so re-check at login
-        // completion before any code is minted.
+        // Pending state can outlive a client disable; re-check before minting any code.
         crate::oauth_oidc::ensure_mcp_client_still_enabled(&state, &realm_id, oauth_client_id)
             .await?;
 
@@ -626,7 +576,6 @@ pub async fn ldap_login(
         .into_response());
     }
 
-    // 11. Session issuance + success audit.
     let tokens = state
         .browser_token_service
         .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
@@ -681,8 +630,6 @@ pub async fn ldap_status(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
 ) -> Result<Json<LdapStatusResponse>, ApiError> {
-    // Anonymous pre-auth status GET — same per-IP cap as the sibling
-    // anonymous public GETs.
     rate_limit_hit(
         &state,
         format!("rl:ldap-status:ip:{ip}"),
@@ -696,9 +643,8 @@ pub async fn ldap_status(
     Ok(Json(LdapStatusResponse { enabled }))
 }
 
-/// DN → email → JIT provisioning. All lookups are realm-scoped. Also returns
-/// the (realm, "ldap", DN) link row when the level-1 lookup loaded it, so the
-/// caller's link step does not repeat the same query.
+/// DN → email → JIT provisioning, realm-scoped; returns the loaded DN link row
+/// to spare the caller's link step a repeat query.
 async fn find_or_provision_ldap_user(
     state: &AppState,
     realm_id: &str,
@@ -707,8 +653,7 @@ async fn find_or_provision_ldap_user(
 ) -> Result<(LdapUserResolution, Option<OAuthProvider>), ApiError> {
     let provider_repo = state.service.oauth_provider_repository();
 
-    // Level 1: existing DN link (repeat logins resolve here — no duplicate
-    // accounts, US-LD-002 scenario 1).
+    // Level 1: existing DN link; repeat logins resolve here without duplicate accounts (US-LD-002).
     let mut known_link: Option<OAuthProvider> = None;
     match provider_repo
         .find_by_provider_and_open_id(realm_id, ProviderType::Ldap.as_str(), &ldap_user.dn)
@@ -728,10 +673,8 @@ async fn find_or_provision_ldap_user(
                         );
                         ApiError::internal("Internal server error".to_string())
                     })?;
-                // The link row is realm-scoped, but tenant isolation must not
-                // depend on that row's integrity (same defense as the OAuth
-                // callback's user.realm_id guard): a corrupt link pointing at
-                // another realm's user must never mint a session here.
+                // Tenant isolation must not depend on the link row's integrity (same defense as
+                // the OAuth callback's realm guard): a corrupt cross-realm link must never mint a session.
                 if user.realm_id != realm_id {
                     tracing::error!(
                         realm_id = %realm_id,
@@ -765,17 +708,14 @@ async fn find_or_provision_ldap_user(
     Ok((resolution, known_link))
 }
 
-/// Levels 2–3 of the matching chain: trusted directory email → JIT
-/// provisioning. Reached when no DN link exists or the link is dangling.
+/// Levels 2–3: trusted directory email → JIT; reached when no DN link exists or it is dangling.
 async fn resolve_by_email_or_provision(
     state: &AppState,
     realm_id: &str,
     ldap_user: &herald_core::domain::ldap::LdapAuthenticatedUser,
     agreements: Option<&[AuthConsentAgreement]>,
 ) -> Result<LdapUserResolution, ApiError> {
-    // Level 2: directory mail is trusted (DEC-008) — matching an existing
-    // local account links it instead of creating a duplicate (US-LD-002
-    // scenario 2). No `verified` check, unlike OAuth.
+    // Level 2: directory mail is trusted (DEC-008); no `verified` check, unlike OAuth.
     if let Some(raw_email) = ldap_user.email.as_deref() {
         let email = normalize_email(raw_email);
         match state
@@ -801,15 +741,9 @@ async fn resolve_by_email_or_provision(
         }
     }
 
-    // Level 3: JIT provisioning. Consent must be expressed BEFORE any account
-    // row is created (US-LD-002 scenario 5); the gate mirrors email_otp's
-    // "consent before provisioning" semantics. Realms with no effective
-    // agreements have nothing to consent to (PRD §5.1 FR-4 "如有"): demanding
-    // a non-empty agreements array there would deadlock JIT login with an
-    // empty consent list the user can never satisfy.
-    // While the switch is disabled, JIT proceeds without demanding
-    // agreement expression (the recorder skips likewise, so no consent rows
-    // are invented).
+    // Level 3: consent BEFORE any account row exists (US-LD-002 scenario 5). Realms with no
+    // effective agreements have nothing to consent to (PRD §5.1 FR-4): demanding agreements
+    // there would deadlock JIT login. Switch disabled → JIT proceeds without expression.
     if agreements.is_none_or(|a| a.is_empty())
         && legal_consent_enabled_or_default(state, realm_id).await
     {
@@ -819,14 +753,10 @@ async fn resolve_by_email_or_provision(
         }
     }
 
-    // No registration-policy gate: enabling the directory IS the admin's
-    // authorization for its supply (DEC-007 — deliberately different from
-    // email-otp/OAuth auto-register).
+    // No registration-policy gate: enabling the directory IS the admin's authorization (DEC-007).
     let email = match ldap_user.email.as_deref() {
         Some(raw_email) => normalize_email(raw_email),
-        // No directory mail: placeholder address, not marked verified
-        // (DEC-002, same pattern as the Apple placeholder). The DN hash keeps
-        // it unique per directory identity.
+        // No directory mail: DN-hash placeholder, not verified (DEC-002, Apple-placeholder pattern).
         None => format!(
             "{}@{LDAP_PLACEHOLDER_EMAIL_DOMAIN}",
             ldap_dn_digest(&ldap_user.dn)
@@ -845,9 +775,8 @@ async fn resolve_by_email_or_provision(
         .await
     {
         Ok(created) => created,
-        // Two concurrent first logins race on account(realm,email); the
-        // unique index makes the loser Conflict — retryable, the next attempt
-        // hits the email/DN match instead.
+        // Concurrent first logins race on account(realm,email); the unique index makes the
+        // loser Conflict — retryable, the next attempt hits the email/DN match.
         Err(CoreError::Conflict(msg)) => {
             return Err(ApiError::conflict(msg));
         }
@@ -861,8 +790,7 @@ async fn resolve_by_email_or_provision(
         }
     };
 
-    // WaitVerified → Normal; token families require an active user (same
-    // shape as the email_otp auto-register path).
+    // Token families require an active user.
     if let Err(e) = state.service.user_service().activate_user(created.id).await {
         tracing::error!(
             user_id = %created.id,
@@ -872,13 +800,10 @@ async fn resolve_by_email_or_provision(
         return Err(ApiError::internal("Internal server error".to_string()));
     }
 
-    // Seed the nickname from the directory display name when the mapping is
-    // configured (support-ldap PRD §2.1 属性映射). Best-effort: a profile
-    // write failure must not fail an otherwise-successful first login.
+    // Seed nickname from the directory display name (support-ldap PRD §2.1); best-effort —
+    // a profile write failure must not fail the first login.
     if let Some(display_name) = ldap_user.display_name.as_deref() {
-        // The account was inserted above with no profile row (create_user
-        // writes the account only), so create the profile directly — no
-        // update-then-create fallback needed for a guaranteed-fresh account.
+        // Guaranteed-fresh account has no profile row yet, so create directly — no update-then-create fallback.
         let result = state
             .user_repository
             .create_profile(herald_core::domain::user::entities::Profile {
@@ -901,9 +826,7 @@ async fn resolve_by_email_or_provision(
 
     record_register_consent(state, created.id, realm_id, &email, agreements).await;
 
-    // JIT-provisioned accounts receive registration credits like any other
-    // self-service signup (idempotent on `registration:{user_id}`); a grant
-    // failure must not fail an otherwise-successful first login.
+    // Registration credits like any self-service signup (idempotent); a grant failure must not fail the login.
     if let Err(e) = state
         .registration_service
         .handle_user_registration(created.id, realm_id)
@@ -935,21 +858,16 @@ async fn resolve_by_email_or_provision(
     ))
 }
 
-/// Directory identity carried in a 2FA temp session so the durable
-/// `(realm, "ldap", DN) -> user_id` link is only persisted after the second
-/// factor succeeds.
+/// Directory identity carried in a 2FA temp session so the durable DN→user
+/// link is only persisted after the second factor succeeds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct PendingLdapLink {
     pub dn: String,
     pub email: Option<String>,
 }
 
-/// Idempotently bind the directory identity to the account: create the
-/// (realm, "ldap", DN) link row when absent, or re-point a dangling/wrong
-/// link at the resolved user. `known_link` is the link row the matching
-/// chain's level-1 lookup already loaded (hit or dangling), sparing a second
-/// identical query; `None` means that lookup was NotFound, so this function
-/// re-fetches — a concurrent login may have created the row in between.
+/// Idempotently bind the DN identity to the account (create or re-point a dangling link).
+/// `known_link` is the level-1 lookup's row; `None` re-fetches (a concurrent login may have created it).
 pub(crate) async fn ensure_ldap_provider_linked(
     state: &AppState,
     realm_id: &str,
@@ -1010,10 +928,8 @@ pub(crate) async fn ensure_ldap_provider_linked(
     }
 }
 
-/// Persist the pending LDAP identity link once the second factor has
-/// succeeded — the durable DN→user link must never be written before 2FA
-/// passes. Shared by the TOTP and Passkey verify endpoints, which both carry
-/// the pending link through their temp session.
+/// Persist the pending DN→user link only after the second factor succeeded.
+/// Shared by the TOTP and passkey verify endpoints via their temp session.
 pub(crate) async fn persist_pending_ldap_link(
     state: &AppState,
     realm_id: &str,
@@ -1037,8 +953,7 @@ fn ldap_dn_digest(dn: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Collect current effective ToS + Privacy summaries for the consent branch
-/// (same collection as email_otp's helper; missing versions are skipped).
+/// Current effective ToS + Privacy summaries for the consent branch; missing versions skipped.
 async fn current_effective_summaries(
     state: &AppState,
     realm_id: &str,
@@ -1078,8 +993,7 @@ async fn current_effective_summaries(
     summaries
 }
 
-/// Best-effort register-as-consent recording (mirrors email_otp.rs; failures
-/// log and never block the login).
+/// Best-effort register-as-consent; failures log and never block the login.
 async fn record_register_consent(
     state: &AppState,
     user_id: Uuid,
@@ -1087,8 +1001,7 @@ async fn record_register_consent(
     email: &str,
     agreements: Option<&[AuthConsentAgreement]>,
 ) {
-    // Nothing is recorded while disabled; the login gate covers these users
-    // once the switch is re-enabled.
+    // Disabled window records nothing; the login gate covers these users once re-enabled.
     if !legal_consent_enabled_or_default(state, realm_id).await {
         return;
     }
@@ -1166,9 +1079,8 @@ async fn record_register_consent(
     }
 }
 
-/// Best-effort LDAP login-failure audit event (reason distinguishes
-/// invalid_credentials / directory_unavailable / disabled_account for
-/// administrators; the API response stays generalized).
+/// Best-effort login-failure audit; `reason` distinguishes failure classes for
+/// administrators while the API response stays generalized (anti-enumeration).
 async fn record_ldap_login_failure(
     state: &AppState,
     realm_id: &str,
@@ -1212,10 +1124,8 @@ mod tests {
 
     #[test]
     fn placeholder_email_is_dn_hash_based() {
-        // WHY: two directory users without a mail attribute must never
-        // collide on the same placeholder account; uniqueness comes from the
-        // DN (unique per directory identity), hashed because a raw DN can
-        // contain characters that are invalid in an email local part.
+        // Two mail-less directory users must never collide on one placeholder account; the DN
+        // is unique per identity and hashed because raw DNs can contain invalid email characters.
         let a = ldap_dn_digest("uid=alice,dc=example,dc=com");
         let b = ldap_dn_digest("uid=bob,dc=example,dc=com");
         assert_ne!(a, b);

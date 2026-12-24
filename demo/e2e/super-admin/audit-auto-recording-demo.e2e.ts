@@ -1,26 +1,4 @@
-/**
- * Audit Auto-Recording Demo Test
- *
- * Test Coverage:
- * - US-AU-005: System Auto-Records Core Operations
- *   - Scenario 1: User create -> audit event recorded (category=user_management, action=user.create)
- *   - Scenario 2: RBAC change -> audit event recorded (category=rbac, action=role.create)
- *   - Scenario 4: Auth event -> audit event recorded (category=auth, action=auth.login)
- * - US-AU-004: Admin Realm Platform Audit
- *   - Scenario 1: Admin Realm admin sees platform-level audit logs
- *   - Scenario 2: Only admin realm audit events visible (realm isolation)
- *
- * Strategy:
- * - Test 1 creates a user, then navigates to audit page to verify user.create event
- * - Test 2 creates a role, then navigates to audit page to verify role.create event
- * - Test 3 verifies auth events from the fixture login
- * - Test 4 verifies platform-level categories and realm isolation
- *
- * Uses fixtures from demo-page.fixtures for auto-login and navigation.
- * Cross-page navigation is done via sidebar clicks (AuditPage.goto).
- *
- * @see ../../../docs/user-stories/core/audit.md
- */
+// US-AU-005 (auto-recorded user/RBAC/auth events) + US-AU-004 (platform-level logs, realm isolation).
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { AuditPage } from '../pages/audit-page'

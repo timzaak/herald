@@ -1,15 +1,5 @@
-// One-Time API Endpoint Scenario Tests
-//
-// Tests for:
-// 1. Ext one-time mappings: filtering, auth, fields
-// 2. Purchase history: auth, user filter, data
-// 3. Payment attempt creation with entitlement_mapping target
-// 4. Old points package routes removed
-// 5. Recurring mapping exclusion
-//
-// User Story: US-EM-001, US-PU-006, US-PU-007, US-PA-001
-// Covers: Design section 4.2 "API Interface Design"
-//
+// US-EM-001, US-PU-006, US-PU-007, US-PA-001 — ext one-time mappings,
+// purchase history, payment-attempt creation, checkout flow routing.
 
 #[cfg(test)]
 mod tests {
@@ -30,15 +20,10 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    // Helpers
-
-    /// Create an API key for the realm with billing.view permission.
-    /// Returns the plaintext API key string.
     async fn create_api_key_for_realm(ctx: &TestContext, realm_id: &str) -> String {
         let (api_key_plaintext, api_key_entity) =
             create_test_api_key(ctx, "one-time-api-test-key", true, None).await;
 
-        // Grant billing.view permission so ext endpoint can read mappings
         herald_test_support::helpers::grant_api_key_permissions(
             &ctx._app_state.pool,
             &ctx._realm_id,
@@ -52,8 +37,6 @@ mod tests {
         api_key_plaintext
     }
 
-    /// Create a one-time entitlement mapping with specified configuration.
-    /// Returns the mapping ID.
     async fn create_one_time_mapping(
         ctx: &mut TestContext,
         realm_id: &str,
@@ -92,8 +75,6 @@ mod tests {
         .await
     }
 
-    /// Create a recurring entitlement mapping.
-    /// Returns the mapping ID.
     async fn create_recurring_mapping(
         ctx: &mut TestContext,
         realm_id: &str,
@@ -124,8 +105,6 @@ mod tests {
         .await
     }
 
-    /// Create a succeeded payment attempt for purchase history tests.
-    /// Returns the attempt ID.
     async fn create_succeeded_payment_attempt(
         ctx: &TestContext,
         realm_id: &str,
@@ -156,7 +135,6 @@ mod tests {
         attempt_id
     }
 
-    /// Send GET to /api/ext/{realmId}/one-time-mappings.
     async fn make_ext_request(
         app: &axum::Router,
         realm_id: &str,
@@ -183,7 +161,6 @@ mod tests {
         (status, body_json)
     }
 
-    /// Send GET to /api/bill/purchase/history with auth cookie.
     async fn make_purchase_history_request(
         app: &axum::Router,
         _realm_id: &str,
@@ -215,7 +192,6 @@ mod tests {
         (status, body_json)
     }
 
-    /// Send POST to /api/bill/purchase/payment-attempts.
     async fn make_create_attempt_request(
         app: &axum::Router,
         _realm_id: &str,
@@ -252,9 +228,6 @@ mod tests {
         (status, body_json)
     }
 
-    /// Same as `make_create_attempt_request`, plus an optional checkout
-    /// `flow` declaration (`"hosted"` / `"payment_intent"`). `None` omits the
-    /// key, matching clients that predate the flow field.
     async fn make_create_attempt_request_with_flow(
         app: &axum::Router,
         _realm_id: &str,
@@ -293,40 +266,29 @@ mod tests {
         (status, body_json)
     }
 
-    // Ext One-Time Mappings Tests
-
-    /// User Story: US-EM-001, US-PU-006
-    /// Covers: Design section 4.2.2 "only returns enabled=true, billing_type=one_time,
-    ///          provider_product_info IS NOT NULL"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_one_time_mappings_returns_enabled_products(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
         let app = ctx.create_unified_test_router();
 
-        // Given: 2 enabled one-time mappings with provider_product_info
         let _mapping1 =
             create_one_time_mapping(ctx, &realm_id, "enabled-pkg-100", 100, true, true).await;
         let _mapping2 =
             create_one_time_mapping(ctx, &realm_id, "enabled-pkg-200", 200, true, true).await;
 
-        // And: 1 disabled mapping (should be excluded)
         let _disabled =
             create_one_time_mapping(ctx, &realm_id, "disabled-pkg-300", 300, false, true).await;
 
-        // And: a valid API key
         let api_key = create_api_key_for_realm(ctx, &realm_id).await;
 
-        // When
         let (status, body) = make_ext_request(&app, &realm_id, Some(&api_key)).await;
 
-        // Then
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
 
         let items = body["items"].as_array().expect("items should be an array");
         assert_eq!(items.len(), 2, "Should return exactly 2 enabled mappings");
 
-        // And: each item has required fields
         for item in items {
             assert!(item.get("id").is_some(), "item should have id");
             assert!(
@@ -341,9 +303,6 @@ mod tests {
                 item.get("paymentProvider").is_some(),
                 "item should have paymentProvider"
             );
-            // Rule-model scalars the view cannot represent are absent, not
-            // null-placeholdered (bucketId was a nil UUID, pointsPerPeriod /
-            // validityDays were hardcoded null before the fields' removal).
             for field in ["bucketId", "pointsPerPeriod", "validityDays"] {
                 assert!(
                     item.get(field).is_none(),
@@ -353,8 +312,6 @@ mod tests {
         }
     }
 
-    /// User Story: US-EM-001
-    /// Covers: Design section 4.2.2 "provider_product_info IS NOT NULL filter"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_one_time_mappings_excludes_mappings_without_provider_info(
@@ -363,17 +320,13 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let app = ctx.create_unified_test_router();
 
-        // Given: An enabled one-time mapping with provider_product_info=NULL
         let _mapping =
             create_one_time_mapping(ctx, &realm_id, "no-info-pkg", 100, true, false).await;
 
-        // And: a valid API key
         let api_key = create_api_key_for_realm(ctx, &realm_id).await;
 
-        // When
         let (status, body) = make_ext_request(&app, &realm_id, Some(&api_key)).await;
 
-        // Then: Response is 200 with empty items array
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"].as_array().expect("items should be an array");
         assert!(
@@ -382,24 +335,15 @@ mod tests {
         );
     }
 
-    /// User Story: US-PU-006
-    /// Covers: Design section 4.2.2 "validityDays field" — pins the external
-    /// one-time-mappings contract after the legacy scalar fields were removed.
-    ///
-    /// The external `GET /api/ext/{realm}/one-time-mappings` view is not
-    /// migrated to the distribution-rule model: a mapping fans out to 0..N
-    /// rules, so no per-mapping scalar can represent `validityDays` /
-    /// `pointsPerPeriod` / `bucketId`. The view previously placeholdered them
-    /// with null / a nil UUID — values that read like real data — so the
-    /// fields are now absent from the response entirely. Rule surfacing stays
-    /// a deferred migration item; when it lands, assert `pointRules[].validityDays == 30`.
+    // US-PU-006 — the ext view predates the distribution-rule model: no per-mapping
+    // scalar can represent validityDays/pointsPerPeriod/bucketId, so the removed
+    // fields are absent entirely (null/nil placeholders read like real empty data).
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_one_time_mappings_includes_validity_days(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
         let app = ctx.create_unified_test_router();
 
-        // Given: An enabled one-time mapping with a topup rule carrying
         // validity_days=30.
         let mapping_id = Uuid::now_v7();
         sqlx::query(
@@ -442,15 +386,11 @@ mod tests {
 
         let api_key = create_api_key_for_realm(ctx, &realm_id).await;
 
-        // When
         let (status, body) = make_ext_request(&app, &realm_id, Some(&api_key)).await;
 
-        // Then: the mapping is returned...
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"].as_array().expect("items should be an array");
         assert_eq!(items.len(), 1, "Should return 1 mapping");
-        // ...and the unsurfaced rule scalars are absent, not null-placeholdered:
-        // a null/nil placeholder reads like a real (empty) value.
         for field in ["validityDays", "pointsPerPeriod", "bucketId"] {
             assert!(
                 items[0].get(field).is_none(),
@@ -459,15 +399,12 @@ mod tests {
         }
     }
 
-    /// User Story: US-PU-006
-    /// Covers: Design section 4.2.2 "validityDays nullable, null means permanent"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_one_time_mappings_null_validity_days(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
         let app = ctx.create_unified_test_router();
 
-        // Given: An enabled one-time mapping with validity_days=NULL
         let mapping_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO provider_entitlement_mappings
@@ -487,10 +424,8 @@ mod tests {
 
         let api_key = create_api_key_for_realm(ctx, &realm_id).await;
 
-        // When
         let (status, body) = make_ext_request(&app, &realm_id, Some(&api_key)).await;
 
-        // Then
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"].as_array().expect("items should be an array");
         assert_eq!(items.len(), 1, "Should return 1 mapping");
@@ -501,25 +436,20 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-001
-    /// Covers: Design section 4.2.2 "only billing_type=one_time"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_ext_one_time_mappings_excludes_recurring_mappings(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
         let app = ctx.create_unified_test_router();
 
-        // Given: A recurring mapping and a one-time mapping, both enabled
         let _recurring = create_recurring_mapping(ctx, &realm_id, "recurring-sub", true).await;
         let _one_time =
             create_one_time_mapping(ctx, &realm_id, "one-time-only", 100, true, true).await;
 
         let api_key = create_api_key_for_realm(ctx, &realm_id).await;
 
-        // When
         let (status, body) = make_ext_request(&app, &realm_id, Some(&api_key)).await;
 
-        // Then: Only the one-time mapping is returned
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"].as_array().expect("items should be an array");
         assert_eq!(items.len(), 1, "Should return only 1 one-time mapping");
@@ -529,10 +459,6 @@ mod tests {
         );
     }
 
-    // Purchase History Tests
-
-    /// User Story: US-PU-007
-    /// Covers: Design section 4.2.2 "purchase history from payment_attempts + entitlement_mappings"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_purchase_history_returns_completed_purchases(ctx: &mut TestContext) {
@@ -540,13 +466,11 @@ mod tests {
         let (token, user_id) =
             setup_billing_admin_session_with_user(ctx, "purchase-history@test.com").await;
 
-        // Given: 2 completed one-time purchases
         let mapping1 =
             create_one_time_mapping(ctx, &realm_id, "history-pkg-1", 100, true, true).await;
         let mapping2 =
             create_one_time_mapping(ctx, &realm_id, "history-pkg-2", 200, true, true).await;
 
-        // Given: 2 completed one-time purchases. The purchase-history `points`
         // field sums actually-granted ledger rows (joined to distribution_events
         // by `source_id = attempt.id`), so each succeeded attempt must also have
         // a fulfilled attributed topup ledger — a bare succeeded attempt yields
@@ -570,17 +494,14 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When
         let (status, body) = make_purchase_history_request(&app, &realm_id, &token, None).await;
 
-        // Then
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
 
         let items = body["items"].as_array().expect("items should be an array");
         assert_eq!(items.len(), 2, "Should return 2 completed purchases");
         assert_eq!(body["total"], 2, "total should be 2");
 
-        // And: each item has required fields
         for item in items {
             assert!(
                 item.get("attemptId").is_some(),
@@ -605,14 +526,11 @@ mod tests {
         }
     }
 
-    /// User Story: US-PU-007
-    /// Covers: Design section 4.2.2 "only own records"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_purchase_history_filters_by_user(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
 
-        // Given: User A has 1 purchase, User B has 2 purchases
         let (token_a, user_a) =
             setup_billing_admin_session_with_user(ctx, "user-a-history@test.com").await;
         let (_token_b, user_b) =
@@ -620,11 +538,9 @@ mod tests {
 
         let mapping = create_one_time_mapping(ctx, &realm_id, "shared-pkg", 100, true, true).await;
 
-        // User A: 1 purchase
         create_succeeded_payment_attempt(ctx, &realm_id, user_a, mapping, 999, "usd", "stripe")
             .await;
 
-        // User B: 2 purchases
         create_succeeded_payment_attempt(ctx, &realm_id, user_b, mapping, 999, "usd", "stripe")
             .await;
         create_succeeded_payment_attempt(ctx, &realm_id, user_b, mapping, 999, "usd", "creem")
@@ -632,10 +548,8 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When: User A requests purchase history
         let (status, body) = make_purchase_history_request(&app, &realm_id, &token_a, None).await;
 
-        // Then: only User A's 1 purchase
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"].as_array().expect("items should be an array");
         assert_eq!(
@@ -646,23 +560,17 @@ mod tests {
         assert_eq!(body["total"], 1, "total should be 1 for User A");
     }
 
-    // Payment Attempt Creation Tests
-
-    /// User Story: US-PA-001
-    /// Covers: Design section 4.2.2 "target_type fixed as entitlement_mapping"
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_accepts_entitlement_mapping_target(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
         let token = setup_billing_admin_session(ctx, "payment-attempt@test.com").await;
 
-        // Given: An enabled one-time mapping with provider info
         let mapping_id =
             create_one_time_mapping(ctx, &realm_id, "attempt-target", 500, true, true).await;
 
         let app = ctx.create_unified_test_router();
 
-        // When: POST with targetType=entitlement_mapping
         let (status, body) = make_create_attempt_request(
             &app,
             &realm_id,
@@ -673,10 +581,6 @@ mod tests {
         )
         .await;
 
-        // Then: Response is 201 (or 200/400 depending on Stripe mock config)
-        // The important assertion is that the endpoint accepts entitlement_mapping
-        // and returns attemptId. Stripe not being configured may cause an error,
-        // but the target_type validation should pass.
         let body_text = body.to_string();
         if status == StatusCode::CREATED {
             assert!(
@@ -685,7 +589,6 @@ mod tests {
             );
             assert_eq!(body["targetType"], "entitlement_mapping");
 
-            // Verify in DB
             let db_target_type: String =
                 sqlx::query_scalar("SELECT target_type FROM payment_attempts WHERE id = $1")
                     .bind(body["id"].as_str().unwrap())
@@ -697,19 +600,10 @@ mod tests {
                 "DB target_type should be entitlement_mapping"
             );
         }
-        // If Stripe is not configured, we still verify the endpoint accepted
-        // entitlement_mapping target_type (the error would be about Stripe config,
-        // not about the target_type).
     }
 
-    // Checkout flow (Google Pay / Apple Pay wallet support) Tests
-
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    ///
-    /// A mobile wallet request must reach Stripe's PaymentIntent API and return
-    /// its client secret without a hosted URL. This encodes the product reason
-    /// for the flow flag: native Apple Pay / Google Pay SDKs cannot consume a
-    /// hosted Checkout URL.
+    // US-PA-001 — mobile wallets need the PaymentIntent client secret; native Apple/Google
+    // Pay SDKs cannot consume a hosted Checkout URL.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_payment_intent_stripe_one_time(ctx: &mut TestContext) {
@@ -758,16 +652,13 @@ mod tests {
         );
     }
 
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    /// Creem is hosted-only; a mobile app asking Creem for a raw
-    /// PaymentIntent secret must be rejected before any provider call.
+    // US-PA-001 — Creem is hosted-only; a raw PaymentIntent secret request must be
+    // rejected before any provider call.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_payment_intent_creem_rejected(ctx: &mut TestContext) {
         let realm_id = ctx._realm_id.clone();
         let token = setup_billing_admin_session(ctx, "wallet-pi-creem@test.com").await;
-        // Provider must match the mapping's provider for target resolution to
-        // pass, so the mapping is created against creem as well.
         let mapping_id = setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -810,9 +701,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    /// Subscriptions (recurring) need the hosted Stripe Checkout lifecycle; a
-    /// raw PaymentIntent has no subscription semantics and must be rejected.
+    // US-PA-001 — recurring targets must be rejected: a raw PaymentIntent has no
+    // subscription semantics.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_payment_intent_recurring_rejected(ctx: &mut TestContext) {
@@ -840,10 +730,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    /// Unknown flow values must be a 400 from the validator, not a silent
-    /// hosted fallback (a typo like "paymentintent" would otherwise hand a
-    /// mobile app a checkout URL it cannot open).
+    // US-PA-001 — unknown flow values must 400 (a typo like "paymentintent" would
+    // otherwise hand a mobile app a checkout URL it cannot open).
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_invalid_flow_rejected(ctx: &mut TestContext) {
@@ -871,10 +759,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    /// The hosted flow (no flow field, or flow=hosted) must never return a
-    /// clientSecret: a checkout session has none, and the old behaviour of
-    /// stuffing the PaymentIntent id there misled integrators.
+    // US-PA-001 — hosted flow must never return clientSecret: stuffing the PaymentIntent
+    // id there misled integrators.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_hosted_flow_has_null_client_secret(ctx: &mut TestContext) {
@@ -895,9 +781,6 @@ mod tests {
         )
         .await;
 
-        // Mirror of the entitlement-mapping test above: without a reachable
-        // Stripe the hosted session call fails at the provider layer; when it
-        // succeeds, clientSecret must be absent/null.
         if status == StatusCode::CREATED {
             assert!(
                 body["paymentContext"]["clientSecret"].is_null(),
@@ -916,14 +799,8 @@ mod tests {
         }
     }
 
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    /// Covers: locale threading — the app locale sent on the create-attempt
-    /// request must reach the provider's checkout-session call (here: Stripe's
-    /// `locale` form field, mapped `zh-CN` -> `zh`), so the hosted checkout
-    /// page follows the language the user picked in the app instead of their
-    /// browser language. The client-level mapping/fail-open matrix is covered
-    /// by infra-stripe unit tests; this test pins the handler -> service ->
-    /// client plumbing.
+    // US-PA-001 — locale threading: the request locale must reach the provider call
+    // (zh-CN → Stripe `zh`); client-level matrix is pinned by infra-stripe unit tests.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_locale_reaches_stripe_checkout(ctx: &mut TestContext) {
@@ -1001,12 +878,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-PA-001 (docs/user-stories/billing/payment-attempt.md)
-    /// Covers: metadata shape guard — `metadata` is object-shaped by contract
-    /// because the handler stamps the reserved `sourceClientAppId` provenance
-    /// marker into it. A non-object value would silently drop that marker, so
-    /// the create call must be rejected up front instead of persisting an
-    /// attempt whose origin can no longer be attributed.
+    // US-PA-001 — metadata must be object-shaped: the handler stamps the reserved
+    // sourceClientAppId provenance marker into it; a non-object value would drop it.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_rejects_non_object_metadata(ctx: &mut TestContext) {

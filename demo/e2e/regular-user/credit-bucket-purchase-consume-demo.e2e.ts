@@ -1,75 +1,5 @@
-/**
- * Credit Bucket — Purchase + SDK Cross-Bucket Consume (US-CB-004/007)
- *
- * Role: regular-user (the seeded demo points user `user@realm-001.com` in
- * realm-001) + an ext-API key minted in realm-001 with `points.manage`.
- *
- * User Stories (docs/user-stories/billing/credit-bucket.md):
- * - US-CB-003 场景2 / US-CB-004 (unassigned-mapping not purchasable) —
- *   REMOVED 2026-06-21. The credit-bucket backend design decision makes this
- *   scenario structurally impossible: migration 20260607_product_reduce.sql
- *   sets provider_entitlement_mappings.bucket_id NOT NULL and PUT detach is
- *   rejected as `bucket_orphan_mapping` 400, so EVERY mapping is assigned and
- *   an unassigned `mapping-card-unassigned-*` card can never render. The prior
- *   test could not be seeded and timed out; no replacement (state unreachable
- *   by design). Frontend unassigned UI (purchase-points.tsx,
- *   entitlement-mapping-detail-dialog.tsx) is now dead code — separate
- *   frontend follow-up, out of demo scope.
- * - US-CB-004 场景1 (purchase → bound pool) — purchasing an assigned mapping
- *   credits the bound bucket; the owning bucket's balance total increases by
- *   the package amount.
- * - US-CB-004 场景2 (multiple independent buckets) — purchasing/granting into
- *   bucket B leaves bucket A's balance unchanged.
- * - US-CB-007 场景1 (cross-bucket consume, N transactions) — an SDK consume
- *   whose amount spans two covered buckets returns N per-bucket transactions
- *   sharing one `correlationId`, with sum(amount) == requested amount and
- *   allocations reconciling.
- * - US-CB-007 场景2 (insufficient / no-covered-pool) — over-balance consume
- *   → 409 `insufficient_points` (have/need); consume for a client app covered
- *   by NO bucket → 409 `no_covered_pool`.
- * - US-CB-007 场景3 (over-scope) — a bucket NOT covering the consume's
- *   client app is excluded from `transactions` (its `bucket_id` absent).
- *
- * Realm / API-key decision (sanctioned widening of
- * `createTestApiKeyWithPermission`):
- * The demo user lives in realm-001, where the seed binds BOTH `primary-pool`
- * and `promo-pool` to the `points-demo-app` client app. The ext-API consume
- * endpoint enforces realm isolation (`identity.has_access_to_realm` → 403
- * `CrossRealmAccessForbidden` on mismatch), so a key minted in the `admin`
- * realm CANNOT consume in realm-001. `createTestApiKeyWithPermission` was
- * widened to accept an optional `realmId` (default `'admin'`, preserving all
- * existing callers); `beforeAll` logs in as the realm-001 admin and mints the
- * key in realm-001. The realm-001 admin carries `points.manage`.
- *
- * Expiry-ordering coverage decision:
- * Earlier-expiry-first consume ordering is a backend guarantee
- * (`expires_at ASC NULLS LAST, created_at ASC` — see
- * backend/infra/src/points/postgres_repository.rs::
- * find_active_ledgers_by_expiration_for_update). The demo seed leaves large,
- * non-deterministic balances on the buckets (primary-pool carries a 3000
- * topup with NULL expiry — which drains LAST — plus a 1900 subscription
- * ledger), so cross-bucket determinism cannot come from seed balances.
- * Instead: `beforeAll` grants bucket A with a SHORTER validity (7 days) than
- * bucket B (365 days), which keeps US-CB-007 场景3's small consume inside A
- * alone; and US-CB-007 场景1 grants its OWN two ledgers with the two
- * earliest expiries in the covered set (A@1d, then B@2d) and consumes
- * exactly their sum, so the greedy split — A drained fully, B taking the
- * spill — is deterministic without any assumption about prior wallet state
- * (see step notes).
- *
- * Frontend contract verified against:
- * - frontend/src/routes/$realmId/user/purchase-points.tsx (purchase steps).
- * - frontend/src/components/billing/entitlement-mapping-detail-dialog.tsx
- *   (disabled unassigned mapping card + hint).
- * - frontend/src/components/points/PointsBalanceCard.tsx
- *   (`points-balance-card-${bucketId}` + `points-balance-total-${bucketId}`).
- *
- * Backend contract verified against:
- * - backend/api-ext/src/points.rs (consume response shape, error mapping).
- *
- * Assertion discipline: every assertion lands on the HTTP response body or
- * persistent balance state. No toast-only assertions.
- */
+// US-CB-004/007 - purchase credits the bound bucket; independent buckets; cross-bucket SDK consume.
+// US-CB-003 S2 (unassigned mapping) was removed: bucket_id is NOT NULL by design, the state is unreachable.
 
 import { expect } from '@playwright/test'
 
@@ -101,44 +31,13 @@ const POINTS_USER_PASSWORD = 'password'
 const REALM_ADMIN_EMAIL = 'admin@realm-001.com'
 const REALM_ADMIN_PASSWORD = 'password'
 
-/**
- * The client app covered by BOTH seeded buckets in realm-001
- * (`scripts/lib/demo_seed.py::_ensure_credit_buckets` binds `points-demo-app`
- * to primary-pool + promo-pool). Resolved to its UUID in `beforeAll` (consume
- * takes the client app UUID, not the client_id string).
- */
 const POINTS_DEMO_APP_CLIENT_ID = 'points-demo-app'
 
-/**
- * `beforeAll` baseline grants. The demo seed leaves large balances on the
- * demo user (primary-pool: 3000 topup with NULL expiry + 1900 subscription),
- * so these small grants are NOT meant to be drainable on their own — they
- * exist so bucket A always holds an active ledger expiring EARLIER than every
- * bucket-B ledger (7d vs 365d). That ordering is what keeps US-CB-007 场景3's
- * small consume inside A alone.
- */
 const BUCKET_A_GRANT_AMOUNT = 300
 const BUCKET_A_VALIDITY_DAYS = 7
 const BUCKET_B_GRANT_AMOUNT = 700
 const BUCKET_B_VALIDITY_DAYS = 365
 
-/**
- * Cross-bucket split for US-CB-007 场景1 (TEST_DATA_ASSUMPTION fix).
- *
- * A fixed 500 consume can no longer be assumed to span two buckets: the seed
- * alone leaves ~3300 spendable on primary-pool, and the greedy allocation
- * orders ledgers `expires_at ASC NULLS LAST` (A's NULL-expiry topup drains
- * LAST), so "consume everything A holds first" is not reachable with a fixed
- * amount. Instead the scenario grants its OWN two ledgers with the two
- * earliest expiries in the covered set and consumes exactly their sum:
- *
- *   bucket A grant, validityDays 1 (earliest expiry)  → drained fully first
- *   bucket B grant, validityDays 2 (second-earliest)  → takes the spill
- *
- * Both grants are fully consumed by the scenario, so later scenarios (场景3's
- * single-bucket consume) are unaffected regardless of accumulated wallet
- * state.
- */
 const CROSS_SPLIT_A_GRANT = 300 // bucket A (primary-pool), validityDays 1
 const CROSS_SPLIT_B_GRANT = 200 // bucket B (promo-pool), validityDays 2
 const CROSS_BUCKET_CONSUME_AMOUNT = CROSS_SPLIT_A_GRANT + CROSS_SPLIT_B_GRANT // 500
@@ -156,7 +55,6 @@ const CROSS_BUCKET_CONSUME_AMOUNT = CROSS_SPLIT_A_GRANT + CROSS_SPLIT_B_GRANT //
 // allocation by client_app coverage + expiry ordering and returns N
 // per-bucket transactions (design).
 
-/** Request body for `POST /api/ext/points/{realmId}/consume` (design). */
 interface ConsumePointsExtApiBody {
   userId: string
   amount: number
@@ -165,7 +63,6 @@ interface ConsumePointsExtApiBody {
   idempotencyKey?: string
 }
 
-/** Per-bucket transaction inside the consume response (design). */
 interface BucketTransaction {
   transactionId: string
   bucketId: string
@@ -175,7 +72,6 @@ interface BucketTransaction {
   balanceAfter: number
 }
 
-/** Ledger-level allocation (design). */
 interface AllocationDetail {
   bucketId: string
   walletId: string
@@ -184,7 +80,6 @@ interface AllocationDetail {
   allocatedAmount: number
 }
 
-/** Consume success response (design). */
 interface ConsumePointsResponse {
   userId: string
   amount: number
@@ -201,15 +96,6 @@ interface ConsumeErrorBody {
   need?: number
 }
 
-/**
- * Consume points via the External API.
- *
- * Calls `POST /api/ext/points/{realmId}/consume` using API Key auth. The
- * backend returns the per-bucket multi-transaction response (or a 409
- * `no_covered_pool` / `insufficient_points` error body).
- *
- * @see backend/api-ext/src/points.rs::consume_points_ext
- */
 async function consumePointsViaExtApi(
   apiKey: string,
   realmId: string,
@@ -229,33 +115,16 @@ async function consumePointsViaExtApi(
 }
 
 interface SetupContext {
-  /** UUID of the seeded `primary-pool` (registration pool, bucket A). */
   primaryPoolBucketId: string
-  /** UUID of the seeded `promo-pool` (bucket B). */
   promoPoolBucketId: string
-  /** UUID of the demo regular user (`user@realm-001.com`). */
   demoUserId: string
-  /** UUID of the `points-demo-app` client app (covered by both buckets). */
   coveredClientAppId: string
-  /** API key with `points.manage` in realm-001 (for SDK consume calls). */
   apiKey: ApiKeyWithPermission
-  /**
-   * Key bound to a fresh temp client app with NO bucket coverage, for the
-   * US-CB-007 场景2 no_covered_pool sub-case. `clientId` is the uncovered
-   * app's UUID (consume target == key's bound app → scope passes → 409).
-   */
   uncoveredApiKey: ApiKeyWithPermission
 }
 
-/**
- * Lazily-resolved setup context. `beforeAll` populates this; individual tests
- * read from it. Throws if accessed before `beforeAll` has run (defensive).
- */
 let setupCtx: SetupContext | null = null
 
-/**
- * Per-run suffix for cleanup-able resource names (API key + client app).
- */
 let setupStartTime = 0
 
 // beforeAll — resolve ids, mint realm-001 API key, establish cross-bucket state
@@ -603,8 +472,8 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
           try {
             createdAttemptId = ((await resp.json()) as { id: string }).id
           } catch {
-            // Leave empty — the expect.poll below fails loudly if the id
-            // never arrives.
+            // The catch leaves createdAttemptId empty — the expect.poll below fails
+            // loudly if the id never arrives.
           }
         }
         await route.fulfill({ response: resp })
@@ -646,7 +515,6 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
     })
 
     await test.step('Then: 购买完成步骤展示且绑定 Bucket 余额增加', async () => {
-      // Resume the purchase page the way the provider bounce does
       // (`?attemptId=...`): the page re-enters the processing step, polls the
       // attempt, observes the fulfilled (Succeeded) status, and renders the
       // complete step.
@@ -657,7 +525,6 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
         page.locator(SELECTORS.purchasePoints.stepComplete),
       ).toBeVisible({ timeout: 20000 })
 
-      // Read the live bucket balance and assert it strictly increased.
       // The exact delta depends on the mapping's points package; the
       // load-bearing assertion is "balance increased" (persistent state),
       // not a toast.
@@ -1033,12 +900,6 @@ test.describe('[Regular User / SDK] 购买 Bucket 套餐与跨池消费 (US-CB-0
   })
 })
 
-/**
- * Parse a localized numeric string (e.g. "1,234" or "1234") into a number.
- *
- * The balance-total cell renders the integer balance; thousands separators
- * differ by locale. Strip everything that is not a digit or minus.
- */
 function parseAmount(text: string | null): number {
   if (!text) return 0
   const cleaned = text.replace(/[^\d-]/g, '')

@@ -13,19 +13,7 @@ import {
   type EntitlementOptionGroup,
 } from '@/components/billing/currency-utils'
 
-/**
- * Reason a price card is not purchasable, or null when it is purchasable.
- *
- * A card is disabled when the mapping is not enabled for purchase, or when no
- * payment provider is wired to it (the price exists but cannot be checked out).
- * A gated one-time+role card is also disabled when the current user already
- * owns it — `grantsRole` is true only for `one_time` + non-empty
- * `granted_role_ids` (points/subscriptions are never gated), so the already-owned
- * branch is naturally scoped without the frontend re-checking billing_type.
- * Returns the matching message key so the caller renders the canonical copy via
- * Paraglide; returns null for purchasable cards so the caller can skip rendering
- * a reason row.
- */
+// `grantsRole` is only true for one_time+role mappings, so already-owned gating needs no billing_type check.
 // eslint-disable-next-line react-refresh/only-export-components -- exported for unit testing
 export function disabledReason(
   option: PurchaseOptionView
@@ -52,8 +40,7 @@ export function PriceCard({
   const activeRules = option.pointRules.filter((rule) => rule.enabled !== false)
   const isDisabled = reason !== null
   const color = deriveSharedKeyColor(option.entitlementKey)
-  // priceId falls back to mappingId for price-less providers (Creem) so the
-  // testid is always stable and non-empty.
+  // Falls back to mappingId for price-less providers (Creem) so the testid stays stable.
   const priceId = option.externalPriceId ?? option.mappingId
 
   return (
@@ -166,13 +153,8 @@ function entitlementSlug(entitlementKey: string): string {
 }
 
 /**
- * One entitlement's purchase block: a currency switcher plus the price rows of
- * the active currency. The switcher only renders when every row is
- * Stripe-priced and spans multiple currencies; store-priced providers (Creem /
- * Apple / Google / WeChat) and single-currency products degrade to the plain
- * price list with no switcher. There is no default currency: with multiple
- * currencies the user must explicitly pick one before price rows show; a
- * single currency is auto-selected because it is the only choice.
+ * Currency switcher only renders for Stripe-priced multi-currency groups; no
+ * default currency (single currency is auto-selected as the only choice).
  */
 export function CurrencyPurchaseGroup({
   group,
@@ -188,9 +170,7 @@ export function CurrencyPurchaseGroup({
   const slug = entitlementSlug(group.entitlementKey)
   const switchable = isCurrencySwitchable(group)
 
-  // No default selection: a manual pick holds until the picked currency
-  // disappears from the refreshed options. A single currency is the only
-  // choice, so it is active without requiring a click.
+  // Manual pick holds until the picked currency disappears from refreshed options.
   const [manualCurrency, setManualCurrency] = useState<string | null>(null)
   const activeCurrency =
     manualCurrency && group.currencies.includes(manualCurrency)
@@ -199,8 +179,6 @@ export function CurrencyPurchaseGroup({
         ? group.currencies[0]
         : null
 
-  // Switchable groups render only the active currency's rows; degraded groups
-  // render everything (single currency or store-priced rows carry no switch).
   const visibleOptions = switchable
     ? (group.currencyGroups.find((g) => g.currency === activeCurrency)?.options ?? [])
     : group.options
@@ -235,9 +213,7 @@ export function CurrencyPurchaseGroup({
               {currency}
             </button>
           ))}
-          {/* Base-currency annotation: with Stripe Adaptive Pricing enabled the
-              checkout page may convert the charge, so the displayed (base)
-              currency is not a promise of the final charge currency. */}
+          {/* Displayed (base) currency is not a promise of the final charge currency (Stripe Adaptive Pricing). */}
           <span
             className="text-xs text-muted-foreground"
             data-testid={`purchase-adaptive-pricing-note-${slug}`}

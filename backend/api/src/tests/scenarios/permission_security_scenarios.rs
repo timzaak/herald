@@ -1,12 +1,4 @@
-/// 场景测试：权限安全性验证
-///
-/// 测试目标：验证权限系统的安全功能
-/// - 删除权限定义需要 `permissions.manage` 权限
-/// - 删除角色定义需要 `roles.manage` 权限
-/// - 内置权限不能被删除
-/// - 内置角色不能被删除
-///
-/// 用户故事：US-RA-002, US-RA-010 (docs/user-stories/core/realm-admin.md)
+/// 权限安全性验证（US-RA-002, US-RA-010）：删除权限/角色定义需 manage 权限；内置权限/角色不可删除。
 #[cfg(test)]
 mod tests {
     use crate::application::http::admin::permission_definitions::types::PermissionCreateRequest;
@@ -23,28 +15,17 @@ mod tests {
 
     use SchemaTestContext as PermissionSecurityTestContext;
 
-    /// 场景测试：删除权限定义需要 manage 权限
-    ///
-    /// **Given**: 用户拥有 `permissions:view` 权限但没有 `permissions.manage` 权限
-    /// **When**: 用户尝试删除权限定义
-    /// **Then**: API 返回 403 Forbidden
-    /// **And**: 错误消息包含 "Missing permissions.manage permission"
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_delete_permission_requires_manage_permission(
         ctx: &mut PermissionSecurityTestContext,
     ) {
-        // ========================================================================
-        // Given: 创建测试用户并授予 permissions:view 权限
-        // ========================================================================
         let (admin_token, user_id_str) =
             create_admin_session_with_user(ctx, "test-view-perm@test.com", 1800).await;
         let _user_id = uuid::Uuid::parse_str(&user_id_str).expect("Invalid user_id UUID");
 
-        // 临时授予 realm-admin 角色来创建测试角色
         grant_realm_admin_role(ctx, &user_id_str).await;
 
-        // 创建自定义角色
         let role_name = "test-perm-view-role";
         let role_id = create_role(
             ctx,
@@ -55,21 +36,18 @@ mod tests {
         )
         .await;
 
-        // 撤销 realm-admin 角色
         sqlx::query("DELETE FROM user_roles WHERE user_id = $1::uuid")
             .bind(&user_id_str)
             .execute(&ctx._app_state.pool)
             .await
             .expect("Failed to revoke realm-admin role");
 
-        // 清除缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_user_role_cache(&ctx._realm_id, &user_id_str)
             .await;
 
-        // 为角色分配 permissions:view 权限（没有 permissions.manage）
         sqlx::query(
             "INSERT INTO role_policies (id, realm_id, role_id, resource, action, created_at)
              VALUES ($1, $2, $3, $4, $5, NOW())",
@@ -83,7 +61,6 @@ mod tests {
         .await
         .expect("Failed to assign permission to role");
 
-        // 为用户分配角色
         assign_role_to_user(
             ctx,
             &ctx._realm_id,
@@ -93,14 +70,12 @@ mod tests {
         )
         .await;
 
-        // 清除权限缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_user_role_cache(&ctx._realm_id, &user_id_str)
             .await;
 
-        // 创建测试权限定义
         let app = ctx.create_unified_test_router();
         let create_req = Request::builder()
             .method("POST")
@@ -116,8 +91,6 @@ mod tests {
             ))
             .unwrap();
 
-        // 注意：这里需要临时授予 permissions.manage 权限来创建测试数据
-        // 然后撤销该权限再测试删除
         let _ = sqlx::query(
             "INSERT INTO role_policies (id, realm_id, role_id, resource, action, created_at)
              VALUES ($1, $2, $3, $4, $5, NOW())",
@@ -137,30 +110,24 @@ mod tests {
             crate::tests::response_json(create_response).await;
         let permission_id = created_permission["id"].as_str().unwrap();
 
-        // 撤销 permissions.manage 权限
         sqlx::query("DELETE FROM role_policies WHERE role_id = $1 AND resource = 'permissions' AND action = 'manage'")
             .bind(role_id)
             .execute(&ctx._app_state.pool)
             .await
             .expect("Failed to revoke permission");
 
-        // 清除角色策略缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_role_policy_cache(&ctx._realm_id, &role_id.to_string())
             .await;
 
-        // 清除用户权限缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_user_role_cache(&ctx._realm_id, &user_id_str)
             .await;
 
-        // ========================================================================
-        // When: 尝试删除权限定义
-        // ========================================================================
         let app = ctx.create_unified_test_router();
         let delete_response = Request::builder()
             .method("DELETE")
@@ -171,9 +138,6 @@ mod tests {
 
         let delete_response = app.oneshot(delete_response).await.unwrap();
 
-        // ========================================================================
-        // Then: 验证返回 403 Forbidden
-        // ========================================================================
         assert_eq!(
             delete_response.status(),
             StatusCode::FORBIDDEN,
@@ -192,28 +156,17 @@ mod tests {
         tracing::info!("✓ Delete permission correctly requires permissions.manage");
     }
 
-    /// 场景测试：删除角色定义需要 manage 权限
-    ///
-    /// **Given**: 用户拥有 `roles:view` 权限但没有 `roles.manage` 权限
-    /// **When**: 用户尝试删除角色定义
-    /// **Then**: API 返回 403 Forbidden
-    /// **And**: 错误消息包含 "Missing roles.manage permission"
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_delete_role_requires_manage_permission(
         ctx: &mut PermissionSecurityTestContext,
     ) {
-        // ========================================================================
-        // Given: 创建测试用户并授予 roles:view 权限
-        // ========================================================================
         let (admin_token, user_id_str) =
             create_admin_session_with_user(ctx, "test-view-role@test.com", 1800).await;
         let _user_id = uuid::Uuid::parse_str(&user_id_str).expect("Invalid user_id UUID");
 
-        // 临时授予 realm-admin 角色来创建测试角色
         grant_realm_admin_role(ctx, &user_id_str).await;
 
-        // 创建自定义角色
         let role_name = "test-role-view-role";
         let role_id = create_role(
             ctx,
@@ -224,21 +177,18 @@ mod tests {
         )
         .await;
 
-        // 撤销 realm-admin 角色
         sqlx::query("DELETE FROM user_roles WHERE user_id = $1::uuid")
             .bind(&user_id_str)
             .execute(&ctx._app_state.pool)
             .await
             .expect("Failed to revoke realm-admin role");
 
-        // 清除缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_user_role_cache(&ctx._realm_id, &user_id_str)
             .await;
 
-        // 为角色分配 roles:view 权限（没有 roles.manage）
         sqlx::query(
             "INSERT INTO role_policies (id, realm_id, role_id, resource, action, created_at)
              VALUES ($1, $2, $3, $4, $5, NOW())",
@@ -252,7 +202,6 @@ mod tests {
         .await
         .expect("Failed to assign permission to role");
 
-        // 为用户分配角色
         assign_role_to_user(
             ctx,
             &ctx._realm_id,
@@ -262,17 +211,14 @@ mod tests {
         )
         .await;
 
-        // 清除权限缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_user_role_cache(&ctx._realm_id, &user_id_str)
             .await;
 
-        // 创建测试角色定义
         let _app = ctx.create_unified_test_router();
 
-        // 临时授予 roles.manage 权限来创建测试数据
         let _ = sqlx::query(
             "INSERT INTO role_policies (id, realm_id, role_id, resource, action, created_at)
              VALUES ($1, $2, $3, $4, $5, NOW())",
@@ -294,30 +240,24 @@ mod tests {
         )
         .await;
 
-        // 撤销 roles.manage 权限
         sqlx::query("DELETE FROM role_policies WHERE role_id = $1 AND resource = 'roles' AND action = 'manage'")
             .bind(role_id)
             .execute(&ctx._app_state.pool)
             .await
             .expect("Failed to revoke permission");
 
-        // 清除角色策略缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_role_policy_cache(&ctx._realm_id, &role_id.to_string())
             .await;
 
-        // 清除用户权限缓存
         let _ = ctx
             ._app_state
             .permission_checker
             .invalidate_user_role_cache(&ctx._realm_id, &user_id_str)
             .await;
 
-        // ========================================================================
-        // When: 尝试删除角色定义
-        // ========================================================================
         let app = ctx.create_unified_test_router();
         let delete_response = Request::builder()
             .method("DELETE")
@@ -328,9 +268,6 @@ mod tests {
 
         let delete_response = app.oneshot(delete_response).await.unwrap();
 
-        // ========================================================================
-        // Then: 验证返回 403 Forbidden
-        // ========================================================================
         assert_eq!(
             delete_response.status(),
             StatusCode::FORBIDDEN,
@@ -349,7 +286,7 @@ mod tests {
         tracing::info!("✓ Delete role correctly requires roles.manage");
     }
 
-    /// 构造更新权限定义的 PUT 请求（供下方 in-use rename 场景复用）
+    /// 构造更新权限定义的 PUT 请求（in-use 重命名场景复用）。
     fn put_permission_request(
         token: &str,
         _realm_id: &str,
@@ -368,19 +305,13 @@ mod tests {
             .unwrap()
     }
 
-    /// 场景测试：使用中的权限定义不可修改 resource/action
-    ///
-    /// **Given**: 一个已分配给角色的自定义权限定义
-    /// **When**: 管理员尝试修改其 resource/action（变更授权语义）
-    /// **Then**: API 返回 409 Conflict（授权运行时读 role_policies 的
-    /// resource/action 快照，放行会导致展示与运行时授权漂移）；
-    /// 仅修改 description 不受影响，解除引用后 rename 恢复允许
+    /// 使用中的权限定义不可修改 resource/action：409（运行时授权读 role_policies 快照，放行会导致展示与授权漂移）；
+    /// 仅 description 不受影响；解除引用后重命名恢复允许。
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_update_in_use_permission_resource_action_conflict(
         ctx: &mut PermissionSecurityTestContext,
     ) {
-        // Given: 管理员 + 自定义角色 + 自定义权限定义并分配给该角色
         let (admin_token, user_id_str) =
             create_admin_session_with_user(ctx, "test-update-perm@test.com", 1800).await;
         grant_realm_admin_role(ctx, &user_id_str).await;
@@ -422,7 +353,6 @@ mod tests {
         .await
         .expect("Failed to link permission to role");
 
-        // When: 尝试 rename resource/action
         let rename_response = app
             .clone()
             .oneshot(put_permission_request(
@@ -435,14 +365,12 @@ mod tests {
             .await
             .unwrap();
 
-        // Then: 409，防止授权语义漂移
         assert_eq!(
             rename_response.status(),
             StatusCode::CONFLICT,
             "Renaming an in-use permission's resource/action must conflict"
         );
 
-        // And: 仅改 description 仍允许
         let desc_response = app
             .clone()
             .oneshot(put_permission_request(
@@ -456,7 +384,6 @@ mod tests {
             .unwrap();
         assert_eq!(desc_response.status(), StatusCode::OK);
 
-        // And: 解除角色引用后 rename 恢复允许
         sqlx::query("DELETE FROM role_permissions WHERE role_id = $1 AND permission_id = $2")
             .bind(role_id)
             .bind(uuid::Uuid::parse_str(permission_id).unwrap())
@@ -480,20 +407,13 @@ mod tests {
         tracing::info!("✓ In-use permission resource/action updates conflict until unassigned");
     }
 
-    /// 场景测试：使用中的权限定义不可删除
-    ///
-    /// **Given**: 一个自定义权限定义，其 resource/action 仍被角色引用
-    /// **When**: 管理员尝试删除该定义
-    /// **Then**: API 返回 409 Conflict——role_policies 是运行时授权的
-    /// resource/action 快照，删除定义会留下无主的运行时授权（展示与
-    /// 运行时漂移）；直接策略镜像（无 role_permissions 关联）同样阻止
-    /// 删除，解除引用后删除恢复允许
+    /// 使用中的权限定义不可删除：409——role_policies 是运行时授权快照，删除会留下无主运行时授权；
+    /// 直接策略镜像（无 role_permissions 关联）同样阻止；解除引用后删除恢复允许。
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_delete_in_use_permission_conflicts(
         ctx: &mut PermissionSecurityTestContext,
     ) {
-        // Given: 管理员 + 自定义角色 + 自定义权限定义
         let (admin_token, user_id_str) =
             create_admin_session_with_user(ctx, "test-delete-perm@test.com", 1800).await;
         grant_realm_admin_role(ctx, &user_id_str).await;
@@ -526,7 +446,6 @@ mod tests {
         let created: serde_json::Value = crate::tests::response_json(create_response).await;
         let permission_id = uuid::Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
 
-        // When: 分配给角色（写入 role_permissions + role_policies 镜像）后删除
         sqlx::query(
             "INSERT INTO role_permissions (role_id, permission_id) VALUES ($1::uuid, $2::uuid)",
         )
@@ -550,7 +469,6 @@ mod tests {
             "Deleting an assigned permission must conflict"
         );
 
-        // And: 仅剩直接策略镜像（无 role_permissions 关联）时同样 409
         sqlx::query("DELETE FROM role_permissions WHERE role_id = $1 AND permission_id = $2")
             .bind(role_id)
             .bind(permission_id)
@@ -582,7 +500,6 @@ mod tests {
             "A role_policies runtime mirror must block deletion even without a role_permissions link"
         );
 
-        // And: 解除镜像后删除恢复允许
         sqlx::query("DELETE FROM role_policies WHERE role_id = $1 AND resource = 'test' AND action = 'delete-me'")
             .bind(role_id)
             .execute(&ctx._app_state.pool)
@@ -601,15 +518,8 @@ mod tests {
         tracing::info!("✓ In-use permission deletion conflicts until fully unreferenced");
     }
 
-    /// 场景测试：非 admin realm 不可通过 rename 造出敏感权限定义
-    ///
-    /// **Given**: realm-b（非 admin realm）的管理员创建了自定义权限定义
-    /// **When**: 把该定义 rename 为 `realm.manage`
-    /// **Then**: API 返回 403 Forbidden——`realm.manage` 的权限定义仅可在
-    /// admin realm 存在（permissions.md §4.1 敏感权限定义创建约束）。create
-    /// 侧已有同样守卫；rename 是同一个污染入口（跨租户语义的定义面污染 +
-    /// 未来 realm.manage 检查点的潜伏风险），必须同样封堵
-    /// **And**: rename 为普通名称仍然成功（守卫只针对敏感名）
+    /// 非 admin realm 不可重命名出敏感权限定义（如 realm.manage）→ 403（permissions.md §4.1；create 侧同守卫，重命名是同一污染入口）；
+    /// 重命名为普通名称仍成功（守卫只针对敏感名）。
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_rename_to_sensitive_name_outside_admin_realm_forbidden(
@@ -617,8 +527,6 @@ mod tests {
     ) {
         let app = ctx.create_unified_test_router();
 
-        // Given: admin realm 管理员创建 realm-b；其初始管理员持有 realm-b 的
-        // realm-admin（含 permissions.manage），可操作本 realm 的权限定义。
         let (root_token, root_user_id) =
             create_admin_session_with_user(ctx, "sensitive-rename-root@test.com", 1800).await;
         grant_realm_admin_role(ctx, &root_user_id).await;
@@ -640,9 +548,7 @@ mod tests {
         assert_eq!(create_realm_resp.status(), StatusCode::CREATED);
         let realm_b: serde_json::Value = crate::tests::response_json(create_realm_resp).await;
         let realm_b_id = realm_b["id"].as_str().expect("realm id").to_string();
-        // adminUser is contractually null on this face (RealmResponse reserves
-        // the field; the repository never populates it) — the initial admin's
-        // id comes from the DB, same as realm_admin_creation_scenarios.
+        // adminUser is contractually null on this face (RealmResponse reserves it; repository never populates) — the initial admin's id comes from the DB.
         let realm_b_admin_id: uuid::Uuid =
             sqlx::query_scalar("SELECT id FROM account WHERE realm_id = $1 AND email = $2")
                 .bind(&realm_b_id)
@@ -658,7 +564,6 @@ mod tests {
 
         let realm_b_token = mint_first_party_session(ctx, realm_b_admin_id).await;
 
-        // Given: realm-b 管理员创建一个普通自定义权限定义
         let create_req = Request::builder()
             .method("POST")
             .uri("/api/permission/define")
@@ -677,7 +582,6 @@ mod tests {
         let created: serde_json::Value = crate::tests::response_json(create_resp).await;
         let permission_id = created["id"].as_str().unwrap();
 
-        // When: rename 为敏感名 realm.manage
         let rename_resp = app
             .clone()
             .oneshot(put_permission_request(
@@ -690,7 +594,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Then: 403——create 拒绝的敏感名，rename 同样不得绕过
         assert_eq!(
             rename_resp.status(),
             StatusCode::FORBIDDEN,
@@ -715,7 +618,6 @@ mod tests {
         .unwrap();
         assert_eq!(leaked, 0, "No realm.manage definition may exist in realm-b");
 
-        // And: rename 为普通名仍然成功（守卫不误伤合法 rename）
         let ordinary_resp = app
             .clone()
             .oneshot(put_permission_request(
@@ -738,14 +640,8 @@ mod tests {
         tracing::info!("✓ Sensitive-name rename guard matches the create-side constraint");
     }
 
-    /// 场景测试：权限定义 rename 的通配/All 守卫覆盖 action 段
-    ///
-    /// **Given**: 管理员创建了自定义权限定义
-    /// **When**: rename 为 action 段含通配符（`test.vie*`）或字面 `All`
-    ///（`test.All`）的名称，或 resource 段 `All`（`All.manage`，回归）
-    /// **Then**: 均返回 403——通配/All 为平台保留（permissions.md §2.2 不
-    /// 引入通配符权限），且守卫与 create / 角色策略 / 直接授权面共用同一
-    /// 规则，任一段命中即拒绝；数据库不出现这些名称
+    /// 重命名通配/All 守卫覆盖 action 段（test.vie*、test.All、resource 段 All.manage 回归）→ 403：通配/All 为平台保留，守卫与 create/角色策略/直接授权面共用同一规则；
+    /// 数据库不出现这些名称。
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_permission_definition_rename_rejects_wildcard_in_either_segment(
@@ -801,14 +697,8 @@ mod tests {
         tracing::info!("✓ Definition rename rejects All/* in both resource and action segments");
     }
 
-    /// 场景测试：用户直接授权面的通配/All 守卫覆盖 action 段
-    ///
-    /// **Given**: 管理员（policies.manage + users.manage 自持）与同 realm 用户
-    /// **When**: POST /api/users/{userId}/permissions 附带 action 段 `All` /
-    /// `manage*`，或 resource 段 `All`（回归）
-    /// **Then**: 均返回 403，且目标用户名下无任何直接策略行——三个策略
-    /// 创建面（定义/角色策略/直接授权）共用同一守卫，action 段不得成为
-    /// 绕过口（permissions.md §4.2 安全约束：不可创建 All 或通配符权限策略）
+    /// 直接授权面通配/All 守卫：action 段 All/manage*、resource 段 All → 403 且无直接策略行——
+    /// 三个策略创建面共用同一守卫，action 段不得成为绕过口（permissions.md §4.2）。
     #[test_context(PermissionSecurityTestContext)]
     #[tokio::test]
     async fn test_scenario_direct_user_permission_rejects_wildcard_in_either_segment(

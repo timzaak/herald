@@ -1,45 +1,10 @@
-// Self-service Realm Signup - Scenario Tests
-//
-// 端到端验证公开自助开通端点 POST /api/auth/admin/signup 与公开开关
-// GET /api/auth/admin/signup/status（design realm-create §4.2 / §6.1）。
-//
-// Covers:
-// - US-SR-001: 访客一次提交即开通新 realm，成为 realm-admin
-// - US-SR-002: 开通后立即获得新 realm 的 admin-web-console 会话
-// - US-SR-003: 自助开通的 realm 与手动创建一致（复用 create_realm 链路）
-// - US-SR-004: 平台开关控制入口可见性与开通（fail-closed；开关值首尾空白按去
-//   空白解读，拼写集仍严格）
-// - US-SR-005: 自助开通邮箱验证（前置验证码）——email_code 端点门控
-//   （404/403/400 无通道）、发码 newest-wins、限流 429、signup 码校验
-//   （必填/错码/跨邮箱/单次消费/TTL）、无通道 fail-open、status 的
-//   emailVerificationRequired 组合翻转（docs/user-stories/core/realm-create.md 故事 5）。
-// - US-WE-001: welcome 邮件随 signup 触发的边界——开关开启 + 通道指向不可达
-//   SMTP 时注册仍 200 且会话照发（发送失败不阻塞不回滚）、开关缺失时注册
-//   无差异（fail-closed 不发送）、开关开启但无通道时注册无差异（fail-open
-//   跳过）。邮件内容/Reply-To/开关管理见 welcome_email_scenarios。
-//
-// Environment behaviour (design §6.1 / §7, P2):
-// - `RateLimitConfig.enforce_in_dev` defaults to `false`, so `rate_limit_hit`
-//   is skipped in the default test context. The quota constant is pinned by
-//   the `signup_ip_quota_is_two_realms_per_24h` domain unit test, and the
-//   enforced 429 path is covered by
-//   `test_signup_ip_limit_enforced_returns_429_on_third_attempt` (scenario 4b
-//   below, production app_env override).
-// - The admin realm's `admin-web-console` Client App is seeded with
-//   `turnstile_enabled=false`, so Turnstile is never enforced here. The
-//   Turnstile-enforced branch is verified by the existing
-//   `client_app_turnstile_scenarios` coverage of `verify_turnstile_for_client_app`.
-// - Email-verification scenarios provision the admin realm's mail channel as
-//   the unreachable loopback SMTP probe (127.0.0.1:9 —
-//   tests/helpers/email_config_helpers): the code sender reaches the send
-//   step offline and deterministically, and the send fails honestly AFTER
-//   the code row is persisted — the same posture as the change-email
-//   scenarios. A code request therefore wires out as 500 here (not the
-//   production 200 "ok"); issuance, persistence, newest-wins and consumption
-//   are the behaviours these scenarios pin.
-//
-// 运行方式:
-//   uv run scripts/backend-test.py -- -E 'package(herald-api) and test(/signup/)'
+// Self-service Realm Signup - Scenario Tests: POST /api/auth/admin/signup 开通 + GET /api/auth/admin/signup/status 开关（design realm-create §4.2/§6.1）。
+// 覆盖：US-SR-001..005（一次提交开通、即时 admin 会话、复用 create_realm、平台开关 fail-closed 含空白容错、邮箱验证码全链路）、US-WE-001（welcome 邮件边界）。
+// Environment（测试语境约束，勿"修复"为生产语义）：
+// - enforce_in_dev 默认 false → 默认上下文跳过 IP 限额；限额常量由 domain 单测钉住，429 强制路径见场景 4b。
+// - admin realm Client App 种子 turnstile_enabled=false；Turnstile 强制分支由 client_app_turnstile_scenarios 覆盖。
+// - 邮箱验证场景通道指向不可达回环 SMTP（127.0.0.1:9）：码行先落库、发送如实失败 → 码请求 wire 上 500（非生产 200）；
+//   issuance/persistence/newest-wins/consumption 正是这些场景要钉住的行为。
 
 use crate::tests::helpers::email_config_helpers::{
     delete_email_config_direct, insert_unreachable_smtp_email_config_direct,
@@ -301,16 +266,7 @@ fn other_six_digit_code(code: &str) -> String {
     format!("{:06}", (n + 1) % 1_000_000)
 }
 
-// Scenario 1 — US-SR-001 / US-SR-002: signup opens a realm and issues a session
-//
-// User Story: US-SR-001 自助注册开通新 Realm (P0)
-//             US-SR-002 开通后立即管理新 Realm (P0)
-// Source: docs/user-stories/core/realm-create.md
-// Covers:
-// - 平台开关开启时，访客一次提交即开通新 realm
-// - 响应携带新 realm 的 first-party access/refresh token（DEC-012）
-// - 新管理员账号为 Normal（DEC-006），可立即用返回 token 查询自身状态
-// - 新 realm 在 DB 中存在并带有 realm-admin 角色（US-SR-003 复用既有链路）
+// US-SR-001, US-SR-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_opens_realm_and_issues_session(ctx: &mut TestContext) {
@@ -420,8 +376,6 @@ async fn test_signup_opens_realm_and_issues_session(ctx: &mut TestContext) {
     cleanup_realm(ctx, &slug).await;
 }
 
-// Scenario 2 — DEC-001: only the admin realm hosts signup
-//
 // Covers: signup 强制 realmId="admin"，非 admin realm 不承载入口 → 404。
 #[test_context(TestContext)]
 #[tokio::test]
@@ -449,13 +403,7 @@ async fn test_signup_non_admin_realm_rejected(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 3 — US-SR-004: platform toggle gates the entry (fail-closed)
-//
-// User Story: US-SR-004 平台自助开通开关控制 (P0)
-// Source: docs/user-stories/core/realm-create.md
-// Covers:
-// - 开关关闭 → signup 返回 403（DEC-009）
-// - 公开状态查询返回 enabled=false（入口可见性，fail-closed）
+// US-SR-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_disabled_when_toggle_off(ctx: &mut TestContext) {
@@ -497,8 +445,6 @@ async fn test_signup_disabled_when_toggle_off(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 5 — validation failures do not create a realm
-//
 // Covers: 邮箱/密码/realmName/realmSlug 非法 → 400，且不创建任何 realm。
 #[test_context(TestContext)]
 #[tokio::test]
@@ -537,21 +483,9 @@ async fn test_signup_validation_failures(ctx: &mut TestContext) {
     assert!(!exists, "no account must be created on validation failure");
 }
 
-// Scenario 6 — realm slug conflict is rejected (400, codebase convention)
-//
 // Covers: realmSlug 已占用 → 被拒绝，不创建重复 realm。
-//
-// Status code note (design vs. codebase convention):
-// Design §4.2.2 lists 409 for a slug conflict, but the realm repository
-// returns `CoreError::BadRequest("Realm with ID '...' already exists")` on a
-// duplicate id, and the existing admin `create_realm` handler documents this
-// path as 400 (`backend/api/src/application/http/realm/crud.rs` OpenAPI:
-// "400 - Bad request - invalid ID or ID already exists"). Self-service signup
-// reuses the same repository, so it inherits the codebase-wide 400 convention
-// rather than the design's idealized 409. Per Rule 10, the test follows the
-// established convention; diverging only signup to 409 would split two callers
-// of the same `create_realm` path. This is a D2 engineering call (conflict is
-// still rejected; only the status code differs from the design note).
+// Status note (D2 engineering call): design §4.2.2 says 409 for slug conflict, but the realm repository returns BadRequest and the admin create_realm handler documents 400;
+// signup reuses the same repository and inherits the codebase-wide 400 — diverging only signup to 409 would split two callers of the same create_realm path (conflict still rejected).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_slug_conflict(ctx: &mut TestContext) {
@@ -609,8 +543,6 @@ async fn test_signup_slug_conflict(ctx: &mut TestContext) {
     cleanup_realm(ctx, &slug).await;
 }
 
-// Scenario 4b — DEC-011: same-IP 24h quota, ENFORCED path (positive test)
-//
 // The sibling `test_signup_ip_limit_24h` runs in the default test environment
 // where `rate_limit_hit` is skipped, so it can only pin the non-429 shape.
 // This scenario flips the router's `app_env` to production (per-test state
@@ -691,8 +623,6 @@ async fn test_signup_ip_limit_enforced_returns_429_on_third_attempt(ctx: &mut Te
     }
 }
 
-// Scenario 7 — the code sender is admin-realm-only (404)
-//
 // Covers: POST /api/auth/{realmId}/signup/email_code 非 admin realm → 404。
 // 码发送入口与开通入口共享同一托管边界，不得比 signup 本体更宽（否则任意
 // realm 都能探测/触发 admin 平台的出站邮件）。
@@ -711,10 +641,7 @@ async fn test_signup_email_code_non_admin_realm_rejected(ctx: &mut TestContext) 
     );
 }
 
-// Scenario 8 — US-SR-004: the platform toggle gates the code sender (403)
-//
-// User Story: US-SR-004 平台自助开通开关控制 (P0)
-// Source: docs/user-stories/core/realm-create.md
+// US-SR-004
 // Covers: 平台开关关闭 → email_code 403（fail-closed，先于通道检查），
 // 且不落任何码行——码发送入口不得比它服务的开通入口活得更久。
 #[test_context(TestContext)]
@@ -736,8 +663,6 @@ async fn test_signup_email_code_gated_by_platform_toggle(ctx: &mut TestContext) 
     );
 }
 
-// Scenario 9 — a code request without a mail channel is refused (400)
-//
 // Covers: admin realm 邮件通道未配置 → 400 "Email is not configured for this
 // realm"，且零码行。无通道时发码是死路：邮件永不到达，静默假成功只会让
 // 访客死等（与 change_email request 的同形门控一致）。
@@ -771,16 +696,6 @@ async fn test_signup_email_code_rejected_without_email_channel(ctx: &mut TestCon
     );
 }
 
-// Scenario 10 — a successful request persists one plaintext code, newest-wins
-//
-// Covers:
-// - 发码在 admin realm 落一行 type='signup' 的 6 位数字明文码，行键是规范化
-//   （trim + lowercase）后的邮箱——与 consume 端的再规范化一致
-// - 重发 newest-wins：旧码行被删、只留最新一行，一个邮箱永远只有一个可消费
-//   的码（与 change-email 请求路径同策略）
-//
-// 500 而非生产 200：见文件头 Environment behaviour 注释（不可达回环 SMTP，
-// 码先行落库后发送如实失败）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_email_code_persists_code_newest_wins(ctx: &mut TestContext) {
@@ -846,8 +761,6 @@ async fn test_signup_email_code_persists_code_newest_wins(ctx: &mut TestContext)
     );
 }
 
-// Scenario 11 — code-request rate limit, ENFORCED path (1 per 120s per IP)
-//
 // 同 scenario 4 的 P2 NOTE：默认测试上下文 enforce_in_dev=false，限流被跳过；
 // 这里复用 4b 的 app_env production 手法（per-test 状态覆盖，不改进程全局）
 // 驱动真实 (1,120) per-IP 配额：第一次请求放行（走到发送步骤），同 IP 第二次
@@ -890,17 +803,8 @@ async fn test_signup_email_code_rate_limit_enforced_returns_429_on_second_reques
     );
 }
 
-// Scenario 12 — US-SR-001: the mailbox-code gate on provisioning
-//
-// User Story: US-SR-001 自助注册开通新 Realm (P0)
-// Source: docs/user-stories/core/realm-create.md
-// Covers（验证开关开启 + 邮件通道已配置时）:
-// - 无码 → 400 "email verification code is required"
-// - 错码 → 400 "invalid email verification code"
-// - A 邮箱的码 + B 邮箱提交 → 同一 400（consume 按 (code, email) 对匹配，
-//   错码/错邮箱/过期同文案，响应不得成为区分依据）
-// - 失败尝试不烧码：前三次 400 后，正确码仍能开通（单次消费只在匹配时发生）
-// - 正确码 → 200（realm 建成、token 照发），码被消费：行删除、同码再用 → 400
+// US-SR-001
+// Covers（验证开关开启 + 通道已配置）：无码/错码/跨邮箱 → 同文案 400（响应不得成为枚举区分依据）；失败尝试不烧码；正确码 → 200 并单次消费。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_email_code_gate_when_verification_enabled(ctx: &mut TestContext) {
@@ -1015,12 +919,8 @@ async fn test_signup_email_code_gate_when_verification_enabled(ctx: &mut TestCon
     assert_eq!(body["message"], "invalid email verification code");
 }
 
-// Scenario 13 — a code older than the TTL is refused (1800s)
-//
-// Covers: 把码行 created_at 回拨到 TTL（1800s）之外后提交正确码 → 400
-// "invalid email verification code"，且行不被消费（TTL 拒绝不是删除——
-// 行仍在，区别于消费路径）。时间回拨 UPDATE 沿用 client_api/mcp 场景的既有
-// 手法（直接 UPDATE 自有 fixture 行，确定性）。
+// Covers: 码行 created_at 回拨到 TTL（1800s）外提交正确码 → 400，且行不被消费（TTL 拒绝不是删除，区别于消费路径）。
+// 时间回拨沿用 client_api/mcp 场景的既有手法（直接 UPDATE 自有 fixture 行，确定性）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_email_code_ttl_expired_rejected(ctx: &mut TestContext) {
@@ -1073,12 +973,8 @@ async fn test_signup_email_code_ttl_expired_rejected(ctx: &mut TestContext) {
     );
 }
 
-// Scenario 14 — fail-open: verification on, mail channel missing
-//
-// Covers: 验证开关开启但 admin realm 邮件通道未配置 →
-// `is_email_verification_required` 强制返回 false（fail-open）：不带码也能
-// 开通 200，status 同样上报 emailVerificationRequired=false。通道缺配是管理员
-// 配置错误，不得变相封锁整个自助开通入口；此场景固化该语义。
+// Covers: 验证开关开启但通道未配置 → is_email_verification_required 强制 false（fail-open）：不带码也能开通 200，status 同样上报 false。
+// 通道缺配是管理员配置错误，不得变相封锁整个自助开通入口；此场景固化该语义。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_verification_fail_open_without_email_channel(ctx: &mut TestContext) {
@@ -1119,14 +1015,9 @@ async fn test_signup_verification_fail_open_without_email_channel(ctx: &mut Test
     cleanup_realm(ctx, &slug).await;
 }
 
-// Scenario 15 — US-SR-004: status reports emailVerificationRequired per combo
-//
-// User Story: US-SR-004 平台自助开通开关控制 (P0)
-// Source: docs/user-stories/core/realm-create.md
-// Covers: GET /api/auth/admin/signup/status 的 emailVerificationRequired 随
-// registration 开关 × 邮件通道组合翻转：默认关；开而未配通道 → false
-// （fail-open）；开且配通道 → true；显式关 → false。status 与 signup 门控读
-// 同一 helper，标志不得与强制侧不一致。
+// US-SR-004
+// Covers: emailVerificationRequired 随 registration 开关 × 邮件通道组合翻转：默认关；开而未配通道 → false（fail-open）；开且配通道 → true；显式关 → false。
+// status 与 signup 门控读同一 helper，标志不得与强制侧不一致。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_signup_status_email_verification_required_matrix(ctx: &mut TestContext) {
@@ -1171,9 +1062,7 @@ async fn test_signup_status_email_verification_required_matrix(ctx: &mut TestCon
     );
 }
 
-// Scenario 16 — US-WE-001 (场景 3): welcome send failure never touches signup
-//
-// User Story: US-WE-001 自助开通成功后收到可回复的 welcome 邮件 (P0)
+// US-WE-001
 // Covers: welcome 开关开启 + 通道指向不可达回环 SMTP（发送必然失败）→
 // signup 仍 200，token/realm 断言照旧，响应无任何邮件错误痕迹。welcome 发送
 // 是 best-effort 副作用：后台 spawn 失败只留日志，注册成功语义不可被改变。
@@ -1223,9 +1112,7 @@ async fn test_signup_succeeds_when_welcome_send_fails(ctx: &mut TestContext) {
     cleanup_realm(ctx, &slug).await;
 }
 
-// Scenario 17 — US-WE-001 (场景 2): welcome switch off/missing ⇒ no difference
-//
-// User Story: US-WE-001 自助开通成功后收到可回复的 welcome 邮件 (P0)
+// US-WE-001
 // Covers: welcome 开关行缺失（fail-closed 读作关闭）→ signup 200，与关闭
 // 开关的体验完全一致，无任何用户可见差异。测试上下文不跑启动种子，缺失行
 // 就是生产"未配置部署"的形态。
@@ -1272,8 +1159,6 @@ async fn test_signup_unchanged_when_welcome_switch_missing(ctx: &mut TestContext
     cleanup_realm(ctx, &slug).await;
 }
 
-// Scenario 18 — welcome switch on but no mail channel ⇒ silent skip
-//
 // Covers: welcome 开关开启但 admin realm 未配置邮件通道 → 发送分发在通道
 // 判定处静默跳过（fail-open 于注册流程），signup 200 无差异。通道缺配是
 // 管理员配置状态，不得以任何形式打扰注册者。
@@ -1313,8 +1198,7 @@ async fn test_signup_unchanged_when_welcome_enabled_without_mail_channel(ctx: &m
     cleanup_realm(ctx, &slug).await;
 }
 
-// Scenario 19 — US-SR-004: a whitespace-padded switch value reads as written
-//
+// US-SR-004
 // Covers: 开关值带首尾空白（如管理员经通用配置 API 存入 " true "）时，status
 // 与强制门控共用的读取 helper 按去空白后的拼写解读——存储行显示为开，入口就
 // 读作开，而不是 fail-closed 静默读成关。容错仅限首尾空白：拼写集保持严格，

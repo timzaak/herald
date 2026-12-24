@@ -1,12 +1,6 @@
-// Handles subscription lifecycle events (checkout.session.completed, customer.subscription.*)
-// and payment events (charge.refunded). All handlers follow the Creem webhook pattern.
-//
-// serde_json::Value indexing (`event["data"]["object"]["id"]`, including the
-// numeric `[0]` form) is panic-free by serde_json's design: a missing key,
-// wrong type, or out-of-bounds index yields `Value::Null`, which the `as_str`
-// / `as_array` chains below map to their absence paths. clippy's
-// indexing_slicing cannot see that contract, so it is silenced file-wide;
-// slice/array/str indexing in this file must still use `.get()`/`.first()`.
+// serde_json::Value indexing (incl. numeric `[0]`) is panic-free by design:
+// missing/wrong-typed keys yield Null and map to absence paths. clippy cannot
+// see that contract; slice/array/str indexing must still use `.get()`/`.first()`.
 #![allow(clippy::indexing_slicing)]
 
 use axum::extract::{Path, State};
@@ -68,11 +62,9 @@ struct StripeSubscriptionCreatedPayload {
     external_product_id: String,
     cancel_at_period_end: bool,
     current_period_start: Option<DateTime<Utc>>,
-    // Optional: Stripe omits current_period_end on the first
-    // customer.subscription.created event for checkout-initiated subscriptions
-    // while the subscription is still `incomplete` (Stripe sets it only after the
-    // first invoice is paid). Treating it as required aborts the handler before
-    // credits are granted.
+    // Stripe omits current_period_end while the subscription is still
+    // `incomplete` (set only after the first invoice is paid); treating it as
+    // required would abort the handler before credits are granted.
     current_period_end: Option<DateTime<Utc>>,
     status: SubscriptionStatus,
 }
@@ -100,10 +92,8 @@ struct StripeSubscriptionDeletedPayload {
     current_period_end: Option<DateTime<Utc>>,
 }
 
-/// The single refund object (`refunds.data[0]`) carried by a
-/// `charge.refunded` event — that event's own refund, with its OWN amount
-/// (the incremental revocation input), distinct from the charge-level
-/// cumulative `amount_refunded`.
+/// The single refund object (`refunds.data[0]`): this event's own refund with
+/// its OWN amount (incremental revocation input), not the cumulative total.
 struct StripeRefundObject {
     id: String,
     amount: i64,
@@ -121,19 +111,16 @@ struct StripeChargeRefundedPayload {
     refund: Option<StripeRefundObject>,
     user_id: Uuid,
     subscription_id: Option<Uuid>,
-    /// Charge metadata `refundType`, set only by programmatic refunds. `None`
-    /// (Stripe Dashboard refunds) must fall through to resolution-based
-    /// routing — defaulting it to "subscription" at parse time would make the
+    /// Charge metadata `refundType` (programmatic refunds only); None must fall
+    /// through to resolution-based routing — defaulting here would make the
     /// default arm unreachable.
     refund_type: Option<String>,
-    /// Charge's PaymentIntent id (pi_*). The stored provider_reference of a
+    /// Charge's PaymentIntent id (pi_*); the stored provider_reference of a
     /// fulfilled one-time attempt — the charge id (ch_*) never matches it.
     payment_intent: Option<String>,
-    /// Charge's Stripe subscription id (sub_*) — present on every
-    /// subscription-mode charge, unlike Herald metadata.
+    /// Charge's Stripe subscription id (sub_*), present on every subscription-mode charge.
     stripe_subscription_id: Option<String>,
-    /// Attempt id copied onto the charge from checkout/intent metadata, when
-    /// the provider propagated it.
+    /// Attempt id copied onto the charge from checkout/intent metadata.
     attempt_id: Option<Uuid>,
 }
 
@@ -188,35 +175,14 @@ fn parse_optional_stripe_datetime(value: &Value) -> Result<Option<DateTime<Utc>>
     parse_stripe_datetime(value, "timestamp").map(Some)
 }
 
-/// Normalize a Stripe subscription's billing period to a unique
-/// `(period_start, period_end)` pair (P0).
-///
-/// Stripe 2025-03-31.basil removed the top-level `current_period_start` /
-/// `current_period_end` fields from the subscription object; the period now
-/// lives on each subscription item (`items.data[].current_period_*`). Older
-/// API versions still expose the top-level fields. This function reconciles
-/// both shapes.
-///
-/// Resolution order:
-/// 1. **Item-level** (`items.data[].current_period_start/end`):
-///    - Single item with period fields → use it.
-///    - Multiple items all sharing the same period → use the shared period.
-///    - Multiple items with disagreeing periods → cannot uniquely map the
-///      points entitlement's item → `None` (P0: do not guess).
-/// 2. **Top-level fallback** (`current_period_start/end`) — old API versions.
-/// 3. Missing / unparseable / `start >= end` → `None`.
-///
-/// Returns `None` whenever the period cannot be uniquely resolved; the caller
-/// must then skip pre-grant, emit a structured warning, and await a later
-/// webhook / API compensation (P0 — never guess, never write a
-/// ledger with an invented period).
-///
-/// Errors (e.g. malformed timestamp that would otherwise be silently
-/// ignored) are mapped to `None` so that the strict P0 "skip + warn"
-/// behavior applies uniformly; parse failures are surfaced via the returned
-/// resolution reason in `warn!`.
+/// Normalize a Stripe subscription's billing period to a unique pair (P0).
+/// basil (2025-03-31) moved `current_period_*` to each item; older versions
+/// keep top-level fields. Item-level resolution first: single or unanimous
+/// multi-item periods resolve, disagreeing items → None (P0: do not guess).
+/// Top-level fallback, else None. The caller must skip the grant and await
+/// compensation instead of writing a ledger with an invented period.
 fn normalize_stripe_period(subscription: &Value) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-    // 1. Item-level resolution (2025-03-31.basil+).
+    // Item-level resolution (2025-03-31.basil+).
     let items = subscription
         .get("items")
         .and_then(|v| v.get("data"))
@@ -225,10 +191,7 @@ fn normalize_stripe_period(subscription: &Value) -> Option<(DateTime<Utc>, DateT
         if let [only] = item_periods.as_slice() {
             return validate_optional_period(*only);
         }
-        // Multiple items: require unanimous period. Any divergence means we
-        // cannot uniquely identify the points entitlement's item → P0 None.
-        // collect_item_periods returns None instead of an empty vec, so a
-        // first element always exists here.
+        // Multiple items: require unanimous period (P0 None on divergence).
         let first = item_periods
             .first()
             .expect("collect_item_periods never yields an empty Some");
@@ -242,7 +205,7 @@ fn normalize_stripe_period(subscription: &Value) -> Option<(DateTime<Utc>, DateT
         return None;
     }
 
-    // 2. Top-level fallback (pre-basil API versions).
+    // Top-level fallback (pre-basil API versions).
     let top_start = read_stripe_period_field(subscription, "current_period_start");
     let top_end = read_stripe_period_field(subscription, "current_period_end");
     match (top_start, top_end) {
@@ -251,13 +214,11 @@ fn normalize_stripe_period(subscription: &Value) -> Option<(DateTime<Utc>, DateT
     }
 }
 
-/// A subscription item's optional period endpoints (each side independently
-/// nullable because Stripe may populate only one on some events).
+/// A subscription item's period endpoints (each side independently nullable).
 type ItemPeriod = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
-/// Read one item's `(current_period_start, current_period_end)` pair, or
-/// `None` if the item lacks both period fields (some items legitimately
-/// carry no period — e.g. one-time add-ons bundled into a subscription).
+/// One item's period pair, or None when the item carries no period fields
+/// (e.g. one-time add-ons bundled into a subscription).
 fn read_item_period(item: &Value) -> Option<ItemPeriod> {
     let has_start = item
         .get("current_period_start")
@@ -297,15 +258,11 @@ fn read_stripe_period_field(obj: &Value, field: &str) -> Option<DateTime<Utc>> {
     if v.is_null() {
         return None;
     }
-    // `parse_stripe_datetime` returns Result; on error we treat as absent so
-    // the P0 "skip + warn" path applies (do not abort the whole handler
-    // with a BadRequest on a period we cannot parse).
+    // Parse errors read as absent so the P0 "skip + warn" path applies.
     parse_stripe_datetime(v, field).ok()
 }
 
-/// Final guard for a fully-resolved pair: a valid period must have
-/// `start < end`. Inverted / zero-length windows are rejected as
-/// unresolvable (P0).
+/// Valid periods have `start < end`; inverted/zero-length windows are unresolvable (P0).
 fn validate_period(pair: (DateTime<Utc>, DateTime<Utc>)) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let (start, end) = pair;
     if start < end {
@@ -315,10 +272,7 @@ fn validate_period(pair: (DateTime<Utc>, DateTime<Utc>)) -> Option<(DateTime<Utc
     }
 }
 
-/// Guard for an item-level partial pair (each side independently optional):
-/// both endpoints must be present and form a valid window (`start < end`).
-/// Partial pairs (one side missing) or inverted windows are rejected as
-/// unresolvable (P0).
+/// Item-level partial pair: both endpoints present and `start < end`, else None (P0).
 fn validate_optional_period(pair: ItemPeriod) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     match pair {
         (Some(start), Some(end)) => validate_period((start, end)),
@@ -326,64 +280,26 @@ fn validate_optional_period(pair: ItemPeriod) -> Option<(DateTime<Utc>, DateTime
     }
 }
 
-/// Normalize a Stripe **Invoice** object's billing period to a unique
-/// `(period_start, period_end)` pair (P0).
-///
-/// This is the invoice counterpart to `normalize_stripe_period`. A Stripe
-/// `invoice.payment_succeeded` event carries a Stripe **Invoice** object as
-/// `data.object`, which has NO top-level `current_period_*` fields (those live
-/// on Subscription/SubscriptionItem objects) and exposes its line items under
-/// `lines.data` (NOT `items.data`). For a subscription renewal invoice each
-/// invoice line's `period.{start,end}` IS the subscription billing period
-/// being paid (Stripe docs: "For subscription line items, this is the
-/// subscription period."). That makes the period resolvable directly from the
-/// invoice without an extra Stripe API call.
-///
-/// Resolution order:
-/// 1. **Line-level** (`lines.data[].period.{start,end}`):
-///    - Single line carrying a period → use it.
-///    - Multiple lines all sharing the same period → use the shared period.
-///    - Multiple lines with disagreeing periods → cannot uniquely map the
-///      points entitlement's line → `None` (P0: do not guess).
-///    - Lines legitimately without `period` (e.g. one-time add-on lines) are
-///      skipped; resolution requires at least one line with a period.
-///    - A line that carries a `period` object but with a null/unparseable
-///      `start`/`end` or an inverted (`start >= end`) window is skipped (treated
-///      as unresolvable for that line), NOT short-circuited. This lets a valid
-///      subscription line still resolve when a sibling proration/credit line
-///      carries a malformed period. If every carrying line is malformed → `None`.
-/// 2. No resolvable line at all (all lines lack/malform a period) → `None`.
-///
-/// Returns `None` whenever the period cannot be uniquely resolved; the caller
-/// must then skip the renewal grant, emit a structured warning, and await a
-/// later webhook / API compensation (P0 — never guess, never write a
-/// ledger with an invented period).
-///
-/// Parse errors are mapped to `None` so that the strict P0 "skip + warn"
-/// behavior applies uniformly.
+/// Invoice counterpart of `normalize_stripe_period` (P0). An Invoice has no
+/// top-level `current_period_*` and uses `lines.data`; each subscription line's
+/// `period.{start,end}` IS the subscription period being paid. Line-level
+/// resolution: single or unanimous lines resolve; disagreeing lines → None;
+/// period-less lines (add-ons) are skipped; a malformed line is skipped for
+/// that line only (a valid subscription line must still resolve a sibling
+/// proration line's junk) — all-malformed → None. Never guess.
 fn normalize_stripe_invoice_period(invoice: &Value) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let lines = invoice
         .get("lines")
         .and_then(|v| v.get("data"))
         .and_then(|v| v.as_array())?;
 
-    // Collect `(start, end)` pairs from every line that carries a `period`.
     let mut line_periods: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
     for line in lines {
         let Some(period) = line.get("period") else {
-            // Line legitimately carries no period (e.g. one-time add-on) — skip.
+            // No period (e.g. one-time add-on) — skip.
             continue;
         };
-        // A line that carries a `period` object but with a null/unparseable
-        // start or end is treated as unresolvable FOR THIS LINE and skipped
-        // (mirroring the no-period branch above), NOT short-circuited to a
-        // whole-function None. Real Stripe invoices can carry such lines
-        // (proration/credit/tax adjustment lines whose period is absent or
-        // malformed) alongside the subscription line whose period IS valid.
-        // Short-circuiting would doom the whole resolution whenever ANY single
-        // line is malformed, skipping a renewal grant the user paid for. If
-        // every carrying line is malformed, `line_periods` stays empty and we
-        // return None below (P0 still holds when nothing resolves).
+        // Malformed for this line only, never a whole-function short-circuit.
         let Some(start) = read_stripe_period_field(period, "start") else {
             continue;
         };
@@ -392,10 +308,7 @@ fn normalize_stripe_invoice_period(invoice: &Value) -> Option<(DateTime<Utc>, Da
         };
         match validate_period((start, end)) {
             Some(pair) => line_periods.push(pair),
-            // Inverted / zero-length window on a line that DOES carry a period
-            // is a malformed signal — skip this line (consistent with the
-            // null/unparseable branches above); resolution proceeds via the
-            // remaining valid lines, or returns None if none remain.
+            // Inverted/zero-length window — skip this line like the null branches.
             None => continue,
         }
     }
@@ -407,8 +320,7 @@ fn normalize_stripe_invoice_period(invoice: &Value) -> Option<(DateTime<Utc>, Da
         return Some(*only);
     }
     let first = *line_periods.first()?;
-    // Multiple lines: require unanimous period. Any divergence means we cannot
-    // uniquely identify the points entitlement's line → P0 None.
+    // Multiple lines: require unanimous period (P0 None on divergence).
     if line_periods
         .iter()
         .all(|p| p.0 == first.0 && p.1 == first.1)
@@ -655,12 +567,9 @@ fn parse_subscription_deleted_payload(
 }
 
 fn parse_charge_refunded_payload(event: &Value) -> Result<StripeChargeRefundedPayload, CoreError> {
-    // The refund object is required for topup refunds (it carries the refund
-    // id and that refund's own amount). Absent OR malformed data stays None
-    // so subscription-shaped payloads keep their existing tolerance; the
-    // topup branch then fails loud. data[0] relies on Stripe listing refunds
-    // newest-first (its documented list ordering), making the head element
-    // the refund this event describes.
+    // Required for topup refunds (refund id + own amount); absent/malformed
+    // stays None so subscription payloads keep their tolerance (topup fails loud).
+    // data[0] is newest-first per Stripe's documented list ordering.
     let refund = event["data"]["object"]["refunds"]["data"]
         .as_array()
         .and_then(|data| data.first())
@@ -1107,21 +1016,10 @@ async fn sync_subscription_input_with_detected_history_in_txn(
     Ok(synced)
 }
 
-/// For one-time Checkout Sessions (mode=payment), Stripe emits the PaymentIntent
-/// ID on the Checkout Session object — but NOT on the resulting `invoice.*` event
-/// payloads. Herald's external invoice sync (`handle_stripe_invoice_event`) reads
-/// `payment_intent` off the invoice object, so without this linkage
-/// `invoice.external_order_id` stays null forever for one-time purchases.
-///
-/// This helper is invoked from `handle_checkout_session_completed` whenever the
-/// session is in `payment` mode and carries both a `payment_intent` and an
-/// `invoice` ID. It performs a Branch-A upsert keyed on the Stripe invoice id,
-/// setting `external_order_id = payment_intent`. Subsequent `invoice.*` events
-/// reuse Branch A's `COALESCE(EXCLUDED.external_order_id, invoice.external_order_id)`
-/// so the PaymentIntent already stored here is preserved.
-///
-/// Failures are logged and swallowed: this linkage is best-effort enrichment and
-/// must never block fulfillment or the rest of the webhook handler.
+/// For one-time Checkout Sessions the PaymentIntent appears only on the session
+/// object, never on `invoice.*` payloads — without this Branch-A upsert the
+/// invoice's `external_order_id` stays null forever. `invoice.*` events COALESCE,
+/// preserving the stored value. Best-effort: failures are logged and swallowed.
 #[allow(clippy::too_many_arguments)]
 async fn link_one_time_payment_intent_to_invoice(
     app_state: &AppState,
@@ -1140,17 +1038,13 @@ async fn link_one_time_payment_intent_to_invoice(
         external_invoice_id: Some(stripe_invoice_id.to_string()),
         external_order_id: Some(payment_intent.to_string()),
         external_status: None,
-        // Leave URLs empty; the authoritative values arrive in invoice.finalized/paid
-        // events and Branch A upsert will overwrite them without touching external_order_id.
+        // Authoritative URLs arrive in invoice.finalized/paid events.
         external_hosted_url: None,
         external_pdf_url: None,
         external_payload: None,
         tax_details: None,
         account_id,
-        // The Checkout Session object is not passed into this helper, so the
-        // buyer snapshot cannot be extracted here. The buyer columns are left
-        // None and get COALESCE-backfilled by the subsequent `invoice.*` events,
-        // which carry `customer_name` / `customer_email` / `customer_address`.
+        // No buyer snapshot on the session path; later `invoice.*` events COALESCE-backfill it.
         applicant_user_id: None,
         billing_name: None,
         billing_email: None,
@@ -1158,12 +1052,10 @@ async fn link_one_time_payment_intent_to_invoice(
         billing_address: None,
         currency: currency.to_string(),
         total,
-        // Use Paid so a missing subsequent invoice.paid (rare race) still leaves the
-        // row in a terminal-ish state. invoice.paid will upsert back to paid if it
-        // arrives, and invoice.created will downgrade to draft as expected.
+        // Paid so a missing invoice.paid (rare race) still lands terminal-ish.
         status: InvoiceStatus::Paid,
         subscription_id: None,
-        // One-time checkout: attribute the invoice to the one-time payment attempt.
+        // Attribute the invoice to the one-time payment attempt.
         payment_attempt_id: attempt_id,
     };
 
@@ -1189,12 +1081,9 @@ async fn link_one_time_payment_intent_to_invoice(
     }
 }
 
-/// Handle checkout.session.completed events
-///
-/// Dispatches based on checkout mode:
-/// - With attemptId in metadata: completes the payment attempt and fulfills (both one-time and recurring)
-/// - Without attemptId + mode=payment: logs warning, no fulfillment (orphan one-time event)
-/// - Without attemptId + mode=subscription (or absent): creates subscription (legacy/legacy webhook)
+/// With attemptId metadata: fulfill the payment attempt (one-time or recurring).
+/// Without it: mode=payment is an unfulfillable orphan (warn); subscription mode
+/// creates the subscription (legacy path).
 async fn handle_checkout_session_completed(
     app_state: AppState,
     event: Value,
@@ -1203,29 +1092,19 @@ async fn handle_checkout_session_completed(
 ) -> Result<PointsTransaction, CoreError> {
     let mode = event["data"]["object"]["mode"].as_str().map(str::to_string);
 
-    // For one-time Checkout Sessions (mode=payment), the PaymentIntent is only
-    // available on the Checkout Session object, never on the resulting invoice.*
-    // event payloads. Capture it here so we can populate invoice.external_order_id.
-    // Done unconditionally (regardless of attemptId) so both the legacy checkout
-    // endpoint and the payment-attempt endpoint produce the linkage.
+    // The PaymentIntent for mode=payment lives only on the session object;
+    // captured unconditionally so both checkout entry points produce the linkage.
     if mode.as_deref() == Some("payment") {
         let session = &event["data"]["object"];
         if let (Some(payment_intent), Some(stripe_invoice_id)) = (
             session["payment_intent"].as_str(),
             session["invoice"].as_str(),
         ) {
-            // Best-effort: resolve account_id from session metadata so the row
-            // is attributable; falls back to None like the invoice.* handler.
-            // `metadata_user_id` tries all three key variants (`heraldUserId`,
-            // `herald_user_id`, `userId`) because Stripe metadata key naming is
-            // inconsistent across write paths.
+            // metadata_user_id tries all key variants (Stripe metadata naming is inconsistent).
             let account_id = metadata_user_id(&session["metadata"]);
-            // Resolve the one-time payment attempt id from metadata so the invoice
-            // row is attributed to the attempt that drove this checkout.
             let attempt_id = parse_attempt_id(&session["metadata"][metadata_keys::ATTEMPT_ID]);
-            // Carry the session's amount_total/currency so the placeholder row is
-            // correct even when checkout.session.completed arrives before the
-            // invoice.* events (Branch A UPDATE does not touch total/currency).
+            // Session amount/currency: correct placeholder even when checkout
+            // completes before the invoice.* events (Branch A UPDATE skips them).
             let total = session["amount_total"].as_i64().unwrap_or(0);
             let currency = session["currency"].as_str().unwrap_or("usd").to_string();
             link_one_time_payment_intent_to_invoice(
@@ -1242,9 +1121,7 @@ async fn handle_checkout_session_completed(
         }
     }
 
-    // If attemptId is present in metadata, fulfill via payment attempt flow.
-    // This covers both one-time (mode=payment) and recurring (mode=subscription) purchases
-    // initiated through PurchaseService.
+    // attemptId in metadata → fulfill via the payment attempt flow (both modes).
     if let Some(attempt_id) =
         parse_attempt_id(&event["data"]["object"]["metadata"][metadata_keys::ATTEMPT_ID])
     {
@@ -1268,7 +1145,7 @@ async fn handle_checkout_session_completed(
                     TransactionType::Recharge,
                 ));
             }
-            // Eager strategy: fall through to fulfillment despite unpaid status
+            // Eager strategy: fulfill despite unpaid status
             info!(
                 realm_id = %realm_id,
                 attempt_id = %attempt_id,
@@ -1320,7 +1197,7 @@ async fn handle_checkout_session_completed(
     let event_id = payload.event_id.as_str();
 
     if mode.as_deref() == Some("payment") {
-        // mode=payment without attemptId: one-time checkout we cannot fulfill
+        // Unfulfillable orphan one-time checkout
         warn!(
             realm_id = %realm_id,
             event_id = %event_id,
@@ -1345,17 +1222,14 @@ async fn handle_checkout_session_completed(
         "Processing checkout.session.completed event"
     );
 
-    // Extract price_id (best-effort) from display_items; used both for price-aware
-    // resolution and for the subscription projection write.
+    // Best-effort price_id from display_items (resolution + projection write).
     let checkout_price_id = event["data"]["object"]["display_items"]
         .as_array()
         .and_then(|items| items.first())
         .and_then(|item| item["price"]["id"].as_str())
         .map(str::to_string);
 
-    // Resolve entitlement_key via price-aware fallback chain.
-    // checkout.session.completed only enters the resolver branch when metadata
-    // key is empty; price_id falls through to step 3c single-row fallback when None.
+    // Price-aware fallback chain; only entered when the metadata key is empty.
     let entitlement_key = if payload.entitlement_key.is_empty() {
         resolve_stripe_entitlement_key(
             &app_state,
@@ -1375,8 +1249,7 @@ async fn handle_checkout_session_completed(
         SubscriptionStatus::Active
     };
 
-    // Check if subscription already exists (customer.subscription.created webhook
-    // may have arrived first and already created it via sync_subscription).
+    // customer.subscription.created may have arrived first and created it already.
     let existing_subscription = app_state
         .billing_repository
         .find_by_external_subscription_id(stripe_subscription_id, "stripe")
@@ -1440,7 +1313,7 @@ async fn handle_checkout_session_completed(
         (created, previous)
     };
 
-    // Actual subscription points will be granted by customer.subscription.created event
+    // Points granted by customer.subscription.created
     Ok(create_placeholder_transaction(
         payload.user_id,
         realm_id,
@@ -1505,9 +1378,8 @@ async fn handle_checkout_session_async_succeeded(
         _ => None,
     });
 
-    // Idempotency check: if eager strategy already fulfilled during checkout.session.completed,
-    // the attempt is already Succeeded — skip fulfillment.
-    // Also guards against the race where async_payment_failed arrives first (status = Failed/Cancelled).
+    // Eager strategy may have fulfilled during checkout.session.completed; also
+    // guards the race where async_payment_failed arrived first.
     let existing_attempt = match app_state
         .payment_attempt_service
         .find_payment_attempt(realm_id, attempt_id)
@@ -1583,8 +1455,7 @@ async fn handle_checkout_session_async_failed(
         ));
     };
 
-    // Distinguish "not found" from DB errors: NotFound is safe (conservative path),
-    // but DB errors must propagate so the webhook retry loop can recover.
+    // NotFound is safe (conservative path); DB errors propagate for the retry loop.
     let attempt = match app_state
         .payment_attempt_service
         .find_payment_attempt(realm_id, attempt_id)
@@ -1600,7 +1471,7 @@ async fn handle_checkout_session_async_failed(
         .is_some_and(|a| a.status == PaymentAttemptStatus::Succeeded);
 
     if !needs_revocation {
-        // Conservative strategy path: attempt is Pending/Failed/not-found
+        // Conservative path: attempt is Pending/Failed/not-found
         let payload = StripePaymentFailedPayload {
             attempt_id,
             provider_reference: object["id"].as_str().unwrap_or("").to_string(),
@@ -1619,9 +1490,7 @@ async fn handle_checkout_session_async_failed(
         ));
     }
 
-    // Eager strategy path: attempt was already Succeeded — must revoke points.
-    // Infallible: `needs_revocation` is only true when `attempt` is Some, and
-    // the !needs_revocation branch returned above.
+    // Eager path: already Succeeded — must revoke (needs_revocation implies Some).
     let attempt = attempt.expect("needs_revocation implies attempt is Some");
     let mode_str = object["mode"].as_str();
     let billing_type_override = mode_str.and_then(|mode| match mode {
@@ -1646,8 +1515,7 @@ async fn handle_checkout_session_async_failed(
     );
 
     let revocation_result = if billing_type_override == Some(BillingType::OneTime) {
-        // One-time purchase: revoke only the TopupCredit ledger from this specific attempt
-        // (source_id = attempt_id), avoiding over-broad revocation of unrelated topup credits.
+        // Revoke only this attempt's topup ledgers (source_id = attempt_id), not unrelated credits.
         let mut one_time_result = herald_core::domain::points::dtos::RevokePointsOutput::empty();
         for bucket_id in crate::webhook_common::captured_bucket_ids(&app_state, &attempt).await? {
             let revoked = app_state
@@ -1673,12 +1541,8 @@ async fn handle_checkout_session_async_failed(
             one_time_result.revoked_at = revoked.revoked_at;
         }
 
-        // Revoke payment-granted permanent roles for this one-time attempt
-        // with `source_id = attempt.id`, so revoke with the same source id.
-        // A failure propagates so the event stays unprocessed for the
-        // provider redelivery / retry sweep; safe to re-run: NotFound (no
-        // payment role / already revoked) is a no-op, not an error, and only
-        // `source='payment'` rows are touched.
+        // Failure propagates (event stays retryable); re-runnable: NotFound is a
+        // no-op and only source='payment' rows are touched.
         revoke_payment_roles_for_attempt(
             &app_state,
             realm_id,
@@ -1696,20 +1560,12 @@ async fn handle_checkout_session_async_failed(
             .await?
             .map(|m| m.entitlement_key);
 
-        // Update subscription record status to "canceled" — scope to the specific subscription
-        // to avoid canceling unrelated subscriptions for the same user.
-        // Try external_subscription_id from checkout session first, then fall back to
-        // the most recent subscription for this entitlement.
+        // Scope the cancel to the specific subscription (external id first,
+        // else the user's active subscription for this entitlement). The id
+        // stays an Option: a nil source_id would silently match zero rows and
+        // mask the missed revoke (P0), so None skips the revoke with a warning
+        // and leaves reconciliation to the compensation sweep.
         let stripe_subscription_id = object["subscription"].as_str();
-
-        // active quota entitlement by `source_id = subscription_id`, so the
-        // cancel must pass the subscription that was eagerly granted.
-        //
-        // A missed role/quota revoke is a P0 fault: a nil subscription_id
-        // passed into handle_subscription_cancel would silently match zero
-        // rows (idempotent no-op) and mask the miss, so the id stays an
-        // Option and the revoke call is skipped (with a warning) when None,
-        // leaving reconciliation to the compensation/retry sweep.
         let subscription_id: Option<Uuid> = if let Some(ext_sub_id) = stripe_subscription_id {
             app_state
                 .billing_repository
@@ -1740,9 +1596,8 @@ async fn handle_checkout_session_async_failed(
                         sub_id
                     ))
                 })?;
-            // Subscription: cancel subscription + revoke the subscription's active
-            // quota entitlement (done internally by handle_subscription_cancel via
-            // source_id = subscription_id). Idempotent on no-match.
+            // handle_subscription_cancel revokes the active quota entitlement
+            // via source_id = subscription_id; idempotent on no-match.
             app_state
                 .subscription_service
                 .handle_subscription_cancel(
@@ -1808,13 +1663,10 @@ async fn handle_checkout_session_async_failed(
         result
     };
 
-    // Debt recording: check if total_revoked < original granted points
-    // One-time purchases use source_id = attempt_id, subscriptions use source_id = entitlement_key.
-    // Combined query retrieves both id and granted_amount in a single trip (Finding 7).
+    // Debt recording: one-time ledger keyed by attempt_id, subscription by entitlement_key.
     let source_id_for_ledger = if billing_type_override == Some(BillingType::OneTime) {
         attempt_id.to_string()
     } else {
-        // Subscription credits are keyed by entitlement_key in grant_points_atomic
         let entitlement_key = app_state
             .billing_repository
             .find_entitlement_mapping_by_id(attempt.target_id)
@@ -1829,10 +1681,8 @@ async fn handle_checkout_session_async_failed(
     let original_points = ledger.as_ref().map(|l| l.granted_amount).unwrap_or(0);
 
     if revocation_result.total_revoked < original_points {
-        // Guarded by the `< original_points` branch above; saturating pins it.
         let debt_amount = original_points.saturating_sub(revocation_result.total_revoked);
-        // Resolve ledger_id: prefer the revocation result, fall back to the ledger query above.
-        // This handles the case where all credits were already consumed (no ledger entries to revoke).
+        // All credits already consumed → no ledgers to revoke; fall back to the ledger row.
         let ledger_id = revocation_result
             .ledger_ids
             .first()
@@ -1933,11 +1783,8 @@ async fn handle_payment_failed(
 ) -> Result<PointsTransaction, CoreError> {
     let event_id = parse_event_id(&event)?;
     let Some(payload) = parse_payment_failed_payload(&event)? else {
-        // No `attemptId` metadata ⟹ this is not a one-time purchase payment
-        // attempt. For `invoice.payment_failed` on a subscription renewal,
-        // idempotent and keyed to the subscription period, and the prior
-        // period's entitlement expires naturally at its `effective_until`.
-        // No reclaim is required on a failed renewal.
+        // No attemptId ⟹ subscription renewal failure: no reclaim needed (the
+        // prior period expires naturally at its effective_until).
         warn!(
             realm_id = %realm_id,
             event_id = %event_id,
@@ -1960,9 +1807,7 @@ async fn handle_payment_failed(
     ))
 }
 
-/// Handle customer.subscription.created events
-///
-/// Grants subscription points when a new subscription is created.
+/// Grants subscription points on creation.
 async fn handle_subscription_created(
     app_state: AppState,
     event: Value,
@@ -1978,16 +1823,12 @@ async fn handle_subscription_created(
         "Processing customer.subscription.created event"
     );
 
-    // Extract price_id first so the price-aware resolver can use it.
     let external_price_id = event["data"]["object"]["items"]["data"][0]["price"]["id"]
         .as_str()
         .map(str::to_string);
 
-    // Resolve the price-level entitlement (projection key + strategy mapping).
-    // Always run through the price-aware resolver so the strategy mapping is
-    // price-level (kills shared-key ambiguity; US-EM-008). When
-    // metadata carries `herald_entitlement_key`, the resolver re-locates the
-    // mapping by (key, price); otherwise it resolves by (provider, product, price).
+    // Always run the price-aware resolver (US-EM-008): metadata key relocates
+    // by (key, price), else (provider, product, price) — kills shared-key ambiguity.
     let resolved = resolve_stripe_entitlement(
         &app_state,
         realm_id,
@@ -2021,9 +1862,8 @@ async fn handle_subscription_created(
     )
     .await?;
 
-    // Unified Checkout owns initial fulfillment (including async payment policy).
-    // Its provisional period may differ from Stripe's, so two grant paths
-    // cannot rely on period-key deduplication here.
+    // Unified Checkout owns initial fulfillment; its provisional period may
+    // differ from Stripe's, so the two grant paths cannot share period-key dedup.
     if parse_attempt_id(&event["data"]["object"]["metadata"][metadata_keys::ATTEMPT_ID]).is_some() {
         return Ok(create_placeholder_transaction(
             payload.user_id,
@@ -2032,20 +1872,9 @@ async fn handle_subscription_created(
         ));
     }
 
-    // Normalize the provider billing period (P0). Stripe
-    // 2025-03-31.basil moved `current_period_*` from the subscription top
-    // level to each subscription item; older API versions keep them at the
-    // top level. `normalize_stripe_period` reconciles both shapes and
-    // returns `None` when the points entitlement's period cannot be uniquely
-    // resolved (e.g. multiple items with disagreeing periods) — per P0 we
-    // must NOT guess the period from event time and must NOT write a ledger
-    // with an invented period; we skip the grant and await a later
-    // webhook / API compensation.
+    // P0: an unresolvable period skips the grant (never guess / invent a period).
     let normalized_period = normalize_stripe_period(&event["data"]["object"]);
     if let Some((period_start, period_end)) = normalized_period {
-        // Route grants through the subscription source. The synced
-        // subscription is created non-null, so the persisted bucket_id is the
-        // authoritative routing target.
         app_state
             .subscription_service
             .handle_subscription_paid(
@@ -2088,9 +1917,7 @@ async fn handle_subscription_created(
     ))
 }
 
-/// Handle customer.subscription.updated events
-///
-/// Handles subscription upgrades and downgrades.
+/// Subscription upgrades and downgrades.
 async fn handle_subscription_updated(
     app_state: AppState,
     event: Value,
@@ -2106,10 +1933,8 @@ async fn handle_subscription_updated(
         "Processing customer.subscription.updated event"
     );
 
-    // Resolve the CURRENT (new) price-level entitlement (projection key +
-    // strategy mapping) via the price-aware chain (US-EM-008).
-    // Always run the resolver so the strategy mapping is price-level, killing
-    // shared-key ambiguity (e.g. monthly 1000 vs annual 12000 under `pro-plan`).
+    // Resolve the NEW price-level entitlement via the price-aware chain (US-EM-008);
+    // kills shared-key ambiguity (monthly vs annual under the same key).
     let current_price_id = event["data"]["object"]["items"]["data"][0]["price"]["id"].as_str();
     let current_resolved = resolve_stripe_entitlement(
         &app_state,
@@ -2126,7 +1951,7 @@ async fn handle_subscription_updated(
     };
     let new_mapping = current_resolved.mapping;
 
-    // Fetch existing subscription once — reuse for both entitlement resolution and sync
+    // Fetch once, reuse for resolution and sync.
     let existing_subscription_for_update = if payload.previous_entitlement_key.is_empty() {
         app_state
             .billing_repository
@@ -2143,8 +1968,7 @@ async fn handle_subscription_updated(
             .unwrap_or_default();
 
         if from_db.is_empty() {
-            // Pre-migration subscription with no entitlement_key — resolve via mapping.
-            // Use the previous_attributes price id (the prior plan's price).
+            // Pre-migration row: resolve via mapping at the prior plan's price.
             let previous_price_id =
                 event["data"]["previous_attributes"]["items"]["data"][0]["price"]["id"].as_str();
             resolve_stripe_entitlement_key(
@@ -2195,12 +2019,8 @@ async fn handle_subscription_updated(
         ));
     }
 
-    // Resolve the PREVIOUS (old) price-level strategy mapping. The previous
-    // entitlement comes from the prior subscription state (no ResolvedEntitlement
-    // in scope here), so re-locate the price-level mapping by (entitlement_key,
-    // price). This is the necessary price-level query — not a compat layer.
-    // Price source: the `previous_attributes` price id (prior plan's price) when
-    // present, else the existing subscription's bound `external_price_id`.
+    // Re-locate the OLD price-level mapping by (entitlement_key, price): the
+    // price comes from previous_attributes, else the subscription's bound price.
     let previous_price_id = event["data"]["previous_attributes"]["items"]["data"][0]["price"]["id"]
         .as_str()
         .or_else(|| {
@@ -2252,8 +2072,7 @@ async fn handle_subscription_updated(
         )
         .await?;
 
-        // See handle_subscription_created: Stripe may omit current_period_end on
-        // events fired while the subscription is incomplete; fall back to +30 days.
+        // Stripe omits current_period_end while incomplete (see subscription.created); +30 days fallback.
         let period_end = payload.current_period_end.unwrap_or_else(|| {
             Utc::now()
                 .checked_add_signed(ChronoDuration::days(30))
@@ -2334,8 +2153,7 @@ async fn handle_subscription_updated(
             "Processed subscription downgrade"
         );
 
-        // Placeholder for idempotency; actual downgrade classification is in
-        // subscription_history via HistoryEventType::Downgraded above.
+        // Placeholder; classification lives in subscription_history above.
         Ok(create_placeholder_transaction(
             payload.user_id,
             realm_id,
@@ -2344,12 +2162,8 @@ async fn handle_subscription_updated(
     }
 }
 
-/// Handle customer.subscription.paused / customer.subscription.resumed events
-///
-/// Lightweight handler that syncs status without upgrade/downgrade logic.
-/// Paused/resumed events typically lack `previous_attributes.items`, so using
-/// `handle_subscription_updated` would produce an empty `previous_entitlement_key`
-/// and trigger incorrect upgrade/downgrade logic.
+/// Paused/resumed lack `previous_attributes.items`, so running the
+/// upgrade/downgrade handler would misfire — sync status only.
 async fn handle_subscription_status_change(
     app_state: AppState,
     event: Value,
@@ -2392,7 +2206,7 @@ async fn handle_subscription_status_change(
         "Processing customer.subscription paused/resumed event"
     );
 
-    // Resolve entitlement_key via price-aware fallback chain
+    // Price-aware fallback chain
     let entitlement_key = if entitlement_key.is_empty() {
         resolve_stripe_entitlement_key(
             &app_state,
@@ -2439,9 +2253,7 @@ async fn handle_subscription_status_change(
     ))
 }
 
-/// Handle customer.subscription.deleted events
-///
-/// Finalizes cancellation after either immediate or end-of-period termination.
+/// Finalizes cancellation (immediate or end-of-period).
 async fn handle_subscription_deleted(
     app_state: AppState,
     event: Value,
@@ -2473,8 +2285,7 @@ async fn handle_subscription_deleted(
     let external_price_id = existing_subscription
         .as_ref()
         .and_then(|s| s.external_price_id.clone());
-    // Deleted is terminal, including a previously scheduled cancellation.
-    // cancel_at_period_end describes how it ended, not a pending action.
+    // Deleted is terminal, including an already-scheduled cancellation.
     let cancel_mode = CancelMode::ImmediateCancel;
     let status = SubscriptionStatus::Canceled;
 
@@ -2498,10 +2309,7 @@ async fn handle_subscription_deleted(
     )
     .await?;
 
-    // pre-grant ledger-row reclaim path is retired under the window quota
-    // model. Idempotent: no active entitlement / already-revoked ⟹ no-op.
-    // Route revocation through the subscription source. The synced
-    // subscription is non-null.
+    // Idempotent: no active entitlement / already-revoked → no-op.
     app_state
         .subscription_service
         .handle_subscription_cancel(
@@ -2530,9 +2338,7 @@ async fn handle_subscription_deleted(
     ))
 }
 
-/// Handle charge.refunded events
-///
-/// Revokes unused points based on refund type.
+/// Revokes points per refund type (topup vs subscription).
 async fn handle_charge_refunded(
     app_state: AppState,
     event: Value,
@@ -2558,24 +2364,14 @@ async fn handle_charge_refunded(
         "Processing refund - revoking points"
     );
 
-    // Resolve the subscription record up-front for both routing and the
-    // history event below. The bucket source-of-truth for a refund revocation
-    // is the bucket the original grant targeted:
-    //   - topup (one-time): captured payment rule snapshots
-    //   - subscription: source-derived distribution results
-    // Resolution order: the Herald metadata subscription id (programmatic
-    // refunds self-describe their target), then the charge's own
-    // `subscription` field — a Stripe Dashboard refund carries no Herald
-    // metadata, but every subscription-mode charge names its subscription.
+    // Resolve the subscription up-front (Herald metadata id first — programmatic
+    // refunds self-describe — then the charge's own subscription field, which
+    // Dashboard refunds rely on).
     let mut subscription = match payload.subscription_id {
         Some(subscription_id) => {
-            // The metadata id is Herald-written but NOT realm-signed: the
-            // webhook signature authenticates the event for THIS realm only,
-            // never the realm of the objects named in the payload. Resolve
-            // through the same realm predicate the external-id fallback
-            // applies, so a provider-signed event naming another realm's
-            // subscription is indistinguishable from an unknown id instead
-            // of reaching the cancel/history writes below.
+            // The metadata id is Herald-written but NOT realm-signed: apply the
+            // same realm predicate as the external-id fallback so a foreign
+            // realm's subscription reads as unknown.
             let resolved = app_state
                 .billing_repository
                 .find_subscription_by_id(subscription_id)
@@ -2605,13 +2401,9 @@ async fn handle_charge_refunded(
             .filter(|sub| sub.realm_id == realm_id);
     }
 
-    // Resolve the originating one-time payment_attempt snapshot. The charge
-    // id (ch_*) is NOT the stored provider reference — Herald stores the
-    // checkout session id (cs_*) up-front and rewrites it to the
-    // PaymentIntent id (pi_*) at fulfillment — so resolve through, in order:
-    // the attempt id copied onto the charge metadata, the charge's
-    // PaymentIntent, then the charge id itself (rows seeded under the legacy
-    // direct-charge reference).
+    // The charge id (ch_*) is not the stored provider_reference (cs_* at
+    // creation, rewritten to pi_* at fulfillment): resolve via charge metadata
+    // attempt id, then PaymentIntent, then the charge id (legacy rows).
     let mut topup_attempt: Option<PaymentAttempt> = None;
     let attempt_lookup_error = |e: CoreError| {
         tracing::error!(
@@ -2651,13 +2443,9 @@ async fn handle_charge_refunded(
         }
     }
 
-    // Route the refund. Explicit `refundType` charge metadata (programmatic
-    // refunds) keeps its authority; a Dashboard-initiated refund carries none
-    // and the historical default ("subscription") hard-errored because those
-    // charges also lack the Herald subscription metadata. Default instead to
-    // whichever side actually resolves: a subscription record → subscription
-    // cancellation; a resolvable one-time purchase attempt → topup clawback;
-    // neither → keep the honest loud failure in the subscription branch.
+    // Explicit refundType keeps authority; Dashboard refunds carry none, so
+    // default to whichever side resolves (subscription record → subscription,
+    // resolvable attempt → topup, neither → loud failure in the subscription branch).
     let route_topup = match payload.refund_type.as_deref() {
         Some("topup") => true,
         Some("subscription") => false,
@@ -2667,12 +2455,8 @@ async fn handle_charge_refunded(
             } else {
                 match topup_attempt.as_ref() {
                     None => false,
-                    // A failed mapping load must not fold into `false` — the
-                    // refund would be misrouted into the subscription branch
-                    // and 400 with "Cannot resolve bucket" while the actual
-                    // DB error goes unlogged (review 20260919, route_topup
-                    // finding). Fail loud like the attempt lookups above so
-                    // the provider retry / sweep re-runs it.
+                    // A failed mapping load must not fold into `false` (that would
+                    // misroute the refund); fail loud so the provider retry re-runs it.
                     Some(attempt) => app_state
                         .billing_repository
                         .find_entitlement_mapping_by_id(attempt.target_id)
@@ -2696,33 +2480,26 @@ async fn handle_charge_refunded(
     };
 
     if route_topup {
-        // Fail loud when the snapshot is missing or has no bucket.
         let attempt = topup_attempt.ok_or_else(|| {
             CoreError::BadRequest(format!(
                 "Cannot resolve bucket for refund: no payment_attempt for charge_id {}",
                 payload.charge_id
             ))
         })?;
-        // The lookups above are realm-free; a refund signed for this realm
-        // must not revoke against another realm's attempt.
+        // The lookups are realm-free; never revoke another realm's attempt.
         if attempt.realm_id != realm_id {
             return Err(CoreError::BadRequest(format!(
                 "Stripe refund realm mismatch for charge_id {}",
                 payload.charge_id
             )));
         }
-        // Revocation input is THIS event's refund (`refunds.data[0]`):
-        // its id is the persistent dedup unit and its amount the
-        // incremental share. `amount_refunded` is the cumulative provider
-        // figure — using it as the per-refund input double-revokes on
-        // every later partial refund of the same charge.
+        // Input is THIS event's refund: its id is the dedup unit and its amount
+        // the incremental share. The cumulative amount_refunded would
+        // double-revoke on every later partial refund.
         let refund = payload.refund.as_ref().ok_or_else(|| {
             CoreError::BadRequest("Missing refunds data in charge.refunded payload".to_string())
         })?;
-        // The gate denominator is the local attempt snapshot by design; a
-        // divergence from the provider's charge amount silently skews the
-        // full-refund gate (or 400s the refund cap forever) — surface it
-        // instead of failing silently.
+        // Full-refund gate uses the local snapshot; surface provider divergence.
         if let Some(charge_amount) = payload.charge_amount
             && charge_amount != attempt.amount
         {
@@ -2748,14 +2525,9 @@ async fn handle_charge_refunded(
             })
             .await?;
 
-        // Full-refund gate: a partial refund (any share, any count) keeps
-        // the payment-granted permanent roles; only a refund that brings
-        // the cumulative total to the original payment amount revokes
-        // them. A revoke failure propagates so the event stays unprocessed
-        // and the provider redelivery / retry sweep re-runs it; the whole
-        // handler is re-runnable (the payment_refunds dedup row above
-        // makes the points clawback a no-op, the role revoke is
-        // idempotent).
+        // Full-refund gate: only a refund reaching the original amount revokes
+        // payment-granted roles; partials keep them. Failures propagate — the
+        // handler is re-runnable (points dedup row, idempotent role revoke).
         if outcome.fully_refunded {
             revoke_payment_roles_for_attempt(
                 &app_state,
@@ -2764,8 +2536,7 @@ async fn handle_charge_refunded(
                 &attempt.id.to_string(),
             )
             .await?;
-            // A fully refunded topup has no subscription row — the event
-            // carries a null subscriptionId.
+            // Fully refunded topup has no subscription row → null subscriptionId.
             app_state
                 .webhook_outbound
                 .emit(vec![refunded_event(realm_id, payload.user_id, None)])
@@ -2785,10 +2556,7 @@ async fn handle_charge_refunded(
             "Topup refund - proportionally revoked topup credits"
         );
     } else {
-        // subscription's active quota entitlement by `source_id =
-        // `revoke_subscription_unused` ledger-row reclaim is retired under
-        // the window quota model. Route through the subscription source. Fail
-        // loud when no subscription could be resolved for the refund.
+        // Subscription refund: fail loud when nothing resolved.
         let subscription = subscription.as_ref().ok_or_else(|| {
             CoreError::BadRequest(format!(
                 "Cannot resolve bucket for subscription refund: no subscription for charge_id {}",
@@ -2849,24 +2617,16 @@ async fn handle_charge_refunded(
     ))
 }
 
-/// Handle invoice.payment_succeeded events
-///
-/// For subscription invoices: grants points on renewal.
-/// For one-time payment invoices (no subscription): delegates to
-/// `handle_stripe_invoice_event` for external invoice sync only, since there
-/// is no subscription to renew and points were already granted by
-/// `checkout.session.completed`.
+/// Subscription invoices: grant renewal points. One-time / subscription_create
+/// invoices: delegate to the sync handler (points already granted at checkout).
 async fn handle_invoice_payment_succeeded(
     app_state: AppState,
     event: Value,
     realm_id: &str,
     idempotency_key: &str,
 ) -> Result<PointsTransaction, CoreError> {
-    // One-time payment invoices have no subscription field, and initial
-    // fulfillment of a subscription belongs to Checkout / subscription
-    // creation. Delegate both to the generic invoice sync handler instead of
-    // attempting subscription renewal logic (which requires a renewal-scope
-    // invoice) or creating a second (renewal) purchase.
+    // Initial fulfillment belongs to Checkout / subscription creation; only
+    // renewal-scope invoices run the renewal logic here.
     let has_subscription = event["data"]["object"]["subscription"].as_str().is_some();
     if !has_subscription || event["data"]["object"]["billing_reason"] == "subscription_create" {
         info!(
@@ -2899,10 +2659,7 @@ async fn handle_invoice_payment_succeeded(
         .as_ref()
         .and_then(|s| s.external_price_id.clone());
 
-    // Resolve the price-level entitlement (projection key + strategy mapping).
-    // Always run the price-aware resolver so the strategy mapping is price-level
-    // (US-EM-008). The webhook price is the subscription's bound
-    // price (renewal of the same plan).
+    // Price-aware resolver (US-EM-008); the renewal price is the subscription's bound price.
     let resolved = resolve_stripe_entitlement(
         &app_state,
         realm_id,
@@ -2936,19 +2693,10 @@ async fn handle_invoice_payment_succeeded(
     )
     .await?;
 
-    // Normalize the provider billing period (P0). For the
-    // renewal grant the period is sourced from the Invoice object carried by
-    // the `invoice.payment_succeeded` event: a Stripe Invoice has NO top-level
-    // `current_period_*` (those are Subscription/SubscriptionItem fields) and
-    // exposes its line items under `lines.data`; each subscription line's
-    // `period.{start,end}` IS the subscription billing period being paid.
-    // When the period cannot be uniquely resolved we skip the renewal grant
-    // and emit a structured warning — never guess, never write a ledger with
-    // an invented period (P0).
+    // P0: renewal period sourced from the invoice's subscription lines; an
+    // unresolvable period skips the grant (never invent one).
     let normalized_period = normalize_stripe_invoice_period(&event["data"]["object"]);
     if let Some((period_start, period_end)) = normalized_period {
-        // Route grants through the subscription source. The synced
-        // subscription is non-null.
         app_state
             .subscription_service
             .handle_subscription_paid(
@@ -2984,12 +2732,9 @@ async fn handle_invoice_payment_succeeded(
         "Invoice payment succeeded - renewal ledger granted"
     );
 
-    // Record a renewal payment_attempt and backfill invoice attribution.
-    // Best-effort: a failure here must NOT block the credit grant that has already
-    // succeeded above — it is logged and the webhook transaction is replayed by the
-    // existing `payment_event` compensation framework.
-    // amount == 0 → skip (zero-yuan cycle: no actual charge, and `payment_attempts.amount`
-    // has CHECK(amount > 0)). The renewal ledger/period update above already happened.
+    // Renewal payment_attempt + invoice attribution: best-effort, must not block
+    // the already-granted credits (compensation replays). amount == 0 skips
+    // (zero-yuan cycle; payment_attempts.amount has CHECK(amount > 0)).
     let invoice_object = &event["data"]["object"];
     let renewal_amount = invoice_object["total"].as_i64().unwrap_or(0);
     let renewal_currency = invoice_object["currency"]
@@ -3022,10 +2767,8 @@ async fn handle_invoice_payment_succeeded(
                 })
                 .await?;
 
-            // Re-upsert the invoice with attribution. Reuses the FULL field
-            // construction (hosted_url/pdf_url/external_payload/external_order_id) via
-            // the shared helper so the ON CONFLICT branches do NOT regress fields
-            // written by the earlier `invoice.*` sync event.
+            // Full field construction so the ON CONFLICT COALESCE does not
+            // regress fields written by the earlier `invoice.*` sync.
             let external_data = build_stripe_invoice_external_data(
                 invoice_object,
                 realm_id,
@@ -3072,7 +2815,7 @@ async fn handle_invoice_payment_succeeded(
     ))
 }
 
-/// Buyer snapshot extracted from a provider payload.
+/// Buyer snapshot extracted from a Stripe object.
 struct StripeBuyerInfo {
     billing_name: Option<String>,
     billing_email: Option<String>,
@@ -3080,18 +2823,8 @@ struct StripeBuyerInfo {
     billing_address: Option<String>,
 }
 
-/// Extract buyer snapshot fields from a Stripe object.
-///
-/// Stripe surfaces buyer info differently across object types:
-/// - **Invoice** objects carry `customer_name` / `customer_email` /
-///   `customer_phone` / `customer_address` (the latter as a structured object).
-/// - **Checkout Session** objects carry `customer_details.{name,email,phone,address}`
-///   and a top-level `customer_email`.
-///
-/// We prefer the Invoice-level fields (richer, present on `invoice.*` events) and
-/// fall back to Checkout-Session `customer_details` so the helper works for both
-/// event shapes. The structured `customer_address` is flattened into a single
-/// comma-joined line to match the `billing_address TEXT` column.
+/// Buyer snapshot: prefer Invoice-level fields, fall back to Checkout Session
+/// `customer_details`; addresses flatten to one comma-joined line.
 fn extract_stripe_buyer(object: &Value) -> StripeBuyerInfo {
     let details = &object["customer_details"];
     let billing_name = object["customer_name"]
@@ -3137,20 +2870,10 @@ fn flatten_stripe_address(addr: &Value) -> Option<String> {
     }
 }
 
-/// Build the `ExternalInvoiceData` for a Stripe invoice upsert.
-///
-/// Shared by:
-/// - `handle_stripe_invoice_event` (invoice.created/finalized/paid/voided sync) — fills
-///   `subscription_id` when resolvable, `payment_attempt_id = None` (renewal attempt is
-///   created by `invoice.payment_succeeded`, not this path).
-/// - `handle_invoice_payment_succeeded` renewal re-upsert — fills both `subscription_id`
-///   and `payment_attempt_id` to backfill attribution on the same `external_invoice_id`.
-///
-/// Carrying the FULL field set (hosted_url / pdf_url / external_payload /
-/// external_order_id = payment_intent) on every call is intentional: the upsert's
-/// ON CONFLICT branches COALESCE these, so a re-upsert from the renewal path must NOT
-/// pass `None` for them, otherwise it would regress fields written by an earlier
-/// `invoice.*` sync event.
+/// `ExternalInvoiceData` for a Stripe invoice upsert, shared by the invoice.*
+/// sync (attempt = None) and the renewal re-upsert (attempt backfill). The FULL
+/// field set is intentional: the ON CONFLICT branches COALESCE, so passing None
+/// would regress fields written by an earlier `invoice.*` sync event.
 fn build_stripe_invoice_external_data(
     object: &Value,
     realm_id: &str,
@@ -3190,10 +2913,7 @@ fn build_stripe_invoice_external_data(
     })
 }
 
-/// Handle invoice.created / invoice.finalized / invoice.paid / invoice.voided events
-///
-/// Syncs Stripe invoice state to Herald external invoice via upsert.
-/// This is distinct from `invoice.payment_succeeded` which handles credit granting.
+/// Syncs Stripe invoice state to the external invoice table (no credit granting).
 async fn handle_stripe_invoice_event(
     app_state: AppState,
     event: Value,
@@ -3208,11 +2928,8 @@ async fn handle_stripe_invoice_event(
         .ok_or_else(|| CoreError::BadRequest("Missing Stripe invoice id".to_string()))?
         .to_string();
 
-    // Resolve account_id and local subscription_id: try subscription lookup first,
-    // then metadata userId for account_id. subscription_id stays None when the
-    // subscription cannot be resolved (e.g. invoice.created arriving before the
-    // subscription is synced); the renewal attribution is backfilled by
-    // `handle_invoice_payment_succeeded` instead.
+    // subscription_id stays None when unresolvable (e.g. invoice.created arriving
+    // early); the renewal path backfills attribution later.
     let stripe_subscription_id = object["subscription"].as_str();
     let mut account_id: Option<Uuid> = None;
     let mut subscription_id: Option<Uuid> = None;
@@ -3260,7 +2977,7 @@ async fn handle_stripe_invoice_event(
         &stripe_invoice_id,
         account_id,
         subscription_id,
-        // Renewal attempt is created by `invoice.payment_succeeded`, not this sync path.
+        // The renewal attempt is created by invoice.payment_succeeded, not here.
         None,
     )?;
 
@@ -3276,9 +2993,7 @@ async fn handle_stripe_invoice_event(
         "Stripe invoice event processed - external invoice upserted"
     );
 
-    // SubscriptionGrant used as placeholder type for non-subscription invoices too;
-    // the returned transaction has a random account_id and zero amount, so the type
-    // is semantically irrelevant — no SubscriptionGrant-specific side effects occur.
+    // Placeholder type is semantically irrelevant (random id, zero amount).
     Ok(create_placeholder_transaction(
         Uuid::now_v7(),
         realm_id,
@@ -3313,9 +3028,8 @@ async fn find_stripe_subscription_from_metadata(
             .await;
     }
 
-    // Fallback for dispute objects: their metadata is dispute-level, not the original
-    // charge/subscription metadata. Use payment_intent to trace back to the subscription
-    // via previously stored payment events (e.g. checkout.session.completed).
+    // Disputes carry dispute-level metadata; trace back via payment_intent
+    // through stored payment events.
     if let Some(payment_intent) = object["payment_intent"].as_str() {
         let stripe_subscription_id = app_state
             .billing_repository
@@ -3430,7 +3144,7 @@ async fn handle_charge_dispute_closed(
     let target_status = match dispute_status {
         "lost" => SubscriptionStatus::Canceled,
         "won" => SubscriptionStatus::Active,
-        // warning_closed, charge_refunded, etc. — log and stay in current state
+        // warning_closed, charge_refunded, etc. — stay in current state
         _ => {
             warn!(
                 realm_id = %realm_id,
@@ -3516,14 +3230,9 @@ async fn handle_invoice_payment_action_required(
     ))
 }
 
-/// Handle `credit_note.created` events.
-///
-/// When Stripe issues a credit note on an invoice, Herald mirrors it as a local
-/// Credit Note record and updates the parent invoice's `amount_refunded` /
-/// `amount_remaining`. Non-Stripe invoices are skipped (warn + placeholder).
-/// Missing local invoices are retried by returning an internal-server error so
-/// Stripe redelivers the event (the credit note must apply to the invoice once
-/// it syncs, otherwise it would be silently lost).
+/// Mirrors a Stripe credit note locally and updates the parent invoice's
+/// refund totals. Missing local invoices error (5xx → Stripe redelivers),
+/// else the credit note would be silently lost.
 async fn handle_credit_note_created(
     app_state: AppState,
     event: Value,
@@ -3533,10 +3242,7 @@ async fn handle_credit_note_created(
     let payload = parse_credit_note_created_payload(&event)?;
     let event_id = payload.event_id.as_str();
 
-    // Case 1: invoice not found for this Stripe invoice id — return a transient
-    // error so the webhook layer surfaces 5xx and Stripe redelivers. If we
-    // returned a placeholder OK here, the credit note would never be applied
-    // even after invoice.payment_succeeded syncs the parent invoice.
+    // Transient error → 5xx → Stripe redelivers (a placeholder OK would lose the note).
     let Some(invoice) = app_state
         .invoice_repository
         .find_by_external_invoice_id(realm_id, &payload.stripe_invoice_id)
@@ -3555,7 +3261,7 @@ async fn handle_credit_note_created(
         )));
     };
 
-    // Case 2: invoice belongs to a non-stripe provider — skip (warn + placeholder).
+    // Non-Stripe invoice — skip.
     if invoice.provider != InvoiceProvider::Stripe {
         warn!(
             realm_id = %realm_id,
@@ -3572,7 +3278,7 @@ async fn handle_credit_note_created(
         ));
     }
 
-    // Case 3: idempotency — this Stripe credit note id was already processed.
+    // Idempotency: already processed.
     if let Some(existing) = app_state
         .credit_note_repository
         .find_by_external_id(&payload.stripe_credit_note_id)
@@ -3593,9 +3299,8 @@ async fn handle_credit_note_created(
         ));
     }
 
-    // Case 4: normal create — verify currency matches the invoice before recording.
-    // A mismatch indicates a Stripe config issue; failing loud is safer than
-    // silently persisting a wrong-currency refund.
+    // Currency mismatch is a Stripe config issue; fail loud rather than
+    // persist a wrong-currency refund.
     if payload.currency.to_uppercase() != invoice.currency.to_uppercase() {
         warn!(
             realm_id = %realm_id,
@@ -3646,7 +3351,7 @@ async fn handle_credit_note_created(
     ))
 }
 
-/// Updates synchronize the memo; refund totals are owned by create/void.
+/// Updates sync the memo; refund totals are owned by create/void.
 async fn handle_credit_note_updated(
     app_state: AppState,
     event: Value,
@@ -3663,11 +3368,7 @@ async fn handle_credit_note_updated(
     Ok(result)
 }
 
-/// Handle `credit_note.voided` events.
-///
-/// When Stripe voids a credit note, Herald marks the corresponding local credit
-/// note as `voided` and reverses its amount on the parent invoice
-/// (`amount_refunded -= amount`, `amount_remaining += amount`).
+/// Void a local credit note and reverse its amount on the parent invoice.
 async fn handle_credit_note_voided(
     app_state: AppState,
     event: Value,
@@ -3701,11 +3402,8 @@ async fn handle_credit_note_voided(
             // Credit note exists and is active — void it now.
         }
         None => {
-            // The credit_note.created event has not arrived yet. Return a
-            // transient error so Stripe redelivers and the create-then-void
-            // sequence applies in order. The invoice lookup is only needed in
-            // this branch (for the diagnostic log) — avoid the SELECT on the
-            // hot path where the credit note already exists.
+            // created hasn't arrived: transient error → Stripe redelivers, so
+            // create-then-void applies in order. (Invoice lookup is diagnostic only.)
             let invoice_present = app_state
                 .invoice_repository
                 .find_by_external_invoice_id(realm_id, &payload.stripe_invoice_id)
@@ -3769,10 +3467,7 @@ async fn handle_credit_note_voided(
     operation_id = "stripe_webhook_handler"
 )]
 #[tracing::instrument(
-    // Governance: `body` is the raw provider payload
-    // (Stripe event bodies may carry PII / customer data); `headers` carries
-    // the `stripe-signature` header; `realm_id` is conservatively skipped.
-    // Only the low-cardinality route template is recorded.
+    // body carries provider PII / customer data; headers carry the signature.
     skip(app_state, realm_id, headers, body),
     fields(http.route = "/api/billing/webhook")
 )]
@@ -3782,13 +3477,8 @@ pub async fn handle_stripe_webhook(
     headers: HeaderMap,
     body: String,
 ) -> Result<StatusCode, CoreError> {
-    // Verify the signature BEFORE parsing the body: the parse must not run
-    // on attacker-controlled bytes (depth-limit bypass class, serde_json
-    // RUSTSEC-2026-0650) — an unauthenticated request only reaches the
-    // parser once the HMAC over the raw body has verified.
-
-    // Note: realm_id is now extracted from URL path parameter, not from metadata
-
+    // Verify the signature BEFORE parsing: the parser must never see
+    // unauthenticated bytes (serde_json RUSTSEC-2026-0650 class).
     let signature = headers
         .get("stripe-signature")
         .and_then(|h| h.to_str().ok())
@@ -3856,7 +3546,7 @@ pub async fn handle_stripe_webhook(
         created_at: chrono::Utc::now(),
     };
 
-    // Check for existing payment event (idempotency check)
+    // Idempotency check
     let existing_event = app_state
         .billing_repository
         .find_payment_event_by_external_id(&realm_id, &event_id, "stripe")
@@ -3873,7 +3563,7 @@ pub async fn handle_stripe_webhook(
             return Ok(StatusCode::OK);
         }
         Some(existing) => {
-            // Previous attempt failed (processed=false): retry by reusing this row
+            // Prior attempt failed: retry by reusing this row
             info!(
                 realm_id = %realm_id,
                 event_id = %event_id,
@@ -3883,7 +3573,7 @@ pub async fn handle_stripe_webhook(
             existing
         }
         None => {
-            // Save new payment event (handle race condition from concurrent webhooks)
+            // Save new payment event (concurrent-webhook race handled below)
             match app_state
                 .billing_repository
                 .create_payment_event(new_payment_event)
@@ -3893,7 +3583,7 @@ pub async fn handle_stripe_webhook(
                 Err(CoreError::DatabaseError(msg))
                     if msg.contains("unique constraint") || msg.contains("duplicate key") =>
                 {
-                    // Concurrent webhook with same event_id already inserted - other worker is handling it
+                    // Concurrent webhook with same event_id — other worker owns it
                     info!(
                         realm_id = %realm_id,
                         event_id = %event_id,
@@ -4003,7 +3693,7 @@ async fn process_stripe_event_with_retries(
         match result {
             Ok(transaction) => return Ok(transaction),
             Err(e) if attempt < MAX_ATTEMPTS => {
-                // Only retry transient errors (database, internal, network), not permanent ones
+                // Only transient errors retry; permanent ones return immediately
                 let is_transient = matches!(
                     &e,
                     CoreError::DatabaseError(_)
@@ -4175,13 +3865,8 @@ async fn process_stripe_event_once(
     }
 }
 
-/// Reprocess a single Stripe event that Herald missed (compensation path).
-///
-/// Unlike the normal webhook flow, this:
-/// - Skips Redis idempotency checks entirely
-/// - Skips signature verification (event comes from Stripe Events API, not webhook)
-/// - Uses DB `payment_event` for idempotency only
-/// - Reuses the same match routing from `process_stripe_event_once`
+/// Compensation path: no Redis idempotency, no signature verification (Events
+/// API source), DB payment_event idempotency only, same event routing.
 pub(crate) async fn reprocess_stripe_event(
     app_state: AppState,
     realm_id: &str,
@@ -4206,7 +3891,6 @@ pub(crate) async fn reprocess_stripe_event(
             );
             return Ok(());
         }
-        // Exists but not processed: previous attempt failed — retry by reusing this row
         info!(
             realm_id = %realm_id,
             event_id = %event_id,
@@ -4249,7 +3933,7 @@ pub(crate) async fn reprocess_stripe_event(
         }
     };
 
-    // Synthetic idempotency key (not used for Redis, only passed to handlers)
+    // Synthetic key (not used for Redis, only passed to handlers)
     let idempotency_key = format!("compensation_stripe_{}", event_id);
 
     let result = process_stripe_event_once(
@@ -4287,12 +3971,8 @@ pub(crate) async fn reprocess_stripe_event(
             Ok(())
         }
         Err(e) => {
-            // Compensation payloads built from the REST sweep lack webhook
-            // metadata; events that never came from a Herald webhook (e.g. a
-            // non-Herald checkout on a shared account) fail strict parsing
-            // with "Missing or invalid <field>" BadRequest. Retrying can
-            // never succeed, so tombstone like the missing-record case below
-            // (same skip contract as the Creem reprocess side).
+            // REST-sweep payloads lack webhook metadata; non-Herald events fail
+            // strict parsing forever — tombstone (same skip contract as Creem).
             if let CoreError::BadRequest(ref msg) = e
                 && msg.contains("Missing or invalid")
             {
@@ -4318,14 +3998,9 @@ pub(crate) async fn reprocess_stripe_event(
                 }
                 return Ok(());
             }
-            // Permanent-for-this-realm rejections: with multiple realms sharing
-            // one Stripe account, every realm's sweep fetches the other realms'
-            // events. NotFound = the referenced attempt/mapping exists in no
-            // realm (deleted by data cleanup); Forbidden = a realm-ownership
-            // guard (the attempt exists but belongs to another realm). Neither
-            // can ever succeed on retry, so tombstone the payment_event row
-            // instead of failing it on every sweep forever. Same
-            // graceful-tombstone contract as the Creem reprocess side.
+            // Multiple realms sharing one Stripe account: every realm's sweep
+            // fetches the others' events. NotFound/Forbidden can never succeed
+            // on retry — tombstone instead of failing every sweep forever.
             if matches!(e, CoreError::NotFound | CoreError::Forbidden(_)) {
                 info!(
                     realm_id = %realm_id,
@@ -4360,11 +4035,9 @@ pub(crate) async fn reprocess_stripe_event(
     }
 }
 
-/// Strategy for handling points issuance when an async payment method is used
-/// (SEPA, ACH, BECS, Bacs) and `payment_status` is `unpaid` at checkout completion.
-///
-/// - `Conservative` (default): wait for `async_payment_succeeded` before issuing points.
-/// - `Eager`: issue points immediately on `checkout.session.completed`; reclaim on failure.
+/// Points issuance strategy for async payment methods (SEPA, ACH, …) that are
+/// `unpaid` at checkout completion: Conservative waits for
+/// async_payment_succeeded; Eager grants immediately and reclaims on failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsyncPointsStrategy {
     Conservative,
@@ -4380,9 +4053,7 @@ impl From<&str> for AsyncPointsStrategy {
     }
 }
 
-/// Read the `async_points_strategy` config value for a given realm.
-///
-/// Returns `Conservative` when no config row exists or the value is not `"eager"`.
+/// `async_points_strategy` config; Conservative unless the row reads "eager".
 pub async fn read_async_points_strategy(state: &AppState, realm_id: &str) -> AsyncPointsStrategy {
     let result = state
         .realm_config_repository
@@ -4414,14 +4085,8 @@ pub async fn read_async_points_strategy(state: &AppState, realm_id: &str) -> Asy
 mod tests {
     use super::*;
 
-    /// Stripe fires `customer.subscription.created` for checkout-initiated
-    /// subscriptions while the subscription is still `incomplete`, and in that
-    /// state `current_period_end` is not set (Stripe populates it only after the
-    /// first invoice is paid). If the parser treats it as required, the handler
-    /// returns BadRequest (non-transient) BEFORE `handle_subscription_paid` runs,
-    /// so `grantOnSubscribe` / `pointsPerPeriod` credits are never granted.
-    /// This test guards the regression: a payload without current_period_end
-    /// must parse successfully with `current_period_end == None`.
+    /// `current_period_end` is absent while a checkout-initiated subscription is
+    /// still `incomplete`; requiring it would 400 before credits are granted.
     #[test]
     fn parse_subscription_created_accepts_missing_current_period_end() {
         let event: Value = serde_json::json!({
@@ -4460,8 +4125,7 @@ mod tests {
         assert_eq!(payload.status, SubscriptionStatus::Incomplete);
     }
 
-    /// Sanity check: when Stripe DOES include current_period_end, it must still
-    /// be parsed (so renewal/cancel flows keep their real period end).
+    /// A present current_period_end must still parse.
     #[test]
     fn parse_subscription_created_uses_current_period_end_when_present() {
         let event: Value = serde_json::json!({
@@ -4500,17 +4164,9 @@ mod tests {
         assert_eq!(end.timestamp(), 1_800_000_000);
     }
 
-    // The period normalizer is the P0 prerequisite for subscription chained
-    // pre-grant: when it cannot uniquely resolve the points entitlement's
-    // billing period, the webhook handler must skip the grant and emit a
-    // structured warning rather than guess from event time.
-    // These four quadrants pin the contract:
-    //   Q1 top-level (pre-basil API)         → Some
-    //   Q2 item-level single item (basil+)   → Some
-    //   Q3 multi-item disagreeing periods    → None  (cannot uniquely map)
-    //   Q4 both top-level and item-level absent → None
-    // Plus: multi-item unanimous period → Some (entitlement item is ambiguous
-    // but the period is not, so the period itself is uniquely resolvable).
+    // P0 period-normalizer contract: unresolvable → skip the grant, never guess.
+    // Quadrants: top-level → Some; single item → Some; multi-item disagreeing →
+    // None; all absent → None; multi-item unanimous → Some.
 
     fn ts(value: i64) -> DateTime<Utc> {
         DateTime::<Utc>::from_timestamp(value, 0).unwrap()
@@ -4518,7 +4174,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_period_top_level_fields_resolved() {
-        // Pre-basil API: period lives at the subscription top level.
         let sub = serde_json::json!({
             "id": "sub_1",
             "current_period_start": 1_700_000_000,
@@ -4531,8 +4186,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_period_item_level_single_item_resolved() {
-        // 2025-03-31.basil: period lives on the subscription item. Top-level
-        // fields are absent.
         let sub = serde_json::json!({
             "id": "sub_1",
             "items": {
@@ -4552,9 +4205,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_period_multi_item_disagreeing_periods_is_none() {
-        // Two items with DIFFERENT billing periods. Without the entitlement
-        // mapping in hand the normalizer cannot uniquely identify which item
-        // owns the points entitlement → P0: return None, do not guess.
         let sub = serde_json::json!({
             "id": "sub_1",
             "items": {
@@ -4580,8 +4230,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_period_both_levels_absent_is_none() {
-        // No period fields anywhere. Must return None — the caller skips the
-        // grant and awaits compensation (P0: never guess from event time).
         let sub = serde_json::json!({
             "id": "sub_1",
             "items": { "data": [ { "id": "si_1" } ] }
@@ -4594,8 +4242,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_period_multi_item_unanimous_resolved() {
-        // Multiple items that AGREE on the period: the period is uniquely
-        // resolvable even though the entitlement item is ambiguous.
         let sub = serde_json::json!({
             "id": "sub_1",
             "items": {
@@ -4620,8 +4266,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_period_top_level_takes_precedence_when_items_have_no_period() {
-        // Items legitimately without period fields (e.g. one-time add-ons)
-        // must not block top-level resolution on older API versions.
         let sub = serde_json::json!({
             "id": "sub_1",
             "current_period_start": 1_700_000_000,
@@ -4643,23 +4287,12 @@ mod tests {
         assert!(normalize_stripe_period(&sub).is_none());
     }
 
-    // The invoice resolver is what unblocks Stripe `invoice.payment_succeeded`
-    // renewal grants. A Stripe Invoice has NO top-level `current_period_*`
-    // (those are Subscription fields) and uses `lines.data` (NOT `items.data`);
-    // each subscription line's `period.{start,end}` IS the subscription
-    // billing period being paid. These quadrants pin the invoice counterpart
-    // of the P0 contract, mirroring the `normalize_stripe_period_*` tests:
-    //   (1) single-line period resolved                → Some
-    //   (2) multi-line unanimous period resolved       → Some
-    //   (3) multi-line disagreeing periods             → None (cannot uniquely map)
-    //   (4) line with no period (add-on) skipped       → Some via the other line
-    //   (5) all lines lacking period                   → None
-    //   (6) inverted window on a carrying line         → None
+    // Invoice-side P0 contract (mirrors the subscription tests): single line →
+    // Some; unanimous → Some; disagreeing → None; add-on lines skipped; all
+    // absent/malformed → None.
 
     #[test]
     fn normalize_stripe_invoice_period_single_line_resolved() {
-        // A renewal invoice with a single subscription line: that line's
-        // `period` IS the subscription period being paid.
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4684,9 +4317,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_multi_line_unanimous_resolved() {
-        // Two subscription lines that AGREE on the period (e.g. base plan +
-        // metered add-on billed in the same window): the period is uniquely
-        // resolvable even though the entitlement line is ambiguous.
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4718,10 +4348,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_multi_line_disagreeing_is_none() {
-        // Two subscription lines with DIFFERENT periods (e.g. a proration line
-        // whose window does not match the base subscription window). Without
-        // the entitlement mapping in hand we cannot uniquely identify which
-        // line owns the points entitlement → P0: return None, do not guess.
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4753,10 +4379,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_skips_line_without_period() {
-        // A line legitimately without a `period` (e.g. a one-time add-on line
-        // Stripe may emit without a period) must be skipped, and resolution
-        // must still succeed via the subscription line that DOES carry a
-        // period.
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4772,7 +4394,6 @@ mod tests {
                     },
                     {
                         "id": "il_2"
-                        // no `period` — one-time add-on style line
                     }
                 ]
             }
@@ -4785,8 +4406,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_no_line_with_period_is_none() {
-        // No line carries a `period` field. Must return None — the caller skips
-        // the renewal grant and awaits compensation (P0: never guess).
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4801,9 +4420,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_inverted_window_is_none() {
-        // A carrying line with `start >= end` is a malformed period — reject
-        // as unresolvable (P0). Mirrors the subscription-side inverted
-        // window guard.
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4825,12 +4441,7 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_skips_malformed_sibling_line() {
-        // A renewal invoice carrying (a) a valid subscription line and (b) a
-        // sibling proration/credit line whose `period.start` is null. The
-        // malformed sibling must NOT doom the whole resolution — the valid
-        // subscription line still resolves the period. (Earlier behavior
-        // short-circuited the whole function to None on the null start,
-        // skipping a renewal grant the user paid for.)
+        // A malformed proration sibling must not doom the valid subscription line.
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",
@@ -4862,9 +4473,6 @@ mod tests {
 
     #[test]
     fn normalize_stripe_invoice_period_all_lines_malformed_is_none() {
-        // Every carrying line is malformed (null end / inverted window) — no
-        // line resolves, so the whole function returns None (P0 still
-        // holds when nothing resolves).
         let invoice = serde_json::json!({
             "id": "in_1",
             "object": "invoice",

@@ -1,19 +1,12 @@
-// Purchase fulfillment ports
-
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::common::entities::app_errors::CoreError;
 use crate::payment_attempt::PaymentAttempt;
 
-/// Result of a fulfillment operation.
-///
-/// `point_grants` is the multi-wallet grant set produced by the distribution
-/// rule executor: zero to many grants, one per matched rule. Each entry carries
-/// the rule id, the target bucket, the concrete result id (ledger / quota
-/// entitlement / schedule), and the credit type. Quota grants report `points =
-/// None` (their value is a rolling window, surfaced separately); an attempt
-/// that matched no rules reports an empty array.
+/// `point_grants`: zero to many grants from the distribution rule executor, one per matched rule
+/// (rule id, bucket, concrete `result_id`, credit type). Quota grants carry `points = None`; no
+/// matched rules = empty array.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FulfillmentResult {
     pub fulfillment_type: FulfillmentType,
@@ -22,7 +15,6 @@ pub struct FulfillmentResult {
     pub granted_at: DateTime<Utc>,
 }
 
-/// Type of fulfillment
 #[derive(Clone, Debug, PartialEq)]
 pub enum FulfillmentType {
     SubscriptionCreated,
@@ -30,10 +22,6 @@ pub enum FulfillmentType {
     PointsGranted,
 }
 
-/// One grant within a fulfillment's `point_grants` set. The `result_id` is the
-/// concrete persisted artifact of the rule (a credit ledger id for fixed, a
-/// quota entitlement id for quota, or a grant schedule id for free-periodic
-/// fixed). `points` is `None` for quota grants and `Some(amount)` for fixed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PointsGrant {
     pub rule_id: Uuid,
@@ -44,10 +32,8 @@ pub struct PointsGrant {
     pub description: String,
 }
 
-/// Service for fulfilling payment attempts
 #[allow(async_fn_in_trait)]
 pub trait FulfillmentService: Send + Sync {
-    /// Fulfill a subscription purchase
     async fn fulfill_subscription_purchase(
         &self,
         attempt: &PaymentAttempt,
@@ -61,8 +47,8 @@ pub trait FulfillmentService: Send + Sync {
         provider_transaction_id: String,
     ) -> Result<FulfillmentResult, CoreError>;
 
-    /// (`current_period_end = now + mapping.service_duration_days`) that does
-    /// not auto-renew. Idempotent on `external_subscription_id`.
+    /// Non-renewing: `current_period_end = now + service_duration_days`. Idempotent on
+    /// `external_subscription_id`.
     async fn fulfill_non_renewing_purchase(
         &self,
         attempt: &PaymentAttempt,

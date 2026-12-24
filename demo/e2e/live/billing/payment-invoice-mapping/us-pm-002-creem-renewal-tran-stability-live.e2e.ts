@@ -1,92 +1,10 @@
-/**
- * Live Creem Renewal tran_ Stability Smoke Test
- *
- * Related User Stories: US-PM-001, US-PM-002
- * Coverage: partial live smoke; verifies that a Creem renewal invoice row carries
- *   a non-empty `last_transaction_id` (tran_) as its external_invoice_id, and that
- *   a renewal payment attempt exists with provider_reference
- *   `creem_renewal:{ext_sub_id}:{tran_}`. This is the production-readiness layer
- *   for design §7 P1 risk (tran_ stability not yet verified on real Creem traffic)
- *   and docs/user-stories/billing/payment-invoice-mapping.md (tech-research §5.5, working layer).
- *   Does NOT count as full user-story coverage for US-PM-001/002.
- *
- *   IMPORTANT: Creem test mode does NOT expose a documented, scriptable
- *   "trigger renewal" / "trigger retry" API. This test therefore cannot
- *   deterministically drive a renewal tran_ end-to-end from inside the test
- *   process. See the degradation note in "Not Covered" and the operator runbook
- *   in "Manual Step". The test waits for a real Creem renewal tran_ to appear
- *   (driven by the Creem billing cycle, OR by an operator action in the Creem
- *   Dashboard that advances the subscription), then asserts on it.
- *
- * Not Covered:
- *   - Stripe renewal tran_ stability (the simulated branch is covered in
- *     demo/e2e/billing/payment-invoice-mapping/ DE-D02 scenarios).
- *   - Full US-PM-001/002 user-story matrix (price-granularity mapping editor,
- *     period-pane purchase, multi-price checkout).
- *   - Frontend polling states on the renewal invoice list.
- *   - Webhook compensation / dead-letter / replay-on-500 matrix.
- *   - Idempotency matrix (duplicate-event, same-tran-different-event,
- *     tran_-collision) — those are deterministic and belong in simulated tests.
- *   - Deterministic re-delivery of the SAME Creem renewal event across retries
- *     (Creem does not expose a "redeliver last transaction" knob in test mode;
- *     if Creem itself re-delivers, the backend's provider_reference idempotency
- *     is the safety net, but we cannot drive the re-delivery here).
- *   - Cross-retry stability assertion (same tran_ on retry) is therefore NOT
- *     asserted live; it is asserted in DE-D02 simulated scenarios instead.
- *
- * Live Dependency:
- *   - Real Creem test credentials: CREEM_API_KEY, CREEM_WEBHOOK_SECRET,
- *     CREEM_PRODUCT_ID set in demo/.env.demo (fail loud via requireCreemPayment()).
- *   - Public webhook callback: backend/config.demo.toml [frontend].url MUST
- *     point to a publicly reachable address (ngrok) so Creem can deliver the
- *     real subscription.paid renewal webhook. Without this the renewal invoice
- *     row is never written and this test will time out.
- *   - Creem Dashboard webhook endpoint configured to
- *     https://{public-host}/api/third/pay/{realmId}/creem/webhooks with the
- *     subscription.* event set.
- *
- * Manual Step: yes
- *   - Operator must ensure the Creem subscription under test actually produces
- *     a renewal cycle during the test window. Two accepted paths:
- *       (a) Let the natural Creem billing cycle fire (test-mode cycle length is
- *           governed by the product's billing interval — typically daily for
- *           test products).
- *       (b) Use the Creem Dashboard's subscription controls (if available) to
- *           advance / trigger the next billing cycle for the test subscription.
- *   - Operator must confirm in the Creem Dashboard that a renewal
- *     subscription.paid event with a non-empty last_transaction_id (tran_) was
- *     delivered to the public webhook endpoint before the test's poll window
- *     expires.
- *   - This test does NOT re-deliver events itself; it relies on real Creem.
- *
- * Run Command:
- *   cd demo
- *   npx playwright test e2e/live/billing/payment-invoice-mapping/us-pm-002-creem-renewal-tran-stability-live.e2e.ts --project=demo-fast --headed
- *
- * Skip/Fail Policy:
- *   - Fails loud when required Creem credentials are absent
- *     (requireCreemPayment() throws in beforeEach).
- *   - Fails (timeout) when no renewal tran_ invoice appears within the poll
- *     window — this is the production-readiness signal: if no renewal invoice
- *     is written, the tran_ stability contract cannot be verified.
- *
- * Prerequisites:
- *   - CREEM_API_KEY, CREEM_WEBHOOK_SECRET, CREEM_PRODUCT_ID set in demo/.env.demo
- *   - Demo seed data loaded (admin realm, admin@cas.com user)
- *   - Public webhook callback reachable (ngrok) and registered in Creem Dashboard
- *   - backend/config.demo.toml [frontend].url pointing at the public host
- *
- * Fixed test identifiers:
- *   - Entitlement Key: herald-live-creem-renewal-entitlement
- *
- * Design references:
- *   - Design §7 (P1 risk: last_transaction_id production stability unverified)
- *   - Design §6.2 (Creem test mode renewal + retry)
- *   - Tech research §5.5 (working layer; story: docs/user-stories/billing/payment-invoice-mapping.md)
- *   - Backend renewal write path: backend/api-billing/src/webhook_handlers.rs:1203-1331
- *     (provider_reference = creem_renewal:{ext_sub_id}:{last_transaction_id};
- *      external_invoice_id = last_transaction_id)
- */
+// US-PM-002 live: a Creem renewal invoice carries a non-empty last_transaction_id (tran_) as
+// external_invoice_id, and a renewal attempt exists with provider_reference
+// creem_renewal:{ext_sub_id}:{tran_} (design §7 P1 production-readiness check). Creem test mode
+// exposes no scriptable renewal trigger — the test waits for a real renewal tran_ to appear
+// (billing cycle or operator Dashboard action; raise CREEM_RENEWAL_POLL_MS for long cycles).
+// Requires real credentials + a public ngrok webhook URL; fails loud when credentials absent,
+// times out when no renewal invoice lands (that IS the production-readiness signal).
 
 import { type Page } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
@@ -99,14 +17,9 @@ const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const REALM_ID = 'admin'
 const ENTITLEMENT_KEY = 'herald-live-creem-renewal-entitlement'
 
-/**
- * How long to wait for a real Creem renewal tran_ to land. Creem test-mode
- * renewal cadence depends on the product's billing interval; we poll
- * conservatively. Operator may raise via env override for long-cycle products.
- */
+// Operator may raise via env override for long-cycle products
 const RENEWAL_POLL_TIMEOUT_MS = Number(process.env.CREEM_RENEWAL_POLL_MS ?? 180_000)
 
-// Invoice / attempt typing (camelCase as serialized by the backend)
 
 interface CreemInvoice {
   id: string
@@ -132,7 +45,6 @@ interface PaymentAttempt {
   [key: string]: unknown
 }
 
-// Setup helpers (mirror us-pa-001-creem-checkout-live.e2e.ts conventions)
 
 /** Find or create a client app and return its UUID. */
 async function ensureClientApp(
@@ -160,11 +72,7 @@ async function ensureClientApp(
   return created.id
 }
 
-/**
- * Snapshot existing Creem invoice external ids so the renewal assertion can
- * only be satisfied by a NEW invoice written during this run's renewal window
- * (prevents a stale first-checkout invoice from satisfying the tran_ check).
- */
+// Snapshot so the renewal assertion only accepts a NEW invoice from this run's renewal window
 async function snapshotCreemInvoiceExternalIds(page: Page): Promise<Set<string>> {
   const ids = new Set<string>()
   const resp = await page.request.get(
@@ -210,7 +118,6 @@ async function waitForNewCreemInvoice(
       const body = await resp.json()
       const items = body.data ?? body.items ?? body
       if (Array.isArray(items)) {
-        // API returns newest-first (ORDER BY created_at DESC).
         const fresh = items.find((inv: any) => {
           const provider = inv.provider ?? inv.paymentProvider
           const externalId = inv.externalInvoiceId
@@ -253,16 +160,8 @@ async function listCreemPaymentAttempts(page: Page): Promise<PaymentAttempt[]> {
   })
 }
 
-/**
- * Look up the renewal payment attempt whose provider_reference matches
- * `creem_renewal:{ext_sub_id}:{tran_}` for the given external_invoice_id.
- *
- * The backend derives provider_reference from the event's ext_sub_id and
- * last_transaction_id (webhook_handlers.rs:1219-1231). The external_invoice_id
- * stored on the invoice IS the last_transaction_id, so we can reconstruct the
- * expected provider_reference as `creem_renewal:*:{externalInvoiceId}` and
- * match by suffix.
- */
+// external_invoice_id IS the last_transaction_id, so provider_reference can be reconstructed
+// as creem_renewal:*:{externalInvoiceId} and matched by suffix
 async function findRenewalAttemptForInvoice(
   page: Page,
   invoice: CreemInvoice,
@@ -274,18 +173,14 @@ async function findRenewalAttemptForInvoice(
     const ref = a.providerReference
     if (!ref) return false
     if (!ref.startsWith('creem_renewal:')) return false
-    // Suffix match on :{tran}. Using suffix (not equality) because the
-    // ext_sub_id segment is not knowable from the invoice row alone.
     return ref.endsWith(`:${tran}`)
   })
 }
 
-// Tests
 
 test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal tran_ stability', () => {
 
   test.beforeEach(async ({ page, demoLogger }, testInfo) => {
-    // Fail loud on missing real credentials — this is a live integration smoke.
     requireCreemPayment()
 
     demoLogger.testCode.log(`[${testInfo.title}] verifying demo environment`)
@@ -296,15 +191,12 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
 
     await loginAsAdmin(page, { realmId: REALM_ID })
 
-    // Seed real Creem credentials into the admin realm.
     await seedCreemConfig(page.request, REALM_ID, {
       apiKey: secrets.creem.apiKey!,
       webhookSecret: secrets.creem.webhookSecret!,
     })
     demoLogger.testCode.log('[Live] ✓ Creem config seeded + admin login')
 
-    // Cleanup stale entitlement mappings from previous runs so the mapping is
-    // deterministically configured for THIS run.
     try {
       const mappingsResp = await page.request.get(
         `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings`,
@@ -335,7 +227,6 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
   })
 
   test.afterEach(async ({ page, demoLogger }) => {
-    // Mirror the reference live Creem test's config cleanup pattern.
     try {
       for (const key of ['api_key', 'webhook_secret']) {
         const resp = await page.request.delete(
@@ -359,7 +250,6 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
     let mappingId: string
 
     await test.step('Given a Creem entitlement mapping is configured for renewal', async () => {
-      // Sync provider products to ensure the real Creem product is present.
       const syncResp = await page.request.post(
         `${BASE_URL}/api/bill/${REALM_ID}/entitlement-mappings/sync`,
         { data: { paymentProvider: 'creem' } },
@@ -399,19 +289,12 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
       console.log(`[setup] clientAppId=${clientAppId} mappingId=${mappingId}`)
     })
 
-    // Snapshot baseline AFTER first-checkout so the renewal assertion can only
-    // be satisfied by a genuine NEW renewal invoice. We snapshot here (before
-    // any checkout) to also exclude first-checkout invoices from prior runs.
     const invoiceBaseline = await snapshotCreemInvoiceExternalIds(page)
     demoLogger.testCode.log(`[Live] baseline creem invoices: ${invoiceBaseline.size}`)
 
     await test.step('When a Creem subscription is created via real checkout OR an existing subscription is reused', async () => {
-      // This live test assumes an active Creem subscription exists for the
-      // admin realm (created in a prior run, OR created by this step). We do
-      // NOT drive the full hosted checkout here because:
-      //   1. The hosted checkout flow is already smoke-covered by
-      //      us-pa-001-creem-checkout-live.e2e.ts.
-      //   2. This test's purpose is the RENEWAL tran_, not checkout.
+      // Assumes an active Creem subscription exists (prior run or created by this step); the
+      // hosted checkout flow is already covered by us-pa-001-creem-checkout-live.
       const subResp = await page.request.get(`${BASE_URL}/api/bill/my/subscriptions?pageSize=100`)
       expect(subResp.ok()).toBeTruthy()
       const sub = (await subResp.json()).items.find(
@@ -423,8 +306,6 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
             `key=${sub.entitlementKey ?? '<none>'}`,
         )
       } else {
-        // No active subscription. Surface clearly — without an active sub,
-        // Creem will never fire a renewal event for this user.
         console.warn(
           '[live] No active subscription found for this user. ' +
             'Create one first (run us-pa-001-creem-checkout-live.e2e.ts), then ' +
@@ -436,9 +317,6 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
     let renewalInvoice: CreemInvoice
 
     await test.step('Then a NEW Creem renewal invoice appears with a non-empty tran_ external_invoice_id', async () => {
-      // The renewal invoice is written by the backend's renewal branch
-      // (webhook_handlers.rs:1203-1331) when Creem delivers a real
-      // subscription.paid renewal event carrying last_transaction_id.
       renewalInvoice = await waitForNewCreemInvoice(page, invoiceBaseline)
       demoLogger.testCode.log(
         `[Live] new renewal invoice id=${renewalInvoice.id} ` +
@@ -446,10 +324,8 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
           `status=${renewalInvoice.status} total=${renewalInvoice.total}`,
       )
 
-      // tran_ stability contract (design §7 P1): the renewal invoice MUST carry
-      // a non-empty external_invoice_id (the last_transaction_id). We do NOT
-      // hardcode the tran_ prefix format — Creem owns that — but its presence
-      // and its use as the idempotency anchor is the load-bearing assertion.
+      // tran_ stability contract (design §7 P1): presence of a non-empty external_invoice_id
+      // (the last_transaction_id) as the idempotency anchor is the load-bearing assertion
       expect(
         renewalInvoice.externalInvoiceId,
         'Renewal invoice must have a non-empty external_invoice_id (Creem last_transaction_id / tran_)',
@@ -471,7 +347,6 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
       console.log(`[renewal] invoice detail: ${JSON.stringify(detail)}`)
       expect(detail.provider).toBe('creem')
       expect(detail.externalInvoiceId).toBeTruthy()
-      // Renewal invoices are written as Paid (webhook_handlers.rs:1306 InvoiceStatus::Paid).
       expect(detail.status, 'Renewal invoice must be paid').toBe('paid')
     })
 
@@ -495,8 +370,6 @@ test.describe('[Live][Billing Payment Invoice Mapping] US-PM-002: Creem renewal 
         'provider_reference must end with the tran_ (last_transaction_id) of the renewal invoice',
       ).toBeTruthy()
 
-      // The backend writes the renewal attempt as Succeeded via
-      // record_subscription_renewal_attempt (webhook_handlers.rs:1239).
       const status = (attempt!.status ?? '').toLowerCase()
       expect(
         status === 'succeeded' || status === 'success',

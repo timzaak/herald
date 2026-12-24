@@ -1,14 +1,5 @@
-//! Pure-Rust ES256 (P-256) WebAuthn authenticator for E2E tests.
-//!
-//! Replaces `webauthn-authenticator-rs::SoftToken`, which pulled openssl
-//! in transitively via `webauthn-rs-core`. This simulator produces real
-//! attestation objects and assertion signatures the same way a platform
-//! authenticator (Touch ID / Windows Hello) does, so the full server-side
-//! verification path in `passkey-auth` is exercised.
-//!
-//! ES256 is chosen over Ed25519 because it is the dominant passkey
-//! algorithm — every platform authenticator implements COSE alg -7
-//! (ECDSA with SHA-256 over P-256), so this mirrors production traffic.
+//! Pure-Rust ES256 (P-256) WebAuthn authenticator for E2E tests; replaces
+//! `webauthn-authenticator-rs::SoftToken`, which pulled openssl in transitively.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -22,9 +13,8 @@ const FLAG_UP: u8 = 1 << 0; // userPresent
 const FLAG_UV: u8 = 1 << 2; // userVerified
 const FLAG_AT: u8 = 1 << 6; // attestedCredentialData present
 
-/// Synthetic P-256 authenticator. Holds one credential; the sign counter
-/// increments on every assertion. Flags default to UP|UV so ceremonies
-/// pass the user-verification check.
+/// Synthetic P-256 authenticator. Flags default to UP|UV so ceremonies pass
+/// the user-verification check.
 pub struct Es256Authenticator {
     signing_key: SigningKey,
     credential_id: Vec<u8>,
@@ -47,9 +37,6 @@ impl Es256Authenticator {
         }
     }
 
-    /// COSE_Key for a P-256 public key (EC2, alg -7 / ES256).
-    /// Shape: {1: 2 (kty=EC2), 3: -7 (alg=ES256), -1: 1 (crv=P-256),
-    ///         -2: <x 32B>, -3: <y 32B>}.
     fn cose_public_key(&self) -> Vec<u8> {
         // Encoded point: 0x04 (uncompressed) || X(32) || Y(32).
         let point = self.signing_key.verifying_key().to_encoded_point(false);
@@ -70,7 +57,6 @@ impl Es256Authenticator {
         Sha256::digest(self.rp_id.as_bytes()).into()
     }
 
-    /// authenticatorData for registration (AT flag set + attested cred data).
     fn auth_data_register(&self) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.extend_from_slice(&self.rp_id_hash());
@@ -85,7 +71,6 @@ impl Es256Authenticator {
         buf
     }
 
-    /// authenticatorData for assertion (no AT flag). Increments the counter.
     fn auth_data_assert(&mut self) -> Vec<u8> {
         self.counter += 1;
         let mut buf = Vec::new();
@@ -95,7 +80,6 @@ impl Es256Authenticator {
         buf
     }
 
-    /// attestationObject with fmt=none wrapping the registration authData.
     fn attestation_object(&self) -> Vec<u8> {
         let map = CborValue::Map(vec![
             (text("fmt"), text("none")),
@@ -105,10 +89,8 @@ impl Es256Authenticator {
         encode_cbor(&map)
     }
 
-    /// ES256 signature over authData || SHA-256(clientDataJSON), as an
-    /// authenticator produces for assertion. WebAuthn ES256 signatures
-    /// are DER-encoded ECDSA (ASN.1), matching what every browser emits
-    /// and what `passkey-auth` parses with `Signature::from_der`.
+    /// WebAuthn ES256 signatures are DER-encoded ECDSA, matching what every
+    /// browser emits and what `passkey-auth` parses with `Signature::from_der`.
     fn sign_assertion(&self, auth_data: &[u8], client_data_json_raw: &[u8]) -> Vec<u8> {
         let cdj_hash = Sha256::digest(client_data_json_raw);
         let mut msg = Vec::with_capacity(auth_data.len() + 32);
@@ -118,11 +100,6 @@ impl Es256Authenticator {
         sig.to_der().to_bytes().to_vec()
     }
 
-    // ---- public ceremony helpers ------------------------------------------
-
-    /// Produce a `RegistrationResponse` the server can verify, given the
-    /// challenge JSON (`passkey_auth::RegistrationChallenge` shape) and
-    /// the origin the browser would report.
     pub fn register(&mut self, options: &serde_json::Value, origin: &str) -> serde_json::Value {
         self.rp_id = options["rp"]["id"]
             .as_str()
@@ -140,9 +117,6 @@ impl Es256Authenticator {
         })
     }
 
-    /// Produce an `AuthenticationResponse` the server can verify, given
-    /// the challenge JSON (`passkey_auth::AuthenticationChallenge` shape)
-    /// and the origin the browser would report.
     pub fn authenticate(&mut self, options: &serde_json::Value, origin: &str) -> serde_json::Value {
         if let Some(rp_id) = options["rpId"].as_str() {
             self.rp_id = rp_id.to_string();
@@ -167,8 +141,6 @@ impl Default for Es256Authenticator {
         Self::new()
     }
 }
-
-// ---- CBOR / clientData helpers -------------------------------------------
 
 fn client_data(kind: &str, challenge_b64: &str, origin: &str) -> (Vec<u8>, String) {
     let json = format!(

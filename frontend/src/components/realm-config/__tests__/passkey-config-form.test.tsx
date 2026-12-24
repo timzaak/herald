@@ -4,15 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { PasskeyConfigForm } from '../passkey-config-form'
 import type { PasskeyConfigForm as PasskeyConfigFormValues } from '@/lib/schemas/realm-config'
 
-/**
- * Passkey realm configuration form (FE-D02).
- *
- * Mirrors `totp-config-form.test.tsx`: the form is a presentational editor
- * driven by an `onSave` callback. We assert the switches reflect their initial
- * config and that toggling composes the right payload. The P1 fields
- * (`userVerification`, `crossPlatformAuthenticator`) are exercised alongside
- * the P0 booleans.
- */
 describe('PasskeyConfigForm', () => {
   const mockOnSave = vi.fn()
   const defaultProps = {

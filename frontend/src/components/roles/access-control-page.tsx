@@ -28,7 +28,7 @@ export function AccessControlPage({ activeTab }: AccessControlPageProps) {
   const location = useLocation()
   const navigate = useNavigate()
   const realmContext = resolvedRealmFromPath(location.pathname)
-  // useRealmId() 已兜底 'admin'，这里只补路径解析失败时的 store 值
+  // useRealmId() 已兜底 'admin'；这里补路径解析失败时的 store 值
   const realmId = realmContext.realmId || storeRealmId
 
   const [createRoleOpen, setCreateRoleOpen] = useState(false)

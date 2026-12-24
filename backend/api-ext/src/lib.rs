@@ -1,13 +1,9 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: both lints fixed to zero in non-test code (clippy has no
+// allow-in-tests switch); CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
-
-// Herald API Ext Module
-// External API handlers (API Key authentication)
 
 pub mod api_key_auth;
 pub mod authz;
@@ -116,9 +112,7 @@ use herald_api_base::application::http::state::AppState;
 )]
 pub struct ApiDoc;
 
-/// Create third-party API router
-///
-/// All routes in this router require API Key authentication.
+/// All routes require API Key authentication.
 pub fn create_router(state: AppState) -> Router<AppState> {
     let api_key_middleware =
         axum::middleware::from_fn_with_state(state.clone(), api_key_auth::api_key_auth_middleware);
@@ -154,18 +148,12 @@ pub fn create_router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/points/{realmId}/consume",
-            // Request-lifetime bound (audit run-2:
-            // consume-idempotency-fingerprint-horizon-gap), scoped to the
-            // consume route ONLY: the consume idempotency contract assumes a
-            // first request COMPLETES well inside the 1h slack between the
-            // fingerprint horizon (24h+1h from request start) and the
-            // cached-record TTL (24h from completion). Without a deadline, a
-            // stalled consume completing >1h after its start leaves the
-            // fingerprint expired beside a still-live cached record, and a
-            // different-payload replay answers 200 with a fabricated amount.
-            // 60s is far inside the slack and generous for DB-bound handlers.
-            // A router-wide layer would also cut off unrelated routes
-            // (create_realm etc.) mid-side-effect (review 20260920).
+            // Consume-route-only deadline: the idempotency contract assumes the
+            // first request completes inside the 1h slack between the fingerprint
+            // horizon (24h+1h) and the cached-record TTL (24h) — a stalled consume
+            // finishing later leaves the fingerprint expired beside a live record,
+            // and a different-payload replay would answer 200 with a fabricated
+            // amount. Router-wide would cut unrelated routes mid-side-effect.
             axum::routing::post(points::consume_points_ext).layer(
                 tower_http::timeout::TimeoutLayer::with_status_code(
                     axum::http::StatusCode::REQUEST_TIMEOUT,

@@ -1,16 +1,4 @@
-/**
- * Admin Manual Credit Note Refund Demo Tests
- *
- * User Story:
- * - US-IF-010: Realm Admin records an offline refund for a paid manual invoice
- *   and views refund summary / manual credit note list.
- *
- * Covers:
- * - Main refund flow: create paid manual invoice, record refund, verify chip,
- *   detail breakdown, and active credit note row.
- * - Over-remaining validation: refund amount exceeding balance is rejected.
- * - Non-paid status: Record Refund button is not rendered.
- */
+// US-IF-010
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN, loginAsAdmin } from '../helpers/auth'

@@ -39,7 +39,6 @@ function EventCard({ event, isExpanded, onToggle }: EventCardProps) {
       className="border-l-2 border-muted pl-6 pb-8 last:pb-0 relative"
       data-testid={`timeline-event-${event.id}`}
     >
-      {/* Timeline dot */}
       <div className="absolute -left-[5px] top-6 w-2.5 h-2.5 rounded-full bg-primary" />
 
       <div className="space-y-3">
@@ -86,7 +85,6 @@ function EventCard({ event, isExpanded, onToggle }: EventCardProps) {
             </div>
           )}
 
-          {/* Expandable details */}
           {isExpanded && hasDetails && (
             <div className="mt-3 space-y-3 p-3 bg-muted/30 rounded-lg">
               {event.previousState && (
@@ -152,7 +150,6 @@ function EventCard({ event, isExpanded, onToggle }: EventCardProps) {
                 </div>
               )}
 
-              {/* Entitlement change indicator */}
               {event.changes &&
                 (event.changes.previousEntitlementKey || event.changes.newEntitlementKey) && (
                   <div className="flex items-center gap-2 text-sm pt-2 border-t border-border/50">
@@ -199,7 +196,6 @@ export function UserSubscriptionTimeline({
     })
   }
 
-  // Sort events by timestamp descending (newest first)
   const sortedEvents = useMemo(
     () =>
       [...events].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),

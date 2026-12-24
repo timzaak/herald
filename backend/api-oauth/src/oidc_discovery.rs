@@ -1,9 +1,6 @@
-//! OIDC discovery endpoint (`.well-known/openid-configuration`).
-//!
-//! Serves the standard provider metadata so a compliant client needs nothing
-//! beyond the issuer URL. Field names follow OIDC Discovery (snake_case), a
-//! deliberate exception to the project-wide camelCase convention shared with
-//! the other protocol-style OAuth endpoints.
+//! OIDC discovery endpoint (`.well-known/openid-configuration`): field names follow OIDC
+//! Discovery (snake_case), a deliberate exception to the project-wide camelCase convention
+//! shared with the other protocol-style OAuth endpoints.
 
 use axum::{
     Json,
@@ -39,11 +36,9 @@ pub struct OidcDiscoveryResponse {
     pub code_challenge_methods_supported: Vec<String>,
 }
 
-/// Origin the issuer is derived from: an enabled custom domain when present,
-/// otherwise the configured public base URL. This is the base part of
-/// `realm_public_url_parts` — the API routes already carry the `{realmId}`
-/// path segment, so the frontend realm prefix must NOT be appended (the
-/// resulting URL would hit the SPA fallback and never route to an API).
+/// Origin the issuer derives from: an enabled custom domain when present, else the configured
+/// public base URL. The frontend realm prefix must NOT be appended — API routes carry `{realmId}`,
+/// and appending would hit the SPA fallback instead of routing to an API.
 pub(crate) async fn build_realm_oauth_origin(
     state: &AppState,
     realm_id: &str,
@@ -52,9 +47,7 @@ pub(crate) async fn build_realm_oauth_origin(
     Ok(base)
 }
 
-/// `{origin}/api/oauth/{realmId}` — the per-realm path-style issuer. The
-/// discovery URL is this value plus `/.well-known/openid-configuration`
-/// (OIDC Core append semantics).
+/// `{origin}/api/oauth/{realmId}` — the per-realm path-style issuer (discovery URL = this + `/.well-known/openid-configuration`).
 pub(crate) fn build_issuer(origin: &str, realm_id: &str) -> String {
     format!("{origin}/api/oauth/{realm_id}")
 }
@@ -70,16 +63,14 @@ pub(crate) async fn ensure_realm_exists(state: &AppState, realm_id: &str) -> Res
         ApiError::internal("Internal server error")
     })?;
     if !exists {
-        // The realm table has no enabled concept; a missing row is the only
-        // failure mode and must not yield partial configuration.
+        // The realm table has no enabled concept; a missing row must not yield partial configuration.
         return Err(ApiError::not_found("Realm not found"));
     }
     Ok(())
 }
 
-/// 200 with the shared public-cache policy for the OIDC documents (discovery,
-/// JWKS): metadata that only changes on signing-key rotation or custom-domain
-/// changes, safe for standard clients to cache for `max-age`.
+/// Shared public-cache policy for the OIDC documents: metadata only changes on signing-key
+/// rotation or custom-domain changes — safe for standard clients to cache for `max-age`.
 pub(crate) fn public_cached_json<T: Serialize>(body: T) -> axum::response::Response {
     (
         StatusCode::OK,
@@ -120,8 +111,7 @@ pub async fn oidc_discovery(
     )
     .await?;
 
-    // Realm existence and the origin lookup are independent reads — run them
-    // concurrently instead of as sequential DB round-trips.
+    // Realm existence and origin lookup are independent reads — run concurrently.
     let ((), origin) = tokio::try_join!(
         ensure_realm_exists(&state, &realm_id),
         build_realm_oauth_origin(&state, &realm_id),
@@ -134,8 +124,7 @@ pub async fn oidc_discovery(
         token_endpoint: format!("{issuer}/token"),
         userinfo_endpoint: format!("{issuer}/userinfo"),
         jwks_uri: format!("{issuer}/.well-known/jwks.json"),
-        // Same single-source union as the AS metadata; other tokens are
-        // carried verbatim and ignored, so the advertised list stays honest.
+        // Same single-source union as the AS metadata; other tokens are carried verbatim and ignored.
         scopes_supported: crate::mcp_metadata::advertised_scopes(&state, &realm_id).await?,
         response_types_supported: vec!["code".to_string()],
         grant_types_supported: vec![
@@ -144,8 +133,8 @@ pub async fn oidc_discovery(
         ],
         subject_type: "public".to_string(),
         id_token_signing_alg_values_supported: vec!["RS256".to_string()],
-        // /token is a pure PKCE public client and never validates a client
-        // secret — declared as-is so strict clients skip the attempt.
+        // /token is a pure PKCE public client, never validates a client secret — declared as-is
+        // so strict clients skip the attempt.
         token_endpoint_auth_methods_supported: vec!["none".to_string()],
         claims_supported: [
             "sub",

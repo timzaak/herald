@@ -40,14 +40,8 @@ fn parse_config_type(value: String) -> Result<ConfigType, ApiError> {
     ConfigType::try_from_str(&value).map_err(ApiError::bad_request)
 }
 
-/// Custom-domain `settings` rows couple to the `custom_domain_mapping`
-/// host→realm table: the dedicated `PUT /api/realms/{realmId}/config/
-/// custom-domain` normalizes the hostname (IDNA), enforces global uniqueness
-/// under a claim lock, and writes both stores atomically. A write through the
-/// generic configs API would desync them (a squatted or non-normalized
-/// hostname in the admin-view row) and a generic DELETE would leave the
-/// request-time host→realm resolution live — so `custom_domain` rows are
-/// rejected at this boundary for every write.
+/// `custom_domain` rows couple to the `custom_domain_mapping` host→realm table; a generic
+/// write/delete here would desync them or leave request-time host resolution live.
 fn reject_custom_domain_config(config_type: &ConfigType) -> Result<(), ApiError> {
     if matches!(config_type, ConfigType::CustomDomain) {
         return Err(ApiError::bad_request(
@@ -57,12 +51,8 @@ fn reject_custom_domain_config(config_type: &ConfigType) -> Result<(), ApiError>
     Ok(())
 }
 
-/// White-label rows carry values that `/api/public-config` echoes verbatim to
-/// third-party login UIs. The dedicated white-label surface validates them
-/// (CSS-declaration breakout, `url(` loading, markup smuggling) before a draft
-/// is stored or published; the generic configs API has no such validation, so
-/// accepting a `white_label` row here would bypass it and publish unvalidated
-/// CSS to every white-label consumer.
+/// `white_label` values are echoed verbatim by `/api/public-config`; the generic API has no
+/// CSS-injection validation, so accepting a row here would bypass the dedicated surface.
 fn reject_white_label_config(config_type: &ConfigType) -> Result<(), ApiError> {
     if matches!(config_type, ConfigType::WhiteLabel) {
         return Err(ApiError::bad_request(
@@ -72,8 +62,7 @@ fn reject_white_label_config(config_type: &ConfigType) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// A `phone_login` row written here would bypass the dedicated phone-login
-/// endpoint's write-time gates (fail-closed enable, country-code validation).
+/// A `phone_login` row written here would bypass the dedicated endpoint's write-time gates.
 fn reject_phone_login_config(config_type: &ConfigType) -> Result<(), ApiError> {
     if matches!(config_type, ConfigType::PhoneLogin) {
         return Err(ApiError::bad_request(
@@ -83,10 +72,7 @@ fn reject_phone_login_config(config_type: &ConfigType) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The platform-owned config switches (self-service signup, welcome email)
-/// are admin-realm-only rows; their flows read them exclusively from the
-/// admin realm. Other realms must not write rows of these types — they would
-/// be inert dirty data, so reject them at the API boundary.
+/// Platform-owned switches (self-service signup, welcome email) are read only from the admin realm; writes elsewhere would be inert dirty data.
 fn reject_non_admin_platform_config(
     realm_id: &str,
     config_type: &ConfigType,
@@ -103,19 +89,9 @@ fn reject_non_admin_platform_config(
     Ok(())
 }
 
-/// Detect "leave-empty-to-preserve" requests for any payment provider's
-/// sensitive config key.
-///
-/// When an admin edits a provider form without re-entering a secret, the
-/// frontend submits the secret field as an empty string. To avoid clobbering
-/// the stored secret with empty, the upsert path must short-circuit and
-/// return the existing stored row unchanged.
-///
-/// Returns the provider's config_type string name (e.g. `"stripe"`) when the
-/// incoming write should be preserved, or `None` otherwise. The caller uses
-/// the returned name to reload the matching existing config row.
-///
-/// Covers all four payment providers (stripe / creem / apple / google).
+/// Detects "leave-empty-to-preserve" secret edits: the frontend submits an empty string when
+/// the admin didn't re-enter a secret, so the caller must reload and return the stored row.
+/// Returns the config-type string to reload by, or `None` for non-secret keys.
 fn is_empty_secret_to_preserve(
     config_type: &ConfigType,
     config_key: &str,
@@ -124,17 +100,12 @@ fn is_empty_secret_to_preserve(
     if !config_value.trim().is_empty() {
         return None;
     }
-    // Only the per-provider sensitive key sets qualify as "preserve on empty";
-    // the provider name itself comes from `provider_string_for_config_type`
-    // (single source of truth for the ConfigType → provider-string mapping).
     let is_preservable_secret = match config_type {
         ConfigType::Stripe => matches!(config_key, "api_key" | "webhook_secret"),
         ConfigType::Creem => config_key == "api_key",
         ConfigType::Apple => config_key == "private_key_p8",
         ConfigType::Google => config_key == "service_account_json",
         ConfigType::Wechat => matches!(config_key, "private_key" | "v3_key"),
-        // LDAP service-account password: an empty submit preserves the
-        // stored secret, same admin-edit UX as the payment providers.
         ConfigType::Ldap => config_key == "bind_password",
         ConfigType::Sms => matches!(config_key, "aliyun_access_key_secret" | "twilio_auth_token"),
         _ => false,
@@ -149,9 +120,6 @@ fn is_empty_secret_to_preserve(
     }
 }
 
-/// Map a payment-provider ConfigType to its `payment_provider` column value
-/// for active-subscription protection queries. Returns `None` for non-payment
-/// config types so the caller can skip the guard entirely.
 fn provider_string_for_config_type(config_type: &ConfigType) -> Option<&'static str> {
     match config_type {
         ConfigType::Stripe
@@ -163,10 +131,8 @@ fn provider_string_for_config_type(config_type: &ConfigType) -> Option<&'static 
     }
 }
 
-/// Provider endpoint overrides exist for local wiremock-based tests only.
-/// Accepting one from a tenant in production would turn payment operations
-/// and reconciliation workers into an authenticated SSRF primitive. The SMS
-/// channel carries the same SSRF hazard, so it joins the production ban.
+/// Provider/SMS `base_url` overrides exist for local wiremock tests only; accepting one
+/// from a tenant in production would be an authenticated SSRF primitive.
 fn reject_production_provider_base_url(
     app_env: &str,
     config_type: &ConfigType,
@@ -191,14 +157,8 @@ fn reject_production_provider_base_url(
     Ok(())
 }
 
-/// Server-side classification of credential-bearing config keys.
-///
-/// `is_secret` arrives from the client and is stored verbatim; GET responses
-/// mask `config_value` only when it is true. If a caller omits (or clears)
-/// the flag on a sensitive key, the stored credential would be echoed back in
-/// plaintext, so the server must force the flag regardless of the payload.
-/// Key sets mirror the frontend convention (see the `isSecret` field mappings
-/// in frontend/src/lib/*-config-utils.ts).
+/// Server-side classification of credential-bearing keys: `is_secret` arrives from the client,
+/// so sensitive keys must have the flag forced here or the stored credential echoes in plaintext.
 fn is_sensitive_config_key(config_type: &ConfigType, config_key: &str) -> bool {
     match config_type {
         ConfigType::Stripe => matches!(config_key, "api_key" | "webhook_secret"),
@@ -209,22 +169,14 @@ fn is_sensitive_config_key(config_type: &ConfigType, config_key: &str) -> bool {
         ConfigType::Turnstile => config_key == "secret_key",
         ConfigType::Email => matches!(config_key, "resend_api_key" | "smtp_password"),
         ConfigType::Sms => matches!(config_key, "aliyun_access_key_secret" | "twilio_auth_token"),
-        // LDAP service-account password is always masked on read, even if a
-        // caller clears the client-side is_secret flag.
         ConfigType::Ldap => config_key == "bind_password",
-        // Realm-wide TOTP encryption key: every key of this type is a
-        // credential (internally written as `version_1` with is_secret=true).
-        // Force the flag so the generic config API can neither store it with
-        // is_secret=false nor echo it back in plaintext on GET.
+        // Every totp_key row is a credential: force the flag so it can never be stored or echoed unmasked.
         ConfigType::TotpKey => true,
         _ => false,
     }
 }
 
-/// Validate an LDAP `settings` row before persisting (shape + credential
-/// channel). Shared by the single upsert and
-/// batch upsert paths so both enforce identical rules. Admin surface, so
-/// field-specific 400 messages are intended.
+/// Validates LDAP `settings` rows; shared by the single and batch upsert paths so both enforce identical rules.
 fn validate_ldap_settings_row(
     config_type: &ConfigType,
     config_key: &str,
@@ -243,12 +195,9 @@ fn validate_ldap_settings_row(
         })
 }
 
-/// Guard: email verification cannot be enabled without email delivery
-/// configured. Shared by the single upsert and batch upsert paths so both
-/// enforce identical rules. Truthiness must be normalized through the same
-/// parse_bool the read side uses — a literal-only "true" check let "1"/"yes"
-/// spellings slip past this prerequisite while still enabling verification
-/// at read time.
+/// Fail-closed guard: email verification cannot be enabled without email delivery configured.
+/// Truthiness must go through the same `parse_bool` as the read side, or "1"/"yes" spellings
+/// slip past this check while still enabling verification at read time.
 async fn validate_email_verification_prerequisite(
     state: &AppState,
     realm_id: &str,
@@ -271,8 +220,7 @@ async fn validate_email_verification_prerequisite(
     Ok(())
 }
 
-/// Reject unknown SMS `provider` values: the channel would read as
-/// configured while every send fails at dispatch.
+/// Rejects unknown SMS `provider` values: the channel would read as configured while every send fails at dispatch.
 fn validate_sms_config_row(
     config_type: &ConfigType,
     config_key: &str,
@@ -290,12 +238,8 @@ fn validate_sms_config_row(
     }
 }
 
-/// Row-value validation for the welcome-email config: the `reply_to` value
-/// must parse as a mailbox under the SMTP send path's own grammar, so a
-/// stored address can never fail every later send (the failure this guards
-/// would otherwise surface only as a silent per-send warning and quietly
-/// kill the reply channel). `enabled` stays unvalidated — the read side is
-/// fail-closed, same as the platform signup toggle.
+/// `reply_to` must parse under the SMTP send path's own grammar so a stored address can
+/// never silently fail every later send; `enabled` is unvalidated (read side is fail-closed).
 fn validate_welcome_email_config_row(
     config_type: &ConfigType,
     config_key: &str,
@@ -313,19 +257,14 @@ fn validate_welcome_email_config_row(
     }
 }
 
-/// Block deletion of a payment provider's configuration while that provider
-/// has active subscriptions in the realm.
-///
-/// Generalized from the Stripe-only `ensure_stripe_config_deletable` to cover
-/// stripe / creem / apple / google / wechat: the guard filters active
-/// subscriptions by the provider string matching the config_type being deleted.
+/// Blocks deletion of a payment provider's configuration while active subscriptions reference it.
 async fn ensure_provider_config_deletable(
     state: &AppState,
     realm_id: &str,
     config_type: &ConfigType,
 ) -> Result<(), ApiError> {
-    // Deleting the SMS channel under a live phone-login switch would
-    // dead-end every send; the PUT gate only blocks the reverse order.
+    // Deleting the SMS channel under a live phone-login switch would dead-end every send;
+    // the PUT gate only blocks the reverse order.
     if *config_type == ConfigType::Sms && is_phone_login_enabled(state, realm_id).await? {
         return Err(ApiError::bad_request(
             "Cannot delete SMS configuration while phone login is enabled".to_string(),
@@ -333,14 +272,12 @@ async fn ensure_provider_config_deletable(
     }
 
     let Some(provider) = provider_string_for_config_type(config_type) else {
-        // Non-payment config type: no active-subscription guard applies.
         return Ok(());
     };
 
     let active_count: i64 = sqlx::query_scalar(&format!(
-        // Same access-granting set the entitlement-mapping disable guards use:
-        // a Dispute subscription still grants access, so its provider config
-        // must not be deletable either.
+        // Same access-granting set as the entitlement disable guards: a disputed
+        // subscription still grants access, so its provider config stays undeletable.
         "SELECT COUNT(*)
          FROM subscription
          WHERE realm_id = $1
@@ -370,11 +307,7 @@ async fn ensure_provider_config_deletable(
     Ok(())
 }
 
-/// Best-effort audit write for payment-provider config changes (PRD
-/// wechat-support §4.1: "所有 WeChat 配置变更与支付操作必须记录审计日志").
-/// Audits every payment provider config type, not only WeChat, since all of
-/// them share this single config write path. An audit failure must never fail
-/// the already-succeeded config write.
+/// Best-effort audit write for payment-provider config changes; an audit failure must not fail the already-succeeded write.
 async fn audit_payment_config_change(
     state: &AppState,
     identity: &Identity,
@@ -417,13 +350,8 @@ async fn audit_payment_config_change(
     }
 }
 
-/// Best-effort audit write for non-payment realm config changes. Audit
-/// boundary for "关键配置变更" (audit PRD): every realm-config KV write/delete
-/// through the generic configs API is audited — payment providers keep their
-/// dedicated `payment_config.*` actions, everything else (SMTP, LDAP,
-/// Turnstile, registration policy, white-label, ...) lands here with the
-/// config type/key in `details`. An audit failure must never fail the
-/// already-succeeded config write.
+/// Best-effort audit boundary for every non-payment realm-config write/delete through the
+/// generic configs API; an audit failure must not fail the already-succeeded write.
 async fn audit_realm_config_change(
     state: &AppState,
     identity: &Identity,
@@ -547,8 +475,7 @@ pub struct SmsTestResponse {
 }
 
 fn to_response(config: RealmConfig) -> RealmConfigResponse {
-    // Mask on the server-side classification too, so rows written before the
-    // write-path fix (sensitive key stored with is_secret=false) stay masked.
+    // Server-side classification too, so legacy rows stored with is_secret=false stay masked.
     let sensitive =
         config.is_secret || is_sensitive_config_key(&config.config_type, &config.config_key);
     RealmConfigResponse {
@@ -587,9 +514,8 @@ pub async fn list_realm_configs(
 ) -> Result<Json<Vec<RealmConfigResponse>>, ApiError> {
     let realm_config_service = state.service.realm_config_service();
 
-    // Mirror the write handlers' in-handler gate so reads do not depend solely
-    // on the service-layer policy wiring (which tests replace with AllowAll).
-    // The realm is pinned by the session token.
+    // In-handler gate mirrors the write handlers so reads don't rely solely on
+    // the service-layer policy wiring (which tests replace with AllowAll).
     let admin = AdminIdentity::require(identity.clone(), "realm configs")?;
     admin.require_permission(&state, "settings", "view").await?;
     let realm_id = admin.realm_id().to_string();
@@ -747,10 +673,9 @@ pub async fn upsert_realm_config(
 
     let realm_config_service = state.service.realm_config_service();
 
-    // Authorization must run before the email-configured guard below: the
-    // guard's 400 message discloses whether the realm has email configured,
-    // which must not reach a caller from another realm (error-shape oracle).
-    // The realm itself is pinned by the session token.
+    // Authorization must run before the email-configured guard below: its 400
+    // discloses whether the realm has email configured — an error-shape oracle
+    // that must not reach a caller from another realm.
     let admin = AdminIdentity::require(identity.clone(), "realm configs")?;
     admin
         .require_permission(&state, "settings", "manage")
@@ -807,13 +732,9 @@ pub async fn upsert_realm_config(
         metadata: payload.metadata,
     };
 
-    // Validate: cannot enable email verification without email config
-    // (shared with the batch path).
     validate_email_verification_prerequisite(&state, &realm_id, std::slice::from_ref(&request))
         .await?;
 
-    // LDAP settings row: shape/encryption-channel validation before persisting
-    // (admin surface, so field-specific 400 messages are intended).
     validate_ldap_settings_row(
         &request.config_type,
         &request.config_key,
@@ -843,9 +764,6 @@ pub async fn upsert_realm_config(
             }
         })?;
 
-    // Config writes are audit-logged (audit PRD "关键配置变更"): payment
-    // providers keep their dedicated `payment_config.*` actions, all other
-    // config types land under `realm_config.update`.
     let user_agent = user_agent_from_headers(&headers);
     match provider_string_for_config_type(&config.config_type) {
         Some(provider) => {
@@ -906,10 +824,9 @@ pub async fn batch_upsert_realm_configs(
 
     let realm_config_service = state.service.realm_config_service();
 
-    // Authorization must run before the email-configured guard below: the
-    // guard's 400 message discloses whether the realm has email configured,
-    // which must not reach a caller from another realm (error-shape oracle).
-    // The realm itself is pinned by the session token.
+    // Authorization must run before the email-configured guard below: its 400
+    // discloses whether the realm has email configured — an error-shape oracle
+    // that must not reach a caller from another realm.
     let admin = AdminIdentity::require(identity.clone(), "realm configs")?;
     admin
         .require_permission(&state, "settings", "manage")
@@ -972,12 +889,8 @@ pub async fn batch_upsert_realm_configs(
         });
     }
 
-    // Validate: cannot enable email verification without email config
-    // (shared with the single upsert path).
     validate_email_verification_prerequisite(&state, &realm_id, &requests).await?;
 
-    // LDAP settings row: shape/encryption-channel validation before persisting
-    // (same rules as the single upsert path).
     for r in &requests {
         validate_ldap_settings_row(&r.config_type, &r.config_key, &r.config_value)?;
         validate_sms_config_row(&r.config_type, &r.config_key, &r.config_value)?;
@@ -996,10 +909,7 @@ pub async fn batch_upsert_realm_configs(
         );
     }
 
-    // Collect config rows before `requests` is moved into the domain call, so
-    // the post-write audit knows what was persisted: payment rows keep their
-    // dedicated action, every other row is audited under `realm_config.update`
-    // (audit PRD "关键配置变更").
+    // Collected before `requests` is moved so the post-write audit knows what was persisted.
     let payment_rows: Vec<(&'static str, String)> = requests
         .iter()
         .filter_map(|r| {
@@ -1037,9 +947,6 @@ pub async fn batch_upsert_realm_configs(
     };
     configs.extend(skipped_existing);
 
-    // Config writes are audit-logged (audit PRD "关键配置变更"): payment
-    // providers keep their dedicated `payment_config.*` actions, all other
-    // config types land under `realm_config.update`.
     let user_agent = user_agent_from_headers(&headers);
     for (provider, config_key) in payment_rows {
         audit_payment_config_change(
@@ -1130,10 +1037,8 @@ pub async fn delete_realm_config(
 ) -> Result<StatusCode, ApiError> {
     let realm_config_service = state.service.realm_config_service();
 
-    // Authorization must run before the provider-deletion guard below: the
-    // guard's 400 message discloses per-provider subscription state, which
-    // must not reach a caller from another realm (error-shape oracle).
-    // The realm itself is pinned by the session token.
+    // Authorization must run before the provider-deletion guard below: its 400
+    // discloses per-provider subscription state to any caller from another realm.
     let admin = AdminIdentity::require(identity.clone(), "realm configs")?;
     admin
         .require_permission(&state, "settings", "manage")
@@ -1152,10 +1057,7 @@ pub async fn delete_realm_config(
     reject_white_label_config(&parsed_config_type)?;
     ensure_provider_config_deletable(&state, &realm_id, &parsed_config_type).await?;
 
-    // Capture the row identity before it is consumed by the delete call, so
-    // the post-write audit knows what was removed: payment providers keep
-    // their dedicated action, every other config type is audited under
-    // `realm_config.delete` (audit PRD "关键配置变更").
+    // Captured for the post-write audit (payment vs. generic action split).
     let deleted_config_kind = Some((
         provider_string_for_config_type(&parsed_config_type),
         parsed_config_type,
@@ -1314,8 +1216,7 @@ pub async fn email_test(
             message: "Test email sent successfully".to_string(),
         })),
         Err(e) => {
-            // Full error (may embed SMTP host/auth details) goes to logs only;
-            // the response stays generic like every other internal error path.
+            // Full error may embed SMTP host/auth details — logs only; the response stays generic.
             tracing::error!("Failed to send test email: {e}");
             Ok(Json(EmailTestResponse {
                 success: false,
@@ -1406,8 +1307,7 @@ pub async fn sms_test(
         ));
     }
 
-    // Forced limiter sits after validation so a free 400 does not burn the
-    // admin's 1/min test budget.
+    // Forced limiter sits after validation so a free 400 does not burn the admin's test budget.
     rate_limit_hit_forced(
         &state,
         format!("rl:sms:test:{realm_id}:{}", admin.user_id_string()),
@@ -1416,7 +1316,6 @@ pub async fn sms_test(
     )
     .await?;
 
-    // The test path shares the unified per-(realm, phone) monetary cost bound.
     rate_limit_hit(
         &state,
         unified_sms_budget_key(&realm_id, &e164),
@@ -1455,11 +1354,8 @@ mod tests {
         }
     }
 
-    /// WHY: the realm-wide TOTP encryption key is the single most sensitive
-    /// config row. Before the fix, a `settings.manage` admin could upsert
-    /// `totp_key/version_1` with `isSecret:false` and read the key back in
-    /// plaintext — the server-side forced-sensitive list is what guarantees a
-    /// mislabeled (or maliciously relabeled) row still masks on read.
+    /// WHY: the realm-wide TOTP encryption key is the most sensitive config row; the
+    /// server-side forced-sensitive list is what keeps a mislabeled row masked on read.
     #[test]
     fn totp_key_is_always_masked_even_when_stored_unflagged() {
         assert!(is_sensitive_config_key(&ConfigType::TotpKey, "version_1"));
@@ -1484,9 +1380,8 @@ mod tests {
 
     #[test]
     fn provider_base_url_override_is_test_only() {
-        // WHY: this value is consumed by API and worker HTTP clients. A
-        // tenant-controlled production value would permit server-side requests
-        // to private infrastructure.
+        // WHY: a tenant-controlled production base_url would send server-side
+        // requests to private infrastructure (SSRF).
         for provider in [
             ConfigType::Stripe,
             ConfigType::Creem,
@@ -1506,30 +1401,22 @@ mod tests {
         );
     }
 
-    /// WHY: a `custom_domain` settings row written through the generic configs
-    /// API would skip hostname normalization (IDNA/Punycode) and the global
-    /// claim check, desyncing the admin view from the request-time
-    /// `custom_domain_mapping` table; a generic DELETE would leave the mapping
-    /// row live. Every generic write path must refuse the type outright.
+    /// WHY: a generic write skips hostname normalization and the global claim check,
+    /// desyncing the admin view from the request-time mapping table; a generic DELETE
+    /// would leave the mapping row live. Every generic write path must refuse the type.
     #[test]
     fn custom_domain_rows_are_rejected_on_generic_config_writes() {
         assert!(reject_custom_domain_config(&ConfigType::CustomDomain).is_err());
-        // Non-custom-domain types keep flowing through the generic path.
         assert!(reject_custom_domain_config(&ConfigType::Registration).is_ok());
         assert!(reject_custom_domain_config(&ConfigType::Stripe).is_ok());
     }
 
-    /// WHY: the dedicated white-label surface validates branding values
-    /// (CSS-declaration breakout, `url(` loading, markup smuggling) before
-    /// they are stored or published. A `white_label` row written through the
-    /// generic configs API skips that validation, and `/api/public-config`
-    /// echoes stored values verbatim — opening a custom CSS injection surface
-    /// the white-label PRD explicitly excludes. Every generic write path must
-    /// refuse the type outright.
+    /// WHY: a generic write skips the white-label CSS-injection validation while
+    /// `/api/public-config` echoes stored values verbatim — every generic write
+    /// path must refuse the type outright.
     #[test]
     fn white_label_rows_are_rejected_on_generic_config_writes() {
         assert!(reject_white_label_config(&ConfigType::WhiteLabel).is_err());
-        // Non-white-label types keep flowing through the generic path.
         assert!(reject_white_label_config(&ConfigType::Registration).is_ok());
         assert!(reject_white_label_config(&ConfigType::Stripe).is_ok());
     }

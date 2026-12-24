@@ -17,10 +17,9 @@ import { m } from '@/paraglide/messages'
 import { queryKeys } from '@/data/query-options'
 
 /**
- * Input shape for the single-row PUT hook below. Every field is optional so a
- * caller can update ONE dimension (e.g. `serviceDurationDays` on a non-renewing
- * mapping) without touching the others: omitted keys map to `undefined` in the
- * body, which the backend reads as "leave unchanged" (3-state semantics in
+ * Input shape for the single-row PUT hook below: every field optional so a
+ * caller can update ONE dimension without touching the others — omitted keys
+ * map to `undefined` ⟺ backend "leave unchanged" (3-state semantics in
  * `backend/api-billing/src/types.rs:128`: `None` ⟺ unchanged / `Some(null)` ⟺
  * clear / `Some(n)` ⟺ set).
  *
@@ -50,26 +49,14 @@ interface EntitlementMappingUpdateFormData {
   currency?: string
 }
 
-// ==================== Protected-price 409 detection ====================
-//
-// The batch endpoint rolls back the whole transaction and answers 409 with
-// `{ code: "mapping_in_use", activeSubscriptions }` (typed as
-// `MappingActiveSubscriptionLockErrorBody`) when a row transitions
-// enabled true→false while protected by an active subscription. The mutation
-// below follows the repo convention
-// `if (response.error) throw response.error`, so these helpers receive the
-// thrown `response.error` value — which for a 409 IS the typed lock body.
-//
-// NOTE: `MappingActiveSubscriptionLockErrorBody.code` is typed `string`
-// (not the literal `'mapping_in_use'`), so `isProtectedPriceError` narrows
-// with the literal check. If the backend ever renames the code, this check
-// silently breaks — the 409 would then surface as a generic error toast.
+// Protected-price 409: the batch endpoint rolls back and answers 409 with
+// `{ code: "mapping_in_use", activeSubscriptions }` when a row is disabled
+// while protected by an active subscription; helpers receive the thrown
+// `response.error`, which for a 409 IS the typed lock body. NOTE: its `code`
+// is typed `string`, so `isProtectedPriceError` narrows with the literal
+// check — a backend string change would silently break this into a generic toast.
 
-/**
- * Error code the batch endpoint answers with on the active-subscription lock
- * (409). Extracted as a named constant so a backend rename surfaces here
- * rather than only as a silent magic-string match.
- */
+/** Named so a backend string change surfaces here, not only as a silent magic-string match. */
 export const PROTECTED_PRICE_ERROR_CODE = 'mapping_in_use' as const
 
 /**
@@ -93,20 +80,11 @@ export function extractActiveSubscriptions(error: unknown): number | null {
   return (error as { activeSubscriptions: number }).activeSubscriptions
 }
 
-// ==================== Cross-realm role 400 detection ====================
-//
-// When `grantedRoleIds` contains a role that does not belong to the target
-// realm, the batch endpoint answers 400 with
-// `getErrorMessage` only reads `message`/`detail`/`error_description`/`error`
-// — NOT `code` — so a plain toast would fall through to the generic fallback.
-// This helper lets the mutation surface a friendlier, dedicated message
-// instead, without widening `getErrorMessage`'s contract.
+// Cross-realm role 400: `getErrorMessage` reads only message-ish fields, not
+// `code`, so a plain toast falls through to the generic fallback; these
+// helpers surface a dedicated message without widening its contract.
 
-/**
- * Error code the batch endpoint answers with when a granted role is not in the
- * target realm (400). Extracted as a named constant so a backend rename
- * surfaces here rather than only as a silent magic-string match.
- */
+/** Named so a backend string change surfaces here, not only as a silent magic-string match. */
 export const ROLE_NOT_IN_REALM_ERROR_CODE = 'role_not_in_realm' as const
 
 /**
@@ -197,8 +175,6 @@ export function useSyncProviderProducts(realmId: string) {
   })
 }
 
-// ==================== Batch Update (price-granularity) ====================
-
 /**
  * Batch upsert of a product's price rows. The whole batch
  * is one server-side transaction; on 409 (`mapping_in_use`) the caller is
@@ -240,7 +216,6 @@ export function useBatchUpdateEntitlementMappings(realmId: string) {
   })
 }
 
-// ==================== Create (single mapping) ====================
 //
 // `createEntitlementMapping` POSTs a single entitlement mapping. Two distinct
 // differently in the dialog:
@@ -273,8 +248,8 @@ export function isCreateMappingDuplicateError(error: unknown): boolean {
 
 /**
  * Error code the backend surfaces verbatim when a create-mapping row fails a
- * DB CHECK constraint (the Postgres `check_violation` SQLSTATE 23514, mapped to
- * rename surfaces here rather than only as a silent magic-string match.
+ * DB CHECK constraint (Postgres `check_violation`, SQLSTATE 23514). Named so a
+ * backend string change surfaces here, not only as a silent magic-string match.
  */
 export const CREATE_MAPPING_CONFIG_ERROR_CODE = '23514' as const
 

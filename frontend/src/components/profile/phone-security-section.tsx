@@ -1,16 +1,3 @@
-/**
- * Security-page phone tab container.
- *
- * Gating matrix (extracted as its own component to keep the page file thin):
- *   - `canManage = phoneLoginEnabled && smsConfigured` → full management
- *     (bind / rebind / unbind entries).
- *   - bound && !canManage → read-only retained state: show the masked number
- *     with a "kept, admin disabled" note and NO action buttons (the server
- *     would reject them; never offer a button that must fail).
- *   - !bound && !canManage → the tab itself is hidden by the page, so this
- *     component is not even mounted.
- */
-
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
@@ -23,18 +10,13 @@ import { m } from '@/paraglide/messages'
 export function PhoneSecuritySection() {
   const [bindDialogOpen, setBindDialogOpen] = useState(false)
   const [unbindDialogOpen, setUnbindDialogOpen] = useState(false)
-  // Masked number snapshotted when the unbind dialog opens: the dialog must
-  // be mounted on the switch alone. Keying the mount on the live query would
-  // unmount it mid-flow when unbind invalidates the status query (the done
-  // panel vanishing on refetch) and resurrect it after a later rebind flips
-  // the state back.
+  // Masked number snapshotted at dialog open: keying the mount on the live query would
+  // unmount the dialog mid-flow when unbind invalidates the status query.
   const [unbindTarget, setUnbindTarget] = useState('')
 
   const { data: status } = useQuery(userPhoneStatusQueryOptions)
 
-  // Fail-closed while loading: render nothing rather than a half-gated card
-  // (the tab may already be visible from the page's own status query; the
-  // two share the cache, so this settles together with it).
+  // Fail-closed while loading: render nothing rather than a half-gated card.
   if (!status) return null
 
   const bound = status.bound

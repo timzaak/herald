@@ -1,14 +1,7 @@
-// User attributes (user-attributes): declarative per-realm attribute
-// definitions + per-user values. One flat module (webhook_outbound.rs
-// precedent): entities, constants, the reserved-name list, the single
-// validation engine, the repository port, and the three-surface service.
-//
-// The declaration IS the single source of truth (DEC-user-attributes-001):
-// every write surface (admin / ext / self) and the definition-save conflict
-// check run the same pure 'validate_values' engine, so no surface can drift.
-// Values are keyed by attribute NAME with no FK to the definition table —
-// deleting a definition keeps stored values hidden until the same name is
-// re-declared (DEC-user-attributes-005).
+// Per-realm attribute definitions + per-user values (user-attributes), one flat module. The
+// declaration is the single source of truth (DEC-user-attributes-001): every write surface and the
+// definition-save conflict check run the same pure `validate_values` engine. Values are keyed by
+// NAME with no FK — deleting a definition hides stored values until re-declared (DEC-user-attributes-005).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
@@ -26,11 +19,9 @@ use crate::common::entities::generate_uuid_v7;
 use crate::user::entities::UserStatus;
 use crate::user::ports::UserRepository;
 
-// Size caps guard OIDC token bulk and keep the definition-save conflict
-// check bounded.
+// Size caps guard OIDC token bulk and keep the definition-save conflict check bounded.
 
-/// Attribute name shape '^[A-Za-z0-9._-]{1,64}' — the name is the identity
-/// of already-stored values and is immutable after creation.
+/// '^[A-Za-z0-9._-]{1,64}' — the name is the identity of stored values, immutable after creation
 pub const ATTRIBUTE_NAME_MAX_LEN: usize = 64;
 pub const ATTRIBUTE_DISPLAY_NAME_MAX: usize = 100;
 /// Absolute cap on a declared per-value length limit.
@@ -44,15 +35,9 @@ pub const ATTRIBUTE_REGEX_MAX_LEN: usize = 256;
 /// Max conflict samples returned by a rejected definition save.
 pub const ATTRIBUTE_CONFLICT_SAMPLES: usize = 5;
 
-/// Reserved attribute names, merged from four groups:
-///
-/// 1. built-in user field wire names; 2. claims this implementation can
-///    actually issue in id_token / userinfo; 3. OIDC Core §5.1 standard and
-///    optional claims; 4. JWT registered claims (RFC 7519) plus session
-///    management claims that strict clients interpret even though Herald
-///    never issues them. Comparison is ASCII case-insensitive ('Email',
-///    'SUB' are just as dangerous); attribute names among themselves stay
-///    case-sensitive-unique.
+/// Reserved names from four groups (labeled inline): built-in user fields; claims Herald issues;
+/// OIDC Core §5.1 standard/optional claims; JWT registered + session claims strict clients interpret.
+/// Comparison is ASCII case-insensitive ('Email' is as dangerous as 'email').
 pub const RESERVED_ATTRIBUTE_NAMES: &[&str] = &[
     // 1. built-in user fields
     "id",
@@ -101,9 +86,7 @@ pub const RESERVED_ATTRIBUTE_NAMES: &[&str] = &[
     "session_state",
 ];
 
-/// ASCII case-insensitive reserved-name check (claim names are
-/// case-sensitive on the wire, but near-misses like 'Email' would be read
-/// by claim-consuming clients just like 'email').
+/// ASCII case-insensitive check: claim consumers read 'Email' just like 'email'
 pub fn is_reserved_attribute_name(name: &str) -> bool {
     RESERVED_ATTRIBUTE_NAMES
         .iter()
@@ -138,7 +121,6 @@ impl AttributeValueType {
     }
 }
 
-/// One realm-level attribute declaration.
 #[derive(Debug, Clone)]
 pub struct UserAttributeDefinition {
     pub id: Uuid,
@@ -147,29 +129,23 @@ pub struct UserAttributeDefinition {
     pub name: String,
     pub display_name: String,
     pub value_type: AttributeValueType,
-    /// Required means writes must not leave this attribute empty
-    /// (DEC-user-attributes-007); users without a value are unconstrained.
+    /// Writes must not leave this attribute empty (DEC-user-attributes-007); users without a value are unconstrained
     pub required: bool,
-    /// Declared per-value length cap; None = server default (256). The
-    /// declared value is echoed on the wire as null.
+    /// Declared per-value length cap; None = server default (256), echoed on the wire as null
     pub max_length: Option<i32>,
-    /// Enum constraint; None = not an enum.
+    /// Enum constraint; None = not an enum
     pub enum_options: Option<Vec<String>>,
-    /// Regex constraint (RE2, fully anchored at match time); None = none.
+    /// Regex constraint (RE2, fully anchored at match time); None = none
     pub regex: Option<String>,
     pub multi_value: bool,
     pub self_editable: bool,
-    /// Only gates the OIDC passive-exposure face (id_token / userinfo);
-    /// permission-granted surfaces return every declared attribute
-    /// regardless of this flag (DEC-user-attributes-006).
+    /// Only gates the OIDC passive-exposure face (id_token/userinfo); permission-granted surfaces
+    /// return every declared attribute regardless (DEC-user-attributes-006)
     pub third_party_visible: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-/// Input for updating a definition. The name is NOT part of the patch — it
-/// comes from the path and is immutable (renaming = delete + re-declare,
-/// values are not migrated).
 #[derive(Debug, Clone)]
 pub struct DefinitionPatch {
     pub display_name: String,
@@ -184,9 +160,7 @@ pub struct DefinitionPatch {
 }
 
 impl DefinitionPatch {
-    /// Validation-only projection of the patched rules (conflict check):
-    /// ids and timestamps are placeholders — never persisted. 'name' is the
-    /// attribute name this patch applies to (immutable identity).
+    /// Validation-only projection for the conflict check; ids/timestamps are placeholders, never persisted
     pub fn draft(&self, name: &str) -> UserAttributeDefinition {
         let now = Utc::now();
         UserAttributeDefinition {
@@ -208,9 +182,6 @@ impl DefinitionPatch {
     }
 }
 
-/// Input for creating (or re-declaring) a definition. The repository checks
-/// name uniqueness and the stored-value conflict inside the save
-/// transaction.
 #[derive(Debug, Clone)]
 pub struct DefinitionInput {
     pub name: String,
@@ -224,8 +195,7 @@ impl DefinitionInput {
     }
 }
 
-/// One declared attribute together with the target user's current values —
-/// the rendering shape every read surface returns (unset = empty array).
+/// Declared attribute + the user's current values — the rendering shape every read surface returns (unset = empty array)
 #[derive(Debug, Clone)]
 pub struct UserAttributeEntry {
     pub name: String,
@@ -238,7 +208,6 @@ pub struct UserAttributeEntry {
     pub multi_value: bool,
     pub self_editable: bool,
     pub third_party_visible: bool,
-    /// The user's current values; empty = unset.
     pub values: Vec<String>,
 }
 
@@ -267,13 +236,10 @@ pub struct StoredAttributeValue {
     pub values: Vec<String>,
 }
 
-/// One op of a merge write: (attribute name, Some(values) = set,
-/// None = clear). Both the wire union and the repository consume this
-/// shape.
+/// One op of a merge write: (attribute name, Some(values) = set, None = clear)
 pub type ValueWrite = (String, Option<Vec<String>>);
 
-/// One conflict sample of a rejected definition save (capped at
-/// ATTRIBUTE_CONFLICT_SAMPLES).
+/// One conflict sample of a rejected definition save (capped at ATTRIBUTE_CONFLICT_SAMPLES)
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictSample {
@@ -281,8 +247,7 @@ pub struct ConflictSample {
     pub values: Vec<String>,
 }
 
-/// Closed 'reason' enumeration of value validation failures — part of the
-/// wire contract inside details.errors.
+/// Closed 'reason' enum of value validation failures — part of the wire contract in details.errors
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueValidationReason {
@@ -325,9 +290,7 @@ impl ValueValidationReason {
     }
 }
 
-/// One per-attribute validation failure rendered as
-/// '{ attribute, reason, message }' in a 400 'attribute_validation_failed'
-/// body.
+/// One per-attribute validation failure, rendered in a 400 'attribute_validation_failed' body
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ValueError {
@@ -346,11 +309,8 @@ impl ValueError {
     }
 }
 
-/// Strict decimal literal: '^[+-]?[0-9]+(\.[0-9]+)?$' — integer part
-/// mandatory, no exponent / NaN / inf forms. ASCII digit classes only: the
-/// RE2 digit class is Unicode-aware while the frontend mirror's JS digit
-/// class is ASCII-only, so [0-9] is the only spelling with identical
-/// semantics on both ends.
+/// Strict decimal literal '^[+-]?[0-9]+(\.[0-9]+)?$' — no exponent/NaN/inf. [0-9] is the only
+/// spelling with identical semantics on RE2 (Unicode-aware) and the JS frontend mirror (ASCII-only).
 fn decimal_regex() -> &'static regex::Regex {
     static DECIMAL: OnceLock<regex::Regex> = OnceLock::new();
     DECIMAL.get_or_init(|| {
@@ -358,14 +318,12 @@ fn decimal_regex() -> &'static regex::Regex {
     })
 }
 
-/// Wrap a declared pattern as '^(?:<pattern>)$' for full-string matching —
-/// a plain is_match would let 'free' match 'freebie'.
-/// Storage keeps the admin's original text.
+/// Wrap as '^(?:<pattern>)$' for full-string matching — a plain is_match would let 'free' match
+/// 'freebie'. Storage keeps the admin's original text.
 pub fn anchored_pattern(pattern: &str) -> String {
     format!("^(?:{pattern})$")
 }
 
-/// Effective per-value length cap: declared value or the default.
 fn effective_max_length(definition: &UserAttributeDefinition) -> usize {
     definition
         .max_length
@@ -373,20 +331,13 @@ fn effective_max_length(definition: &UserAttributeDefinition) -> usize {
         .unwrap_or(ATTRIBUTE_VALUE_MAX_LENGTH_DEFAULT)
 }
 
-/// Validate one value set against one definition. Pure — no I/O. Order:
-/// shape → type → length → enum → regex; errors are
-/// aggregated per attribute and reported all at once. The required-clear
-/// rejection happens one level up (plan_value_writes) because it needs the
-/// write intent, not just the values.
+/// Required-clear rejection happens one level up (plan_value_writes) since it needs the write intent.
 pub fn validate_values(definition: &UserAttributeDefinition, values: &[String]) -> Vec<ValueError> {
     validate_values_with(definition, values, None)
 }
 
-/// Batch variant: callers validating many value sets against the same
-/// definition (the definition-save conflict scan) compile the anchored
-/// regex once and pass it, instead of recompiling per row inside the row
-/// lock. `None` compiles lazily (or treats an uncompilable pattern as
-/// unconstrained, same as save-time semantics).
+/// Batch variant for the definition-save conflict scan: pass a precompiled anchored regex instead of
+/// recompiling per row inside the row lock. `None` compiles lazily (uncompilable = unconstrained).
 pub fn validate_values_with(
     definition: &UserAttributeDefinition,
     values: &[String],
@@ -396,7 +347,6 @@ pub fn validate_values_with(
     let cap = Some(effective_max_length(definition));
     let mut errors = Vec::new();
 
-    // 1. Shape
     if !definition.multi_value && values.len() > 1 {
         errors.push(ValueError::new(
             name,
@@ -427,9 +377,7 @@ pub fn validate_values_with(
         ));
     }
 
-    // 3. Type (integer = strict i64 parse: rejects empty, whitespace,
-    // decimals, exponents, NaN/inf and non-ASCII digits; decimal = the
-    // anchored literal above).
+    // Integer = strict i64 parse; decimal = the anchored literal above
     match definition.value_type {
         AttributeValueType::Integer => {
             if values.iter().any(|v| v.parse::<i64>().is_err()) {
@@ -452,7 +400,6 @@ pub fn validate_values_with(
         AttributeValueType::String => {}
     }
 
-    // 4. Length
     if values
         .iter()
         .any(|v| v.chars().count() > effective_max_length(definition))
@@ -460,7 +407,6 @@ pub fn validate_values_with(
         errors.push(ValueError::new(name, ValueValidationReason::TooLong, cap));
     }
 
-    // 5. Enum
     if let Some(options) = &definition.enum_options
         && values.iter().any(|v| !options.contains(v))
     {
@@ -471,9 +417,7 @@ pub fn validate_values_with(
         ));
     }
 
-    // 6. Regex (RE2, fully anchored). A pattern that fails to compile
-    // here was already rejected at save time; treat it as unconstrained
-    // rather than failing the read.
+    // Uncompilable pattern was already rejected at save time; treat as unconstrained, not a read failure
     if let Some(pattern) = &definition.regex {
         let mismatch = match compiled_regex {
             Some(compiled) => values.iter().any(|v| !compiled.is_match(v)),
@@ -494,10 +438,7 @@ pub fn validate_values_with(
     errors
 }
 
-/// Compile a declared pattern into its anchored RE2 form for
-/// [`validate_values_with`] callers that validate many rows against the
-/// same definition. `None` = the pattern does not compile (treated as
-/// unconstrained — it was already rejected at save time).
+/// Precompile the anchored form for [`validate_values_with`] batch callers; `None` = pattern doesn't compile (treated as unconstrained)
 pub fn compile_anchored_pattern(pattern: &str) -> Option<regex::Regex> {
     regex::Regex::new(&anchored_pattern(pattern)).ok()
 }
@@ -518,8 +459,7 @@ pub fn validate_attribute_name(name: &str) -> Result<(), UserAttributeError> {
     Ok(())
 }
 
-/// Definition-level validity (displayName / maxLength / enumOptions /
-/// regex). Name validity is separate (validate_attribute_name).
+/// Definition-level validity (displayName / maxLength / enumOptions / regex); name validity is separate
 pub fn validate_definition(
     display_name: &str,
     max_length: Option<i32>,
@@ -543,8 +483,7 @@ pub fn validate_definition(
     }
     if let Some(options) = enum_options {
         if options.is_empty() {
-            // An empty list would reject every value (contains is always
-            // false) — "not an enum" is expressed as null, never [].
+            // An empty list would reject every value — "not an enum" is null, never []
             return Err(UserAttributeError::InvalidDefinition(
                 "enumOptions must not be empty; omit it to declare a non-enum attribute"
                     .to_string(),
@@ -563,9 +502,8 @@ pub fn validate_definition(
         }
     }
     if let Some(pattern) = regex {
-        // A blank pattern would anchor to "^(?:)$" — it matches only the
-        // empty string, which EmptyValue rejects, making the attribute
-        // permanently unwritable. "No regex" is null, not "".
+        // A blank pattern anchors to "^(?:)$" (matches only the empty string, which EmptyValue
+        // rejects) — permanently unwritable. "No regex" is null, not "".
         if pattern.trim().is_empty() {
             return Err(UserAttributeError::InvalidDefinition(
                 "regex must not be blank; omit it to declare an unconstrained attribute"
@@ -578,12 +516,9 @@ pub fn validate_definition(
                 ATTRIBUTE_REGEX_MAX_LEN
             )));
         }
-        // Compile at save time: a bad regex never enters the database. The
-        // anchored form must compile too — value validation only ever sees
-        // the anchored wrapping (anchored_pattern), and treating an
-        // anchoring failure as "unconstrained" at match time would silently
-        // disable the declared constraint (e.g. a `(?x)` pattern whose
-        // trailing `#` comment swallows the wrapper's closing `$`).
+        // Compile at save time — a bad regex never enters the DB. The anchored form must compile
+        // too: treating an anchoring failure as "unconstrained" at match time would silently
+        // disable the constraint (e.g. a `(?x)` pattern whose trailing comment swallows the `$`).
         if regex::Regex::new(pattern).is_err()
             || regex::Regex::new(&anchored_pattern(pattern)).is_err()
         {
@@ -595,11 +530,8 @@ pub fn validate_definition(
     Ok(())
 }
 
-/// Normalize + validate a merge write against the definitions the
-/// repository just loaded (FOR SHARE). Pure. None = clear intent (wire null
-/// or empty array); a required attribute rejects clearing with empty_value
-/// (DEC-user-attributes-007). Non-required clears pass through as delete
-/// ops.
+/// a required attribute rejects clearing with empty_value (DEC-user-attributes-007);
+/// non-required clears become delete ops.
 pub fn plan_value_writes(
     definitions: &HashMap<String, UserAttributeDefinition>,
     writes: &[ValueWrite],
@@ -610,7 +542,6 @@ pub fn plan_value_writes(
             .get(name)
             .ok_or_else(|| UserAttributeError::AttributeUndeclared(name.clone()))?;
         let effective = match value {
-            // null / [] → delete intent; required attributes may not clear.
             None => {
                 if definition.required {
                     return Err(UserAttributeError::AttributeValidation(vec![
@@ -640,9 +571,7 @@ pub fn plan_value_writes(
     Ok(ops)
 }
 
-/// Domain error of the attribute surfaces. Handlers map this onto the
-/// single ErrorResponse envelope: attribute_undeclared
-/// and attribute_validation_failed carry details.
+/// Handlers map these onto the single ErrorResponse envelope; attribute_undeclared / attribute_validation_failed carry details
 #[derive(Debug, thiserror::Error)]
 pub enum UserAttributeError {
     #[error(
@@ -679,18 +608,10 @@ pub enum UserAttributeError {
     Database(String),
 }
 
-/// The calling face of a read/write. Visibility semantics per surface
-/// (DEC-user-attributes-006):
-///
-/// - Admin / Ext: permission-granted faces — every declared attribute is
-///   returned, regardless of thirdPartyVisible.
-/// - SelfFace: the user's own face — only selfEditable attributes; unknown
-///   and not-self-editable names are indistinguishable (same
-///   attribute_undeclared body, no definition-existence oracle).
-/// - ThirdParty: the OIDC passive-exposure face — only thirdPartyVisible
-///   attributes with values, as flat claims.
-///
-/// (Self is a Rust keyword, hence SelfFace.)
+/// Visibility semantics per surface (DEC-user-attributes-006): Admin/Ext are permission-granted and
+/// return every declared attribute; SelfFace returns only selfEditable ones (unknown vs
+/// not-self-editable indistinguishable — no definition-existence oracle); ThirdParty is the OIDC
+/// passive-exposure face. (`Self` is a Rust keyword, hence SelfFace.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttributeSurface {
     Admin,
@@ -699,29 +620,23 @@ pub enum AttributeSurface {
     ThirdParty,
 }
 
-/// Repository port for user attributes (raw-sqlx Postgres implementation
-/// in herald-infra). Definition saves run their stored-value conflict check
-/// inside the save transaction after taking the row lock; value writes hold
-/// FOR SHARE on the definition rows for the whole merge transaction.
+/// Repository port (raw-sqlx Postgres in herald-infra). Definition saves conflict-check in-transaction
+/// after the row lock; value writes hold FOR SHARE on definition rows for the whole merge transaction.
 pub trait UserAttributeRepository: Send + Sync {
-    /// All valid definitions of the realm, stable creation order.
+    /// All valid definitions of the realm, stable creation order
     fn list_definitions(
         &self,
         realm_id: &str,
     ) -> impl Future<Output = Result<Vec<UserAttributeDefinition>, UserAttributeError>> + Send;
 
-    /// Insert a definition. Name uniqueness AND the stored-value conflict
-    /// check (hidden values of a previously deleted same-name definition
-    /// included) run inside the transaction.
+    /// Name uniqueness AND the stored-value conflict check (hidden values of a deleted same-name definition included) run in-transaction
     fn create_definition(
         &self,
         realm_id: &str,
         input: &DefinitionInput,
     ) -> impl Future<Output = Result<UserAttributeDefinition, UserAttributeError>> + Send;
 
-    /// Update a definition (name immutable, taken from the path). Locks the
-    /// row FOR UPDATE first, then conflict-checks, then writes. None = no
-    /// definition with that name in this realm.
+    /// Locks the row FOR UPDATE, conflict-checks, then writes. None = no definition with that name in this realm
     fn update_definition(
         &self,
         realm_id: &str,
@@ -729,26 +644,23 @@ pub trait UserAttributeRepository: Send + Sync {
         patch: &DefinitionPatch,
     ) -> impl Future<Output = Result<Option<UserAttributeDefinition>, UserAttributeError>> + Send;
 
-    /// Delete a definition row; stored values are untouched (hidden state,
-    /// DEC-user-attributes-005). Returns the deleted definition for audit,
-    /// or None when it did not exist.
+    /// Stored values untouched (hidden state, DEC-user-attributes-005); returns the deleted definition for audit, or None
     fn delete_definition(
         &self,
         realm_id: &str,
         name: &str,
     ) -> impl Future<Output = Result<Option<UserAttributeDefinition>, UserAttributeError>> + Send;
 
-    /// One user's stored values, keyed by attribute name.
+    /// One user's stored values, keyed by attribute name
     fn read_user_values(
         &self,
         realm_id: &str,
         user_id: Uuid,
     ) -> impl Future<Output = Result<HashMap<String, Vec<String>>, UserAttributeError>> + Send;
 
-    /// Single-transaction merge write: FOR SHARE the involved definition
-    /// rows (Self face filters to selfEditable, so a not-self-editable name
-    /// reads as undeclared), validate via the domain engine, then upsert /
-    /// delete per key — all-or-nothing.
+    /// Single-transaction merge write: FOR SHARE the definition rows (Self face filters to
+    /// selfEditable, so a not-self-editable name reads as undeclared), validate via the domain
+    /// engine, then upsert/delete per key — all-or-nothing.
     fn merge_write_values(
         &self,
         realm_id: &str,
@@ -787,7 +699,6 @@ where
         }
     }
 
-    /// All valid definitions of the realm (creation order).
     pub async fn list_definitions(
         &self,
         realm_id: &str,
@@ -795,10 +706,6 @@ where
         self.repository.list_definitions(realm_id).await
     }
 
-    /// Create (or re-declare) a definition. Name shape → reserved name →
-    /// definition validity → (in-transaction) name uniqueness + stored-value
-    /// conflict → insert; audit 'user_attribute_definition.create' best
-    /// effort.
     pub async fn save_definition(
         &self,
         realm_id: &str,
@@ -823,9 +730,6 @@ where
         Ok(definition)
     }
 
-    /// Update a definition (name immutable). Definition validity →
-    /// (in-transaction, row locked FOR UPDATE) stored-value conflict →
-    /// update; audit 'user_attribute_definition.update' best effort.
     pub async fn update_definition(
         &self,
         realm_id: &str,
@@ -854,8 +758,6 @@ where
         Ok(definition)
     }
 
-    /// Delete a definition; stored values stay (hidden until re-declared).
-    /// Audit 'user_attribute_definition.delete' best effort.
     pub async fn delete_definition(
         &self,
         realm_id: &str,
@@ -877,10 +779,8 @@ where
         Ok(())
     }
 
-    /// Read a user's attributes for one surface. Admin/Ext enforce the
-    /// target-user realm boundary (404 id-oracle, no Deleted read gate —
-    /// anonymization already cleared the values); SelfFace/ThirdParty are
-    /// session-derived and skip the guard.
+    /// Admin/Ext enforce the target-user realm boundary (404 id-oracle, no Deleted read gate —
+    /// anonymization already cleared the values); SelfFace/ThirdParty are session-derived, no guard.
     pub async fn read_user_attributes(
         &self,
         realm_id: &str,
@@ -896,9 +796,7 @@ where
         self.entries(realm_id, user_id, surface).await
     }
 
-    /// Merge write for one surface. Guards (Admin/Ext: exists + realm +
-    /// not-Deleted) → single-transaction validate+write → audit (names
-    /// only, never values) → post-write read.
+    /// Merge write for one surface; audit carries names only, never values
     pub async fn set_user_attributes(
         &self,
         realm_id: &str,
@@ -911,7 +809,7 @@ where
             AttributeSurface::Admin | AttributeSurface::Ext => {
                 self.require_target_user(realm_id, user_id, true).await?;
             }
-            // The session middleware guarantees a live user; no 404/409 face.
+            // The session middleware guarantees a live user; no 404/409 face
             AttributeSurface::SelfFace => {}
             AttributeSurface::ThirdParty => {
                 return Err(UserAttributeError::Database(
@@ -919,9 +817,7 @@ where
                 ));
             }
         }
-        // Empty arrays are already the clear intent (same as null) —
-        // plan_value_writes (the repository's validation step) is the
-        // single owner of that rule.
+        // Empty arrays are already clear intent (same as null) — plan_value_writes owns that rule
         if writes.is_empty() {
             return self.entries(realm_id, user_id, surface).await;
         }
@@ -934,9 +830,8 @@ where
         self.entries(realm_id, user_id, surface).await
     }
 
-    /// OIDC claim map (ThirdParty face): thirdPartyVisible attributes with
-    /// values, single value → string, multi value → array. The same read
-    /// feeds id_token and userinfo, so the two faces cannot drift.
+    /// OIDC claim map (ThirdParty face): thirdPartyVisible attributes with values, single → string,
+    /// multi → array. The same read feeds id_token and userinfo so the two faces cannot drift.
     pub async fn third_party_claims(
         &self,
         realm_id: &str,
@@ -978,10 +873,7 @@ where
         user_id: Uuid,
         surface: AttributeSurface,
     ) -> Result<Vec<UserAttributeEntry>, UserAttributeError> {
-        // The definitions and the user's values are independent reads —
-        // fetch them concurrently instead of paying two serial DB
-        // round-trips on every attribute read (including the OIDC claim
-        // path, same pattern as api-oauth's token issuance).
+        // Definitions and values are independent reads — fetch concurrently instead of serial round-trips
         let (definitions, values) = tokio::try_join!(
             self.repository.list_definitions(realm_id),
             self.repository.read_user_values(realm_id, user_id)
@@ -1006,9 +898,7 @@ where
             .collect())
     }
 
-    /// Target-user guard for Admin/Ext faces: unknown and cross-realm ids
-    /// are the same 404 (no id-oracle); reject_deleted adds the Deleted
-    /// terminal-state 409 for mutations.
+    /// Unknown and cross-realm ids are the same 404 (no id-oracle); reject_deleted adds the Deleted terminal-state 409 for mutations
     async fn require_target_user(
         &self,
         realm_id: &str,
@@ -1045,7 +935,7 @@ where
         action: AuditAction,
         definition: &UserAttributeDefinition,
     ) {
-        // Switch summary only — definitions carry no user values.
+        // Switch summary only — definitions carry no user values
         let details = serde_json::json!({
             "name": definition.name,
             "valueType": definition.value_type.as_str(),
@@ -1054,10 +944,7 @@ where
             "selfEditable": definition.self_editable,
             "thirdPartyVisible": definition.third_party_visible,
         });
-        // Realm-scoped definition lifecycle: target_id follows the Realm
-        // audit convention (every other AuditTargetType::Realm event uses
-        // the realm id; realm/services.rs), with the attribute name as
-        // target_name and in details.
+        // target_id follows the Realm audit convention (realm id), attribute name as target_name
         self.record_audit(
             realm_id,
             audit,
@@ -1086,7 +973,7 @@ where
                 AuditAction::UserAttributeSelfSet
             }
         };
-        // Names only — attribute values never enter the audit log (PRD).
+        // Names only — attribute values never enter the audit log
         let details = serde_json::json!({
             "attributes": attribute_names,
         });
@@ -1104,7 +991,6 @@ where
     }
 
     /// Best-effort audit write: a failure warns, it never fails business
-    /// (record_user_audit pattern).
     async fn record_audit(
         &self,
         realm_id: &str,
@@ -1198,7 +1084,6 @@ mod tests {
         let values: Vec<String> = (0..21).map(|i| i.to_string()).collect();
         let errors = validate_values(&d, &values);
         assert_eq!(reasons(&errors), vec![ValueValidationReason::TooManyValues]);
-        // exactly 20 is fine
         let values: Vec<String> = (0..20).map(|i| i.to_string()).collect();
         assert!(validate_values(&d, &values).is_empty());
     }
@@ -1206,7 +1091,6 @@ mod tests {
     #[test]
     fn integer_validation_covers_parse_boundaries() {
         let d = def("level", AttributeValueType::Integer, false);
-        // valid
         for ok in [
             "0",
             "42",
@@ -1220,11 +1104,8 @@ mod tests {
                 "{ok} should pass"
             );
         }
-        // i64 overflow
         let errors = validate_values(&d, &["9223372036854775808".to_string()]);
         assert_eq!(reasons(&errors), vec![ValueValidationReason::NotInteger]);
-        // shape violations: decimals, exponents, NaN/inf, whitespace,
-        // non-ASCII digits
         for bad in [
             "1.5", ".5", "5.", "1e5", "NaN", "inf", " 42", "42 ", "٤٢", "½",
         ] {
@@ -1262,8 +1143,7 @@ mod tests {
         let errors = validate_values(&d, &["abcd".to_string()]);
         assert_eq!(reasons(&errors), vec![ValueValidationReason::TooLong]);
 
-        // no declaration → default 256 (implicit server-side cap, mirrored
-        // nowhere on the client)
+        // No declaration → default 256: implicit server-side cap, mirrored nowhere on the client
         let d = def("note", AttributeValueType::String, false);
         let ok = "x".repeat(256);
         assert!(validate_values(&d, &[ok]).is_empty());
@@ -1287,7 +1167,6 @@ mod tests {
     fn regex_is_fully_anchored() {
         let mut d = def("code", AttributeValueType::String, false);
         d.regex = Some("free|beta".to_string());
-        // anchored: "free" must NOT accept "freebie"
         assert!(validate_values(&d, &["free".to_string()]).is_empty());
         assert!(validate_values(&d, &["beta".to_string()]).is_empty());
         let errors = validate_values(&d, &["freebie".to_string()]);
@@ -1296,7 +1175,6 @@ mod tests {
 
     #[test]
     fn all_reasons_are_reported_together() {
-        // multi errors aggregate: shape + type
         let mut d = def("bad", AttributeValueType::Integer, true);
         d.enum_options = Some(vec!["1".to_string()]);
         d.regex = Some("1".to_string());
@@ -1319,7 +1197,6 @@ mod tests {
     #[test]
     fn required_attribute_rejects_clear_intent() {
         let defs = write_defs();
-        // null
         let err = plan_value_writes(&defs, &[("plan".into(), None)]).unwrap_err();
         match err {
             UserAttributeError::AttributeValidation(errors) => {
@@ -1327,7 +1204,6 @@ mod tests {
             }
             other => panic!("unexpected error: {other:?}"),
         }
-        // [] is the same clear intent
         let err = plan_value_writes(&defs, &[("plan".into(), Some(vec![]))]).unwrap_err();
         assert!(matches!(err, UserAttributeError::AttributeValidation(_)));
     }
@@ -1354,13 +1230,11 @@ mod tests {
     fn name_shape_boundaries() {
         assert!(validate_attribute_name("plan").is_ok());
         assert!(validate_attribute_name("ua-demo-plan.v1_beta-2").is_ok());
-        // 64 ok / 65 rejected
         assert!(validate_attribute_name(&"a".repeat(64)).is_ok());
         assert!(matches!(
             validate_attribute_name(&"a".repeat(65)),
             Err(UserAttributeError::InvalidAttributeName(_))
         ));
-        // charset: space, colon, unicode, slashes rejected
         for bad in ["plan x", "plan:x", "plän", "计划", "plan/x", "plan\\x"] {
             assert!(
                 matches!(
@@ -1370,7 +1244,6 @@ mod tests {
                 "{bad:?} should be shape-invalid"
             );
         }
-        // empty
         assert!(matches!(
             validate_attribute_name(""),
             Err(UserAttributeError::InvalidAttributeName(_))
@@ -1388,7 +1261,6 @@ mod tests {
                 "{name} must be reserved"
             );
         }
-        // case variants are equally dangerous
         for variant in ["Email", "SUB", "iss", "Nbf", "EMAIL_VERIFIED", "Address"] {
             assert!(
                 matches!(
@@ -1398,7 +1270,6 @@ mod tests {
                 "{variant} must be reserved (case-insensitive)"
             );
         }
-        // near-misses that are NOT reserved stay usable
         for ok in ["plan", "email2", "sub_type", "nickname_v2"] {
             assert!(validate_attribute_name(ok).is_ok(), "{ok} must be allowed");
         }
@@ -1406,7 +1277,6 @@ mod tests {
 
     #[test]
     fn definition_boundaries() {
-        // displayName 100 ok / 101 rejected / empty rejected
         assert!(validate_definition(&"x".repeat(100), None, None, None).is_ok());
         assert!(matches!(
             validate_definition(&"x".repeat(101), None, None, None),
@@ -1416,7 +1286,7 @@ mod tests {
             validate_definition("", None, None, None),
             Err(UserAttributeError::InvalidDefinition(_))
         ));
-        // maxLength 1 / 1024 ok; 0 / 1025 / negative rejected
+        // maxLength
         for ok in [Some(1), Some(1024)] {
             assert!(validate_definition("d", ok, None, None).is_ok());
         }
@@ -1426,8 +1296,7 @@ mod tests {
                 Err(UserAttributeError::InvalidDefinition(_))
             ));
         }
-        // enum: empty list / empty option / duplicates rejected — an empty
-        // list would reject every value ("not an enum" is null, never [])
+        // An empty enum list would reject every value ("not an enum" is null, never [])
         assert!(matches!(
             validate_definition("d", None, Some(&vec![]), None),
             Err(UserAttributeError::InvalidDefinition(_))
@@ -1441,9 +1310,7 @@ mod tests {
             Err(UserAttributeError::InvalidDefinition(_))
         ));
         assert!(validate_definition("d", None, Some(&vec!["a".into(), "b".into()]), None).is_ok());
-        // regex: 256 ok / 257 rejected / bad pattern rejected at save time;
-        // a blank pattern anchors to "^(?:)$" (matches only the empty
-        // string, which EmptyValue rejects) — permanently unwritable
+        // A blank regex anchors to "^(?:)$" (matches only the empty string) — permanently unwritable
         assert!(validate_definition("d", None, None, Some(&"a".repeat(256))).is_ok());
         assert!(matches!(
             validate_definition("d", None, None, Some(&"a".repeat(257))),

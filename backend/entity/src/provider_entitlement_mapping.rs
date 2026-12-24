@@ -1,5 +1,3 @@
-//! `SeaORM` Entity for provider_entitlement_mappings table
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -18,16 +16,14 @@ pub struct Model {
     pub billing_type: Option<String>,
     #[sea_orm(nullable)]
     pub billing_period: Option<String>,
-    /// Fixed service-period length (days) for non-renewing mappings
-    /// must be `>= 1` (enforced by `chk_pem_service_duration_days`).
+    /// Fixed service-period length (days) for non-renewing mappings; must be >= 1 (chk_pem_service_duration_days)
     #[sea_orm(nullable)]
     pub service_duration_days: Option<i32>,
     #[sea_orm(default_value = false)]
     pub enabled: bool,
     #[sea_orm(nullable)]
     pub provider_product_info: Option<Json>,
-    /// Empty array = no role grant. Follows the `account.provider_ids` UUID[]
-    /// precedent (account.rs:13-14).
+    /// Empty array = no role grant (same UUID[] pattern as account.provider_ids)
     #[sea_orm(default_value = "ARRAY[]::UUID[]")]
     pub granted_role_ids: Vec<Uuid>,
     #[sea_orm(nullable)]

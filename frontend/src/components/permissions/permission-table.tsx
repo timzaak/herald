@@ -99,10 +99,7 @@ interface PermissionTableProps {
   permissions: PermissionResponse[]
   isLoading: boolean
   error: unknown
-  /**
-   * `permissions.manage` gate (permissions.md §6 按钮级控制): with view-only
-   * access the list still renders but every write action stays disabled.
-   */
+  /** permissions.manage gate: view-only access renders the list but disables every write action. */
   canManage: boolean
 }
 

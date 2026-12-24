@@ -12,15 +12,12 @@ use validator::Validate;
 /// tenant fleet (e.g. self-service signup entry) are hosted here and only here.
 pub const ADMIN_REALM_ID: &str = "admin";
 
-// ============================================================================
 // Pagination Types
-// ============================================================================
 
 /// Filters for listing realms with pagination and search
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct ListRealmsFilters {
-    /// Search term to filter by realm_id or name
     pub search: Option<String>,
 
     /// Page number (0-indexed)

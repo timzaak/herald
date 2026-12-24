@@ -66,11 +66,8 @@ describe('UserSubscriptionTimeline - Event Sorting', () => {
     const eventElements = screen.getAllByTestId(/timeline-event-/)
     expect(eventElements).toHaveLength(3)
 
-    // First event should be canceled (newest: 2025-02-01)
     expect(eventElements[0]).toHaveAttribute('data-testid', 'timeline-event-evt-3')
-    // Second event should be upgraded (middle: 2025-01-20)
     expect(eventElements[1]).toHaveAttribute('data-testid', 'timeline-event-evt-2')
-    // Third event should be created (oldest: 2025-01-15)
     expect(eventElements[2]).toHaveAttribute('data-testid', 'timeline-event-evt-1')
   })
 })
@@ -133,18 +130,15 @@ describe('UserSubscriptionTimeline - Expand/Collapse Details', () => {
     const user = userEvent.setup()
     render(<UserSubscriptionTimeline events={mockEventWithState} />)
 
-    // Initially, details should not be visible
     expect(screen.queryByText(/Previous State/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/New State/i)).not.toBeInTheDocument()
 
     const showButton = screen.getByTestId('toggle-event-details-evt-1')
     await user.click(showButton)
 
-    // After clicking, details should be visible
     expect(screen.getByText(/Previous State/i)).toBeInTheDocument()
     expect(screen.getByText(/New State/i)).toBeInTheDocument()
 
-    // Button should now say "Hide Details"
     expect(showButton).toHaveTextContent('Hide Details')
   })
 
@@ -154,15 +148,12 @@ describe('UserSubscriptionTimeline - Expand/Collapse Details', () => {
 
     const showButton = screen.getByTestId('toggle-event-details-evt-1')
 
-    // Expand
     await user.click(showButton)
     expect(screen.getByText(/Previous State/i)).toBeInTheDocument()
 
-    // Collapse
     await user.click(showButton)
     expect(screen.queryByText(/Previous State/i)).not.toBeInTheDocument()
 
-    // Button should say "Show Details" again
     expect(showButton).toHaveTextContent('Show Details')
   })
 
@@ -204,19 +195,15 @@ describe('UserSubscriptionTimeline - Expand/Collapse Details', () => {
     const button1 = screen.getByTestId('toggle-event-details-evt-1')
     const button2 = screen.getByTestId('toggle-event-details-evt-2')
 
-    // Expand first event
     await user.click(button1)
     expect(screen.getByText(/New State/i)).toBeInTheDocument()
 
-    // Second event should still be collapsed
     expect(button2).toHaveTextContent('Show Details')
 
-    // Expand second event
     await user.click(button2)
     expect(button2).toHaveTextContent('Hide Details')
     expect(button1).toHaveTextContent('Hide Details')
 
-    // Collapse first event
     await user.click(button1)
     expect(button1).toHaveTextContent('Show Details')
     expect(button2).toHaveTextContent('Hide Details')
@@ -265,7 +252,6 @@ describe('UserSubscriptionTimeline - State Display', () => {
     await user.click(showButton)
 
     expect(screen.getByText(/Previous State/i)).toBeInTheDocument()
-    // Check that we have multiple Status: labels (both previous and new state)
     expect(screen.getAllByText(/Status:/i).length).toBeGreaterThan(0)
     expect(screen.getAllByText('active').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/Entitlement:/i).length).toBeGreaterThan(0)
@@ -290,7 +276,6 @@ describe('UserSubscriptionTimeline - State Display', () => {
     const showButton = screen.getByTestId('toggle-event-details-evt-1')
     await user.click(showButton)
 
-    // Check that we have multiple Period: labels (both previous and new state)
     expect(screen.getAllByText(/Period:/i).length).toBeGreaterThan(0)
   })
 
@@ -468,7 +453,6 @@ describe('UserSubscriptionTimeline - Edge Cases', () => {
     const showButton = screen.getByTestId('toggle-event-details-evt-1')
     await user.click(showButton)
 
-    // Period should not be displayed if dates are missing
     const eventContainer = screen.getByTestId('timeline-event-evt-1')
     const periodTexts = within(eventContainer).queryAllByText(/Period:/i)
     expect(periodTexts.length).toBe(0)
@@ -503,7 +487,6 @@ describe('UserSubscriptionTimeline - Edge Cases', () => {
     const showButton = screen.getByTestId('toggle-event-details-evt-1')
     await user.click(showButton)
 
-    // Should not show plan changed/assigned indicator
     expect(screen.queryByText('Plan changed')).not.toBeInTheDocument()
     expect(screen.queryByText('Plan assigned')).not.toBeInTheDocument()
   })

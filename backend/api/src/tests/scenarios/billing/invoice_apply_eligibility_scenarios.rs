@@ -1,29 +1,5 @@
-// =============================================================================
-// Invoice Apply-Eligibility Scenario Tests
-// =============================================================================
-//
-// Per-resource, read-only apply-eligibility endpoint that lets the frontend
-// gate the Apply Invoice button on a specific payment_attempt/subscription
-// BEFORE submit, instead of relying on post-submit backend rejection.
-//
-// Decision is "External-if-synced" (confirmed by maintainer): the endpoint
-// resolves ownership → provider → policy → seller config → external-invoice,
-// then delegates to the pure `determine_invoice_apply_route` in
-// `api-billing/src/invoice_eligibility.rs`.
-//
-// Covers:
-//   - policy=none                  => disabled
-//   - creem provider               => disabled
-//   - no seller config             => disabled
-//   - manual_only + no provider + seller + no external => manual_fallback (canApply=true)
-//   - provider_first + stripe + seller + NO external invoice  => external_provider (canApply=false)
-//     (Stripe invoices are pushed via webhook; users never apply manually)
-//   - provider_first + stripe + WITH an external_sync invoice => external_provider (canApply=false)
-//   - resource owned by another user => 403
-//   - subscription with no user owner => 403 (not a database decode error)
-//   - nonexistent resource            => 404
-//
-// =============================================================================
+// External-if-synced decision: ownership → provider → policy → seller config →
+// external-invoice, then the pure determine_invoice_apply_route.
 
 #[cfg(test)]
 mod tests {
@@ -41,16 +17,11 @@ mod tests {
 
     use SchemaTestContext as ApplyEligibilityTestContext;
 
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// Create a regular user session (no admin role) and return (token, user_id).
     async fn create_regular_user_session(
         ctx: &ApplyEligibilityTestContext,
         email: &str,
@@ -58,12 +29,10 @@ mod tests {
         let (token, user_id_str) =
             crate::tests::helpers::create_admin_session_with_user(ctx, email, 1800).await;
         let user_id = Uuid::parse_str(&user_id_str).expect("Invalid user_id format");
-        // Do NOT grant realm-admin role — this is a regular user.
+        // Deliberately no realm-admin role — this must stay a regular user.
         (token, user_id)
     }
 
-    /// Set the invoice policy for a realm by inserting/updating realm_config.
-    /// Mirrors the helper in feature_availability_invoice_eligibility_scenarios.rs.
     async fn set_invoice_policy(
         ctx: &ApplyEligibilityTestContext,
         realm_id: &str,
@@ -88,7 +57,6 @@ mod tests {
         .unwrap();
     }
 
-    /// Set up seller config for a realm via the admin API.
     async fn setup_seller_config(app: &axum::Router, admin_token: &str, _realm_id: &str) {
         let put_payload = json!({
             "sellerName": "Apply Eligibility Seller",
@@ -118,7 +86,6 @@ mod tests {
         );
     }
 
-    /// Create a payment_attempts row for a specific user with the given provider.
     async fn create_payment_attempt_with_provider(
         ctx: &ApplyEligibilityTestContext,
         realm_id: &str,
@@ -141,7 +108,6 @@ mod tests {
         pa_id
     }
 
-    /// Create a subscription row for a specific user with the given provider.
     async fn create_subscription_with_provider(
         ctx: &ApplyEligibilityTestContext,
         realm_id: &str,
@@ -165,7 +131,6 @@ mod tests {
         sub_id
     }
 
-    /// Insert an external_sync invoice tied to a payment_attempt_id.
     async fn seed_external_sync_invoice_for_payment_attempt(
         ctx: &ApplyEligibilityTestContext,
         realm_id: &str,
@@ -209,7 +174,6 @@ mod tests {
         .unwrap();
     }
 
-    /// GET /api/bill/my/invoices/apply-eligibility?referenceType=...&referenceId=...
     async fn fetch_apply_eligibility(
         app: &axum::Router,
         token: &str,
@@ -233,16 +197,7 @@ mod tests {
             .unwrap()
     }
 
-    // =========================================================================
-    // Test: policy=none => disabled
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: policy=none surfaces as disabled route.
-    //
-    // Given: invoice_policy.policy = "none" (and seller config present)
-    // When:  GET apply-eligibility for the user's payment_attempt
-    // Then:  route == "disabled", canApply == false, reason mentions policy
-
+    // policy=none → disabled.
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_policy_none_is_disabled(ctx: &mut ApplyEligibilityTestContext) {
@@ -256,7 +211,6 @@ mod tests {
         let (user_token, user_id) =
             create_regular_user_session(ctx, "apply-elig-policy-none@test.com").await;
 
-        // Even a stripe payment_attempt + policy=none must disable apply.
         let pa_id = create_payment_attempt_with_provider(ctx, &realm_id, user_id, "stripe").await;
 
         set_invoice_policy(
@@ -280,15 +234,7 @@ mod tests {
         assert!(reason.contains("disabled by policy"), "got: {}", reason);
     }
 
-    // =========================================================================
-    // Test: creem provider => disabled (regardless of policy/seller)
-    // =========================================================================
-    // Covers: Creem is MoR; mirrors `validate_not_mor_provider`.
-    //
-    // Given: a payment_attempt with payment_provider='creem'
-    // When:  GET apply-eligibility
-    // Then:  route == "disabled", provider == "creem", reason mentions MoR
-
+    // Creem is Merchant-of-Record → disabled regardless of policy/seller.
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_creem_is_disabled(ctx: &mut ApplyEligibilityTestContext) {
@@ -315,15 +261,7 @@ mod tests {
         assert!(reason.contains("Merchant of Record"), "got: {}", reason);
     }
 
-    // =========================================================================
-    // Test: no seller config => disabled
-    // =========================================================================
-    // Covers: missing seller config surfaces as disabled route.
-    //
-    // Given: no invoice_seller_config for the realm (and stripe payment_attempt)
-    // When:  GET apply-eligibility
-    // Then:  route == "disabled", reason mentions seller configuration
-
+    // Missing seller config → disabled.
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_no_seller_config_is_disabled(
@@ -332,7 +270,7 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // No admin setup -> no seller config. policy remains default provider_first.
+        // No admin setup → no seller config; policy stays default provider_first.
         let (user_token, user_id) =
             create_regular_user_session(ctx, "apply-elig-no-seller@test.com").await;
 
@@ -353,20 +291,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: manual_only + non-Creem provider + seller + no external => manual_fallback
-    // =========================================================================
-    // Covers: manual_only policy still allows a manual Herald
-    // invoice on a non-Creem provider transaction when seller config is present.
-    // (Both `payment_attempts.payment_provider` and `subscription.payment_provider`
-    // are NOT NULL in the schema, so the real "no provider" case is unreachable;
+    // manual_only + non-Creem provider + seller + no external → manual_fallback.
+    // (Provider columns are NOT NULL, so the real "no provider" case is unreachable;
     // the realistic equivalent is a non-Creem provider like stripe.)
-    //
-    // Given: invoice_policy.policy = "manual_only", seller config present,
-    //        a subscription with payment_provider='stripe', no external invoice
-    // When:  GET apply-eligibility for the subscription
-    // Then:  route == "manual_fallback", canApply == true, reason null
-
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_manual_only_non_creem_is_manual_fallback(
@@ -402,18 +329,7 @@ mod tests {
         assert_eq!(body["provider"], "stripe");
     }
 
-    // =========================================================================
-    // Test: provider_first + stripe + external_sync invoice => external_provider
-    // =========================================================================
-    // Covers: an externally-synced invoice already exists for
-    // this resource; the route is read-only external_provider. Stripe always
-    // routes here regardless of webhook state (see test above).
-    //
-    // Given: stripe payment_attempt WITH an external_sync invoice tied to it,
-    //        seller config present, default policy
-    // When:  GET apply-eligibility
-    // Then:  route == "external_provider", canApply == false
-
+    // Stripe always routes external_provider (webhook-pushed invoices; users never apply manually).
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_stripe_with_external_is_external_provider(
@@ -429,7 +345,6 @@ mod tests {
             create_regular_user_session(ctx, "apply-elig-ext@test.com").await;
 
         let pa_id = create_payment_attempt_with_provider(ctx, &realm_id, user_id, "stripe").await;
-        // Seed an externally-synced invoice for this payment_attempt.
         seed_external_sync_invoice_for_payment_attempt(ctx, &realm_id, pa_id, "stripe").await;
 
         let response =
@@ -439,20 +354,11 @@ mod tests {
 
         assert_eq!(body["route"], "external_provider");
         assert_eq!(body["canApply"], false);
-        // reason is null at the eligibility layer; the frontend renders the
-        // generic "Managed by Stripe — see My Invoices." text from the route.
+        // Reason is null here; the frontend renders the "Managed by Stripe" text from the route.
         assert!(body["reason"].is_null());
     }
 
-    // =========================================================================
-    // Test: resource owned by another user => 403
-    // =========================================================================
-    // Covers: ownership boundary — a user may only check their own resources.
-    //
-    // Given: a payment_attempt owned by user A, caller is user B (same realm)
-    // When:  user B GETs apply-eligibility for that payment_attempt
-    // Then:  403 Forbidden
-
+    // Ownership boundary: another user's resource → 403.
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_other_users_resource_is_forbidden(
@@ -480,16 +386,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: subscription owned by a soft-deleted user => 403
-    // =========================================================================
-    // Covers: subscription.user_id is NOT NULL. Deleted users are soft-deleted
-    // (account.status = Invalid), so subscriptions keep their owner FK.
-    //
-    // Given: a subscription row owned by a soft-deleted user
-    // When:  a regular user GETs apply-eligibility for that subscription
-    // Then:  403 Forbidden
-
+    // subscription.user_id is NOT NULL; soft-deleted owners keep the FK → 403, not a decode error.
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_soft_deleted_owner_subscription_is_forbidden(
@@ -535,16 +432,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: nonexistent resource => 404
-    // =========================================================================
-    // Covers: ownership boundary — a missing resource returns 404 (NOT 400),
-    // distinguishing "not in realm" from "owned by someone else".
-    //
-    // Given: a random UUID that does not correspond to any payment_attempt
-    // When:  GET apply-eligibility for that id
-    // Then:  404 Not Found
-
+    // Missing resource → 404 (not 400): distinguishes "not in realm" from "owned by someone else".
     #[test_context(ApplyEligibilityTestContext)]
     #[tokio::test]
     async fn test_apply_eligibility_nonexistent_resource_is_not_found(

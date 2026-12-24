@@ -1,16 +1,7 @@
-// LDAP directory adapter (design support-ldap §9.3).
-//
-// Thin search-then-bind wrapper over ldap3 0.12 (rustls/ring backend, DEC-004):
-// connect (LDAPS or StartTLS per settings) → service-account/anonymous bind →
-// search for exactly one user entry → bind as the user entry DN → return the
-// entry DN and mail attribute value. One connection per login; no pooling.
-//
-// Error contract (design §9.1): `InvalidCredentials` (zero hits / multiple
-// hits / user bind rejected) is generalized to 401 by the caller;
-// `Unavailable` covers connection/timeout/protocol errors and directory
-// misconfiguration (service-account bind rejected, missing bind password) —
-// those indicate the directory side is not usable, not a wrong user password
-// (PRD §4.2 "directory configuration error").
+// Search-then-bind wrapper over ldap3 (design support-ldap §9.3). Error
+// contract (design §9.1): `InvalidCredentials` (zero/multiple hits, rejected
+// user bind) → 401; `Unavailable` covers connection/timeout/protocol errors and
+// directory misconfiguration (PRD §4.2 "directory configuration error").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,10 +16,8 @@ use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 
 pub struct Ldap3Authenticator {
-    /// Built `ClientConfig`s keyed by the exact `caCertPem` value. Building
-    /// one reads the whole OS trust store — an off-hot-path cost that must
-    /// not repeat on every login. Keying by PEM content makes a changed
-    /// config a natural cache miss.
+    /// Built `ClientConfig`s keyed by the exact `caCertPem` value: building one
+    /// reads the whole OS trust store and must not repeat per login.
     client_configs: std::sync::RwLock<HashMap<String, Arc<rustls::ClientConfig>>>,
 }
 
@@ -39,7 +28,6 @@ impl Ldap3Authenticator {
         }
     }
 
-    /// Cached wrapper around [`extra_ca_client_config`] for the login path.
     fn cached_extra_ca_config(
         &self,
         settings: &herald_domain::ldap::LdapDirectorySettings,
@@ -79,11 +67,8 @@ impl Default for Ldap3Authenticator {
     }
 }
 
-/// Build a rustls `ClientConfig` from the system trust store plus the
-/// optional `caCertPem` from the realm's LDAP settings (private-CA
-/// directories). Trust is ADDITIVE; certificate verification itself stays
-/// ON. A broken stored value must fail loud — a silent fallback would
-/// surface as a confusing TLS handshake 503.
+/// Trust is ADDITIVE (system store + optional `caCertPem`); certificate
+/// verification stays ON. A broken stored value must fail loud.
 fn extra_ca_client_config(
     settings: &herald_domain::ldap::LdapDirectorySettings,
 ) -> Result<Option<Arc<rustls::ClientConfig>>, LdapAuthError> {
@@ -96,8 +81,7 @@ fn extra_ca_client_config(
         return Ok(None);
     };
 
-    // Mirror ldap3's default root store (system certs, lenient about errors)
-    // and layer the configured CA(s) on top.
+    // System certs (lenient) + configured CA(s) layered on top.
     let mut roots = rustls::RootCertStore::empty();
     let native = rustls_native_certs::load_native_certs();
     for cert in native.certs {
@@ -128,9 +112,7 @@ fn render_filter(
     settings: &herald_domain::ldap::LdapDirectorySettings,
     username: &str,
 ) -> Result<String, LdapAuthError> {
-    // The username is attacker-controlled and lands inside an RFC 4515 filter;
-    // escaping the metacharacters first is the LDAP-injection defense
-    // (design §6.3). Only the escaped form ever reaches the template.
+    // RFC 4515 escaping of the attacker-controlled username = LDAP-injection defense (design §6.3).
     let escaped = ldap_escape(username);
     herald_domain::ldap::render_user_filter(&settings.user_filter, &escaped).map_err(|e| {
         tracing::warn!(error = %e, "LDAP user filter template rejected at render time");
@@ -152,10 +134,9 @@ impl LdapAuthenticator for Ldap3Authenticator {
         >,
     > {
         Box::pin(async move {
-            // Wall-clock budget for the whole sequence; ldap3 0.12 only offers
-            // a connect timeout, so operations are bounded here (design §8,
-            // D2-7). A slow directory fails the login as 503 instead of
-            // pinning request workers.
+            // Whole-sequence wall-clock budget: ldap3 0.12 only offers a connect
+            // timeout (design §8, D2-7); a slow directory fails as 503, not a
+            // pinned worker.
             match tokio::time::timeout(
                 Duration::from_secs(LDAP_TIMEOUT_SECONDS),
                 self.authenticate_inner(config, username, password),
@@ -185,10 +166,8 @@ impl Ldap3Authenticator {
         if let Some(config) = self.cached_extra_ca_config(settings)? {
             conn_settings = conn_settings.set_config(config);
         }
-        // `ldaps://` gets TLS from the scheme; `ldap://` must negotiate StartTLS
-        // (write-path validation enforces this pairing, `set_starttls` executes
-        // the extended op during connect). Certificate verification stays ON —
-        // there is deliberately no option to disable it (design §7).
+        // `ldaps://` TLS via scheme; `ldap://` negotiates StartTLS (pairing enforced
+        // at write time). Verification stays ON — deliberately no disable option (design §7).
         if settings.starttls {
             conn_settings = conn_settings.set_starttls(true);
         }
@@ -198,9 +177,7 @@ impl Ldap3Authenticator {
             .map_err(|e| unavailable("connect", &settings.url, e))?;
         ldap3::drive!(conn);
 
-        // Service-account (or anonymous) bind for the search step. A rejected
-        // service account means the directory configuration is broken — the user
-        // did nothing wrong — so it classifies as Unavailable, not 401.
+        // A rejected service account is a directory misconfiguration → Unavailable, not 401.
         let search_bind_dn = settings.bind_dn.as_deref().unwrap_or("");
         let search_bind_pw = match settings.bind_dn.as_deref() {
             Some(_) => config.bind_password.as_deref().ok_or_else(|| {
@@ -208,7 +185,6 @@ impl Ldap3Authenticator {
                     "bind_dn configured but bind_password config row is missing".to_string(),
                 )
             })?,
-            // Anonymous bind: empty DN with empty password (RFC 4513 §5.1).
             None => "",
         };
         ldap.simple_bind(search_bind_dn, search_bind_pw)
@@ -220,8 +196,7 @@ impl Ldap3Authenticator {
             LdapAuthError::Unavailable("LDAP service-account bind failed".to_string())
         })?;
 
-        // Search for exactly one matching entry (DEC-009: zero or multiple hits
-        // are a generalized authentication failure — no guess-binding).
+        // Exactly one hit required (DEC-009: zero/multiple = generalized failure, no guess-binding).
         let filter = render_filter(settings, username)?;
         let mut requested_attrs = vec![settings.mail_attribute.as_str()];
         if let Some(display_attr) = settings.display_name_attribute.as_deref() {
@@ -257,9 +232,7 @@ impl Ldap3Authenticator {
             .filter(|name| !name.trim().is_empty())
             .cloned();
 
-        // User bind = the actual credential check for THIS user.
         let user_bind = ldap.simple_bind(&dn, password).await;
-        // Best-effort teardown on every path; the connection is per-login anyway.
         if let Err(e) = ldap.unbind().await {
             tracing::debug!(error = %e, "LDAP unbind failed (ignored)");
         }
@@ -278,10 +251,8 @@ impl Ldap3Authenticator {
     }
 }
 
-/// Wrap a transport/protocol error as `Unavailable` with server-side detail.
-/// The detail goes to tracing only — the API response stays generic (503).
+/// Transport/protocol errors → `Unavailable` (503); detail is tracing-only.
 fn unavailable(step: &str, url: &str, error: ldap3::LdapError) -> LdapAuthError {
-    // Log the URL for operators; it never leaves the server log.
     tracing::warn!(step = step, url = %url, error = %error, "LDAP directory operation failed");
     LdapAuthError::Unavailable(error.to_string())
 }
@@ -308,9 +279,7 @@ mod tests {
 
     #[test]
     fn extra_ca_non_pem_value_fails_loud() {
-        // The write path rejects this shape, but the adapter must still fail
-        // loud on legacy/directly-written rows instead of silently skipping
-        // the configured trust.
+        // Fail loud on legacy/directly-written rows instead of silently skipping configured trust.
         let err = extra_ca_client_config(&settings_with_ca(Some("not a pem")))
             .expect_err("non-PEM value must be an error");
         let LdapAuthError::Unavailable(detail) = err else {

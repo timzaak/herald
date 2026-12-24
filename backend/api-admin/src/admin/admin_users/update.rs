@@ -22,9 +22,6 @@ use herald_core::domain::webhook_outbound::{
 };
 use uuid::Uuid;
 
-/// Update user account
-///
-/// Updates user status or nickname. Email is read-only after creation. Requires "users.manage" permission.
 #[utoipa::path(
     put,
     path = "/api/users/{userId}",
@@ -63,8 +60,7 @@ pub async fn update_user(
         "Updating user"
     );
 
-    // PRD users.md §2.1: admin writes cover 启用/禁用 only — reject the
-    // self-service and terminal states.
+    // PRD users.md §2.1: admin writes cover enable/disable only.
     if let Some(status) = &payload.status
         && !matches!(status, UserStatus::Normal | UserStatus::Forbidden)
     {
@@ -77,9 +73,8 @@ pub async fn update_user(
         status: payload.status.map(i16::from).map(i32::from),
     };
 
-    // Snapshot the pre-update status only when the request may flip a
-    // disable — the outbound user.disabled event fires on the transition,
-    // not on re-asserting an existing Forbidden state.
+    // Snapshot pre-update status only when disabling: user.disabled fires on
+    // the transition, not on re-asserting an existing Forbidden state.
     let previous_status: Option<i16> = if disabling {
         sqlx::query_scalar("SELECT status FROM account WHERE id = $1 AND realm_id = $2")
             .bind(target_user_id)
@@ -95,10 +90,7 @@ pub async fn update_user(
         None
     };
 
-    // Get admin_user_service
     let admin_user_service = &state.admin_user_service;
-
-    // Call service layer
     let admin_user = admin_user_service
         .update_user_admin(
             admin.identity().clone(),
@@ -170,8 +162,7 @@ pub async fn update_user(
             }
         })?;
 
-    // Update touches no phone column, but the response must still reflect
-    // the existing binding.
+    // Update touches no phone column, but the response must reflect the existing binding.
     let phone: Option<String> =
         sqlx::query_scalar("SELECT phone FROM account WHERE id = $1 AND realm_id = $2")
             .bind(target_user_id)
@@ -192,8 +183,7 @@ pub async fn update_user(
         status: UserStatus::from(admin_user.status),
         phone_masked: phone.as_deref().and_then(mask_phone),
         created_at: admin_user.created_at,
-        // Update never touches roles; the caller refetches the list for
-        // display (roles is a list-endpoint concern).
+        // Update never touches roles; callers refetch the list.
         roles: Vec::new(),
     };
 
@@ -203,8 +193,7 @@ pub async fn update_user(
         "User updated successfully"
     );
 
-    // Emit only on the actual Normal → Forbidden transition (post-commit,
-    // best-effort — an event never blocks or rolls back the update).
+    // Emit only on the actual Normal → Forbidden transition (post-commit, best-effort).
     if disabling
         && UserStatus::from(admin_user.status) == UserStatus::Forbidden
         && previous_status != Some(i16::from(UserStatus::Forbidden))

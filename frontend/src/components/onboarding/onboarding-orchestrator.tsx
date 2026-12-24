@@ -12,20 +12,12 @@ import {
 import { OnboardingWelcomeDialog } from './onboarding-welcome-dialog'
 import type { ConsoleTourStep } from './console-tour'
 
-// driver.js rides in the lazy chunk: the tour runs at most once per
-// realm+user, so the admin entry bundle must not carry it.
+// driver.js rides in the lazy chunk: the tour runs at most once, the entry bundle must not carry it.
 const ConsoleTour = lazy(() => import('./console-tour').then((m) => ({ default: m.ConsoleTour })))
 
 type OnboardingPhase = 'idle' | 'welcome' | 'tour'
 
-/**
- * Tour steps anchor the platform's selling points on the layout sidebar
- * (permission- or feature-hidden entries are silently dropped by the tour;
- * collapsed groups are auto-expanded via expandTestId) plus the account
- * avatar. Built per tour start so the step copy follows the interface
- * language at the moment the tour launches (no mid-tour hot switch; replay
- * refreshes).
- */
+/** Built per tour start so step copy follows the interface language at launch. */
 function buildTourSteps(): ConsoleTourStep[] {
   return [
     {
@@ -71,19 +63,9 @@ function buildTourSteps(): ConsoleTourStep[] {
 }
 
 /**
- * Onboarding guidance orchestrator, mounted in the admin dashboard layout.
- * The manage tree only renders for authenticated admins, so audience gating
- * comes from the mount point — no extra permission check here.
- *
- * State flow: mount → consume the one-shot signup signal and read the
- * completion marker (per realm + user). Marker present → nothing renders;
- * absent → welcome dialog. Finishing or dismissing the guidance writes the
- * marker, so it never auto-reappears; a replay request from the tasks card
- * restarts the tour without reading or writing the marker; a route change
- * mid-tour cancels it without writing the marker.
- *
- * Any storage failure degrades to rendering nothing — the console's own
- * functionality is never blocked by the guidance.
+ * Mounted in the admin dashboard layout (audience gating comes from the mount
+ * point). Marker present → nothing renders; finishing/dismissing writes the
+ * marker; replay never touches it. Storage failure degrades to rendering nothing.
  */
 export function OnboardingOrchestrator() {
   const realmId = useResolvedRealmContext().realmId
@@ -99,17 +81,13 @@ export function OnboardingOrchestrator() {
   /** Whether finishing the current tour run should record the marker. */
   const tourIsInitialGuidance = useRef(true)
 
-  // Steps exist exactly while the tour phase does — deriving them keeps the
-  // pair from drifting apart, and useMemo holds one stable reference per run.
   const tourSteps = useMemo(() => (phase === 'tour' ? buildTourSteps() : null), [phase])
 
   const tourRestartRequested = useOnboardingUiStore((state) => state.tourRestartRequested)
   const clearTourRestartRequest = useOnboardingUiStore((state) => state.clearTourRestartRequest)
 
-  // Runs on mount and whenever the realm or user identity changes (an admin
-  // managing several realms gets the guidance once per realm). Guarded by the
-  // identity key because the evaluation consumes the one-shot signup signal —
-  // StrictMode's double-invoked effects must not run it twice.
+  // Guarded by identity key: the evaluation consumes the one-shot signup signal,
+  // so StrictMode's double-invoked effects must not run it twice.
   const evaluatedKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -126,18 +104,15 @@ export function OnboardingOrchestrator() {
       return
     }
     setStorageUsable(true)
-    // The signal only selects the welcome-copy variant (fresh signup vs
-    // existing admin); the trigger itself is decided by the marker above.
+    // The signal only selects the welcome-copy variant; the trigger is the marker above.
     setFreshSignup(consumeSignupSignal(realmId))
     if (completion === 'incomplete') {
       setPhase('welcome')
     }
   }, [realmId, userId])
 
-  // Every anchor is layout-level (sidebar entries + header avatar), so the
-  // tour could run from any page; it still starts from the dashboard for a
-  // consistent overview context, keeping the visitor's URL form
-  // (realm-prefixed vs session-scoped mirror) so the route match is preserved.
+  // Anchors are layout-level; the tour still starts from the dashboard for a consistent
+  // overview, preserving the visitor's URL form (realm-prefixed vs session-scoped mirror).
   const goToDashboard = useCallback(() => {
     if (segments[0] === 'manage') {
       if (segments.length === 1) return
@@ -177,8 +152,7 @@ export function OnboardingOrchestrator() {
     setPhase('idle')
   }, [])
 
-  // Replay requests from the tasks card: restart the tour, never touching the
-  // completion marker (replay stays available forever).
+  // Replay from the tasks card: never touches the completion marker (replay stays available forever).
   useEffect(() => {
     if (!tourRestartRequested) return
     clearTourRestartRequest()

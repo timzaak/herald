@@ -12,7 +12,6 @@ use axum::{
 
 use profile_attributes::{get_my_attributes, set_my_attributes};
 
-// Re-export for utoipa
 pub use delete_account::__path_delete_account;
 pub use profile::__path_change_password;
 pub use profile::__path_get_profile;
@@ -28,15 +27,12 @@ pub fn router() -> Router<AppState> {
             "/profile",
             get(profile::get_profile).put(profile::update_profile),
         )
-        // Self-service user attributes (user-attributes, US-UA-005):
-        // scope-gated self face; server filters to selfEditable only.
+        // Self-service attributes (US-UA-005): server filters to selfEditable only.
         .route(
             "/profile/attributes",
             get(get_my_attributes).put(set_my_attributes),
         )
         .route("/change-password", post(profile::change_password))
-        // Self-service account deletion (soft-delete) — BE-D07.
-        // Mounted on the existing `/api/user` group, which already carries the
-        // `inject_token_identity` layer (server/mod.rs); no extra layer needed.
+        // Self-service soft-delete (BE-D07); relies on the /api/user group's identity layer.
         .route("/", delete(delete_account::delete_account))
 }

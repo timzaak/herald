@@ -1,5 +1,3 @@
-// OAuth provider configuration repository implementation
-
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 
@@ -8,7 +6,6 @@ use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::entities::{OAuthProviderConfig, UpdateOAuthProviderConfigRequest};
 use herald_domain::oauth::ports::OAuthConfigRepository;
 
-// Type alias to reduce complexity
 type OAuthConfigRow = (
     uuid::Uuid,
     String,
@@ -48,9 +45,7 @@ impl PostgresOAuthConfigRepository {
             CoreError::BadRequest(format!("Invalid provider type: {}", provider_type))
         })?;
 
-        // The client_secret column is sealed at rest — unseal on
-        // the way out. Legacy plaintext rows pass through unchanged (compat
-        // read across the deploy window).
+        // client_secret sealed at rest — unseal on the way out; legacy plaintext passes through.
         let client_secret = unseal_secret_or_passthrough(&client_secret);
 
         Ok(OAuthProviderConfig {
@@ -241,9 +236,7 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
             .bind(&config.realm_id)
             .bind(config.provider_type.as_str())
             .bind(&config.client_id)
-            // Sealed at rest. Unsealing errors here mean the
-            // process-global KEK is missing — fail the write instead of
-            // silently storing plaintext.
+            // Unsealing errors mean the KEK is missing — fail the write, never store plaintext.
             .bind(seal_secret(&config.client_secret).map_err(|e| {
                 tracing::error!("Failed to seal oauth client_secret: {e}");
                 CoreError::InternalServerError(e.to_string())
@@ -275,17 +268,14 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
     ) -> Result<OAuthProviderConfig, CoreError> {
         let now = chrono::Utc::now();
 
-        // A scope change is validated against the stored provider — the
-        // create path enforces the same contract (e.g. WeChat = snsapi_login
-        // only, mini-program = none). Updates that don't touch scopes skip
-        // the lookup entirely.
+        // Scope changes validate against the stored provider (same contract as
+        // create); updates that don't touch scopes skip the lookup.
         if let Some(ref new_scopes) = request.scopes {
             let stored = self.get_config_by_id(id).await?;
             herald_domain::oauth::entities::validate_scopes(&stored.provider_type, new_scopes)?;
         }
 
-        // Seal a newly provided client_secret at rest; None keeps
-        // the stored (already sealed) value via COALESCE.
+        // None keeps the stored (already sealed) value via COALESCE.
         let sealed_secret = request
             .client_secret
             .as_deref()
@@ -319,7 +309,6 @@ impl OAuthConfigRepository for PostgresOAuthConfigRepository {
             CoreError::InternalServerError(e.to_string())
         })?;
 
-        // Re-read so the returned entity reflects the merged (COALESCE) state.
         let (id, realm_id, provider_type, client_id, client_secret, scopes, enabled, created_at, updated_at): OAuthConfigRow =
             sqlx::query_as(
             "SELECT id, realm_id, provider_type, client_id, client_secret, scopes, enabled, created_at, updated_at

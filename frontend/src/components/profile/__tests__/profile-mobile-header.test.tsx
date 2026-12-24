@@ -48,9 +48,6 @@ describe('ProfileMobileHeader', () => {
   })
 
   it('renders the back-to-hub header on a feature-gated section page while the feature query is unresolved', () => {
-    // The header is a gated section page's only mobile chrome: if its
-    // existence depended on feature visibility, a loading or failed
-    // availability query would leave the page with no navigation at all.
     renderHeader()
 
     const header = screen.getByTestId('profile-mobile-header')
@@ -61,8 +58,7 @@ describe('ProfileMobileHeader', () => {
   })
 
   it('also survives an entitlement flip that hides the section from the menu', () => {
-    // Admin disables the points capability while the user sits on /user/points:
-    // the route does not redirect, so the back header must not unmount.
+    // Admin disables points while the user sits on /user/points; the route does not redirect.
     featureData = {
       user: { pointsVisible: false, subscriptionVisible: false, invoicesVisible: false },
     }
@@ -73,8 +69,6 @@ describe('ProfileMobileHeader', () => {
   })
 
   it('stays hidden on sub-flow pages and on the hub landing itself', () => {
-    // Sub-flows ship their own in-page back affordances, and the hub page has
-    // its own chrome — a second header there would stack two back buttons.
     pathname = '/test-realm/user/security/totp-setup'
     const { unmount } = renderHeader()
     expect(screen.queryByTestId('profile-mobile-header')).not.toBeInTheDocument()

@@ -69,7 +69,6 @@ export function EditPermissionDialog({
     },
   })
 
-  // Update form values when the edited permission changes
   useEffect(() => {
     if (open) {
       form.reset(currentValues)

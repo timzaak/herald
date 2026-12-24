@@ -1,21 +1,4 @@
-/**
- * Audit List View and Filtering Demo Test
- *
- * Test Coverage:
- * - US-AU-001: View Realm Audit Log List
- *   - Scenario 1: Normal list display with expected columns
- *   - Scenario 2: Realm isolation (admin realm sees only admin realm events)
- *   - Scenario 3: Empty state table structure verification
- * - US-AU-002: Filter Audit Logs
- *   - Scenario 1: Filter by category
- *   - Scenario 2: Filter by time range
- *   - Scenario 3: Filter by actor
- *   - Scenario 4: Combined filters with no results
- *
- * Uses auditPage fixture from demo-page.fixtures for auto-login and navigation.
- *
- * @note Uses single browser session pattern (one test per user story with multiple steps)
- */
+// US-AU-001/002 - audit list columns, realm isolation, empty state; category/time/actor filters.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 
@@ -189,7 +172,6 @@ test.describe('US-AU-002: Filter Audit Logs', () => {
     })
 
     await test.step('When applying filters that match nothing (far-past date range)', async () => {
-      // Use a date range in year 2000 -- no audit events should exist then
       await auditPage.filterByDateRange('2000-01-01', '2000-01-02')
       await expect(auditPage.table).toBeVisible()
     })

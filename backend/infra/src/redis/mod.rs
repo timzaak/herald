@@ -1,12 +1,3 @@
-// =============================================================================
-// Redis Connection Management Module - Infrastructure Layer
-// =============================================================================
-//
-// Provides unified Redis connection management with DB isolation for testing
-// Wraps redis::aio::ConnectionManager with automatic DB selection
-//
-// =============================================================================
-
 pub mod distributed_lock;
 pub mod error;
 pub mod manager;

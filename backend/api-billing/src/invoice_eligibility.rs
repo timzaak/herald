@@ -1,45 +1,24 @@
-//! Realm-level invoice eligibility evaluation.
-//!
-//! Provides a backend-computed eligibility *result* that the frontend consumes
-//! to gate Create/Apply invoice buttons BEFORE submit (policy=none, missing
-//! seller config), instead of relying on post-submit backend rejection.
-//!
-//! Regular users consume this result; they do NOT read admin config/policy
-//! APIs directly. The realm-level evaluation is wired into `feature-availability`
-//! so no separate realm-level endpoint is added.
-//!
-//! ## Single home for all eligibility judgments
-//!
-//! Both the realm-level judgment (`evaluate_realm_invoice_eligibility`) and the
-//! per-resource judgment (`determine_invoice_apply_route`) live here so the
-//! read-path rules do not diverge from the write-path validators
-//! (`validate_not_mor_provider`, `validate_invoice_policy_allows_creation`) in
-//! `herald_core::domain::billing::invoice_service`. The pure
+//! Single home for invoice eligibility judgments, so the read-path rules do not
+//! diverge from the write-path validators in invoice_service. The pure
 //! `determine_invoice_apply_route` is the only place encoding the
-//! "External-if-synced" decision; the per-resource endpoint resolves the facts
-//! (ownership/provider/policy/seller/external) and delegates to it.
+//! "External-if-synced" decision.
 
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
 
 use crate::invoice_handlers::get_invoice_policy;
 
-/// Realm-level invoice eligibility summary.
-///
-/// Surfaced to regular users via `feature-availability.invoiceEligibility`.
-/// The `reason` field is `None` when everything is configured and allowed.
+/// Realm-level eligibility summary, surfaced via `feature-availability.invoiceEligibility`.
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceEligibilitySummary {
     /// Whether the realm has an invoice seller config saved.
     pub has_seller_config: bool,
-    /// Invoice policy: "provider_first" | "manual_only" | "none".
-    /// Defaults to "provider_first" when unconfigured (same as mutation paths).
+    /// "provider_first" | "manual_only" | "none"; defaults to provider_first.
     pub policy: String,
     /// Realm-level: manual invoice creation is allowed (`policy != "none"`).
     pub can_create_manual_invoice: bool,
-    /// Realm-level: applying for an invoice is allowed. Equal to
-    /// `can_create_manual_invoice`; per-resource route checks are a later phase.
+    /// Equal to `can_create_manual_invoice`; per-resource route checks are a later phase.
     pub can_apply_invoice: bool,
     /// Human-readable reason when eligibility is limited, else `None`.
     pub reason: Option<String>,
@@ -85,9 +64,6 @@ pub async fn evaluate_realm_invoice_eligibility(
     })
 }
 
-// =============================================================================
-// Per-resource apply-eligibility
-// =============================================================================
 //
 // The per-resource endpoint (GET
 // /api/user/bill/invoices/apply-eligibility) resolves the facts and

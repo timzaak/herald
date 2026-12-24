@@ -4,12 +4,8 @@ use crate::common::entities::app_errors::CoreError;
 
 use super::entities::{PaymentStats, PointsConsumptionStats, StatsWindow};
 
-/// Read-only aggregation port for the admin billing statistics page.
-///
-/// Deliberately separate from `PaymentAttemptRepository` and the points
-/// repository: statistics span payment attempts, points transactions and
-/// credit buckets without belonging to either write-heavy aggregate. Handlers
-/// construct the postgres implementation per request.
+/// `PaymentAttemptRepository` and the points repository (statistics span all three aggregates).
+/// Handlers construct the postgres implementation per request.
 #[cfg_attr(test, mockall::automock)]
 pub trait BillingStatisticsRepository: Send + Sync {
     fn get_payment_stats(

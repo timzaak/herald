@@ -1,13 +1,9 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Fixed statistics window covering the last N calendar days including today.
-///
-/// The only supported windows are 7 and 30 days; anything else is rejected by
-/// `from_days` so callers can never widen the window beyond the two published
-/// dashboard presets. The calendar-day boundaries themselves live in the
-/// repository SQL (`CURRENT_DATE` in the database session timezone, including
-/// the trend's `generate_series` axis); this type only carries the day count.
+/// Fixed statistics window: only 7 and 30 days — `from_days` rejects anything else so callers can't
+/// widen beyond the two dashboard presets. Calendar-day boundaries live in the repository SQL
+/// (`CURRENT_DATE` in the DB session timezone); this type only carries the day count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatsWindow {
     Last7Days,
@@ -15,8 +11,7 @@ pub enum StatsWindow {
 }
 
 impl StatsWindow {
-    /// Map the `days` query parameter to a window. `None` defaults to 7 days;
-    /// any other value maps to `None` (invalid).
+    /// `None` defaults to 7 days; any other value → `None` (invalid)
     pub fn from_days(days: Option<i32>) -> Option<Self> {
         match days {
             None | Some(7) => Some(Self::Last7Days),
@@ -25,7 +20,6 @@ impl StatsWindow {
         }
     }
 
-    /// Number of calendar days covered by the window (including today).
     pub fn days(self) -> i32 {
         match self {
             Self::Last7Days => 7,
@@ -34,10 +28,8 @@ impl StatsWindow {
     }
 }
 
-/// An amount total for a single currency (smallest currency unit, e.g. cents).
-///
-/// Amounts are never summed across currencies anywhere in the statistics
-/// contract, so there is deliberately no cross-currency total field.
+/// Amount total for a single currency (smallest currency unit). Amounts are never summed across
+/// currencies — deliberately no cross-currency total field.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrencyAmount {
@@ -65,11 +57,8 @@ pub struct ProviderPaymentStats {
     pub amounts_by_currency: Vec<CurrencyAmount>,
 }
 
-/// Payment statistics for a realm over a fixed window.
-///
-/// Only finalized attempts (Succeeded/Failed) are counted. The success rate is
-/// derived by the frontend from `succeeded_count / (succeeded_count +
-/// failed_count)`; the backend intentionally does not return a ratio.
+/// Only finalized attempts (Succeeded/Failed) are counted. The success rate is derived by the
+/// frontend from `succeeded / (succeeded + failed)` — the backend intentionally returns no ratio.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentStats {
@@ -99,11 +88,8 @@ pub struct ConsumptionTrendPoint {
     pub consumed_points: i64,
 }
 
-/// Points consumption statistics for a realm over a fixed window.
-///
-/// Consumption is measured from `type = 'consume'` transactions only; revocation
-/// types (refund/expire/cancel revoke) are not part of the filter set, so
-/// reclaimed points never reduce or negatively offset any figure here.
+/// Measured from `type = 'consume'` transactions only — revocation types (refund/expire/cancel
+/// revoke) are not in the filter set, so reclaimed points never reduce or offset any figure here.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PointsConsumptionStats {

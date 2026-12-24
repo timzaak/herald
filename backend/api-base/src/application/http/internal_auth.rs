@@ -1,11 +1,6 @@
-//! Internal API key middleware.
-//!
-//! Guards demo/test-only "internal" HTTP endpoints that bypass normal user
-//! authentication. Access is gated solely by a shared secret (`X-Internal-API-Key`
-//! header) read from the `INTERNAL_API_KEY` environment variable. When that env
-//! var is unset or empty, every request is rejected (401), so in a production
-//! build without the env var the routes are effectively inert while still
-//! compiled in — matching the behavior of the existing internal fulfill route.
+//! Internal API key middleware: guards demo/test-only endpoints bypassing user auth, gated solely by
+//! the `X-Internal-API-Key` header vs the `INTERNAL_API_KEY` env var. Unset/empty env var rejects
+//! every request (401), so a production build without it is inert.
 
 use axum::{
     extract::Request,
@@ -18,12 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::application::http::server::api_entities::ApiError;
 
-/// Constant-time string comparison.
-///
-/// Compares two ASCII strings byte-by-byte without short-circuiting, so timing
-/// does not leak the position of the first mismatched byte. Returns early (non-
-/// constant time) only when the lengths differ, which does not reveal secret
-/// material.
+/// Compares byte-by-byte without short-circuiting so timing leaks no mismatch position; the early
+/// length check reveals no secret material.
 pub fn constant_time_compare(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
         return false;
@@ -37,21 +28,14 @@ pub fn constant_time_compare(a: &str, b: &str) -> bool {
     result == 0
 }
 
-// Failure throttle for shared-secret gates. The endpoints behind such gates
-// (internal billing/points routes, the Caddy on-demand-TLS ask route) mutate
-// state or authorize issuance and have no other authentication, so the secret
-// must not be brute-forceable at network speed: after MAX_FAILURES_PER_WINDOW
-// failed comparisons inside a sliding FAILURE_WINDOW, every further request is
-// rejected until the window rolls — turning an online guessing attack into
-// ≤ MAX failures/minute. In-process state is sufficient: the API server is a
-// single process and each secret is global (not per-instance). Each gate keeps
-// its own throttle instance so hammering one secret does not lock out the
-// other.
+// Shared-secret gates (internal billing/points routes, Caddy on-demand-TLS ask) have no other auth, so
+// the secret must not be brute-forceable at network speed: the sliding-window budget caps guessing at
+// MAX_FAILURES_PER_WINDOW per window. In-process state suffices (single process); one instance per
+// secret so hammering one gate cannot lock out the other.
 const MAX_FAILURES_PER_WINDOW: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 
-/// Sliding-window failure budget for one shared-secret gate. See the module
-/// comment for the threat model; use one instance per secret.
+/// Sliding-window failure budget for one shared-secret gate; one instance per secret.
 pub struct FailureThrottle {
     window_start_ms: AtomicU64,
     failure_count: AtomicUsize,
@@ -65,16 +49,13 @@ impl FailureThrottle {
         }
     }
 
-    /// Whether the failure budget still allows another key comparison. Opens a
-    /// fresh window when the previous one has expired; returns false when the
-    /// throttle is tripped and the attempt must be rejected without comparing.
+    /// False when the throttle is tripped (reject without comparing); opens a fresh window when expired.
     pub fn allows_attempt(&self) -> bool {
         let now = now_epoch_ms();
         let window_ms = FAILURE_WINDOW.as_millis() as u64;
         let start = self.window_start_ms.load(Ordering::Relaxed);
         if now.saturating_sub(start) >= window_ms {
-            // Window expired (or never opened): reset. A racing writer can only
-            // reset to the same "fresh window" state, so no lock is needed.
+            // A racing writer can only reset to the same "fresh window" state, so no lock is needed.
             self.window_start_ms.store(now, Ordering::Relaxed);
             self.failure_count.store(0, Ordering::Relaxed);
             return true;
@@ -95,14 +76,9 @@ impl Default for FailureThrottle {
 
 static INTERNAL_KEY_THROTTLE: FailureThrottle = FailureThrottle::new();
 
-/// Verify the `X-Herald-Ask-Key` shared-secret gate for ask-key guarded
-/// endpoints (Caddy on-demand-TLS ask, OIDC signing-key rotation).
-///
-/// The expected key must be validated non-empty at startup by the caller. A
-/// missing header reveals no secret material and stays a plain 401; only
-/// non-empty comparisons are throttled (pass the endpoint's own
-/// [`FailureThrottle`] instance) and compared in constant time. Rejects with
-/// 429 when the throttle is tripped and 401 when the key does not match.
+/// Shared-secret gate (`X-Herald-Ask-Key`) for Caddy on-demand-TLS ask and OIDC signing-key rotation.
+/// Missing header = plain 401; only non-empty comparisons are throttled (pass the endpoint's own
+/// [`FailureThrottle`]) and compared in constant time.
 pub fn require_ask_key(
     headers: &HeaderMap,
     expected: &str,
@@ -133,13 +109,8 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Middleware that validates the `X-Internal-API-Key` header against the
-/// `INTERNAL_API_KEY` environment variable.
-///
-/// Rejects with 401 UNAUTHORIZED when the header is missing, the env var is
-/// unset/empty, or the values differ. Rejects with 429 TOO MANY REQUESTS when
-/// the failure throttle is tripped. On success it forwards to the next layer
-/// unchanged (no identity is injected — callers must not rely on one).
+/// 401 when the header is missing, the env var unset/empty, or the values differ; 429 when the throttle
+/// is tripped. On success forwards unchanged (no identity injected — callers must not rely on one).
 pub async fn internal_api_key_middleware(req: Request, next: Next) -> Response {
     let provided_key = req
         .headers()
@@ -151,9 +122,8 @@ pub async fn internal_api_key_middleware(req: Request, next: Next) -> Response {
         .ok()
         .filter(|key| !key.trim().is_empty());
 
-    // Only key COMPARISONS are throttled. A missing header or unset env var
-    // reveals no secret material and cannot be an online guess, so those
-    // stay plain 401s and never trip the lockout.
+    // Only key comparisons are throttled: a missing header or unset env var reveals no secret
+    // material and cannot be an online guess, so those stay plain 401s.
     let attempt_is_guess = provided_key.is_some() && expected_key.is_some();
 
     if attempt_is_guess && !INTERNAL_KEY_THROTTLE.allows_attempt() {
@@ -188,10 +158,7 @@ mod tests {
 
     #[test]
     fn throttle_trips_after_max_failures_and_recovers_after_window() {
-        // WHY this matters: the internal endpoints have no other auth, so
-        // the gate must cap online key-guessing at MAX_FAILURES_PER_WINDOW
-        // per window — otherwise the shared secret is brute-forceable at
-        // network speed.
+        // WHY: no other auth on these endpoints — the gate must cap online guessing.
         let throttle = FailureThrottle::new();
         reset_throttle(&throttle);
         for _ in 0..MAX_FAILURES_PER_WINDOW {
@@ -204,8 +171,7 @@ mod tests {
         );
         assert!(!throttle.allows_attempt());
 
-        // Window expiry reopens the budget (a locked-out operator must not
-        // be denied forever).
+        // Window expiry reopens the budget (a locked-out operator must not be denied forever).
         throttle.window_start_ms.store(
             now_epoch_ms().saturating_sub(FAILURE_WINDOW.as_millis() as u64 + 1),
             Ordering::SeqCst,
@@ -215,9 +181,7 @@ mod tests {
 
     #[test]
     fn independent_throttles_do_not_share_budget() {
-        // WHY this matters: the Caddy ask gate and the internal API key gate
-        // protect different secrets; exhausting one budget must not lock out
-        // the other route.
+        // WHY: different secrets — exhausting one budget must not lock out the other route.
         let a = FailureThrottle::new();
         let b = FailureThrottle::new();
         reset_throttle(&a);

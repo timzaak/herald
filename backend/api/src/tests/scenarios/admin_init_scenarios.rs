@@ -1,6 +1,3 @@
-/// 场景测试：主管理员初始化
-///
-/// 测试空数据库启动时主管理员的创建流程
 #[cfg(test)]
 mod tests {
     use crate::tests::schema_test_context::SchemaTestContext;
@@ -11,14 +8,10 @@ mod tests {
 
     use SchemaTestContext as AdminInitTestContext;
 
-    /// 测试：空数据库自动创建主管理员
     #[test_context(AdminInitTestContext)]
     #[tokio::test]
     async fn test_empty_database_creates_admin_user(ctx: &mut AdminInitTestContext) {
-        // SchemaTestContext 已经调用了 init_admin_user
-        // 所以这里验证管理员用户已创建
-
-        // 1. 验证主管理员账户已创建
+        // SchemaTestContext already ran init_admin_user.
         let count: i64 = sqlx::query("SELECT count(*) as count FROM account")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -34,7 +27,6 @@ mod tests {
             .get("email");
         assert_eq!(email, "admin@cas.com");
 
-        // 3. 验证 profile 已创建
         let nickname: String = sqlx::query("SELECT nickname FROM profile LIMIT 1")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -42,7 +34,6 @@ mod tests {
             .get("nickname");
         assert_eq!(nickname, "Admin");
 
-        // 4. 验证 super-admin 角色已创建
         let role_id: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM roles WHERE name = $1 AND realm_id = $2")
                 .bind(BUILTIN_ROLE_REALM_ADMIN)
@@ -56,8 +47,7 @@ mod tests {
             "super-admin role should exist after initialization"
         );
 
-        // 5. 验证角色关联到正确的 client_app.client_id
-        // 注意：roles.client_id 存储的是 client_app.client_id (字符串标识符)
+        // roles.client_id stores client_app.client_id (string identifier), not a UUID.
         let client_app_client_id: String = sqlx::query("SELECT client_id FROM client_app LIMIT 1")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -76,9 +66,8 @@ mod tests {
             "Role client_id should match client_app.client_id (string identifier)"
         );
 
-        // A system-created account has not personally accepted any agreement.
-        // Its first login must pass through the consent gate instead of relying
-        // on consent inserted on the user's behalf.
+        // System-created admin must have no consent recorded on its behalf;
+        // its first login goes through the consent gate.
         let consent_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM user_agreement_consent WHERE user_id = (SELECT id FROM account LIMIT 1)",
         )
@@ -90,13 +79,10 @@ mod tests {
             "system-created admin must not have consent recorded on its behalf"
         );
     }
-    /// 测试：重复运行不重复创建主管理员
     #[test_context(AdminInitTestContext)]
     #[tokio::test]
     async fn test_rerunning_init_does_not_duplicate_admin(ctx: &mut AdminInitTestContext) {
-        // SchemaTestContext 已经调用了一次 init_admin_user
-
-        // 获取初始状态
+        // SchemaTestContext already ran init_admin_user once.
         let initial_count: i64 = sqlx::query("SELECT count(*) as count FROM account")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -120,12 +106,10 @@ mod tests {
             .unwrap()
             .get("count");
 
-        // 再次运行 init_admin_user
         init_admin_user(&ctx.app_state.pool, "test")
             .await
             .expect("Second init should succeed");
 
-        // 验证没有重复创建
         let final_count: i64 = sqlx::query("SELECT count(*) as count FROM account")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -137,7 +121,6 @@ mod tests {
             "Should not create duplicate admin users"
         );
 
-        // 验证角色没有重复
         let final_role_count: i64 = sqlx::query("SELECT count(*) as count FROM roles")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -149,7 +132,6 @@ mod tests {
             "Should not create duplicate roles"
         );
 
-        // 验证策略没有重复
         let final_policy_count: i64 = sqlx::query("SELECT count(*) as count FROM role_policies")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -172,13 +154,9 @@ mod tests {
         );
     }
 
-    /// 测试：init_admin_user 在已有用户时不执行
     #[test_context(AdminInitTestContext)]
     #[tokio::test]
     async fn test_init_with_existing_users_does_nothing(ctx: &mut AdminInitTestContext) {
-        // SchemaTestContext 已经创建了管理员用户
-
-        // 创建另一个普通用户
         let realm_id: String = sqlx::query("SELECT id FROM realm LIMIT 1")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -197,7 +175,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 获取当前状态
         let user_count_before: i64 = sqlx::query("SELECT count(*) as count FROM account")
             .fetch_one(&ctx.app_state.pool)
             .await
@@ -209,7 +186,6 @@ mod tests {
             .await
             .expect("Init should succeed when users already exist");
 
-        // 验证用户数量没有变化
         let user_count_after: i64 = sqlx::query("SELECT count(*) as count FROM account")
             .fetch_one(&ctx.app_state.pool)
             .await

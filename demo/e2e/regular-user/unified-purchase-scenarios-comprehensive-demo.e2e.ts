@@ -1,42 +1,6 @@
-/**
- * Unified Purchase - Comprehensive Demo Test
- *
- * Comprehensive test covering all unified purchase scenarios in a single browser session.
- * This is the fastest way to verify all scenarios work together.
- *
- * Priority Levels:
- * - P0: Critical for feature functionality (8 scenarios)
- * - P1: Important for user experience (7 scenarios)
- *
- * NOTE: Payment Contract (hosted checkout, frontend 533ec22d + a71c72a4)
- * realm-001 wires a single stripe provider, so a stripe purchase SKIPS the
- * in-app payment-method step: the packages-step Next click fires the payment
- * attempt POST directly, and a checkout URL in the response redirects the
- * SAME TAB to checkout.stripe.com — no in-app "processing" interstitial
- * renders at initiation time, and localStorage is unreadable once the
- * redirect fires. The shared helper `initiatePurchaseFlow(page, 'stripe',
- * realm)` aborts the provider-host navigation and captures the attempt id
- * NODE-side from the POST response (verified pattern from
- * credit-bucket-purchase-consume-demo / support-paywall demos).
- *
- * The test verifies:
- * - User-side purchase initiation + completion via the provider-bounce
- *   recovery (`?attemptId=...`), with `fulfillPayment` standing in for the
- *   external webhook (same simulation the sibling purchase demos use).
- * - Payment status polling and UI updates (User)
- * - Edge cases (refresh, rapid clicks, state isolation)
- * - Purchase history viewing
- *
- * IMPORTANT: Data Creation Strategy
- * This test uses Demo seed data (realm-001 with pre-configured one-time entitlement mappings).
- * - Demo Seed creates: realm-001, admin@realm-001.com, user@realm-001.com
- * - Demo Seed creates: One-time entitlement mappings with Stripe payment providers
- * - Test only validates USER-SIDE operations, no admin data creation
- *
- * Payment completion is driven by the internal fulfillment endpoint
- * (`fulfillPayment`, the webhook equivalent) rather than real provider
- * callbacks — the same pattern as the sibling purchase demos.
- */
+// Unified purchase scenarios (P0+P1). Stripe hosted checkout skips the in-app payment step and redirects
+// the SAME TAB - initiatePurchaseFlow aborts the navigation and captures the attempt id from the POST
+// response; fulfillPayment stands in for the external webhook.
 
 import { test, expect, type Page } from "../fixtures/demo-page.fixtures";
 import { verifyTestEnvironment } from "../helpers/environment-setup";
@@ -162,7 +126,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         page.locator(SELECTORS.purchasePoints.stepConfirming),
       ).toBeVisible();
 
-      // Verify payment attempt ID is preserved after refresh
       const attemptIdAfterRefresh = await readPersistedAttemptId(page);
       expect(attemptIdAfterRefresh).toBe(attemptId);
 
@@ -218,7 +181,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         sessionStorage.clear();
       });
 
-      // Login again using LoginPage
       await loginPage.loginAsUser(USER_EMAIL, "password", REALM_ID);
 
       // Session self-heal (the re-login's token dance can itself leave the
@@ -264,7 +226,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
 
       const attemptId = await initiatePurchaseFlow(page, "stripe", REALM_ID);
 
-      // Resume via the bounce URL: while the attempt is still Pending the
+      // Navigate to the bounce URL: while the attempt is still Pending the
       // bounce entry shows the confirming waiting panel.
       await gotoPurchaseBounce(
         page,
@@ -321,7 +283,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         SELECTORS.purchaseHistory.page,
       );
 
-      // Verify purchase history page container is displayed
       await expect(
         page.locator(SELECTORS.purchaseHistory.page),
       ).toBeVisible();
@@ -356,7 +317,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         SELECTORS.purchaseHistory.page,
       );
 
-      // Verify the purchase history page is reachable.
       // NOTE: the current frontend component (purchase-history-list.tsx) does not
       // render any filter controls, so we only assert the page container and title
       // here. Do not assert a filter testid that does not exist in the frontend.
@@ -385,7 +345,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
 
       const attemptId = await initiatePurchaseFlow(page, "stripe", REALM_ID);
 
-      // Resume via the bounce URL so the confirming panel's status polling is
+      // Enter the bounce URL so the confirming panel's status polling is
       // actively running, then take the context offline mid-poll.
       await gotoPurchaseBounce(
         page,
@@ -413,7 +373,7 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
       await pollFailure;
       await page.unroute("**/api/bill/purchase/payment-attempts/**");
 
-      // Polling recovers: the confirming panel is still rendered (the page
+      // Offline covers: the confirming panel is still rendered (the page
       // did not collapse to an error state).
       await expect(
         page.locator(SELECTORS.purchasePoints.stepConfirming),
@@ -425,7 +385,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
     });
 
     await test.step("[P1] User: Corrupted localStorage State", async () => {
-      // Clear previous purchase flow state first to avoid interference from pending payments
       await page.evaluate(() => {
         localStorage.removeItem("cas-purchase-flow");
       });
@@ -452,7 +411,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
         SELECTORS.purchasePoints.page,
       );
 
-      // Verify the page handles corrupted state gracefully
       // Frontend should clear invalid state and show fresh page
       await expect(
         page.locator(SELECTORS.purchasePoints.page),
@@ -469,13 +427,6 @@ test.describe("[Unified Purchase] Comprehensive Scenarios", () => {
   });
 });
 
-/**
- * Read the persisted purchase-flow attempt id from localStorage.
- *
- * Only readable while the tab is on the app origin — after the (aborted)
- * hosted-checkout redirect the tab sits on a chrome-error document, so
- * callers must bounce back to the app first (see gotoPurchaseBounce).
- */
 async function readPersistedAttemptId(page: Page): Promise<string | null> {
   return page.evaluate(() => {
     const state = localStorage.getItem("cas-purchase-flow");
@@ -489,19 +440,6 @@ async function readPersistedAttemptId(page: Page): Promise<string | null> {
   });
 }
 
-/**
- * Session self-heal navigation for every step entry after the P0 stripe
- * purchase.
- *
- * final2 evidence: the P0 abort→chrome-error→bounce sequence (and the
- * cross-user logout/re-login) can leave the browser Bearer session
- * (localStorage `auth-storage`) invalid — the next goto is silently kicked to
- * the realm login page by the root loader and the target page never renders.
- * The redirect fires only AFTER the SPA boots, so detection races the page
- * shell (healthy) against the login URL (session lost). On a lost session,
- * re-run this file's standard loginAsUser and navigate to the target once
- * more; the caller's own assertions then proceed unchanged.
- */
 async function ensureAppPageSession(
   page: Page,
   loginPage: LoginPage,
@@ -541,14 +479,6 @@ async function ensureAppPageSession(
   await gotoPurchaseBounce(page, url);
 }
 
-/**
- * `page.goto` guarded against the aborted-navigation race: the stripe
- * hosted-checkout redirect is aborted by `initiatePurchaseFlow`, leaving the
- * tab on a `chrome-error://` document whose load can still be settling, and a
- * goto fired in that window fails with "interrupted by another navigation".
- * Retry on that race after a short settle (pattern from
- * support-paywall-purchase-grant-demo.e2e.ts).
- */
 async function gotoPurchaseBounce(page: Page, url: string): Promise<void> {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {

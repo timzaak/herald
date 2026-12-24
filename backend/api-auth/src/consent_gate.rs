@@ -147,16 +147,13 @@ pub async fn evaluate_login_consent_gate(
         return Some(summaries);
     }
 
-    // Current consent only opens the login gate. A normal login is not a new
-    // affirmative consent action, so it must not refresh consent or emit
-    // agreement.consent audit events.
+    // A normal login is not a new affirmative consent action: it must not
+    // refresh consent or emit agreement.consent audit events.
     None
 }
 
-/// Mint the restricted browser family issued when the consent gate blocks a
-/// normal session. Every login entrance that answers `consent_required`
-/// issues the same limited family, so the pairing with
-/// `evaluate_login_consent_gate` stays a single policy here.
+/// Restricted browser family for consent-gated logins; every `consent_required`
+/// entrance mints the same limited family, keeping the pairing a single policy here.
 pub async fn mint_consent_restricted_session(
     state: &AppState,
     user: &User,
@@ -170,13 +167,9 @@ pub async fn mint_consent_restricted_session(
         .await
 }
 
-/// Deemed consent for the third-party login entrances (legal-consent PRD,
-/// social-entrance rule): the login page surfaces the agreements via the
-/// consent checkbox BEFORE the provider redirect, so a returning provider
-/// callback is treated as acceptance of the current versions. Records the
-/// consent carried by the gate's `summaries` and never blocks the entrance —
-/// best-effort like register-as-consent: on failure the login proceeds and
-/// the next credential login re-runs the gate.
+/// Deemed consent for third-party logins: the login page surfaces agreements
+/// before the provider redirect, so the callback counts as acceptance.
+/// Best-effort — failures never block the entrance.
 pub async fn record_oauth_callback_consent(
     state: &AppState,
     user: &User,
@@ -185,8 +178,7 @@ pub async fn record_oauth_callback_consent(
     ip_address: Option<String>,
     user_agent: Option<String>,
 ) {
-    // No deemed consent is recorded while disabled; the login gate covers
-    // these users once the switch is re-enabled.
+    // Disabled window records nothing; the login gate covers these users once consent is re-enabled.
     if !legal_consent_enabled_or_default(state, realm_id).await {
         return;
     }
@@ -235,11 +227,8 @@ pub async fn record_oauth_callback_consent(
     }
 }
 
-/// Best-effort "account creation = consent" recording: resolve the current
-/// effective ToS + Privacy versions and record a Register-source consent for
-/// the freshly created account. Failures are logged and never block the
-/// entrance — a missing or stale record simply sends the user through the
-/// login consent gate to re-consent.
+/// Best-effort "registration = consent": records Register-source consent for
+/// ToS + Privacy. Failures never block the entrance; the login gate re-prompts.
 pub async fn record_register_consent(
     state: &AppState,
     user_id: Uuid,
@@ -247,8 +236,7 @@ pub async fn record_register_consent(
     email: &str,
     ip: Option<&str>,
 ) {
-    // Realm switch: registration during a disabled window records nothing;
-    // the login gate covers these users once consent is re-enabled.
+    // Disabled window records nothing; the login gate covers these users once consent is re-enabled.
     if !legal_consent_enabled_or_default(state, realm_id).await {
         return;
     }

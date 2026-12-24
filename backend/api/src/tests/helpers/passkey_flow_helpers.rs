@@ -22,11 +22,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Origin the passkey RP declares in tests; mirrors the `RP_ORIGIN` env var
-/// the scenarios set before exercising passkey endpoints.
+/// Must match the `RP_ORIGIN` env var the scenarios set.
 pub const RP_ORIGIN: &str = "https://localhost";
 
-/// Enable/disable the realm passkey login entrance (`realm_config` upsert).
 pub async fn setup_realm_passkey_config(ctx: &SchemaTestContext, realm_id: &str, enabled: bool) {
     let config_value = json!({ "enabled": enabled });
 
@@ -48,8 +46,7 @@ pub async fn setup_realm_passkey_config(ctx: &SchemaTestContext, realm_id: &str,
     .expect("passkey realm config should upsert");
 }
 
-/// Delete the per-user passkey rate-limit counter so a test ceremony is not
-/// judged as a retry storm.
+/// Clears the counter so a test ceremony is not judged as a retry storm.
 pub async fn clear_passkey_user_rate_limit(ctx: &SchemaTestContext, user_id: &str) {
     ctx._app_state
         .cache
@@ -58,8 +55,6 @@ pub async fn clear_passkey_user_rate_limit(ctx: &SchemaTestContext, user_id: &st
         .expect("passkey user rate limit key should clear");
 }
 
-/// POST /api/user/passkey/registration/begin. Returns
-/// `(options, regToken)` for the matching finish call.
 pub async fn begin_registration(
     ctx: &SchemaTestContext,
     session_token: &str,
@@ -93,7 +88,6 @@ pub async fn begin_registration(
     )
 }
 
-/// POST /api/user/passkey/registration/finish. Returns the response body.
 pub async fn finish_registration(
     ctx: &SchemaTestContext,
     session_token: &str,
@@ -123,9 +117,8 @@ pub async fn finish_registration(
     crate::tests::response_json(response).await
 }
 
-/// Drive the full registration ceremony for a signed-in user and return the
-/// new credential id. The rate-limit counter is cleared before and after the
-/// finish call — the ceremony legitimately makes several attempts per second.
+/// Rate limit is cleared around finish: the ceremony makes several attempts
+/// per second and would otherwise trip it.
 pub async fn register_one_passkey(
     ctx: &SchemaTestContext,
     session_token: &str,

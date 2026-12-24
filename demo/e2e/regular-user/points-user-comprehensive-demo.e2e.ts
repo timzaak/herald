@@ -1,25 +1,4 @@
-/**
- * Points User Comprehensive Demo Tests (Optimized)
- *
- * User Stories:
- * - US-PU-001: View My Points Balance
- * - US-PU-002: View My Transaction History
- * - US-PU-003: Filter Transaction Records
- *
- * User Stories: docs/user-stories/billing/points-user.md
- *
- * Optimization Notes:
- * - Tests consolidated using test.step() to reduce login overhead
- * - Parallel execution enabled (workers: 4 in config)
- * - Fixed waits optimized to use smart assertions
- * - Test count: 19 → 8 (58% reduction)
- * - Expected time reduction: ~73%
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- * - Logs are saved to demo/test-results/console-logs/
- */
+// US-PU-001/002/003 - points balance, transaction history, filters.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { SELECTORS } from '../selectors'
@@ -29,10 +8,6 @@ import { POINTS_ROUTES, generateTestEmail, registerUser, navigateToPointsPageAnd
 const TEST_REALM = 'realm-001'
 const TEST_USER = 'user@realm-001.com'
 
-/**
- * The time cell renders "YYYY-MM-DD HH:mm …" (formatDateTimeShort), so the
- * first 16 characters compare lexicographically as timestamps.
- */
 async function comparableRowTime(
   page: import('@playwright/test').Page,
   index: number
@@ -41,12 +16,6 @@ async function comparableRowTime(
   return (text ?? '').trim().slice(0, 16)
 }
 
-/**
- * After a transaction filter settles, the table must show ONLY matching
- * rows — either every visible row matches the expectation, or the filtered
- * empty state is on screen. A filter that silently leaves mismatched rows
- * visible (or renders neither state) must fail here.
- */
 async function expectFilteredTransactionRows(
   page: import('@playwright/test').Page,
   expectation:
@@ -154,10 +123,8 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
         )
       })
 
-
       await test.step('Document: Real-time balance update behavior', async () => {
         // NOTE: Real-time balance updates require backend SDK API integration
-        // Expected flow: Third-party app calls POST /api/ext/points/{realmId}/consume
         // Frontend receives update via WebSocket/polling and updates UI without refresh
         //
         // This test documents the expected behavior when backend is implemented:
@@ -172,7 +139,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
 
       await test.step('Document: Insufficient points error handling', async () => {
         // NOTE: Insufficient points scenario requires backend consume API integration
-        // Expected flow: Attempt to consume 100 points when only 50 available
         // Backend returns 400 error: {"error": "insufficient_points", "message": "积分不足，当前余额：50"}
         // Frontend displays error toast to user
         demoLogger.testCode.info('[Test] ℹ Insufficient points scenario requires backend consume API integration')
@@ -257,8 +223,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       })
 
       await test.step('Verify: Detailed transaction information', async () => {
-        // Verify table displays all required columns
-        // Expected columns: 交易时间, 交易类型, 积分类型, 金额, 交易后余额, 描述, 来源
         const firstRow = page.locator(SELECTORS.pointsUser.transactionRow(0))
         await expect(firstRow).toBeVisible()
         demoLogger.testCode.log('[Test] ✓ Transaction details displayed with all required fields')
@@ -407,7 +371,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       })
 
       await test.step('Document: Source filter is admin-only feature', async () => {
-        // User story clarification:
         // - US-PU-003 Scenario 5 describes "filter by transaction source"
         // - However, user stories specify this is for admins only
         // - Regular users (tenant users) cannot filter by client app
@@ -416,7 +379,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
         // - API: GET /api/points/{realmId}/transactions?client_app_id=...
         // - UI: Admin page includes client app filter dropdown
         //
-        // User page capabilities:
         // - Filter by type: recharge, consume
         // - Filter by time range: preset (7 days) or custom date range
         demoLogger.testCode.info('[Test] ℹ Source filter is admin-only feature per user stories')
@@ -517,7 +479,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       })
 
       await test.step('Then: 验证注册初始积分（US-FU-001）', async () => {
-        // 验证注册初始积分：1000 积分，永久有效
         await expect(page.getByText(/注册初始积分|registration.*credit/i)).toBeVisible()
         await expect(page.getByText('1000')).toBeVisible()
         await expect(page.getByText(/永久有效|permanent/i)).toBeVisible()
@@ -525,7 +486,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       })
 
       await test.step('Then: 验证定期积分首次发放（US-FU-002）', async () => {
-        // 验证定期积分：50 积分，有效期 1 天
         await expect(page.getByText(/免费定期积分|free.*periodic.*credit/i)).toBeVisible()
         await expect(page.getByText('50')).toBeVisible()
         await expect(page.getByText(/\d+.*天.*过期|expires.*in.*\d+.*days/i)).toBeVisible()
@@ -541,11 +501,9 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       await test.step('Then: 验证交易历史', async () => {
         await expect(page.locator(SELECTORS.pointsUser.transactionsSection)).toBeVisible()
 
-        // 验证注册赠送交易
         await expect(page.getByText(/注册赠送|registration.*grant/i)).toBeVisible()
         await expect(page.getByText(/registration_credit/i)).toBeVisible()
 
-        // 验证定期发放交易
         await expect(page.getByText(/免费定期发放|free.*periodic.*grant/i)).toBeVisible()
         await expect(page.getByText(/free_periodic_credit/i)).toBeVisible()
         demoLogger.testCode.log('[Test] ✓ Transaction history verified (registration + periodic grants)')
@@ -554,7 +512,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
 
     test('should handle different periodic grant periods (US-FU-002)', async ({ page, loginPage, demoLogger, testStartTime }) => {
       // 注意：此测试依赖 Realm 配置的周期类型
-      // 默认为 daily，但如果 Realm 配置为 once/weekly/monthly，测试会相应验证
 
       const email = generateTestEmail(testStartTime)
 
@@ -570,14 +527,11 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       })
 
       await test.step('Then: 验证定期积分按配置周期发放', async () => {
-        // 验证定期积分已发放（无论周期类型如何，首次都是立即发放）
         await expect(page.getByText(/免费定期积分|free.*periodic.*credit/i)).toBeVisible()
 
-        // 获取并显示当前周期类型
         const periodicText = await page.getByText(/免费定期积分|free.*periodic.*credit/i).textContent()
         demoLogger.testCode.log(`[Test] ✓ Periodic points granted: ${periodicText}`)
 
-        // 验证交易历史中的定期发放记录
         await expect(page.getByText(/free_periodic_credit/i)).toBeVisible()
         demoLogger.testCode.log('[Test] ✓ Periodic grant transaction verified')
       })
@@ -608,7 +562,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
         await page.goto(`/${TEST_REALM}/user/points`)
         await expect(page.locator(SELECTORS.pointsUser.page)).toBeVisible()
 
-        // 验证升级前积分状态
         await expect(page.getByText(/注册初始积分|registration.*credit/i)).toBeVisible()
         await expect(page.getByText(/免费定期积分|free.*periodic.*credit/i)).toBeVisible()
         // LOUD NOTE (DE-D07): `points-balance` (balanceAmount) testid was
@@ -632,7 +585,6 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
       })
 
       await test.step('Then: 验证积分分类（当前免费用户状态）', async () => {
-        // 验证积分按类型分类显示
         await expect(page.getByText(/注册初始积分|registration.*credit/i)).toBeVisible()
         await expect(page.getByText(/免费定期积分|free.*periodic.*credit/i)).toBeVisible()
         demoLogger.testCode.log('[Test] ✓ Points categorized display verified (registration + periodic)')

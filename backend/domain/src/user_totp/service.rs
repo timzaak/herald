@@ -27,13 +27,11 @@ pub enum TotpVerificationResult {
 pub struct UserTotpService;
 
 impl UserTotpService {
-    /// Generate TOTP secret key (Base32 encoded, 20 bytes)
     pub fn generate_secret() -> String {
         let secret: [u8; 20] = rand::random();
         base32::encode(base32::Alphabet::Rfc4648 { padding: true }, &secret)
     }
 
-    /// Generate backup recovery codes (10 codes, 6 characters each)
     pub fn generate_backup_codes() -> Vec<String> {
         const CHARSET: &[u8] = b"0123456789";
         (0..10)
@@ -52,7 +50,6 @@ impl UserTotpService {
             .collect()
     }
 
-    /// Verify TOTP code (supports ±1 time step, 60-second window)
     pub fn verify_totp(secret: &str, code: &str) -> Result<bool, CoreError> {
         // Decode Base32 secret
         let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
@@ -78,17 +75,11 @@ impl UserTotpService {
         Ok(false)
     }
 
-    /// Verify TOTP code with replay protection and proper expiration
-    ///
     /// This function implements strict TOTP verification to prevent replay attacks
     /// and properly reject expired codes.
-    ///
-    /// # Arguments
     /// * `secret` - The TOTP secret key (Base32 encoded)
     /// * `code` - The TOTP code to verify (6 digits)
     /// * `last_code_data` - Optional string containing "code:timestamp" of the last successful verification
-    ///
-    /// # Returns
     /// * `TotpVerificationResult::Valid` - Code is valid and not reused
     /// * `TotpVerificationResult::Expired` - Code has expired (outside valid time window)
     /// * `TotpVerificationResult::Replay` - Code was already used
@@ -251,19 +242,16 @@ impl UserTotpService {
         })
     }
 
-    /// Hash backup code using bcrypt
     pub fn hash_backup_code(code: &str) -> Result<String, CoreError> {
         hash(code, DEFAULT_COST)
             .map_err(|_| CoreError::InternalServerError("Failed to hash backup code".to_string()))
     }
 
-    /// Verify backup code against hash
     pub fn verify_backup_code(code: &str, hash: &str) -> Result<bool, CoreError> {
         verify(code, hash)
             .map_err(|_| CoreError::InternalServerError("Failed to verify backup code".to_string()))
     }
 
-    /// Generate QR code URL for TOTP apps
     pub fn generate_qr_code_url(secret: &str, account_email: &str, issuer: &str) -> String {
         format!(
             "otpauth://totp/{}:{}?secret={}&issuer={}&algorithm=SHA256&digits=6&period=30",
@@ -271,7 +259,6 @@ impl UserTotpService {
         )
     }
 
-    /// Create TOTP setup response
     pub fn create_setup_response(
         secret: String,
         backup_codes: Vec<String>,
@@ -289,7 +276,6 @@ impl UserTotpService {
         }
     }
 
-    /// Create TOTP status response
     pub fn create_status_response(
         config: &UserTotpConfig,
         backup_code_stats: BackupCodeStats,
@@ -302,19 +288,13 @@ impl UserTotpService {
         }
     }
 
-    /// Verify TOTP code or backup code during login
-    ///
     /// This is the main business logic for TOTP verification during the login process.
     /// It handles both TOTP code verification (with replay protection) and backup code verification.
-    ///
-    /// # Arguments
     /// * `totp_config` - The user's TOTP configuration
     /// * `code` - Optional TOTP code (6 digits)
     /// * `backup_code` - Optional backup code (6 alphanumeric characters)
     /// * `backup_codes` - List of unused backup codes from the database
     /// * `last_code_data` - Optional string containing "code:timestamp" of the last successful verification
-    ///
-    /// # Returns
     /// * `Ok(TotpVerificationResult::Valid)` - Verification succeeded
     /// * `Ok(TotpVerificationResult::Expired)` - TOTP code expired
     /// * `Ok(TotpVerificationResult::Replay)` - TOTP code was reused

@@ -3,12 +3,8 @@ use uuid::Uuid;
 use crate::billing::{BillingType, EntitlementMapping};
 use crate::common::entities::app_errors::CoreError;
 
-/// Validate an ISO 4217 currency code on write paths.
-///
-/// Format check only (`^[A-Z]{3}$`) plus rejection of the reserved codes
-/// `XXX` (no currency) and `XTS` (testing). No full ISO 4217 dictionary is
-/// maintained: a syntactically valid code with no matching price row fails
-/// loudly at resolution time, so dictionary-level validation is unnecessary.
+/// Format check only (`^[A-Z]{3}$`) plus rejecting reserved `XXX`/`XTS`. No ISO dictionary
+/// maintained: a valid-but-unpriced code fails loudly at resolution time.
 pub fn validate_currency_code(code: &str) -> Result<(), CoreError> {
     if code.len() != 3 || !code.chars().all(|c| c.is_ascii_uppercase()) {
         return Err(CoreError::BadRequest(format!(
@@ -23,18 +19,16 @@ pub fn validate_currency_code(code: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Failure modes of programmatic default-price resolution. Both are
-/// fail-loud on purpose: no secondary-currency fallback, no silent
-/// substitution, so callers never charge an unintended currency or amount.
+/// Both fail loud on purpose: no secondary-currency fallback, no silent substitution — callers
+/// never charge an unintended currency or amount.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CurrencyResolveError {
-    /// No enabled Stripe mapping row matches the requested currency.
+    /// No enabled Stripe mapping row matches the requested currency
     NotFound {
         entitlement_key: String,
         currency: String,
     },
-    /// Multiple rows match the currency (+ optional billing filters); the
-    /// caller must narrow by billing type/period.
+    /// Multiple rows match; caller must narrow by billing type/period
     Ambiguous {
         entitlement_key: String,
         currency: String,
@@ -42,8 +36,7 @@ pub enum CurrencyResolveError {
     },
 }
 
-/// A single price row resolved by currency, ready to be used as an explicit
-/// `target_id` purchase target by third-party callers.
+/// Price row resolved by currency, usable as an explicit `target_id` purchase target by third-party callers
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedPriceRow {
     pub mapping_id: Uuid,
@@ -56,10 +49,8 @@ pub struct ResolvedPriceRow {
     pub external_price_id: Option<String>,
 }
 
-/// Read a mapping row's stored currency exactly as stored (Stripe sync writes
-/// lowercase like `"usd"`; WeChat manual config writes the validated uppercase
-/// form). Handlers that mirror the stored value to API consumers use this;
-/// resolution code uses [`stored_currency`] for the normalized form.
+/// Stored currency exactly as stored (Stripe sync writes lowercase "usd"; WeChat manual config
+/// writes validated uppercase). For handlers mirroring the stored value; resolution uses [`stored_currency`].
 pub fn mapping_currency(m: &EntitlementMapping) -> Option<&str> {
     m.provider_product_info
         .as_ref()
@@ -67,23 +58,14 @@ pub fn mapping_currency(m: &EntitlementMapping) -> Option<&str> {
         .and_then(|v| v.as_str())
 }
 
-/// Read a mapping row's stored currency, ASCII-upper-cased.
-///
-/// Providers store lowercase codes (Stripe: `"usd"`); resolution inputs and
-/// outputs use uppercase ISO 4217 codes. Matching is case-insensitive and the
-/// reported currency is normalized to the uppercase form.
+/// Stored currency ASCII-upper-cased: matching is case-insensitive, reporting normalized to uppercase
 fn stored_currency(m: &EntitlementMapping) -> Option<String> {
     mapping_currency(m).map(|c| c.to_ascii_uppercase())
 }
 
-/// Resolve the unique default price row for an entitlement by currency.
-///
-/// `mappings` must already be scoped to the realm, the entitlement key, and
-/// enabled Stripe rows. Currency is a filter dimension, not a unique key:
-/// the same currency can carry multiple billing periods, so optional
-/// billing filters narrow the candidates. Exactly one remaining row resolves;
-/// zero rows fail `NotFound`, more than one fail `Ambiguous`. Matching against
-/// the stored code is ASCII-case-insensitive (Stripe stores `"usd"`).
+/// Resolve the unique default price row by currency. `mappings` must already be realm/key/enabled-
+/// Stripe scoped. Currency is a filter, not a unique key (one currency can carry multiple billing
+/// periods): exactly one candidate resolves, 0 → `NotFound`, >1 → `Ambiguous`. Matching is ASCII-case-insensitive.
 pub fn resolve_price_row(
     mappings: &[EntitlementMapping],
     entitlement_key: &str,
@@ -133,9 +115,7 @@ pub fn resolve_price_row(
     }
 }
 
-/// Collect the deduplicated set of currencies covered by enabled Stripe
-/// mapping rows, normalized to uppercase ISO 4217 form. Rows whose product
-/// info carries no currency are skipped.
+/// Deduplicated uppercase currencies covered by enabled Stripe rows; rows without currency skipped
 pub fn collect_currencies(mappings: &[EntitlementMapping]) -> Vec<String> {
     let mut currencies: Vec<String> = Vec::new();
     for m in mappings {
@@ -183,9 +163,8 @@ mod tests {
         }
     }
 
-    // A row that matches the currency but carries no readable price must not
-    // resolve: returning it would hand the caller a target that fails at
-    // purchase creation anyway. Fail loud here instead.
+    // A currency-matching row with no readable price must not resolve — fail loud instead of
+    // handing the caller a target that fails at purchase creation anyway
     #[test]
     fn resolves_unique_currency_row_with_amount() {
         let mappings = vec![
@@ -198,9 +177,7 @@ mod tests {
         assert_eq!(row.external_price_id.as_deref(), Some("price_2"));
     }
 
-    // Programmatic default resolution has no secondary-currency fallback:
-    // zero matches must be a loud NotFound, never a silent switch to
-    // whatever other currencies exist.
+    // No secondary-currency fallback: zero matches is a loud NotFound, never a silent switch
     #[test]
     fn no_match_fails_not_found_without_fallback() {
         let mappings = vec![mapping(1, "USD", 1000, Some(BillingType::Recurring), None)];
@@ -214,9 +191,7 @@ mod tests {
         );
     }
 
-    // Currency is a filter, not a unique key: same currency with multiple
-    // billing periods must be Ambiguous unless the caller narrows by a
-    // billing dimension — silently picking one would charge the wrong period.
+    // Currency is a filter, not a unique key — silently picking one would charge the wrong period
     #[test]
     fn same_currency_multiple_periods_is_ambiguous_then_narrowed() {
         let mappings = vec![
@@ -262,9 +237,8 @@ mod tests {
         assert_eq!(collect_currencies(&mappings), vec!["USD", "EUR"]);
     }
 
-    // Provider sync stores Stripe's lowercase codes ("usd"); callers pass
-    // uppercase ISO codes ("USD"). Resolution must bridge the case gap and
-    // report the normalized uppercase form.
+    // Provider sync stores lowercase ("usd"); callers pass uppercase — resolution bridges the gap
+    // and reports the normalized form
     #[test]
     fn matches_lowercase_stored_currency_case_insensitively() {
         let mappings = vec![mapping(1, "usd", 1000, Some(BillingType::Recurring), None)];
@@ -282,13 +256,11 @@ mod tests {
     fn validate_currency_code_accepts_and_rejects() {
         assert!(validate_currency_code("USD").is_ok());
         assert!(validate_currency_code("CNY").is_ok());
-        // lowercase / wrong length / non-ascii all rejected
         assert!(validate_currency_code("usd").is_err());
         assert!(validate_currency_code("US").is_err());
         assert!(validate_currency_code("USDD").is_err());
         assert!(validate_currency_code("美元").is_err());
         assert!(validate_currency_code("Us1").is_err());
-        // ISO 4217 reserved codes must never be accepted
         assert!(validate_currency_code("XXX").is_err());
         assert!(validate_currency_code("XTS").is_err());
     }

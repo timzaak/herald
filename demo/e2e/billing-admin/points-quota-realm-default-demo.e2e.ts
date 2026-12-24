@@ -1,9 +1,4 @@
-/**
- * Realm registration distribution-rule editor Demo.
- *
- * Draft user story: US-MWGR-002
- * Source: docs/user-stories/billing/multi-wallet-grant-rules.md
- */
+// US-MWGR-002
 
 import { expect } from '@playwright/test'
 

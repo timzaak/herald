@@ -32,7 +32,6 @@ use crate::points::postgres_repository::{
     parse_quota_windows_value, serialize_quota_windows_value,
 };
 
-/// PostgreSQL implementation of billing repository
 pub struct PostgresBillingRepository {
     db: DatabaseConnection,
 }
@@ -49,7 +48,6 @@ impl PostgresBillingRepository {
             .map_err(|e| CoreError::DatabaseError(e.to_string()))
     }
 
-    /// Converts database model to domain Subscription
     fn model_to_subscription(model: subscription::Model) -> Result<Subscription, CoreError> {
         Ok(Subscription {
             id: model.id,
@@ -73,7 +71,6 @@ impl PostgresBillingRepository {
         })
     }
 
-    /// Converts database model to domain PaymentEvent
     fn model_to_payment_event(mut model: payment_event::Model) -> PaymentEvent {
         PaymentEvent {
             id: model.id,
@@ -89,7 +86,6 @@ impl PostgresBillingRepository {
         }
     }
 
-    /// Converts database model to domain EntitlementMapping
     fn model_to_entitlement_mapping(
         model: provider_entitlement_mapping::Model,
     ) -> EntitlementMapping {
@@ -112,7 +108,6 @@ impl PostgresBillingRepository {
         }
     }
 
-    /// Converts domain EntitlementMapping to database active model
     fn entitlement_mapping_to_active_model(
         mapping: EntitlementMapping,
     ) -> provider_entitlement_mapping::ActiveModel {
@@ -141,12 +136,8 @@ impl PostgresBillingRepository {
         }
     }
 
-    /// Decode a raw sqlx `RETURNING *` row from `provider_entitlement_mappings`
-    /// into the domain [`EntitlementMapping`]. Mirrors
-    /// [`Self::model_to_entitlement_mapping`] column-for-column; used by the
-    /// transactional create/upsert paths that write the base row via raw sqlx on
-    /// `&mut tx` (SeaORM `.insert()`/`.update()` cannot bind to a raw sqlx
-    /// transaction).
+    /// Decodes a raw sqlx `RETURNING *` row into the domain type; used by the
+    /// transactional paths (SeaORM cannot bind to a raw sqlx transaction).
     fn row_to_entitlement_mapping(row: &sqlx::postgres::PgRow) -> EntitlementMapping {
         use sqlx::Row;
         EntitlementMapping {
@@ -172,7 +163,6 @@ impl PostgresBillingRepository {
         }
     }
 
-    /// Converts database model to domain SubscriptionHistoryEvent
     fn model_to_subscription_history_event(
         model: subscription_history::Model,
     ) -> Result<SubscriptionHistoryEvent, CoreError> {
@@ -199,7 +189,6 @@ impl PostgresBillingRepository {
         })
     }
 
-    /// Converts domain SubscriptionHistoryEvent to database active model
     fn history_event_to_active_model(
         event: SubscriptionHistoryEvent,
     ) -> subscription_history::ActiveModel {
@@ -279,11 +268,9 @@ impl PostgresBillingRepository {
         db: &C,
         sub: Subscription,
     ) -> Result<Subscription, CoreError> {
-        // Checkout and provider lifecycle events can race for the same identity.
         let (realm_id, user_id) = (sub.realm_id.clone(), sub.user_id);
-        // On conflict the self-assigning update keeps the existing row's values
-        // untouched while RETURNING hands back the winning row in one round
-        // trip (mirrors the invoice upsert in invoice_postgres_repository.rs).
+        // On conflict the self-assigning update keeps existing values untouched
+        // while RETURNING hands back the winning row in one round trip.
         let stored = subscription::Entity::insert(Self::subscription_to_active_model(sub))
             .on_conflict(
                 sea_orm::sea_query::OnConflict::columns([
@@ -358,19 +345,8 @@ impl PostgresBillingRepository {
         Self::model_to_subscription_history_event(saved_event)
     }
 
-    // All multi-table writes run in a single sqlx transaction (matches the
-    // invoice_postgres_repository pattern: `self.db.get_postgres_connection_pool().begin()`).
-    // Coverage-set changes only affect future routing.
-
-    /// Create a Credit Bucket with its coverage set.
-    ///
-    /// Transaction:
-    /// 1. INSERT `credit_buckets` (raises `bucket_key` unique violation →
-    ///    `BucketKeyDuplicate`).
-    /// 2. INSERT `credit_bucket_client_apps` rows for the coverage set.
-    ///
-    /// A freshly-created bucket has no referencing rules, so its
-    /// `rule_references` are empty.
+    /// Creates a Credit Bucket + coverage set in one transaction; a bucket-key
+    /// collision raises `BucketKeyDuplicate`. A fresh bucket has no referencing rules.
     pub async fn create_credit_bucket(
         &self,
         input: CreateCreditBucketInput,
@@ -383,8 +359,6 @@ impl PostgresBillingRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // 1. Insert bucket. The UNIQUE(realm_id, bucket_key) constraint fires on
-        //    a bucket_key collision → BucketKeyDuplicate.
         let row = sqlx::query(
             "INSERT INTO credit_buckets \
              (id, realm_id, bucket_key, name, description, display_order, \
@@ -405,7 +379,6 @@ impl PostgresBillingRepository {
 
         let bucket = Self::row_to_credit_bucket(&row);
 
-        // 2. Insert coverage set.
         for client_app_id in &input.client_app_ids {
             sqlx::query(
                 "INSERT INTO credit_bucket_client_apps \
@@ -430,12 +403,10 @@ impl PostgresBillingRepository {
         Ok(CreditBucketDetail {
             bucket,
             client_app_ids: input.client_app_ids,
-            // A brand-new bucket is not yet referenced by any rule.
             rule_references: Vec::new(),
         })
     }
 
-    /// Get a single Credit Bucket with its coverage set and referencing rules.
     pub async fn get_credit_bucket(
         &self,
         realm_id: &str,
@@ -482,7 +453,6 @@ impl PostgresBillingRepository {
         }))
     }
 
-    /// List Credit Buckets for a realm with aggregate counts.
     pub async fn list_credit_buckets(
         &self,
         realm_id: &str,
@@ -530,9 +500,7 @@ impl PostgresBillingRepository {
         Ok(items)
     }
 
-    /// Update a Credit Bucket: base fields + coverage-set replace.
-    ///
-    /// Bucket references are derived from distribution rules.
+    /// Base fields + coverage-set replace; references derive from distribution rules.
     pub async fn update_credit_bucket(
         &self,
         input: UpdateCreditBucketInput,
@@ -544,7 +512,6 @@ impl PostgresBillingRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // Lock the bucket row and verify ownership.
         let exists: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM credit_buckets WHERE realm_id = $1 AND id = $2 FOR UPDATE",
         )
@@ -557,9 +524,8 @@ impl PostgresBillingRepository {
             return Err(CoreError::NotFound.into());
         }
 
-        // Update base fields. The UNIQUE(realm_id, bucket_key) is unchanged by a
-        // PUT (bucket_key is immutable here), so no BucketKeyDuplicate is
-        // expected, but classification is still applied for safety.
+        // bucket_key is immutable on PUT, so no BucketKeyDuplicate is expected;
+        // classification applied for safety.
         let row = sqlx::query(
             "UPDATE credit_buckets \
              SET name = $3, description = $4, display_order = $5, \
@@ -579,8 +545,7 @@ impl PostgresBillingRepository {
 
         let bucket = Self::row_to_credit_bucket(&row);
 
-        // Replace coverage set (delete + insert). CASCADE-safe since we hold the
-        // bucket lock; existing wallets/ledgers are untouched.
+        // CASCADE-safe under the bucket lock; wallets/ledgers untouched.
         sqlx::query("DELETE FROM credit_bucket_client_apps WHERE bucket_id = $1")
             .bind(input.bucket_id)
             .execute(&mut *tx)
@@ -626,10 +591,9 @@ impl PostgresBillingRepository {
         })
     }
 
-    /// Delete a Credit Bucket. Refused with `BucketInUse` when in-flight
-    /// subscriptions, spendable balances, distribution rules, quota
-    /// entitlements, or any historical wallet/transaction/ledger rows
-    /// reference it (history must be preserved via disable, not destroyed).
+    /// Refused with `BucketInUse` when in-flight subscriptions, spendable
+    /// balances, rules, quota entitlements, or any historical rows reference it
+    /// (history is preserved via disable, never destroyed).
     pub async fn delete_credit_bucket(
         &self,
         realm_id: &str,
@@ -654,13 +618,10 @@ impl PostgresBillingRepository {
             return Err(CoreError::NotFound.into());
         }
 
-        // In-flight subscriptions reference buckets via their distribution-rule
-        // grant results: a subscription's `subscription_credit` quota
-        // entitlement / ledger rows carry `source_id = subscription_id` and a
-        // `bucket_id`. An active subscription that has granted into this bucket
-        // blocks the delete (independent of the residual-balance guard below, so
-        // a future-effective row that drives derived balance to 0 still leaves
-        // the subscription arm as the blocker).
+        // In-flight subscriptions reference buckets via grant results
+        // (`source_id = subscription_id`, `bucket_id`); an active subscription
+        // that granted into this bucket blocks the delete independently of the
+        // residual-balance guard below.
         let active_subscriptions: i64 = sqlx::query_scalar(
             "SELECT COUNT(DISTINCT s.id) FROM subscription s \
              WHERE s.realm_id = $1 \
@@ -687,17 +648,11 @@ impl PostgresBillingRepository {
             CoreError::DatabaseError(format!("Failed to count active subscriptions: {}", e))
         })?;
 
-        // Holders with remaining *derived available* balance.
-        // The delete guard uses the SAME derived
-        // availability predicate as `compute_bucket_available_balances`
-        // (`status='active' AND remaining_amount>0 AND (effective_at IS NULL
-        // OR effective_at<=NOW()) AND (expires_at IS NULL OR
-        // expires_at>NOW())`) instead of the Stored `points_wallets.total_balance`
-        // column. Future-effective pre-grant rows do NOT block delete here (they
-        // are not yet spendable); they are swept by
-        // `clear_deletable_bucket_references_tx` below. If the predicate text
-        // drifts from the one in `points/postgres_repository.rs`, step 2 will
-        // catch it.
+        // Delete guard uses the SAME derived availability predicate as
+        // `compute_bucket_available_balances` (points/postgres_repository.rs),
+        // not the Stored total_balance column. Future-effective pre-grant rows do
+        // not block delete (not yet spendable); swept by
+        // `clear_deletable_bucket_references_tx` below.
         let holders_with_balance: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM points_credit_ledger \
              WHERE bucket_id = $1 \
@@ -711,9 +666,7 @@ impl PostgresBillingRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to count holders: {}", e)))?;
 
-        // Distribution rules / quota entitlements referencing the bucket also
-        // block the delete; counted (not EXISTS) so the 409 body can tell the
-        // caller WHICH dimension blocks it.
+        // Counted (not EXISTS) so the 409 body can name the blocking dimension.
         let rule_references: i64 = sqlx::query_scalar(
             "SELECT (SELECT COUNT(*) FROM points_distribution_rules WHERE bucket_id = $1) \
                + (SELECT COUNT(*) FROM points_quota_entitlements WHERE bucket_id = $1)",
@@ -725,11 +678,9 @@ impl PostgresBillingRepository {
             CoreError::DatabaseError(format!("Failed to check bucket references: {}", e))
         })?;
 
-        // Historical wallet / transaction / ledger references block the delete
-        // too (credit-bucket PRD §4.1: 未被钱包、交易、规则或商品映射引用的账户才可
-        // 删除 — a zero-balance bucket with history must be DISABLED instead so
-        // historical attribution survives; deleting it here would have
-        // physically destroyed the ledger below).
+        // Historical wallet/transaction/ledger references block the delete
+        // (credit-bucket PRD §4.1) — a zero-balance bucket with history must be
+        // DISABLED instead so historical attribution survives.
         let history_references: i64 = sqlx::query_scalar(
             "SELECT (SELECT COUNT(*) FROM points_wallets WHERE bucket_id = $1) \
                + (SELECT COUNT(*) FROM points_transactions WHERE bucket_id = $1) \
@@ -745,7 +696,6 @@ impl PostgresBillingRepository {
             || rule_references > 0
             || history_references > 0
         {
-            // Roll back before surfacing the structured error.
             let _ = tx.rollback().await;
             return Err(CreditBucketError::BucketInUse {
                 bucket_id,
@@ -758,9 +708,7 @@ impl PostgresBillingRepository {
 
         Self::clear_deletable_bucket_references_tx(&mut tx, bucket_id).await?;
 
-        // Safe to delete after clearing zero-balance points residue and the
-        // non-active subscription / payment_attempt / mapping rows still bound
-        // to the bucket. Coverage rows cascade from the bucket.
+        // Coverage rows cascade from the bucket.
         sqlx::query("DELETE FROM credit_buckets WHERE realm_id = $1 AND id = $2")
             .bind(realm_id)
             .bind(bucket_id)
@@ -808,12 +756,8 @@ impl PostgresBillingRepository {
                 ));
             }
         }
-        // Write ONLY the mutable base fields, ON the transaction so a subsequent
-        // rule-write failure rolls them back (DEC-005). Raw sqlx on `&mut **tx`
-        // mirrors upsert_rules_in_tx / batch_update_mappings. Identity columns (realm_id,
-        // payment_provider, external_product_id, external_price_id, id,
-        // created_at) are intentionally not written, matching the prior
-        // SeaORM ActiveModel field set exactly.
+        // Only mutable base fields, ON the transaction so a rule-write failure
+        // rolls them back (DEC-005). Identity columns intentionally not written.
         let row = sqlx::query(
             "UPDATE provider_entitlement_mappings SET \
                 entitlement_key = $1, billing_type = $2, billing_period = $3, \
@@ -887,12 +831,9 @@ impl PostgresBillingRepository {
                 CoreError::DatabaseError(format!("Failed to delete bucket grant schedules: {}", e))
             })?;
 
-        // `points_wallets.total_balance` was physically dropped; this is
-        // a cleanup of orphan wallet rows for a deleted bucket,
-        // NOT a balance-authority read. By this point all ledger rows for the
-        // bucket are deleted above, so any remaining wallet rows are orphans
-        // (their analytics are retained only for historical totals; with the
-        // bucket gone they have no remaining referent). Delete unconditionally.
+        // Orphan wallet cleanup, NOT a balance-authority read: all ledger rows
+        // for the bucket are already deleted, so remaining wallet rows have no
+        // referent. Delete unconditionally.
         sqlx::query("DELETE FROM points_wallets WHERE bucket_id = $1")
             .bind(bucket_id)
             .execute(&mut **tx)
@@ -901,36 +842,23 @@ impl PostgresBillingRepository {
                 CoreError::DatabaseError(format!("Failed to delete orphan bucket wallets: {}", e))
             })?;
 
-        // Singular routing columns have been removed (subscriptions / attempts / mappings
-        // reference buckets indirectly via distribution rule results, which are
-        // already swept above via the ledger/transaction/schedule deletes). The
-        // per-table routing-bound DELETEs are therefore no longer needed
-        // here; the rule-result linkage cleanup is owned by the lifecycle items.
+        // Routing columns were removed; rule-result linkage cleanup is owned by
+        // the lifecycle items.
 
         Ok(())
     }
 
-    /// Overview matrix: per-bucket × credit-type aggregates (residual rows kept for
-    /// disabled buckets) plus a SEPARATE grand total across all buckets.
-    ///
-    /// The per-bucket available balance is the derived
-    /// SUM over `points_credit_ledger` using the SAME availability predicate as
-    /// `compute_bucket_available_balances` in `points/postgres_repository.rs`
-    /// (`status='active' AND remaining_amount>0 AND (effective_at IS NULL OR
-    /// effective_at<=NOW()) AND (expires_at IS NULL OR expires_at>NOW())`),
-    /// grouped by `(bucket_id, credit_type)`. This replaces the previous
-    /// `LEFT JOIN points_wallets ... SUM(w.<x>_balance)` aggregation, which read
-    /// Stored/GENERATED columns and would (a) leak future-effective pre-grant
-    /// rows into the overview and (b) misjudge a bucket as in-use. If the
-    /// predicate text drifts from the points repository, step 2 will catch
-    /// it.
+    /// Per-bucket × credit-type overview plus a separate grand total. Available
+    /// balance is the derived SUM over `points_credit_ledger` using the SAME
+    /// availability predicate as `compute_bucket_available_balances` — not the
+    /// Stored/GENERATED wallet columns, which leaked future-effective pre-grant
+    /// rows and misjudged buckets as in-use.
     pub async fn list_bucket_overview(
         &self,
         realm_id: &str,
     ) -> Result<CreditBucketOverview, CoreError> {
         use sqlx::Row;
 
-        // Bucket metadata ordered for display.
         let bucket_rows = sqlx::query(
             "SELECT id AS bucket_id, name, enabled \
              FROM credit_buckets \
@@ -942,9 +870,7 @@ impl PostgresBillingRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to load bucket overview: {}", e)))?;
 
-        // Derived per-(bucket_id, credit_type) available-balance aggregates using
-        // the shared availability predicate (same text as
-        // `compute_bucket_available_balances`).
+        // Derived aggregates over the shared availability predicate.
         let agg_rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
             "SELECT bucket_id, credit_type, COALESCE(SUM(remaining_amount), 0)::bigint AS available \
              FROM points_credit_ledger \
@@ -960,7 +886,6 @@ impl PostgresBillingRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(format!("Failed to load bucket overview: {}", e)))?;
 
-        // Index aggregates by bucket_id for O(1) lookup while walking buckets.
         let mut agg_by_bucket: std::collections::HashMap<
             Uuid,
             herald_domain::billing::credit_bucket::BucketByCreditType,
@@ -1043,13 +968,8 @@ impl PostgresBillingRepository {
         }
     }
 
-    /// Convert a `points_distribution_rules` SeaORM model into the domain rule.
-    ///
-    /// `trigger_sources` is parsed best-effort: an unknown trigger is logged and
-    /// dropped rather than failing the whole read (a malformed row must not
-    /// poison a list). `quota_windows` is hydrated via the shared infra serde
-    /// boundary. The owner is materialized from `owner_type` +
-    /// `entitlement_mapping_id`.
+    /// `trigger_sources` parses best-effort: an unknown trigger is dropped rather
+    /// than poisoning the whole list read.
     fn rule_from_model(model: points_distribution_rule::Model) -> PointsDistributionRule {
         let owner = match model.owner_type.as_str() {
             "entitlement_mapping" => DistributionRuleOwner::EntitlementMapping(
@@ -1082,8 +1002,7 @@ impl PostgresBillingRepository {
                     .ok()
                     .unwrap_or_default(),
             },
-            // Default to fixed when grant_mode is missing/unexpected (DB CHECK
-            // guarantees 'fixed' | 'quota'; fixed requires points_amount > 0).
+            // DB CHECK guarantees 'fixed' | 'quota'; default to fixed if unexpected.
             _ => DistributionPolicy::Fixed {
                 amount: model.points_amount.unwrap_or(0),
                 validity_days: model.validity_days.unwrap_or(0),
@@ -1105,10 +1024,7 @@ impl PostgresBillingRepository {
         }
     }
 
-    /// Load referencing rules for the given buckets, grouped by `bucket_id`.
-    /// Returns one [`DistributionRuleReference`] per rule; the caller groups by
-    /// bucket. Buckets with no referencing rules contribute no rows. An empty
-    /// `bucket_ids` returns an empty map.
+    /// One [`DistributionRuleReference`] per referencing rule; caller groups by bucket.
     async fn load_rule_references(
         executor: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
         realm_id: &str,
@@ -1150,8 +1066,7 @@ impl PostgresBillingRepository {
         Ok(out)
     }
 
-    /// Count referencing rules per bucket (list view aggregate). Returns a
-    /// `bucket_id → count` map; buckets with no references are absent.
+    /// `bucket_id → count` map for the list view; unreferenced buckets are absent.
     async fn count_rule_references(
         executor: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
         realm_id: &str,
@@ -1181,21 +1096,10 @@ impl PostgresBillingRepository {
         Ok(out)
     }
 
-    /// Upsert a rule set under the given owner within a single sqlx
-    /// transaction (DEC-005 atomic upsert).
-    ///
-    /// Semantics:
-    /// - rules with `id = None` are created (fresh id) under the owner;
-    /// - rules with `id = Some(existing)` are updated; the existing rule MUST
-    ///   belong to the same owner (same `owner_type`, and — for mapping owners —
-    ///   the same `entitlement_mapping_id`), otherwise the write is rejected
-    ///   with `distribution_rule_conflict`;
-    /// - rules NOT present in `rules` are left untouched (DEC-007: disabling
-    ///   requires explicit `enabled = false`; referenced rules are never
-    ///   hard-deleted).
-    ///
-    /// Writes go through raw SQL against the caller's sqlx transaction so they
-    /// share the caller's commit/rollback boundary.
+    /// DEC-005 atomic upsert within the caller's transaction. `id = None` creates;
+    /// `Some(existing)` updates and MUST belong to the same owner, else
+    /// `distribution_rule_conflict`; rules absent from `rules` are left untouched
+    /// (DEC-007: disabling is explicit, referenced rules are never hard-deleted).
     async fn upsert_rules_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         realm_id: &str,
@@ -1225,10 +1129,7 @@ impl PostgresBillingRepository {
                     resolved.bucket_id, realm_id
                 )));
             }
-            // A disabled bucket must not receive new/updated rules
-            // (multi-wallet PRD §4.6): grants route to it only while enabled,
-            // so a disabled target would fail loud at event time instead of
-            // at save time.
+            // A disabled bucket must not receive new/updated rules (multi-wallet PRD §4.6).
             if !bucket_enabled {
                 return Err(CoreError::Conflict(format!(
                     "distribution_rule_conflict: bucket {} is disabled",
@@ -1236,7 +1137,6 @@ impl PostgresBillingRepository {
                 )));
             }
             match existing_id {
-                // Some(id) → update existing rule (must belong to this owner).
                 Some(rule_id) => {
                     use sqlx::Row;
                     let row = sqlx::query(
@@ -1265,9 +1165,6 @@ impl PostgresBillingRepository {
                             rule_id
                         )));
                     }
-                    // Update the existing row in place via raw SQL (SeaORM
-                    // ActiveModel update needs the tx connection adapter; raw
-                    // SQL keeps it simple and shares the tx).
                     let trigger_sources: Vec<String> = resolved
                         .trigger_sources
                         .iter()
@@ -1300,16 +1197,11 @@ impl PostgresBillingRepository {
                     .execute(&mut **tx)
                     .await
                     .map_err(|e| CoreError::DatabaseError(format!("Failed to update rule: {}", e)))?;
-                    // PRD multi-wallet-grant-rules §4.5/§5.2: a disabled rule
-                    // must not execute for subsequent business events, and
-                    // every scheduled free-periodic period IS a subsequent
-                    // event — deactivate the rule's bound schedules in the
-                    // same transaction so the scheduler stops granting.
-                    // Deliberately one-way: schedules are also deactivated by
-                    // the free→paid transition and by completion (max_periods),
-                    // which a re-enable must not resurrect; re-enabling only
-                    // affects future first executions (each new user's initial
-                    // grant creates its own schedule).
+                    // A disabled rule must not execute for subsequent events
+                    // (PRD multi-wallet-grant-rules §4.5/§5.2): deactivate its
+                    // schedules in the same transaction. Deliberately one-way —
+                    // a re-enable must not resurrect schedules closed by the
+                    // free→paid transition or by completion.
                     if !resolved.enabled {
                         sqlx::query(
                             "UPDATE points_grant_schedules \
@@ -1328,7 +1220,6 @@ impl PostgresBillingRepository {
                         })?;
                     }
                 }
-                // None (or nil) → create a new rule under the owner.
                 _ => {
                     let new_id = Uuid::now_v7();
                     let trigger_sources: Vec<String> = resolved
@@ -1373,8 +1264,7 @@ impl PostgresBillingRepository {
         Ok(())
     }
 
-    /// Project a [`DistributionPolicy`] onto the `points_distribution_rules`
-    /// write columns shared by the INSERT and UPDATE branches below.
+    /// Write columns shared by the INSERT and UPDATE branches.
     fn policy_to_columns(policy: DistributionPolicy) -> Result<PolicyColumns, CoreError> {
         Ok(match policy {
             DistributionPolicy::Fixed {
@@ -1400,20 +1290,10 @@ impl PostgresBillingRepository {
         })
     }
 
-    /// Map an INSERT/UPDATE error to a structured bucket error.
-    ///
-    /// Distinguishes the `credit_buckets` uniqueness violation by its
-    /// constraint name:
-    /// - `UNIQUE(realm_id, bucket_key)` → `BucketKeyDuplicate`
-    ///   (400 `bucket_key_duplicate`).
-    ///
-    /// Matching is intentionally robust to constraint-name drift: in production
-    /// the migration assigns the explicit name `uq_credit_buckets_realm_key`
-    /// while cloned/restored schemas may derive PostgreSQL's auto-generated
-    /// `credit_buckets_realm_id_bucket_key_key`. Both names are accepted, and the
-    /// rendered message is inspected as a final fallback so the classification
-    /// cannot silently degrade to a 500 if the driver omits `constraint()` or a
-    /// future rename occurs.
+    /// Classifies the `credit_buckets` uniqueness violation robustly across
+    /// constraint-name drift (migration-assigned vs PostgreSQL auto-generated
+    /// names), with a rendered-message fallback so classification never silently
+    /// degrades to a 500.
     fn classify_bucket_insert_error(e: &sqlx::Error, realm_id: &str) -> CreditBucketError {
         let constraint = e.as_database_error().and_then(|db| db.constraint());
         let msg = e.to_string();
@@ -1567,20 +1447,16 @@ impl BillingRepository for PostgresBillingRepository {
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?
             .ok_or(CoreError::NotFound)?;
 
-        // Extract current_period_end before moving subscription
         let current_period_end = subscription.current_period_end;
 
         let mut active_model: subscription::ActiveModel = subscription.into_active_model();
 
         if cancel_at_period_end {
-            // Set cancel_at to period_end if it exists
             if current_period_end.is_some() {
                 active_model.cancel_at = Set(current_period_end);
             }
-            // Set cancel_at_period_end flag
             active_model.cancel_at_period_end = Set(true);
         } else {
-            // Immediate cancellation
             active_model.cancel_at = Set(Some(sea_orm::prelude::DateTimeWithTimeZone::from(
                 chrono::Utc::now(),
             )));
@@ -1642,10 +1518,8 @@ impl BillingRepository for PostgresBillingRepository {
         realm_id: &str,
         user_id: Uuid,
     ) -> Result<Vec<Subscription>, CoreError> {
-        // In-effect statuses mirror SubscriptionStatus::has_access
-        // (active / trialing / scheduled_cancel / dispute). The `status` column
-        // stores the lowercase as_str text (see SubscriptionStatus::as_str), so
-        // we filter on those exact text values.
+        // In-effect statuses mirror SubscriptionStatus::has_access; the `status`
+        // column stores the lowercase as_str text.
         let results = subscription::Entity::find()
             .filter(subscription::Column::RealmId.eq(realm_id))
             .filter(subscription::Column::UserId.eq(user_id))
@@ -1671,21 +1545,17 @@ impl BillingRepository for PostgresBillingRepository {
         page: u64,
         page_size: u64,
     ) -> Result<(Vec<Subscription>, u64, bool), CoreError> {
-        // User-facing read surface: every status stays visible (expired and
-        // canceled rows are part of the answer, unlike the protection-guard
-        // set above), newest first. `has_access` uses the same four statuses
-        // as SubscriptionStatus::has_access — NOT the wider
-        // ACCESS_GRANTING_SUBSCRIPTION_STATUSES_SQL (which adds past_due for
-        // config-protection guards and would overstate user entitlements).
+        // User-facing: every status stays visible, newest first. Uses the same four
+        // statuses as `SubscriptionStatus::has_access` — NOT the wider
+        // ACCESS_GRANTING_SUBSCRIPTION_STATUSES_SQL (past_due would overstate
+        // user entitlements).
         let base = || {
             subscription::Entity::find()
                 .filter(subscription::Column::RealmId.eq(realm_id))
                 .filter(subscription::Column::UserId.eq(user_id))
         };
 
-        // One aggregate answers both figures: the total, and whether any row
-        // sits in the has_access set (the constant kept next to
-        // `SubscriptionStatus::has_access`, so SQL and Rust cannot drift).
+        // The has_access constant lives next to `SubscriptionStatus::has_access` so SQL and Rust cannot drift.
         let (total, access_rows): (i64, i64) = sqlx::query_as(&format!(
             "SELECT COUNT(*),
                     COUNT(*) FILTER (
@@ -1702,8 +1572,6 @@ impl BillingRepository for PostgresBillingRepository {
         let total = total as u64;
         let has_access_anywhere = access_rows > 0;
 
-        // Tool-facing paging is 1-based (dto::normalize_page); the offset
-        // math happens in the caller-agnostic repository as (page-1)*size.
         let offset = page.saturating_sub(1).saturating_mul(page_size);
         let results = base()
             .order_by_desc(subscription::Column::CreatedAt)
@@ -1770,8 +1638,6 @@ impl BillingRepository for PostgresBillingRepository {
             );
         }
 
-        // Apply filters
-
         if let Some(event_type) = query.event_type {
             select = select.filter(subscription_history::Column::EventType.eq(event_type.as_str()));
         }
@@ -1802,14 +1668,12 @@ impl BillingRepository for PostgresBillingRepository {
             );
         }
 
-        // Get total count
         let total = select
             .clone()
             .count(&self.db)
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // Apply sorting
         let sort_by = query
             .sort_by
             .unwrap_or_else(|| "timestamp".to_string())
@@ -1838,13 +1702,9 @@ impl BillingRepository for PostgresBillingRepository {
                     select.order_by_asc(subscription_history::Column::EventType)
                 }
             }
-            _ => {
-                // Default to timestamp DESC
-                select.order_by_desc(subscription_history::Column::Timestamp)
-            }
+            _ => select.order_by_desc(subscription_history::Column::Timestamp),
         };
 
-        // Apply pagination
         let results = select
             .paginate(&self.db, page_size)
             .fetch_page(page.saturating_sub(1))
@@ -1953,10 +1813,8 @@ impl BillingRepository for PostgresBillingRepository {
         &self,
         mapping: EntitlementMapping,
     ) -> Result<EntitlementMapping, CoreError> {
-        // Try to find existing by the price-level unique constraint
-        // (realm_id, payment_provider, external_product_id, external_price_id).
-        // external_price_id IS NULL (Creem) dedups via NULLS NOT DISTINCT
-        // (migration `20260607_product_reduce.sql`).
+        // Unique constraint (realm, provider, product, external_price_id); NULL
+        // external_price_id (Creem) dedups via NULLS NOT DISTINCT.
         let existing = self
             .find_entitlement_mapping_by_provider_product_price(
                 &mapping.realm_id,
@@ -1968,7 +1826,6 @@ impl BillingRepository for PostgresBillingRepository {
 
         match existing {
             Some(mut existing_mapping) => {
-                // Update existing
                 existing_mapping.entitlement_key = mapping.entitlement_key;
                 existing_mapping.external_price_id = mapping.external_price_id;
                 existing_mapping.billing_type = mapping.billing_type;
@@ -1992,10 +1849,7 @@ impl BillingRepository for PostgresBillingRepository {
         external_product_id: &str,
         external_price_id: Option<&str>,
     ) -> Result<Option<EntitlementMapping>, CoreError> {
-        // NULL handling is encapsulated here, not at the call site.
-        // Some(price_id) -> external_price_id = $x (Stripe)
-        // None          -> external_price_id IS NULL (Creem; dedup via
-        //                  NULLS NOT DISTINCT)
+        // Some(price_id) -> `= $x`; None -> `IS NULL` (Creem, NULLS NOT DISTINCT dedup).
         let mut query = provider_entitlement_mapping::Entity::find()
             .filter(provider_entitlement_mapping::Column::RealmId.eq(realm_id))
             .filter(provider_entitlement_mapping::Column::PaymentProvider.eq(payment_provider))
@@ -2038,8 +1892,6 @@ impl BillingRepository for PostgresBillingRepository {
         entitlement_key: &str,
         external_price_id: Option<&str>,
     ) -> Result<Option<EntitlementMapping>, CoreError> {
-        // NULL handling encapsulated here (symmetric to
-        // find_entitlement_mapping_by_provider_product_price).
         let mut query = provider_entitlement_mapping::Entity::find()
             .filter(provider_entitlement_mapping::Column::RealmId.eq(realm_id))
             .filter(provider_entitlement_mapping::Column::EntitlementKey.eq(entitlement_key));
@@ -2166,7 +2018,6 @@ impl BillingRepository for PostgresBillingRepository {
         let page = page.max(1);
         let offset = page.saturating_sub(1).saturating_mul(page_size);
 
-        // Build dynamic WHERE clause
         let mut conditions = vec!["realm_id = $1".to_string()];
         let mut param_idx = 2u32;
 
@@ -2201,7 +2052,6 @@ impl BillingRepository for PostgresBillingRepository {
         let where_clause = conditions.join(" AND ");
         let pool = self.db.get_postgres_connection_pool();
 
-        // Count query
         let count_sql = format!("SELECT COUNT(*) FROM subscription WHERE {}", where_clause);
         let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql).bind(realm_id);
         if let Some(ref ek) = entitlement_key_param {
@@ -2217,7 +2067,6 @@ impl BillingRepository for PostgresBillingRepository {
             CoreError::DatabaseError(format!("Failed to count subscriptions: {}", e))
         })?;
 
-        // Data query
         let data_sql = format!(
             "SELECT id, realm_id, user_id, external_subscription_id, external_product_id, \
              payment_provider, status, entitlement_key, billing_type, external_price_id, provider_metadata, \
@@ -2332,19 +2181,10 @@ impl BillingRepository for PostgresBillingRepository {
         })
     }
 
-    /// Atomically batch-upsert all price rows for one product.
-    ///
-    /// Pipeline within a single sqlx transaction:
-    /// 1. `SELECT ... FOR UPDATE` the mappings named in `updates` (lock the
-    ///    group) and verify every `mapping_id` belongs to the
-    ///    `(realm, provider, product)` group — else `MappingNotInGroup` (400).
-    /// 2. Active-subscription lock: for every row transitioning
-    ///    `enabled` true→false, count access-granting subscriptions anchored to
-    ///    that mapping's `(realm, provider, product, external_price_id)`. Any >0
-    ///    → roll back the whole tx and return `ActiveSubscriptionLock` (409).
-    /// 3. Upsert each row (UPDATE existing in place; the batch is scoped to
-    ///    already-synced price rows, so no INSERT path is exercised here).
-    /// 4. Re-read the product's full latest price-row set and return it.
+    /// Batch-upsert within one transaction: FOR UPDATE + group-ownership check
+    /// (`MappingNotInGroup`), an active-subscription lock on true→false
+    /// transitions (`ActiveSubscriptionLock`, 409, whole batch rolls back),
+    /// in-place UPDATEs, then re-read the full set.
     async fn batch_update_mappings(
         &self,
         input: BatchUpdateMappingsInput,
@@ -2352,7 +2192,6 @@ impl BillingRepository for PostgresBillingRepository {
         use sqlx::Row;
 
         if input.updates.is_empty() {
-            // Nothing to write — return the current full set for the product.
             let prices = self
                 .list_entitlement_mappings_by_provider_product(
                     &input.realm_id,
@@ -2372,7 +2211,6 @@ impl BillingRepository for PostgresBillingRepository {
                 CoreError::DatabaseError(format!("Failed to begin batch transaction: {}", e))
             })?;
 
-        // 1. Lock + ownership check for every requested mapping_id.
         let requested_ids: Vec<Uuid> = input.updates.iter().map(|u| u.mapping_id).collect();
         let rows = sqlx::query(
             "SELECT id, external_price_id, enabled \
@@ -2389,7 +2227,6 @@ impl BillingRepository for PostgresBillingRepository {
         .map_err(|e| CoreError::DatabaseError(format!("Failed to lock batch mappings: {}", e)))?;
 
         if rows.len() != input.updates.len() {
-            // Identify the first offender for a precise error.
             let found: std::collections::HashSet<Uuid> =
                 rows.iter().map(|r| r.get::<Uuid, _>("id")).collect();
             let offender = input
@@ -2412,7 +2249,6 @@ impl BillingRepository for PostgresBillingRepository {
             });
         }
 
-        // Index current state by id for diffing.
         let mut current_by_id: std::collections::HashMap<Uuid, (Option<String>, bool)> =
             std::collections::HashMap::with_capacity(input.updates.len());
         for r in rows {
@@ -2425,13 +2261,8 @@ impl BillingRepository for PostgresBillingRepository {
             );
         }
 
-        // 2. Active-subscription lock: sum access-granting subscriptions across
-        // every row that transitions enabled true→false. Any >0 rolls back the
-        // WHOLE batch.
-        // Collect both the non-null price ids (Stripe) and whether any
-        // disabling row is price-less (Creem, NULL external_price_id). The
-        // count query ORs the two matching branches so NULL-price subscriptions
-        // are covered without a sentinel.
+        // Active-subscription lock on enabled true→false transitions; any grant
+        // rolls back the WHOLE batch. NULL-price rows (Creem) covered via an OR branch.
         let mut disabling_price_ids: Vec<String> = Vec::new();
         let mut disabling_includes_null_price = false;
         for u in &input.updates {
@@ -2450,9 +2281,6 @@ impl BillingRepository for PostgresBillingRepository {
         }
         if !disabling_price_ids.is_empty() || disabling_includes_null_price {
             // Access-granting statuses mirror SubscriptionStatus::has_access().
-            // Branch 1: subscriptions whose external_price_id is one of the
-            // disabling non-null price ids. Branch 2 (only when a disabling row
-            // is price-less): subscriptions with NULL external_price_id.
             let active_count: i64 = sqlx::query_scalar(&format!(
                 "SELECT COUNT(*) FROM subscription \
                  WHERE realm_id = $1 \
@@ -2487,31 +2315,18 @@ impl BillingRepository for PostgresBillingRepository {
             }
         }
 
-        // 3. Upsert (UPDATE) each row in tx order. Fields the client omits
-        // (`None`) are preserved via COALESCE — matches the single-PATCH contract
-        // (entitlement_mapping_handlers.rs `update_entitlement_mapping`).
-        // Points distribution rules are owned by each mapping; when an update
-        // carries `point_rules`, the rule set is upserted (in this same
-        // transaction) after the mapping base row is written, via the shared
-        // rule-upsert helper. The old scalar credit columns are no longer written here.
+        // UPDATE in tx order; omitted (`None`) fields preserved via COALESCE,
+        // matching the single-PATCH contract.
         let now = chrono::Utc::now();
         let mut saved: u32 = 0;
-        // Collect (mapping_id, rules) pairs for the in-tx rule upsert after the
-        // base rows are written.
         let mut rule_upserts: Vec<(Uuid, Vec<RuleUpsert>)> = Vec::new();
         for u in &input.updates {
             let billing_type_str = u.billing_type.as_deref();
-            // `granted_role_ids` is a `UUID[]` column (NOT COALESCE'd: the caller
-            // must be able to CLEAR to `{}` by passing `Some([])`). `None` ⟺ leave
-            // unchanged (column omitted from SET). sqlx encodes `Vec<Uuid>` →
-            // `uuid[]` (matches the account `provider_ids` path).
+            // `granted_role_ids` is NOT COALESCE'd: `Some([])` clears to `{}`,
+            // `None` leaves unchanged.
             let granted_role_ids_value: Option<Vec<Uuid>> =
                 u.granted_role_ids.as_ref().map(|ids| ids.to_vec());
 
-            // Build the UPDATE per-row with sqlx::QueryBuilder so placeholder
-            // numbering is automatic. COALESCE preserves the DB value when the
-            // caller leaves a field unchanged (`None`); `granted_role_ids` is SET
-            // explicitly only when provided, so the caller can CLEAR it.
             let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(
                 "UPDATE provider_entitlement_mappings SET billing_type = COALESCE(",
             );
@@ -2544,7 +2359,6 @@ impl BillingRepository for PostgresBillingRepository {
             }
         }
 
-        // 4. Upsert each row's rule set within the same transaction.
         for (mapping_id, rules) in rule_upserts {
             Self::upsert_rules_in_tx(
                 &mut tx,
@@ -2560,7 +2374,6 @@ impl BillingRepository for PostgresBillingRepository {
             CoreError::DatabaseError(format!("Failed to commit batch_update_mappings: {}", e))
         })?;
 
-        // 5. Re-read the product's full latest price-row set.
         let prices = self
             .list_entitlement_mappings_by_provider_product(
                 &input.realm_id,
@@ -2582,11 +2395,8 @@ impl BillingRepository for PostgresBillingRepository {
             .begin()
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
-        // Insert the mapping base row ON the transaction so a subsequent
-        // rule-write failure rolls it back (DEC-005 atomic upsert). Raw sqlx on
-        // `&mut *tx` mirrors upsert_rules_in_tx / batch_update_mappings; SeaORM
-        // `.insert()` cannot bind to a raw sqlx transaction (the prior code
-        // escaped the tx via `&self.db`, breaking atomicity).
+        // Insert ON the transaction so a rule-write failure rolls back (DEC-005);
+        // SeaORM cannot bind to a raw sqlx transaction.
         let row = sqlx::query(
             "INSERT INTO provider_entitlement_mappings \
              (id, realm_id, payment_provider, external_product_id, external_price_id, \
@@ -2627,7 +2437,6 @@ impl BillingRepository for PostgresBillingRepository {
             }
         })?;
         let mapping = Self::row_to_entitlement_mapping(&row);
-        // Upsert the rule set under the new mapping id.
         Self::upsert_rules_in_tx(
             &mut tx,
             &mapping.realm_id,
@@ -2657,7 +2466,6 @@ impl BillingRepository for PostgresBillingRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
         let mapping = Self::update_mapping_in_tx(&mut tx, mapping).await?;
-        // Upsert the rule set under the mapping id.
         Self::upsert_rules_in_tx(
             &mut tx,
             realm_id,
@@ -2709,7 +2517,6 @@ impl BillingRepository for PostgresBillingRepository {
         tx.commit().await.map_err(|e| {
             CoreError::DatabaseError(format!("Failed to commit upsert_registration_rules: {}", e))
         })?;
-        // Return the full current registration rule set, ordered stably.
         self.find_registration_rules(realm_id).await
     }
 
@@ -2729,9 +2536,6 @@ impl BillingRepository for PostgresBillingRepository {
     }
 }
 
-/// Projected `points_distribution_rules` write columns for a
-/// [`DistributionPolicy`]: `(grant_mode, points_amount, validity_days,
-/// grant_period_type, quota_windows)`.
 type PolicyColumns = (
     String,
     Option<i64>,
@@ -2740,42 +2544,28 @@ type PolicyColumns = (
     Option<serde_json::Value>,
 );
 
-/// Which `credit_buckets` uniqueness violation a Postgres error refers to.
-///
-/// See `classify_bucket_insert_error` for the full rationale; this enum is the
-/// pure (constraint-name → kind) projection so it can be unit-tested without a
-/// live database.
+/// Pure (constraint-name → kind) projection, unit-testable without a database.
 enum BucketConstraintKind {
     /// `UNIQUE(realm_id, bucket_key)` collision → 400 `bucket_key_duplicate`.
     RealmKey,
 }
 
-/// Map a Postgres constraint/index name to its bucket-error kind.
-///
-/// Accepts both the migration-assigned explicit names (`uq_credit_buckets_*`)
-/// and PostgreSQL's auto-generated names (`credit_buckets_*`) produced when the
-/// schema is cloned via `CREATE TABLE ... (LIKE ... INCLUDING ALL)` or restored
-/// by pg_dump without preserving constraint names. This keeps
-/// `classify_bucket_insert_error` stable across schema-name drift.
+/// Accepts migration-assigned (`uq_credit_buckets_*`) and PostgreSQL
+/// auto-generated (`credit_buckets_*`) constraint names (schema clones/restore).
 ///
 fn classify_bucket_constraint(constraint: &str) -> Option<BucketConstraintKind> {
-    // Migration-assigned explicit names.
     if constraint == "uq_credit_buckets_realm_key" {
         return Some(BucketConstraintKind::RealmKey);
     }
-    // PostgreSQL auto-generated names. `<table>_<cols>_key` is the default for
-    // an unnamed UNIQUE constraint.
+    // Auto-generated names; `<table>_<cols>_key` is the unnamed-UNIQUE default.
     match constraint {
         "credit_buckets_realm_id_bucket_key_key" => Some(BucketConstraintKind::RealmKey),
         _ => None,
     }
 }
 
-/// Last-resort classification from the rendered Postgres error message.
-///
-/// Used when the driver omits `constraint()` (older sqlx/PG combos) or when an
-/// unforeseen constraint name appears. Matches the name family quoted inside
-/// the standard `duplicate key value violates unique constraint "<name>"` text.
+/// Fallback when the driver omits `constraint()` or the name is unforeseen;
+/// matches the standard `duplicate key ... constraint "<name>"` message text.
 fn classify_from_message(msg: &str) -> Option<BucketConstraintKind> {
     let is_dup = msg.contains("duplicate key value violates unique constraint")
         || msg.contains("duplicate key value");
@@ -2794,41 +2584,30 @@ fn classify_from_message(msg: &str) -> Option<BucketConstraintKind> {
 mod tests {
     use super::*;
 
-    /// Regression guard: `credit_buckets` uniqueness violations must classify
-    /// into `BucketKeyDuplicate` (→ 400) regardless of whether the runtime
-    /// schema carries the migration-assigned explicit constraint name or
-    /// PostgreSQL's auto-generated name (the latter appear when the schema is
-    /// cloned via `CREATE TABLE ... (LIKE ... INCLUDING ALL)`, e.g. the test
-    /// harness, and historically caused a silent 500 regression).
+    /// Both constraint-name spellings must classify to BucketKeyDuplicate (400),
+    /// never the historical silent 500.
     #[test]
     fn classifies_bucket_constraint_names_for_both_name_families() {
-        // Migration-assigned explicit name (production schema).
         let explicit = classify_bucket_constraint("uq_credit_buckets_realm_key");
         assert!(
             matches!(explicit, Some(BucketConstraintKind::RealmKey)),
             "explicit realm_key name must classify as RealmKey"
         );
 
-        // PostgreSQL auto-generated name (cloned/restored schema — the actual
-        // runtime name observed in the failing scenarios).
+        // Auto-generated name (cloned/restored schema).
         let auto = classify_bucket_constraint("credit_buckets_realm_id_bucket_key_key");
         assert!(
             matches!(auto, Some(BucketConstraintKind::RealmKey)),
             "auto-named realm+bucket_key unique must classify as RealmKey"
         );
 
-        // Unrelated names must NOT be force-classified (they fall through to a
-        // generic DB error → 500), so this guard also catches over-eager
-        // matchers that would mask unrelated failures.
+        // Unrelated names must NOT be force-classified.
         assert!(
             classify_bucket_constraint("credit_buckets_pkey").is_none(),
             "primary-key violations must not be misclassified"
         );
     }
 
-    /// The message-based fallback must catch the collision when the driver
-    /// omits `constraint()` (older sqlx/PG combos) — using the real runtime
-    /// error text observed in the regression.
     #[test]
     fn classifies_from_runtime_duplicate_key_messages() {
         let realm_key_msg = "error returned from database: duplicate key value \
@@ -2838,7 +2617,6 @@ mod tests {
             Some(BucketConstraintKind::RealmKey)
         ));
 
-        // A non-duplicate error must not be classified.
         assert!(
             classify_from_message("relation does not exist").is_none(),
             "non-duplicate errors must not be force-classified"

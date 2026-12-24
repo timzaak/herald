@@ -1,16 +1,4 @@
-//
-// End-to-end HTTP scenario tests for the admin session management endpoints:
-//   GET    /api/users/{userId}/sessions
-//   DELETE /api/users/{userId}/sessions
-//   DELETE /api/users/{userId}/sessions/{familyId}
-// and the Forbidden-status side-effect (PUT /api/users/{userId}) that
-// revokes all of a user's active sessions.
-//
-// Covers user stories in docs/user-stories/core/realm-admin.md:
-//   - US-RA-020 (list / revoke single / revoke all / permissions / realm /
-//     cross-user / 404 / concurrent no-op)
-//   - US-RA-021 (Forbidden linkage revocation)
-//
+// Admin session-management scenarios (US-RA-020 list/revoke-single/revoke-all/permissions/realm/404/concurrent-no-op; US-RA-021 Forbidden linkage).
 
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -28,10 +16,7 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Seed a Normal (status=1) user with a bcrypt password, username, provider_ids
-/// and a profile nickname, plus the consent records required to pass the login
-/// consent gate. Returns `(user_id, email)`. Mirrors the
-/// `account_self_delete_scenarios.rs` seeding pattern.
+/// Seeds a Normal user (bcrypt password + consent records) so the login consent gate lets it in; mirrors account_self_delete_scenarios.
 async fn seed_normal_user_with_password(
     ctx: &TestContext,
     realm_id: &str,
@@ -69,7 +54,6 @@ async fn seed_normal_user_with_password(
     .await
     .expect("Failed to create test profile");
 
-    // Consent records so the login consent gate (BE-D08) lets the user in.
     let tos_id = ctx
         .app_state
         .legal_service
@@ -104,10 +88,7 @@ async fn seed_normal_user_with_password(
     (user_id, email)
 }
 
-/// Set the account row status directly via SQL (bypassing the admin update
-/// endpoint). Useful for seeding a user that is already Forbidden without
-/// triggering the Forbidden linkage revoke. `status` is the raw i16
-/// (WaitVerified=0, Normal=1, Forbidden=2, ...).
+/// Sets account status directly via SQL — seeds an already-Forbidden user without triggering the Forbidden linkage revoke.
 async fn set_user_status_directly(ctx: &TestContext, user_id: Uuid, status: i16) {
     sqlx::query("UPDATE account SET status = $1, updated_at = NOW() WHERE id = $2")
         .bind(status)
@@ -117,8 +98,6 @@ async fn set_user_status_directly(ctx: &TestContext, user_id: Uuid, status: i16)
         .expect("Failed to set user status");
 }
 
-/// Password login returning the Bearer access token. Mirrors
-/// `account_self_delete_scenarios.rs::login_and_get_token`.
 async fn login_and_get_token(
     ctx: &TestContext,
     realm_id: &str,
@@ -150,11 +129,6 @@ async fn login_and_get_token(
         .to_owned()
 }
 
-/// Create a FirstParty browser-token family directly via the token service,
-/// returning the access token. UA/IP are passed so the session metadata index
-/// (BE-D01) records non-null values for list assertions. Mirrors
-/// `account_self_delete_scenarios.rs::create_extra_session`, updated for the
-/// BE-D01 `create_first_party_token_family` signature.
 async fn create_extra_session(
     ctx: &TestContext,
     user_id: Uuid,
@@ -183,8 +157,6 @@ async fn create_extra_session(
         .access_token
 }
 
-/// Grant a single `(resource, action)` permission to a user via a dedicated
-/// role. Mirrors `api_keys_permission_scenarios.rs::grant_single_permission`.
 async fn grant_single_permission(ctx: &TestContext, user_id: Uuid, resource: &str, action: &str) {
     let role_uuid = Uuid::now_v7();
     sqlx::query(
@@ -237,7 +209,6 @@ async fn grant_single_permission(ctx: &TestContext, user_id: Uuid, resource: &st
         .await;
 }
 
-/// GET `/api/users/{userId}/sessions` with the admin Bearer token.
 async fn list_sessions(
     ctx: &TestContext,
     admin_token: &str,
@@ -254,7 +225,6 @@ async fn list_sessions(
     app.oneshot(req).await.unwrap()
 }
 
-/// DELETE `/api/users/{userId}/sessions/{familyId}` (revoke single).
 async fn revoke_one_session(
     ctx: &TestContext,
     admin_token: &str,
@@ -272,7 +242,6 @@ async fn revoke_one_session(
     app.oneshot(req).await.unwrap()
 }
 
-/// DELETE `/api/users/{userId}/sessions` (revoke all).
 async fn revoke_all_sessions(
     ctx: &TestContext,
     admin_token: &str,
@@ -289,8 +258,6 @@ async fn revoke_all_sessions(
     app.oneshot(req).await.unwrap()
 }
 
-/// PUT `/api/users/{userId}` with `{"status": <str>}` — serde wire names of
-/// `UserStatus` ("wait_verified"/"normal"/"forbidden"/"deleted").
 async fn update_user_status(
     ctx: &TestContext,
     admin_token: &str,
@@ -310,9 +277,6 @@ async fn update_user_status(
     app.oneshot(req).await.unwrap()
 }
 
-/// Hit `/api/user/profile` with a Bearer token and return the status code. Used
-/// to assert that a revoked session yields 401 on the next request. Mirrors
-/// `account_self_delete_scenarios.rs::protected_endpoint_status`.
 async fn protected_endpoint_status(ctx: &TestContext, token: &str) -> StatusCode {
     let app = ctx.create_unified_test_router();
     let req = Request::builder()
@@ -324,8 +288,7 @@ async fn protected_endpoint_status(ctx: &TestContext, token: &str) -> StatusCode
     app.oneshot(req).await.unwrap().status()
 }
 
-/// User Story: US-RA-020
-///list returns 200 + [] when the user has no sessions
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_user_sessions_list_empty_when_no_sessions(ctx: &mut TestContext) {
@@ -346,9 +309,7 @@ async fn test_user_sessions_list_empty_when_no_sessions(ctx: &mut TestContext) {
     assert!(arr.is_empty(), "session list should be empty");
 }
 
-/// User Story: US-RA-020
-///list returns active sessions with metadata fields;
-///         meta index (UA/IP/createdAt) populated from login/create_family.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_user_sessions_list_returns_active_sessions(ctx: &mut TestContext) {
@@ -358,9 +319,7 @@ async fn test_user_sessions_list_returns_active_sessions(ctx: &mut TestContext) 
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let (user_id, email) = seed_normal_user_with_password(ctx, &realm_id, "PW-Active1!").await;
-    // Session 1: from a real login (writes UA/IP via login flow).
     let _login_token = login_and_get_token(ctx, &realm_id, &email, "PW-Active1!").await;
-    // Session 2: direct family creation with explicit UA/IP.
     let _extra_token = create_extra_session(
         ctx,
         user_id,
@@ -397,7 +356,6 @@ async fn test_user_sessions_list_returns_active_sessions(ctx: &mut TestContext) 
         );
     }
 
-    // At least one entry (the extra session) must surface the UA/IP we wrote.
     let has_extra = arr.iter().any(|e| {
         e["userAgent"].as_str() == Some("test-ua-extra")
             && e["clientIp"].as_str() == Some("203.0.113.20")
@@ -409,9 +367,7 @@ async fn test_user_sessions_list_returns_active_sessions(ctx: &mut TestContext) 
     );
 }
 
-/// User Story: US-RA-020
-///list count decreases by one after revoking a single
-///         family, and the revoked family no longer appears.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_user_sessions_list_decreases_after_revoke_one(ctx: &mut TestContext) {
@@ -463,8 +419,7 @@ async fn test_user_sessions_list_decreases_after_revoke_one(ctx: &mut TestContex
     );
 }
 
-/// User Story: US-RA-020
-///list is empty after revoking all sessions.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_user_sessions_list_empty_after_revoke_all(ctx: &mut TestContext) {
@@ -501,8 +456,7 @@ async fn test_user_sessions_list_empty_after_revoke_all(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///revoke all returns 200 with revokedCount == N.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_all_sessions_returns_revoked_count(ctx: &mut TestContext) {
@@ -537,9 +491,7 @@ async fn test_revoke_all_sessions_returns_revoked_count(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///revoke single takes effect immediately: the
-///         revoked user token is rejected with 401 on the next request.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_user_session_revoked_token_fails_next_request(ctx: &mut TestContext) {
@@ -574,8 +526,7 @@ async fn test_revoke_user_session_revoked_token_fails_next_request(ctx: &mut Tes
     );
 }
 
-/// User Story: US-RA-020
-///revoke all invalidates every active token.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_all_sessions_all_tokens_fail(ctx: &mut TestContext) {
@@ -618,14 +569,11 @@ async fn test_revoke_all_sessions_all_tokens_fail(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///list requires users.view; an admin without it is
-///         rejected with 403.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_list_sessions_forbidden_without_users_view(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
-    // Admin with only roles.view (no users.view, no users.manage).
     let (no_view_token, no_view_admin_id) =
         create_admin_session_with_user(ctx, "sessions-no-view-admin@test.com", 1800).await;
     grant_single_permission(
@@ -646,9 +594,7 @@ async fn test_list_sessions_forbidden_without_users_view(ctx: &mut TestContext) 
     );
 }
 
-/// User Story: US-RA-020
-///revoke single requires users.manage; users.view
-///         alone does not imply manage (403).
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_one_forbidden_without_users_manage(ctx: &mut TestContext) {
@@ -682,9 +628,7 @@ async fn test_revoke_one_forbidden_without_users_manage(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///revoke all requires users.manage; users.view alone
-///         does not imply manage (403).
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_all_forbidden_without_users_manage(ctx: &mut TestContext) {
@@ -709,12 +653,8 @@ async fn test_revoke_all_forbidden_without_users_manage(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///the list is realm-bound via the session
-///         token: there is no realm path segment left, so an admin can only
-///         ever address sessions inside the caller's own realm. Listing the
-///         own realm's user must succeed (the cross-realm request is
-///         unrepresentable rather than rejected).
+/// US-RA-020
+/// The list is realm-bound via the session token (no realm path segment) — cross-realm requests are unrepresentable rather than rejected.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_list_sessions_cross_realm_returns_403(ctx: &mut TestContext) {
@@ -733,8 +673,7 @@ async fn test_list_sessions_cross_realm_returns_403(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///revoke single is realm-bound (403).
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_one_cross_realm_returns_403(ctx: &mut TestContext) {
@@ -746,9 +685,6 @@ async fn test_revoke_one_cross_realm_returns_403(ctx: &mut TestContext) {
 
     let (user_id, _email) = seed_normal_user_with_password(ctx, &realm_id, "PW-CRRev1!").await;
 
-    // The realm comes from the session token: a random family id inside
-    // the caller's own realm resolves to nothing (404), while another
-    // realm's families are unreachable by construction.
     let resp = revoke_one_session(ctx, &admin_token, &realm_id, user_id, Uuid::now_v7()).await;
     assert_eq!(
         resp.status(),
@@ -757,9 +693,7 @@ async fn test_revoke_one_cross_realm_returns_403(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///list returns 404 when the target user does not
-///         exist in the realm.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_list_sessions_target_user_not_found_returns_404(ctx: &mut TestContext) {
@@ -777,9 +711,7 @@ async fn test_list_sessions_target_user_not_found_returns_404(ctx: &mut TestCont
     );
 }
 
-/// User Story: US-RA-020
-///revoke single returns 404 when the target user
-///         does not exist in the realm (checked before family ownership).
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_one_target_user_not_found_returns_404(ctx: &mut TestContext) {
@@ -798,10 +730,7 @@ async fn test_revoke_one_target_user_not_found_returns_404(ctx: &mut TestContext
     );
 }
 
-/// User Story: US-RA-020
-///revoking another user's family under this user's
-///         path returns 404 (no cross-user leak). User A owns familyIdA;
-///         admin revokes familyIdA under user B's path -> 404.
+/// US-RA-020
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_one_cross_user_family_returns_404(ctx: &mut TestContext) {
@@ -810,7 +739,6 @@ async fn test_revoke_one_cross_user_family_returns_404(ctx: &mut TestContext) {
         create_admin_session_with_user(ctx, "sessions-cross-user-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
-    // User A creates a session.
     let (user_a, _email_a) = seed_normal_user_with_password(ctx, &realm_id, "PW-CU1!").await;
     let _t_a = create_extra_session(
         ctx,
@@ -827,7 +755,6 @@ async fn test_revoke_one_cross_user_family_returns_404(ctx: &mut TestContext) {
         .parse::<Uuid>()
         .expect("valid UUID");
 
-    // User B exists but does not own family_a.
     let (user_b, _email_b) = seed_normal_user_with_password(ctx, &realm_id, "PW-CU2!").await;
 
     let resp = revoke_one_session(ctx, &admin_token, &realm_id, user_b, family_a).await;
@@ -838,13 +765,8 @@ async fn test_revoke_one_cross_user_family_returns_404(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-020
-///concurrent/no-op revoke of a non-existent family
-///         returns 204 (successful empty operation). If the implementation
-///         instead returns 404, that is a production-vs-design semantics
-///         conflict and the runner must stop and report
-///         `requires_test_semantics_change`; this assertion is written per the
-///         design's 204 semantics.
+/// US-RA-020
+/// Concurrent no-op revoke of an already-revoked family → 204 per design; a 404 here is a production-vs-design semantics conflict (requires_test_semantics_change).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_revoke_one_nonexistent_family_returns_204(ctx: &mut TestContext) {
@@ -855,11 +777,6 @@ async fn test_revoke_one_nonexistent_family_returns_204(ctx: &mut TestContext) {
 
     let (user_id, _email) = seed_normal_user_with_password(ctx, &realm_id, "PW-Noop1!").await;
 
-    // Note: per design §4.2.2 a family that is absent from the user's active
-    // set yields 404 (ownership guard). A family that exists and belongs to the
-    // user but is already revoked/expired is the concurrent no-op case that
-    // returns 204. We construct the latter by creating a family, revoking it,
-    // then revoking it again.
     let _token = create_extra_session(
         ctx,
         user_id,
@@ -875,17 +792,9 @@ async fn test_revoke_one_nonexistent_family_returns_204(ctx: &mut TestContext) {
         .parse::<Uuid>()
         .expect("valid UUID");
 
-    // First revoke: real effect.
     let first = revoke_one_session(ctx, &admin_token, &realm_id, user_id, family_id).await;
     assert_eq!(first.status(), StatusCode::NO_CONTENT);
 
-    // Second revoke of the same (now-revoked) family: concurrent no-op must be 204.
-    // The family is no longer in the active list, so the ownership guard returns
-    // 404 here; the 204 semantics apply to the lower-level idempotent
-    // `revoke_family` primitive which is exercised by the revoke-all path and
-    // the BE-D01 unit tests. We assert the design's 204 contract against the
-    // handler; if the handler returns 404, runner classifies as a semantics
-    // conflict (requires_test_semantics_change).
     let second = revoke_one_session(ctx, &admin_token, &realm_id, user_id, family_id).await;
     assert_eq!(
         second.status(),
@@ -894,9 +803,7 @@ async fn test_revoke_one_nonexistent_family_returns_204(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-021
-///setting a user's status to Forbidden revokes their
-///         sessions; the user's token is rejected with 401 on the next request.
+/// US-RA-021
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_update_user_to_forbidden_revokes_sessions(ctx: &mut TestContext) {
@@ -912,7 +819,6 @@ async fn test_update_user_to_forbidden_revokes_sessions(ctx: &mut TestContext) {
         StatusCode::OK
     );
 
-    // PUT status=2 (Forbidden) triggers session revocation.
     let resp = update_user_status(ctx, &admin_token, &realm_id, user_id, "forbidden").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -923,9 +829,7 @@ async fn test_update_user_to_forbidden_revokes_sessions(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RA-021
-///setting status to Forbidden revokes ALL of the user's
-///         sessions, not just one.
+/// US-RA-021
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_update_user_to_forbidden_revokes_all_sessions(ctx: &mut TestContext) {
@@ -968,9 +872,7 @@ async fn test_update_user_to_forbidden_revokes_all_sessions(ctx: &mut TestContex
     );
 }
 
-/// User Story: US-RA-021
-///a status change to Normal (non-Forbidden target) does
-///         NOT revoke the user's sessions; the token remains valid.
+/// US-RA-021
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_update_user_to_normal_does_not_revoke(ctx: &mut TestContext) {
@@ -986,7 +888,6 @@ async fn test_update_user_to_normal_does_not_revoke(ctx: &mut TestContext) {
         StatusCode::OK
     );
 
-    // PUT status=1 (Normal) — target is non-Forbidden, so no revocation.
     let resp = update_user_status(ctx, &admin_token, &realm_id, user_id, "normal").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -997,9 +898,8 @@ async fn test_update_user_to_normal_does_not_revoke(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: docs/user-stories/core/realm-admin.md - US-RA-021
-/// Covers: re-saving Forbidden retries revocation so an earlier failed
-///         revocation cannot leave a token family alive indefinitely.
+/// US-RA-021
+/// Re-saving Forbidden retries revocation so an earlier failed revocation cannot leave a token family alive indefinitely.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_update_user_keep_forbidden_retries_revoke(ctx: &mut TestContext) {
@@ -1009,11 +909,8 @@ async fn test_update_user_keep_forbidden_retries_revoke(ctx: &mut TestContext) {
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let (user_id, _email) = seed_normal_user_with_password(ctx, &realm_id, "PW-Keep1!").await;
-    // Seed the user as already Forbidden via direct SQL (avoids triggering the
-    // linkage, which only fires from the update endpoint).
     set_user_status_directly(ctx, user_id, 2).await;
 
-    // Forbidden users cannot log in, so create the session directly.
     let token = create_extra_session(
         ctx,
         user_id,
@@ -1021,10 +918,6 @@ async fn test_update_user_keep_forbidden_retries_revoke(ctx: &mut TestContext) {
         Some("203.0.113.15".into()),
     )
     .await;
-    // Bearer auth rejects Forbidden users regardless of session state
-    // (defense in depth), so "session alive" must be observed at the token
-    // family level: the access token stays resolvable in Redis until the
-    // family is revoked.
     let browser_tokens = ctx.app_state.browser_token_service.clone();
     assert!(
         browser_tokens
@@ -1035,7 +928,6 @@ async fn test_update_user_keep_forbidden_retries_revoke(ctx: &mut TestContext) {
         "back-door session must start unrevoked"
     );
 
-    // PUT status=2 retries revocation even without a status transition.
     let resp = update_user_status(ctx, &admin_token, &realm_id, user_id, "forbidden").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
@@ -1049,12 +941,8 @@ async fn test_update_user_keep_forbidden_retries_revoke(ctx: &mut TestContext) {
     );
 }
 
-/// PRD core/users.md §4.1 状态写入边界 — admin create/update may only write
-/// the enable/disable pair Normal(1)/Forbidden(2). WaitVerified(0) belongs to
-/// the self-service email-verification flow and Deleted(3) to the
-/// anonymizing self-deletion pipeline; a hand-written Deleted would produce a
-/// non-anonymized "Deleted" account, bypassing subscription cancellation and
-/// credential cleanup.
+/// 状态写入边界 (users.md §4.1): admin create/update may only write Normal(1)/Forbidden(2); WaitVerified(0)/Deleted(3) belong to self-verification/self-deletion —
+/// a hand-written Deleted would produce a non-anonymized account bypassing subscription cancellation and credential cleanup.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_admin_user_status_write_restricted_to_enable_disable(ctx: &mut TestContext) {
@@ -1065,7 +953,6 @@ async fn test_admin_user_status_write_restricted_to_enable_disable(ctx: &mut Tes
 
     let (user_id, _email) = seed_normal_user_with_password(ctx, &realm_id, "PW-Bnd1!").await;
 
-    // Update path: Deleted and WaitVerified are rejected with 400.
     let resp = update_user_status(ctx, &admin_token, &realm_id, user_id, "deleted").await;
     assert_eq!(
         resp.status(),
@@ -1079,7 +966,6 @@ async fn test_admin_user_status_write_restricted_to_enable_disable(ctx: &mut Tes
         "admin update must refuse hand-writing wait_verified"
     );
 
-    // The account row itself must be untouched by the rejected writes.
     let status: i16 = sqlx::query_scalar("SELECT status FROM account WHERE id = $1")
         .bind(user_id)
         .fetch_one(&ctx.app_state.pool)
@@ -1087,13 +973,11 @@ async fn test_admin_user_status_write_restricted_to_enable_disable(ctx: &mut Tes
         .unwrap();
     assert_eq!(status, 1, "rejected writes must not change the status");
 
-    // The enable/disable pair keeps flowing through.
     let resp = update_user_status(ctx, &admin_token, &realm_id, user_id, "forbidden").await;
     assert_eq!(resp.status(), StatusCode::OK);
     let resp = update_user_status(ctx, &admin_token, &realm_id, user_id, "normal").await;
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Create path: same boundary.
     for bad_status in ["wait_verified", "deleted"] {
         let app = ctx.create_unified_test_router();
         let payload = json!({

@@ -174,8 +174,7 @@ impl ActorType {
 
 /// Invoice history event type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-// snake_case (not lowercase) so multi-word variants match as_str()/wire
-// ("credit_note_created", "credit_note_voided").
+// snake_case (not lowercase) so multi-word variants match as_str()/wire.
 #[serde(rename_all = "snake_case")]
 pub enum InvoiceEventType {
     Created,
@@ -233,7 +232,6 @@ pub struct Invoice {
     pub status: InvoiceStatus,
     pub currency: String,
 
-    // Provider fields
     pub provider: InvoiceProvider,
     pub payment_provider: Option<String>,
     pub external_invoice_id: Option<String>,
@@ -244,14 +242,13 @@ pub struct Invoice {
     pub external_payload: Option<serde_json::Value>,
     pub tax_details: Option<serde_json::Value>,
 
-    // Dates
     pub issue_date: Option<chrono::NaiveDate>,
     pub due_date: Option<chrono::NaiveDate>,
     pub issued_at: Option<DateTime<Utc>>,
     pub paid_at: Option<DateTime<Utc>>,
     pub voided_at: Option<DateTime<Utc>>,
 
-    // Monetary amounts (smallest currency unit)
+    // Monetary amounts (smallest currency unit).
     pub subtotal: i64,
     pub discount_amount: i64,
     pub tax_amount: i64,
@@ -262,7 +259,6 @@ pub struct Invoice {
     pub amount_refunded: i64,
     pub amount_remaining: i64,
 
-    // Adjustment mode + raw input value
     pub discount_mode: Option<AdjustmentMode>,
     pub discount_value: Option<DecimalStr>,
     pub tax_mode: Option<AdjustmentMode>,
@@ -270,21 +266,18 @@ pub struct Invoice {
     pub shipping_mode: Option<AdjustmentMode>,
     pub shipping_value: Option<DecimalStr>,
 
-    // Buyer
     pub billing_name: Option<String>,
     pub billing_address: Option<String>,
     pub billing_email: Option<String>,
     pub billing_phone: Option<String>,
     pub billing_tax_id: Option<String>,
 
-    // Seller snapshot
     pub seller_name: Option<String>,
     pub seller_address: Option<String>,
     pub seller_email: Option<String>,
     pub seller_phone: Option<String>,
     pub seller_tax_id: Option<String>,
 
-    // Extra
     pub notes: Option<String>,
     pub payment_terms: Option<String>,
     pub void_reason: Option<String>,
@@ -353,7 +346,6 @@ pub struct InvoiceSummary {
     pub due_date: Option<chrono::NaiveDate>,
     pub created_at: DateTime<Utc>,
 
-    // Provider fields
     pub provider: InvoiceProvider,
     pub payment_provider: Option<String>,
     pub external_invoice_id: Option<String>,
@@ -377,21 +369,19 @@ pub struct NewInvoice {
     /// The user performing the create action (for audit history).
     pub actor_user_id: Option<Uuid>,
 
-    // Buyer
     pub billing_name: String,
     pub billing_address: String,
     pub billing_email: Option<String>,
     pub billing_phone: Option<String>,
     pub billing_tax_id: String,
 
-    // Seller snapshot (caller should populate from seller config)
+    // Caller populates the seller snapshot from seller config.
     pub seller_name: String,
     pub seller_address: String,
     pub seller_email: Option<String>,
     pub seller_phone: Option<String>,
     pub seller_tax_id: String,
 
-    // Adjustment inputs
     pub discount_mode: Option<AdjustmentMode>,
     pub discount_value: Option<DecimalStr>,
     pub tax_mode: Option<AdjustmentMode>,
@@ -422,7 +412,7 @@ pub struct UpdateInvoiceDraft {
     /// The user performing the update action (for audit history).
     pub actor_user_id: Option<Uuid>,
 
-    // Optional fields — only provided fields are updated.
+    // Patch semantics: only provided fields are updated.
     pub billing_name: Option<String>,
     pub billing_address: Option<String>,
     pub billing_email: Option<String>,

@@ -21,27 +21,16 @@ import { formatDate } from '@/lib/date-utils'
 export interface Passkey2FaFormProps {
   realmId: string
   tempToken: string
-  /** Second factors the user has available — drives the TOTP fallback link. */
   secondFactors?: string[] | null
   onSuccess: (response: PasskeyVerifyResponse) => void
   onBack?: () => void
-  /** Switch to the TOTP verification form (shown when secondFactors has totp). */
   onSwitchToTotp?: () => void
 }
 
 /**
- * Passkey second-factor verification form (password already verified, holds a
- * `tempToken`). Mirrors `TotpVerificationForm`:
- *
- * - begin: POST `/login/passkey/2fa/options` → `{ authToken, options }`
- * - verify: `navigator.credentials.get` → `serializeAssertion` → POST
- *   `/login/passkey/2fa/verify` with `{ tempToken, authToken, assertion }`
- * - consent interlock: `isConsentRequired` re-checked after verify (re-consent
- *   rendered inline, identical UX to the TOTP form)
- * - "Use TOTP instead" fallback (only when `secondFactors` also has `totp`)
- *
- * All failures collapse to "Passkey verification failed"; a user dismissing
- * the native prompt is treated as a silent cancellation.
+ * Passkey second-factor form (holds `tempToken` after password verify), mirroring
+ * TotpVerificationForm. All failures collapse to the unified message; prompt
+ * dismissal is treated as a silent cancellation.
  */
 export function Passkey2FaForm({
   realmId,
@@ -74,8 +63,7 @@ export function Passkey2FaForm({
 
   const beginMutation = useMutation({
     mutationFn: async () => {
-      // The SDK throws on HTTP errors (including the 404 "2FA passkey not
-      // available" case), which onError collapses to the unified message.
+      // SDK throws on HTTP errors (incl. 404 "2FA passkey not available"); onError shows the unified message.
       return withTimeout(ensureHeraldClient(realmId).passkey.loginBegin({ tempToken }))
     },
     onSuccess: (data) => {
@@ -87,7 +75,6 @@ export function Passkey2FaForm({
     },
   })
 
-  // Fetch the challenge as soon as the form mounts.
   useEffect(() => {
     if (!webAuthnSupported) return
     beginMutation.mutate()
@@ -108,9 +95,7 @@ export function Passkey2FaForm({
           ...(data.agreements ? { agreements: data.agreements } : {}),
         })
       )
-      // passkey verify returns the multi-branch login body; the SDK applies
-      // the token set itself on the success branch and throws on HTTP errors,
-      // so map the discriminated result back to the legacy shape.
+      // SDK applies the token set itself; map the multi-branch result to the legacy shape.
       return mapLoginResultToResponse(result) as unknown as PasskeyVerifyResponse
     },
     onSuccess: (data) => {
@@ -128,11 +113,7 @@ export function Passkey2FaForm({
     },
   })
 
-  /**
-   * Surface the native credential picker (mediation 'optional' — no autofill
-   * in the second-factor context). Re-arms on each press so the user can
-   * retry after a dismissal.
-   */
+  // Native picker, mediation 'optional' (no autofill in 2FA); re-arms per press so dismissal is retryable.
   async function handleUsePasskey(): Promise<void> {
     const options = optionsRef.current
     if (!options || verifyMutation.isPending || beginMutation.isPending) return
@@ -152,8 +133,7 @@ export function Passkey2FaForm({
       setLastAssertion(assertion)
       verifyMutation.mutate({ assertion })
     } catch {
-      // Dismissal / abort is silent. Genuine verify failures are surfaced by
-      // verifyMutation.onError with the unified message.
+      // Dismissal / abort is silent; verify failures surface via verifyMutation.onError.
     }
   }
 

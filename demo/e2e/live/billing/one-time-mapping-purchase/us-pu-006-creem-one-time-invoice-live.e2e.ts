@@ -1,27 +1,6 @@
-/**
- * Live Creem One-Time Payment Invoice Verification Test
- *
- * Related User Stories: US-PU-006
- * Coverage: partial; one-time Creem checkout creates external invoice with correct fields.
- * Not Covered: points fulfillment, webhook compensation, refund, idempotency, failure/expiry, or audit outcomes.
- * Live Dependency: real Creem test credentials + one-time product
- * Manual Step: maybe, depending on Creem checkout challenge behavior
- * Run Command:
- *   cd demo
- *   npx playwright test e2e/live/billing/one-time-mapping-purchase/us-pu-006-creem-one-time-invoice-live.e2e.ts --project=demo-fast --headed
- * Skip/Fail Policy:
- *   Fails loud when required Creem one-time credentials are absent.
- *
- * Prerequisites:
- *   - CREEM_API_KEY, CREEM_WEBHOOK_SECRET, CREEM_ONETIME_PRODUCT_ID set in demo/.env.demo
- *   - Demo seed data loaded (admin realm, admin@cas.com user)
- *   - backend/config.demo.toml [frontend].url must point to a publicly
- *     reachable address (e.g. an ngrok tunnel) so Creem can deliver
- *     webhook callbacks during checkout
- *
- * Fixed test identifiers:
- *   - Entitlement Key: herald-live-creem-onetime-entitlement
- */
+// US-PU-006: one-time Creem checkout creates an external invoice with correct fields. Requires
+// real Creem one-time credentials in .env.demo and a publicly reachable [frontend].url (ngrok)
+// for webhook callbacks. Fails loud when credentials are absent. Test card 4111111111111111.
 
 import { type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { test, expect } from '../../../fixtures/demo-auth.fixtures'
@@ -137,14 +116,11 @@ async function waitForCreemInvoice(
 }
 
 test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoice verification', () => {
-  // Real hosted checkout: iframe hydration + fills + payment + webhook polls
-  // exceed the default 120s per-test budget.
+  // Real hosted checkout + webhook polls exceed the default 120s budget
   test.describe.configure({ timeout: 300_000 })
 
-  // One admin bearer context per test: built in beforeEach, reused by the
-  // test body and afterEach cleanup (token lifetime far exceeds one test),
-  // disposed in afterEach. createAdminBearerContext performs a full UI login
-  // per call — building it three times per test wasted seconds on every run.
+  // One admin bearer context per test (full UI login per call is expensive); reused by the
+  // test body and afterEach cleanup, disposed in afterEach
   let adminRequest: APIRequestContext | null = null
 
   test.beforeEach(async ({ page, demoLogger }) => {
@@ -164,7 +140,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
     })
     demoLogger.testCode.log('[Live] ✓ Creem config seeded + admin login')
 
-    // Cleanup stale entitlement mappings from previous runs
     try {
       const mappingsResp = await seedRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings`,
@@ -216,18 +191,15 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
     let attemptId: string
     let mappingId: string
 
-    // Reuse the context built in beforeEach (see the adminRequest note above).
     const apiRequest = adminRequest!
 
     await test.step('Given a one-time entitlement mapping is configured', async () => {
-      // Sync provider products to pull real one-time product from Creem
       const syncResp = await apiRequest.post(
         `${BASE_URL}/api/bill/entitlement-mappings/sync`,
         { data: { paymentProvider: 'creem' } },
       )
       expect(syncResp.ok()).toBeTruthy()
 
-      // Find the one-time product mapping by matching the configured onetimeProductId
       const mappingsResp = await apiRequest.get(
         `${BASE_URL}/api/bill/entitlement-mappings?paymentProvider=creem`,
       )
@@ -259,8 +231,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
     })
 
     await test.step('When creating a one-time checkout session and completing payment', async () => {
-      // Real purchase entry point: POST /api/bill/purchase/payment-attempts.
-      // The create call returns the attempt id directly, so no list lookup is needed.
       const resp = await apiRequest.post(
         `${BASE_URL}/api/bill/purchase/payment-attempts`,
         {
@@ -287,10 +257,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
       await page.waitForSelector('body', { timeout: 15000 }).catch(() => {})
       await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
 
-      // Creem's checkout is now TWO-STEP: an identity/billing form first
-      // (email, full name, billing country, "Continue to payment" button);
-      // the card form only mounts after that click. Older single-step
-      // layouts skip the continue step (probe fails fast, step skipped).
       const fullNameInput = page.getByRole('textbox', { name: /full name/i })
       if (await fullNameInput.waitFor({ state: 'visible', timeout: 5000 }).catch(() => false)) {
         await fullNameInput.fill('Herald Demo User')
@@ -300,12 +266,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
         await continueButton.click()
       }
 
-      // Creem's revamped checkout renders the card form inside a Yuno SDK
-      // iframe (`sdk-web-card.prod.y.uno`); its inputs carry no id/name/aria —
-      // placeholders are the only stable handles ("1234 5678 9012 3456",
-      // "MM/YY", "CVV"). The test-mode page pins the SUCCESS test card
-      // 4111111111111111 (see its "Test cards" panel). Mirrors
-      // us-pa-001-creem-checkout-live.e2e.ts.
       const cardFrame = page.frameLocator('iframe[src*="y.uno"]')
       const cardInput   = cardFrame.locator('input[placeholder^="1234"]')
       const expiryInput = cardFrame.locator('input[placeholder^="MM/YY"]')
@@ -320,18 +280,13 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
 
       await fillWithVerification(cvcInput, '123', 3)
 
-      // Cardholder name renders at the top level of the payment step.
       const cardholderInput = page.locator('input[placeholder="Cardholder name"]')
       if (await cardholderInput.waitFor({ state: 'visible', timeout: 5000 }).catch(() => false)) {
         await cardholderInput.fill('Herald Demo User')
       }
 
-      // Pre-submit screenshot for visual confirmation that the card number
-      // actually landed.
       await page.screenshot({ path: 'test-results/creem-onetime-checkout-filled.png', fullPage: true })
 
-      // Submit payment ("Pay $X.YY"; fall back to the form's submit button
-      // for layout variants without a price-prefixed label).
       const submitButton = page
         .getByRole('button', { name: /^pay\s+\$/i })
         .or(page.locator('button[type="submit"]'))
@@ -351,7 +306,6 @@ test.describe('[Live][Billing One-Time Mapping] US-PU-006: Creem one-time invoic
 
       await page.screenshot({ path: 'test-results/creem-onetime-redirect.png' })
 
-      // attemptId was returned by the payment-attempts create call above.
       const fulfillResult = await fulfillPayment(apiRequest, REALM_ID, attemptId)
       expect(fulfillResult.success, `Fulfillment failed: ${fulfillResult.error}`).toBeTruthy()
       demoLogger.testCode.log(`[Live] ✓ fulfillment result: ${JSON.stringify(fulfillResult)}`)

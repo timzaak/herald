@@ -1,64 +1,4 @@
-/**
- * IAP Entitlement Mapping Create Demo (US-IAP-002)
- *
- * User story source: docs/user-stories/billing/support-iap.md
- *   - US-IAP-002 (P0): Create IAP entitlement mappings (recurring + one_time +
- *     duplicate→409 inline error).
- *
- * Contract anchors: the (provider, external_product_id) pair is unique — a
- * duplicate create returns 409. Provider display names are apple → 'App
- * Store', google → 'Google Play' (these drive the Radix select option names).
- *
- * Coverage:
- *   - S1: recurring IAP mapping (Apple App Store) — create succeeds, the form
- *     closes, new product row appears in the mapping list.
- *   - S2: one_time IAP mapping (Google Play) — create succeeds, form returns,
- *     new product row appears.
- *   - S3: duplicate provider + externalProductId → backend 409 surfaces the
- *     inline `create-mapping-submit-error` region (NOT a toast); the form
- *     REMAINS open on the failed submit.
- *
- * NOT covered (declared gap):
- *   - The 23514 / non-4xx `create_mapping_config_error` branch (DB CHECK /
- *     server defense). That is owned by backend tests; it is
- *     NOT exercised here via a crafted payload. If it surfaces incidentally
- *     during S3, the run records the observation but no assertion targets it.
- *
- * Assertion discipline:
- *   - Success assertions land on PERSISTENT state: the form page closing AND the
- *     new product row (`mapping-product-row-${externalProductId}`) becoming
- *     visible in the master list (the mutation invalidates
- *     `['entitlement-mappings']` and the list refreshes).
- *   - The duplicate-409 assertion lands on the inline `create-mapping-submit-
- *     error` region — toasts (sonner) are NEVER the primary assertion (auto-
- *     dismissed, locale/volatile).
- *
- * Fixture discipline:
- *   - Unified fixture (`test` / `expect` / `cleanupTestData` from
- *     demo-page.fixtures). `demoLogger` is auto-finalized inside the fixture —
- *     tests MUST NOT call `logger.finalize()` manually.
- *   - `beforeEach`: login admin realm + `verifyTestEnvironment`.
- *   - `afterEach`: `cleanupTestData(page, 'admin', { timestamp })`.
- *   - `beforeAll`: ensures an Apple AND a Google IAP provider are configured
- *     (reuse `PaymentProvidersPage.configureIapProvider` — idempotent; the edit
- *     branch re-saves when already configured). DE-D02 does NOT rely on DE-D01
- *     test state; it provisions its own providers.
- *
- * Bucket dependency:
- *   - The seeded default bucket in the admin realm is the registration pool
- *     'Primary Pool' (display name) — `scripts/lib/demo_seed.py::
- *     CREDIT_BUCKET_NAME_PRIMARY`, mirrored in
- *     `helpers/billing/bucket-seed-ids.ts::CREDIT_BUCKET_NAMES.PRIMARY_POOL`. Resolved
- *     by DISPLAY NAME (bucket ids are dynamic UUIDs). If the seed bucket display
- *     name is not stable across envs, pass NO bucketName and the helper falls
- *     back to selecting the first bucket option (recorded gap).
- *
- * Runner (DE-D03 executes; this item is compile-only):
- *   uv run scripts/demo-test-runner.py \
- *     "demo/e2e/billing-admin/iap-entitlement-mapping-create-demo.e2e.ts" \
- *     --run-id <RUN_ID> --grep "<test title>" --no-ngrok
- *   (--no-ngrok: IAP create is management-path only, no webhook dependency.)
- */
+// US-IAP-002
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -68,14 +8,6 @@ import { EntitlementMappingsPage } from '../pages/entitlement-mappings-page'
 import { CREDIT_BUCKET_NAMES } from '../helpers/billing/bucket-seed-ids'
 import { SELECTORS } from '../selectors'
 
-/**
- * The seeded registration-pool bucket display name in the admin realm.
- *
- * Source: `scripts/lib/demo_seed.py::CREDIT_BUCKET_NAME_PRIMARY` ('Primary
- * Pool'). If this drifts, the `fillCreateMappingForm` helper falls back to the
- * first bucket option (bucketName omitted) — see the EntitlementMappingsPage
- * `selectCreateMappingBucket` fallback + the gap note above.
- */
 const SEED_BUCKET_NAME = CREDIT_BUCKET_NAMES.PRIMARY_POOL
 
 test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () => {
@@ -83,9 +15,7 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
   let mappingsPage: EntitlementMappingsPage
 
   test.beforeAll(async () => {
-    // Provision BOTH providers in a throwaway browser context so the per-test
-    // admin login still carries a clean session. `configureIapProvider` is
-    // idempotent (configured → edit branch re-save; unconfigured → create).
+    // Throwaway context keeps the per-test admin login clean; configureIapProvider is idempotent (edit branch re-saves).
     const { chromium } = await import('@playwright/test')
     const browser = await chromium.launch()
     const context = await browser.newContext()
@@ -94,8 +24,7 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
       await loginAsAdmin(page, { realmId: DEMO_ADMIN.realmId })
       const providersPage = new PaymentProvidersPage(page)
 
-      // Apple — production-shaped credentials (no live App Store API calls on
-      // the management path; the backend stores the config).
+      // Production-shaped credentials; no live App Store API calls on the management path.
       await providersPage.goto(DEMO_ADMIN.realmId)
       await providersPage.configureIapProvider('apple', {
         bundleId: 'com.cas.iap.demo',
@@ -110,7 +39,6 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
         environment: 'production',
       })
 
-      // Google — structure-shaped service-account JSON (no live API calls).
       await providersPage.goto(DEMO_ADMIN.realmId)
       await providersPage.configureIapProvider('google', {
         packageName: 'com.cas.iap.demo',
@@ -153,9 +81,6 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // S1: recurring IAP mapping (Apple App Store)
-  // US-IAP-002 S1 — create succeeds, page returns to the list, product row appears.
-
   test('[US-IAP-002 S1] recurring IAP mapping (Apple App Store)', async ({
     page,
     demoLogger,
@@ -185,9 +110,7 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
     })
 
     await test.step('Then: new product row appears in the mapping list', async () => {
-      // Persistent-state assertion: the master list refreshes (the create
-      // mutation invalidates ['entitlement-mappings']) and the row keyed by
-      // externalProductId becomes visible. Assert on the list, NOT a toast.
+      // Persistent-state assertion on the list, NOT a toast (list refreshes via ['entitlement-mappings'] invalidation).
       const row = page.locator(
         SELECTORS.multiPriceMapping.mappingProductRow(externalProductId),
       )
@@ -197,11 +120,6 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
       )
     })
   })
-
-  // S2: one_time IAP mapping (Google Play)
-  // US-IAP-002 S2 — create succeeds, page returns to the list, product row appears.
-  // (No billing-period field for one_time; validity-days only renders for
-  //  one_time + canManagePoints — admin has points.manage.)
 
   test('[US-IAP-002 S2] one_time IAP mapping (Google Play)', async ({
     page,
@@ -241,13 +159,6 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
       )
     })
   })
-
-  // S3: duplicate provider + externalProductId → 409 inline error
-  // US-IAP-002 S3 — self-contained: create once, then attempt the same
-  // provider + externalProductId again (with a fresh entitlementKey, since the
-  // unique constraint is on provider + external_product_id).
-  // The backend 409 surfaces the inline `create-mapping-submit-error` region
-  // (NOT a toast); the form REMAINS on the page on the failed submit.
 
   test('[US-IAP-002 S3] duplicate provider+product id → 409 inline error', async ({
     page,
@@ -290,8 +201,7 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
     })
 
     await test.step('Then: 409 inline error visible + form stays on the page', async () => {
-      // Assert on the inline error region — NOT a toast. The form remains on the page
-      // on the failed submit (no navigation, no dismiss).
+      // Assert the inline error region, NOT a toast; the form must remain open on failed submit.
       await mappingsPage.expectCreateMappingDuplicateError()
       await mappingsPage.expectCreateMappingFormOpen()
       await demoLogger.testCode.log(

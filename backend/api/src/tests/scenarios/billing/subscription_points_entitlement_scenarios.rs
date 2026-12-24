@@ -1,16 +1,5 @@
-// Subscription + Points + SDK Entitlement Scenario Tests
-//
-// Tests for:
-// 1. Subscription new fields (create, update, query by entitlement_key)
-// 2. Points grant on subscribe (enabled, disabled, mapping disabled)
-// 3. Points grant on renewal (normal, max_periods limit, validity_days)
-// 4. Points revoke on cancel (full, partial)
-// 5. Points revoke on refund
-// 6. SDK subscription query (returns entitlement_key, no plan fields, matches entitlement_key)
-//
-// User Story: US-EM-004 (points by entitlement), US-EM-005 (SDK query),
-//             US-EM-006 (subscription projection)
-//
+// US-EM-004, US-EM-005, US-EM-006 — subscription projection fields, points
+// grant/revoke on renewal-cancel-refund, SDK-side subscription query.
 
 #[cfg(test)]
 mod tests {
@@ -38,7 +27,6 @@ mod tests {
 
     use SchemaTestContext as SpTestContext;
 
-    // Helper: build request with admin auth cookie
     fn auth_request(method: &str, uri: String, token: &str, body: Option<Body>) -> Request<Body> {
         let mut builder = Request::builder()
             .method(method)
@@ -52,7 +40,6 @@ mod tests {
         }
     }
 
-    // Helper: create a user in the test realm and return their UUID
     async fn create_test_user_in_realm(ctx: &SchemaTestContext, email: &str) -> Uuid {
         let user_id = Uuid::now_v7();
         sqlx::query(
@@ -70,7 +57,6 @@ mod tests {
         user_id
     }
 
-    // Helper: create a points wallet for a user
     async fn create_points_wallet_for_user(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) {
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
@@ -95,7 +81,6 @@ mod tests {
         .expect("Failed to create points wallet");
     }
 
-    // Helper: set Creem webhook secret for a realm
     async fn set_webhook_secret_for_realm(ctx: &SchemaTestContext, webhook_secret: &str) {
         ctx.with_creem_config(
             &ctx._realm_id,
@@ -106,10 +91,6 @@ mod tests {
         .await;
     }
 
-    // Subscription New Fields (US-EM-006)
-
-    /// User Story: US-EM-006
-    /// Covers: Create subscription with entitlement_key, verify all new fields persisted
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_subscription_create_with_entitlement_key(ctx: &mut SpTestContext) {
@@ -124,7 +105,6 @@ mod tests {
 
         set_webhook_secret_for_realm(ctx, webhook_secret).await;
 
-        // Create entitlement mapping
         setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -146,7 +126,6 @@ mod tests {
 
         create_points_wallet_for_user(ctx, user_id, &realm_id).await;
 
-        // Send subscription.paid to create subscription
         let external_sub_id = format!("sub_creem_create_{}", event_id);
         let payload = build_creem_subscription_paid_with_herald_metadata(
             &event_id,
@@ -162,7 +141,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify subscription was created with entitlement_key
         let sub_count =
             count_subscriptions_by_entitlement_key(ctx, &realm_id, entitlement_key).await;
         assert!(
@@ -172,14 +150,11 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-006
-    /// Covers: Subscription entitlement_key change is tracked in history
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_subscription_update_entitlement_key(ctx: &mut SpTestContext) {
         let realm_id = ctx._realm_id.clone();
 
-        // Create subscription via SQL
         let sub_id = create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
@@ -190,7 +165,6 @@ mod tests {
         )
         .await;
 
-        // Update entitlement_key directly via SQL
         sqlx::query(
             "UPDATE subscription SET entitlement_key = $1, updated_at = NOW() WHERE id = $2",
         )
@@ -200,18 +174,14 @@ mod tests {
         .await
         .unwrap();
 
-        // Verify entitlement_key was updated
         verify_subscription_entitlement_key(ctx, sub_id, "updated-plan").await;
     }
 
-    /// User Story: US-EM-006
-    /// Covers: Query subscriptions by entitlement_key returns correct results
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_subscription_query_by_entitlement_key(ctx: &mut SpTestContext) {
         let realm_id = ctx._realm_id.clone();
 
-        // Create multiple subscriptions with the same entitlement_key
         create_test_subscription_with_entitlement_key(
             ctx,
             &realm_id,
@@ -232,7 +202,6 @@ mod tests {
         )
         .await;
 
-        // Query by entitlement_key
         let count = count_subscriptions_by_entitlement_key(ctx, &realm_id, "shared-plan").await;
         assert_eq!(
             count, 2,
@@ -240,10 +209,6 @@ mod tests {
         );
     }
 
-    // Points Grant on Subscribe (US-EM-004)
-
-    /// User Story: US-EM-004
-    /// Covers: first subscribe, grant_on_subscribe=true and points_per_period=500 -> 500 points
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_granted_on_first_subscribe(ctx: &mut SpTestContext) {
@@ -298,7 +263,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify points were granted
         verify_points_granted_for_entitlement(ctx, user_id, entitlement_key, points_to_grant).await;
 
         let balance = get_points_balance_for_user(ctx, user_id).await;
@@ -310,8 +274,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-004
-    /// Covers: grant_on_subscribe=false -> no points on first subscribe
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_not_granted_on_subscribe_when_disabled(ctx: &mut SpTestContext) {
@@ -353,7 +315,6 @@ mod tests {
         );
 
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
-        // The handler may succeed (subscription created) but points should not be granted
         assert!(
             response.status() == StatusCode::OK
                 || response.status() == StatusCode::BAD_REQUEST
@@ -362,7 +323,6 @@ mod tests {
             response.status()
         );
 
-        // Verify no significant points were granted
         let balance = get_points_balance_for_user(ctx, user_id).await;
         assert!(
             balance < 500,
@@ -371,8 +331,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-004
-    /// Covers: mapping enabled=false -> no points even if grant_on_subscribe=true
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_not_granted_when_mapping_disabled(ctx: &mut SpTestContext) {
@@ -414,7 +372,6 @@ mod tests {
         );
 
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
-        // May succeed or fail, but points should not be granted
         assert!(
             response.status() == StatusCode::OK
                 || response.status() == StatusCode::BAD_REQUEST
@@ -432,16 +389,9 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-004 (absent-mapping graceful-skip contract).
-    ///
-    /// Encodes the B2 domain contract: when the entitlement mapping is
-    /// **absent** (no row, not merely disabled) AND the subscription has no
-    /// bound bucket, the renewal must surface `EntitlementMappingNotFound` —
-    /// which the Creem webhook handler swallows for a graceful skip (no grant,
-    /// no provider retry) — rather than `SubscriptionBucketNotResolved`
-    /// (which would propagate as a 5xx and trigger endless retries for an
-    /// entitlement that should simply be ignored). This guards against the
-    /// bucket-before-mapping ordering regression.
+    // US-EM-004 — absent mapping (no row) + no bound bucket must surface
+    // EntitlementMappingNotFound (graceful skip), NOT SubscriptionBucketNotResolved
+    // (5xx + endless retries) — guards the bucket-before-mapping ordering.
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_absent_mapping_renewal_skips_gracefully(ctx: &mut SpTestContext) {
@@ -450,17 +400,11 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let user_id = create_test_user_in_realm(ctx, "points-map-absent@test.com").await;
         let client_app_id = Uuid::parse_str(&ctx._client_app_id).unwrap();
-        // Deliberately use an entitlement_key with NO mapping row at all.
         let entitlement_key = "absent-mapping-plan";
         let event_id = generate_test_event_id();
         let external_product_id = format!("prod_absent_map_{}", entitlement_key);
 
         set_webhook_secret_for_realm(ctx, webhook_secret).await;
-        // NOTE: no setup_test_entitlement_mapping_* call — mapping is absent.
-        // No wallet is created up-front either: for an absent mapping the
-        // grant is skipped, so no wallet write ever occurs. (This also keeps
-        // the test independent of the unrelated Credit-Buckets
-        // `create_points_wallet_for_user` ON-CONFLICT breakage.)
 
         let external_sub_id = format!("sub_absent_map_{}", event_id);
         let payload = build_creem_subscription_paid_with_herald_metadata(
@@ -475,9 +419,6 @@ mod tests {
         );
 
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
-        // Graceful skip: the handler swallows EntitlementMappingNotFound and
-        // returns 200. It must NOT surface a loud SubscriptionBucketNotResolved
-        // (5xx) for an entitlement with no mapping.
         assert!(
             response.status() == StatusCode::OK
                 || response.status() == StatusCode::NOT_FOUND
@@ -494,10 +435,6 @@ mod tests {
         );
     }
 
-    // Points Grant on Renewal (US-EM-004)
-
-    /// User Story: US-EM-004
-    /// Covers: Renewal with isRenewal=true, mapping has points_per_period=500 -> 500 points
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_granted_on_renewal(ctx: &mut SpTestContext) {
@@ -551,7 +488,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify points were granted on renewal
         let balance = get_points_balance_for_user(ctx, user_id).await;
         assert!(
             balance >= 500,
@@ -560,8 +496,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-004
-    /// Covers: max_periods=3, renewal beyond 3rd period -> no additional points
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_granted_with_max_periods_limit(ctx: &mut SpTestContext) {
@@ -569,7 +503,6 @@ mod tests {
         let entitlement_key = "max-periods-plan";
         let external_product_id = format!("prod_max_periods_{}", entitlement_key);
 
-        // Create mapping with max_periods=3
         setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -589,19 +522,13 @@ mod tests {
         )
         .await;
 
-        // Verify the grant schedule respects max_periods
-        // (Full lifecycle test requires multiple renewal webhooks; here we verify
-        // the mapping was created correctly with max_periods)
         let schedules = get_points_grant_schedule_by_entitlement(ctx, entitlement_key).await;
-        // No schedule exists yet since no subscription was created
         assert!(
             schedules.is_empty(),
             "No grant schedule should exist before subscription"
         );
     }
 
-    /// User Story: US-EM-004
-    /// Covers: mapping has validity_days=30 -> points granted with 30-day expiration
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_granted_with_validity_days(ctx: &mut SpTestContext) {
@@ -634,9 +561,6 @@ mod tests {
             None,
         )
         .await;
-        // Initial activation grants nothing; seed a subscription_renewal rule
-        // (validity_days on the renewal quota is driven by the subscription
-        // period end) and drive a renewal webhook.
         crate::tests::helpers::points_helpers::seed_subscription_renewal_rule(
             &ctx.app_state.pool,
             &realm_id,
@@ -662,7 +586,6 @@ mod tests {
         let response = send_webhook_with_signature(&app, &realm_id, payload, webhook_secret).await;
         assert_webhook_success(&response);
 
-        // Verify points were granted
         let balance = get_points_balance_for_user(ctx, user_id).await;
         assert!(
             balance >= 500,
@@ -670,7 +593,6 @@ mod tests {
             balance
         );
 
-        // Verify quota entitlement has an expiration window set
         let has_expiry: bool = sqlx::query_scalar(
             "SELECT EXISTS(
                 SELECT 1 FROM points_quota_entitlements
@@ -688,10 +610,6 @@ mod tests {
         );
     }
 
-    // Points Revoke on Cancel (US-EM-004)
-
-    /// User Story: US-EM-004
-    /// Covers: Active subscription canceled -> unused points revoked
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_revoked_on_subscription_cancel(ctx: &mut SpTestContext) {
@@ -728,7 +646,6 @@ mod tests {
 
         create_points_wallet_for_user(ctx, user_id, &realm_id).await;
 
-        // First send subscription.paid (renewal — the grant-bearing route) to grant points
         let paid_event_id = generate_test_event_id();
         let external_sub_id = format!("sub_cancel_revoke_{}", paid_event_id);
         let paid_payload = build_creem_subscription_paid_with_herald_metadata(
@@ -753,7 +670,6 @@ mod tests {
             balance_after_paid
         );
 
-        // Now send subscription.canceled
         let cancel_event_id = generate_test_event_id();
         let cancel_payload = build_creem_subscription_canceled_with_entitlement(
             &cancel_event_id,
@@ -769,7 +685,6 @@ mod tests {
             send_webhook_with_signature(&app, &realm_id, cancel_payload, webhook_secret).await;
         assert_webhook_success(&cancel_response);
 
-        // After immediate cancel, subscription credits should be revoked
         let balance_after_cancel = get_points_balance_for_user(ctx, user_id).await;
         assert!(
             balance_after_cancel <= balance_after_paid,
@@ -779,9 +694,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-004
-    /// Covers: Subscription canceled mid-period -> only future period points revoked,
-    ///         already-consumed points kept
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_partial_revoke_on_cancel(ctx: &mut SpTestContext) {
@@ -809,7 +721,6 @@ mod tests {
 
         create_points_wallet_for_user(ctx, user_id, &realm_id).await;
 
-        // Grant points via subscription.paid
         let paid_event_id = generate_test_event_id();
         let external_sub_id = format!("sub_partial_revoke_{}", paid_event_id);
         let paid_payload = build_creem_subscription_paid_with_herald_metadata(
@@ -827,10 +738,8 @@ mod tests {
             send_webhook_with_signature(&app, &realm_id, paid_payload, webhook_secret).await;
         assert_webhook_success(&paid_response);
 
-        // Consume some points to simulate partial usage
         let balance_after_paid = get_points_balance_for_user(ctx, user_id).await;
 
-        // Send subscription.canceled with cancel_at_period_end (not immediate)
         let cancel_event_id = generate_test_event_id();
         let cancel_payload = build_creem_subscription_canceled_with_entitlement(
             &cancel_event_id,
@@ -846,20 +755,13 @@ mod tests {
             send_webhook_with_signature(&app, &realm_id, cancel_payload, webhook_secret).await;
         assert_webhook_success(&cancel_response);
 
-        // With cancel_at_period_end, credits should remain until period end
-        // not immediately revoked
         let balance_after_cancel = get_points_balance_for_user(ctx, user_id).await;
-        // Balance should not change for cancel_at_period_end
         assert!(
             balance_after_cancel <= balance_after_paid,
             "Balance should not increase after cancel_at_period_end"
         );
     }
 
-    // Points Revoke on Refund (US-EM-004)
-
-    /// User Story: US-EM-004
-    /// Covers: Refund webhook for subscription -> points for refunded period revoked
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_points_revoked_on_refund(ctx: &mut SpTestContext) {
@@ -884,8 +786,6 @@ mod tests {
             true,
         )
         .await;
-        // Initial activation grants nothing; seed a subscription_renewal rule
-        // so the renewal paid webhook grants the credits the refund then revokes.
         crate::tests::helpers::points_helpers::seed_subscription_renewal_rule(
             &ctx.app_state.pool,
             &realm_id,
@@ -896,7 +796,6 @@ mod tests {
 
         create_points_wallet_for_user(ctx, user_id, &realm_id).await;
 
-        // First grant points via subscription.paid (renewal — the grant-bearing route)
         let paid_event_id = generate_test_event_id();
         let external_sub_id = format!("sub_refund_revoke_{}", paid_event_id);
         let paid_payload = build_creem_subscription_paid_with_herald_metadata(
@@ -921,7 +820,6 @@ mod tests {
             balance_after_paid
         );
 
-        // Now send refund webhook using existing refund.created builder
         let refund_event_id = generate_test_event_id();
         let refund_id = format!("refund_{}", refund_event_id);
         let payment_id = format!("pay_{}", refund_event_id);
@@ -938,7 +836,6 @@ mod tests {
 
         let refund_response =
             send_webhook_with_signature(&app, &realm_id, refund_payload, webhook_secret).await;
-        // Refund handler should process successfully (may revoke points)
         assert!(
             refund_response.status() == StatusCode::OK
                 || refund_response.status() == StatusCode::BAD_REQUEST
@@ -948,10 +845,6 @@ mod tests {
         );
     }
 
-    // SDK Subscription Query (US-EM-005)
-
-    /// User Story: US-EM-005
-    /// Covers: SDK endpoint returns entitlement_key field
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_sdk_subscription_query_returns_entitlement_key(ctx: &mut SpTestContext) {
@@ -959,7 +852,6 @@ mod tests {
         let (token, user_id) = setup_billing_admin_session_with_user(ctx, "sdk-ek@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Create a subscription with entitlement_key bound to the session user
         let sub_id = create_test_subscription_for_user(
             ctx,
             &realm_id,
@@ -971,7 +863,6 @@ mod tests {
         )
         .await;
 
-        // Query via the self-service subscription endpoint (same handler logic as SDK)
         let response = app
             .clone()
             .oneshot(auth_request(
@@ -988,13 +879,10 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-        // Verify entitlement_key is present
         assert_eq!(json["entitlementKey"], "sdk-pro-plan");
         assert_eq!(json["paymentProvider"], "stripe");
     }
 
-    /// User Story: US-EM-005
-    /// Covers: SDK response does NOT contain planId, plan object, or billingPeriod
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_sdk_subscription_query_no_plan_fields(ctx: &mut SpTestContext) {
@@ -1030,7 +918,6 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-        // Verify old plan fields are absent
         assert!(
             json.get("planId").is_none(),
             "planId should not be in SDK response"
@@ -1045,8 +932,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-EM-005
-    /// Covers: SDK query returns matching entitlement_key for the subscription
     #[test_context(SpTestContext)]
     #[tokio::test]
     async fn test_sdk_subscription_query_matches_user_entitlement_key(ctx: &mut SpTestContext) {
@@ -1055,8 +940,6 @@ mod tests {
             setup_billing_admin_session_with_user(ctx, "sdk-match-ek@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Create subscription with specific entitlement_key "pro-plan" bound to
-        // the session user
         let sub_id = create_test_subscription_for_user(
             ctx,
             &realm_id,
@@ -1084,7 +967,6 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-        // Verify entitlement_key matches exactly "pro-plan"
         assert_eq!(
             json["entitlementKey"], "pro-plan",
             "SDK response entitlement_key should match 'pro-plan'"

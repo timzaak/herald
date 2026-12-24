@@ -3,9 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PasswordInput } from '../password-input'
 
-// The eye toggle exists so a user can proofread a masked password before
-// submitting it: the field must reveal on demand and re-mask afterwards,
-// and screen readers must announce which of the two states it is in.
+// The eye toggle must reveal/re-mask on demand; screen readers must announce the state.
 describe('PasswordInput', () => {
   it('GIVEN a password input WHEN the eye button is clicked THEN the typed password is revealed, and clicking again re-masks it', async () => {
     const user = userEvent.setup()

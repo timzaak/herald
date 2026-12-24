@@ -3,11 +3,8 @@ use std::sync::Arc;
 use herald_core::domain::payment_attempt::services::PaymentAttemptService;
 use herald_core::infrastructure::payment_attempt::PostgresPaymentAttemptRepository;
 
-/// Background job that closes expired payment attempts ([US-PA-004]).
-///
-/// Delegates to `PaymentAttemptService::mark_expired_attempts`; the status
-/// guard inside keeps a concurrently-succeeded attempt from being flipped to
-/// expired.
+/// Closes expired payment attempts ([US-PA-004]); the service's status guard
+/// keeps a concurrently-succeeded attempt from being flipped to expired.
 pub struct PaymentAttemptExpiryJob {
     service: PaymentAttemptService<PostgresPaymentAttemptRepository>,
 }

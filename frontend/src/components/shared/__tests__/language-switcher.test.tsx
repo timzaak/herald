@@ -7,15 +7,9 @@ import { LocaleProvider } from '../locale-provider'
 describe('LanguageSwitcher', () => {
   beforeEach(() => {
     localStorage.clear()
-    // Default to English so tests start from a predictable state
     localStorage.setItem('herald-locale', 'en')
   })
 
-  /**
-   * Render the LanguageSwitcher inside LocaleProvider.
-   * We set up localStorage before rendering so the provider resolves
-   * a deterministic initial locale.
-   */
   function renderSwitcher() {
     return render(
       <LocaleProvider>
@@ -50,7 +44,6 @@ describe('LanguageSwitcher', () => {
     })
 
     it('selecting English updates localStorage to en', async () => {
-      // Start in zh-CN
       localStorage.setItem('herald-locale', 'zh-CN')
       const user = userEvent.setup({ delay: null })
       renderSwitcher()

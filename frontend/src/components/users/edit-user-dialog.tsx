@@ -54,9 +54,8 @@ interface EditUserDialogProps {
   onOpenChange: (open: boolean) => void
   realmId?: string // Optional for backward compatibility
   user: UserResponse
-  /** users.manage gate: without it the attribute region renders read-only
-   * and no attribute write request is ever issued (PRD §7 — the region is
-   * visible to users.view holders, writable only with users.manage). */
+  // users.manage gate: without it the attribute region renders read-only and no
+  // attribute write is ever issued (PRD §7).
   canManage?: boolean
 }
 
@@ -71,10 +70,8 @@ export function EditUserDialog({
   const realmId = realmIdProp ?? storeRealmId
   const queryClient = useQueryClient()
 
-  // The attribute region's ONLY data source: the value endpoint embeds the
-  // rendering fields, so the dialog never calls the settings.view-gated
-  // definition list (delegated admins with users.manage but no
-  // settings.view still get the region).
+  // Attribute region's only data source: the value endpoint embeds the rendering
+  // fields, so the settings.view-gated definition list is never called.
   const { data: attributeEntries } = useQuery(userAttributesQueryOptions(realmId, user.id, open))
 
   const {
@@ -92,10 +89,7 @@ export function EditUserDialog({
   const [attributeBanner, setAttributeBanner] = useState<string | null>(null)
   const [savingAttributes, setSavingAttributes] = useState(false)
 
-  // Roles region. Assignment saves IMMEDIATELY (PUT replace-all) on every
-  // change, independent of the form's submit; without users.manage the
-  // selector renders read-only and no role write is ever issued (same
-  // contract as the attribute region).
+  // Roles save IMMEDIATELY (PUT replace-all) on every change, independent of form submit.
   const { data: rolesData, isLoading: isLoadingRoles } = useQuery(adminRolesQueryOptions(realmId))
   const clientNames = useClientNames(realmId, open)
   const {
@@ -113,11 +107,8 @@ export function EditUserDialog({
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([])
   const [isSavingRoles, setIsSavingRoles] = useState(false)
 
-  // Sync server roles into the selector when the dialog opens or the query
-  // refetches. Comparison is set-based: get_user_roles has no ORDER BY, so a
-  // reordered echo is not a change. While a refetch is in flight the local
-  // selection leads — adopting the (possibly stale) cache mid-flight is what
-  // bounced the selector through an old snapshot right after a successful save.
+  // Sync server roles on open/refetch: set-based compare (no ORDER BY, so a reordered
+  // echo is not a change); while a refetch is in flight the local selection leads.
   useEffect(() => {
     const sameSelection =
       selectedRoleIds.length === derivedRoleIds.length &&
@@ -132,9 +123,7 @@ export function EditUserDialog({
     if (isSavingRoles) return
     setIsSavingRoles(true)
     try {
-      // The generated client resolves non-2xx responses instead of throwing
-      // ({ data, error }) — rethrow so the toast below actually runs instead
-      // of silently rolling the selector back to the unsaved state.
+      // Generated client resolves non-2xx as ({ data, error }); rethrow so the toast runs.
       const response = await updateUserRoles({
         path: { userId: user.id },
         body: { roleIds: newRoleIds },
@@ -152,12 +141,8 @@ export function EditUserDialog({
     }
   }
 
-  // Seed the editable attribute state when the dialog opens (fresh server
-  // echo). Later refetches while open — the post-save echo, or a concurrent
-  // change by another admin — adopt the server state for untouched keys but
-  // KEEP locally dirty keys: an unconditional reset silently dropped edits
-  // typed while the save round-trip was in flight (and cleared the
-  // partial-save banner with them).
+  // Seed on open; later refetches adopt the server echo for untouched keys but keep
+  // locally dirty keys (an unconditional reset would drop in-flight edits).
   const wasOpenRef = useRef(false)
   const attributeInitialRef = useRef<AttributeValuesMap>(Object.create(null))
   useEffect(() => {
@@ -186,8 +171,7 @@ export function EditUserDialog({
     attributeInitialRef.current = seed
     setAttributeInitial(seed)
     setAttributeValues((current) => {
-      // Null prototype — attribute names are server data ("__proto__" is a
-      // legal name); a plain literal would drop that key on assignment.
+      // Null prototype: "__proto__" is a legal attribute name a plain literal would drop.
       const merged = Object.create(null) as AttributeValuesMap
       Object.assign(merged, seed)
       for (const [name, values] of Object.entries(current)) {
@@ -199,9 +183,7 @@ export function EditUserDialog({
   }, [open, attributeEntries, setAttributeValues, setFieldErrors])
 
   const { isSubmitting, mutate } = useFormMutation({
-    // The generated client resolves non-2xx responses instead of throwing
-    // ({ data, error }); rethrow so the error paths (toast + the
-    // partial-success banner below) can actually run.
+    // Generated client resolves non-2xx as ({ data, error }); rethrow so error paths run.
     mutationFn: (data: UpdateUserFormData) =>
       updateUser({
         path: { userId: user.id },
@@ -228,10 +210,8 @@ export function EditUserDialog({
       setPartialSave(null)
       setAttributeBanner(null)
 
-      // 1. Attribute step (merge write of the CHANGED keys only). A
-      //    rejection aborts the whole save — the base-profile update is
-      //    never issued, so a validation failure leaves zero writes
-      //    behind (save-order invariant).
+      // 1. Attribute step (merge write of changed keys only): a rejection aborts the
+      //    whole save — the base update is never issued (zero-writes invariant).
       let attributesPersisted = false
       if (canManage && attributeEntries && attributeEntries.length > 0) {
         const payload = buildChangedValuesPayload(attributeInitial, attributeValues)
@@ -256,8 +236,7 @@ export function EditUserDialog({
               if (resolved.code === 'attribute_validation_failed') {
                 setFieldErrors(mapAttributeValidationErrors(resolved.details))
               } else {
-                // attribute_undeclared (concurrent definition change) or a
-                // transport failure: banner with the server's guidance.
+                // attribute_undeclared or transport failure: banner with the server's guidance.
                 setAttributeBanner(resolved.message ?? getErrorMessage(response.error))
               }
             } else {
@@ -277,13 +256,9 @@ export function EditUserDialog({
         }
       }
 
-      // 2. Base profile step. Failure here is the partial-success state:
-      //    attributes persisted, base info not — the dialog stays open
-      //    with a banner; re-submitting re-runs both (idempotent merge).
-      //    When no attribute write happened (nothing changed, no
-      //    self-manage gate, or entries still loading) nothing was
-      //    persisted, so the "attributes were saved" claim would lie —
-      //    the banner states the plain base-profile failure instead.
+      // 2. Base profile step. Failure = partial-success state (attributes persisted,
+      //    base not); attributesPersisted=false means nothing was persisted, so the
+      //    banner states the plain base-profile failure.
       try {
         await mutate(value)
       } catch (baseError) {
@@ -295,7 +270,6 @@ export function EditUserDialog({
     },
   })
 
-  // Reset form when user data changes or dialog opens
   useEffect(() => {
     if (open) {
       form.reset({

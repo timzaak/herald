@@ -1,42 +1,4 @@
-/**
- * WeChat Pay Provider Configuration Demo (US-WP-001)
- *
- * User Stories (published baselines this WeChat scenario extends):
- * - docs/user-stories/billing/payment-provider.md:
- *   - US-PV-001: Configure payment provider credentials
- *   - US-PV-002: View payment provider configuration
- * WeChat-specific acceptance (US-WP-001: 商户凭据配置、敏感字段脱敏、编辑留空保留)
- * is draft-stage and tracked in the feature workflow until PRD publish.
- *
- * Coverage:
- *   - S1: create WeChat Pay config → provider row listed; reopening the edit
- *     form shows the secret fields EMPTY (masked non-echo) — the user-visible
- *     form of "敏感字段以脱敏方式展示".
- *   - S2: edit with secret fields left empty → save succeeds and the provider
- *     row persists (leave-empty-to-keep retention proof).
- *
- * NOT covered (declared gap):
- *   - US-WP-001 scenario 3 (delete protection under active subscriptions). The
- *     demo admin realm has no active WeChat subscriptions, so the 409 branch
- *     cannot be exercised via the UI here; it is covered by the generic
- *     provider deletion protection and backend tests. Do NOT mask this gap.
- *
- * Assertion discipline:
- *   - Assertions land on PERSISTENT state: provider row testids, the edit
- *     button, and the edit-form input values. Toasts (sonner) are NEVER a
- *     primary assertion (auto-dismissed, locale/volatile).
- *
- * Fixture discipline:
- *   - Unified fixture (`test` / `expect` / `cleanupTestData` from
- *     demo-page.fixtures). `demoLogger` is auto-finalized inside the fixture —
- *     tests MUST NOT call `logger.finalize()` manually.
- *   - `afterEach` runs `cleanupTestData(page, DEMO_ADMIN.realmId, ...)`.
- *
- * Runner:
- *   uv run scripts/demo-test-runner.py \
- *     "demo/e2e/billing-admin/wechat-provider-config-demo.e2e.ts" \
- *     --run-id <RUN_ID> --no-ngrok
- */
+// US-WP-001 / US-PV-001 / US-PV-002
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -72,8 +34,7 @@ test.describe('US-WP-001 — WeChat Pay provider configuration', () => {
     page,
     demoLogger,
   }) => {
-    // Realistic key material: the backend parses the merchant key when a
-    // client is constructed, and the APIv3 key must be exactly 32 bytes.
+    // Backend parses the merchant key on client construction; the APIv3 key must be exactly 32 bytes.
     const material = generateWechatDemoKeyMaterial()
 
     await test.step('Given payment-providers page', async () => {
@@ -103,11 +64,9 @@ test.describe('US-WP-001 — WeChat Pay provider configuration', () => {
     await test.step('And reopening the edit form shows secrets masked (empty, never echoed)', async () => {
       await paymentProvidersPage.editWechatButton.click()
       await expect(page.locator(SELECTORS.wechatConfigForm.page)).toBeVisible()
-      // is_secret values are never echoed back: the private key textarea and
-      // the APIv3 key field render EMPTY on edit (脱敏展示).
+      // is_secret values are never echoed back — secret fields render EMPTY on edit (脱敏展示).
       await expect(page.locator(SELECTORS.wechatConfigForm.privateKeyInput)).toHaveValue('')
       await expect(page.locator(SELECTORS.wechatConfigForm.v3KeyInput)).toHaveValue('')
-      // Non-secret fields DO echo back.
       await expect(page.locator(SELECTORS.wechatConfigForm.appIdInput)).toHaveValue(
         'wx-demo-appid-001',
       )
@@ -138,9 +97,8 @@ test.describe('US-WP-001 — WeChat Pay provider configuration', () => {
     })
 
     await test.step('When edit leaves secret fields empty and changes notify URL', async () => {
-      // editSensitiveLeaveEmpty: private key + APIv3 key are NOT filled. The
-      // successful save back to the list is the retention proof (backend keeps
-      // the prior secrets when none is sent — is_empty_secret_to_preserve).
+      // editSensitiveLeaveEmpty: the save back to the list is the retention proof (backend keeps prior secrets when
+            // none is sent — is_empty_secret_to_preserve).
       await paymentProvidersPage.configureWechatProvider(
         {
           appId: 'wx-demo-appid-001',

@@ -1,18 +1,3 @@
-/**
- * SmsConfigForm tests: the phone-login switch's fail-closed gate and the
- * masked-secret save contract.
- *
- * WHY these two contracts:
- *  - The switch is the first user-facing line of defense against enabling
- *    phone login without a working SMS channel (US-PL-004 scene 3 UI
- *    surface). It must be disabled — with the reason attached — whenever the
- *    channel status is not explicitly configured; the server re-checks on
- *    PUT, but a clickable switch that always 400s is a broken affordance.
- *  - `buildSmsConfigRequest` must never round-trip the masked placeholder:
- *    resubmitting `••••••••` as a "new" secret would silently overwrite a
- *    stored credential with garbage (same MASKED_SECRET semantics as the
- *    email form).
- */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -79,10 +64,7 @@ describe('SmsConfigForm', () => {
 
     const switchEl = screen.getByTestId('phone-login-enabled-switch')
     expect(switchEl).toBeDisabled()
-    // The tooltip trigger is rendered alongside the disabled switch so the
-    // admin can discover WHY (fail-closed with an explanation, not a dead end).
     expect(screen.getByTestId('phone-login-enabled-switch-tooltip-trigger')).toBeInTheDocument()
-    // The missing fields are listed next to the badge.
     expect(screen.getByTestId('sms-missing-fields')).toHaveTextContent('access_key_id')
   })
 
@@ -123,10 +105,9 @@ describe('SmsConfigForm', () => {
     const rows = buildSmsConfigRequest(aliyunConfig)
 
     const keys = rows.map((row) => row.configKey)
-    // The masked value never round-trips: server-side masking means "unchanged".
+    // The masked value never round-trips (server-side masking means "unchanged");
+    // non-secret rows always submit so cleared fields actually clear.
     expect(keys).not.toContain('aliyun_access_key_secret')
-    // Non-secret rows (including empty strings) always submit so cleared
-    // fields actually clear.
     expect(keys).toEqual(
       expect.arrayContaining([
         'provider',

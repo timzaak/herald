@@ -1,20 +1,4 @@
-// Points System Scenario Test 75: Ext/SDK Grant Points
-//
-// **User Story**: US-TP-017 (Third-party app grants points to user via SDK)
-// **Priority**: P0
-//
-// **Covers**:
-// - Normal ext grant succeeds with correct balances
-// - Ext grant with validity days sets expires_at
-// - Amount <= 0 rejected (400)
-// - Empty reason rejected (400)
-// - Invalid API Key rejected (401)
-// - Cross-realm rejected (403)
-// - User not found rejected (404)
-// - Wallet auto-created on first grant
-// - Grant record appears in transaction history with correct types
-// - Concurrent grants to same user both succeed
-//
+// Points Test 75: ext/SDK grant (US-TP-017) — balances, validityDays, validation rejections, API-key auth, cross-realm, wallet auto-create, history, concurrency.
 
 use crate::tests::helpers::points_grant_helpers::{
     assert_granted_balance, assert_total_balance, grant_points_ext_via_api,
@@ -25,17 +9,13 @@ use sqlx::Row;
 use test_context::test_context;
 use uuid::Uuid;
 
-// Test 75.1: Normal ext grant succeeds
-// User Story: US-TP-017
-// Covers: API Key auth, valid userId, amount=100, reason="sdk grant", 200 OK
+// US-TP-017
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_75_1_normal_ext_grant_succeeds(ctx: &mut TestContext) {
-    // Given: Valid API Key with points grant permission, target user exists
     let (api_key, _client_app_id) = create_ext_api_key(ctx).await;
     let target_user_id = create_target_user(ctx, "target_75_1@test.com").await;
 
-    // When: POST /api/ext/points/{realmId}/grant with userId, amount=100, reason="sdk grant"
     let (status, body) = grant_points_ext_via_api(
         ctx,
         &ctx._realm_id,
@@ -47,7 +27,6 @@ async fn test_75_1_normal_ext_grant_succeeds(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 200 response with transactionId, grantedBalance=100, balance=100, expiresAt=null
     assert_eq!(status, StatusCode::OK, "Expected 200 OK, got {:?}", status);
     let resp = body.expect("Response body should exist");
     assert!(
@@ -63,22 +42,17 @@ async fn test_75_1_normal_ext_grant_succeeds(ctx: &mut TestContext) {
         "expiresAt should be null for permanent grant"
     );
 
-    // Verify DB: granted_balance=100, total_balance=100
     assert_granted_balance(&ctx._app_state.pool, target_user_id, 100).await;
     assert_total_balance(&ctx._app_state.pool, target_user_id, 100).await;
 }
 
-// Test 75.2: Ext grant with validity days
-// User Story: US-TP-017
-// Covers: Grant with validityDays=7 sets expiresAt approximately now+7 days
+// US-TP-017
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_75_2_ext_grant_with_validity_days(ctx: &mut TestContext) {
-    // Given: Valid API Key, target user exists
     let (api_key, _) = create_ext_api_key(ctx).await;
     let target_user_id = create_target_user(ctx, "target_75_2@test.com").await;
 
-    // When: POST with amount=200, reason="campaign bonus", validityDays=7
     let (status, body) = grant_points_ext_via_api(
         ctx,
         &ctx._realm_id,
@@ -90,7 +64,6 @@ async fn test_75_2_ext_grant_with_validity_days(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 200 response, expiresAt is approximately now+7 days
     assert_eq!(status, StatusCode::OK, "Expected 200 OK, got {:?}", status);
     let resp = body.expect("Response body should exist");
     assert_eq!(resp["amount"], 200);
@@ -114,15 +87,12 @@ async fn test_75_2_ext_grant_with_validity_days(ctx: &mut TestContext) {
     );
 }
 
-// Test 75.5: Invalid API Key rejected
-// User Story: US-TP-017
-// Covers: Invalid/missing API Key returns 401
+// US-TP-017
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_75_5_invalid_api_key_rejected(ctx: &mut TestContext) {
     let target_user_id = create_target_user(ctx, "target_75_5@test.com").await;
 
-    // When: POST with an invalid API Key
     let invalid_api_key = "invalid-api-key-does-not-exist";
     let (status, _) = grant_points_ext_via_api(
         ctx,
@@ -135,7 +105,6 @@ async fn test_75_5_invalid_api_key_rejected(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 401 response
     assert_eq!(
         status,
         StatusCode::UNAUTHORIZED,
@@ -143,17 +112,13 @@ async fn test_75_5_invalid_api_key_rejected(ctx: &mut TestContext) {
     );
 }
 
-// Test 75.6: Cross-realm rejected
-// User Story: US-TP-017
-// Covers: API Key belongs to realm A, request targets realm B, returns 403
+// US-TP-017
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_75_6_cross_realm_rejected(ctx: &mut TestContext) {
-    // Given: API Key belongs to ctx._realm_id
     let (api_key, _) = create_ext_api_key(ctx).await;
     let target_user_id = create_target_user(ctx, "target_75_6@test.com").await;
 
-    // When: POST grant request targeting a different realm
     let different_realm_id = "other-realm-75-6";
     let (status, _) = grant_points_ext_via_api(
         ctx,
@@ -166,7 +131,6 @@ async fn test_75_6_cross_realm_rejected(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 403 response (API Key does not have access to different realm)
     assert_eq!(
         status,
         StatusCode::FORBIDDEN,
@@ -174,14 +138,10 @@ async fn test_75_6_cross_realm_rejected(ctx: &mut TestContext) {
     );
 }
 
-// Test 75.9: Grant record in transaction history
-// User Story: US-TP-017
-// Covers: points_transactions has row with type='grant', credit_type='granted_credit',
-//         source_type='sdk_grant' in credit ledger
+// US-TP-017
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_75_9_grant_record_in_transaction_history(ctx: &mut TestContext) {
-    // Given: Ext grant succeeds
     let (api_key, _) = create_ext_api_key(ctx).await;
     let target_user_id = create_target_user(ctx, "target_75_9@test.com").await;
     let grant_reason = "sdk promotional bonus";
@@ -198,7 +158,6 @@ async fn test_75_9_grant_record_in_transaction_history(ctx: &mut TestContext) {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Then: points_transactions has row with type='grant', credit_type='granted_credit'
     let tx_row = sqlx::query(
         "SELECT type, credit_type, amount, description \
          FROM points_transactions \
@@ -230,7 +189,6 @@ async fn test_75_9_grant_record_in_transaction_history(ctx: &mut TestContext) {
         desc
     );
 
-    // Also verify credit ledger has source_type='sdk_grant'
     let ledger_row = sqlx::query(
         "SELECT source_type, credit_type \
          FROM points_credit_ledger \
@@ -249,18 +207,13 @@ async fn test_75_9_grant_record_in_transaction_history(ctx: &mut TestContext) {
     );
 }
 
-// Test 75.10: Concurrent grants to same user
-// User Story: US-TP-017
-// Covers: Two concurrent ext grant requests for same user, both succeed,
-//         final granted_balance = sum of both amounts
+// US-TP-017
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_75_10_concurrent_grants_to_same_user(ctx: &mut TestContext) {
-    // Given: Target user exists
     let (api_key, _) = create_ext_api_key(ctx).await;
     let target_user_id = create_target_user(ctx, "target_75_10@test.com").await;
 
-    // When: Two concurrent ext grant requests for same user
     let grant1 = grant_points_ext_via_api(
         ctx,
         &ctx._realm_id,
@@ -282,7 +235,6 @@ async fn test_75_10_concurrent_grants_to_same_user(ctx: &mut TestContext) {
 
     let (result1, result2) = tokio::join!(grant1, grant2);
 
-    // Then: Both succeed
     assert_eq!(
         result1.0,
         StatusCode::OK,
@@ -296,14 +248,10 @@ async fn test_75_10_concurrent_grants_to_same_user(ctx: &mut TestContext) {
         result2.0
     );
 
-    // Final granted_balance = 60 + 40 = 100
     assert_granted_balance(&ctx._app_state.pool, target_user_id, 100).await;
     assert_total_balance(&ctx._app_state.pool, target_user_id, 100).await;
 }
 
-// Helpers
-
-/// Create a target user without any roles.
 async fn create_target_user(ctx: &TestContext, email: &str) -> Uuid {
     let user_uuid = Uuid::now_v7();
     let password_hash =
@@ -324,9 +272,6 @@ async fn create_target_user(ctx: &TestContext, email: &str) -> Uuid {
     user_uuid
 }
 
-/// Create an API Key for ext/SDK use in the test realm.
-///
-/// Returns (api_key_plaintext, client_app_id).
 async fn create_ext_api_key(ctx: &TestContext) -> (String, Uuid) {
     use crate::tests::scenarios::points::fixtures::create_test_api_key;
 

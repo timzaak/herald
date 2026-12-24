@@ -1,54 +1,6 @@
-/**
- * User Purchase Records Demo Tests (formerly "User Subscription Timeline")
- *
- * User Story:
- * - US-BI-009: View Own Purchase Records (Regular User)
- *   The route /user/subscription-history was rewritten in commit 9fb5d023
- *   (2026-06-16, "rework user purchase-records and points surface") from a
- *   subscription-timeline page to the Purchase Records page
- *   (frontend/src/routes/$realmId/user/subscription-history.tsx ->
- *   PurchaseRecordsRoute + PurchaseHistoryList). The URL is unchanged, but the
- *   page now lists the user's point purchases, not subscription events.
- *
- * Migration note (2026-08-22):
- * - Old assertions targeted subscription-timeline testids
- *   (`subscription-timeline` / `subscription-timeline-empty` /
- *   `toggle-event-details-*` / `event-badge-*`) that no longer render on this
- *   page. All assertions now target the Purchase Records contract
- *   (selectors.ts `SELECTORS.purchaseHistory.*`).
- * - The page consumes GET /api/user/bill/purchase/history -> { items, total }.
- *   Demo seed creates NO purchase history for user@realm-001.com
- *   (scripts/lib/demo_seed.py removed `_ensure_purchase_history_demo_data`
- *   intentionally), so a targeted run renders `purchase-history-empty`.
- *   Because other purchase demos in a full-suite run share this seed user and
- *   may complete purchases for them, the history-state assertions branch on
- *   the actually rendered state (empty OR populated) with hard assertions in
- *   both branches — no soft `.catch(() => false)` pass-throughs remain.
- * - Scene 5 (empty state) is merged into Scene 1+2: under the current
- *   contract the seed user's empty history IS the default page state, so a
- *   separate empty-state test would duplicate the same assertions.
- * - Scenes 7-9 (profile page subscription display) are DELETED: the current
- *   /user/profile (frontend/src/routes/$realmId/user/profile.tsx) renders
- *   only account info (email/nickname/status); the SubscriptionInfoCard /
- *   "Subscription Status" section is no longer mounted by any route. Profile
- *   account-info display is covered by regular-user-comprehensive-demo.e2e.ts.
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- * - Logs are saved to demo/test-results/console-logs/
- *
- * Test Coverage:
- * - Scene 1+2(+5): Purchase Records page renders for the signed-in user and
- *   the history section reflects the user's own purchase data (empty state or
- *   populated list)
- * - Scene 3+4: purchase history data contract via the page's own API
- *   (GET /api/user/bill/purchase/history with the user's Bearer context)
- * - Scene 6: permission isolation — the purchase history API is unreadable
- *   without the user's Bearer credential (401 anonymous vs 200 authenticated)
- *
- * Total tests: 3
- */
+// US-BI-009 - purchase records (route rewritten from subscription-timeline in 9fb5d023, URL unchanged).
+// Seed creates no purchase history for the demo user, so history-state assertions branch on the actually
+// rendered state (empty OR populated) with hard assertions in both branches.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { loginWithCredentials, createBearerApiContext } from '../helpers/auth'
@@ -80,11 +32,6 @@ function backendBaseUrl(): string {
   )
 }
 
-/**
- * Navigate to the Purchase Records page and wait for its root testid.
- * Replaces the old navigateToSubscriptionDetailHistory helper, which waited
- * on subscription-timeline testids that this page no longer renders.
- */
 async function navigateToPurchaseRecords(page: Page): Promise<void> {
   await page.goto(`${frontendBaseUrl()}${PURCHASE_RECORDS_PATH}`, {
     waitUntil: 'domcontentloaded',
@@ -95,7 +42,6 @@ async function navigateToPurchaseRecords(page: Page): Promise<void> {
 }
 
 test.describe('[Regular User] Purchase Records Demo Tests', () => {
-  // Verify test environment before each test
   test.beforeEach(async ({ page }) => {
     await verifyTestEnvironment(page, {
       requiredRealms: [TEST_REALM],

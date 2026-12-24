@@ -1,39 +1,6 @@
-/**
- * Email-OTP Login Demo Tests
- *
- * Covers the two P0 user stories for Email-OTP login as ONE
- * registered/unregistered user login-flow file (they share the OTP send/verify
- * UI closure and the Redis helper), plus the graceful-degradation assertion
- * (US-EO-003 scenario 3: Realm disables OTP → entry hidden, registered user
- * still password-logs-in), which closes the same login-route visibility state
- * machine.
- *
- * User stories:
- *   `docs/user-stories/auth/email-otp-login.md`
- *   - US-EO-001: registered user logs in with email OTP
- *   - US-EO-002: unregistered email auto-registers after consent
- *   - US-EO-003 scenario 3: disabling OTP hides the entry; password login still works
- *
- * Backend (already implemented):
- *   POST /api/auth/{realmId}/login/email-otp/send   — issue code (anti-enumeration: uniform ok)
- *   POST /api/auth/{realmId}/login/email-otp/verify — verify code → Bearer session
- *
- * The code is stored in Redis as PLAINTEXT under
- * `emailotp:{realm_id}:{sha256_hex(normalize_email(email))}`. The demo env has
- * no readable mailbox, so the code is read back directly from Redis via
- * `email-otp-redis-helper.ts` to complete the UI — the UI itself is fully
- * driven (send → fill code → verify), the helper only reads what the email
- * would carry.
- *
- * Anti-enumeration (design §4.2): `send` returns a uniform "code sent" outcome
- * for known AND unknown email; only `verify` distinguishes outcomes. The send
- * step here asserts ONLY the uniform success UI, never per-email differences.
- *
- * Compliance: guides/demo/e2e-testing.md + selector-strategy.md — UI interactions
- * drive the flow; the Redis helper only reads the code. Acceptance assertions
- * land on stable observable results (URL navigation, entry visibility), NOT on
- * sonner/toast.
- */
+// US-EO-001/002 + US-EO-003 S3 (entry hidden when OTP disabled) - email-OTP login/auto-register demos.
+// No readable mailbox: the code is read back from Redis (plaintext) via email-otp-redis-helper;
+// anti-enumeration asserts the uniform send outcome only.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -77,7 +44,6 @@ test.describe('[Regular User] Email-OTP Login Demo Tests', () => {
       console.warn('[EmailOtp Demo] teardown disableEmailOtpForRealm failed:', error)
     }
 
-    // Clear any leftover OTP codes for the emails this suite touches. Best-effort.
     try {
       await clearOtpCode(REALM_ID, REGISTERED_EMAIL)
       // `usedEmails` carries the per-test unregistered email (set inside each
@@ -127,7 +93,6 @@ test.describe('[Regular User] Email-OTP Login Demo Tests', () => {
     })
 
     await test.step('Fill the registered email and send a code', async () => {
-      // Clear any session so the post-verify navigation leaves /auth/login.
       await page.context().clearCookies()
       await page.evaluate(() => {
         localStorage.clear()
@@ -304,8 +269,8 @@ test.describe('[Regular User] Email-OTP Login Demo Tests', () => {
     })
 
     await test.step('Then: reload login — the OTP entry toggle is NOT visible', async () => {
-      // Clear any cached public OTP-status (React Query) before reloading so
-      // the stale `enabled:true` does not keep the toggle mounted.
+      // Clear the cached public OTP-status (React Query) before reloading so the stale
+      // `enabled:true` does not keep the toggle mounted.
       await page.context().clearCookies()
       await page.evaluate(() => {
         localStorage.clear()

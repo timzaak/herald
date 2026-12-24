@@ -1,23 +1,7 @@
-// =============================================================================
-// WeChat Pay v3 Webhook Scenario Tests
-// =============================================================================
-//
-// Exercises `POST /api/third/pay/{realmId}/wechat/webhooks`
-// (`api-billing/src/wechat_webhook_handlers.rs::handle_wechat_webhook`)
-// end-to-end through the real verify → decrypt → idempotency → amount-check →
-// unified-fulfilment pipeline.
-//
-// User Story: docs/user-stories/billing/wechat-support.md — US-WP-002 (PC scan
-// Native pay), US-WP-004 (callback verify / decrypt / idempotent fulfilment),
-// US-WP-003 (JSAPI openid requirement).
-//
-// Trust model: callbacks are signed with a generated RSA keypair whose public
-// half is seeded as the realm's `platform_public_key` override, and the
-// `resource` is AES-256-GCM encrypted with the realm's APIv3 Key. No network or
-// real WeChat certificate is required.
-//
-// Covers the design's P0/P1 risks: signature/decrypt correctness, amount-guard
-// rejection, duplicate-event idempotency, and OneTime / NonRenewing fulfilment.
+// US-WP-002, US-WP-003, US-WP-004 — real verify → decrypt → idempotency →
+// amount-guard → fulfilment pipeline. Trust model: callbacks signed with a
+// generated RSA keypair seeded as platform_public_key; resource AES-256-GCM
+// with the realm APIv3 key — no network or real WeChat certificate.
 
 #[cfg(test)]
 mod tests {
@@ -40,10 +24,6 @@ mod tests {
     use uuid::Uuid;
 
     use SchemaTestContext as WechatWebhookContext;
-
-    // =========================================================================
-    // Shared setup helpers
-    // =========================================================================
 
     async fn create_test_user(ctx: &WechatWebhookContext, email: &str) -> Uuid {
         let user_id = Uuid::now_v7();
@@ -79,7 +59,6 @@ mod tests {
         .expect("create points wallet");
     }
 
-    /// Seed a wechat one-time mapping + an owned topup distribution rule.
     async fn create_wechat_one_time_mapping(
         ctx: &WechatWebhookContext,
         realm_id: &str,
@@ -120,8 +99,7 @@ mod tests {
         mapping_id
     }
 
-    /// Seed a wechat non-renewing subscription mapping (service_duration_days drives
-    /// the fixed subscription window).
+    // service_duration_days drives the fixed subscription window.
     async fn create_wechat_non_renewing_mapping(
         ctx: &WechatWebhookContext,
         realm_id: &str,
@@ -145,7 +123,6 @@ mod tests {
         mapping_id
     }
 
-    /// Create a Pending wechat payment attempt bound to `out_trade_no`.
     async fn create_pending_wechat_attempt(
         ctx: &WechatWebhookContext,
         realm_id: &str,
@@ -236,9 +213,7 @@ mod tests {
         .unwrap()
     }
 
-    /// WHY: PRD wechat-support §4.1 requires WeChat config changes and payment
-    /// operations to land in audit_events — fulfilments and rejections must be
-    /// administrator-visible, not just server logs.
+    // PRD §4.1: fulfilments and rejections must be administrator-visible in audit_events.
     async fn count_payment_audit_events(
         ctx: &WechatWebhookContext,
         realm_id: &str,
@@ -257,13 +232,7 @@ mod tests {
         .unwrap()
     }
 
-    // =========================================================================
-    // Tests
-    // =========================================================================
-
-    /// User Story: docs/user-stories/billing/wechat-support.md (US-WP-002 / US-WP-004) — a valid SUCCESS callback fulfils a
-    /// one-time (points pack) purchase: attempt flips to Succeeded and the
-    /// topup grant is recorded.
+    // US-WP-002, US-WP-004 — SUCCESS callback fulfils a one-time points purchase.
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_native_success_fulfills_one_time(ctx: &mut WechatWebhookContext) {
@@ -318,9 +287,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/wechat-support.md (US-WP-002, scenario 4: NonRenewing subscription) — a valid
-    /// SUCCESS callback fulfils a non-renewing subscription: attempt Succeeded
-    /// and a fixed-window subscription row is created.
+    // US-WP-002 — SUCCESS callback fulfils a NonRenewing subscription.
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_native_success_fulfills_non_renewing(ctx: &mut WechatWebhookContext) {
@@ -369,8 +336,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/wechat-support.md (US-WP-004) — an unsigned / tampered callback must be rejected
-    /// (422 FAIL) and must NOT record any payment_event or mutate the attempt.
+    // US-WP-004 — unsigned/tampered callback → 422; no payment_event, no mutation.
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_callback_invalid_signature_rejected(ctx: &mut WechatWebhookContext) {
@@ -421,6 +387,7 @@ mod tests {
 
     /// User Story: docs/user-stories/billing/wechat-support.md (US-WP-004) — a callback whose decrypted amount does not match
     /// the attempt must be rejected and must NOT fulfil the attempt.
+    // US-WP-004 — decrypted amount mismatch → rejected, no fulfilment, no grant.
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_callback_amount_mismatch_rejected(ctx: &mut WechatWebhookContext) {
@@ -440,7 +407,6 @@ mod tests {
         )
         .await;
 
-        // Callback claims 9999 fen; the attempt is 1000 fen.
         let body = build_notification(
             "evt-amt-mismatch",
             "CAS_test_amt_001",
@@ -477,11 +443,8 @@ mod tests {
         );
     }
 
-    /// PRD wechat-support §4.1 — "所有 WeChat 配置变更与支付操作必须记录审计日志":
-    /// a WeChat config write through the generic configs API must land a
-    /// payment_config.update audit row, while a non-payment config write on the
-    /// same surface must not (payment credentials are the security-relevant
-    /// surface; auditing every config row would bury them in noise).
+    // PRD §4.1 — wechat config writes must be audited; non-payment config writes must not
+    // (auditing every config row would bury the security-relevant ones in noise).
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_config_write_is_audited(ctx: &mut WechatWebhookContext) {
@@ -560,10 +523,7 @@ mod tests {
         );
     }
 
-    /// PRD wechat-support §4.1 — manual compensation replays must be
-    /// audit-logged as payment.replay so administrators can distinguish replay
-    /// outcomes from live webhook processing. Drives the real
-    /// `reprocess_wechat_event` entry (not a mock) on a pending attempt.
+    // PRD §4.1 — compensation replays audited as payment.replay (real reprocess_wechat_event entry).
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_compensation_replay_is_audited(ctx: &mut WechatWebhookContext) {
@@ -616,8 +576,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/wechat-support.md (US-WP-004) — delivering the same event twice fulfils exactly
-    /// once (no double grant).
+    // US-WP-004 — same event delivered twice fulfils exactly once.
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_callback_duplicate_event_no_double_grant(ctx: &mut WechatWebhookContext) {
@@ -673,8 +632,7 @@ mod tests {
         assert_eq!(count_wechat_events(ctx, &realm_id).await, 1);
     }
 
-    /// User Story: docs/user-stories/billing/wechat-support.md (US-WP-003) — a JSAPI purchase without an openid must be
-    /// rejected at the API layer (400) before any WeChat v3 order is placed.
+    // US-WP-003 — JSAPI purchase without openid → 400 before any WeChat order.
     #[test_context(WechatWebhookContext)]
     #[tokio::test]
     async fn test_wechat_jsapi_missing_openid_rejected(ctx: &mut WechatWebhookContext) {

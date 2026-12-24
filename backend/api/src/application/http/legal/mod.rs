@@ -1,5 +1,3 @@
-// Legal agreements (public view) + self-service consent gate.
-
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
@@ -125,7 +123,6 @@ fn pick_locale(content: &serde_json::Value, locale: Option<&str>) -> serde_json:
     {
         return body.clone();
     }
-    // Fall back to the first entry (default locale), or the original map if empty.
     map.iter()
         .next()
         .map(|(_, body)| body.clone())
@@ -237,8 +234,7 @@ pub async fn get_consent_status(
 ) -> Result<Json<ConsentStatusResponse>, ApiError> {
     let realm_id = identity.realm_id();
     let user_id = parse_user_id(identity.user_id())?;
-    // While the switch is disabled, status reports no pending reconsent so
-    // the root-polling dialog stays closed even for missing or stale records.
+    // Disabled switch → empty items, so the SPA root-polling dialog stays closed.
     if !legal_consent_enabled_or_default(&state, &realm_id).await {
         return Ok(Json(ConsentStatusResponse { items: Vec::new() }));
     }
@@ -556,9 +552,8 @@ pub async fn admin_get_version(
         .await?
         .ok_or_else(|| ApiError::not_found("Agreement version not found"))?;
 
-    // version_id is a client-supplied primary key: the row must belong to the
-    // path realm (or be the platform default) — otherwise a realm admin could
-    // read another realm's custom agreement body by supplying a foreign id.
+    // Client-supplied primary key: the row must belong to the path realm (or
+    // be the platform default) — else cross-realm agreement-body reads.
     if version.realm_id.as_deref().is_some_and(|id| id != realm_id) {
         return Err(ApiError::not_found("Agreement version not found"));
     }
@@ -1140,9 +1135,8 @@ pub async fn admin_update_legal_settings(
             map_realm_config_error(e)
         })?;
 
-    // Best-effort audit: the write already succeeded, and a disable — which
-    // stops consent collection — must stay traceable like the other
-    // config-update actions.
+    // Best-effort audit: the write already succeeded; a consent-gate disable
+    // must stay traceable.
     if let Err(audit_err) = state
         .audit_event_repository
         .create(NewAuditEvent {

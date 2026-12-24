@@ -1,19 +1,4 @@
-/**
- * Points Grant Admin Demo Tests (US-PO-008)
- *
- * Tests the Admin Grant Points UI dialog on the Points Wallets page.
- * Covers US-PO-008 scenarios 1-6 from docs/user-stories/billing/points-admin.md (Story 8).
- *
- * Scenarios:
- * - S1: Grant points with validity days (happy path)
- * - S2: Grant permanent points (no expiry)
- * - S3: Amount auto-correction (frontend coerces invalid input, not a validation error)
- * - S4: Server error for non-existent user (via page.route interception)
- * - S5: Cross-realm user rejected (via page.route interception)
- * - S6: Reason required validation (client-side)
- *
- * @see docs/user-stories/billing/points-admin.md (Story 8)
- */
+// US-PO-008
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN } from '../helpers/auth'
@@ -44,8 +29,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // US-PO-008 Scenario 1: Grant points with validity days
-
   test('should grant points with validity days to a user (US-PO-008 S1)', async ({
     page,
     loginPage,
@@ -63,9 +46,7 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
         amount: 100,
         validityDays: 30,
         reason: 'Event reward',
-        // bucketId is required. The admin realm is
-        // seeded with `primary-pool` (the registration pool); targeting it keeps
-        // US-PO-008 S1 intent (grant-with-validity lands for the user) intact.
+        // bucketId is required; the seeded registration pool keeps S1 intent intact.
         bucketId: REGISTRATION_POOL_KEY,
       })
       await confirmGrantDialog(page)
@@ -77,8 +58,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
       demoLogger.testCode.log('[S1] Success toast confirmed')
     })
   })
-
-  // US-PO-008 Scenario 2: Grant permanent points
 
   test('should grant permanent points to a user (US-PO-008 S2)', async ({
     page,
@@ -97,7 +76,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
         amount: 50,
         permanent: true,
         reason: 'Loyalty bonus',
-        // bucketId is required (admin realm primary-pool).
         bucketId: REGISTRATION_POOL_KEY,
       })
       await confirmGrantDialog(page)
@@ -110,15 +88,8 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     })
   })
 
-  // US-PO-008 Scenario 3: Amount auto-correction prevents invalid input
-  //
-  // NOTE: US-PO-008 S3 says "display validation error" but the actual frontend
-  // implementation uses Number() coercion in NumberField onChange, which
-  // converts 0 to 0 (passed to Zod). However, the form default is 1 and the
-  // Zod schema has min(1), so submitting 0 would trigger Zod validation.
-  // This test verifies the actual behavior: clearing the field yields an
-  // empty string which Number() converts to 0, and then Zod rejects it.
-  // The acceptance report should flag this discrepancy for user story reconciliation.
+  // US story says "display validation error" but the frontend coerces via Number(); this asserts actual behavior
+    // (clear+0 -> Zod min(1) rejects). Discrepancy to flag for story reconciliation.
 
   test('should auto-correct or reject invalid amount input (US-PO-008 S3)', async ({
     page,
@@ -142,11 +113,9 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     await test.step('Then: The form field reflects the invalid input and submission is blocked by Zod validation', async () => {
       const gp = SELECTORS.grantPoints
 
-      // Verify the amount field contains 0 (Number("0") = 0, not auto-corrected to 1)
       const amountInput = page.locator(gp.amountInput)
       await expect(amountInput).toHaveValue('0')
 
-      // Fill other required fields so the form is otherwise valid
       const searchInput = page.locator(gp.userSearchInput)
       await searchInput.fill(DEMO_ADMIN.email)
       const firstUserButton = page.locator(
@@ -158,21 +127,16 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
       const reasonInput = page.locator(gp.reasonInput)
       await reasonInput.fill('Test reason')
 
-      // Select the target bucket so the amount field is the SOLE invalid field
-      // (bucket is now required; without this the
-      // bucket-missing error would compete with the amount error).
+      // Bucket selected so amount is the SOLE invalid field (errors would otherwise compete).
       await page.locator(gp.bucketSelect).click()
       await page
         .getByRole('option', { name: CREDIT_BUCKET_NAMES.PRIMARY_POOL })
         .click()
 
-      // Attempt to submit -- Zod min(1) should block submission
       await page.locator(gp.submitButton).click()
 
-      // The confirmation dialog should NOT appear (form validation prevents it)
       await expect(page.locator(gp.confirmDialog)).not.toBeVisible({ timeout: 3000 })
 
-      // A validation error should be visible for the amount field
       await expect(
         page.getByText(/at least 1/i).first(),
       ).toBeVisible({ timeout: 5000 })
@@ -182,8 +146,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
       )
     })
   })
-
-  // US-PO-008 Scenario 6: Reason required validation
 
   test('should show validation error when reason is empty (US-PO-008 S6)', async ({
     page,
@@ -199,7 +161,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     await test.step('When: Admin fills the form with an empty reason and submits', async () => {
       const gp = SELECTORS.grantPoints
 
-      // Search and select user
       const searchInput = page.locator(gp.userSearchInput)
       await searchInput.fill(DEMO_ADMIN.email)
       const firstUserButton = page.locator(
@@ -208,34 +169,27 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
       await expect(firstUserButton).toBeVisible({ timeout: 10000 })
       await firstUserButton.click()
 
-      // Fill amount
       const amountInput = page.locator(gp.amountInput)
       await amountInput.clear()
       await amountInput.fill('10')
 
-      // Leave reason empty
       const reasonInput = page.locator(gp.reasonInput)
       await reasonInput.clear()
 
-      // Select the target bucket so the reason field is the SOLE invalid field
-      // (bucket is now required; without this the
-      // bucket-missing error would compete with the reason error).
+      // Bucket selected so reason is the SOLE invalid field (errors would otherwise compete).
       await page.locator(gp.bucketSelect).click()
       await page
         .getByRole('option', { name: CREDIT_BUCKET_NAMES.PRIMARY_POOL })
         .click()
 
-      // Submit
       await page.locator(gp.submitButton).click()
       demoLogger.testCode.log('[S6] Submitted form with empty reason')
     })
 
     await test.step('Then: Client-side validation error is displayed for reason field', async () => {
-      // The confirmation dialog should NOT appear
       const gp = SELECTORS.grantPoints
       await expect(page.locator(gp.confirmDialog)).not.toBeVisible({ timeout: 3000 })
 
-      // Reason validation error should be visible
       await expect(
         page.getByText(/reason is required/i).first(),
       ).toBeVisible({ timeout: 5000 })
@@ -243,11 +197,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
       demoLogger.testCode.log('[S6] Verified: reason validation error is displayed')
     })
   })
-
-  // US-PO-008 Scenario 4: Server error for non-existent user via admin UI
-  //
-  // Uses page.route() to intercept the POST grant request and modify the userId
-  // to a non-existent UUID, testing the full admin UI -> backend -> error display chain.
 
   test('should display server error when granting points to non-existent user (US-PO-008 S4)', async ({
     page,
@@ -265,7 +214,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     await test.step('When: Admin submits a valid form but request is intercepted with non-existent userId', async () => {
       const gp = SELECTORS.grantPoints
 
-      // Intercept the grant API call to replace userId with a non-existent UUID
       await page.route(
         `**/api/points/grant`,
         async (route) => {
@@ -279,7 +227,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
               // proceed with empty body
             }
           }
-          // Replace userId with non-existent UUID
           body.userId = nonExistentUserId
 
           await route.continue({
@@ -288,52 +235,39 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
         },
       )
 
-      // Fill and submit the form normally
       await fillGrantForm(page, {
         email: DEMO_ADMIN.email,
         amount: 100,
         validityDays: 30,
         reason: 'Test non-existent user',
-        // bucketId is required for the form to
-        // submit. The route interception below only swaps `userId`, so the
-        // bucketId is preserved in the request body.
+        // Interception only swaps userId; bucketId stays in the body.
         bucketId: REGISTRATION_POOL_KEY,
       })
 
-      // Click submit to open confirmation dialog
       await page.locator(gp.submitButton).click()
       await expect(page.locator(gp.confirmDialog)).toBeVisible({ timeout: 10000 })
 
-      // Click confirm to trigger the intercepted request
       await page.locator(gp.confirmButton).click()
       demoLogger.testCode.log('[S4] Confirmed grant with intercepted request')
     })
 
     await test.step('Then: Server error is displayed in the dialog', async () => {
-      // The error alert should appear in the form dialog
       const gp = SELECTORS.grantPoints
       await expect(page.locator(gp.errorMessage)).toBeVisible({ timeout: 10000 })
 
-      // Verify the error message contains relevant text
       const errorText = await page.locator(gp.errorMessage).textContent()
       expect(errorText).toBeTruthy()
       demoLogger.testCode.log(`[S4] Error message displayed: ${errorText}`)
     })
   })
 
-  // US-PO-008 Scenario 5: Cross-realm user rejected via admin UI
-  //
-  // Uses page.route() to intercept the POST grant request and replace the userId
-  // with a cross-realm user ID, testing the admin UI cross-realm rejection path.
-
   test('should display permission denied error for cross-realm user (US-PO-008 S5)', async ({
     page,
     loginPage,
     demoLogger,
   }) => {
-    // Valid UUID that does not belong to any user in this realm.
-    // Must be valid UUID format — the backend validates UUID before checking realm,
-    // so a non-UUID string would trigger 400 InvalidUserId instead of the cross-realm error.
+    // Must be a valid UUID: the backend validates UUID format before realm, so a non-UUID would 400 InvalidUserId
+        // instead of the cross-realm rejection.
     const crossRealmUserId = '00000000-0000-0000-0000-000000000001'
 
     await test.step('Given: Admin is logged in to admin realm and has the Grant dialog open', async () => {
@@ -345,7 +279,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
     await test.step('When: Admin submits a valid form but request is intercepted with cross-realm userId', async () => {
       const gp = SELECTORS.grantPoints
 
-      // Intercept the grant API call to replace userId with a valid UUID from another realm
       await page.route(
         `**/api/points/grant`,
         async (route) => {
@@ -359,7 +292,6 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
               // proceed with empty body
             }
           }
-          // Replace userId with a valid UUID that belongs to a different realm
           body.userId = crossRealmUserId
 
           await route.continue({
@@ -368,14 +300,11 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
         },
       )
 
-      // Fill and submit the form normally
       await fillGrantForm(page, {
         email: DEMO_ADMIN.email,
         amount: 50,
         validityDays: 7,
         reason: 'Test cross-realm user',
-        // bucketId is required for the form to
-        // submit. The route interception below only swaps `userId`.
         bucketId: REGISTRATION_POOL_KEY,
       })
 
@@ -385,15 +314,14 @@ test.describe('[Points Admin] Grant Points Demo Tests (US-PO-008)', () => {
 
       // Click confirm to trigger the intercepted request
       await page.locator(gp.confirmButton).click()
+
       demoLogger.testCode.log('[S5] Confirmed grant with intercepted request')
     })
 
     await test.step('Then: Permission denied error is displayed in the dialog', async () => {
-      // The error alert should appear
       const gp = SELECTORS.grantPoints
       await expect(page.locator(gp.errorMessage)).toBeVisible({ timeout: 10000 })
 
-      // Verify the error message is displayed
       const errorText = await page.locator(gp.errorMessage).textContent()
       expect(errorText).toBeTruthy()
       demoLogger.testCode.log(`[S5] Error message displayed: ${errorText}`)

@@ -55,9 +55,7 @@ pub async fn get_turnstile_status(
     ClientIp(ip): ClientIp,
     Valid(Query(payload)): Valid<Query<TurnstileStatusRequest>>,
 ) -> Result<ApiResult<TurnstileStatusResponse>, ApiError> {
-    // Per-IP cap, mirroring the sibling anonymous public GETs (OIDC
-    // discovery / JWKS): this endpoint answers before any authentication and
-    // must not be probed at scale.
+    // Per-IP cap: answers before any authentication, must not be probed at scale.
     rate_limit_hit(
         &state,
         format!("rl:turnstile-status:ip:{ip}"),
@@ -73,9 +71,8 @@ pub async fn get_turnstile_status(
         .await
         .map_err(|_| ApiError::unauthorized("Invalid clientId"))?;
     if !client_app.enabled {
-        // Indistinguishable from the not-found branch: distinct bodies would
-        // give an anonymous caller a client-app existence / disable-state
-        // enumeration oracle (audit run-1: turnstile_status oracle).
+        // Match the not-found error: distinct bodies would leak an existence /
+        // disable-state enumeration oracle.
         return Err(ApiError::unauthorized("Invalid clientId"));
     }
 

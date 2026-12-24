@@ -1,15 +1,4 @@
-// =============================================================================
-// Points System Scenario Test 9: Consume Exact Balance (balance -> 0)
-// =============================================================================
-//
-// Boundary tests for consuming points when the amount exactly equals available
-// balance. This is a classic off-by-one edge case not covered by test_08
-// (partial consumption) or test_60 (mixed balance with remainder).
-//
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PU-01 exact-balance boundary, US-BI-013 zero-balance transitions
-//
-// =============================================================================
+// Points Test 9: exact-balance consume boundary (US-PU-01, US-BI-013) — balance→0, off-by-one edges not covered by test_08/test_60.
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::scenarios::points::fixtures::*;
@@ -25,18 +14,12 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-// ============================================================================
-// Scenario 1: Single ledger exact consumption
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PU-01 exact-balance boundary - single ledger
+// US-PU-01
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with balance 5000 from a single ledger
     let user_id =
         create_test_user(&ctx._app_state.pool, &ctx._realm_id, "exact1@example.com").await;
     let initial_balance = 5000;
@@ -46,7 +29,6 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
     let client_app_id = create_test_client_app(&ctx._app_state.pool, &ctx._realm_id).await;
     let api_key = create_test_api_key(&ctx._app_state.pool, &ctx._realm_id, client_app_id).await;
 
-    // When: consume exactly 5000 (the full balance)
     let consume_payload = json!({
         "userId": user_id.to_string(),
         "clientAppId": client_app_id.to_string(),
@@ -64,7 +46,6 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
 
     let response = app.clone().oneshot(request).await.unwrap();
 
-    // Then: success, balance = 0
     assert_eq!(
         response.status(),
         StatusCode::OK,
@@ -77,10 +58,6 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
     let body: serde_json::Value =
         serde_json::from_slice(&body_bytes).expect("Failed to parse JSON");
 
-    // Credit-bucket contract: the consume response no longer
-    // carries a top-level `balanceAfter`. The per-bucket balance lives on each
-    // entry of `transactions[].balanceAfter` (single-pool hits return exactly
-    // one entry, per `consume_single_pool_hits_returns_one_transaction`).
     let transactions = body["transactions"]
         .as_array()
         .expect("consume response should contain a transactions array");
@@ -96,7 +73,6 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
         transactions[0]["balanceAfter"]
     );
 
-    // Verify account balance in database is 0
     let (db_balance, db_consumed): (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
                     WHERE l.status = 'active' AND l.remaining_amount > 0
@@ -124,7 +100,6 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
         "Total consumed should equal initial balance"
     );
 
-    // Verify transaction record exists
     let txn_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM points_transactions WHERE user_id = $1 AND type = 'consume'",
     )
@@ -135,7 +110,6 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
 
     assert_eq!(txn_count, 1, "Should have exactly 1 consume transaction");
 
-    // Verify ledger remaining is 0
     let ledger_remaining: i64 = sqlx::query_scalar(
         "SELECT remaining_amount FROM points_credit_ledger WHERE user_id = $1 ORDER BY created_at LIMIT 1",
     )
@@ -150,16 +124,10 @@ async fn test_scenario_consume_exact_single_ledger(ctx: &mut TestContext) {
     );
 }
 
-// ============================================================================
-// Scenario 2: Mixed ledger exact consumption
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-BI-013 exact-balance boundary - multiple ledgers fully drained
+// US-BI-013
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
-    // Given: subscription ledger 3000 + topup ledger 2000 = 5000 total
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx._app_state.pool, &realm_id, "exact2@example.com").await;
     let plan_id = Uuid::now_v7();
@@ -190,7 +158,6 @@ async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
     )
     .await;
 
-    // When: consume exactly 5000 (the full combined balance)
     let identity = create_test_third_party_identity(&realm_id);
     let input = ConsumePointsInput {
         user_id: user_id.to_string(),
@@ -204,7 +171,6 @@ async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
         .consume_points(identity, &realm_id, input)
         .await;
 
-    // Then: success, both ledgers fully drained
     assert!(
         result.is_ok(),
         "Exact mixed-balance consumption should succeed"
@@ -213,7 +179,6 @@ async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
     assert_eq!(transaction.amount, -5000);
     assert_eq!(transaction.balance_after, 0);
 
-    // Subscription ledger should be fully consumed (FIFO: consumed first)
     let sub_ledger = get_ledger_by_id(ctx, sub_ledger_id).await;
     assert_eq!(
         sub_ledger.remaining_amount, 0,
@@ -221,7 +186,6 @@ async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
     );
     assert_eq!(sub_ledger.used_amount, 3000);
 
-    // Topup ledger should also be fully consumed
     let topup_ledger = get_ledger_by_id(ctx, topup_ledger_id).await;
     assert_eq!(
         topup_ledger.remaining_amount, 0,
@@ -229,14 +193,12 @@ async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
     );
     assert_eq!(topup_ledger.used_amount, 2000);
 
-    // Verify account balance is 0
     let account = get_points_wallet_by_user(ctx, user_id)
         .await
         .expect("Account should exist");
     let (_, total_balance, _, _) = account;
     assert_eq!(total_balance, 0, "Account total_balance should be 0");
 
-    // Verify 2 allocation records (one per ledger)
     let allocations = get_consumption_allocations(ctx, user_id).await;
     assert_eq!(
         allocations.len(),
@@ -245,18 +207,12 @@ async fn test_scenario_consume_exact_mixed_ledgers(ctx: &mut TestContext) {
     );
 }
 
-// ============================================================================
-// Scenario 3: Rejection after balance reaches 0
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PU-01 zero-balance rejection - consume after balance exhausted
+// US-PU-01
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_consume_after_balance_zero_rejected(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user with balance 5000 that will be fully consumed
     let user_id =
         create_test_user(&ctx._app_state.pool, &ctx._realm_id, "exact3@example.com").await;
     let initial_balance = 5000;
@@ -266,7 +222,6 @@ async fn test_scenario_consume_after_balance_zero_rejected(ctx: &mut TestContext
     let client_app_id = create_test_client_app(&ctx._app_state.pool, &ctx._realm_id).await;
     let api_key = create_test_api_key(&ctx._app_state.pool, &ctx._realm_id, client_app_id).await;
 
-    // First consumption: drain all 5000
     let drain_payload = json!({
         "userId": user_id.to_string(),
         "clientAppId": client_app_id.to_string(),
@@ -289,7 +244,6 @@ async fn test_scenario_consume_after_balance_zero_rejected(ctx: &mut TestContext
         "Drain consumption should succeed"
     );
 
-    // When: attempt to consume 1 more point
     let retry_payload = json!({
         "userId": user_id.to_string(),
         "clientAppId": client_app_id.to_string(),
@@ -307,10 +261,7 @@ async fn test_scenario_consume_after_balance_zero_rejected(ctx: &mut TestContext
 
     let retry_response = app.clone().oneshot(retry_request).await.unwrap();
 
-    // Then: rejected with error.
-    // Credit-bucket contract: insufficient balance is
-    // surfaced as HTTP 409 `insufficient_points`, not 400. Mirrors
-    // `consume_insufficient_points_returns_insufficient_points`.
+    // Credit-bucket contract: insufficient balance is HTTP 409 insufficient_points, not 400.
     assert_eq!(
         retry_response.status(),
         StatusCode::CONFLICT,
@@ -330,7 +281,6 @@ async fn test_scenario_consume_after_balance_zero_rejected(ctx: &mut TestContext
         body
     );
 
-    // Verify balance is still 0
     let (db_balance,): (i64,) = sqlx::query_as(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
                     WHERE l.status = 'active' AND l.remaining_amount > 0
@@ -353,22 +303,15 @@ async fn test_scenario_consume_after_balance_zero_rejected(ctx: &mut TestContext
     );
 }
 
-// ============================================================================
-// Scenario 4: Recharge after balance exhaustion
-// ============================================================================
-
-// User Story: docs/user-stories/points-billing-events.md
-// Covers: US-PU-01 zero-balance recovery via topup
+// US-PU-01
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_recharge_after_balance_exhausted(ctx: &mut TestContext) {
-    // Given: user with balance that will be drained to 0
     let realm_id = ctx._realm_id.clone();
     let user_id = create_test_user(&ctx._app_state.pool, &realm_id, "exact4@example.com").await;
 
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Initial subscription credit: 5000
     let sub_ledger_id = create_credit_ledger_entry_v2(
         ctx,
         user_id,
@@ -381,7 +324,6 @@ async fn test_scenario_recharge_after_balance_exhausted(ctx: &mut TestContext) {
     )
     .await;
 
-    // Drain all 5000
     let identity = create_test_third_party_identity(&realm_id);
     let drain_input = ConsumePointsInput {
         user_id: user_id.to_string(),
@@ -398,14 +340,12 @@ async fn test_scenario_recharge_after_balance_exhausted(ctx: &mut TestContext) {
     assert!(drain_result.is_ok(), "Drain should succeed");
     assert_eq!(drain_result.unwrap()[0].balance_after, 0);
 
-    // Verify balance is 0
     let account = get_points_wallet_by_user(ctx, user_id)
         .await
         .expect("Account should exist");
     let (_, total_before_topup, _, _) = account;
     assert_eq!(total_before_topup, 0, "Balance should be 0 after drain");
 
-    // When: recharge 3000 via topup, then consume 1000
     let topup_ledger_id = create_credit_ledger_entry_v2(
         ctx,
         user_id,
@@ -430,7 +370,6 @@ async fn test_scenario_recharge_after_balance_exhausted(ctx: &mut TestContext) {
         .consume_points(identity, &realm_id, consume_input)
         .await;
 
-    // Then: success, balance = 2000
     assert!(
         consume_result.is_ok(),
         "Consumption after recharge should succeed, got error: {:?}",
@@ -440,7 +379,6 @@ async fn test_scenario_recharge_after_balance_exhausted(ctx: &mut TestContext) {
     assert_eq!(transaction.amount, -1000);
     assert_eq!(transaction.balance_after, 2000);
 
-    // Verify ledger states
     let sub_ledger = get_ledger_by_id(ctx, sub_ledger_id).await;
     assert_eq!(
         sub_ledger.remaining_amount, 0,
@@ -454,7 +392,6 @@ async fn test_scenario_recharge_after_balance_exhausted(ctx: &mut TestContext) {
     );
     assert_eq!(topup_ledger.used_amount, 1000);
 
-    // Verify final account balance
     let account = get_points_wallet_by_user(ctx, user_id)
         .await
         .expect("Account should exist");

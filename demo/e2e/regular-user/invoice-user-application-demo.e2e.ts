@@ -1,22 +1,4 @@
-/**
- * Invoice User Application Demo Tests
- *
- * User Stories:
- * - US-IV-008: Regular user views own invoice list
- * - US-IV-010: Admin configures seller info
- * - US-IV-011: Regular user applies for invoice
- * - US-IV-012: Admin reviews and issues user-applied invoice
- *
- * User Stories: docs/user-stories/billing/invoice.md
- *
- * Session switching:
- * - Admin operations: loginAsAdmin -> navigate to /{realmId}/manage/billing/invoices
- * - User operations: loginAsUser -> navigate to /{realmId}/user/invoices
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- */
+// US-IV-008/010/011/012 - user invoice list, seller-info config, invoice application + admin review/issue.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import type { Page } from '@playwright/test'
@@ -40,17 +22,6 @@ function futureDueDate(): string {
   return d.toISOString().slice(0, 10)
 }
 
-/**
- * Open the apply-invoice form via the per-row Invoice button on the Purchase
- * Records page (`/user/subscription-history`).
- *
- * The standalone "Apply Invoice" page-level button on /user/invoices was
- * removed; the apply form is now reached ONLY via per-row Invoice buttons,
- * which pre-fill the reference (no manual payment-attempt-id input).
- *
- * Verifies the row button is enabled (route === manual_fallback) before
- * clicking, and asserts the prefilled-reference banner rendered post-open.
- */
 async function openApplyInvoiceForm(
   page: Page,
   realmId: string,
@@ -198,9 +169,7 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-IV-010: Configure Seller Info
-  // ============================================================================
 
   test.describe('US-IV-010: Configure Seller Info', () => {
     test('complete seller config flow: configure, verify, update', async ({
@@ -281,9 +250,7 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-IV-011: User Applies for Invoice
-  // ============================================================================
 
   test.describe('US-IV-011: User Applies for Invoice', () => {
     test('user applies for invoice from purchase history context', async ({
@@ -367,7 +334,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         await loginPage.loginAsAdmin(DEMO_ADMIN.email, 'password', REALM_ID)
         await navigateToInvoiceAdminPage(page, REALM_ID)
 
-        // Configure seller info
         await page.getByTestId('seller-config-button').click()
         await expect(page.getByTestId('seller-config-form-dialog')).toBeVisible({ timeout: 5000 })
         await page.getByTestId('seller-config-name-input').fill(sellerName)
@@ -383,7 +349,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
       })
 
       await test.step('When: switch to regular user session', async () => {
-        // Clear session and login as user
         await page.context().clearCookies()
         await loginPage.loginAsUser(user.email, user.password, REALM_ID)
       })
@@ -443,9 +408,7 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-IV-012: Admin Reviews User Application
-  // ============================================================================
 
   test.describe('US-IV-012: Admin Reviews User Application', () => {
     test('admin reviews, issues, and voids user applications', async ({
@@ -478,7 +441,7 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         await page.context().clearCookies()
         await loginPage.loginAsUser(user.email, user.password, REALM_ID)
 
-        // Seed a Succeeded entitlement_mapping attempt so it appears in purchase
+        // Seed a completed entitlement_mapping attempt so it appears in purchase
         // history (the new entry point for the apply form).
         const paymentAttemptId = seedPurchaseAttempt(
           REALM_ID,
@@ -516,14 +479,12 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         const row = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(row).toBeVisible({ timeout: 10000 })
 
-        // Verify source badge shows "Application"
         await expect(row.getByText('Application')).toBeVisible()
       })
 
       // -- Scene 2: Admin issues the user application --
       let issuedInvoiceNumber: string
       await test.step('Scene 2 - When: admin adds line items and issues the user application', async () => {
-        // Extract invoice number from the row before editing
         const row = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(row).toBeVisible({ timeout: 5000 })
         issuedInvoiceNumber = (await row.locator('td').nth(1).textContent()) ?? ''
@@ -541,7 +502,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
       })
 
       await test.step('Then: invoice status changes to issued', async () => {
-        // Use the billing name to find the row since invoice number may vary
         const row = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(row).toBeVisible({ timeout: 5000 })
         await expect(row.getByText('Issued', { exact: true })).toBeVisible()
@@ -606,7 +566,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         await loginPage.loginAsAdmin(DEMO_ADMIN.email, 'password', REALM_ID)
         await navigateToInvoiceAdminPage(page, REALM_ID)
 
-        // Verify the draft is visible
         const row = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(row).toBeVisible({ timeout: 10000 })
       })
@@ -631,7 +590,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
       })
 
       await test.step('And: admin issues the edited invoice', async () => {
-        // Extract invoice number from the updated row
         const row = page.locator('tr').filter({ hasText: updatedBillingName }).first()
         const invoiceNumber = (await row.locator('td').nth(1).textContent()) ?? ''
         const trimmedNumber = invoiceNumber.trim()
@@ -697,7 +655,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         const row = page.locator('tr').filter({ hasText: billingName }).first()
         await expect(row).toBeVisible({ timeout: 10000 })
 
-        // Extract invoice number
         const invoiceNumber = (await row.locator('td').nth(1).textContent()) ?? ''
         const trimmedNumber = invoiceNumber.trim() || billingName
 
@@ -715,9 +672,7 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
     })
   })
 
-  // ============================================================================
   // User Story US-IV-008: User Views Own Invoice List
-  // ============================================================================
 
   test.describe('US-IV-008: User Views Own Invoice List', () => {
     test('user views invoice list with correct columns and data', async ({
@@ -735,7 +690,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         await loginPage.loginAsAdmin(DEMO_ADMIN.email, 'password', REALM_ID)
         await navigateToInvoiceAdminPage(page, REALM_ID)
 
-        // Configure seller
         await page.getByTestId('seller-config-button').click()
         await expect(page.getByTestId('seller-config-form-dialog')).toBeVisible({ timeout: 5000 })
         await page.getByTestId('seller-config-name-input').fill(sellerName)
@@ -771,14 +725,12 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         // Navigate to the user invoice list (after submit we are already there,
         // but assert the page-level structure explicitly).
         await expect(page.getByTestId('invoice-user-page')).toBeVisible({ timeout: 10000 })
-        // Verify page structure
         await expect(page.getByTestId('invoice-user-heading')).toBeVisible()
         await expect(page.getByTestId('invoice-user-heading')).toHaveText('My Invoices')
         // The standalone "Apply Invoice" page-level button was removed; assert
         // it no longer renders on /user/invoices.
         await expect(page.getByTestId('apply-invoice-button')).toHaveCount(0)
 
-        // Verify table headers: #, Invoice Number, Provider, Total, Status, Due Date, Actions
         const tableHeaders = page.getByTestId('invoice-user-table').locator('th')
         await expect(tableHeaders.nth(0)).toHaveText('#')
         await expect(tableHeaders.nth(1)).toHaveText('Invoice Number')
@@ -788,11 +740,9 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
         await expect(tableHeaders.nth(5)).toHaveText('Due Date')
         await expect(tableHeaders.nth(6)).toHaveText('Actions')
 
-        // Verify at least one invoice row exists
         const tableRows = page.getByTestId('invoice-user-table').locator('tbody tr')
         await expect(tableRows.first()).toBeVisible({ timeout: 10000 })
 
-        // Verify the row contains expected data patterns
         const firstRow = tableRows.first()
         // Status badge should be visible (Draft for new application).
         // Column order: #, Invoice Number, Provider, Total, Status, Due Date, Actions -> Status is td index 4.
@@ -819,7 +769,6 @@ test.describe('[Regular User] Invoice User Application Demo Tests', () => {
       const user2 = DEMO_USERS.user2
       const billingName1 = `Iso-User1-${testStartTime}`
 
-      // Ensure user2 exists in the database (seed data only has user1)
       ensureDemoUser(REALM_ID, user2.email, user2.password)
 
       await test.step('Given: admin configures seller info', async () => {

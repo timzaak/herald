@@ -1,22 +1,5 @@
-/**
- * Device Code Flow Demo Tests
- *
- * Test Coverage:
- * - Test 1: Complete Device Code Authorization Flow (US-DC-001 + US-DC-002 + US-DC-003)
- *   - CLI initiates device authorization request
- *   - User enters user_code on verification page and authorizes
- *   - CLI polls for access token and succeeds
- * - Test 2: Device Code Flow via verification_uri_complete (US-DC-002 scenario 2)
- *   - User accesses verification_uri_complete URL directly
- *   - Page auto-fills code and auto-verifies
- *   - User authorizes and CLI polls for token
- *
- * API Exception: deviceAuthorize and deviceTokenPoll are CLI-side API endpoints
- * with no browser UI. Direct API calls are intentional as the caller in the
- * real flow is a CLI tool, not a browser user.
- *
- * @see docs/user-stories/auth/device-code.md
- */
+// US-DC-001 / US-DC-002 / US-DC-003
+// deviceAuthorize/deviceTokenPoll are CLI-side endpoints with no browser UI — direct API calls are intentional.
 
 import { test, expect, cleanupTestData } from './fixtures/demo-page.fixtures'
 import { DeviceVerificationPage } from './pages/device-page'

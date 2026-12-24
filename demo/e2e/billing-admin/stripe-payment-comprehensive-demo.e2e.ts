@@ -1,25 +1,4 @@
-/**
- * Stripe Payment Comprehensive Demo Tests
- *
- * User Stories:
- * - docs/user-stories/billing/entitlement-mapping.md:
- *   - US-EM-001: View Provider Entitlement Mappings
- *   - US-EM-002: Sync Stripe Provider Products (触发 Provider 产品同步)
- *   - US-EM-004: Configure Entitlement Mapping (基于 Entitlement 应用积分策略)
- * - docs/user-stories/billing/subscription.md:
- *   - US-BI-008: View Subscription Change History (查看订阅变更历史)
- * - docs/user-stories/billing/payment-provider.md:
- *   - US-PV-001: Configure Stripe Payment Provider
- *   - US-PV-002: View Payment Provider Configuration
- *
- * Test Scenarios:
- * 1. Configure Stripe (Payment Providers page)
- * 2. Sync Stripe Products & View Entitlement Mappings
- * 3. Configure Entitlement Mapping (read provider-owned key, set points policy)
- * 4. Checkout API error path only: unknown entitlement mapping id → 404
- *    (no real Stripe checkout happy path is driven in this demo)
- * 5. View Subscription History (Stripe events)
- */
+// US-EM-001 / US-EM-002 / US-EM-004 / US-BI-008 / US-PV-001 / US-PV-002
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -51,8 +30,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     await demoLogger.testCode.log('Test data cleaned up')
   })
 
-  // Scenario 1: Configure Stripe (Payment Providers Page)
-
   test.describe('Scenario 1: Configure Stripe', () => {
     test('should configure Stripe in Payment Providers page', async ({ page, loginPage, demoLogger }) => {
       await test.step('Given: 管理员已登录', async () => {
@@ -78,8 +55,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
     })
   })
 
-  // Scenario 2: Sync Stripe Products & View Entitlement Mappings
-
   test.describe('Scenario 2: Sync Stripe Products (US-EM-002)', () => {
     test('should sync Stripe products and display entitlement mappings', async ({ page, loginPage, demoLogger }) => {
       await test.step('Given: 管理员已登录', async () => {
@@ -99,23 +74,19 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
       })
 
       await test.step('When: 点击 Sync Provider Products', async () => {
-        // provider-sync-button is a wrapper <div>; one sync Button is rendered
-        // per configured provider, each carrying data-provider="<platform>".
+        // provider-sync-button is a wrapper div; each configured provider renders its own sync button (data-provider attr).
         const syncWrapper = page.getByTestId('provider-sync-button')
         await expect(syncWrapper).toBeVisible()
-        // Click the Stripe sync button directly (no provider dropdown anymore).
         const syncButton = syncWrapper.locator(
           '[data-testid="sync-button"][data-provider="stripe"]'
         )
         await syncButton.click()
         await demoLogger.testCode.log('Sync triggered')
 
-        // Wait for sync to complete (page reloads data)
         await page.waitForTimeout(3000)
       })
 
       await test.step('Then: 验证 sync 结果或 empty state', async () => {
-        // Check for table (mappings exist) or empty state
         const table = page.locator('table')
         const emptyState = page.getByText(/no provider products synced/i)
         const hasTable = await table.isVisible({ timeout: 5000 }).catch(() => false)
@@ -126,32 +97,18 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
         } else if (hasEmpty) {
           await demoLogger.testCode.log('Empty state visible (no Stripe products found in test config)')
         } else {
-          // Page may still be loading
           await demoLogger.testCode.log('Waiting for page to stabilize after sync')
         }
       })
     })
   })
 
-  // Scenario 3: Configure Entitlement Mapping (US-EM-004)
-  // The old detail dialog is gone; configuration happens inline in the
-  // right-hand detail panel via the EntitlementMappingsPage POM
-  // (selectProduct → configureFixedPointRule → saveChanges).
-  //
-  // Current contract (frontend/src/components/billing/
-  // entitlement-mappings-page.tsx, since commit 2ef33cc8): the entitlement
-  // key is provider-owned and permanently read-only in the detail panel, and
-  // the batch update DTO has no entitlementKey field. Operators only
-  // configure the points policy through the PointDistributionRuleEditor on
-  // each price row — the same surface driven by
-  // multiple-price-entitlement-mapping-demo.e2e.ts S2.
+  // Entitlement key is provider-owned and read-only in the detail panel (batch update DTO has no entitlementKey field);
+    // operators only configure per-price points policy.
 
   test.describe('Scenario 3: Configure Entitlement Mapping', () => {
-    // Deterministic fixture: the demo seed (scripts/lib/demo_seed.py
-    // `_ensure_subscription_history_demo_data`) guarantees a stripe mapping
-    // for `test-product-subscription` with entitlement key `professional` in
-    // the admin realm. Its external_price_id is NULL, so the price-edit-row
-    // testid suffix is the (dynamic) mapping id — resolved from the DOM below.
+    // Demo seed guarantees the stripe mapping for this product with entitlement key 'professional'; its
+        // external_price_id is NULL, so the price-edit-row testid suffix is the dynamic mapping id (resolved below).
     const SEED_PRODUCT_ID = 'test-product-subscription'
     const SEED_ENTITLEMENT_KEY = 'professional'
     const SEED_POINT_RULE_AMOUNT = 1000
@@ -186,10 +143,7 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
       await test.step('When: 选择种子 product 打开 detail panel', async () => {
         await mappingsPage.waitForDataLoaded()
 
-        // Fail loud when the seeded mapping is missing. An earlier revision
-        // returned early on an empty list here, which made this scenario
-        // silently pass in unseeded environments and hid the readonly-key
-        // regression behind a skip branch.
+        // Fail loud: an early-return on empty lists once let this scenario silently pass in unseeded environments.
         await expect(
           page.locator(SELECTORS.multiPriceMapping.mappingProductRow(SEED_PRODUCT_ID)),
           `seeded mapping product ${SEED_PRODUCT_ID} must exist (demo seed required)`,
@@ -202,17 +156,11 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
       })
 
       await test.step('When: 校验只读 entitlement key 并配置 points 策略', async () => {
-        // The seed row is the product's only price; its testid suffix is the
-        // dynamic mapping id (NULL external_price_id fallback — Creem
-        // NULL-price rows use the same rule), so resolve it generically.
         const firstPriceRow = mappingsPage.mappingDetailPanel.locator('[data-testid^="price-edit-row-"]').first()
         await expect(firstPriceRow).toBeVisible()
         const testid = (await firstPriceRow.getAttribute('data-testid')) || ''
         const priceKey = testid.replace(/^price-edit-row-/, '')
 
-        // The entitlement key is provider-owned and read-only — assert the
-        // seeded value instead of filling it (the batch update DTO no longer
-        // carries an entitlementKey field).
         const providerOwnedKey = await mappingsPage.getEntitlementKeyValue(priceKey)
         expect(
           providerOwnedKey,
@@ -220,8 +168,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
         ).toBe(SEED_ENTITLEMENT_KEY)
         await expect(mappingsPage.getSharedKeyChip(providerOwnedKey)).toBeVisible()
 
-        // Points policy is configured through the PointDistributionRuleEditor
-        // on the price row (idempotent — reuses the existing fixed rule).
         await mappingsPage.configureFixedPointRule(priceKey, SEED_POINT_RULE_AMOUNT)
         await demoLogger.testCode.log(
           `Price row ${priceKey} configured (readonly key=${providerOwnedKey}, fixed points=${SEED_POINT_RULE_AMOUNT})`,
@@ -229,18 +175,11 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
       })
 
       await test.step('Then: 验证 detail panel 包含 Save Changes 按钮', async () => {
-        // Save Changes is rendered when canManage (billing.manage). The admin
-        // persona used here holds it, so the editable variant must mount.
         await expect(mappingsPage.saveMappingButton).toBeVisible()
         await demoLogger.testCode.log('Save Changes button present — configuration form is editable')
       })
     })
   })
-
-  // Scenario 4: Stripe Checkout Flow (API-level verification)
-  //
-  // Checkout uses the payment-attempt API with an entitlement mapping target.
-  // An unknown target id must resolve to the handler's 404 response.
 
   test.describe('Scenario 4: Stripe Checkout Flow', () => {
     test('should verify checkout API returns 404 for unknown mapping id', async ({ page, loginPage, demoLogger }) => {
@@ -280,8 +219,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
       })
     })
   })
-
-  // Scenario 5: View Subscription History (US-BI-008)
 
   test.describe('Scenario 5: View Subscription History (US-BI-008)', () => {
     test('should display subscription change history', async ({ page, loginPage, demoLogger }) => {
@@ -341,7 +278,6 @@ test.describe('[Billing Admin] Stripe Payment Comprehensive Demo', () => {
   })
 })
 
-// Helper Functions
 
 async function configureStripe(
   page: import('@playwright/test').Page,

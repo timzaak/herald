@@ -10,16 +10,11 @@ use herald_domain::billing_statistics::{
 };
 use herald_domain::common::entities::app_errors::CoreError;
 
-/// Half-open window filter shared by every statistics query: `[start, today+1)`
-/// in server-local calendar days, so the current day is fully included. The
-/// alias qualifies `created_at` for the bucket-grouping query, whose join of
-/// `points_transactions pt` with `credit_buckets cb` is ambiguous (both carry
-/// `created_at`); pass `""` for single-table queries.
-///
-/// The trend queries build their day axis with `generate_series` over this
-/// same `CURRENT_DATE` calendar, so axis and filter share one source of truth.
-/// Recomputing the axis in Rust from `Utc::now()` would misalign by one day on
-/// a non-UTC session timezone and silently drop the out-of-axis trend rows.
+/// Half-open window filter `[start, today+1)` in server-local calendar days
+/// (current day fully included). `alias` qualifies `created_at` where the join
+/// makes it ambiguous; pass `""` for single-table queries. The trend day axis
+/// must use the same `CURRENT_DATE` calendar — a Rust-side `Utc::now()` axis
+/// would misalign by a day on a non-UTC session timezone and drop trend rows.
 fn window_filter(alias: &str) -> String {
     format!(
         "{alias}created_at >= CURRENT_DATE - MAKE_INTERVAL(days => $2::int - 1) AND \
@@ -65,11 +60,9 @@ impl PostgresBillingStatisticsRepository {
         realm_id: &str,
         window: StatsWindow,
     ) -> Result<PaymentStats, CoreError> {
-        // The provider × currency rows partition the same finalized-attempt
-        // set the response needs everywhere, so grand totals and per-currency
-        // amounts are derived from them in one fold instead of extra queries.
-        // Only finalized attempts enter the statistics: pending or otherwise
-        // non-terminal statuses must not touch any numerator or denominator.
+        // Provider × currency rows partition the finalized-attempt set: grand
+        // totals derive from them in one fold. Only finalized attempts may touch
+        // any numerator or denominator.
         #[derive(Debug, FromRow)]
         struct TrendRow {
             date: NaiveDate,
@@ -78,8 +71,7 @@ impl PostgresBillingStatisticsRepository {
         }
 
         let filter = window_filter("");
-        // The two queries are independent; run them concurrently instead of
-        // paying their roundtrips back to back.
+        // Independent queries — run concurrently.
         let (provider_rows, trend_rows) = tokio::try_join!(
             async {
                 sqlx::query_as::<_, ProviderCurrencyRow>(&format!(
@@ -101,10 +93,7 @@ impl PostgresBillingStatisticsRepository {
                 .map_err(|e: sqlx::Error| CoreError::DatabaseError(e.to_string()))
             },
             async {
-                // The generate_series axis IS the zero-fill: one row per
-                // calendar day of the window, ascending, with unmatched days
-                // counting zero — covering exactly the range `window_filter`
-                // selects.
+                // generate_series is the zero-fill over exactly the `window_filter` range.
                 sqlx::query_as::<_, TrendRow>(
                     r#"
                     SELECT gs::date AS date,
@@ -153,8 +142,7 @@ impl PostgresBillingStatisticsRepository {
         realm_id: &str,
         window: StatsWindow,
     ) -> Result<PointsConsumptionStats, CoreError> {
-        // Consumption is `type = 'consume'` only; revocation types are not in
-        // the filter set, so reclaimed points never offset these figures.
+        // `type = 'consume'` only — revocations never offset these figures.
         #[derive(Debug, FromRow)]
         struct TotalsRow {
             total_consumed: i64,
@@ -177,8 +165,7 @@ impl PostgresBillingStatisticsRepository {
 
         let filter = window_filter("");
         let filter_pt = window_filter("pt.");
-        // The three queries are independent; run them concurrently instead of
-        // paying their roundtrips back to back.
+        // Independent queries — run concurrently.
         let (totals, bucket_rows, trend_rows) = tokio::try_join!(
             async {
                 sqlx::query_as::<_, TotalsRow>(&format!(
@@ -215,9 +202,7 @@ impl PostgresBillingStatisticsRepository {
                 .map_err(|e: sqlx::Error| CoreError::DatabaseError(e.to_string()))
             },
             async {
-                // Same generate_series axis as the payment trend: the DB
-                // returns the full zero-filled day axis over exactly the
-                // range `window_filter` selects.
+                // Same generate_series zero-fill axis as the payment trend.
                 sqlx::query_as::<_, TrendRow>(
                     r#"
                     SELECT gs::date AS date, COALESCE(SUM(ABS(t.amount)), 0)::BIGINT AS consumed_points
@@ -273,22 +258,17 @@ struct PaymentRollup {
     providers: Vec<ProviderPaymentStats>,
 }
 
-/// Assemble provider × currency rows (ordered by provider, currency) into the
-/// nested provider → amounts-by-currency response shape, plus the grand
-/// totals and the realm-wide per-currency amounts. The rows partition the
-/// finalized attempt set, so the grand counts are the row-count sums; a
-/// currency enters `amounts_by_currency` only when it saw at least one
-/// succeeded attempt (amounts are never summed across currencies anywhere in
-/// this contract, and a failed-only currency has no amount to report).
+/// Folds provider × currency rows (already partitioning the finalized attempt
+/// set) into the nested response shape plus grand totals. A currency enters
+/// `amounts_by_currency` only with at least one succeeded attempt — amounts
+/// are never summed across currencies, and failed-only currencies report none.
 fn roll_up_provider_rows(rows: Vec<ProviderCurrencyRow>) -> PaymentRollup {
     let mut succeeded_count: i64 = 0;
     let mut failed_count: i64 = 0;
-    // (succeeded attempts, succeeded amount) per currency; BTreeMap keeps the
-    // currency ordering stable.
+    // (succeeded count, succeeded amount) per currency; BTreeMap keeps ordering stable.
     let mut by_currency: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     let mut providers: Vec<ProviderPaymentStats> = Vec::new();
-    // Dashboard analytics: saturated totals stay readable where a wrapped
-    // one would corrupt the statistics view.
+    // Saturated totals stay readable; a wrapped one would corrupt the view.
     for row in rows {
         succeeded_count = succeeded_count.saturating_add(row.succeeded_count);
         failed_count = failed_count.saturating_add(row.failed_count);

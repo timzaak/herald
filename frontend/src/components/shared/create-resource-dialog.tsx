@@ -52,7 +52,6 @@ export function CreateResourceDialog<TData, TResponse = unknown>({
     },
   })
 
-  // Reset form when dialog opens
   useEffect(() => {
     if (open) {
       form.reset(config.defaultValues)

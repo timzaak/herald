@@ -1,15 +1,4 @@
-// =============================================================================
-// Webhook Grant Idempotency Scenario Tests
-// =============================================================================
-//
-// Tests for verifying webhook duplicate delivery does not cause double point
-// grants. When a payment provider (Stripe/Creem) re-delivers a webhook event
-// with the same event_id, the system must grant points exactly once.
-//
-// User Story: US-EM-003, US-EM-004
-// Covers: Grant-side idempotency (credit ledger + wallet balance + revocation)
-//
-// =============================================================================
+// US-EM-003, US-EM-004 — duplicate webhook delivery (same event_id) must grant points exactly once.
 
 use crate::tests::helpers::billing_helpers::setup_stripe_config;
 use crate::tests::helpers::points_helpers::*;
@@ -19,17 +8,9 @@ use herald_core::domain::points::entities::CreditType;
 use test_context::test_context;
 use uuid::Uuid;
 
-// ============================================================================
-// Test 1: Stripe invoice.payment_succeeded duplicate event no double grant
-// ============================================================================
-
-// User Story: US-EM-003, US-EM-004
-// Covers: Duplicate Stripe invoice.payment_succeeded with same event_id must not
-//         create a second subscription quota entitlement or double window balance.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut SchemaTestContext) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = crate::tests::scenarios::points::fixtures::create_test_user_with_auth(
         &ctx.app_state.pool,
@@ -44,10 +25,8 @@ async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut Schema
     let external_product_id = format!("prod_stripe_{}", entitlement_key);
     let webhook_secret = "test_stripe_wh_secret";
 
-    // Setup Stripe config
     setup_stripe_config(ctx, &realm_id, "sk_test_key", webhook_secret).await;
 
-    // Create entitlement mapping so the handler knows how many points to grant
     let mapping_id = setup_test_entitlement_mapping_for_webhook(
         ctx,
         &realm_id,
@@ -60,13 +39,8 @@ async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut Schema
     )
     .await;
 
-    // Distribution-rules model: the bare mapping above carries no grant config
-    // (its role-grant callers don't need one). This test asserts a 1000
-    // subscription_credit grant on subscription.paid, so seed the equivalent
-    // quota rule owned by the mapping. Production `handle_subscription_paid`
-    // fires the `subscription_renewal` trigger (reading CURRENT rules at grant
-    // time — see `test_40_webhook_subscription_paid::seed_subscription_renewal_rule`),
-    // so the rule uses that trigger.
+    // Bare mapping carries no grant config; seed the equivalent quota rule.
+    // Production handle_subscription_paid fires the `subscription_renewal` trigger reading CURRENT rules at grant time.
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -85,32 +59,27 @@ async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut Schema
     .await
     .expect("seed subscription_renewal quota rule for idempotency test");
 
-    // Create points wallet
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Build Stripe invoice.payment_succeeded event
     let event = build_stripe_invoice_with_herald_metadata(
         &event_id,
         &stripe_subscription_id,
         &realm_id,
         user_id,
         entitlement_key,
-        2500, // amount_paid
+        2500,
     );
 
     let app = ctx.create_unified_test_router();
 
-    // When: First processing
     let response1 =
         send_stripe_webhook_with_signature(&app, &realm_id, event.clone(), webhook_secret).await;
     assert_webhook_success(&response1);
 
-    // When: Second processing (same event_id)
     let response2 =
         send_stripe_webhook_with_signature(&app, &realm_id, event, webhook_secret).await;
     assert_webhook_success(&response2);
 
-    // Then: Only one subscription quota entitlement should exist
     let entitlements =
         get_user_quota_entitlements(ctx, user_id, CreditType::SubscriptionCredit).await;
     assert_eq!(
@@ -125,7 +94,6 @@ async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut Schema
         "Granted window limit should be exactly one plan allocation"
     );
 
-    // Verify window availability reflects only one grant
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
     let remaining = compute_window_available(
         ctx,
@@ -140,7 +108,6 @@ async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut Schema
         "Window availability should reflect exactly one grant, not doubled"
     );
 
-    // Verify no revocation records were created
     let revocations = get_revocation_records(ctx, user_id).await;
     assert_eq!(
         revocations.len(),
@@ -149,19 +116,11 @@ async fn test_subscription_paid_duplicate_event_no_double_grant(ctx: &mut Schema
     );
 }
 
-// ============================================================================
-// Test 2: Creem checkout.completed duplicate event no double grant
-// ============================================================================
-
-// User Story: US-EM-003, US-EM-004
-// Covers: Duplicate Creem checkout.completed with same event_id must not
-//         create a second topup credit ledger or double wallet balance.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
     ctx: &mut SchemaTestContext,
 ) {
-    // Given
     let realm_id = ctx._realm_id.clone();
     let user_id = crate::tests::scenarios::points::fixtures::create_test_user_with_auth(
         &ctx.app_state.pool,
@@ -175,11 +134,9 @@ async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
     let event_id = generate_test_event_id();
     let webhook_secret = "test_creem_wh_secret";
 
-    // Configure Creem webhook for this realm
     ctx.with_creem_config(&realm_id, None, Some(webhook_secret), None)
         .await;
 
-    // Create entitlement mapping for checkout.completed one-time grant
     let external_product_id = format!("prod_creem_{}", entitlement_key);
     let mapping_id = setup_test_entitlement_mapping_for_webhook(
         ctx,
@@ -193,17 +150,15 @@ async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
     )
     .await;
 
-    // Set billing_type=one_time so the handler dispatches to the one-time fulfillment path
+    // billing_type=one_time routes the handler to one-time fulfillment.
     sqlx::query("UPDATE provider_entitlement_mappings SET billing_type = 'one_time' WHERE id = $1")
         .bind(mapping_id)
         .execute(&ctx.app_state.pool)
         .await
         .expect("Failed to set billing_type=one_time");
 
-    // Distribution-rules model: the bare mapping above carries no grant config.
-    // Seed the equivalent `topup` fixed rule (2000) so one-time fulfillment
-    // grants the points; the snapshot is captured onto the raw payment attempt
-    // below (this INSERT bypasses production `create_payment_attempt`).
+    // Bare mapping carries no grant config; seed the equivalent topup fixed rule
+    // (the manual INSERT below bypasses production snapshot capture).
     let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
     sqlx::query(
         "INSERT INTO points_distribution_rules
@@ -240,9 +195,8 @@ async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
     .await
     .expect("Failed to create pending payment attempt");
 
-    // This INSERT bypasses production `create_payment_attempt`, which writes
-    // the `payment_attempt_point_rules` snapshot one-time fulfillment reads to
-    // route the grant. Capture the `topup` rule seeded above onto this attempt.
+    // Manual INSERT bypasses production create_payment_attempt, which writes
+    // the payment_attempt_point_rules snapshot one-time fulfillment reads.
     snapshot_attempt_rules_for_mapping(
         &ctx.app_state.pool,
         attempt_id,
@@ -252,10 +206,8 @@ async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
     )
     .await;
 
-    // Create points wallet
     create_points_wallet(ctx, user_id, &realm_id).await;
 
-    // Build Creem checkout.completed event with herald_* metadata and attempt_id
     let event = build_creem_checkout_completed_with_herald_metadata(
         &event_id,
         entitlement_key,
@@ -263,22 +215,18 @@ async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
         user_id,
         client_app_id,
     );
-    // Inject attempt_id into metadata so the handler can find and complete the payment attempt
     let mut event = event;
     event["object"]["metadata"]["attemptId"] = serde_json::json!(attempt_id.to_string());
 
     let app = ctx.create_unified_test_router();
 
-    // When: First processing
     let response1 =
         send_webhook_with_signature(&app, &realm_id, event.clone(), webhook_secret).await;
     assert_webhook_success(&response1);
 
-    // When: Second processing (same event_id)
     let response2 = send_webhook_with_signature(&app, &realm_id, event, webhook_secret).await;
     assert_webhook_success(&response2);
 
-    // Then: Only one topup credit ledger should exist
     let ledgers = get_user_ledgers_by_credit_type(ctx, user_id, CreditType::TopupCredit).await;
     assert_eq!(
         ledgers.len(),
@@ -292,7 +240,6 @@ async fn test_creem_checkout_completed_duplicate_event_no_double_grant(
         "Granted amount should be exactly one plan allocation"
     );
 
-    // Verify wallet balance reflects only one grant
     let remaining = get_remaining_credit_by_type(ctx, user_id, CreditType::TopupCredit).await;
     assert_eq!(
         remaining, 2000,

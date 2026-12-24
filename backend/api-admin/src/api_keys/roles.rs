@@ -38,7 +38,6 @@ pub async fn get_api_key_roles(
     let realm_id = admin.realm_id().to_string();
     admin.require_permission(&state, "api_keys", "view").await?;
 
-    // Verify API Key exists and belongs to realm
     let api_key = state
         .api_key_repo
         .find_by_id(&api_key_id)
@@ -105,7 +104,6 @@ pub async fn update_api_key_roles(
     let realm_id = admin.realm_id().to_string();
     admin.require_permission(&state, "roles", "manage").await?;
 
-    // Verify API Key exists and belongs to realm
     let api_key = state
         .api_key_repo
         .find_by_id(&api_key_id)

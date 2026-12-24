@@ -9,10 +9,6 @@ use crate::authorization::{
 };
 use crate::common::entities::app_errors::CoreError;
 
-// ============================================================================
-// Role Service Implementation
-// ============================================================================
-
 pub struct RoleServiceImpl<R>
 where
     R: RoleRepository,
@@ -28,9 +24,7 @@ where
         Self { role_repository }
     }
 
-    /// Internal method: batch query roles scoped to the realm. The
-    /// repository filters by `realm_id`, so a foreign-realm ID in the input
-    /// is simply absent from the output.
+    /// Batch query roles scoped to the realm; foreign-realm IDs are absent from the output
     pub async fn list_roles_internal(
         &self,
         realm_id: &str,
@@ -64,17 +58,11 @@ where
     }
 
     async fn delete_role(&self, identity: Identity, id: Uuid) -> Result<(), CoreError> {
-        // The repository scopes the delete to the caller's realm: an id from
-        // another realm matches zero rows instead of deleting it.
         self.role_repository
             .delete_role(&identity.realm_id(), id)
             .await
     }
 }
-
-// ============================================================================
-// Permission Service Implementation
-// ============================================================================
 
 pub struct PermissionServiceImpl<P>
 where
@@ -115,16 +103,11 @@ where
     }
 
     async fn delete_permission(&self, identity: Identity, id: Uuid) -> Result<(), CoreError> {
-        // Realm-scoped like delete_role: a foreign-realm id is a no-op.
         self.permission_repository
             .delete_permission(&identity.realm_id(), id)
             .await
     }
 }
-
-// ============================================================================
-// Authorization Service Implementation
-// ============================================================================
 
 pub struct AuthorizationServiceImpl<RP, A>
 where

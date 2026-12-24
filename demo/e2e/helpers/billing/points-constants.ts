@@ -1,9 +1,3 @@
-/**
- * Points System Constants
- *
- * Shared constants for Points System demo tests
- */
-
 export const TRANSACTION_TYPES = {
   RECHARGE: 'recharge',
   CONSUME: 'consume',
@@ -18,7 +12,6 @@ export const RENEWAL_PERIOD_TYPES = {
 
 export type RenewalPeriodType = typeof RENEWAL_PERIOD_TYPES[keyof typeof RENEWAL_PERIOD_TYPES]
 
-// Wait Times (in milliseconds)
 
 export const WAIT_TIMES = {
   DEBOUNCE: 500,

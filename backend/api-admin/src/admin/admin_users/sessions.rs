@@ -19,10 +19,7 @@ use herald_core::domain::user::AdminUserService;
 use herald_core::domain::user::admin_errors::UserAdminError;
 use uuid::Uuid;
 
-/// Helper: confirm the target user exists in this realm via the admin user
-/// service. Returns `Ok(())` if found, otherwise maps the service error to an
-/// `ApiError` (404 / 403 / 500). Reuses the same realm-boundary check that
-/// other admin_users handlers rely on.
+/// Target-existence + realm-boundary check, shared with other admin_users handlers.
 async fn require_target_user(
     state: &AppState,
     identity: Identity,
@@ -81,13 +78,8 @@ async fn require_target_user(
         })
 }
 
-/// List active sessions for a user
-///
-/// Returns the user's currently active browser-token sessions (families that
-/// are not revoked and not past their absolute expiry). Requires `users.manage`
-/// permission (per kickoff-user PRD §4.1: session view and revoke reuse the
-/// existing `users.manage` permission; accounts holding only `users.view` must
-/// not see the session list). Read-only: no audit event is recorded.
+/// Session view/revoke reuse `users.manage` per kickoff-user PRD §4.1
+/// (`users.view` holders must not see the list); read-only, no audit event.
 #[utoipa::path(
     get,
     path = "/api/users/{userId}/sessions",
@@ -150,12 +142,6 @@ pub async fn list_user_sessions(
     Ok(ApiResult::ok(response))
 }
 
-/// Revoke a single session family
-///
-/// Revokes one browser-token family belonging to the target user. The
-/// `familyId` must belong to the target `userId` in this realm, otherwise 404
-/// is returned without leaking cross-realm data. Requires `users.manage`
-/// permission. An audit event is recorded best-effort.
 #[utoipa::path(
     delete,
     path = "/api/users/{userId}/sessions/{familyId}",
@@ -188,15 +174,10 @@ pub async fn revoke_user_session(
 
     require_target_user(&state, identity.clone(), &realm_id, user_id).await?;
 
-    // Ownership + lifecycle guard (design kickoff-user §4.2.2). We read the
-    // family record directly (`get_family_lifecycle`) instead of going through
-    // `list_user_sessions`, because the latter filters out revoked/expired
-    // families and could not distinguish:
-    //   (A) a family that is absent or belongs to another user / realm, and
-    //   (B) a family that belongs to this user/realm but is already revoked or
-    //       past its absolute expiry.
-    // Case (A) must return 404 to avoid leaking cross-realm data; case (B) is
-    // the concurrent idempotent no-op and must return 204.
+    // Ownership + lifecycle guard (kickoff-user §4.2.2). Read the family record
+    // directly: list_user_sessions filters revoked/expired and can't tell (A)
+    // absent/other user-or-realm → 404 apart from (B) own family already
+    // revoked/expired → concurrent idempotent no-op, 204.
     let token_service = &state.browser_token_service;
     let lifecycle = token_service
         .get_family_lifecycle(family_id)
@@ -235,9 +216,8 @@ pub async fn revoke_user_session(
         return Err(ApiError::not_found("Session not found"));
     }
 
-    // Case B: belongs to this user/realm but already revoked or expired. Treat
-    // the concurrent revocation as an idempotent success without re-revoking or
-    // recording a (misleading) audit event.
+    // Case B: own family already revoked/expired → idempotent 204, no re-revoke
+    // and no (misleading) audit event.
     if lifecycle.revoked || lifecycle.expired {
         tracing::debug!(
             realm_id = %realm_id,
@@ -261,7 +241,7 @@ pub async fn revoke_user_session(
         ApiError::internal("Failed to revoke session")
     })?;
 
-    // Best-effort audit event (ip/ua from request headers, mirroring logout.rs).
+    // Best-effort audit event.
     let user_agent = user_agent_from_headers(&headers);
     if let Err(e) = state
         .audit_event_repository
@@ -293,11 +273,6 @@ pub async fn revoke_user_session(
     Ok(ApiResult::no_content())
 }
 
-/// Revoke all active sessions for a user
-///
-/// Revokes every currently active browser-token family for the target user.
-/// Requires `users.manage` permission. Returns the count of sessions that were
-/// active at the moment of the call. An audit event is recorded best-effort.
 #[utoipa::path(
     delete,
     path = "/api/users/{userId}/sessions",
@@ -329,10 +304,8 @@ pub async fn revoke_all_user_sessions(
 
     require_target_user(&state, identity.clone(), &realm_id, user_id).await?;
 
-    // Snapshot the currently-active count for the response. Concurrent
-    // revocation/expiry between this read and the bulk revoke may cause the
-    // effective revoked count to differ; per design we treat already-revoked
-    // families as no-ops and report the snapshot count.
+    // Snapshot count: concurrent revocation/expiry may make the effective count
+    // differ; already-revoked families are no-ops, we report the snapshot.
     let token_service = &state.browser_token_service;
     let summaries = token_service
         .list_user_sessions(&user_id.to_string())

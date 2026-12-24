@@ -1,13 +1,4 @@
-// Covers US-RU-003 (OAuth Third-Party Login),
-// docs/user-stories/core/regular-user.md.
-//
-// WeChat is NOT parameterized here: its flow diverges (appid instead of
-// client_id, code2session instead of an authorization-URL browser jump), so
-// WeChat coverage lives in wechat_matching_scenarios and the miniprogram /
-// matching-specific scenarios rather than this generic framework.
-//
-// Run with `cargo nextest run --workspace unified_oauth_scenarios`.
-//
+// OAuth third-party login (US-RU-003). WeChat NOT parameterized here (appid/code2session diverge) — see wechat_matching_scenarios.
 
 use crate::tests::helpers::auth_helpers::*;
 use crate::tests::helpers::oauth_test_helpers::*;
@@ -18,23 +9,16 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use test_context::test_context;
 
-/// Configuration data for each OAuth provider type
 #[derive(Debug, Clone)]
 pub struct OAuthProviderTestConfig {
-    /// Provider type identifier (e.g., "google", "github", "wechat")
     pub provider_type: &'static str,
-    /// Test client ID for this provider
     pub client_id: &'static str,
-    /// Test client secret for this provider
     pub client_secret: &'static str,
-    /// OAuth scopes for this provider
     pub scopes: Vec<&'static str>,
-    /// Test email suffix for admin users
     pub admin_email_suffix: &'static str,
 }
 
 impl OAuthProviderTestConfig {
-    /// Create Google provider test config
     pub fn google() -> Self {
         Self {
             provider_type: "google",
@@ -45,7 +29,6 @@ impl OAuthProviderTestConfig {
         }
     }
 
-    /// Create GitHub provider test config
     pub fn github() -> Self {
         Self {
             provider_type: "github",
@@ -56,7 +39,6 @@ impl OAuthProviderTestConfig {
         }
     }
 
-    /// Create Discord provider test config
     pub fn discord() -> Self {
         Self {
             provider_type: "discord",
@@ -67,7 +49,6 @@ impl OAuthProviderTestConfig {
         }
     }
 
-    /// Create an OAuthProviderConfig from this test config
     pub fn to_provider_config(&self) -> OAuthProviderConfig {
         OAuthProviderConfig::new(
             self.provider_type,
@@ -78,13 +59,11 @@ impl OAuthProviderTestConfig {
         )
     }
 
-    /// Get admin email for a specific test scenario
     pub fn admin_email_for(&self, test_name: &str) -> String {
         format!("admin-{}@{}", test_name, self.admin_email_suffix)
     }
 }
 
-/// Available OAuth providers for testing
 pub fn all_oauth_providers() -> Vec<OAuthProviderTestConfig> {
     vec![
         OAuthProviderTestConfig::google(),
@@ -93,20 +72,6 @@ pub fn all_oauth_providers() -> Vec<OAuthProviderTestConfig> {
     ]
 }
 
-/// **User Story**: OAuth Provider Configuration
-///
-/// **Given**:
-/// - System initialized, test realm exists
-/// - User has oauth:config:create permission (realm admin)
-///
-/// **When**:
-/// - User calls POST /api/{realmId}/oauth/configs to create Provider configuration
-/// - Request body includes providerType, clientId, clientSecret, scopes, enabled: true
-///
-/// **Then**:
-/// - Returns 201 Created
-/// - Configuration correctly saved to database
-/// - Can retrieve configuration via GET /api/{realmId}/oauth/configs/{providerType}
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_provider_config_create(ctx: &mut TestContext) {
@@ -138,12 +103,10 @@ async fn test_scenario_oauth_provider_config_create(ctx: &mut TestContext) {
 
         let create_json: Value = response_json(create_response).await;
 
-        // Provider config endpoints are A-class interfaces, so response is wrapped in ApiResult: { data: {...}, meta: null }
         assert_eq!(create_json["providerType"], provider_type);
         assert_eq!(create_json["clientId"], provider_config.client_id);
         assert_eq!(create_json["scopes"], json!(provider_config.scopes));
         assert_eq!(create_json["enabled"], true);
-        // Client secret should not be returned in response
         assert!(
             create_json["data"].get("clientSecret").is_none()
                 || create_json["clientSecret"].as_str() == Some(""),
@@ -185,7 +148,6 @@ async fn test_scenario_oauth_provider_config_create(ctx: &mut TestContext) {
 
         let get_json: Value = response_json(get_response).await;
 
-        // Provider config endpoints are A-class interfaces, so response is wrapped in ApiResult: { data: {...}, meta: null }
         assert_eq!(get_json["providerType"], provider_type);
         assert_eq!(get_json["clientId"], provider_config.client_id);
         println!(
@@ -195,17 +157,6 @@ async fn test_scenario_oauth_provider_config_create(ctx: &mut TestContext) {
     }
 }
 
-/// **Given**:
-/// - System initialized, test realm exists
-/// - OAuth Provider is configured and enabled
-///
-/// **When**:
-/// - User calls GET /api/{realmId}/oauth/configs?enabled=true
-///
-/// **Then**:
-/// - Returns 200 OK
-/// - Response includes enabled Provider configurations
-/// - Configuration does not include clientSecret
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_provider_config_list_enabled(ctx: &mut TestContext) {
@@ -223,16 +174,12 @@ async fn test_scenario_oauth_provider_config_list_enabled(ctx: &mut TestContext)
         let (token, admin_user_id) = create_admin_session_with_user(ctx, &admin_email, 1800).await;
         grant_realm_admin_role(ctx, &admin_user_id).await;
 
-        // Cleanup: Delete any existing provider configurations from previous iterations
-        // This ensures we start fresh even if a previous test failed
         println!("[Cleanup] Cleaning up any existing provider configurations");
         for pt in ["google", "github", "discord"] {
             let delete_response = delete_oauth_provider_config(ctx, &realm_id, pt, &token).await;
-            // Ignore failures - the provider might not exist
             if !delete_response.status().is_success()
                 && delete_response.status() != StatusCode::NOT_FOUND
             {
-                // Log unexpected errors but continue
                 tracing::warn!(
                     "Unexpected status {} when deleting provider {}",
                     delete_response.status(),
@@ -261,7 +208,6 @@ async fn test_scenario_oauth_provider_config_list_enabled(ctx: &mut TestContext)
         );
 
         println!("[Step 3] Creating disabled Provider configuration for filtering test");
-        // Use a different valid provider type (github) as the disabled one
         let disabled_provider_type = match provider_type {
             "google" => "github",
             "github" => "google",
@@ -294,14 +240,11 @@ async fn test_scenario_oauth_provider_config_list_enabled(ctx: &mut TestContext)
 
         let list_json: Value = response_json(list_response).await;
 
-        // Provider config endpoints return array directly
-        // Should only return enabled providers
         assert!(
             !list_json.as_array().unwrap().is_empty(),
             "Should return at least one enabled provider"
         );
 
-        // Verify our provider is in the list
         let provider_found = list_json
             .as_array()
             .unwrap()
@@ -315,11 +258,9 @@ async fn test_scenario_oauth_provider_config_list_enabled(ctx: &mut TestContext)
 
         println!("[Step 4] ✓ Only enabled providers returned");
 
-        // Cleanup: Delete the disabled provider to avoid conflicts in next iteration
         println!("[Cleanup] Deleting disabled provider configuration");
         let delete_response =
             delete_oauth_provider_config(ctx, &realm_id, disabled_provider_type, &token).await;
-        // Delete should succeed even if it returns 200 or 204
         assert!(
             delete_response.status().is_success(),
             "Should delete disabled provider successfully"
@@ -328,18 +269,6 @@ async fn test_scenario_oauth_provider_config_list_enabled(ctx: &mut TestContext)
     }
 }
 
-/// **Given**:
-/// - System initialized, test realm exists
-/// - OAuth Provider is configured
-/// - User has oauth:config:delete permission
-///
-/// **When**:
-/// - User calls DELETE /api/{realmId}/oauth/configs/{providerType}
-///
-/// **Then**:
-/// - Returns 200 OK or 204 No Content
-/// - Configuration is removed from database
-/// - Cannot retrieve configuration anymore
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_provider_config_delete(ctx: &mut TestContext) {
@@ -399,19 +328,6 @@ async fn test_scenario_oauth_provider_config_delete(ctx: &mut TestContext) {
     }
 }
 
-/// **Given**:
-/// - System initialized, test realm exists
-/// - OAuth Provider is configured and enabled
-/// - Mock server is configured for testing
-///
-/// **When**:
-/// - User calls GET /api/{realmId}/oauth/{providerType}/login
-///
-/// **Then**:
-/// - Returns 200 OK with OAuth authorization data
-/// - Includes authorization URL (or redirect to mock server)
-/// - URL includes client_id, redirect_uri, scope, state parameters
-/// - State token is returned
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_authorization_url_generation(ctx: &mut TestContext) {
@@ -447,11 +363,9 @@ async fn test_scenario_oauth_authorization_url_generation(ctx: &mut TestContext)
             provider_type
         );
 
-        // Extract auth_url from JSON body
         let json: Value = response_json(auth_response).await;
 
-        // oauth_login is a B-class interface (OAuth protocol), so response is direct JSON: { authUrl: "...", state: "..." }
-        // WeChat uses snake_case "auth_url", while Google/GitHub use camelCase "authUrl"
+        // oauth_login is B-class (direct JSON); WeChat uses snake_case auth_url, Google/GitHub camelCase authUrl.
         let auth_url = json["authUrl"]
             .as_str()
             .or_else(|| json["auth_url"].as_str())
@@ -461,8 +375,6 @@ async fn test_scenario_oauth_authorization_url_generation(ctx: &mut TestContext)
 
         println!("[Step 3] Verifying authorization URL parameters");
 
-        // In test mode with mock server, URL should be redirected to mock server
-        // or contain client_id and redirect_uri
         if auth_url.contains("beeceptor") || auth_url.contains("mock") {
             println!("[Step 3] ✓ Using mock OAuth server");
         } else {
@@ -491,16 +403,6 @@ async fn test_scenario_oauth_authorization_url_generation(ctx: &mut TestContext)
         println!("[Step 4] ✓ State token extracted: {}", state_token);
     }
 }
-/// **Given**:
-/// - OAuth Provider is configured and enabled
-/// - User initiates OAuth flow
-///
-/// **When**:
-/// - OAuth callback includes invalid state token
-///
-/// **Then**:
-/// - Returns 400 Bad Request
-/// - Error message indicates invalid state
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_callback_invalid_state(ctx: &mut TestContext) {
@@ -546,15 +448,6 @@ async fn test_scenario_oauth_callback_invalid_state(ctx: &mut TestContext) {
     }
 }
 
-/// **Given**:
-/// - OAuth Provider is not configured
-///
-/// **When**:
-/// - User tries to initiate OAuth flow
-///
-/// **Then**:
-/// - Returns 404 Not Found
-/// - Error message indicates provider not configured
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_provider_not_configured(ctx: &mut TestContext) {
@@ -590,12 +483,7 @@ async fn test_scenario_oauth_provider_not_configured(ctx: &mut TestContext) {
     }
 }
 
-/// 回归（审计 run-1：generate_oauth_auth_url:login-redirect-uri-override-
-/// unvalidated）：provider-login 的可选 redirect_uri 覆盖必须精确等于
-/// canonical 回调地址。前端从不发送该参数；任何其他值都会把调用者选定的
-/// 重定向目标写进一次性流程状态、并复用于 provider 授权 URL 与 code 交换
-/// —— 对接受未注册 redirect_uri 的 provider 是授权码截获原语。
-/// 旧代码：任意值原样生效（200）。
+/// 回归：provider-login 的可选 redirect_uri 覆盖必须精确等于 canonical 回调地址——任何其他值都会把调用者选定的重定向写进一次性流程状态并复用于授权 URL 与 code 交换（对接受未注册 redirect 的 provider 是授权码截获原语）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_login_rejects_non_canonical_redirect_uri(ctx: &mut TestContext) {
@@ -622,7 +510,6 @@ async fn test_scenario_oauth_login_rejects_non_canonical_redirect_uri(ctx: &mut 
             .unwrap()
     };
 
-    // 未携带参数：照常 200（默认 canonical 回调）。
     let resp = app.clone().oneshot(login_uri(String::new())).await.unwrap();
     assert_eq!(
         resp.status(),
@@ -630,7 +517,6 @@ async fn test_scenario_oauth_login_rejects_non_canonical_redirect_uri(ctx: &mut 
         "default login must still work"
     );
 
-    // 任意外部地址必须被拒绝（旧代码：200 并把该值写入流程状态）。
     let resp = app
         .clone()
         .oneshot(login_uri(
@@ -644,7 +530,6 @@ async fn test_scenario_oauth_login_rejects_non_canonical_redirect_uri(ctx: &mut 
         "a non-canonical redirect_uri override must be rejected"
     );
 
-    // 精确等于 canonical 值（{public_base_url}/api/oauth/{realm}/{provider}/callback）仍被接受。
     let canonical = format!(
         "http://localhost:8080/api/oauth/{}/github/callback",
         realm_id

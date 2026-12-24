@@ -1,10 +1,7 @@
-//! Platform certificate download + moka cache.
-//!
-//! WeChat platform certificates are used to verify callback signatures. They
-//! are downloaded at runtime via `GET /v3/certificates` (response is
-//! AES-256-GCM encrypted with the APIv3 Key) and cached in memory keyed by
-//! realm — no persistence to `realm_config` (DEC-wechat-support-008). A manual
-//! `platform_public_key` override, when configured, is preferred over the cache.
+//! Platform certificates (downloaded via `GET /v3/certificates`, AES-256-GCM
+//! encrypted) verifying callback signatures; in-memory per-realm cache, no
+//! persistence to `realm_config` (DEC-wechat-support-008). A manual
+//! `platform_public_key` override is preferred over the cache.
 
 use std::sync::Arc;
 
@@ -17,24 +14,19 @@ use crate::models::PlatformCert;
 use crate::models::{EncryptedCert, RawPlatformCertEntry};
 use crate::signing::decrypt_aes_gcm;
 
-/// Upper bound on how long a cached certificate set is trusted without
-/// re-checking expiry (defensive; WeChat certs are typically valid ~12 months).
+/// Upper bound on trusting a cached certificate set without re-checking expiry.
 const CACHE_TTL_SECONDS: u64 = 6 * 3600;
 /// Default per-realm throttle on unknown-serial `/v3/certificates` refetches.
 const DEFAULT_REFETCH_THROTTLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-/// In-memory cache of downloaded platform certificates, keyed by realm id.
-/// Cheap to clone (Arc inner); the process-wide default is shared across all
-/// per-request clients constructed by `get_wechat_client_for_realm`.
+/// In-memory platform certificate cache, keyed by realm id. The process-wide
+/// default is shared across all per-request clients.
 #[derive(Clone)]
 pub struct PlatformCertCache {
     inner: Cache<String, Arc<Vec<PlatformCert>>>,
-    /// Per-realm "a refetch ran recently" gates. WeChat's integration
-    /// contract requires re-fetching `/v3/certificates` on an unknown serial
-    /// (the platform rotates certificates on its own schedule), but an
-    /// anonymous webhook flood with made-up serials must not turn that into
-    /// one signed outbound download per request — the gate bounds it to one
-    /// download per throttle window per realm.
+    /// Per-realm unknown-serial refetch gates: WeChat requires re-fetching
+    /// `/v3/certificates` on an unknown serial (cert rotation), but a webhook
+    /// flood with made-up serials must not cause one signed download per request.
     refetch_gates: Cache<String, ()>,
 }
 
@@ -43,9 +35,7 @@ impl PlatformCertCache {
         Self::with_refetch_throttle(DEFAULT_REFETCH_THROTTLE)
     }
 
-    /// Same cache semantics with a shortened unknown-serial refetch throttle,
-    /// so rotation convergence is testable without waiting out the
-    /// production window.
+    /// Shortened refetch throttle so rotation convergence is testable.
     pub(crate) fn with_refetch_throttle(refetch_throttle: std::time::Duration) -> Self {
         Self {
             inner: Cache::builder()
@@ -69,11 +59,8 @@ impl PlatformCertCache {
             .await;
     }
 
-    /// Claim the realm's unknown-serial refetch slot: `true` when no refetch
-    /// ran within the throttle window (this call claims the slot), `false`
-    /// while a recent refetch's gate is still live. Best-effort mutual
-    /// exclusion — concurrent callers may both win the race, which only
-    /// means a bounded handful of downloads, never one per request.
+    /// Claims the realm's refetch slot; best-effort mutual exclusion — concurrent
+    /// callers may both win, meaning a bounded handful of downloads, never one per request.
     pub async fn try_begin_refetch(&self, realm_id: &str) -> bool {
         if self.refetch_gates.get(realm_id).await.is_some() {
             return false;
@@ -82,13 +69,9 @@ impl PlatformCertCache {
         true
     }
 
-    /// Return the cached certificate matching `serial` if it is still inside
-    /// its validity window. A certificate close to expiry REMAINS USABLE for
-    /// callback verification: during WeChat's rotation overlap the old
-    /// serial's callbacks must still verify against the cached key — only
-    /// set-refresh decisions (the refetch throttle) care about freshness,
-    /// never the usability of an individual still-valid key (review
-    /// 20260919 finding 6).
+    /// A certificate close to expiry REMAINS USABLE: during WeChat's rotation
+    /// overlap the old serial's callbacks must still verify against the cached
+    /// key — only set-refresh decisions care about freshness (review 20260919 finding 6).
     pub fn find_valid<'a>(
         certs: &'a [PlatformCert],
         serial: &str,
@@ -106,19 +89,16 @@ impl Default for PlatformCertCache {
     }
 }
 
-/// Process-wide shared cache.
 static SHARED_CACHE: Lazy<PlatformCertCache> = Lazy::new(PlatformCertCache::new);
 
 impl PlatformCertCache {
-    /// The process-wide shared cache used by `WechatPayClient::new`.
+    /// Process-wide shared cache used by `WechatPayClient::new`.
     pub fn shared() -> PlatformCertCache {
         SHARED_CACHE.clone()
     }
 }
 
-/// Parse the `GET /v3/certificates` response body (list of encrypted entries)
-/// into decrypted `PlatformCert`s. Each `ExpireTime` is an RFC 3339 timestamp;
-/// the certificate PEM is the decrypted ciphertext.
+/// Decrypts the `GET /v3/certificates` response entries into `PlatformCert`s.
 pub fn parse_platform_certs(
     body: &str,
     api_v3_key: &str,
@@ -196,12 +176,9 @@ mod tests {
         assert!(certs[0].public_key_pem.contains("BEGIN CERTIFICATE"));
     }
 
-    // Intent (review 20260919 finding 6): a platform certificate stays USABLE
-    // for callback verification until it actually expires — during WeChat's
-    // rotation overlap the old serial's callbacks must verify against the
-    // cached key. The old find_fresh refused certificates within 30 minutes
-    // of expiry, rejecting callbacks whose correct key was sitting in the
-    // cache.
+    // Regression (review 20260919 finding 6): a cert stays usable until it actually
+    // expires — the old find_fresh refused certs within 30min of expiry, rejecting
+    // callbacks whose correct key was already cached.
     #[test]
     fn find_valid_uses_certificates_until_expiry() {
         let now = Utc::now();
@@ -221,10 +198,7 @@ mod tests {
         assert!(PlatformCertCache::find_valid(&certs, "absent", now).is_none());
     }
 
-    // Intent: an unknown serial must trigger at most one /v3/certificates
-    // refetch per realm per throttle window — WeChat's rotation contract
-    // requires the refetch, the throttle keeps made-up-serial floods from
-    // turning it into one signed outbound download per request.
+    // An unknown serial triggers at most one refetch per realm per throttle window.
     #[tokio::test]
     async fn refetch_throttle_gates_repeat_refetches() {
         let cache = PlatformCertCache::with_refetch_throttle(std::time::Duration::from_millis(50));

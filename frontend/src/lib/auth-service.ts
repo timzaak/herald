@@ -1,17 +1,7 @@
 /**
- * Authentication Service
- *
- * Direct API calls for authentication and authorization.
- * This service bypasses React Query to provide direct, synchronous
- * access to auth data for Zustand store updates.
- *
- * Login-family calls (login, logout, status) go through the `herald-auth-web` SDK
- * client (`lib/herald-client.ts`), which owns the token family and its
- * silent-refresh transport. Everything else (permissions, profile,
- * switch-client, PKCE exchange) uses the generated `@hey-api` client, which
- * (after `initBearerClient()` in `main.tsx`) injects
- * `Authorization: Bearer` from the SDK's token holder and silently refreshes
- * on a single 401.
+ * Login-family calls (login, logout, status) go through the `herald-auth-web`
+ * SDK client, which owns the token family and its silent-refresh transport;
+ * everything else uses the generated @hey-api client (Bearer + silent refresh).
  */
 
 import {
@@ -32,18 +22,10 @@ import type {
 import type { ConsentAgreement, HeraldClient, LoginResult } from 'herald-auth-web'
 import { ensureHeraldClient, assertActiveHeraldClient } from '@/lib/herald-client'
 
-/**
- * Extended status response with permissions
- */
 export interface ExtendedStatusResponse extends StatusResponse {
   permissions?: string[]
 }
 
-/**
- * Fetch authentication status from the API (via the Herald SDK client).
- *
- * @returns The authentication status
- */
 export async function fetchAuthStatus(herald: HeraldClient): Promise<StatusResponse> {
   const data = await herald.getStatus()
   assertActiveHeraldClient(herald)
@@ -56,11 +38,6 @@ function authHeaders(herald: HeraldClient): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-/**
- * Fetch user roles and permissions from the API
- *
- * @returns Object containing permissions and roles arrays
- */
 export async function fetchUserPermissions(
   herald: HeraldClient
 ): Promise<{ permissions: string[]; roles: string[] }> {
@@ -80,11 +57,6 @@ export async function fetchUserPermissions(
   }
 }
 
-/**
- * Fetch user profile from the API
- *
- * @returns The user profile or null if not authenticated
- */
 export async function fetchUserProfile(herald: HeraldClient): Promise<UserProfile | null> {
   const { data, error } = await getProfile({ headers: authHeaders(herald) })
   assertActiveHeraldClient(herald)
@@ -95,19 +67,14 @@ export async function fetchUserProfile(herald: HeraldClient): Promise<UserProfil
 }
 
 /**
- * Map the SDK's `LoginResult` discriminated union back onto the legacy
- * `LoginResponse` branch shape consumed by `loginFlow` and the login page
- * (`secondFactors` / `requiresTotp` / `consentRequired` / `agreements` /
- * `redirectTo` / `realmId`). Shared with the TOTP / passkey login forms, whose
- * verify endpoints return the same multi-branch bodies. The consent branch
- * restores the raw snake_case agreement summaries from the SDK's passthrough
- * so the consent UI and `toAuthConsentAgreements` keep working unchanged.
+ * Map the SDK's `LoginResult` union back onto the legacy `LoginResponse` branch
+ * shape consumed by `loginFlow` and the login forms. The consent branch restores
+ * the raw snake_case agreement summaries from the SDK passthrough.
  */
 export function mapLoginResultToResponse(result: LoginResult): LoginResponse {
   switch (result.kind) {
     case 'success':
-      // Tokens are already applied inside the SDK; callers of the direct
-      // (non-PKCE) path only read `realmId` / the absence of branch flags.
+      // Tokens are already applied inside the SDK; direct-path callers only read realmId / branch flags.
       return { realmId: result.session.realmId ?? '' } as unknown as LoginResponse
     case 'requires-second-factor':
       return {
@@ -131,11 +98,7 @@ export function mapLoginResultToResponse(result: LoginResult): LoginResponse {
   }
 }
 
-/**
- * Shared first-factor context spread: the optional Turnstile/consent/OAuth
- * fields pass through identically for password and corporate-directory (LDAP)
- * logins — new context fields must land here once, not per performer.
- */
+/** Shared first-factor context spread: new Turnstile/consent/OAuth fields land here once, not per performer. */
 function firstFactorContext(credentials: LoginRequestPayload) {
   return {
     turnstileToken: credentials.turnstileToken ?? undefined,
@@ -147,15 +110,9 @@ function firstFactorContext(credentials: LoginRequestPayload) {
 }
 
 /**
- * Perform login with credentials (via the Herald SDK client).
- *
- * The SDK applies the issued token set itself on the success branch; the
- * PKCE/OAuth context is passed through so the backend answers with
- * `redirectTo` (the code exchange stays with the caller, DEC-js-sdk-008).
- *
- * @param realmId - The realm ID to login to
- * @param credentials - Login credentials
- * @returns Login response data
+ * Perform login via the SDK client. The SDK applies the token set on success;
+ * the PKCE/OAuth context passes through so the backend answers with `redirectTo`
+ * (the code exchange stays with the caller, DEC-js-sdk-008).
  */
 export async function performLogin(
   realmId: string,
@@ -174,15 +131,7 @@ export async function performLogin(
   return mapLoginResultToResponse(result)
 }
 
-/**
- * Perform a corporate-directory (LDAP) login (via the Herald SDK client).
- *
- * The directory username is NOT split into email/username — it is a directory
- * login identifier passed through verbatim. Otherwise mirrors `performLogin`:
- * the SDK applies the issued token set itself on the success branch, and the
- * OAuth/PKCE context passes through so the backend can answer with
- * `redirectTo`.
- */
+/** LDAP login: the directory username is passed through verbatim (not split into email/username); otherwise mirrors `performLogin`. */
 export async function performLdapLogin(
   realmId: string,
   credentials: LoginRequestPayload
@@ -197,11 +146,7 @@ export async function performLdapLogin(
   return mapLoginResultToResponse(result)
 }
 
-/**
- * Perform logout — revokes the Bearer access/refresh token family via the
- * Herald SDK client (which also clears its token state and emits
- * `logged-out`).
- */
+/** Logout: revokes the Bearer token family and clears SDK token state. */
 export async function performLogout(herald: HeraldClient): Promise<void> {
   await herald.logout()
 }
@@ -234,9 +179,6 @@ export async function switchFirstPartyClient(
   return data
 }
 
-/**
- * Input for the FirstParty PKCE token exchange.
- */
 export interface PkceTokenExchangeInput {
   /** The authorization `code` returned in the login `redirectTo` URL. */
   code: string
@@ -249,17 +191,9 @@ export interface PkceTokenExchangeInput {
 }
 
 /**
- * Exchange an OAuth authorization code for a FirstParty Bearer token set.
- *
- * Wraps the generated `oauthToken` SDK function (`POST /api/oauth/{realmId}/
- * token`). The token endpoint verifies the PKCE `code_verifier` against the
- * stored S256 challenge, then issues a `FirstParty` token set for the selected
- * built-in product Client App. The response uses OAuth
- * snake_case field names (`access_token`, `refresh_token`, ...) per RFC 6749.
- *
- * @param realmId - The realm ID the code was issued in.
- * @param input   - The code + PKCE verifier + redirect URI.
- * @returns The new access + refresh token set (normalized to camelCase).
+ * Exchange an OAuth authorization code for a FirstParty Bearer token set
+ * (`POST /api/oauth/{realmId}/token`): the endpoint verifies the PKCE verifier
+ * against the stored S256 challenge. Response uses OAuth snake_case per RFC 6749.
  */
 export async function performPkceTokenExchange(
   realmId: string,
@@ -281,8 +215,7 @@ export async function performPkceTokenExchange(
   if (!data) {
     throw new Error('PKCE token exchange failed: no response data')
   }
-  // Normalize OAuth snake_case → the shared BrowserTokenResponse shape so the
-  // store and API client deal with one token-set contract everywhere.
+  // Normalize OAuth snake_case to the shared BrowserTokenResponse contract.
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token,
@@ -292,12 +225,7 @@ export async function performPkceTokenExchange(
   }
 }
 
-/**
- * Fetch auth data based on authentication status.
- * First checks auth status, then conditionally fetches user data in parallel.
- *
- * @returns Object containing auth status, user permissions, and profile
- */
+/** Fetch auth status, then permissions + profile in parallel when authenticated. */
 export async function fetchAuthData(
   herald: HeraldClient,
   realmId: string
@@ -306,14 +234,12 @@ export async function fetchAuthData(
   userPermissions: { permissions: string[]; roles: string[] }
   userProfile: UserProfile | null
 }> {
-  // First, check authentication status
   const authStatus = await fetchAuthStatus(herald)
   if (authStatus.authenticated && authStatus.realmId !== realmId) {
     herald.tokens.clear()
     throw new Error('Authenticated session does not match the route realm')
   }
 
-  // Fetch user data in parallel since they have no dependency on each other
   const [userPermissions, userProfile] = authStatus.authenticated
     ? await Promise.all([fetchUserPermissions(herald), fetchUserProfile(herald).catch(() => null)])
     : [{ permissions: [], roles: [] }, null]

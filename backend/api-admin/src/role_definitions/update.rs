@@ -14,7 +14,6 @@ use herald_core::domain::audit::{
 use herald_core::domain::authentication::Identity;
 use uuid::Uuid;
 
-/// Update role
 #[utoipa::path(
     put,
     path = "/api/roles/define/{roleId}",
@@ -43,7 +42,6 @@ pub async fn update_role(
     let realm_id = identity.realm_id();
     let admin = AdminIdentity::require_in_realm(identity.clone(), &realm_id, "role definitions")?;
     admin.require_permission(&state, "roles", "manage").await?;
-    // Check if role exists and get current data
     let current_role: Option<(bool, String)> =
         sqlx::query_as("SELECT is_builtin, name FROM roles WHERE id = $1 AND realm_id = $2")
             .bind(id)
@@ -84,7 +82,6 @@ pub async fn update_role(
         }
     };
 
-    // Protect builtin role name changes
     if is_builtin && payload.name != current_name {
         tracing::warn!(
             "Attempted to change builtin role name from '{}' to '{}'",
@@ -189,7 +186,6 @@ pub async fn update_role(
         }
     };
 
-    // Record audit event (failure does not fail the operation)
     if let Err(e) = state
         .audit_event_repository
         .create(NewAuditEvent {

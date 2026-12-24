@@ -6,7 +6,6 @@ import { server } from '@/test/mocks/server'
 import { auditListQueryOptions, auditDetailQueryOptions } from '@/data/query-options'
 import { AuditEventDetailSheet } from '../audit-event-detail-sheet'
 
-// Mock tanstack router
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }))
@@ -26,7 +25,6 @@ function renderWithQueryClient(ui: React.ReactNode) {
   return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>)
 }
 
-// Minimal component to test audit list query error handling
 function AuditListErrorTestComponent({ realmId }: { realmId: string }) {
   const { data, isLoading, error } = useQuery({
     ...auditListQueryOptions(realmId, {}),
@@ -61,9 +59,7 @@ describe('Audit API error states', () => {
       })
       expect(errorElement).toBeInTheDocument()
     })
-    // 403/network-error variants hit the identical throw→error-state branch
-    // (retry is disabled and the harness renders one error testid), so a
-    // single representative per endpoint pins the contract.
+    // One representative per endpoint pins the identical throw→error-state branch.
   })
 
   describe('Detail endpoint errors', () => {

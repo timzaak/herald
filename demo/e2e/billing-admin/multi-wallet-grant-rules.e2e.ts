@@ -1,9 +1,4 @@
-/**
- * Multi-wallet purchase distribution Demo.
- *
- * Draft user story: US-MWGR-003
- * Source: docs/user-stories/billing/multi-wallet-grant-rules.md
- */
+// US-MWGR-003
 
 import { expect } from '@playwright/test'
 

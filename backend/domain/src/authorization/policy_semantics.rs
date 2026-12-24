@@ -4,27 +4,17 @@
 //! comparison). Both consumers must read these items so the two surfaces can
 //! never drift apart.
 
-/// Actions a `manage` grant conveys on the same resource. Single source of
-/// the manage→view/create implication (permissions PRD §4.1): both the
-/// policy-check path (`action_matches_hierarchy`) and the listing path
-/// (`expand_permission_hierarchy`) read this constant, so the two cannot
-/// drift apart.
+/// Actions a `manage` grant conveys on the same resource. Single source of the manage→view/create
+/// implication: both the policy-check and listing paths read this constant so they cannot drift.
 pub const MANAGE_IMPLIES: &[&str] = &["view", "create"];
 
-/// Check if a granted action covers the requested action (with hierarchy)
-///
-/// Permission hierarchy: manage > create > view — `manage` is the only action
-/// with downward implication, covering `view` and `create` on the same
-/// resource (permissions PRD §4.1). Both the policy-check path
-/// (`matches_policy`) and the effective-permission expansion
-/// (`expand_permission_hierarchy`) derive from `MANAGE_IMPLIES`.
+/// Whether a granted action covers the requested one: `manage` implies `view`/`create` on the same
+/// resource, nothing else implies anything (permissions PRD §4.1).
 pub fn action_matches_hierarchy(granted_action: &str, requested_action: &str) -> bool {
-    // Exact match always works
     if granted_action == requested_action {
         return true;
     }
 
-    // Hierarchical checks
     match granted_action {
         "manage" => MANAGE_IMPLIES.contains(&requested_action),
         "view" => false,
@@ -32,17 +22,8 @@ pub fn action_matches_hierarchy(granted_action: &str, requested_action: &str) ->
     }
 }
 
-/// Resources covered by the seeded builtin permission definitions (the
-/// platform's own management surface). Single source of the grantor
-/// self-hold exemption boundary (permissions PRD §4.1): every
-/// permission-granting surface — role permission attachment, role policy
-/// attachment, direct user permission grants, and role assignment via the
-/// user-admin service — reads this list so the custom-permission exemption
-/// can never apply to a platform resource on one surface but not another.
-/// A resource NOT in this list is a custom permission: nobody can self-hold
-/// one before its first grant, so granting it is gated on
-/// `permissions.manage` instead (`require_grantor_self_hold` in api-admin).
-/// Keep in sync with the realm seed list in `rbac_init`.
+/// Single source of the grantor self-hold exemption boundary — every permission-granting surface reads
+/// this; resources NOT here are custom (gated on `permissions.manage`). Keep in sync with `rbac_init` seed.
 pub fn is_builtin_platform_resource(resource: &str) -> bool {
     matches!(
         resource,
@@ -63,23 +44,15 @@ pub fn is_builtin_platform_resource(resource: &str) -> bool {
     )
 }
 
-// Semantics unit tests.
-//
-// WHY: the hierarchy is a published permission contract — `manage` conveys
-// `view`/`create` and nothing else conveys anything. If these semantics drift
-// (e.g. `create` starting to imply `view`), flat checks, listed effective
-// permissions, and organization tier evaluation all change meaning at once.
-// The builtin-resource list is the escalation boundary: wrongly adding a
-// platform resource here (or dropping one) silently widens or narrows the
-// delegated-admin self-hold exemption on every grant surface at once.
+// WHY: the hierarchy and builtin list are published contracts — drift (e.g. `create` implying
+// `view`, or a platform resource added/dropped) silently changes flat checks, effective-permission
+// listings, org tier evaluation, and the delegated-admin self-hold exemption all at once.
 #[cfg(test)]
 mod hierarchy_tests {
     use super::{MANAGE_IMPLIES, action_matches_hierarchy, is_builtin_platform_resource};
 
     #[test]
     fn builtin_platform_resources_are_pinned() {
-        // Every resource named by the seeded builtin permission definitions
-        // (permissions PRD §4.1 realm-admin/user/extension lists).
         for resource in [
             "realm",
             "dashboard",
@@ -101,7 +74,6 @@ mod hierarchy_tests {
                 "seeded platform resource must require grantor self-hold: {resource}"
             );
         }
-        // Custom (tenant-defined) resources are the exemption surface.
         for resource in ["reports", "inventory", "documents", "user", "policie"] {
             assert!(
                 !is_builtin_platform_resource(resource),
@@ -127,7 +99,6 @@ mod hierarchy_tests {
     fn downward_only_no_action_implies_manage() {
         assert!(!action_matches_hierarchy("view", "manage"));
         assert!(!action_matches_hierarchy("create", "manage"));
-        // `create` does not imply `view` (permissions PRD §4.1).
         assert!(!action_matches_hierarchy("create", "view"));
     }
 

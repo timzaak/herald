@@ -58,11 +58,8 @@ export function GrantPointsDialog({ open, onOpenChange, realmId }: GrantPointsDi
 
   const grantMutation = useGrantPoints(realmId)
 
-  // Enabled buckets for the mandatory Target bucket Select.
-  // Disabled buckets are filtered out so admins can't target them.
   const { buckets } = useEnabledBuckets(realmId)
 
-  // User search query -- enabled only when query is non-empty
   const { data: usersData, isLoading: isSearching } = useQuery({
     ...usersQueryOptions(realmId, { email: userSearchQuery }),
     enabled: userSearchQuery.length > 0,
@@ -77,7 +74,6 @@ export function GrantPointsDialog({ open, onOpenChange, realmId }: GrantPointsDi
       userId: '',
       amount: 1,
       reason: '',
-      // No default bucket — grant must explicitly target a bucket.
       bucketId: '',
       validityDays: null as number | null,
     },
@@ -132,10 +128,7 @@ export function GrantPointsDialog({ open, onOpenChange, realmId }: GrantPointsDi
       onOpenChange(false)
       resetDialogState()
     } catch (error) {
-      // Defense-in-depth: the schema should block an empty/missing bucket,
-      // but if the backend still rejects with 400 `grant_bucket_required`
-      // (e.g. bucket disabled server-side between select and submit), surface
-      // the specific message instead of a generic bad-request string.
+      // Defense-in-depth: a bucket may be disabled server-side between select and submit (400 grant_bucket_required).
       if (
         typeof error === 'object' &&
         error !== null &&
@@ -157,7 +150,6 @@ export function GrantPointsDialog({ open, onOpenChange, realmId }: GrantPointsDi
     onOpenChange(nextOpen)
   }
 
-  // Permission gate -- defense-in-depth
   if (!canManagePoints) {
     return (
       <Dialog open={open} onOpenChange={handleOpenChange}>

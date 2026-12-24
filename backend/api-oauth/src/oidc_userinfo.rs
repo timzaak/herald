@@ -1,9 +1,5 @@
-//! OIDC userinfo endpoint.
-//!
-//! Returns the standard identity claims for the bearer of a browser access
-//! token — the same claim set (and values) the id_token carries. Accepts both
-//! GET and POST per OIDC Core §5.3.1; POST ignores the body entirely and reads
-//! the token only from the Authorization header.
+//! OIDC userinfo endpoint: the same claim set (and values) the id_token carries. Accepts GET and
+//! POST per OIDC Core §5.3.1; POST ignores the body and reads the token only from the Authorization header.
 
 use axum::{
     Extension, Json,
@@ -27,11 +23,8 @@ pub struct OidcUserInfoResponse {
     pub email_verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
-    /// Flat user-attribute claims (user-attributes): the same read, same
-    /// values as the id_token (single shared lookup — the two identity
-    /// surfaces cannot drift). Only third-party-visible attributes with
-    /// values enter; empty maps serialize to nothing, so realms without
-    /// visible attribute values keep the exact pre-attribute response.
+    /// Same read, same values as the id_token (single shared lookup — the identity surfaces cannot drift).
+    /// Only third-party-visible attributes with values enter; empty maps serialize to nothing.
     #[serde(flatten, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub attributes: std::collections::BTreeMap<String, serde_json::Value>,
 }
@@ -68,13 +61,9 @@ pub async fn oidc_userinfo(
     )
     .await?;
 
-    // OIDC Core §5.3.1: identity claims are served only for access tokens
-    // whose flow requested the `openid` scope. A plain OAuth token (or a
-    // first-party console session) authenticates fine but must not read the
-    // identity surface — 403, not 401, so clients can tell an invalid token
-    // apart from a scope gate. Checked directly against the scope set (not
-    // require_token_scope) because FirstParty credentials pass that gate
-    // unconditionally and must NOT pass this one.
+    // OIDC Core §5.3.1: only tokens whose flow requested `openid` may read the identity surface —
+    // 403 (not 401) so clients can tell a scope gate from an invalid token. Checked directly
+    // against the scope set because FirstParty credentials pass require_token_scope unconditionally.
     if !credential.allowed_scopes.contains(&CredentialScope::Openid) {
         return Err(ApiError::forbidden("openid scope required"));
     }
@@ -82,17 +71,12 @@ pub async fn oidc_userinfo(
     let user = identity
         .as_user()
         .ok_or_else(|| ApiError::unauthorized("invalid bearer token"))?;
-    // The middleware already guarantees the token's user realm matches the
-    // token; the path realm must match too, or one realm's endpoint must not
-    // answer for another realm's tokens.
+    // The path realm must match the token's user realm too.
     if user.realm_id != realm_id {
         return Err(ApiError::unauthorized("invalid bearer token"));
     }
 
-    // The profile row and the third-party-visible attribute claims are
-    // independent reads — fetch them concurrently instead of paying two
-    // serial DB round-trips on the userinfo path (same pattern as the
-    // authorization-code exchange in token.rs).
+    // Profile row and attribute claims are independent reads — fetch concurrently.
     let (nickname, attribute_claims) = tokio::try_join!(
         crate::oidc_id_token::profile_nickname(&state, user),
         crate::oidc_id_token::third_party_attribute_claims(&state, user)
@@ -100,8 +84,7 @@ pub async fn oidc_userinfo(
 
     tracing::debug!(realm_id = %realm_id, user_id = %user.id, "OIDC userinfo served");
 
-    // OIDC Core §5.3.2: userinfo responses carry PII and must never be
-    // stored by shared caches along the way.
+    // OIDC Core §5.3.2: userinfo responses carry PII and must never be stored by shared caches.
     Ok((
         [(CACHE_CONTROL, "no-store")],
         Json(OidcUserInfoResponse {

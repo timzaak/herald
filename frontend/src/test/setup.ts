@@ -1,17 +1,6 @@
 import { vi, beforeAll, afterEach, afterAll, beforeEach } from 'vitest'
 import { server } from './mocks/server'
 
-/**
- * Global setup file for Vitest tests.
- *
- * This file runs before each test file and configures:
- * - Global test settings
- * - Mock configurations (if needed)
- * - MSW setup (if needed for API mocking)
- */
-
-// Configure API client with baseUrl for testing
-// This ensures all API calls use a full URL that MSW can intercept
 import { client } from '@/lib/api-generated/client.gen'
 client.setConfig({
   baseUrl: 'http://localhost:3000',

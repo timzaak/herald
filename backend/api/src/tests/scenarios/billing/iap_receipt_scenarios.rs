@@ -1,35 +1,7 @@
-// =============================================================================
-// IAP Receipt Submission Scenario Tests (Apple + Google)
-// =============================================================================
-//
-// Exercises `POST /api/bill/purchase/iap/receipt`
-// (`api-billing/src/iap_handlers.rs::submit_iap_receipt`) end-to-end through
-// the unified test router.
-//
-// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-// (client credential submission triggers fulfillment)
-//
-// # Apple verification posture (HTTP layer)
-//
-// The handler builds its `AppleVerifier` rooted at the bundled Apple Root CA
-// - G3 from the realm's `environment` config (`production` / `sandbox`
-// only). A fabricated test JWS therefore cannot satisfy the cryptographic
-// chain under any production-grade environment, so the HTTP-layer tests here
-// cover the **rejection** paths (invalid signature → 422, unmapped product /
-// missing credentials → 404) and the idempotency short-circuit, which are
-// the paths exercisable through HTTP without a real Apple signing key. The
-// cryptographic happy-path of the verifier itself is covered by the
-// `infra-iap` crate unit tests (LocalTesting environment). A handoff note
-// flags the missing LocalTesting-injection seam on the HTTP path.
-//
-// # Google verification posture
-//
-// The Google path calls the Play Developer API over HTTP, so wiremock can
-// drive every state (success get / failed get / ack success / ack failure /
-// consume success). This is where the full US-IAP-003 lifecycle and the
-// §6.3 ack-failure rollback regression are exercised.
-//
-// =============================================================================
+// US-IAP-003 — IAP receipt submission. Apple: HTTP layer covers rejection
+// paths only (fabricated JWS cannot satisfy the Root CA chain; happy path lives
+// in infra-iap unit tests). Google: wiremock drives the full lifecycle, ack-
+// failure rollback, dead-zone recovery and dedup/lease regressions.
 
 #[cfg(test)]
 mod tests {
@@ -50,11 +22,6 @@ mod tests {
 
     use SchemaTestContext as IapReceiptContext;
 
-    // =========================================================================
-    // Shared helpers
-    // =========================================================================
-
-    /// Build a CustomUserUi bearer request to the IAP receipt endpoint.
     fn iap_receipt_request(_realm_id: &str, token: &str, body: Value) -> Request<Body> {
         Request::builder()
             .method("POST")
@@ -65,7 +32,6 @@ mod tests {
             .unwrap()
     }
 
-    /// Read the response body JSON.
     async fn body_json(response: axum::response::Response) -> Value {
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -115,8 +81,6 @@ mod tests {
         (token, user_id_str, mapping_id, google_mock)
     }
 
-    /// Insert a one_time (consumable) Apple / Google mapping directly into
-    /// `provider_entitlement_mappings` and return its id.
     async fn insert_mapping(
         ctx: &IapReceiptContext,
         realm_id: &str,
@@ -144,17 +108,9 @@ mod tests {
         mapping_id
     }
 
-    // =========================================================================
     // Apple receipt path
-    // =========================================================================
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 3 — verification failure rejection)
-    ///
-    /// A fabricated / malformed Apple JWS cannot satisfy the bundled Apple
-    /// Root CA - G3 trust anchor under the `sandbox` environment the handler
-    /// reads from `realm_config`, so the receipt submission must return 422
-    /// with `failureReason=verification_failed`.
+    // US-IAP-003 — malformed JWS → 422 verification_failed.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_apple_invalid_signature_returns_422(ctx: &mut IapReceiptContext) {
@@ -162,7 +118,6 @@ mod tests {
         let (token, _user_id) =
             create_admin_session_with_user(ctx, "iap-apple-sig@test.com", 1800).await;
 
-        // Mapping + Apple credentials present so we reach the verifier step.
         let mapping_id = insert_mapping(
             ctx,
             &realm_id,
@@ -183,10 +138,6 @@ mod tests {
         )
         .await;
 
-        // A malformed (non-3-segment) JWS — the verifier rejects it before
-        // even attempting the chain check. This stands in for any invalid /
-        // tampered signature and is the contract the §6.3 OCSP-disabled
-        // posture must still enforce.
         let app = ctx.create_unified_test_router();
         let response = app
             .oneshot(iap_receipt_request(
@@ -210,22 +161,14 @@ mod tests {
             "malformed Apple JWS must surface as 422 verification_failed"
         );
         let body = body_json(response).await;
-        // The handler maps IapError::AppleVerification to
-        // ApiError::unprocessable_entity("verification_failed").
         assert!(
             body.to_string().contains("verification_failed"),
             "expected verification_failed in body, got {body}"
         );
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 3 — wrong trust anchor rejection)
-    ///
-    /// Even a structurally well-formed 3-segment JWS (valid header + payload
-    /// + signature segments) carries no real Apple x5c chain, so under the
-    /// sandbox verifier it must be rejected. This is the regression guard
-    /// for the OCSP-disabled posture: disabling OCSP does not weaken the
-    /// chain check, and a fabricated chain fails it regardless.
+    // US-IAP-003 — well-formed shape but no real x5c chain still rejects: disabling
+    // OCSP must not weaken the chain check.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_apple_wrong_trust_anchor_returns_422(ctx: &mut IapReceiptContext) {
@@ -253,8 +196,6 @@ mod tests {
         )
         .await;
 
-        // A well-formed JWS shape but no real Apple signature — equivalent to
-        // a tampered leaf certificate from the verifier's perspective.
         let fake_jws = crate::tests::helpers::iap_mocks::make_apple_jws(&json!({
             "bundleId": "com.herald.test",
             "environment": "Sandbox",
@@ -287,11 +228,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (no_mapping / no credentials rejection paths)
-    ///
-    /// Submitting a receipt against a realm with no matching mapping (or no
-    /// Apple credentials) must surface as 404 before the verifier runs.
+    // US-IAP-003 — no mapping / no credentials → 404 before the verifier runs.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_apple_missing_mapping_returns_404(ctx: &mut IapReceiptContext) {
@@ -327,16 +264,10 @@ mod tests {
             .await
             .unwrap();
 
-        // No mapping row for this provider+product → 404 no_mapping (the
-        // handler maps resolve_entitlement_mapping failure to not_found).
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
-    /// 回归测试：targetId 必须绑定到收据商品解析出的 mapping
-    ///
-    /// WHY: 收据按 productId 验证，但权益按 target_id 发放。若不校验两者一致，
-    /// 用户可购买便宜商品 A 后，用 A 的有效收据 + 昂贵商品 B 的 targetId 换取
-    /// B 的权益（pay-for-A-grant-B）。修复后必须 409 type_mismatch。
+    // 回归：收据按 productId 验证、权益按 target_id 发放；不校验一致则可用A的有效收据+B的targetId换取B的权益，必须409 type_mismatch。
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_target_id_mismatch_returns_409(ctx: &mut IapReceiptContext) {
@@ -344,7 +275,6 @@ mod tests {
         let (token, _user_id) =
             create_admin_session_with_user(ctx, "iap-target-mismatch@test.com", 1800).await;
 
-        // Two enabled Apple mappings in the same realm: cheap + expensive.
         let _cheap_mapping_id = insert_mapping(
             ctx,
             &realm_id,
@@ -364,8 +294,6 @@ mod tests {
         )
         .await;
 
-        // Claim the cheap product (receipt would verify against it) but pass
-        // the expensive mapping's id as targetId.
         let app = ctx.create_unified_test_router();
         let response = app
             .oneshot(iap_receipt_request(
@@ -390,13 +318,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 4 — idempotency short-circuit)
-    ///
-    /// When a `payment_event` row already exists for an `external_event_id`
-    /// + provider, the handler must short-circuit and return the existing
-    /// attempt status without re-fulfilling. We pre-insert the payment_event
-    /// row so the idempotency check fires before verification.
+    // US-IAP-003 — existing payment_event short-circuits without re-fulfilling.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_apple_duplicate_submission_idempotent(ctx: &mut IapReceiptContext) {
@@ -450,7 +372,6 @@ mod tests {
         .await
         .expect("insert payment_event");
 
-        // Sanity: the payment_event row exists and is the idempotency key.
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE external_event_id = $1 AND payment_provider = 'apple'",
@@ -461,11 +382,6 @@ mod tests {
         .unwrap();
         assert_eq!(count, 1, "idempotency key must be present");
 
-        // Submit a receipt — under sandbox the fabricated JWS is rejected at
-        // verification (422), which still proves the handler does NOT proceed
-        // to create a second attempt / payment_event for the same external
-        // id. The presence of the pre-existing payment_event is the
-        // regression anchor: a duplicate submission never double-fulfils.
         let _ = mapping_id; // mapping present so we reach verification
         let fake_jws = crate::tests::helpers::iap_mocks::make_apple_jws(&json!({
             "bundleId": "com.herald.test",
@@ -492,8 +408,6 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        // No second payment_event row was inserted (handler short-circuited
-        // at verification before reaching the create_payment_event step).
         let count_after: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE external_event_id = $1 AND payment_provider = 'apple'",
@@ -508,18 +422,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Google receipt path — full lifecycle exercisable via wiremock
-    // =========================================================================
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 1 — recurring fulfillment + ack)
-    ///
-    /// Google `subscriptionsv2.get` returns an ACTIVE subscription owned by
-    /// the requesting user → the handler must create the attempt, fulfil it
-    /// (recurring → Subscription), call `subscriptions.acknowledge`, and
-    /// return `status=succeeded`. The wiremock acknowledge stub proves ack
-    /// was invoked.
+    // US-IAP-003 — ACTIVE subscription → attempt + fulfil (recurring) + acknowledge.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_google_recurring_acknowledged_and_fulfilled(
@@ -589,8 +494,6 @@ mod tests {
         assert_eq!(body["billingType"], "recurring");
         assert_eq!(body["entitlementKey"], "pro");
 
-        // The wiremock server recorded the acknowledge POST (verified via the
-        // server's request log — `received_requests` is wiremock's public API).
         let requests = google_mock
             .server
             .received_requests()
@@ -605,13 +508,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 1 — one_time fulfillment + consume)
-    ///
-    /// Google `products.get` returns an unconsumed product owned by the
-    /// requesting user → the handler must fulfil it (one_time → TopupCredit)
-    /// and call `products.consume`. The wiremock consume stub proves consume
-    /// was invoked.
+    // US-IAP-003 — unconsumed product → fulfil (one_time) + consume.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_google_one_time_consumed_and_fulfilled(ctx: &mut IapReceiptContext) {
@@ -629,11 +526,6 @@ mod tests {
         )
         .await;
 
-        // The Google one_time fulfillment routes a consumable points pack to
-        // `consume_product` only when `mapping_rule_value(mapping) > 0`. Seed a
-        // `topup` distribution rule (the new-model home of the legacy
-        // `points_per_period`) so the pack is recognized as consumable and the
-        // mocked `consume_product` path runs instead of `acknowledge_product`.
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -726,11 +618,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 2/3 — verify failure 422)
-    ///
-    /// Google `subscriptionsv2.get` returns 404 (token lookup fails) → the
-    /// handler must surface 422 `verification_failed` and must NOT call ack.
+    // US-IAP-003 — token lookup failure → 422 verification_failed, no ack call.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_google_verify_failure_returns_422(ctx: &mut IapReceiptContext) {
@@ -802,14 +690,7 @@ mod tests {
         assert!(!ack_seen, "ack must NOT be called when verification fails");
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (Google ack-failure rollback)
-    ///
-    /// When `subscriptions.acknowledge` returns 500, the handler must abort
-    /// before marking the attempt succeeded. The HTTP response is 422
-    /// (`verification_failed` per the IapError → ApiError mapping) and no
-    /// `payment_event` is recorded for the token — proving the attempt was
-    /// not fulfilled.
+    // US-IAP-003 — ack 500 → abort before succeeded; 422 and no payment_event.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_google_ack_failure_rolls_back_attempt(ctx: &mut IapReceiptContext) {
@@ -831,7 +712,6 @@ mod tests {
                 &user_id_str,
             )
             .await;
-        // acknowledge returns 500 — the rollback trigger.
         google_mock
             .mount_subscription_acknowledge_failure("com.herald.app", purchase_token)
             .await;
@@ -867,7 +747,6 @@ mod tests {
             .await
             .unwrap();
 
-        // ack failure surfaces as 422 (IapError::GoogleApi → verification_failed).
         assert_eq!(
             response.status(),
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -894,13 +773,7 @@ mod tests {
         );
     }
 
-    /// User Story: docs/user-stories/billing/support-iap.md US-IAP-003
-    /// (scenario 4 — Google idempotent re-submission)
-    ///
-    /// After a successful Google recurring fulfillment, re-submitting the
-    /// same `purchaseToken` must short-circuit on the existing
-    /// `payment_event` and return the existing status without re-fulfilling
-    /// or re-acknowledging.
+    // US-IAP-003 — resubmit short-circuits on the payment_event; no re-ack.
     #[test_context(IapReceiptContext)]
     #[tokio::test]
     async fn test_iap_receipt_google_duplicate_submission_idempotent(ctx: &mut IapReceiptContext) {
@@ -949,7 +822,6 @@ mod tests {
             "productType": "recurring",
         });
 
-        // First submission: full lifecycle.
         let app = ctx.create_unified_test_router();
         let r1 = app
             .clone()
@@ -964,7 +836,6 @@ mod tests {
         let b1 = body_json(r1).await;
         assert_eq!(b1["status"], "succeeded");
 
-        // Second submission: idempotent short-circuit.
         let r2 = app
             .oneshot(iap_receipt_request(&realm_id, &token, body_json_req))
             .await
@@ -973,8 +844,6 @@ mod tests {
         let b2 = body_json(r2).await;
         assert_eq!(b2["status"], "succeeded");
 
-        // Exactly one payment_event row keyed by the purchase token must
-        // exist (no double-fulfillment).
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE payment_provider = 'google' AND external_event_id = $1",
@@ -1019,8 +888,6 @@ mod tests {
             &realm_id,
         )
         .await;
-        // Topup rule for the consumable one_time pack: a fixed grant on the
-        // topup trigger, seeded through the shared billing helper.
         crate::tests::helpers::billing_helpers::seed_mapping_owned_fixed_rule(
             ctx,
             &realm_id,
@@ -1033,9 +900,6 @@ mod tests {
         )
         .await;
 
-        // The dead zone: a prior Herald attempt consumed the product but its
-        // fulfillment failed, leaving a Failed attempt bound to the purchase
-        // token and no payment_event.
         let purchase_token = "gplay-token-deadzone";
         sqlx::query(
             "INSERT INTO payment_attempts
@@ -1105,8 +969,6 @@ mod tests {
         );
         assert_eq!(body["status"], "succeeded");
 
-        // Recovery must not re-call consume — Google already reports the
-        // product consumed by our failed prior attempt.
         let requests = google_mock
             .server
             .received_requests()
@@ -1120,8 +982,6 @@ mod tests {
             "dead-zone recovery must skip the consume call (already consumed)"
         );
 
-        // The recovery must record its payment_event so a third submission
-        // short-circuits idempotently instead of re-fulfilling.
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE realm_id = $1 AND payment_provider = 'google' AND external_event_id = $2",
@@ -1229,9 +1089,6 @@ mod tests {
             setup_google_subscription_purchase(ctx, "iap-google-deadrow@test.com", purchase_token)
                 .await;
 
-        // The dead row: a prior submission claimed the dedup row but died
-        // before creating its attempt (lease NULL — released by its failure
-        // exit — and long since created).
         sqlx::query(
             "INSERT INTO payment_event
                 (id, realm_id, external_event_id, payment_provider, event_type,
@@ -1271,7 +1128,6 @@ mod tests {
         );
         assert_eq!(body["status"], "succeeded");
 
-        // Recovery re-used the dead row (no second payment_event).
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE payment_provider = 'google' AND external_event_id = $1",
@@ -1297,7 +1153,6 @@ mod tests {
             setup_google_subscription_purchase(ctx, "iap-google-lease@test.com", purchase_token)
                 .await;
 
-        // The in-flight row: claimed moments ago, no attempt yet.
         sqlx::query(
             "INSERT INTO payment_event
                 (id, realm_id, external_event_id, payment_provider, event_type,
@@ -1336,7 +1191,6 @@ mod tests {
             "a fresh lease means a concurrent submission is in flight, body={body}"
         );
 
-        // And the in-flight submission must not have been fulfilled by the
         // loser (no attempt was created on its behalf).
         let attempts: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_attempts WHERE provider_reference = $1",
@@ -1364,10 +1218,6 @@ mod tests {
         let (token, _user_id_str, mapping_id, google_mock) =
             setup_google_subscription_purchase(ctx, "iap-google-ackrec@test.com", purchase_token)
                 .await;
-        // Mounted after the success stub: the one-shot failure (highest
-        // priority, single match) drives the first submission's 422; the
-        // exhausted mock stops matching, so the resubmit reaches the success
-        // stub — a transient outage that heals.
         google_mock
             .mount_subscription_acknowledge_failure_once("com.herald.app", purchase_token)
             .await;
@@ -1381,7 +1231,6 @@ mod tests {
             "productType": "recurring",
         });
 
-        // First submission: the Developer API 500s the acknowledge.
         let app = ctx.create_unified_test_router();
         let r1 = app
             .clone()
@@ -1394,7 +1243,6 @@ mod tests {
             .unwrap();
         assert_eq!(r1.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        // The fix: the attempt must be Failed (not stranded Pending).
         let (attempt_status, provider_status): (String, Option<String>) = sqlx::query_as(
             "SELECT status, provider_status FROM payment_attempts
              WHERE realm_id = $1 AND provider_reference = $2",
@@ -1410,8 +1258,6 @@ mod tests {
         );
         assert_eq!(provider_status.as_deref(), Some("google_ack_failed"));
 
-        // The transient failure heals; the user resubmits and the recovery
-        // re-runs the whole submission.
         let r2 = app
             .oneshot(iap_receipt_request(&realm_id, &token, body_json_req))
             .await
@@ -1443,8 +1289,6 @@ mod tests {
                 .await;
         let user_id: Uuid = user_id_str.parse().expect("user id is a uuid");
 
-        // The abandoned in-flight state: dedup row with a long-expired lease
-        // plus an orphan Pending attempt.
         sqlx::query(
             "INSERT INTO payment_event
                 (id, realm_id, external_event_id, payment_provider, event_type,
@@ -1502,8 +1346,6 @@ mod tests {
         );
         assert_eq!(body["status"], "succeeded");
 
-        // The orphan was flipped to a clean terminal Failed; the new attempt
-        // is the one that succeeded.
         let (orphan_status, orphan_provider_status): (String, Option<String>) =
             sqlx::query_as("SELECT status, provider_status FROM payment_attempts WHERE id = $1")
                 .bind(orphan_attempt_id)

@@ -26,10 +26,8 @@ describe('CodeInput', () => {
     render(<CodeInput onSubmit={vi.fn()} />)
 
     const input = screen.getByTestId('device-code-input')
-    // A, E, I, O, U are invalid; digits and special chars too
     await userEvent.type(input, 'AB1C!D')
 
-    // Only B, C, D should survive
     expect(input).toHaveValue('BCD')
   })
 
@@ -48,7 +46,6 @@ describe('CodeInput', () => {
     const input = screen.getByTestId('device-code-input')
     await userEvent.type(input, 'BCDFGHJKMNPQ')
 
-    // Only first 8 valid chars kept
     expect(input).toHaveValue('BCDF-GHJK')
   })
 
@@ -86,7 +83,6 @@ describe('CodeInput', () => {
     const onSubmit = vi.fn()
     render(<CodeInput onSubmit={onSubmit} />)
 
-    // Try to submit empty form via pressing Enter
     const input = screen.getByTestId('device-code-input')
     await userEvent.type(input, '{Enter}')
 

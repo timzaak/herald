@@ -1,10 +1,5 @@
-// MCP tool input/output DTOs and argument normalization.
-//
-// Tool-facing pagination is uniformly 1-based across all five tools. The
-// backing layers are NOT uniform (points infra is 1-based, audit infra is
-// 0-based); the per-tool conversions live in tools.rs and the helpers here
-// keep the tool contract itself consistent so agents never have to know
-// which legacy layer a tool reads from.
+// Tool-facing pagination is uniformly 1-based; the backing layers are NOT (points 1-based,
+// audit 0-based) — conversions live in tools.rs so agents never need to know which layer a tool reads.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use herald_core::domain::audit::{AuditAction, AuditCategory};
@@ -22,8 +17,7 @@ pub const MAX_PAGE_SIZE: u64 = 100;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueryUsersInput {
-    /// Optional user ID (UUID). When provided, returns that single user's
-    /// detail instead of a list.
+    /// When provided, returns that single user's detail instead of a list.
     pub user_id: Option<String>,
     /// Optional exact email filter for list mode.
     pub email: Option<String>,
@@ -45,16 +39,11 @@ pub struct GetPointsBalanceInput {
 pub struct ListPointsTransactionsInput {
     /// Target user ID (UUID).
     pub user_id: String,
-    /// Optional transaction type filter: recharge, consume, subscription_grant,
-    /// subscription_renewal, subscription_upgrade, subscription_downgrade,
-    /// registration_grant, free_periodic_grant, refund_revoke, expire_revoke,
-    /// cancel_revoke, expiration, refund, grant.
+    /// Optional type filter; accepted values are enumerated in the parse error.
     pub transaction_type: Option<String>,
-    /// Optional start time bound (RFC 3339 timestamp, or a bare YYYY-MM-DD
-    /// date interpreted as midnight UTC, e.g. 2026-01-01T00:00:00Z).
+    /// RFC 3339 timestamp, or a bare YYYY-MM-DD date (midnight UTC).
     pub start_time: Option<String>,
-    /// Optional end time bound (RFC 3339 timestamp, or a bare YYYY-MM-DD
-    /// date interpreted as midnight UTC).
+    /// RFC 3339 timestamp, or a bare YYYY-MM-DD date (midnight UTC).
     pub end_time: Option<String>,
     /// 1-based page number (default 1; values below 1 are rejected).
     pub page: Option<u64>,
@@ -65,8 +54,7 @@ pub struct ListPointsTransactionsInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListAuditLogsInput {
-    /// Optional audit category filter: user_management, rbac, realm_management,
-    /// auth, billing, oauth, compliance.
+    /// Optional category filter; accepted values are enumerated in the parse error.
     pub category: Option<String>,
     /// Optional audit action filter (e.g. user.create, auth.login).
     pub action: Option<String>,
@@ -82,19 +70,16 @@ pub struct ListAuditLogsInput {
     pub page_size: Option<u64>,
 }
 
-// Self-face inputs: the operating user is always derived from the verified
-// identity — a userId is structurally absent, not merely ignored.
+// Self-face inputs: the operating user is always from the verified identity — no userId field exists at all.
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MyTransactionsInput {
-    /// Optional transaction type filter (same values as the admin tool).
+    /// Optional type filter; accepted values are enumerated in the parse error.
     pub transaction_type: Option<String>,
-    /// Optional start time bound (RFC 3339 timestamp, or a bare YYYY-MM-DD
-    /// date interpreted as midnight UTC).
+    /// RFC 3339 timestamp, or a bare YYYY-MM-DD date (midnight UTC).
     pub start_time: Option<String>,
-    /// Optional end time bound (RFC 3339 timestamp, or a bare YYYY-MM-DD
-    /// date interpreted as midnight UTC).
+    /// RFC 3339 timestamp, or a bare YYYY-MM-DD date (midnight UTC).
     pub end_time: Option<String>,
     /// 1-based page number (default 1; values below 1 are rejected).
     pub page: Option<u64>,
@@ -111,10 +96,8 @@ pub struct MySubscriptionsInput {
     pub page_size: Option<u64>,
 }
 
-/// Input for the argument-less self tools. Without a typed parameter rmcp
-/// silently drops `arguments`, so a client asking for another user via
-/// `userId` would believe it succeeded; `deny_unknown_fields` turns that
-/// into a visible invalid-params error instead.
+/// Without a typed parameter rmcp silently drops `arguments`, so a client asking for another user
+/// via `userId` would believe it succeeded; `deny_unknown_fields` turns that into a visible error.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NoInput {}
@@ -128,17 +111,13 @@ pub struct UserItem {
     /// Numeric status: 0=wait_verified, 1=normal, 2=forbidden, 3=deleted.
     pub status: i32,
     pub created_at: String,
-    /// Declared realm attributes with this user's values (user-attributes).
-    /// Present ONLY on the single-user detail branch of query_users and on
-    /// get_my_profile; the list branch keeps it absent (field minimization
-    /// — the list response must not swell with per-user attribute data).
+    /// Present ONLY on the single-user detail branch and get_my_profile; the list branch keeps
+    /// it absent (field minimization).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attributes: Option<Vec<McpUserAttribute>>,
 }
 
-/// Minimal per-attribute rendering an agent needs: name, display name,
-/// current values. Validators and visibility switches stay off this face
-/// (field minimization; full rendering lives on the admin/ext APIs).
+/// Minimal rendering (name, display name, values); validators/visibility stay on the admin/ext APIs.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpUserAttribute {
@@ -161,8 +140,7 @@ pub struct UsersPage {
 #[serde(rename_all = "camelCase")]
 pub struct PointsBalanceView {
     pub user_id: String,
-    /// Always "realm": balances sum every account bucket in the realm and
-    /// are never narrowed by the connecting client.
+    /// Always "realm": balances sum every account bucket, never narrowed by the connecting client.
     pub scope: String,
     pub balance: i64,
     pub topup_balance: i64,
@@ -233,17 +211,13 @@ pub struct RealmConfigStatus {
     pub configs: Vec<ConfigStatusItem>,
 }
 
-/// One of the caller's own subscriptions. `activeEntitlements` carries the
-/// row's entitlement key only while the status actually grants access
-/// (SubscriptionStatus::has_access); payment metadata and external
-/// provider ids are deliberately absent (field minimization for third-party
-/// model surfaces).
+/// `activeEntitlements` carries the entitlement key only while the status grants access;
+/// payment metadata and external provider ids are deliberately absent (field minimization).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionItem {
     pub id: String,
-    /// Subscription status as-is (active, trialing, canceled, expired, …):
-    /// expired/canceled rows stay visible with hasAccess=false.
+    /// Status as-is; expired/canceled rows stay visible with hasAccess=false.
     pub status: String,
     pub billing_type: String,
     pub entitlement_key: String,
@@ -259,8 +233,7 @@ pub struct SubscriptionItem {
 pub struct MySubscriptionsPage {
     /// Whether the user has ANY subscription row (all statuses).
     pub has_subscription: bool,
-    /// Whether ANY of the user's rows currently grants access — computed
-    /// over the full row set, unaffected by the current page.
+    /// Whether ANY row currently grants access — computed over the full row set, not the page.
     pub has_active_subscription: bool,
     pub subscriptions: Vec<SubscriptionItem>,
     pub page: u64,
@@ -268,9 +241,8 @@ pub struct MySubscriptionsPage {
     pub total: u64,
 }
 
-/// Normalize tool-facing pagination: 1-based, page<1 rejected (agent should
-/// self-correct rather than silently read a different page), pageSize clamped
-/// to 1..=100 to bound response size.
+/// 1-based; page<1 rejected (agent should self-correct rather than silently read another page);
+/// pageSize clamped to bound response size.
 pub fn normalize_page(page: Option<u64>, page_size: Option<u64>) -> Result<(u64, u64), ToolError> {
     let page = page.unwrap_or(DEFAULT_PAGE);
     if page < 1 {
@@ -314,18 +286,15 @@ pub fn parse_audit_category(field: &str, value: &str) -> Result<AuditCategory, T
 
 pub fn parse_audit_action(field: &str, value: &str) -> Result<AuditAction, ToolError> {
     serde_json::from_str(&format!("\"{value}\"")).map_err(|_| {
-        // Enumerate a stable hint instead of the full variant list: the
-        // category filter is the primary axis agents use.
+        // Stable hint instead of the full variant list: the category filter is the primary axis agents use.
         ToolError::invalid_argument(format!(
             "'{field}' is not a known audit action (e.g. user.create, auth.login)."
         ))
     })
 }
 
-/// Audit log time filter: RFC 3339, or a bare YYYY-MM-DD interpreted as
-/// midnight UTC (the admin audit console additionally tolerates
-/// space-separated timezone offsets; this stricter form keeps the tool
-/// contract explicit).
+/// RFC 3339, or a bare YYYY-MM-DD as midnight UTC; stricter than the admin console (which also
+/// tolerates space-separated offsets) to keep the tool contract explicit.
 pub fn parse_query_time(field: &str, value: &str) -> Result<DateTime<Utc>, ToolError> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(value) {
         return Ok(dt.to_utc());
@@ -338,10 +307,8 @@ pub fn parse_query_time(field: &str, value: &str) -> Result<DateTime<Utc>, ToolE
     )))
 }
 
-/// A time range with its bounds swapped would silently match zero rows —
-/// the agent would read a parameter error as "no data for this period" and
-/// keep reasoning on the empty result. Reject it as invalid_argument naming
-/// both fields instead.
+/// A swapped range would silently match zero rows — the agent would read it as "no data for
+/// this period" and keep reasoning on the empty result — so it is rejected as invalid_argument.
 pub fn ensure_time_order(
     start: Option<DateTime<Utc>>,
     end: Option<DateTime<Utc>>,
@@ -356,13 +323,9 @@ pub fn ensure_time_order(
     Ok(())
 }
 
-/// A parsed optional time bound pair.
 pub type TimeRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
-/// Parse an optional (startTime, endTime) pair AND enforce their order in
-/// one call — a caller cannot accidentally take the parsing half without
-/// the swapped-bounds rejection, which would silently return empty result
-/// sets for inverted ranges.
+/// Parses and enforces order in one call so a caller cannot skip the swapped-bounds rejection.
 pub fn parse_time_range(start: Option<&str>, end: Option<&str>) -> Result<TimeRange, ToolError> {
     let start = start
         .map(|value| parse_query_time("startTime", value))
@@ -378,9 +341,7 @@ pub fn parse_time_range(start: Option<&str>, end: Option<&str>) -> Result<TimeRa
 mod tests {
     use super::*;
 
-    // Pagination base handling differs between the legacy backing layers
-    // (points 1-based, audit 0-based); the tool surface must stay uniformly
-    // 1-based so these conversions cannot silently drift.
+    // Backing layers differ (points 1-based, audit 0-based); the tool surface must stay uniformly 1-based.
     #[test]
     fn normalize_page_applies_defaults_clamp_and_rejects_zero() {
         assert_eq!(normalize_page(None, None).unwrap(), (1, 20));
@@ -431,8 +392,7 @@ mod tests {
 
     #[test]
     fn points_and_audit_time_filters_accept_the_same_formats() {
-        // WHY: MCP callers should not need tool-specific serialization rules
-        // for two otherwise identical time ranges.
+        // MCP callers should not need tool-specific serialization rules for identical time ranges.
         assert!(parse_query_time("startTime", "2026-01-01T00:00:00Z").is_ok());
         assert!(parse_query_time("startTime", "2026-01-01").is_ok());
         assert!(parse_query_time("startTime", "yesterday").is_err());

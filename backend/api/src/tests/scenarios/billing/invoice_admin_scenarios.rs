@@ -1,14 +1,5 @@
-// =============================================================================
-// Invoice Admin Scenario Tests
-// =============================================================================
-//
-// Tests for admin invoice management: seller config, CRUD, status transitions.
-//
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-IV-010, US-IV-001, US-IV-002, US-IV-003, US-IV-004,
-//         US-IV-005, US-IV-006, US-IV-007, US-IV-012
-//
-// =============================================================================
+// US-IV-001~007, US-IV-010, US-IV-012 — admin invoice management: seller
+// config, CRUD, status transitions.
 
 #[cfg(test)]
 mod tests {
@@ -26,13 +17,11 @@ mod tests {
 
     use SchemaTestContext as InvoiceTestContext;
 
-    // Helper: parse response body to JSON
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // Helper: create a draft invoice via API, return the full response JSON
     async fn create_draft_invoice(
         app: &axum::Router,
         token: &str,
@@ -73,7 +62,6 @@ mod tests {
         parse_body(response.into_body()).await
     }
 
-    // Helper: create a test account row (invoice FK target)
     async fn ensure_test_account(ctx: &InvoiceTestContext, realm_id: &str) -> Uuid {
         let account_id = Uuid::now_v7();
         sqlx::query(
@@ -91,17 +79,9 @@ mod tests {
         account_id
     }
 
-    // =========================================================================
     // Test: Seller Config Upsert (US-IV-010)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-010
-    //
-    // Given: An authenticated admin
-    // When: PUT seller config with name/address/email/phone
-    // Then: GET returns all fields matching
-    // When: PUT again with updated name
-    // Then: GET returns updated name
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -110,7 +90,6 @@ mod tests {
         let _realm_id = ctx._realm_id.clone();
         let admin_token = setup_billing_admin_session(ctx, "invoice-seller@test.com").await;
 
-        // Step 1: PUT seller config with all fields
         let put_payload = json!({
             "sellerName": "Acme Corp",
             "sellerAddress": "123 Main St, Springfield",
@@ -140,7 +119,6 @@ mod tests {
         assert_eq!(body["sellerEmail"], "billing@acme.com");
         assert_eq!(body["sellerPhone"], "+1-555-0100");
 
-        // Step 2: GET seller config, verify all fields match
         let response = app
             .clone()
             .oneshot(
@@ -161,7 +139,6 @@ mod tests {
         assert_eq!(body["sellerEmail"], "billing@acme.com");
         assert_eq!(body["sellerPhone"], "+1-555-0100");
 
-        // Step 3: PUT again with updated name
         let put_payload_updated = json!({
             "sellerName": "Acme Corp International",
             "sellerAddress": "123 Main St, Springfield",
@@ -186,7 +163,6 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
 
-        // Step 4: GET again, verify updated
         let response = app
             .clone()
             .oneshot(
@@ -205,18 +181,9 @@ mod tests {
         assert_eq!(body["sellerName"], "Acme Corp International");
     }
 
-    // =========================================================================
     // Test: Create Invoice (US-IV-001)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-001
-    //
-    // Given: An authenticated admin
-    // When: POST /invoices with line items
-    // Then: Returns 201, invoiceNumber starts with "INV-", status "draft"
-    // And: Amount calculations are correct
-    // When: Create second invoice
-    // Then: Invoice number increments
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -240,7 +207,6 @@ mod tests {
             }),
         ];
 
-        // Create first invoice
         let inv1 = create_draft_invoice(
             &app,
             &admin_token,
@@ -251,7 +217,6 @@ mod tests {
         )
         .await;
 
-        // Verify basic fields
         assert!(inv1["invoiceNumber"].is_string());
         let invoice_number_1 = inv1["invoiceNumber"].as_str().unwrap();
         assert!(
@@ -262,17 +227,14 @@ mod tests {
         assert_eq!(inv1["status"], "draft");
         assert_eq!(inv1["currency"], "USD");
 
-        // Verify amount calculations: 10*15000 + 1*5000 = 155000
         assert_eq!(inv1["subtotal"], 155000);
         assert_eq!(inv1["total"], 155000);
 
-        // Verify line items returned
         let items = inv1["lineItems"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["subtotal"], 150000);
         assert_eq!(items[1]["subtotal"], 5000);
 
-        // Create second invoice -- verify number increments
         let line_items_2 = vec![json!({
             "name": "License Fee",
             "quantity": "1",
@@ -295,24 +257,15 @@ mod tests {
             "Expected second invoice number to start with INV-, got: {}",
             invoice_number_2
         );
-        // Verify the second invoice number differs from the first
         assert_ne!(
             invoice_number_1, invoice_number_2,
             "Second invoice should have a different number"
         );
     }
 
-    // =========================================================================
     // Test: Edit Draft Invoice (US-IV-002)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-002
-    //
-    // Given: A draft invoice
-    // When: PATCH with updated line items and billing name
-    // Then: Response has updated billing name and recalculated amounts
-    // When: Issue the invoice, then try to PATCH again
-    // Then: Returns 409
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -322,7 +275,6 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "invoice-edit@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create a draft invoice
         let line_items = vec![json!({
             "name": "Item A",
             "quantity": "2",
@@ -341,7 +293,6 @@ mod tests {
 
         let invoice_id = inv["id"].as_str().unwrap();
 
-        // PATCH with updated line items and billing name
         let patch_payload = json!({
             "billingName": "Updated Client Name",
             "billingTaxId": "TAX-001",
@@ -377,20 +328,16 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = parse_body(response.into_body()).await;
 
-        // Verify updated billing name
         assert_eq!(body["billingName"], "Updated Client Name");
 
-        // Verify recalculated amounts: 3*12000 + 1*5000 = 41000
         assert_eq!(body["subtotal"], 41000);
         assert_eq!(body["total"], 41000);
 
-        // Verify updated line items
         let items = body["lineItems"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["name"], "Item A (updated)");
         assert_eq!(items[1]["name"], "Item B (new)");
 
-        // Issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -407,7 +354,6 @@ mod tests {
 
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Try to PATCH again on issued invoice -> 409
         let patch_after_issue = json!({
             "billingName": "Should Not Work",
             "billingTaxId": "TAX-001",
@@ -435,19 +381,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: List Invoices (US-IV-003)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-003
-    //
-    // Given: 3 invoices: 1 draft, 1 issued, 1 voided
-    // When: GET /invoices (no filter)
-    // Then: total = 3
-    // When: GET /invoices?status=issued
-    // Then: total = 1
-    // When: GET /invoices with pageSize=2&page=1
-    // Then: 2 items returned, total=3
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -463,7 +399,6 @@ mod tests {
             "unitPrice": 10000,
         })];
 
-        // Invoice 1: leave as draft
         let inv1 = create_draft_invoice(
             &app,
             &admin_token,
@@ -475,7 +410,6 @@ mod tests {
         .await;
         let inv1_id = inv1["id"].as_str().unwrap();
 
-        // Invoice 2: issue it
         let inv2 = create_draft_invoice(
             &app,
             &admin_token,
@@ -502,7 +436,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Invoice 3: void it
         let inv3 = create_draft_invoice(
             &app,
             &admin_token,
@@ -514,7 +447,6 @@ mod tests {
         .await;
         let inv3_id = inv3["id"].as_str().unwrap();
 
-        // Void invoice 3 (can void from draft)
         let void_response = app
             .clone()
             .oneshot(
@@ -593,21 +525,12 @@ mod tests {
             "Expected 2 items on page 1"
         );
 
-        // Suppress unused variable warnings
         let _ = inv1_id;
     }
 
-    // =========================================================================
     // Test: Get Invoice Detail (US-IV-004)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-004
-    //
-    // Given: An invoice with line items
-    // When: GET /invoices/{id}
-    // Then: Full detail returned: invoice fields, line items array, history array
-    // When: GET /invoices/{nonexistent-id}
-    // Then: Returns 404
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -632,7 +555,6 @@ mod tests {
             }),
         ];
 
-        // Create invoice
         let inv = create_draft_invoice(
             &app,
             &admin_token,
@@ -645,7 +567,6 @@ mod tests {
 
         let invoice_id = inv["id"].as_str().unwrap();
 
-        // GET detail
         let detail_response = app
             .clone()
             .oneshot(
@@ -662,7 +583,6 @@ mod tests {
         assert_eq!(detail_response.status(), StatusCode::OK);
         let detail = parse_body(detail_response.into_body()).await;
 
-        // Verify invoice fields
         assert_eq!(detail["status"], "draft");
         assert_eq!(detail["currency"], "USD");
         assert_eq!(detail["billingName"], "Detail Test Client");
@@ -670,11 +590,9 @@ mod tests {
         assert!(detail["invoiceNumber"].is_string());
         assert!(detail["id"].is_string());
 
-        // Verify amounts: 20*8000 + 5*12000 = 220000
         assert_eq!(detail["subtotal"], 220000);
         assert_eq!(detail["total"], 220000);
 
-        // Verify line items array
         let items = detail["lineItems"].as_array().unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["name"], "Design Work");
@@ -693,7 +611,6 @@ mod tests {
         assert_eq!(items[1]["name"], "Project Management");
         assert_eq!(items[1]["subtotal"], 60000);
 
-        // Verify history array (should have at least a "created" event)
         let history = detail["history"].as_array().unwrap();
         assert!(
             !history.is_empty(),
@@ -702,7 +619,6 @@ mod tests {
         let has_created_event = history.iter().any(|h| h["eventType"] == "created");
         assert!(has_created_event, "Expected a 'created' event in history");
 
-        // GET nonexistent invoice -> 404
         let nonexistent_id = Uuid::now_v7();
         let not_found_response = app
             .clone()
@@ -724,14 +640,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: Issue Invoice (US-IV-005)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-005 验收标准 1, 2
-    //
-    // Scenario 1: Issue a draft invoice with line items -> status "issued"
-    // Scenario 2: Issue an empty invoice (no line items) -> rejected with 400
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -760,7 +671,6 @@ mod tests {
         let invoice_id = inv["id"].as_str().unwrap();
         assert_eq!(inv["status"], "draft");
 
-        // Issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -778,23 +688,19 @@ mod tests {
         assert_eq!(issue_response.status(), StatusCode::OK);
         let body = parse_body(issue_response.into_body()).await;
 
-        // Verify status changed to "issued"
         assert_eq!(body["status"], "issued");
         assert_eq!(body["id"], invoice_id);
 
-        // Verify issued_at is set
         assert!(
             body["issuedAt"].is_string(),
             "issuedAt should be set after issuing"
         );
 
-        // Verify issue_date is set
         assert!(
             body["issueDate"].is_string(),
             "issueDate should be set after issuing"
         );
 
-        // Verify history contains an "issued" event
         let history = body["history"].as_array().unwrap();
         let has_issued_event = history.iter().any(|h| h["eventType"] == "issued");
         assert!(
@@ -811,9 +717,6 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "invoice-issue-empty@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create an invoice with an empty line_items array via direct API call
-        // (create_draft_invoice helper requires line items and asserts 201,
-        //  so we create manually to send empty line items)
         let payload = json!({
             "accountId": account_id.to_string(),
             "currency": "USD",
@@ -841,10 +744,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The create endpoint may succeed with empty items (validation requires length >= 1).
-        // If it does, we cannot test issuing it. If validation rejects, we verify that.
-        // Based on CreateInvoiceRequest validation: #[validate(length(min = 1))] on line_items
-        // So the creation itself should fail with 400.
         assert_eq!(
             response.status(),
             StatusCode::BAD_REQUEST,
@@ -852,15 +751,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: Void Invoice (US-IV-006)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-006 验收标准 1, 2, 3
-    //
-    // Scenario 1: Void a draft invoice -> status "void"
-    // Scenario 2: Void an issued invoice with reason -> status "void"
-    // Scenario 3: Void a paid invoice -> rejected (terminal state)
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -889,7 +782,6 @@ mod tests {
         let invoice_id = inv["id"].as_str().unwrap();
         assert_eq!(inv["status"], "draft");
 
-        // Void the draft invoice
         let void_response = app
             .clone()
             .oneshot(
@@ -911,13 +803,11 @@ mod tests {
 
         assert_eq!(body["status"], "void");
 
-        // Verify voided_at is set
         assert!(
             body["voidedAt"].is_string(),
             "voidedAt should be set after voiding"
         );
 
-        // Verify history contains a "voided" event
         let history = body["history"].as_array().unwrap();
         let has_voided_event = history.iter().any(|h| h["eventType"] == "voided");
         assert!(has_voided_event, "Expected a 'voided' event in history");
@@ -949,7 +839,6 @@ mod tests {
 
         let invoice_id = inv["id"].as_str().unwrap();
 
-        // First issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -965,7 +854,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Now void the issued invoice with a reason
         let void_reason = "Customer requested cancellation";
         let void_response = app
             .clone()
@@ -987,7 +875,6 @@ mod tests {
         assert_eq!(body["status"], "void");
         assert_eq!(body["voidReason"], void_reason);
 
-        // Verify voided_at is set
         assert!(
             body["voidedAt"].is_string(),
             "voidedAt should be set after voiding an issued invoice"
@@ -1020,7 +907,6 @@ mod tests {
 
         let invoice_id = inv["id"].as_str().unwrap();
 
-        // Issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -1036,7 +922,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Mark as paid
         let paid_response = app
             .clone()
             .oneshot(
@@ -1052,7 +937,6 @@ mod tests {
             .unwrap();
         assert_eq!(paid_response.status(), StatusCode::OK);
 
-        // Try to void the paid invoice -> should be rejected (409 terminal state)
         let void_response = app
             .clone()
             .oneshot(
@@ -1076,14 +960,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: Mark Paid (US-IV-007)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-007 验收标准 1, 3
-    //
-    // Scenario 1: Mark an issued invoice as paid -> status "paid"
-    // Scenario 2: Mark a draft invoice as paid -> rejected (invalid transition)
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1111,7 +990,6 @@ mod tests {
 
         let invoice_id = inv["id"].as_str().unwrap();
 
-        // Issue first
         let issue_response = app
             .clone()
             .oneshot(
@@ -1127,7 +1005,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Mark as paid
         let paid_response = app
             .clone()
             .oneshot(
@@ -1147,13 +1024,11 @@ mod tests {
 
         assert_eq!(body["status"], "paid");
 
-        // Verify paid_at is set
         assert!(
             body["paidAt"].is_string(),
             "paidAt should be set after marking as paid"
         );
 
-        // Verify history contains a "paid" event
         let history = body["history"].as_array().unwrap();
         let has_paid_event = history.iter().any(|h| h["eventType"] == "paid");
         assert!(
@@ -1190,7 +1065,6 @@ mod tests {
         let invoice_id = inv["id"].as_str().unwrap();
         assert_eq!(inv["status"], "draft");
 
-        // Try to mark draft as paid -> should be rejected (409 invalid transition)
         let paid_response = app
             .clone()
             .oneshot(
@@ -1212,15 +1086,10 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: Review User Application (US-IV-012)
-    // =========================================================================
     // User Story: docs/user-stories/13-invoice-user-stories.md
     // Covers: US-IV-012 验收标准 1, 2
-    //
-    // Scenario 1: List invoices filtered by source=user_application + status=draft
     //             -> returns pending review invoices
-    // Scenario 2: Issue a user application invoice -> status "issued"
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1230,7 +1099,6 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "invoice-review-list@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create 2 admin manual invoices (source = admin_manual)
         let line_items = vec![json!({
             "name": "Admin Item",
             "quantity": "1",
@@ -1257,9 +1125,6 @@ mod tests {
         )
         .await;
 
-        // Create 2 user application invoices via direct SQL
-        // (apply_invoice endpoint requires payment_attempt_id or subscription_id
-        //  which are complex to set up; direct SQL is cleaner for this test)
         let user_inv_id_1 = Uuid::now_v7();
         let user_inv_id_2 = Uuid::now_v7();
 
@@ -1372,7 +1237,6 @@ mod tests {
             "Expected 2 user_application invoices"
         );
 
-        // Verify the data items have source = "user_application"
         let user_items = list_user_body["data"].as_array().unwrap();
         for item in user_items {
             assert_eq!(item["source"], "user_application");
@@ -1473,7 +1337,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Verify it is draft before issuing
         let detail_before = app
             .clone()
             .oneshot(
@@ -1510,17 +1373,14 @@ mod tests {
         assert_eq!(issue_response.status(), StatusCode::OK);
         let issue_body = parse_body(issue_response.into_body()).await;
 
-        // Verify status changed to "issued" and source remains "user_application"
         assert_eq!(issue_body["status"], "issued");
         assert_eq!(issue_body["source"], "user_application");
 
-        // Verify issued_at is set
         assert!(
             issue_body["issuedAt"].is_string(),
             "issuedAt should be set after issuing user application invoice"
         );
 
-        // Verify history has both "created" and "issued" events
         let history = issue_body["history"].as_array().unwrap();
         let has_created = history.iter().any(|h| h["eventType"] == "created");
         let has_issued = history.iter().any(|h| h["eventType"] == "issued");

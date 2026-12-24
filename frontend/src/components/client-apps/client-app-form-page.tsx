@@ -68,9 +68,7 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
     mutationFn: (data: CreateClientAppFormData | UpdateClientAppFormData) => {
       if (isCreate) {
         const createData = data as CreateClientAppFormData
-        // turnstileSecretKey is write-only. Omit it from the payload when empty
-        // so create leaves the server-side secret unset (the generated client
-        // drops undefined fields during serialization).
+        // turnstileSecretKey is write-only; omit when empty so create leaves the server-side secret unset.
         const { turnstileSecretKey: _createSecret, ...createRest } = createData
         const createBody: CreateClientAppFormData = {
           ...createRest,
@@ -86,9 +84,7 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
         })
       }
       const updateData = data as UpdateClientAppFormData
-      // turnstileSecretKey is write-only and never echoed back. On update, an
-      // empty value means "leave the stored secret untouched" — omit it from
-      // the payload; a non-empty value replaces it.
+      // Write-only secret: empty value = leave stored secret untouched; non-empty replaces it.
       const { turnstileSecretKey: _updateSecret, ...updateRest } = updateData
       const updateBody: UpdateClientAppFormData = {
         ...updateRest,
@@ -150,9 +146,7 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           regenerateSecret: false,
           turnstileEnabled: clientApp?.turnstileEnabled ?? false,
           turnstileSiteKey: clientApp?.turnstileSiteKey ?? '',
-          // NEVER pre-fill the secret: ClientAppItem intentionally omits
-          // turnstileSecretKey (write-only). Empty means "leave stored secret
-          // untouched" on update.
+          // Never pre-fill the write-only secret; empty = leave stored secret untouched.
           turnstileSecretKey: '',
         } as UpdateClientAppFormData),
     onSubmit: async ({ value }) => {

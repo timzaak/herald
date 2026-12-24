@@ -8,26 +8,14 @@ use herald_core::domain::user_passkey::{PasskeyRelyingParty, UserPasskeyReposito
 use herald_core::infrastructure::user_passkey::PostgresUserPasskeyRepository;
 use uuid::Uuid;
 
-/// Read the realm's passkey `enabled` flag from `realm_config`
-/// (`config_type='passkey'`, `config_key='settings'`).
-///
-/// Returns `Ok(false)` when the config row is absent or its inner `enabled`
-/// flag is missing/false — passkey is opt-in per realm. Propagates a 500 only
-/// when the lookup itself fails. This is the single read path shared by the
-/// passkey gate below and the public `/passkey/status` status endpoint.
-///
-/// Note: the structurally identical `read_realm_passkey_enabled` in
-/// `api-billing/feature_availability.rs` is intentionally kept separate — it
-/// deliberately swallows lookup errors (returns `false`) so a passkey flag
-/// lookup can never hard-fail the aggregated feature-availability response.
+/// `Ok(false)` when the config row is absent/malformed — passkey is opt-in per realm.
+/// The structurally identical api-billing reader is intentionally separate: it swallows
+/// lookup errors so the flag never hard-fails the aggregated feature-availability response.
 pub async fn is_passkey_enabled(state: &AppState, realm_id: &str) -> Result<bool, ApiError> {
     Ok(read_realm_passkey_config(state, realm_id).await?.0)
 }
 
-/// Read the full passkey enablement pair `(enabled, force_enabled)` from the
-/// realm config row. `force_enabled` drives the frontend guidance described
-/// by the passkey PRD (users without a passkey are guided to register one);
-/// it never blocks login on the backend.
+/// Reads the `(enabled, force_enabled)` pair; `force_enabled` drives frontend guidance only, never blocks login.
 pub async fn read_realm_passkey_config(
     state: &AppState,
     realm_id: &str,
@@ -60,12 +48,7 @@ pub async fn read_realm_passkey_config(
     Ok((enabled, force_enabled))
 }
 
-/// Gate a passkey operation on the realm having Passkey enabled.
-///
-/// Returns a 404 "Passkey is not enabled for this realm" when [`is_passkey_enabled`]
-/// reports `false`. Shared by the user self-service handlers
-/// (list/rename/delete/register-begin) and the login begin handlers so all
-/// passkey paths reject a disabled realm consistently.
+/// 404 when the realm has passkey disabled; shared by all passkey paths for consistent rejection.
 pub async fn ensure_passkey_enabled(state: &AppState, realm_id: &str) -> Result<(), ApiError> {
     if !is_passkey_enabled(state, realm_id).await? {
         return Err(ApiError::not_found("Passkey is not enabled for this realm"));
@@ -88,11 +71,8 @@ pub async fn resolve_passkey_rp(
         .get(ORIGIN)
         .and_then(|value| value.to_str().ok())
         .unwrap_or(configured_origin.as_str());
-    // The request Origin is caller-controlled input: a malformed value is a
-    // 400 naming the header, not a server configuration error. The login
-    // second-factor probe keys on this distinction (see
-    // `login_second_factor_has_passkey`) so an attacker-chosen Origin can
-    // never be mistaken for a deployment misconfiguration.
+    // Request Origin is caller-controlled input: a malformed value is a 400 naming the header,
+    // not a server config error — an attacker-chosen Origin must never read as misconfiguration.
     let request_uri = parse_request_origin(request_origin)?;
     let configured_uri = parse_origin(&configured_origin)?;
 
@@ -160,22 +140,9 @@ pub async fn resolve_passkey_rp(
     )
 }
 
-/// Does the user hold a passkey that must be satisfied before a session is
-/// issued? Shared by the password, LDAP and email/SMS-OTP login entrances.
-///
-/// * If Passkey is disabled for the realm (`passkey/settings.enabled = false`),
-///   returns `Ok(false)` so disabling the realm toggle cleanly turns off
-///   passkey 2FA without locking out users who still have stored credentials.
-/// * Global RP configuration/infrastructure failures (5xx: `RP_ID`/`RP_ORIGIN`
-///   unset, malformed configured origin, origin-lookup DB error) stay tolerated
-///   as "no passkey offered" — a password-only login must never hard-fail on
-///   global passkey env config.
-/// * Otherwise (both when `resolve_passkey_rp` succeeds and when it returns
-///   400 for an unconfigured `Origin`), checks realm-wide credential presence
-///   (`has_any_for_user`). The second-factor decision must never follow a
-///   caller-chosen `Origin` or `client_id` — even among origins configured for
-///   the same realm, switching to a sibling origin where the user has no
-///   passkey must not skip the passkey ceremony.
+/// Second-factor probe shared by password/LDAP/OTP logins. Realm toggle off → `Ok(false)` (no lockout);
+/// global RP config failures tolerated as "no passkey offered"; otherwise realm-wide credential check —
+/// the decision never follows a caller-chosen `Origin`/`client_id`.
 pub async fn login_second_factor_has_passkey(
     state: &AppState,
     realm_id: &str,
@@ -188,9 +155,7 @@ pub async fn login_second_factor_has_passkey(
     }
 
     let repo = PostgresUserPasskeyRepository::new(state.db.clone());
-    // A resolved RP and a 400 for an unconfigured `Origin` both fall through
-    // to the same realm-wide credential check below; any other RP failure
-    // stays tolerated as "no passkey offered".
+    // A resolved RP and a 400 (unconfigured Origin) both fall through to the realm-wide check.
     if let Err(error) = resolve_passkey_rp(state, realm_id, headers, client_app_id).await
         && error.status() != StatusCode::BAD_REQUEST
     {
@@ -254,9 +219,8 @@ fn parse_origin(origin: &str) -> Result<Uri, ApiError> {
         .map_err(|_| ApiError::internal("Invalid Passkey origin configuration"))
 }
 
-/// Parse the caller-supplied `Origin` header. Same shape rules as
-/// [`parse_origin`], but the failure is attributed to the request input
-/// (400) instead of the deployment configuration (500).
+/// Caller-supplied `Origin`: same shape rules as [`parse_origin`], but failure is attributed
+/// to the request input (400) instead of the deployment configuration (500).
 fn parse_request_origin(origin: &str) -> Result<Uri, ApiError> {
     parse_origin_impl(origin).map_err(|_| ApiError::bad_request("Passkey origin header is invalid"))
 }

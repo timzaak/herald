@@ -41,8 +41,7 @@ pub struct Subscription {
 
 /// Subscription status - Creem official states
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
-// snake_case (not lowercase) so multi-word variants match as_str()/wire
-// ("past_due", "scheduled_cancel").
+// snake_case (not lowercase) so multi-word variants match as_str()/wire.
 #[serde(rename_all = "snake_case")]
 pub enum SubscriptionStatus {
     // Creem official states
@@ -106,7 +105,6 @@ impl SubscriptionStatus {
 
     pub fn can_transition_to(&self, target: &Self) -> bool {
         match (self, target) {
-            // From Pending
             (SubscriptionStatus::Pending, SubscriptionStatus::Active)
             | (SubscriptionStatus::Pending, SubscriptionStatus::Trialing)
             | (SubscriptionStatus::Pending, SubscriptionStatus::Incomplete)
@@ -114,46 +112,38 @@ impl SubscriptionStatus {
             | (SubscriptionStatus::Pending, SubscriptionStatus::Expired)
             | (SubscriptionStatus::Pending, SubscriptionStatus::Paused)
             | (SubscriptionStatus::Pending, SubscriptionStatus::PastDue)
-            // From Incomplete
             | (SubscriptionStatus::Incomplete, SubscriptionStatus::Active)
             | (SubscriptionStatus::Incomplete, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::Incomplete, SubscriptionStatus::Expired)
-            // From Trialing
             | (SubscriptionStatus::Trialing, SubscriptionStatus::Active)
             | (SubscriptionStatus::Trialing, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::Trialing, SubscriptionStatus::Expired)
             | (SubscriptionStatus::Trialing, SubscriptionStatus::Paused)
             | (SubscriptionStatus::Trialing, SubscriptionStatus::PastDue)
             | (SubscriptionStatus::Trialing, SubscriptionStatus::Dispute)
-            // From Active
             | (SubscriptionStatus::Active, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::Active, SubscriptionStatus::Expired)
             | (SubscriptionStatus::Active, SubscriptionStatus::Paused)
             | (SubscriptionStatus::Active, SubscriptionStatus::PastDue)
             | (SubscriptionStatus::Active, SubscriptionStatus::ScheduledCancel)
             | (SubscriptionStatus::Active, SubscriptionStatus::Dispute)
-            // From Paused
             | (SubscriptionStatus::Paused, SubscriptionStatus::Active)
             | (SubscriptionStatus::Paused, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::Paused, SubscriptionStatus::Expired)
             | (SubscriptionStatus::Paused, SubscriptionStatus::PastDue)
             | (SubscriptionStatus::Paused, SubscriptionStatus::Dispute)
-            // From PastDue
             | (SubscriptionStatus::PastDue, SubscriptionStatus::Active)
             | (SubscriptionStatus::PastDue, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::PastDue, SubscriptionStatus::Expired)
             | (SubscriptionStatus::PastDue, SubscriptionStatus::Dispute)
             | (SubscriptionStatus::PastDue, SubscriptionStatus::ScheduledCancel)
-            // From Dispute
             | (SubscriptionStatus::Dispute, SubscriptionStatus::Active)
             | (SubscriptionStatus::Dispute, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::Dispute, SubscriptionStatus::Expired)
             | (SubscriptionStatus::Dispute, SubscriptionStatus::PastDue)
-            // From ScheduledCancel
             | (SubscriptionStatus::ScheduledCancel, SubscriptionStatus::Active)
             | (SubscriptionStatus::ScheduledCancel, SubscriptionStatus::Canceled)
             | (SubscriptionStatus::ScheduledCancel, SubscriptionStatus::Expired)
-            // From Canceled
             | (SubscriptionStatus::Canceled, SubscriptionStatus::Expired) => true,
             _ => self == target,
         }
@@ -314,14 +304,12 @@ pub struct FeatureFacts {
 mod billing_type_tests {
     use super::*;
 
-    // The DB↔domain boundary stores `BillingType` as TEXT (postgres_repository
-    // round-trips via `as_str` / `FromStr`). These tests pin the wire shape so a
-    // rename of the enum variant or its serialized form does not silently break
+    // The DB stores `BillingType` as TEXT (as_str/FromStr round-trip); these
+    // tests pin the wire shape against silent renames.
 
     #[test]
     fn non_renewing_serializes_to_snake_case_string() {
         assert_eq!(BillingType::NonRenewing.as_str(), "non_renewing");
-        // Existing variants keep their shape (regression guard).
         assert_eq!(BillingType::Recurring.as_str(), "recurring");
         assert_eq!(BillingType::OneTime.as_str(), "one_time");
     }
@@ -332,7 +320,6 @@ mod billing_type_tests {
             "non_renewing".parse::<BillingType>().unwrap(),
             BillingType::NonRenewing
         );
-        // Case-insensitive (matches the existing to_ascii_lowercase normalization).
         assert_eq!(
             "Non_Renewing".parse::<BillingType>().unwrap(),
             BillingType::NonRenewing
@@ -345,9 +332,8 @@ mod billing_type_tests {
         assert!(matches!(err, CoreError::BadRequest(_)), "got {err:?}");
     }
 
-    // Creem reports native word forms the strict `FromStr` rejects; an unknown
-    // form must stay `None` (the product sync relies on that to preserve the
-    // mapping's existing billing_type instead of clobbering it).
+    // Unknown Creem word forms must stay `None` so product sync preserves the
+    // mapping's existing billing_type instead of clobbering it.
     #[test]
     fn creem_word_form_normalization_maps_onto_billing_type() {
         assert_eq!(
@@ -358,8 +344,7 @@ mod billing_type_tests {
             normalize_creem_billing_type_word_form("subscription"),
             Some(BillingType::Recurring)
         );
-        // Canonical forms and case-insensitivity pass through unchanged in
-        // meaning; unknown forms yield None.
+        // Canonical forms pass through; unknown forms yield None.
         assert_eq!(
             normalize_creem_billing_type_word_form("OneTime"),
             Some(BillingType::OneTime)
@@ -373,8 +358,8 @@ mod billing_type_tests {
 
     #[test]
     fn billing_kind_classifies_non_renewing_as_subscription() {
-        // billing_kind drives provider metadata classification; non_renewing is
-        // fulfilled as a Subscription, so it must classify as "subscription"
+        // non_renewing is fulfilled as a Subscription, so billing_kind must
+        // say "subscription".
         let mapping = EntitlementMapping {
             billing_type: Some(BillingType::NonRenewing),
             // Only the fields read by billing_kind matter here.

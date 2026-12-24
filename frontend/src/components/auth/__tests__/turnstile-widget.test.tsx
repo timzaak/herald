@@ -2,10 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
 import { TurnstileWidget } from '../turnstile-widget'
 
-// Mock Turnstile component before importing
 vi.mock('@marsidev/react-turnstile', () => ({
   Turnstile: vi.fn(({ onSuccess, onError, onExpire }) => {
-    // Store callbacks on window for test access
     if (typeof window !== 'undefined') {
       ;(window as any)._turnstileCallbacks = { onSuccess, onError, onExpire }
     }
@@ -13,7 +11,6 @@ vi.mock('@marsidev/react-turnstile', () => ({
   }),
 }))
 
-// Type for accessing mock callbacks
 type TurnstileCallbacks = {
   onSuccess?: (token: string) => void
   onError?: (error: string) => void

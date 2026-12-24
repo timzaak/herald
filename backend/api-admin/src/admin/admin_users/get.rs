@@ -15,12 +15,6 @@ use herald_core::domain::user::AdminUserService;
 use herald_core::domain::user::admin_errors::UserAdminError;
 use uuid::Uuid;
 
-/// Get user by ID
-///
-/// Uses the admin-user service lookup, so a target outside the caller's
-/// realm is indistinguishable from a missing one (404, no id oracle) — the
-/// same `require_target_user_in_realm` semantics as the module's other
-/// handlers.
 #[utoipa::path(
     get,
     path = "/api/users/{userId}",
@@ -49,9 +43,6 @@ pub async fn get_user(
 
     let realm_id = admin.realm_id().to_string();
 
-    // In-realm lookup via the admin-user service (require_target_user_in_realm):
-    // a cross-realm id yields UserNotFound → 404, matching the module's
-    // id-oracle convention (update/delete/reset-password do the same).
     let admin_user = state
         .admin_user_service
         .get_user_admin(admin.identity().clone(), &realm_id, target_user_id)
@@ -102,9 +93,7 @@ pub async fn get_user(
             }
         })?;
 
-    // Detail columns not carried by the AdminUser DTO. The realm predicate
-    // mirrors the service-level lookup above so the row can never come from
-    // another realm.
+    // Detail columns absent from the AdminUser DTO; realm predicate keeps the row in-realm.
     let (provider_ids, phone, updated_at): (Vec<Uuid>, Option<String>, DateTime<Utc>) =
         sqlx::query_as(
             "SELECT provider_ids, phone, updated_at FROM account WHERE id = $1 AND realm_id = $2",
@@ -121,7 +110,6 @@ pub async fn get_user(
 
     let pending_phone_masked = read_pending_rebind_phone(&state, &realm_id, target_user_id).await;
 
-    // Map to UserDetailResponse
     Ok(ApiResult::ok(UserDetailResponse {
         id: admin_user.id,
         realm_id: admin_user.realm_id,

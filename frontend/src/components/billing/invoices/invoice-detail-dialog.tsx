@@ -413,8 +413,6 @@ function Attribution({ invoice, realmId }: { invoice: InvoiceDetailResponse; rea
   const hasSubscription = invoice.subscriptionId != null
   const hasPaymentAttempt = invoice.paymentAttemptId != null
 
-  // Render by field presence. Hide the section entirely when both are null
-  // (manual / historical invoices stay clean).
   if (!hasSubscription && !hasPaymentAttempt) return null
 
   return (

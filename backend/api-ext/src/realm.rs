@@ -1,7 +1,3 @@
-// Realm Management API for Third-Party Integration
-//
-// Allows third-party apps to manage realms using API Key authentication.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -20,10 +16,6 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::authz::{require_principal_permission, require_realm_membership};
-
-// ============================================================================
-// Request DTOs
-// ============================================================================
 
 /// Request body for creating a realm via the ext API
 #[derive(Debug, Deserialize, ToSchema)]
@@ -46,10 +38,6 @@ pub struct AdminUserInput {
     #[schema(min_length = 8)]
     pub password: String,
 }
-
-// ============================================================================
-// Response DTOs
-// ============================================================================
 
 /// Realm detail response for create/get endpoints
 #[derive(Debug, Serialize, ToSchema)]
@@ -90,10 +78,6 @@ pub struct RealmListResponse {
     pub realms: Vec<RealmListItem>,
 }
 
-// ============================================================================
-// Mappers
-// ============================================================================
-
 fn realm_to_info(realm: Realm) -> RealmInfoResponse {
     RealmInfoResponse {
         id: realm.id,
@@ -118,10 +102,6 @@ fn realm_to_list_item(realm: Realm) -> RealmListItem {
         updated_at: realm.updated_at.to_rfc3339(),
     }
 }
-
-// ============================================================================
-// Handlers
-// ============================================================================
 
 /// Create a new realm
 ///
@@ -154,14 +134,11 @@ pub async fn create_realm(
     headers: HeaderMap,
     Json(req): Json<CreateRealmExtRequest>,
 ) -> Response {
-    // 1. Authorization: requires realm.manage in the admin realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, "admin", "realm", "manage").await
     {
         return resp.into_response();
     }
-
-    // 2. Validate input
     if req.name.len() < 3 || req.name.len() > 50 {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
@@ -177,8 +154,6 @@ pub async fn create_realm(
         identity_realm = %identity.realm_id(),
         "Realm creation requested via ext API"
     );
-
-    // 3. Build domain request
     let create_req = CreateRealmRequest {
         id: None,
         name: req.name,
@@ -188,8 +163,6 @@ pub async fn create_realm(
             password: req.admin_user.password,
         },
     };
-
-    // 4. Call domain service
     let ctx = AuditContext::admin(&identity, ip, user_agent_from_headers(&headers));
     match state
         .service
@@ -237,8 +210,6 @@ pub async fn list_realms(
     Extension(identity): Extension<Identity>,
 ) -> Response {
     let identity_realm = identity.realm_id();
-
-    // 1. Authorization: requires realm.view in the caller's realm
     if let Err(resp) =
         require_principal_permission(&state, &identity, &identity_realm, "realm", "view").await
     {
@@ -249,8 +220,6 @@ pub async fn list_realms(
         identity_realm = %identity_realm,
         "Realm list requested via ext API"
     );
-
-    // 2. Call domain service
     let realms = match state.service.realm_service().list_realms(identity).await {
         Ok(realms) => realms,
         Err(e) => {
@@ -311,8 +280,6 @@ pub async fn get_realm(
     Path(realm_id): Path<String>,
 ) -> Response {
     let identity_realm = identity.realm_id();
-
-    // 1. Authorization: requires realm.view in the identity's own realm (where bindings exist)
     if let Err(resp) =
         require_principal_permission(&state, &identity, &identity_realm, "realm", "view").await
     {
@@ -328,8 +295,6 @@ pub async fn get_realm(
         realm_id = %realm_id,
         "Realm detail requested via ext API"
     );
-
-    // 3. Call domain service
     match state
         .service
         .realm_service()

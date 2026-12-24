@@ -1,8 +1,4 @@
-//! Shared types for payment-provider configuration handlers.
-//!
-//! These types are reused across the Stripe / Creem provider
-//! configuration endpoints (validation error envelopes, generic error
-//! responses, and the multi-provider directory listing).
+//! Shared types for the provider configuration endpoints.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -90,10 +86,8 @@ pub fn validate_request<T: Validate>(req: &T) -> Result<(), ValidationErrorRespo
 mod publishable_key_serde_tests {
     use super::PaymentProviderInfo;
 
-    // The wire shape is the contract mobile integrators code against: a
-    // Stripe entry must carry publishableKey, and non-Stripe entries must
-    // omit it entirely (skip_serializing_if) so no empty placeholder leaks
-    // into the generated client types.
+    // Wire contract: Stripe carries publishableKey; non-Stripe entries must
+    // omit it entirely so no placeholder leaks into generated client types.
     #[test]
     fn non_stripe_entry_omits_publishable_key() {
         let info = PaymentProviderInfo {

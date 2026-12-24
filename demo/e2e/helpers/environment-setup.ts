@@ -1,16 +1,5 @@
-/**
- * Environment Setup Helper for Demo Tests
- *
- * 提供环境验证和数据清理功能，确保测试隔离
- * 遵循 UI-Only 原则，所有操作通过 UI 执行
- *
- * ⚠️ EXCEPTION TO UI-ONLY RULE:
- * verifyTestEnvironment() uses page.request.get() for health checks
- * because:
- * 1. Health check is infrastructure validation, not business logic
- * 2. No UI exists for health check endpoints
- * 3. This ensures test environment is ready before UI operations
- */
+// verifyTestEnvironment uses page.request for health checks (UI-only exception): health check is infra
+// validation with no UI, and it must pass before any UI operation.
 
 import { Page, expect } from '@playwright/test'
 import { validateBackendHealth, formatValidationErrors, type ValidationResult } from './diagnostics/api-validator'
@@ -19,18 +8,12 @@ import { loginAsAdminWithConsent } from './legal-consent/consent-aware-login'
 
 export const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-/**
- * Realm验证规范
- */
 export interface RealmValidationSpec {
   realmId: string
   expectedName?: string
   expectedConfig?: Record<string, any>
 }
 
-/**
- * 用户验证规范
- */
 export interface UserValidationSpec {
   email: string
   realmId: string
@@ -39,27 +22,18 @@ export interface UserValidationSpec {
   expectedRoles?: string[]
 }
 
-/**
- * 角色验证规范
- */
 export interface RoleValidationSpec {
   roleName: string
   realmId: string
   expectedPermissions?: string[]
 }
 
-/**
- * 数据完整性规范
- */
 export interface DataIntegritySpec {
   realms?: RealmValidationSpec[]
   users?: UserValidationSpec[]
   requiredRoles?: RoleValidationSpec[]
 }
 
-/**
- * 环境验证选项
- */
 export interface VerifyEnvironmentOptions {
   requiredRealms?: string[]
   requiredUsers?: string[]
@@ -73,9 +47,6 @@ export interface VerifyEnvironmentOptions {
   pollutionThreshold?: number
 }
 
-/**
- * 数据清理选项
- */
 export interface CleanupDataOptions {
   keepUsers?: string[]
   timestamp?: number
@@ -84,14 +55,6 @@ export interface CleanupDataOptions {
   testUserEmails?: string[]
 }
 
-/**
- * 验证测试环境状态
- *
- * 每个测试的 beforeEach 必须首先验证环境状态
- *
- * @param page Playwright Page 对象
- * @param options 验证选项
- */
 export async function verifyTestEnvironment(
   page: Page,
   options: VerifyEnvironmentOptions = {}
@@ -108,22 +71,18 @@ export async function verifyTestEnvironment(
 
   console.log('[EnvironmentSetup] 开始验证测试环境...')
 
-  // 步骤 1: 验证数据库和 Redis 连接
   if (!skipDatabaseCheck || !skipRedisCheck) {
     await verifyBackendConnections({ skipDatabaseCheck, skipRedisCheck })
   }
 
-  // 步骤 2: 验证关键 Realm 存在（可选）
   if (requiredRealms.length > 0 && !skipRealmVerification) {
     await verifyRequiredRealms(page, requiredRealms)
   } else {
     console.log('[EnvironmentSetup] 跳过 Realm 存在性验证')
   }
 
-  // 步骤 3: 验证关键用户存在
   await verifyRequiredUsers(page, requiredUsers)
 
-  // 步骤 4: 数据完整性验证（可选）
   if (validateDataIntegrity && dataIntegritySpec) {
     await validateDataIntegritySpecs(page, dataIntegritySpec)
   }
@@ -131,9 +90,6 @@ export async function verifyTestEnvironment(
   console.log('[EnvironmentSetup] 环境验证完成')
 }
 
-/**
- * 验证后端服务连接
- */
 async function verifyBackendConnections(options: {
   skipDatabaseCheck: boolean
   skipRedisCheck: boolean
@@ -171,9 +127,6 @@ async function verifyBackendConnections(options: {
   console.log('[EnvironmentSetup] 数据库和 Redis 连接正常')
 }
 
-/**
- * 验证必需的 Realm 存在
- */
 async function verifyRequiredRealms(page: Page, requiredRealms: string[]): Promise<void> {
   console.log('[EnvironmentSetup] 验证关键 Realm 存在性...')
 
@@ -196,9 +149,6 @@ async function verifyRequiredRealms(page: Page, requiredRealms: string[]): Promi
   }
 }
 
-/**
- * 验证必需的用户存在
- */
 async function verifyRequiredUsers(page: Page, requiredUsers: string[]): Promise<void> {
   console.log('[EnvironmentSetup] 验证关键用户存在性...')
 
@@ -208,9 +158,6 @@ async function verifyRequiredUsers(page: Page, requiredUsers: string[]): Promise
   }
 }
 
-/**
- * 验证数据完整性规范
- */
 async function validateDataIntegritySpecs(
   page: Page,
   dataIntegritySpec: DataIntegritySpec
@@ -236,9 +183,6 @@ async function validateDataIntegritySpecs(
   console.log('[EnvironmentSetup] 数据完整性验证通过')
 }
 
-/**
- * 验证 Realm 属性
- */
 export async function verifyRealmProperties(
   page: Page,
   realmId: string,
@@ -294,9 +238,6 @@ export async function verifyRealmProperties(
   return true
 }
 
-/**
- * 验证用户角色
- */
 export async function verifyUserRoles(
   page: Page,
   realmId: string,
@@ -307,9 +248,6 @@ export async function verifyUserRoles(
   return true
 }
 
-/**
- * 验证必需角色存在
- */
 export async function verifyRequiredRoles(
   page: Page,
   requiredRoles: RoleValidationSpec[]
@@ -349,13 +287,7 @@ export async function verifyRequiredRoles(
   return true
 }
 
-/**
- * 清理测试创建的用户
- *
- * 通过 consent-aware admin 登录后进入用户列表，按 email 删除测试用户。
- * 被 keepUsers 保护的用户会被跳过；不存在的用户会被静默忽略，避免破坏
- * 现有测试。
- */
+// Deletes created users by email via consent-aware admin login; keepUsers are skipped, missing users ignored.
 async function cleanupTestUsers(
   page: Page,
   realmId: string,
@@ -402,13 +334,6 @@ async function cleanupTestUsers(
   console.log(`[EnvironmentSetup] 测试用户清理完成 (realm: ${realmId})`)
 }
 
-/**
- * 清理演示测试数据
- *
- * @param page Playwright Page 对象
- * @param realmId Realm ID
- * @param options 清理选项
- */
 export async function cleanupDemoTestData(
   page: Page,
   realmId: string,
@@ -423,16 +348,7 @@ export async function cleanupDemoTestData(
   await cleanupTestUsers(page, realmId, options)
 }
 
-/**
- * 清理测试创建的订阅套餐
- *
- * 通过 API 获取所有套餐，删除非内置的测试套餐。
- * 内置套餐（名称以 "test-subscription-plan" 开头）会保留。
- *
- * @param page Playwright Page 对象（使用其已认证的 request context）
- * @param realmId Realm ID
- * @param options 清理选项（verbose 控制日志输出）
- */
+// Deletes non-builtin test plans via API; built-in plans (name starts "test-subscription-plan") are kept.
 async function cleanupSubscriptionPlans(
   page: Page,
   realmId: string,
@@ -460,7 +376,6 @@ async function cleanupSubscriptionPlans(
 
     let deletedCount = 0
     for (const plan of plans) {
-      // 保留内置的测试套餐
       if (plan.name === 'test-subscription-plan') {
         continue
       }

@@ -24,11 +24,6 @@ const ROW_CLASS =
 const ROW_ICON_CLASS = 'size-[18px] shrink-0 text-muted-foreground'
 const ROW_CHEVRON_CLASS = 'ml-auto size-4 shrink-0 text-muted-foreground/70'
 
-/**
- * Mobile home of the account center: identity card + grouped menu rows +
- * a footer that keeps the destructive logout action isolated from navigation.
- * Rendered only below `md`; desktop keeps the sidebar (profile-sidebar).
- */
 export function ProfileHub() {
   const { realmContext, realmId, menuItems } = useProfileMenu()
   const permissions = usePermissions()
@@ -41,8 +36,7 @@ export function ProfileHub() {
   }, [realmId])
 
   const displayName = profile?.nickname || profile?.email || ''
-  // The realm label is the fallback identity line when no nickname exists —
-  // on a multi-tenant system the user must always see which realm they act in.
+  // No nickname ⇒ realm label as identity line: the user must always see which realm they act in.
   const identitySubtitle = profile?.nickname ? profile.email : (publicConfig?.realmName ?? realmId)
   const initial = displayName.trim().charAt(0).toUpperCase()
 
@@ -63,8 +57,7 @@ export function ProfileHub() {
               <Skeleton className="mt-2 h-4 w-40" />
             </>
           ) : !profile ? (
-            // A failed profile query must surface, not silently render an
-            // empty identity line — same notice as the Profile section page.
+            // A failed profile query must surface, not silently render an empty identity line.
             <p className="text-sm text-muted-foreground" data-testid="profile-hub-identity-error">
               {m['profile.failed_to_load']()}
             </p>

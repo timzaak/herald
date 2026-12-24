@@ -1,20 +1,5 @@
-/**
- * EmailOtpLoginForm component test (design §6.1, FE-D01 step 6).
- *
- * Covers the state machine branches the route/Demo cannot cheaply reach:
- *   - email step renders + send success advances to the code step
- *   - 409 `consent_required` → agreement gate + re-send with agreements
- *   - 409 `email_not_registered` → guidance + register link
- *   - verify 401 (wrong code) → error region, retry enabled
- *   - verify success → `onSuccess()` (the Herald SDK applied the token set)
- *
- * The Herald SDK client is mocked with `vi.mock('@/lib/herald-client')`
- * exposing controllable `loginWithEmailOtp.send` / `.verify` mocks
- * (DEC-js-sdk-014 result shapes). The component does not call `status2` or
- * `getTurnstileStatus` directly — the route owns those queries and passes
- * `turnstileStatus` down as a prop — so they are not needed in this isolated
- * component test.
- */
+// SDK client mocked (DEC-js-sdk-014 result shapes). The route owns the status
+// queries and passes turnstileStatus down, so they aren't stubbed here.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, act } from '@testing-library/react'
@@ -23,11 +8,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { EmailOtpLoginForm } from '../email-otp-login-form'
 import type { LegalAgreementSummary } from '@/lib/api-generated'
 
-// --- Mocks ---------------------------------------------------------------
-
-// `loginWithEmailOtp.send` / `.verify` are the only SDK surface the form
-// invokes (via the email-otp-mutations hooks). Each returns the SDK result
-// shape; the controller below flips responses per test.
 const sendMock = vi.fn()
 const verifyMock = vi.fn()
 const bindClientIdMock = vi.fn()
@@ -53,11 +33,8 @@ vi.mock('../turnstile-widget', () => ({
   ),
 }))
 
-// Mock react-otp-input with a single controlled input so the test exercises the
-// form's onChange → verify path without coupling to the library's per-digit
-// rendering/ref-focusing behaviour (testing boundary: don't test the library).
-// The component assigns `email-otp-code-input` to the wrapper div; the mocked
-// input here is the only textbox inside it, so the test types via role.
+// react-otp-input mocked with one controlled input: don't test the library's per-digit
+// rendering; the mocked input is the only textbox inside the wrapper testid.
 vi.mock('react-otp-input', () => ({
   __esModule: true,
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
@@ -71,10 +48,7 @@ vi.mock('react-otp-input', () => ({
   ),
 }))
 
-// TanStack Router's `Link` reads router context (`router`/`isServer`) which is
-// not present in an isolated component render. Mock it with a plain anchor so
-// the not-registered branch renders without a router provider (mirrors the
-// totp-consent test pattern).
+// TanStack Router's `Link` needs router context; mock with a plain anchor.
 vi.mock('@tanstack/react-router', async () => {
   const actual =
     await vi.importActual<typeof import('@tanstack/react-router')>('@tanstack/react-router')
@@ -104,8 +78,6 @@ vi.mock('@tanstack/react-router', async () => {
     },
   }
 })
-
-// --- Helpers -------------------------------------------------------------
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -184,12 +156,10 @@ describe('EmailOtpLoginForm', () => {
 
     expect(await screen.findByTestId('email-otp-code-input')).toBeInTheDocument()
     expect(screen.getByTestId('email-otp-verify-btn')).toBeInTheDocument()
-    // Countdown is active right after send → resend button hidden, countdown shown.
     expect(screen.getByTestId('email-otp-resend-countdown')).toBeInTheDocument()
     expect(screen.queryByTestId('email-otp-resend-btn')).not.toBeInTheDocument()
 
-    // The resolved product clientId was bound onto the SDK client for the
-    // request, and send was called with the expected payload shape.
+    // The resolved product clientId was bound onto the SDK client for the request.
     await waitFor(() => {
       expect(sendMock).toHaveBeenCalledTimes(1)
     })
@@ -207,25 +177,21 @@ describe('EmailOtpLoginForm', () => {
       code: 'consent_required',
       consentRequired: true,
       message: 'consent required',
-      // The SDK's conflict branch carries normalized agreements with the raw
-      // backend summaries (DEC-js-sdk-013/014).
+      // Conflict branch carries raw backend summaries (DEC-js-sdk-013/014).
       agreements: agreements.map((raw) => ({
         agreementType: raw.agreement_type,
         versionId: raw.version_id,
         raw,
       })),
     })
-    // Second send (after agreeing) succeeds.
     sendMock.mockResolvedValueOnce({ kind: 'sent', message: 'sent', expiresInSeconds: 300 })
 
     renderForm()
     await typeEmailAndSend(user)
 
-    // Agreement gate appears.
     expect(await screen.findByTestId('email-otp-agreement-terms_of_service')).toBeInTheDocument()
     expect(screen.getByTestId('email-otp-agreement-privacy_policy')).toBeInTheDocument()
 
-    // Agree and continue → re-send with agreements built from the summaries.
     await user.click(screen.getByTestId('email-otp-agree-and-continue-button'))
 
     await waitFor(() => {
@@ -238,7 +204,6 @@ describe('EmailOtpLoginForm', () => {
         { agreementType: 'privacy_policy', versionId: 'privacy-v3' },
       ],
     })
-    // After the successful re-send the code step is shown.
     await screen.findByTestId('email-otp-code-input')
   })
 
@@ -257,7 +222,6 @@ describe('EmailOtpLoginForm', () => {
     const guidance = await screen.findByTestId('email-otp-not-registered-message')
     expect(guidance).toHaveTextContent(/register first/i)
     expect(screen.getByTestId('email-otp-register-link')).toBeInTheDocument()
-    // Code step must NOT be shown.
     expect(screen.queryByTestId('email-otp-code-input')).not.toBeInTheDocument()
   })
 
@@ -271,7 +235,6 @@ describe('EmailOtpLoginForm', () => {
     await typeEmailAndSend(user)
     const codeRegion = await screen.findByTestId('email-otp-code-input')
 
-    // Type the code into the (mocked single-input) OTP field and verify.
     const codeInput = codeRegion.querySelector('input') as HTMLInputElement
     await user.type(codeInput, '123456')
     await user.click(screen.getByTestId('email-otp-verify-btn'))
@@ -279,7 +242,6 @@ describe('EmailOtpLoginForm', () => {
     expect(await screen.findByTestId('email-otp-error-message')).toHaveTextContent(
       /invalid or expired code/i
     )
-    // Verify is still usable (not locked / hidden).
     expect(screen.getByTestId('email-otp-verify-btn')).toBeInTheDocument()
   })
 
@@ -302,8 +264,7 @@ describe('EmailOtpLoginForm', () => {
   })
 })
 
-// Silence React act() warnings from the resend-countdown interval so the
-// test output stays focused on assertion failures.
+// Silence React act() warnings from the resend-countdown interval.
 afterEach(() => {
   act(() => {
     vi.useRealTimers()

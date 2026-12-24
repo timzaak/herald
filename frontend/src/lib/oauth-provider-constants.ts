@@ -1,10 +1,3 @@
-/**
- * OAuth Provider Types and Constants
- */
-
-/**
- * OAuth Provider Types
- */
 export type ProviderType =
   | 'google'
   | 'github'
@@ -14,9 +7,6 @@ export type ProviderType =
   | 'wechat'
   | 'wechat_miniprogram'
 
-/**
- * Provider types array
- */
 export const PROVIDER_TYPES: readonly ProviderType[] = [
   'google',
   'github',
@@ -27,9 +17,6 @@ export const PROVIDER_TYPES: readonly ProviderType[] = [
   'wechat_miniprogram',
 ] as const
 
-/**
- * Display names for OAuth providers
- */
 export const PROVIDER_DISPLAY_NAMES: Record<ProviderType, string> = {
   google: 'Google',
   github: 'GitHub',
@@ -40,20 +27,16 @@ export const PROVIDER_DISPLAY_NAMES: Record<ProviderType, string> = {
   wechat_miniprogram: 'WeChat Mini Program',
 }
 
-/**
- * Default OAuth scopes for each provider
- */
 export const DEFAULT_SCOPES: Record<ProviderType, string[]> = {
-  // OIDC standard scopes (per Google's OpenID Connect docs). `openid` is
-  // required to obtain an ID Token; `email` returns email + email_verified;
-  // `profile` returns name/picture/locale. Legacy
-  // `https://www.googleapis.com/auth/userinfo.*` URLs are deprecated.
+  // OIDC standard scopes: `openid` is required for an ID Token; `email`
+  // returns email + email_verified; `profile` returns name/picture/locale.
+  // Legacy `https://www.googleapis.com/auth/userinfo.*` URLs are deprecated.
   google: ['openid', 'email', 'profile'],
   github: ['user:email'],
   facebook: ['email'],
   apple: ['name', 'email'],
-  // `identify` returns id/username/global_name/avatar; `email` returns the
-  // bound address plus `verified` — without `email` the callback rejects.
+  // `identify` returns id/username/global_name/avatar; `email` returns the bound
+  // address plus `verified` — without `email` the callback rejects.
   discord: ['identify', 'email'],
   wechat: ['snsapi_login'],
   wechat_miniprogram: [],

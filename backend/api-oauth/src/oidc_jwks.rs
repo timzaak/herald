@@ -1,8 +1,5 @@
-//! OIDC JWKS endpoint (`.well-known/jwks.json`).
-//!
-//! Publishes the verification public keys (active key plus retained keys
-//! still inside their rotation overlap window) so clients verify id_tokens
-//! locally.
+//! OIDC JWKS endpoint: publishes the verification public keys (active plus retained keys inside
+//! the rotation overlap window) so clients verify id_tokens locally.
 
 use axum::{
     extract::{Path, State},
@@ -34,8 +31,7 @@ pub struct OidcJwksResponse {
 }
 
 fn map_key_error(error: OidcSigningKeyError) -> ApiError {
-    // Fail closed: an empty keyset would look like a healthy provider whose
-    // tokens simply never verify.
+    // Fail closed: an empty keyset would look like a healthy provider whose tokens never verify.
     tracing::error!(%error, "OIDC signing key store failure serving JWKS");
     ApiError::internal("Internal server error")
 }
@@ -68,8 +64,7 @@ pub async fn oidc_jwks(
     )
     .await?;
 
-    // Realm existence and the keyset read are independent — run them
-    // concurrently instead of as sequential DB round-trips.
+    // Realm existence and keyset read are independent — run concurrently.
     let ((), keys) = tokio::try_join!(
         crate::oidc_discovery::ensure_realm_exists(&state, &realm_id),
         async {

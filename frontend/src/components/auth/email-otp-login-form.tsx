@@ -1,29 +1,3 @@
-/**
- * Email-OTP login form.
- *
- * State machine:
- *   email → (consent gate for auto-register) → Turnstile (per Client App) →
- *   send → 6-digit code input with resend countdown → verify → Bearer session
- *   handoff (the Herald SDK applies the token set; the route is notified via
- *   `onSuccess()`).
- *
- * Boundary (FE-D01): the component does NOT call `completeLoginAfterEmailOtp`
- * and does NOT navigate — it notifies the route via `onSuccess()`, mirroring
- * `PasskeyLoginForm` → `handlePasskeySuccess`. The route owns token-family
- * binding + navigation.
- *
- * Error matrix:
- *   - 409 `consent_required` (auto-register, missing agreements) → consent
- *     gate (agreement list + "agree and continue"), then re-send with
- *     agreements built via `toAuthConsentAgreements`.
- *   - 409 `email_not_registered` (auto-register off) → localized guidance +
- *     explicit-register link.
- *   - 401 wrong code (verify, retry-able) → error region, code input stays.
- *   - 401 expired/exhausted/disabled (verify) → error region, must resend.
- *   - 429 rate-limited → "try again later".
- *   - 400 realm disabled / bad request → error region.
- */
-
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { z } from 'zod'
@@ -52,7 +26,6 @@ const emailSchema = z.object({
 
 const CODE_LENGTH = 6
 
-/** Turnstile status shape (from `TurnstileStatusResponse`). */
 interface TurnstileStatus {
   enabled: boolean
   siteKey?: string | null
@@ -60,32 +33,20 @@ interface TurnstileStatus {
 
 export interface EmailOtpLoginFormProps {
   realmId: string
-  /** Client App id resolved by the route (`search.clientId || DEFAULT_CLIENT_ID`). */
   clientId: string
-  /**
-   * Client App-level Turnstile status for the resolved `clientId`. The route
-   * already queries `turnstileStatusQueryOptions(realmId, clientId)` for the
-   * password form; passing it down avoids a duplicate query. When omitted the
-   * form assumes Turnstile is not configured (skipped).
-   */
+  /** Turnstile status for `clientId`; omitted = Turnstile not configured (skipped). */
   turnstileStatus?: TurnstileStatus | null
   /**
-   * Called after a successful verify. The Herald SDK applied the issued
-   * token set itself (`loginWithEmailOtp.verify`); the route owns
-   * `completeLoginAfterEmailOtp` (clientId rebind + hydration) + navigation.
-   * OTP verify has no `redirectTo`/PKCE branch, so no external-redirect
-   * callback is needed.
+   * The SDK applied the issued token set itself; the route owns
+   * clientId rebind + navigation. No PKCE branch exists for OTP verify.
    */
   onSuccess: () => void
   /**
-   * Called when verify answers `requires-second-factor` (user has an enabled
-   * TOTP/passkey — the OTP alone must not complete the login). The route
-   * swaps in the shared second-factor step keyed by the returned temp token.
+   * Verify answered `requires-second-factor`: the OTP alone must not complete
+   * the login; the route swaps in the second-factor step keyed by the temp token.
    */
   onSecondFactorRequired?: (tempToken: string, secondFactors: string[]) => void
-  /** Return to the password form (back button). */
   onBack: () => void
-  /** Realm-context-aware register path, rendered when `email_not_registered`. */
   registerPath: string
 }
 
@@ -101,17 +62,13 @@ export function EmailOtpLoginForm({
   const [code, setCode] = useState('')
   const [codeSent, setCodeSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Conflict from a send 409. Drives the consent gate / not-registered view.
   const [conflict, setConflict] = useState<EmailOtpSendConflict | null>(null)
-  // Tracks the last accepted-agreements snapshot so a resend re-uses them
-  // without forcing the user to re-tick after consent was expressed.
+  // Accepted agreements kept so a resend reuses them (user never re-ticks).
   const [acceptedAgreements, setAcceptedAgreements] = useState<
     Array<{ agreementType: string; versionId: string }>
   >([])
   const [turnstileToken, setTurnstileToken] = useState<string>('')
 
-  // Resend countdown (seconds remaining), seeded from `expiresInSeconds` of the
-  // last successful send. `null` while no countdown is active.
   const [countdown, setCountdown] = useState<number | null>(null)
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -125,9 +82,7 @@ export function EmailOtpLoginForm({
     },
   })
 
-  // Countdown helpers declared before the mutation hooks that reference them
-  // (project `react-hooks/immutability` rule: functions must be declared before
-  // the hook callbacks that close over them).
+  // Declared before the hooks that close over them (react-hooks/immutability rule).
   function clearCountdown() {
     if (countdownRef.current) {
       clearInterval(countdownRef.current)
@@ -164,11 +119,9 @@ export function EmailOtpLoginForm({
     onSuccess: (result) => {
       if (result.conflict) {
         setConflict(result.conflict)
-        // Drop any stale countdown when branching into the conflict UI.
         clearCountdown()
         return
       }
-      // Real send succeeded: advance to the code step + seed the countdown.
       setConflict(null)
       setCodeSent(true)
       setCode('')
@@ -192,13 +145,10 @@ export function EmailOtpLoginForm({
     },
     onError: (err) => {
       const status = resolveApiError(err).status
-      // 429 is the only status with a bespoke message; every other failure
-      // (401 wrong-code/expired/exhausted/disabled, 400, etc.) surfaces the
-      // authoritative backend message verbatim so the user can tell retry-able
-      // wrong-code from "must resend" exhaustion.
+      // 429 is the only bespoke status; other failures surface the backend
+      // message verbatim (distinguishes retry-able wrong-code from exhaustion).
       setError(status === 429 ? m['auth.email_otp.rate_limited']() : getErrorMessage(err))
-      // Clear the code so the user re-enters after an error (one-time-consumed
-      // semantics on the backend mean the previous code is dead regardless).
+      // Backend consumes codes one-time, so the previous code is dead after an error.
       setCode('')
     },
   })
@@ -222,14 +172,11 @@ export function EmailOtpLoginForm({
       email: form.getFieldValue('email'),
       code,
       clientId,
-      // Re-send the accepted agreements on verify (idempotent register-consent
-      // on the backend; required for the auto-register path, harmless for
-      // existing users).
+      // Idempotent register-consent: required for auto-register, harmless otherwise.
       agreements: acceptedAgreements.length > 0 ? acceptedAgreements : undefined,
     })
   }
 
-  /** Consent gate: build agreements from the conflict list and re-send. */
   function handleConsentAgree() {
     if (!conflict || !conflict.agreements || conflict.agreements.length === 0) return
     const agreements = toAuthConsentAgreements(conflict.agreements)
@@ -254,9 +201,6 @@ export function EmailOtpLoginForm({
     conflict?.code === 'consent_required' && conflict.consentRequired === true
   const isNotRegisteredConflict = conflict?.code === 'email_not_registered'
 
-  // --- Render branches -----------------------------------------------------
-
-  // 409 consent_required: agreement gate.
   if (isConsentRequiredConflict && conflict?.agreements) {
     return (
       <div className="space-y-4" data-testid="email-otp-login-form">
@@ -308,7 +252,6 @@ export function EmailOtpLoginForm({
     )
   }
 
-  // 409 email_not_registered: guidance + explicit-register link.
   if (isNotRegisteredConflict) {
     return (
       <div className="space-y-4" data-testid="email-otp-login-form">
@@ -343,7 +286,6 @@ export function EmailOtpLoginForm({
     )
   }
 
-  // Code step (after a successful send).
   if (codeSent) {
     const resendDisabled = countdown !== null || sendMutation.isPending || verifyMutation.isPending
     return (
@@ -438,7 +380,6 @@ export function EmailOtpLoginForm({
     )
   }
 
-  // Email step (initial).
   return (
     <div className="space-y-4" data-testid="email-otp-login-form">
       <div>

@@ -23,8 +23,6 @@ import {
   listPaymentProviders,
 } from '@/lib/api-generated/sdk.gen'
 
-// ==================== Factory functions ====================
-
 function makePurchaseHistoryItem(overrides?: Partial<PurchaseHistoryItem>): PurchaseHistoryItem {
   return {
     attemptId: 'attempt-001',
@@ -50,8 +48,6 @@ function makePurchaseHistoryResponse(
     ...overrides,
   }
 }
-
-// ==================== purchaseHistoryQueryOptions ====================
 
 describe('purchaseHistoryQueryOptions', () => {
   beforeEach(() => {
@@ -162,8 +158,6 @@ describe('purchaseHistoryQueryOptions', () => {
   })
 })
 
-// ==================== paymentAttemptStatusQueryOptions (retained) ====================
-
 describe('paymentAttemptStatusQueryOptions', () => {
   const mockAttemptResponse = {
     id: 'attempt-001',
@@ -261,8 +255,6 @@ describe('paymentAttemptStatusQueryOptions', () => {
     expect(result).toBe(false)
   })
 })
-
-// ==================== paymentProvidersQueryOptions (retained) ====================
 
 describe('paymentProvidersQueryOptions', () => {
   const mockProviders = [

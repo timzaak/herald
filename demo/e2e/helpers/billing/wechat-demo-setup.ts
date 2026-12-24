@@ -1,17 +1,5 @@
-/**
- * Shared realm-level setup for the WeChat Pay demo tests.
- *
- * One call provisions everything a wechat purchase demo needs in a realm:
- * 1. a local WeChat Pay v3 mock server (`wechat-pay-mock.ts`);
- * 2. generated key material (merchant key, platform keypair, 32-byte APIv3 key);
- * 3. the realm_config wechat rows seeded via the batch configs API
- *    (`seedWechatConfig`), pointing `base_url` at the mock and the
- *    `platform_public_key` override at the generated platform key.
- *
- * Config seeding follows the `realm-seed.ts` API precedent (requires an
- * authenticated admin API context); the admin login itself uses the LoginPage
- * POM so the browser Bearer token is captured via `getAccessToken()`.
- */
+// One call provisions a wechat purchase demo realm: local WeChat Pay v3 mock (wechat-pay-mock.ts), generated key
+// material, and realm_config rows via seedWechatConfig (base_url -> mock; platform_public_key override).
 
 import type { Page } from '@playwright/test'
 import type { LoginPage } from '../../pages/login-page'
@@ -20,18 +8,11 @@ import { seedWechatConfig } from '../../secrets/realm-seed'
 import { startWechatPayMock, type WechatPayMock } from './wechat-pay-mock'
 import { generateWechatDemoKeyMaterial, type WechatDemoKeyMaterial } from './wechat-webhook-simulation'
 
-/**
- * Identifiers of the wechat demo mappings seeded by
- * `scripts/lib/demo_seed.py::_ensure_wechat_pay_demo_data`.
- * `priceId` doubles as the purchase price-card testid suffix
- * (`purchase-price-card-${priceId}`); amounts are `provider_product_info`
- * `price` in fen and must equal the forged callback `amount.total`.
- */
+// Seeded by demo_seed.py _ensure_wechat_pay_demo_data. priceId doubles as the purchase-price-card testid suffix;
+// amounts are provider_product_info price in fen and must equal the forged callback amount.total.
 export const WECHAT_DEMO = {
-  /** one_time points pack (1000 fen -> 100 points). */
   PRICE_ID: 'demo-wechat-pay-points-price',
   AMOUNT_FEN: 1000,
-  /** non_renewing 30-day membership (2000 fen, repeatable by design). */
   MEMBERSHIP_PRICE_ID: 'demo-wechat-pay-membership-30d',
   MEMBERSHIP_AMOUNT_FEN: 2000,
 } as const

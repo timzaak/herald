@@ -1,14 +1,7 @@
-// Postgres repository for user attributes: definition CRUD with the
-// in-transaction stored-value conflict check, per-user value reads, and the
-// single-transaction merge write. Raw sqlx over the shared pool (flat-module
-// style, same as webhook_outbound.rs).
-//
-// Lock protocol: value writes hold FOR SHARE on the
-// involved definition rows for the whole merge transaction; definition
-// updates take FOR UPDATE first — waiting for every in-flight value write
-// to commit — so the conflict check that follows runs on a READ COMMITTED
-// snapshot that includes those writes. This is what guarantees "a saved
-// definition never leaves non-compliant stored values behind".
+// Lock protocol: value writes hold FOR SHARE on the definition rows for the
+// whole merge transaction; definition updates take FOR UPDATE first — so the
+// conflict check runs on a snapshot including in-flight writes, guaranteeing a
+// saved definition never leaves non-compliant stored values behind.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,8 +53,6 @@ const DEFINITION_COLUMNS: &str = "id, realm_id, name, display_name, value_type, 
      max_length, enum_options, regex, multi_value, self_editable, third_party_visible, \
      created_at, updated_at";
 
-/// 23505 on (realm_id, name) — the definition table's only unique key —
-/// means a concurrent same-name declaration won the race.
 fn is_unique_violation(e: &sqlx::Error) -> bool {
     if let sqlx::Error::Database(db) = e {
         return db.code().as_deref() == Some("23505");
@@ -69,17 +60,13 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
     false
 }
 
-/// Conflict check of a candidate definition against stored values, run
-/// inside the save transaction AFTER the row lock. Users with no stored
-/// value do not appear here at all (rows exist only for set values), which
-/// is the DEC-user-attributes-007 "no value is not a conflict" rule.
+/// Users with no stored value never appear — DEC-user-attributes-007:
+/// "no value is not a conflict".
 fn collect_conflicts(
     candidate: &UserAttributeDefinition,
     stored: &[StoredAttributeValue],
 ) -> Option<(i64, Vec<ConflictSample>)> {
-    // Compile the candidate's anchored regex once — every row is validated
-    // against the same definition, and this runs inside the FOR UPDATE
-    // row lock (a recompile per row would stretch the lock for nothing).
+    // Regex compiled once — a per-row recompile would stretch the row lock.
     let compiled = candidate
         .regex
         .as_ref()
@@ -104,9 +91,7 @@ fn collect_conflicts(
     }
 }
 
-/// Stored values of one attribute name across the realm (hidden values of
-/// deleted definitions included — same table, no FK), stable order so
-/// conflict samples are deterministic.
+/// Includes hidden values of deleted definitions (same table, no FK).
 async fn load_values_by_name(
     executor: impl sqlx::Executor<'_, Database = sqlx::Postgres>,
     realm_id: &str,
@@ -163,11 +148,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
         realm_id: &str,
         input: &DefinitionInput,
     ) -> Result<UserAttributeDefinition, UserAttributeError> {
-        // No row exists to lock on create (a same-name re-declaration only
-        // runs when the old definition row is gone, and in-flight value
-        // writes are impossible for a name with no valid definition row),
-        // so the check-then-insert pair inside one transaction plus the
-        // unique key is the whole protocol.
+        // Create: check-then-insert in one transaction + the unique key is the whole protocol.
         let mut tx = self.pool.begin().await.map_err(db_err)?;
 
         let exists: Option<i32> = sqlx::query_scalar(
@@ -182,9 +163,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
             return Err(UserAttributeError::AttributeNameExists(input.name.clone()));
         }
 
-        // Stored values of a previously deleted same-name definition
-        // (hidden state) must satisfy the new rules before the declaration
-        // is accepted (DEC-user-attributes-005).
+        // Hidden stored values must satisfy the new rules (DEC-user-attributes-005).
         let stored = load_values_by_name(&mut *tx, realm_id, &input.name).await?;
         if let Some((conflicting_users, samples)) = collect_conflicts(&input.draft(), &stored) {
             return Err(UserAttributeError::AttributeConflict {
@@ -236,9 +215,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
     ) -> Result<Option<UserAttributeDefinition>, UserAttributeError> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
 
-        // FOR UPDATE first: wait for every in-flight value write (they hold
-        // FOR SHARE) to commit, so the conflict check below runs on a
-        // snapshot that includes them.
+        // FOR UPDATE first: the conflict check must include in-flight writes.
         let select_sql = format!(
             "SELECT {DEFINITION_COLUMNS} FROM user_attribute_definition \
              WHERE realm_id = $1 AND name = $2 FOR UPDATE"
@@ -295,10 +272,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
         realm_id: &str,
         name: &str,
     ) -> Result<Option<UserAttributeDefinition>, UserAttributeError> {
-        // DELETE takes the exclusive row lock, so in-flight value writes
-        // (FOR SHARE) block it until they commit — a delete never races a
-        // write on the same definition row. Stored values are untouched
-        // (hidden state, DEC-user-attributes-005).
+        // DELETE's exclusive lock never races a value write; stored values are untouched (DEC-user-attributes-005).
         let sql = format!(
             "DELETE FROM user_attribute_definition WHERE realm_id = $1 AND name = $2 \
              RETURNING {DEFINITION_COLUMNS}"
@@ -344,15 +318,10 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
     ) -> Result<(), UserAttributeError> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
 
-        // Re-check the target user INSIDE the transaction. The face guards
-        // (require_target_user / session middleware) read the account row
-        // before this transaction starts, so a concurrent account deletion
-        // (soft-delete + value purge in one transaction) could interleave:
-        // its purge commits, then this merge re-INSERTs values for a
-        // deleted user — no FK, no later cleanup (DEC-user-attributes-009).
-        // FOR SHARE serializes us against the delete's account UPDATE:
-        // either we commit first and the delete purges our rows, or we
-        // observe Deleted and abort (hard delete: row gone → UserNotFound).
+        // In-transaction account re-check (DEC-user-attributes-009): the face
+        // guards read outside the tx, so a concurrent deletion could interleave.
+        // FOR SHARE serializes against the delete — commit first (purge takes our
+        // rows) or observe Deleted and abort.
         let account_status: Option<i16> =
             sqlx::query_scalar("SELECT status FROM account WHERE id = $1 FOR SHARE")
                 .bind(user_id)
@@ -365,10 +334,8 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
             None => return Err(UserAttributeError::UserNotFound),
         }
 
-        // FOR SHARE the involved definition rows for the whole transaction.
-        // The Self face filters to selfEditable, so a declared-but-not-
-        // self-editable name reads as undeclared — indistinguishable from
-        // an unknown name (no definition-existence oracle).
+        // FOR SHARE for the whole transaction; non-self-editable names read as
+        // undeclared (no definition-existence oracle).
         let names: Vec<String> = writes.iter().map(|(name, _)| name.clone()).collect();
         let select_sql = match surface {
             AttributeSurface::SelfFace => format!(
@@ -393,14 +360,9 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
             definitions.insert(definition.name.clone(), definition);
         }
 
-        // Validate everything before writing anything (all-or-nothing);
-        // plan_value_writes reports missing names as attribute_undeclared.
         let ops = plan_value_writes(&definitions, writes)?;
 
-        // Clear keys go out as one batched delete; set keys stay one
-        // upsert per row (sqlx 0.8 cannot bind text[][] for a batched
-        // INSERT..unnest, and a jsonb workaround costs more than the
-        // round-trips it saves on a bounded attribute count).
+        // Batched delete; per-row upserts (sqlx 0.8 cannot bind text[][]).
         let clear_names: Vec<&str> = ops
             .iter()
             .filter_map(|(name, value)| value.is_none().then_some(name.as_str()))
@@ -444,20 +406,15 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
 mod tests {
     use super::*;
 
-    // Lock-protocol regression: while a value
-    // write holds FOR SHARE on the definition row, a concurrent definition
-    // update must WAIT for it to commit before conflict-checking — and then
-    // see the just-committed value. If either side degraded to a shared
-    // lock, the update would check on a stale snapshot, miss the in-flight
-    // write, and save a narrowed definition that leaves a non-compliant
-    // stored value behind.
+    // Lock-protocol regression: a definition update must wait for the FOR SHARE
+    // value write to commit, then see the just-committed value — a stale-snapshot
+    // check would save a narrowed definition over a non-compliant stored value.
     #[tokio::test]
     async fn definition_update_waits_for_in_flight_value_write_and_conflicts() {
         let (_handle, pool, _conn) = herald_test_db::create_isolated_schema_database(4).await;
         let repo = Arc::new(PostgresUserAttributeRepository::new(Arc::new(pool.clone())));
         let realm = "ua-lock-protocol";
 
-        // Declare an enum attribute wide enough to hold 'enterprise'.
         let input = DefinitionInput {
             name: "plan".to_string(),
             patch: DefinitionPatch {
@@ -478,8 +435,6 @@ mod tests {
         };
         repo.create_definition(realm, &input).await.unwrap();
 
-        // tx1 = the in-flight value write: BEGIN, take FOR SHARE on the
-        // definition row, then (while holding it) store 'enterprise'.
         let mut tx1 = pool.begin().await.unwrap();
         sqlx::query(
             "SELECT id FROM user_attribute_definition \
@@ -493,7 +448,6 @@ mod tests {
         let user_id = Uuid::now_v7();
         let update_repo = Arc::clone(&repo);
         let update = tokio::spawn(async move {
-            // Narrow the enum to free/pro — 'enterprise' conflicts.
             let patch = DefinitionPatch {
                 display_name: "Plan".to_string(),
                 value_type: AttributeValueType::String,
@@ -508,16 +462,12 @@ mod tests {
             update_repo.update_definition(realm, "plan", &patch).await
         });
 
-        // Give the update a moment to reach the FOR UPDATE wait; it must
-        // not finish while tx1 still holds the share lock.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert!(
             !update.is_finished(),
             "definition update must block while a value write holds FOR SHARE"
         );
 
-        // Complete the value write inside tx1 and commit — the lock is held
-        // from the FOR SHARE until this commit.
         sqlx::query(
             "INSERT INTO user_attribute_value (realm_id, user_id, attribute_name, values) \
              VALUES ($1, $2, 'plan', $3)",
@@ -530,8 +480,6 @@ mod tests {
         .unwrap();
         tx1.commit().await.unwrap();
 
-        // The update now acquires the row lock, re-reads committed values,
-        // and must reject with a conflict that names the stored value.
         let outcome = update.await.unwrap();
         match outcome {
             Err(UserAttributeError::AttributeConflict {
@@ -551,12 +499,8 @@ mod tests {
         }
     }
 
-    // In-transaction account guard (DEC-user-attributes-009 closure): the
-    // face guards read the account row outside the merge transaction, so a
-    // concurrent deletion could interleave — its value purge commits, then
-    // the merge re-INSERTs values for a deleted user with no FK and no
-    // later cleanup. The guard inside the transaction must reject Deleted
-    // (soft delete) and missing (hard delete) accounts.
+    // In-transaction account guard (DEC-user-attributes-009): must reject both
+    // Deleted (soft) and missing (hard) accounts.
     #[tokio::test]
     async fn merge_write_rejects_deleted_or_missing_user_in_transaction() {
         let (_handle, pool, _conn) = herald_test_db::create_isolated_schema_database(4).await;

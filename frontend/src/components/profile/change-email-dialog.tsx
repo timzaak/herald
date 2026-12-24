@@ -28,7 +28,6 @@ import { useResolvedRealmId } from '@/lib/realm-routing'
 import { emailSchema } from '@/lib/schemas/common'
 import { m } from '@/paraglide/messages'
 
-/** The begin response's `challenge` payload when the passkey factor is available. */
 interface PasskeyChallenge {
   challengeToken: string
   options: unknown
@@ -81,8 +80,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
   const [reauthToken, setReauthToken] = useState<string | null>(null)
   const [stepError, setStepError] = useState<string | null>(null)
   const [sentTo, setSentTo] = useState<string | null>(null)
-  // The last submitted address: a resend restart re-opens the email step
-  // pre-filled with it once verification passes again.
+  // Last submitted address: a resend restart re-opens the email step pre-filled with it.
   const [lastEmail, setLastEmail] = useState('')
 
   const beginMutation = useMutation({
@@ -108,8 +106,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
   })
   const beginReauth = beginMutation.mutate
 
-  // Every restart needs a fresh begin: the passkey challenge and factor
-  // inventory are issued per attempt, and the previous ticket is consumed.
+  // Every restart needs a fresh begin: challenge/factors are per-attempt and the previous ticket is consumed.
   const restartReauth = () => {
     setCredential('')
     setStep('reauth')
@@ -126,9 +123,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
       if (response.error) {
         const { status } = resolveApiError(response.error)
         if (status === 401 || status === 409) {
-          // The request endpoint has no email-conflict precheck (conflict is
-          // surfaced only by the confirm step), so a 409 here is always
-          // ticket-class: the single-use ticket was consumed or mismatched.
+          // No email-conflict precheck on request (conflict surfaces at confirm), so a 409 here is always ticket-class.
           setReauthToken(null)
           setStepError(m['profile.change_email_error_reauth_needed']())
           restartReauth()
@@ -179,9 +174,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
     onError: () => setStepError(m['reauth.failed']()),
   })
 
-  // The parent mounts this dialog on open and unmounts it on close, so every
-  // open starts from the initial step state; the effect only fires the begin
-  // call (state updates happen in the mutation callbacks).
+  // Parent remounts this dialog per open, so every open restarts from the initial step state.
   useEffect(() => {
     beginReauth()
   }, [beginReauth])
@@ -210,8 +203,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
         },
       })
     } catch {
-      // A dismissed native prompt is a silent cancellation; genuine verify
-      // failures surface through verifyMutation error handling.
+      // Dismissed native prompt = silent cancellation; verify failures surface via verifyMutation.
       return
     }
   }
@@ -386,10 +378,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
                   factor: FACTOR_LABELS[selectedFactor](),
                 })}
               </div>
-              {/* Mounts fresh each time the step is (re)entered, so a resend
-                  restart pre-fills the last submitted address through
-                  defaultValues — form.reset(values) would overwrite the
-                  defaultValues slot and race the next render's form update. */}
+              {/* Re-mounts per step entry: pre-fill via defaultValues (form.reset would race the next render). */}
               <EmailStep
                 currentEmail={currentEmail}
                 initialEmail={lastEmail}

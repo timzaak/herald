@@ -1,32 +1,6 @@
-// IAP Mock Fixtures + Helpers (Apple JWS + Google Play Developer API wiremock)
-//
-// Test-only fixtures for the IAP scenario tests
-// (`backend/api/src/tests/scenarios/billing/iap_*_scenarios.rs`).
-//
-// Mirrors the wiremock layout of `helpers/creem_mocks.rs` and the RSA-keypair
-// pattern of `helpers/google_one_tap_helpers.rs`.
-//
-// # Trust posture for the Apple verifier
-//
-// The Herald Apple verifier (`herald_infra_iap::AppleVerifier`) wraps the
-// upstream `app-store-server-library` `SignedDataVerifier`, rooted at the
-// upstream verifier only accepts a fabricated JWS under its **`LocalTesting`**
-// environment (it skips the cryptographic chain check there); under
-// `Production` / `Sandbox` it demands a real Apple-signed ES256 x5c chain,
-// whose private key Herald does not hold.
-//
-// The IAP receipt / webhook HTTP handlers in `api-billing/src/iap_handlers.rs`
-// read the realm's `environment` config and currently accept only
-// `production` / `sandbox` (see `load_apple_credentials`). The verifier unit
-// tests in `infra-iap/src/apple/verifier.rs` cover the LocalTesting happy
-// path. The HTTP-layer scenario tests here therefore focus on the
-// **rejection** paths that the real Apple Root CA anchor guarantees
-// (malformed JWS, tampered payload, wrong trust anchor) — these rejections
-// hold under any environment because the cryptographic chain is never valid
-// for a fabricated JWS. The HTTP path has no LocalTesting injection seam for
-// the verifier, so a positive HTTP-layer Apple verification test would need
-// one wired first.
-//
+// Trust posture: the upstream verifier only accepts a fabricated JWS under
+// `LocalTesting` (chain check skipped), while the HTTP handlers accept only
+// `production` / `sandbox` realms — so these scenarios exercise rejection paths.
 
 #![allow(dead_code)]
 #![allow(clippy::let_underscore_future)]
@@ -41,16 +15,8 @@ use wiremock::{
     matchers::{method, path},
 };
 
-// Apple JWS fixture builders
-
-/// Encode a 3-segment JWS (`header.payload.signature`) with a minimal ES256
-/// header, the supplied payload JSON, and a dummy base64url signature segment.
-///
-/// Under the upstream `LocalTesting` environment this is sufficient for the
-/// verifier to decode the payload (it skips the signature check); under
-/// `Production` / `Sandbox` the verifier rejects it because the signature
-/// does not match a real Apple-signed x5c chain. This is the same shape the
-/// `infra-iap` verifier unit tests use.
+/// Fabricated 3-segment JWS: decodes only under the upstream `LocalTesting`
+/// environment (signature check skipped); rejected under Production/Sandbox.
 pub fn make_apple_jws(payload_json: &Value) -> String {
     let header = json!({ "alg": "ES256", "typ": "JWS" });
     let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
@@ -59,9 +25,6 @@ pub fn make_apple_jws(payload_json: &Value) -> String {
     format!("{header_b64}.{payload_b64}.{signature_b64}")
 }
 
-/// Decode the payload segment (middle) of a JWS without verifying, returning
-/// the parsed JSON. Used by tests that need to assert what the verifier would
-/// have seen before rejection / after acceptance.
 pub fn decode_jws_payload(jws: &str) -> Option<Value> {
     let segs: Vec<&str> = jws.split('.').collect();
     if segs.len() != 3 {
@@ -71,24 +34,17 @@ pub fn decode_jws_payload(jws: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// three-state coverage.
 pub struct AppleJwsFixtures {
-    /// A well-formed JWS whose decoded payload matches `bundle_id` /
-    /// `environment`. Under `LocalTesting` this verifies; under
-    /// `Production`/`Sandbox` it is rejected (no real chain).
+    /// Verifies only under `LocalTesting`; rejected under Production/Sandbox.
     pub valid_shape: String,
-    /// A JWS whose payload has been tampered with after signing (signature no
-    /// longer matches the payload). Rejected under any environment that
-    /// actually checks signatures.
+    /// Rejected under any environment that actually checks signatures.
     pub tampered_payload: String,
-    /// A JWS whose payload claims a different `bundleId` than the verifier
-    /// expects. Maps to the upstream `InvalidAppIdentifier` rejection — this
+    /// Maps to the upstream `InvalidAppIdentifier` rejection.
     pub wrong_trust_anchor: String,
 }
 
-/// Build a minimal Apple SSV V2 notification JWS body around a signed
-/// transaction info JWS. The notification's `data.bundleId` / `environment`
-/// are populated so the verifier's notification-level guards run.
+/// `data.bundleId` / `environment` populated so the verifier's
+/// notification-level guards run.
 pub fn make_apple_notification_body(
     bundle_id: &str,
     environment: &str,
@@ -107,23 +63,15 @@ pub fn make_apple_notification_body(
     make_apple_jws(&payload)
 }
 
-// realm_config insertion helpers (Apple / Google)
-
-/// A fixed, throwaway EC P-256 key in PKCS#8 PEM form.
-///
-/// `AppleServerApiClient` signs its ES256 JWTs via
-/// `EncodingKey::from_ec_pem`, which panics on non-EC input — tests that drive
-/// the client against a wiremock `base_url` override need a parseable EC key
-/// even though the signature is never validated by anything. This key is
-/// public test material and authenticates nowhere.
+/// Throwaway EC P-256 key: `AppleServerApiClient` builds its signing key via
+/// `EncodingKey::from_ec_pem`, which panics on non-EC input, so a parseable
+/// EC key is required even though the signature is never validated.
 pub fn test_apple_ec_p8_pem() -> &'static str {
     "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg4PTjHSmxKdgc/3qH\n7psmnyTFvqIUR5q1gzkik/bo2wmhRANCAAQ0R8pYA+QNS30MR4nyoYoBz5NbyJ66\nPUZLrrdOpD/fQtF7xNTQwXV0vpIJhpmfXcu+MnwKdgVcUTWlsXiallSu\n-----END PRIVATE KEY-----"
 }
 
-/// Insert Apple IAP credentials into `realm_config` for a realm.
-///
-/// `environment` is written verbatim; the production handler currently only
-/// accepts `production` / `sandbox`.
+/// `environment` is written verbatim; the handler only accepts
+/// `production` / `sandbox`.
 pub async fn insert_apple_realm_config(
     pool: &PgPool,
     realm_id: &str,
@@ -156,17 +104,8 @@ pub async fn insert_apple_realm_config(
     }
 }
 
-/// Insert a fully-formed Google service-account credential set into
-/// `realm_config` for a realm, pointing the OAuth token endpoint at
-/// `token_uri` (typically the wiremock server's `/token`).
-///
-/// `base_url` (optional) wires the per-realm Developer API + OAuth
-/// token-endpoint override the production Google receipt / reconciliation
-/// paths read (`realm_config.google.base_url`, mirroring the Stripe/Creem
-/// `base_url` pattern). When supplied (typically `google_mock.base_url()`),
-/// both the Play Developer API client and the service-account JWT grant hit
-/// the wiremock instead of the real Google endpoints. When `None`, the
-/// production default endpoints are used.
+/// `base_url` wires the per-realm Developer API + OAuth token-endpoint
+/// override; `None` uses the production default endpoints.
 pub async fn insert_google_realm_config(
     pool: &PgPool,
     realm_id: &str,
@@ -202,9 +141,7 @@ pub async fn insert_google_realm_config(
     }
 }
 
-/// Build a Google service-account JSON document (string) embedding the given
-/// client email and RSA PEM private key. This is the shape the production
-/// `load_google_credentials` parses.
+/// Shape the production `load_google_credentials` parses.
 pub fn build_service_account_json(client_email: &str, rsa_pem: &str) -> String {
     json!({
         "type": "service_account",
@@ -215,15 +152,8 @@ pub fn build_service_account_json(client_email: &str, rsa_pem: &str) -> String {
     .to_string()
 }
 
-// Google Play Developer API mock server
-
-/// wiremock-backed Google Play Developer API mock.
-///
-/// Wraps the 5 endpoints the IAP feature touches
-/// (`subscriptionsv2.get`, `subscriptions.acknowledge`, `products.get`,
-/// `products.consume`, `voidedpurchases.list`) plus the OAuth `/token` stub
-/// the service-account JWT grant hits. Each scenario is mounted on demand by
-/// the caller; `reset()` clears registered mocks between tests.
+/// Wiremock stub for the 5 Play Developer API endpoints plus the OAuth
+/// `/token` grant; mocks are mounted on demand by the caller.
 pub struct GooglePlayMockServer {
     pub server: MockServer,
 }
@@ -243,9 +173,7 @@ impl GooglePlayMockServer {
         format!("{}/token", self.server.uri())
     }
 
-    /// Mount the OAuth `/token` stub returning a long-TTL access token. Must
-    /// be mounted before any Developer API call so the bearer-auth flow
-    /// succeeds against the mock.
+    /// Must be mounted before any Developer API call (bearer-auth flow).
     pub async fn mount_token_stub(&self) {
         Mock::given(method("POST"))
             .and(path("/token"))
@@ -258,9 +186,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a successful `subscriptionsv2.get` response for `token`,
-    /// returning an ACTIVE subscription owned by `obfuscated_account_id` with
-    /// a single line item for `product_id`.
     pub async fn mount_subscription_get_success(
         &self,
         package_name: &str,
@@ -287,7 +212,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a 404 for `subscriptionsv2.get` (purchase-token lookup fails).
     /// Drives the receipt `verification_failed` (422) path.
     pub async fn mount_subscription_get_not_found(&self, package_name: &str, token: &str) {
         Mock::given(method("GET"))
@@ -301,7 +225,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a successful 204 for `subscriptions.acknowledge`.
     pub async fn mount_subscription_acknowledge_success(&self, package_name: &str, token: &str) {
         Mock::given(method("POST"))
             .and(path(format!(
@@ -312,7 +235,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a 500 for `subscriptions.acknowledge` to drive the
     pub async fn mount_subscription_acknowledge_failure(&self, package_name: &str, token: &str) {
         Mock::given(method("POST"))
             .and(path(format!(
@@ -323,12 +245,9 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// One-shot variant of [`mount_subscription_acknowledge_failure`]: the
-    /// FIRST acknowledge call fails 500, later calls fall through to any
-    /// previously mounted success stub (wiremock drops an exhausted
-    /// `up_to_n_times` mock from matching). Highest priority so the one-shot
-    /// wins over same-path mocks regardless of mount order. Used to simulate
-    /// a transient acknowledge outage that heals before the user resubmits.
+    /// First acknowledge call fails 500; later calls fall through to any
+    /// already-mounted success stub (wiremock drops an exhausted
+    /// `up_to_n_times` mock from matching). Simulates a transient outage.
     pub async fn mount_subscription_acknowledge_failure_once(
         &self,
         package_name: &str,
@@ -345,7 +264,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a successful `products.get` for a consumable one_time product.
     /// `consumption_state` 0 == not yet consumed.
     pub async fn mount_product_get_success(
         &self,
@@ -358,10 +276,8 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a successful `products.get` reporting `consumptionState: 1`
-    /// (already consumed). Drives the dead-zone guard: with a prior Failed
-    /// Herald attempt on the same provider reference the resubmit recovers;
-    /// without one it must answer 422 already_consumed.
+    /// Drives the dead-zone guard: with a prior Failed attempt the resubmit
+    /// recovers; without one it must answer 422 already_consumed.
     pub async fn mount_product_get_already_consumed(
         &self,
         package_name: &str,
@@ -373,8 +289,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a 200 `products.get` response with the given consumption state,
-    /// so the mock body shape exists in one place.
     async fn mount_product_get(
         &self,
         package_name: &str,
@@ -399,7 +313,6 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a successful 204 for `products.consume`.
     pub async fn mount_product_consume_success(
         &self,
         package_name: &str,
@@ -415,13 +328,8 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Mount a successful 204 for `products.acknowledge` — the endpoint
-    /// `google_ack_or_consume_in_tx` selects for an `OneTime` mapping whose
-    /// `points_per_period` is 0/NULL (i.e. a non-consumable / buyout product
-    /// that must NOT be consumed). The URI mirrors
-    /// `GoogleDeveloperClient::acknowledge_product`
-    /// (`infra-iap/src/google/developer_api_client.rs:96`):
-    /// `/{package_name}/purchases/products/{product_id}/tokens/{token}:acknowledge`.
+    /// Selected by `google_ack_or_consume_in_tx` for `OneTime` mappings with
+    /// no points (a non-consumable product that must NOT be consumed).
     pub async fn mount_product_acknowledge_success(
         &self,
         package_name: &str,
@@ -437,15 +345,11 @@ impl GooglePlayMockServer {
             .await;
     }
 
-    /// Reset all mocks (clears registered stubs).
     pub async fn reset(&self) {
         self.server.reset().await;
     }
 }
 
-/// Generate a throwaway 2048-bit RSA private key in PKCS#1 PEM form for the
-/// Google service-account JWT grant stub. Mirrors the `infra-iap` developer
-/// client unit tests.
 pub fn fresh_rsa_pem() -> Vec<u8> {
     use rand::rngs::OsRng;
     use rsa::pkcs1::EncodeRsaPrivateKey;

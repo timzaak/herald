@@ -1,25 +1,3 @@
-/**
- * API Key Navigation and Edge Cases Demo Tests
- *
- * User Stories:
- * - Sidebar Navigation to API Keys
- * - Cancel Create Flow
- * - Cancel Edit Flow
- * - Delete Cancel (Dismiss Dialog)
- * - Back Button Navigation (Create Page)
- * - Back Button Navigation (Reveal Page)
- * - List Page Empty State
- *
- * Test Structure:
- * 1. Sidebar Navigation to API Keys
- * 2. Cancel Create Flow
- * 3. Cancel Edit Flow
- * 4. Delete Cancel (Dismiss Dialog)
- * 5. Back Button Navigation (Create Page)
- * 6. Back Button Navigation (Reveal Page)
- * 7. List Page Empty State
- */
-
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { ApiKeysPage } from '../pages/api-keys-page'
 import { SELECTORS } from '../selectors'
@@ -41,9 +19,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 1: Sidebar Navigation to API Keys
-  // ============================================================================
   test('Sidebar Navigation to API Keys', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in and on dashboard', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -83,9 +58,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 2: Cancel Create Flow
-  // ============================================================================
   test('Cancel Create Flow', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const cancelName = `Cancel Test Key ${testStartTime}`
 
@@ -127,9 +99,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 3: Cancel Edit Flow
-  // ============================================================================
   test('Cancel Edit Flow', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const originalName = `Edit Cancel Key ${testStartTime}`
     const modifiedName = `Should Not Persist ${testStartTime}`
@@ -146,7 +115,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
       await apiKeyPage.fillCreateForm({ name: originalName })
       await apiKeyPage.submitForm()
 
-      // Complete the reveal flow
       await apiKeyPage.waitForRevealPage()
       await apiKeyPage.smartClick(apiKeyPage.doneButton)
       await expect(apiKeyPage.container).toBeVisible({ timeout: 5000 })
@@ -199,9 +167,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 4: Delete Cancel (Dismiss Dialog)
-  // ============================================================================
   test('Delete Cancel (Dismiss Dialog)', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const keyName = `Delete Cancel Key ${testStartTime}`
 
@@ -217,7 +182,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
       await apiKeyPage.fillCreateForm({ name: keyName })
       await apiKeyPage.submitForm()
 
-      // Complete the reveal flow
       await apiKeyPage.waitForRevealPage()
       await apiKeyPage.smartClick(apiKeyPage.doneButton)
       await expect(apiKeyPage.container).toBeVisible({ timeout: 5000 })
@@ -243,7 +207,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
 
     await test.step('When: Click Cancel in dialog to dismiss', async () => {
       const apiKeyPage = new ApiKeysPage(page, demoLogger)
-      // Use the cancel button directly since dialog is already open
       await apiKeyPage.smartClick(apiKeyPage.deleteCancelButton)
       console.log('Clicked Cancel in delete dialog')
     })
@@ -268,9 +231,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 5: Back Button Navigation (Create Page)
-  // ============================================================================
   test('Back Button Navigation (Create Page)', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -298,9 +258,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 6: Back Button Navigation (Reveal Page)
-  // ============================================================================
   test('Back Button Navigation (Reveal Page)', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const keyName = `Reveal Back Key ${testStartTime}`
 
@@ -316,7 +273,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
       await apiKeyPage.fillCreateForm({ name: keyName })
       await apiKeyPage.submitForm()
 
-      // Wait for reveal page
       await apiKeyPage.waitForRevealPage()
       console.log(`Created key "${keyName}" and landed on reveal page`)
     })
@@ -342,9 +298,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
     })
   })
 
-  // ============================================================================
-  // Test 7: List Page Empty State
-  // ============================================================================
   test('List Page Empty State', async ({ page, loginPage, demoLogger, testStartTime }) => {
     await test.step('Given: Admin is logged in', async () => {
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
@@ -368,7 +321,6 @@ test.describe('[Realm Admin] API Key Navigation and Edge Cases Demo Tests', () =
       await expect(emptyMessage.or(firstRow)).toBeVisible({ timeout: 10000 })
       console.log('Table is visible (no error state)')
 
-      // Check if table has rows or shows empty state
       const tableText = await apiKeyPage.table.textContent()
       if (tableText?.includes('No API keys found')) {
         // Empty state

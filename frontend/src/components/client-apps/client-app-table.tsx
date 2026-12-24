@@ -120,9 +120,7 @@ function createClientAppColumns({
       header: m['client_apps.table_status'](),
       cell: ({ row }) => {
         const statusUnconfirmed = statusErrorAppIds.includes(row.original.id)
-        // Serialize the switch being submitted, not the whole table: an
-        // in-flight toggle on one app must not block an urgent disable of
-        // an unrelated app.
+        // Serialize per-row toggles: one in-flight toggle must not block an urgent disable elsewhere.
         const thisRowToggling = togglingAppId === row.original.id
         return (
           <div className="flex flex-col gap-1">
@@ -265,10 +263,7 @@ export function ClientAppTable({
     )
   }
 
-  // A failed background re-fetch keeps the last data; the rows stay live so
-  // the per-row "status unconfirmed / retry" recovery stays reachable —
-  // replacing the table with a bare banner would hide exactly the UI the
-  // recovery contract needs. The no-data error case returned above.
+  // Failed refetch keeps last data so the per-row "unconfirmed / retry" recovery stays reachable.
   const refetchFailed = Boolean(error)
 
   if (!data || data.length === 0) {

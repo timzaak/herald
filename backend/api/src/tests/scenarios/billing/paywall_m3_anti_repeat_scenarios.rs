@@ -1,44 +1,7 @@
-// =============================================================================
-// Paywall M3 — One-Time+Role Anti-Repeat Scenario Tests
-// =============================================================================
-//
-// Proves the "one-time role entitlements are one-per-user" capability
-// (design §4.2.2 / §5.4 / §6.1 M3 / §6.3):
-//   1. POST payment-attempts returns a structured HTTP 409 `already_owned` when
-//      the buyer already holds the granted role from a `payment` source.
-//   2. POST payment-attempts returns 409 `already_owned` when the buyer already
-//      has a succeeded attempt for the target (the OR's second branch alone).
-//   3. Points packages (one_time with empty granted_role_ids) remain repeatable
-//      even when a succeeded attempt exists (inverse regression: gate is scoped
-//      to one_time+role only).
-//   4. A legitimate first purchase of a one_time+role mapping is NOT blocked
-//      (gate is not over-aggressive).
-//   5. purchase-options sets `grantsRole=true` for a one_time+role mapping.
-//   6. purchase-options sets `grantsRole=false` for a points package (and a
-//      recurring+role mapping — only one_time+role is the gated combo).
-//   7. purchase-options sets `alreadyOwned=true` when the user holds the role.
-//   8. purchase-options sets `alreadyOwned=false` for a new user.
-//   9. Concurrent double-purchase for the same user+target: at most one
-//      succeeded attempt (the `has_succeeded_attempt` pre-check gate). Grant
-//      dedup is per-`source_id`, not global per-role — see migration 0006 — so
-//      the "one role per user" guarantee is enforced by the pre-check, not by a
-//      global unique index.
-//
-// Mirrors `one_time_api_scenarios.rs` (the `make_create_attempt_request` +
-// authenticated oneshot pattern, `create_succeeded_payment_attempt`,
-// `create_one_time_mapping`) and `paywall_w1_m2_grant_scenarios.rs`
-// (`create_one_time_mapping_with_role`, `seed_*_role_grant`,
-// `count_payment_role_grants`).
-//
-// User Story: US-PW-004 (one-time+role one-per-user; points repeatable;
-//             frontend pre-disable signals grantsRole/alreadyOwned;
-//             concurrent-double-purchase invariant)
-// Covers: design §1.3 (one_time+role ONLY gated), §4.2.2 (409 already_owned body
-//         + PurchaseOptionView.grantsRole/alreadyOwned), §4.3.2 (ownership via
-//         pre-check), §5.4 (ownership predicate OR:
-//         user_has_any_payment_role || has_succeeded_attempt), §6.1 M3, §6.3
-//
-// =============================================================================
+// US-PW-004 — one-time+role is one-per-user (409 already_owned on role or
+// succeeded attempt); points packages stay repeatable; purchase-options expose
+// grantsRole/alreadyOwned; concurrent double-purchase leaves at most one
+// succeeded attempt (pre-check gate, not a global unique index).
 
 #[cfg(test)]
 mod tests {
@@ -55,12 +18,6 @@ mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
-    // =========================================================================
-    // Helpers
-    // =========================================================================
-
-    /// Thin wrapper over `rbac_helpers::create_role`. Requires an admin token
-    /// (the role-definition endpoint needs `roles.manage`).
     async fn create_role_in_realm(
         ctx: &TestContext,
         realm_id: &str,
@@ -365,18 +322,6 @@ mod tests {
         .unwrap()
     }
 
-    // =========================================================================
-    // Test 1: 409 already_owned when role already held via a payment grant
-    // =========================================================================
-
-    /// User Story: US-PW-004 (one-time+role one-per-user)
-    /// Covers: design §4.2.2 (409 already_owned body), §5.4 (ownership check),
-    ///         §6.1 M3
-    ///
-    /// Scenario: A user who already holds the granted role from a `payment`
-    /// source is blocked at purchase creation with a structured 409
-    /// `already_owned`, and NO new payment_attempts row is created (the gate
-    /// rejects before insert).
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_returns_409_when_role_already_owned(
@@ -387,14 +332,11 @@ mod tests {
             setup_billing_admin_session_with_user(ctx, "pw3-role-owned@test.com").await;
         let role_id = create_role_in_realm(ctx, &realm_id, &token, "pw3-role-owned-role").await;
 
-        // Given: a one-time+role mapping.
         let entitlement_key = "pw3-role-owned-ent";
         let mapping_id =
             create_one_time_role_mapping(ctx, &realm_id, &token, entitlement_key, &[role_id], true)
                 .await;
 
-        // And: the user already holds the role via a manual admin grant. The
-        // ownership rule is source-agnostic; revoke logic remains payment-only.
         seed_role_grant(
             ctx,
             &realm_id,
@@ -409,16 +351,13 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When: the user tries to purchase the already-owned entitlement.
         let (status, body) = create_payment_attempt(&app, &realm_id, &token, mapping_id).await;
 
-        // Then: EXACTLY 409 CONFLICT (not a generic client error).
         assert_eq!(
             status,
             StatusCode::CONFLICT,
             "Expected 409 CONFLICT, got {status}: {body}"
         );
-        // And: the structured already_owned body.
         assert_eq!(
             body["code"], "already_owned",
             "body code must be already_owned, got: {body}"
@@ -428,7 +367,6 @@ mod tests {
             "entitlementKey must match the mapping, got: {body}"
         );
 
-        // And: NO new payment_attempts row was created for this user+target
         // (the gate rejected before the insert in create_payment_attempt).
         let attempts_after = count_attempts_for_target(ctx, user_id, mapping_id).await;
         assert_eq!(
@@ -437,16 +375,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 2: 409 already_owned when a succeeded attempt exists
-    // =========================================================================
-
-    /// User Story: US-PW-004 (防重复 + succeeded-attempt branch)
-    /// Covers: design §5.4 (has_succeeded_attempt predicate branch), §6.1 M3
-    ///
-    /// Scenario: A user with NO payment role grant but a SUCCEEDED attempt for
-    /// the target is still blocked — the ownership predicate's OR fires on the
-    /// `has_succeeded_attempt` branch alone.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_returns_409_when_attempt_already_succeeded(
@@ -462,7 +390,6 @@ mod tests {
             create_one_time_role_mapping(ctx, &realm_id, &token, entitlement_key, &[role_id], true)
                 .await;
 
-        // And: a SUCCEEDED attempt for user+mapping — this user has NO payment
         // role grant, so ONLY the has_succeeded_attempt branch fires.
         seed_succeeded_attempt(ctx, &realm_id, user_id, mapping_id).await;
         assert_eq!(
@@ -473,10 +400,8 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When.
         let (status, body) = create_payment_attempt(&app, &realm_id, &token, mapping_id).await;
 
-        // Then: EXACTLY 409 CONFLICT.
         assert_eq!(
             status,
             StatusCode::CONFLICT,
@@ -484,21 +409,8 @@ mod tests {
         );
         assert_eq!(body["code"], "already_owned", "got: {body}");
         assert_eq!(body["entitlementKey"], entitlement_key, "got: {body}");
-
-        // Proves the predicate's OR: either branch alone triggers the gate.
     }
 
-    // =========================================================================
-    // Test 3: points package is repeatable (inverse regression)
-    // =========================================================================
-
-    /// User Story: US-PW-004 (积分包可重复 — inverse regression)
-    /// Covers: design §1.3 (one_time+role ONLY gated; points repeatable),
-    ///         §5.4 (gate only when granted_role_ids non-empty), §6.1 M3
-    ///
-    /// Scenario: A one-time POINTS package (empty granted_role_ids) is
-    /// repeatable: even after a succeeded attempt exists, a new attempt is NOT
-    /// 409-blocked and a new payment_attempts row IS created.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_allows_repeat_for_points_package(ctx: &mut TestContext) {
@@ -506,12 +418,10 @@ mod tests {
         let (token, user_id) =
             setup_billing_admin_session_with_user(ctx, "pw3-points-repeat@test.com").await;
 
-        // Given: a one-time POINTS mapping (no role grant).
         let mapping_id =
             create_one_time_points_mapping(ctx, &realm_id, "pw3-points-repeat-ent", 500, true)
                 .await;
 
-        // And: the user already "bought" it once (succeeded attempt).
         seed_succeeded_attempt(ctx, &realm_id, user_id, mapping_id).await;
         let attempts_before = count_attempts_for_target(ctx, user_id, mapping_id).await;
         assert_eq!(
@@ -521,15 +431,8 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When.
         let (status, _body) = create_payment_attempt(&app, &realm_id, &token, mapping_id).await;
 
-        // Then: NOT a 409 conflict. The attempt creation may still surface a
-        // non-2xx from the downstream provider-call (Stripe not configured in
-        // the test harness), but the M3 gate must not block it. The load-
-        // bearing invariant is that a NEW row was created (the pre-check did
-        // not reject) — the row insert happens in prepare_payment_attempt
-        // before the provider call.
         assert_ne!(
             status,
             StatusCode::CONFLICT,
@@ -544,16 +447,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 4: legitimate first purchase of one_time+role is NOT blocked
-    // =========================================================================
-
-    /// User Story: US-PW-004 (legitimate first purchase not blocked)
-    /// Covers: design §5.4 (gate only when already owned), §6.1 M3
-    ///
-    /// Scenario: A user with NO prior ownership (no role grant, no succeeded
-    /// attempt) can purchase a one_time+role mapping — the gate is not over-
-    /// aggressive. A payment_attempts row is created.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_create_payment_attempt_allows_first_purchase_for_one_time_role(
@@ -574,7 +467,6 @@ mod tests {
         )
         .await;
 
-        // Precondition: no ownership of any kind.
         assert_eq!(
             count_payment_role_grants(ctx, user_id, role_id).await,
             0,
@@ -588,10 +480,8 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When.
         let (status, _body) = create_payment_attempt(&app, &realm_id, &token, mapping_id).await;
 
-        // Then: NOT a 409. (The downstream Stripe call may surface a non-2xx in
         // the test harness without Stripe configured, but the ownership gate
         // must not block a first purchase.)
         assert_ne!(
@@ -600,7 +490,6 @@ mod tests {
             "first purchase of a one_time+role entitlement must NOT be 409-blocked; got {status}"
         );
 
-        // And: a payment_attempts row WAS created.
         assert_eq!(
             count_attempts_for_target(ctx, user_id, mapping_id).await,
             1,
@@ -608,15 +497,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 5: purchase-options grantsRole=true for one_time+role
-    // =========================================================================
-
-    /// User Story: US-PW-004 (frontend disable signal: grantsRole)
-    /// Covers: design §4.2.2 (PurchaseOptionView.grantsRole), §6.1 M3
-    ///
-    /// Scenario: A one_time+role mapping surfaces in purchase-options with
-    /// `grantsRole=true`.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_purchase_options_sets_grants_role_true_for_one_time_role_mapping(
@@ -634,11 +514,9 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When.
         let (status, body) =
             get_purchase_options(&app, &realm_id, &ctx._client_app_id, &token).await;
 
-        // Then.
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"]
             .as_array()
@@ -655,16 +533,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 6: purchase-options grantsRole=false for points (and recurring+role)
-    // =========================================================================
-
-    /// User Story: US-PW-004 (grantsRole false for non-gated)
-    /// Covers: design §4.2.2 (grantsRole only for one_time+role), §6.1 M3
-    ///
-    /// Scenario: A points package (empty granted_role_ids) AND a recurring+role
-    /// mapping both surface with `grantsRole=false` — only the one_time+role
-    /// combo is gated.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_purchase_options_sets_grants_role_false_for_points_package(
@@ -675,7 +543,6 @@ mod tests {
             setup_billing_admin_session_with_user(ctx, "pw3-grants-false@test.com").await;
         let role_id = create_role_in_realm(ctx, &realm_id, &token, "pw3-grants-false-role").await;
 
-        // Points package (empty granted_role_ids).
         let points_mapping_id = create_one_time_points_mapping(
             ctx,
             &realm_id,
@@ -684,8 +551,6 @@ mod tests {
             true,
         )
         .await;
-        // Recurring+role mapping — proves the billing_type check (only one_time
-        // is gated, even when granted_role_ids is non-empty).
         let recurring_mapping_id = create_recurring_role_mapping(
             ctx,
             &realm_id,
@@ -697,11 +562,9 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When.
         let (status, body) =
             get_purchase_options(&app, &realm_id, &ctx._client_app_id, &token).await;
 
-        // Then.
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"]
             .as_array()
@@ -726,17 +589,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 7: purchase-options alreadyOwned=true when user holds the role
-    // =========================================================================
-
-    /// User Story: US-PW-004 (frontend disable signal: alreadyOwned)
-    /// Covers: design §4.2.2 (PurchaseOptionView.alreadyOwned), §6.1 M3
-    ///
-    /// Scenario: A user who holds the granted role via a payment grant sees
-    /// `alreadyOwned=true` (and `grantsRole=true`) for that mapping in
-    /// purchase-options. Proves the purchase-options ownership predicate
-    /// mirrors the create-time gate (frontend can pre-disable).
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_purchase_options_sets_already_owned_true_when_user_holds_role(
@@ -757,7 +609,6 @@ mod tests {
         )
         .await;
 
-        // And: the user holds the role via a payment grant.
         seed_role_grant(
             ctx,
             &realm_id,
@@ -770,11 +621,9 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When: GET as that user.
         let (status, body) =
             get_purchase_options(&app, &realm_id, &ctx._client_app_id, &token).await;
 
-        // Then.
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"]
             .as_array()
@@ -795,18 +644,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 8: purchase-options alreadyOwned=false for a new user
-    // =========================================================================
-
-    /// User Story: US-PW-004 (alreadyOwned false for new user)
-    /// Covers: design §4.2.2 (alreadyOwned meaningful only for one_time+role),
-    ///         §6.1 M3
-    ///
-    /// Scenario: A new user with NO ownership sees `alreadyOwned=false` for a
-    /// one_time+role mapping. A points-package item also reports
-    /// `alreadyOwned=false` (the flag is meaningful only for one_time+role but
-    /// is `false`, not an error, for others).
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_purchase_options_sets_already_owned_false_for_new_user(ctx: &mut TestContext) {
@@ -835,11 +672,9 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When: GET as a brand-new user (no ownership of any kind).
         let (status, body) =
             get_purchase_options(&app, &realm_id, &ctx._client_app_id, &token).await;
 
-        // Then.
         assert_eq!(status, StatusCode::OK, "Expected 200, got {status}: {body}");
         let items = body["items"]
             .as_array()
@@ -868,32 +703,10 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test 9: concurrent double-purchase leaves at most one grant
-    // =========================================================================
-
-    /// User Story: US-PW-004 (含并发双购防双购)
-    /// Covers: design §4.3.2 M3 note (pre-check gate), §5.4, §6.1 M3, §6.3
-    ///
-    /// Scenario: Two concurrent POST payment-attempts for the same user+target
-    /// race past the pre-check (neither sees the other's row yet). The race
-    /// outcome is non-deterministic — one or both may return 201 CREATED.
-    /// NOTE on the grant model: payment-role dedup is keyed on the payment
-    /// origin (`source_id`), not on (user, role) globally — see migration 0006's
-    /// `idx_user_roles_principal_role_payment`. Two distinct attempts that both
-    /// fulfill would therefore write two grants (one per `source_id`); the
-    /// global "one role per user" guarantee is instead enforced upstream by the
-    /// `has_succeeded_attempt` pre-check, which blocks the second attempt once
-    /// the first has succeeded. This test exercises only the create path (no
-    /// fulfillment call), so no grants are written here; the load-bearing
-    /// INVARIANT for THIS test is about the create path, not the grant count:
-    /// after both attempts resolve, there is at most one SUCCEEDED attempt for
-    /// the target (the pre-check's effect once committed). The grant assertion
-    /// below stays as a ≤1 bound (it is 0 here since fulfillment is not called)
-    /// and would catch an accidental grant during create.
-    ///
-    /// (Kept runnable — the invariant is deterministic even though the
-    /// individual statuses are not.)
+    // US-PW-004 — concurrent double-purchase: grant dedup is per-source_id (migration
+    // 0006), so the one-role-per-user guarantee comes from the has_succeeded_attempt
+    // pre-check. Statuses are non-deterministic; the invariant (at most one succeeded
+    // attempt, ≤1 grants) is deterministic.
     #[test_context(TestContext)]
     #[tokio::test]
     async fn test_concurrent_double_purchase_at_most_one_succeeds(ctx: &mut TestContext) {
@@ -912,7 +725,6 @@ mod tests {
         )
         .await;
 
-        // Precondition: no ownership.
         assert_eq!(
             count_payment_role_grants(ctx, user_id, role_id).await,
             0,
@@ -926,9 +738,6 @@ mod tests {
 
         let app = ctx.create_unified_test_router();
 
-        // When: fire two purchase attempts concurrently for the same
-        // user+target. Both share the same app/router (each `oneshot` consumes
-        // a clone).
         let app_a = app.clone();
         let app_b = app.clone();
         let realm_a = realm_id.clone();
@@ -940,7 +749,6 @@ mod tests {
             create_payment_attempt(&app_b, &realm_b, &token_b, mapping_id),
         );
 
-        // Then: the INVARIANT holds. The individual statuses are non-
         // deterministic (documented above) so we only assert the invariant.
         // At most one CREATED; at most one succeeded attempt; at most one
         // payment-source grant for the role.
@@ -958,23 +766,12 @@ mod tests {
             res_b.1
         );
 
-        // No more than two payment_attempts rows total (one per fired request,
-        // minus any rejected by the pre-check). The backstop is about not
-        // double-FULFILLING; a blocked pre-check may even leave <2 rows.
         let attempts = count_attempts_for_target(ctx, user_id, mapping_id).await;
         assert!(
             attempts <= 2,
             "at most 2 payment_attempts rows expected for the concurrent pair, got {attempts}"
         );
 
-        // Sanity bound on grants: this create-only path writes no grants
-        // (fulfillment is a separate call), so grants should be 0 here. The ≤1
-        // bound would also catch an accidental grant during create. Note the
-        // global "one role per user" guarantee is enforced by the
-        // `has_succeeded_attempt` pre-check at attempt-creation, not by a
-        // global (user, role) unique index — the payment-role index is keyed on
-        // `source_id` (migration 0006), so distinct attempts are allowed to
-        // coexist if the pre-check is bypassed.
         let grants = count_payment_role_grants(ctx, user_id, role_id).await;
         assert!(
             grants <= 1,

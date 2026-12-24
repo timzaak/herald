@@ -1,17 +1,3 @@
-/**
- * LDAP directory config form test.
- *
- * Covers the three admin-facing interaction constraints:
- *   - a plaintext directory address is rejected before any request fires
- *     (ldaps-with-StartTLS is rejected the same way — backend rules mirrored)
- *   - enabling with a service-account DN but no stored/entered password is
- *     blocked with an actionable message (the masked value is unreadable, so
- *     row existence is the only signal)
- *   - without `settings.manage` the whole form is disabled
- *
- * Plus the starttls lock for `ldaps://` URLs and the composed save payload.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'

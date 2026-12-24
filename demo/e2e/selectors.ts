@@ -1,7 +1,3 @@
-/**
- * Centralized selectors for Herald frontend E2E tests.
- */
-
 export const SELECTORS = {
   login: {
     container: '[data-testid="login-card"], [data-testid="login-container"]',
@@ -11,9 +7,6 @@ export const SELECTORS = {
     passwordInput: '[data-testid="password-input"]',
     submitButton: '[data-testid="login-submit-button"]',
     errorMessage: '[data-testid="login-error-message"]',
-    // Demoted register entry rendered on the login page alongside the
-    // onboarding signup CTA (US-OG-001); registration.* covers the register
-    // page itself.
     registerLink: '[data-testid="register-link"]',
   },
 
@@ -95,14 +88,7 @@ export const SELECTORS = {
     confirmDeleteButton: '[data-testid="confirm-delete-user-button"]',
   },
 
-  /**
-   * Reset Password Dialog Selectors
-   * Triggered from: /{realmId}/manage/users (user table row action)
-   *
-   * The row-level reset password button uses a dynamic testid
-   * (user-table-{row.index}-reset-password-button) and is constructed
-   * per-row in the POM via row-relative locator.
-   */
+  // Row-level trigger uses a dynamic per-row testid; constructed in the POM via row-relative locator
   resetPassword: {
     confirmDialog: '[data-testid="reset-password-dialog"]',
     confirmButton: '[data-testid="confirm-reset-password-button"]',
@@ -111,39 +97,18 @@ export const SELECTORS = {
     copyButton: '[data-testid="copy-password-button"]',
   },
 
-  /**
-   * User Sessions Dialog Selectors (US-RA-020)
-   *
-   * Triggered from: /{realmId}/manage/users (user table row "Manage Sessions"
-   * button). Every selector below is sourced verbatim from
-   * `frontend/src/components/users/user-sessions-dialog.tsx` (line numbers cited).
-   *
-   * Empty-state GAP: `user-sessions-dialog.tsx:114` is a bare `<p>` rendering
-   * `m['users.sessions.empty']()` with NO `data-testid`. Do NOT invent a testid.
-   * Assert empty state via `expectRevokeAllButtonAbsent` (the revoke-all button
-   * only renders when the list is non-empty — `:84` `{hasSessions && ...}`).
-   * This is locale-independent and stable.
-   *
-   * The per-row entry button lives on the user table row (NOT this dialog) at
-   * `frontend/src/components/users/user-table.tsx:131` and uses a dynamic testid
-   * `user-table-${row.index}-sessions-button`; the POM resolves it via a
-   * row-relative suffix-match locator (`[data-testid$="-sessions-button"]`).
-   */
+  // US-RA-020. Empty-state GAP: the empty <p> has no testid — assert empty via
+  // expectRevokeAllButtonAbsent (revoke-all only renders when the list is non-empty).
+  // Per-row entry is a dynamic row testid; resolved by the POM via suffix match.
   userSessions: {
-    // DialogContent root — user-sessions-dialog.tsx:77/84
     dialog: '[data-testid="user-sessions-dialog"]',
-    // Rendered ONLY when the session list is non-empty — :89/99
     revokeAllButton: '[data-testid="user-sessions-revoke-all-button"]',
-    // Error-state retry — :108/118
     retryButton: '[data-testid="user-sessions-retry-button"]',
-    // Per-row revoke button — :149/159 (dynamic index)
     revokeRowButton: (index: number) =>
       `[data-testid="user-sessions-table-${index}-revoke-button"]`,
-    // Revoke-one ConfirmDialog props — user-sessions-dialog.tsx:180-182
     revokeConfirmDialog: '[data-testid="user-sessions-revoke-confirm-dialog"]',
     revokeCancelButton: '[data-testid="user-sessions-revoke-cancel-button"]',
     revokeConfirmButton: '[data-testid="user-sessions-revoke-confirm-button"]',
-    // Revoke-all ConfirmDialog props — :194-196
     revokeAllConfirmDialog:
       '[data-testid="user-sessions-revoke-all-confirm-dialog"]',
     revokeAllCancelButton:
@@ -323,7 +288,6 @@ export const SELECTORS = {
   },
 
   // Direct-link protected state for the built-in MCP client's edit page
-  // (frontend $clientAppId.edit.tsx renders this instead of the form).
   clientAppMcpProtected: {
     page: '[data-testid="client-app-mcp-protected"]',
     backButton: '[data-testid="client-app-mcp-back-button"]',
@@ -437,11 +401,11 @@ export const SELECTORS = {
     backButton: '[data-testid="webhook-form-back-button"]',
     endpointUrlInput: '[data-testid="webhook-endpoint-url-input"]',
     endpointUrlError: '[data-testid="webhook-endpoint-url-error"]',
-    // The form writes the category with underscores replaced by dashes.
+    // The form writes the category with underscores replaced by dashes
     categoryCheckbox: (category: string) =>
       `[data-testid="webhook-category-checkbox-${category.replace(/_/g, '-')}"]`,
     categoriesError: '[data-testid="webhook-categories-error"]',
-    // The edit form repeats the list row's status badge and secret hint.
+    // The edit form repeats the list row's status badge and secret hint
     statusBadge: '[data-testid="webhook-status-badge"]',
     secretHint: '[data-testid="webhook-secret-hint"]',
     cancelButton: '[data-testid="webhook-cancel-button"]',
@@ -486,7 +450,6 @@ export const SELECTORS = {
     formNicknameInput: '[data-testid="nickname-input"]',
     formNameInput: '[data-testid="name-input"]',
 
-    // Sonner toast uses .data-[state=open]:animate-in to show toasts.
     toast: '[data-testid="toast"], [data-sonner-toast]',
     toastMessage:
       '[data-testid="toast-message"], [data-sonner-toast] [data-description]',
@@ -559,9 +522,6 @@ export const SELECTORS = {
     pagination: '[data-testid="admin-subscription-list-pagination"]',
   },
 
-  /**
-   * Payment Orders admin page (read-only reconciliation, /manage/billing/orders)
-   */
   paymentOrders: {
     page: '[data-testid="payment-orders"]',
     searchInput: '[data-testid="orders-search-input"]',
@@ -572,23 +532,18 @@ export const SELECTORS = {
     resetButton: '[data-testid="orders-reset-button"]',
     table: '[data-testid="orders-table"]',
     empty: '[data-testid="orders-empty"]',
-    // Any rendered order row (the row testid embeds the order id, so a prefix
-    // match is the only id-free handle for "the table has rows").
+    // Row testid embeds the order id, so a prefix match is the only id-free "table has rows" handle
     anyRow: '[data-testid^="orders-row-"]',
     orderRow: (orderId: string) => `[data-testid="orders-row-${orderId}"]`,
     detailsButton: (orderId: string) => `[data-testid="orders-details-${orderId}"]`,
     detailDialog: '[data-testid="orders-detail-dialog"]',
     section: (key: 'refunds' | 'grants' | 'roles' | 'subscriptions' | 'invoices') =>
       `[data-testid="orders-section-${key}"]`,
-    // The orders entry lives in the Transactions sidebar group (collapsed by
-    // default — expand the group trigger before clicking the entry).
+    // Entry lives in the Transactions sidebar group (collapsed by default — expand first)
     sidebarGroupTrigger: '[data-testid="sidebar-menu-transactions"]',
     sidebarMenu: '[data-testid="sidebar-menu-payment-orders"]',
   },
 
-  /**
-   * Points Management Page Selectors (Admin)
-   */
   pointsAdmin: {
     accountsPage: '[data-testid="points-wallets-page"]',
     heading: 'h1:has-text("Points Management")',
@@ -619,38 +574,27 @@ export const SELECTORS = {
     filterClientApp: '[data-testid="filter-client-app"]',
     resetFiltersButton: '[data-testid="clear-filters-button"]',
     applyFiltersButton: '[data-testid="apply-filters-button"]',
-    // Credit-bucket admin wallets (US-CB cross-tenant bucket view):
-    // each row keyed by (userId, bucketId). Bucket filter Select + optional
-    // cross-bucket total card rendered above the list.
+    // US-CB cross-tenant bucket view: rows keyed by (userId, bucketId); bucket
+    // filter Select + cross-bucket total card rendered above the list
     walletRowByBucket: (userId: string, bucketId: string) =>
       `[data-testid="admin-wallet-row-${userId}-${bucketId}"]`,
     bucketFilter: '[data-testid="admin-wallets-bucket-filter"]',
     crossBucketTotal: '[data-testid="admin-wallets-cross-bucket-total"]',
   },
-  /**
-   * Points User Page Selectors
-   */
   pointsUser: {
     page: '[data-testid="user-points-page"]',
     heading: 'h1:has-text("My Points")',
     balanceCard: '[data-testid="points-balance-card"]',
     balanceAmount: '[data-testid="points-balance"]',
     accountStatus: '[data-testid="points-wallet-status"]',
-    // Rendered when the user holds no points buckets at all (no wallets).
-    // Distinct from `pointsUsageDashboard.emptyState` (points-empty-state),
-    // which renders INSIDE a bucket card when the bucket exists but has no
-    // quota and no balance.
+    // Rendered when the user holds NO points buckets at all — distinct from
+    // pointsUsageDashboard.emptyState, which renders inside a bucket card
     balanceEmpty: '[data-testid="points-balance-empty"]',
-    // Credit-bucket: the bucket-aware UI renders one
-    // `points-balance-card-${bucketId}` per held bucket (PointsBalanceCard.tsx).
-    // The flat `points-balance-card` testid above only matches the loading
-    // skeleton or a null-bucket fallback card. Sibling demos that just need to
-    // assert "the user has at least one balance card rendered" (without
-    // resolving a specific bucket UUID) use this prefix locator. Demos that
-    // care about a SPECIFIC bucket use `balanceCardByBucket(bucketId)`.
+    // Bucket-aware UI renders one points-balance-card-${bucketId} per held bucket; the flat
+    // testid above only matches the loading skeleton or a null-bucket fallback card.
+    // Use this prefix for "at least one balance card", balanceCardByBucket for a specific one
     firstBalanceCard: '[data-testid^="points-balance-card-"]',
-    // Bucket-grouped balances (credit-bucket US-CB-005). Per-bucket card +
-    // per-type chip + cross-bucket total (only rendered when ≥2 buckets held).
+    // US-CB-005: per-bucket card + per-type chip + cross-bucket total (>=2 buckets held)
     balanceCardByBucket: (bucketId: string) =>
       `[data-testid="points-balance-card-${bucketId}"]`,
     balanceCardDisabledBadge: (bucketId: string) =>
@@ -660,8 +604,7 @@ export const SELECTORS = {
     balanceType: (bucketId: string, typeKey: string) =>
       `[data-testid="points-balance-type-${bucketId}-${typeKey}"]`,
     crossBucketTotal: '[data-testid="user-points-cross-bucket-total"]',
-    // Transaction bucket dimension (credit-bucket US-CB-006).
-    // No header testid exists; only per-row bucket cells — assert on row cells.
+    // US-CB-006: no header testid — assert on per-row bucket cells
     transactionBucketCell: (rowIndex: number) =>
       `[data-testid="transaction-bucket-${rowIndex}"]`,
     filterBucket: '[data-testid="filter-bucket"]',
@@ -686,9 +629,6 @@ export const SELECTORS = {
     firstTransactionRow: () => '[data-testid^="transaction-row-"]',
   },
 
-  /**
-   * Grant Points Dialog Selectors
-   */
   grantPoints: {
     grantPointsButton: '[data-testid="grant-points-button"]',
     formDialog: '[data-testid="grant-points-form-dialog"]',
@@ -702,13 +642,10 @@ export const SELECTORS = {
     confirmDialog: '[data-testid="grant-points-confirm-dialog"]',
     confirmButton: '[data-testid="grant-points-confirm-button"]',
     errorMessage: '[data-testid="grant-points-error-message"]',
-    // Target Bucket Select (credit-bucket US-CB: bucketId is required).
+    // Target Bucket Select (US-CB: bucketId is required)
     bucketSelect: '[data-testid="grant-points-bucket-select"]',
   },
 
-  /**
-   * Points Configuration Selectors (Admin)
-   */
   points: {
     registrationBonusPointsInput:
       '[data-testid="registration-bonus-points-input"]',
@@ -734,9 +671,6 @@ export const SELECTORS = {
     expiryWarning: '[data-testid="expiry-warning"]',
   },
 
-  /**
-   * Registration Page Selectors
-   */
   registration: {
     card: '[data-testid="register-card"]',
     title: '[data-testid="register-title"]',
@@ -748,18 +682,8 @@ export const SELECTORS = {
     turnstileContainer: '.turnstile-widget-container',
   },
 
-  /**
-   * Platform Self-Service Signup Page Selectors
-   *
-   * Admin-realm-hosted public self-service realm signup entry (DEC-realm-create-001).
-   * Frontend testids live in:
-   *   frontend/src/routes/$realmId/auth/signup.tsx
-   *   frontend/src/components/auth/signup-form.tsx
-   *
-   * These mirror the `registration` block (data-testid-based stable selectors)
-   * rather than role/label selectors: the signup labels are i18n-derived and the
-   * disabled-notice / card states are asserted across locales.
-   */
+  // Admin-realm-hosted public self-service realm signup (DEC-realm-create-001). Mirrors the
+  // `registration` block: signup labels are i18n-derived; states asserted across locales
   platformSignup: {
     card: '[data-testid="signup-card"]',
     title: '[data-testid="signup-title"]',
@@ -769,65 +693,33 @@ export const SELECTORS = {
     emailInput: '[data-testid="signup-email-input"]',
     passwordInput: '[data-testid="signup-password-input"]',
     submitButton: '[data-testid="signup-submit-button"]',
-    // Fail-closed notice rendered when the toggle is off or the status query
-    // fails (DEC-realm-create-013). Asserted in US-SR-004 (disabled) scenarios.
+    // Fail-closed notice when the toggle is off or the status query fails (DEC-realm-create-013)
     disabledNotice: '[data-testid="signup-disabled-notice"]',
     loginLink: '[data-testid="login-link"]',
   },
 
-  /**
-   * Realm Onboarding Guidance - storefront login self-service CTA
-   *
-   * Guidance block on the admin-realm (platform storefront) login page.
-   * Visibility is strictly fail-closed: rendered only on an explicit
-   * `enabled === true` from the public platform-signup status, and never
-   * mounted outside the admin realm. Same data-testid style as
-   * `platformSignup` — the copy is i18n-derived and the block states are
-   * asserted across locales.
-   *
-   * Frontend testids live in:
-   *   frontend/src/components/onboarding/signup-cta-block.tsx
-   */
+  // Storefront login self-service CTA. Strictly fail-closed: rendered only on an explicit
+  // enabled===true and never mounted outside the admin realm. Copy is i18n-derived
   loginSignupCta: {
     block: '[data-testid="signup-cta-block"]',
     link: '[data-testid="signup-cta-link"]',
   },
 
-  /**
-   * Realm Onboarding Guidance - first-login console guidance
-   *
-   * Welcome dialog, dashboard replay-tour button and console-tour testids,
-   * plus the `herald-onboarding-popover` class hook used to re-skin the
-   * driver.js popover (the tour itself renders no testids, so the class is the
-   * stable observable). The completion markers live in localStorage under
-   * `herald.onboarding.{realmId}.{userId}` (frontend
-   * components/onboarding/onboarding-storage.ts); tests read/clear them via
-   * page.evaluate rather than selectors.
-   *
-   * Frontend testids live in:
-   *   frontend/src/components/onboarding/
-   *   frontend/src/routes/$realmId/manage/index.tsx (replayTourButton)
-   */
+  // First-login console guidance. The driver.js tour renders no testids —
+  // `.herald-onboarding-popover` is the stable observable. Completion markers live in
+  // localStorage `herald.onboarding.{realmId}.{userId}`; tests read/clear via page.evaluate
   onboarding: {
     welcomeDialog: '[data-testid="onboarding-welcome-dialog"]',
     welcomeDismissButton: '[data-testid="onboarding-welcome-dismiss-button"]',
     tourStartButton: '[data-testid="onboarding-tour-start-button"]',
-    // Dashboard header button that replays the console tour.
     replayTourButton: '[data-testid="dashboard-replay-tour-button"]',
-    // Class hook on the driver.js popover (console-tour.tsx popoverClass);
-    // the built-in close button is .driver-popover-close-btn within it.
     tourPopover: '.herald-onboarding-popover',
-    // Submenu containers the tour auto-expands (sidebar.tsx renders them only
-    // while the group is open; the tour's expand click is what makes them
-    // appear). jsdom cannot match testids containing "&" (nwsapi quirk), so
-    // these two are only verifiable here in a real browser.
+    // Submenus the tour auto-expands; only verifiable in a real browser (jsdom nwsapi
+    // cannot match testids containing "&")
     tourExpandedSubmenuProductsPayments: '[data-testid="sidebar-submenu-products-&-payments"]',
     tourExpandedSubmenuTransactions: '[data-testid="sidebar-submenu-transactions"]',
   },
 
-  /**
-   * Unified Purchase - Purchase Points Page (User)
-   */
   purchasePoints: {
     page: '[data-testid="purchase-points-page"]',
     stepIndicator: '[data-testid="purchase-step-indicator"]',
@@ -835,14 +727,12 @@ export const SELECTORS = {
     nextButton: '[data-testid="purchase-next-button"]',
     stepPackages: '[data-testid="purchase-step-packages"]',
     stepPayment: '[data-testid="purchase-step-payment"]',
-    // Provider-bounce waiting panel ("do not pay twice" while the attempt is
-    // still Pending) — shown INSTEAD of stepProcessing on a bounce re-entry
-    // (frontend/src/routes/$realmId/user/purchase-points.tsx confirmingCheckout).
+    // Provider-bounce waiting panel ("do not pay twice") — shown instead of
+    // stepProcessing on a bounce re-entry
     stepConfirming: '[data-testid="purchase-confirming"]',
     stepProcessing: '[data-testid="purchase-step-processing"]',
     stepComplete: '[data-testid="purchase-step-complete"]',
-    // Terminal state for Failed/Cancelled/Expired attempts — no silent return
-    // to the payment step. The repurchase entry is backToPlans, not Next.
+    // Terminal state for Failed/Cancelled/Expired attempts — repurchase entry is backToPlans, not Next
     stepUnsuccessful: '[data-testid="purchase-unsuccessful"]',
     backToPlans: '[data-testid="purchase-back-to-plans"]',
   },
@@ -878,20 +768,12 @@ export const SELECTORS = {
     countdownTimer: '[data-testid="payment-countdown-timer"]',
   },
 
-  /**
-   * WeChat Pay Native (QR) pending payment
-   * (frontend/src/components/purchase/WechatQrCodePayment.tsx)
-   */
   wechatQrPayment: {
     container: '[data-testid="wechat-qr-payment"]',
     code: '[data-testid="wechat-qr-code"]',
     countdown: '[data-testid="wechat-qr-countdown"]',
   },
 
-  /**
-   * WeChat Pay JSAPI (in-WeChat) pending payment
-   * (frontend/src/components/purchase/payment-attempt-status.tsx)
-   */
   wechatJsapiPayment: {
     pending: '[data-testid="wechat-jsapi-pending"]',
     invokeButton: '[data-testid="wechat-jsapi-invoke-button"]',
@@ -899,12 +781,6 @@ export const SELECTORS = {
     resultFail: '[data-testid="wechat-jsapi-result-fail"]',
   },
 
-  /**
-   * WeChat Pay provider configuration form
-   * (frontend/src/components/billing/WechatConfigForm.tsx). Fields used only
-   * by the page object (`fillWechatForm`) are inlined there, matching the
-   * Apple/Google form convention.
-   */
   wechatConfigForm: {
     page: '[data-testid="wechat-config-form-page"]',
     appIdInput: '[data-testid="wechat-app-id-input"]',
@@ -913,9 +789,6 @@ export const SELECTORS = {
     notifyUrlInput: '[data-testid="wechat-notify-url-input"]',
   },
 
-  /**
-   * Email Configuration Selectors (Settings > Email tab)
-   */
   emailConfig: {
     emailTab: '[data-testid="email-tab"]',
     statusBadge: '[data-testid="email-config-status-badge"]',
@@ -937,21 +810,10 @@ export const SELECTORS = {
     saveError: '[data-testid="email-save-error"]',
   },
 
-  /**
-   * White-label Configuration Selectors (Settings > White-label tab)
-   *
-   * Anchors calibrated against:
-   * - frontend/src/routes/$realmId/manage/settings.tsx (`white-label-tab`)
-   * - frontend/src/components/realm-config/white-label-config-form.tsx (all others)
-   *
-   * The `white-label-background-value` Textarea ONLY renders when the background
-   * type select is set to `image` or `gradient` (NOT `none`).
-   *
-   * User stories: US-WL-001/002/003/004
-   */
+  // US-WL-001/002/003/004. The background-value Textarea ONLY renders when the background
+  // type select is `image` or `gradient` (not `none`)
   whiteLabel: {
     tab: '[data-testid="white-label-tab"]',
-    // Form fields
     logoUrlInput: '[data-testid="white-label-logo-url"]',
     accentColorPicker: '[data-testid="white-label-accent-color-picker"]',
     accentColorInput: '[data-testid="white-label-accent-color"]',
@@ -964,63 +826,37 @@ export const SELECTORS = {
     registerTitleInput: '[data-testid="white-label-register-title"]',
     registerSubtitleInput: '[data-testid="white-label-register-subtitle"]',
     draftNotice: '[data-testid="white-label-draft-notice"]',
-    // Action buttons (idle vs in-flight text differs)
     saveDraftButton: '[data-testid="white-label-save-draft"]',
     publishButton: '[data-testid="white-label-publish"]',
     discardDraftButton: '[data-testid="white-label-discard-draft"]',
     restoreButton: '[data-testid="white-label-restore"]',
     restoreDialog: '[data-testid="white-label-restore-dialog"]',
     restoreConfirmButton: '[data-testid="white-label-restore-confirm"]',
-    // In-form preview panels (AuthPageWrapper in login/register variant)
     previewLoginTab: '[data-testid="white-label-preview-login"]',
     previewRegisterTab: '[data-testid="white-label-preview-register"]',
     previewLoginPanel: '[data-testid="white-label-preview-login-panel"]',
     previewRegisterPanel: '[data-testid="white-label-preview-register-panel"]',
   },
 
-  /**
-   * Realm settings page container
-   * (frontend/src/routes/$realmId/manage/settings.tsx `settings-page`).
-   */
   settingsPage: {
     container: '[data-testid="settings-page"]',
   },
 
-  /**
-   * Custom-domain Configuration Selectors (Settings > Custom-domain tab)
-   *
-   * Anchors calibrated against:
-   * - frontend/src/routes/$realmId/manage/settings.tsx (`custom-domain-tab`)
-   * - frontend/src/components/realm-config/custom-domain-config-form.tsx (all form testids)
-   *
-   * The custom-domain tab surfaces the single-state config (one Save writes the
-   * hostname + host→realm mapping) for US-CD-001 scenarios 1/2/3. Host→realm
-   * routing (US-CD-002/004, host-resolution part of US-CD-005) was reverted
-   * 2026-07-09 and is NOT covered by these selectors.
-   *
-   * User stories: US-CD-001 (config save), US-CD-003 (authorize gate)
-   */
+  // US-CD-001 (config save), US-CD-003 (authorize gate). Host→realm routing was reverted
+  // 2026-07-09 and is NOT covered by these selectors.
   customDomain: {
     tab: '[data-testid="custom-domain-tab"]',
     hostnameInput: '[data-testid="custom-domain-hostname"]',
-    // CNAME guidance panel (renders configured cname_target)
     cnameGuidance: '[data-testid="custom-domain-cname-guidance"]',
     statusCname: '[data-testid="custom-domain-status-cname"]',
     statusTls: '[data-testid="custom-domain-status-tls"]',
     refreshStatusButton: '[data-testid="custom-domain-refresh-status"]',
-    // Action button (single Save: writes hostname + mapping in one step)
     saveButton: '[data-testid="custom-domain-save"]',
   },
 
-  /**
-   * Auth page wrapper brand elements (end-user login/register pages)
-   *
-   * Anchors calibrated against frontend/src/components/auth/auth-page-wrapper.tsx.
-   * `auth-brand-logo` renders only when logoUrl is present AND the image loaded;
-   * on load failure it switches to `auth-brand-text` ("Herald" fallback).
-   * The wrapper root carries inline `--primary`/`--ring` CSS vars when a valid
-   * accent color is configured — assert accent via that style, NOT via class.
-   */
+  // `auth-brand-logo` renders only when logoUrl is present AND the image loaded; on load
+  // failure it switches to `auth-brand-text`. Assert accent via the root's inline
+  // --primary/--ring CSS vars, not via class.
   authBrand: {
     wrapper: '[data-testid="auth-brand-logo"], [data-testid="auth-brand-text"]',
     logo: '[data-testid="auth-brand-logo"]',
@@ -1028,27 +864,16 @@ export const SELECTORS = {
     footer: '[data-testid="auth-brand-footer"]',
   },
 
-  /**
-   * Platform Self-Service Signup config (admin Settings > Platform tab)
-   *
-   * Mounted only for realmId === 'admin' (DEC-realm-create-001/009). The switch
-   * testid is derived from ConfigSwitchField `id="platform-signup"` →
-   * `${id}-switch` (see config-switch-field.tsx). Used to enable/disable the
-   * public signup entry (fail-closed default false, DEC-013) before running the
-   * public signup flow.
-   */
+  // Mounted only for realmId === 'admin' (DEC-realm-create-001/009); switch testid from
+  // ConfigSwitchField `${id}-switch`. Fail-closed default false (DEC-013).
   platformSignupConfig: {
     tab: '[data-testid="platform-signup-tab"]',
     switch: '[data-testid="platform-signup-switch"]',
     saveButton: '[data-testid="platform-signup-save-button"]',
   },
 
-  /**
-   * Points Usage Dashboard Selectors (rate-dashboard quota view)
-   *
-   * `points-window-resets-in-{bucketId}-{winKey}` is intentionally omitted;
-   * read the resets-in copy from within `points-window-row-{bucketId}-{winKey}`.
-   */
+  // `points-window-resets-in-*` intentionally omitted — read the resets-in copy from
+  // within points-window-row-*
   pointsUsageDashboard: {
     page: '[data-testid="points-usage-dashboard"], [data-testid^="points-usage-dashboard-"]',
     spendableNow: '[data-testid="points-spendable-now"]',
@@ -1063,13 +888,8 @@ export const SELECTORS = {
     emptyState: '[data-testid="points-empty-state"]',
   },
 
-  /**
-   * Multi-Window Quota Editor Selectors
-   *
-   * Used by both entitlement-mapping (`prefix = 'quota-window'`) and realm
-   * default free-periodic config (`prefix = 'realm-default-window'`).
-   * Save buttons are owned by the hosting page.
-   */
+  // Shared by entitlement-mapping (prefix 'quota-window') and realm default
+  // free-periodic config (prefix 'realm-default-window'); saves owned by the hosting page
   pointsQuotaEditor: {
     editor: (prefix: string) => `[data-testid="${prefix}-editor"]`,
     impactAlert: (prefix: string) => `[data-testid="${prefix}-impact-alert"]`,
@@ -1108,9 +928,6 @@ export const SELECTORS = {
     row: (ruleId: string) => `[data-testid="purchase-point-rule-${ruleId}"]`,
   },
 
-  /**
-   * Device Verification Page Selectors
-   */
   deviceVerification: {
     card: '[data-testid="device-verification-card"]',
     title: '[data-testid="device-verification-title"]',
@@ -1122,20 +939,9 @@ export const SELECTORS = {
     denyButton: '[data-testid="device-deny-button"]',
   },
 
-  /**
-   * Credit Bucket Directory (Admin)
-   *
-   * LOUD NOTE — i18n-dependent sidebar entry:
-   * The sidebar menu item testid `sidebar-menu-credit-buckets` is derived from
-   * the localized label and differs per locale. Demo tests MUST navigate by route
-   * (`/{realmId}/manage/billing/credit-buckets`), NOT by clicking the
-   * locale-derived sidebar testid.
-   *
-   * User stories: US-CB-001 (admin CRUD), US-CB-002 (coverage set),
-   * US-CB-003 (mapping→bucket assignment).
-   */
+  // US-CB-001/002/003. LOUD NOTE: the sidebar testid `sidebar-menu-credit-buckets` is
+  // i18n-derived and differs per locale — navigate by route, never by clicking that testid
   creditBucket: {
-    // Directory page container + toolbar
     directoryPage: '[data-testid="credit-buckets-directory-page"]',
     searchInput: '[data-testid="credit-bucket-search-input"]',
     newButton: '[data-testid="credit-bucket-new-button"]',
@@ -1151,8 +957,7 @@ export const SELECTORS = {
     editorBucketKey: '[data-testid="credit-bucket-editor-bucket-key"]',
     editorDescription: '[data-testid="credit-bucket-editor-description"]',
     editorEnabled: '[data-testid="credit-bucket-editor-enabled"]',
-    // Read-only distribution-rule references block (rendered only in edit mode).
-    // Maps `credit-bucket-editor.tsx` `data-testid="credit-bucket-rule-references"`.
+    // Read-only distribution-rule references block (edit mode only)
     editorRuleReferences: '[data-testid="credit-bucket-rule-references"]',
     editorSubmit: '[data-testid="credit-bucket-editor-submit"]',
     deleteButton: '[data-testid="credit-bucket-delete-button"]',
@@ -1187,32 +992,17 @@ export const SELECTORS = {
       `[data-testid="bucket-coverage-multiselect-item-${clientAppId}"]`,
   },
 
-  /**
-   * Multi-Price Entitlement Mappings — master-detail page
-   *
-   * LOUD NOTE — price-edit-row testid fallback:
-   * The price row testid is `price-edit-row-${externalPriceId ?? mappingId}`.
-   * For Stripe rows (non-NULL external_price_id) the suffix is the price id; for
-   * Creem rows (NULL external_price_id — price-less provider) the
-   * suffix falls back to the mapping id. Test fixtures mixing Stripe + Creem
-   * MUST account for this — see `multi-price-seed-ids.ts` for the seeded ids and
-   * `priceEditRow(priceKey)` below (accepts either the price id or mapping id).
-   *
-   * LOUD NOTE — ProtectedPriceConfirmDialog:
-   * The 409 dialog renders ONLY `protected-price-active-subs` +
-   * `protected-price-confirm-cancel`. There is NO `protected-price-confirm-proceed`:
-   * the active-subscription lock is enforced authoritatively by the backend 409
-   * (the batch rolls back; the client offers no "force" path). Tests assert the
-   * dialog surfaces the active-sub count, not a confirm action.
-   */
+  // price-edit-row testid suffix = externalPriceId (Stripe) ?? mappingId (Creem price-less);
+  // fixtures mixing Stripe + Creem must account for this (see multi-price-seed-ids.ts).
+  // ProtectedPriceConfirmDialog is Cancel-only: the 409 lock is backend-enforced — assert
+  // the active-sub count, not a confirm action.
   multiPriceMapping: {
     page: '[data-testid="entitlement-mappings-page"]',
     heading: '[data-testid="entitlement-mappings-heading"]',
     readonlyPermBanner: '[data-testid="readonly-perm-banner"]',
     webhookPriceUnresolvedBanner: '[data-testid="webhook-price-unresolved-banner"]',
     emptyState: '[data-testid="entitlement-mappings-empty-state"]',
-    // Per-price catalog status line: leading span is the formatted amount
-    // (read via EntitlementMappingsPage.getPriceDisplayValue).
+    // Leading span of the catalog status line is the formatted amount
     catalogStatus: () => '[data-testid^="catalog-status-"]',
     mappingProductList: '[data-testid="mapping-product-list"]',
     mappingProductRow: (productId: string) =>
@@ -1222,8 +1012,6 @@ export const SELECTORS = {
     detailHead: '[data-testid="detail-head"]',
     sharedKeyChip: (entitlementKey: string) =>
       `[data-testid="shared-key-chip-${entitlementKey}"]`,
-    // Per-price edit row. `priceKey` is external_price_id for Stripe, mapping id
-    // for Creem (NULL price) — see the loud note above.
     priceEditRow: (priceKey: string) => `[data-testid="price-edit-row-${priceKey}"]`,
     priceMetadataBlock: (priceKey: string) =>
       `[data-testid="price-metadata-block-${priceKey}"]`,
@@ -1233,63 +1021,28 @@ export const SELECTORS = {
       `[data-testid="price-billing-type-${priceKey}"]`,
     priceEnabledToggle: (priceKey: string) =>
       `[data-testid="price-enabled-toggle-${priceKey}"]`,
-    // Save (batch PUT). Rendered only when canManage.
     saveMappingButton: '[data-testid="save-mapping-button"]',
-    // Provider sync. `provider-sync-button` is a wrapper `<div>`; the clickable
-    // Button inside carries `sync-button`. Sync result spans appear post-sync.
+    // provider-sync-button is a wrapper <div>; the clickable Button inside carries sync-button
     providerSyncButton: '[data-testid="provider-sync-button"]',
     syncButton: '[data-testid="sync-button"]',
     syncResultProducts: '[data-testid="sync-result-products"]',
     syncResultPrices: '[data-testid="sync-result-prices"]',
-    // Protected-price 409 dialog (Cancel-only; no Proceed action — see loud note).
     protectedPriceConfirmDialog: '[data-testid="protected-price-confirm-dialog"]',
     protectedPriceActiveSubs: '[data-testid="protected-price-active-subs"]',
     protectedPriceConfirmCancel: '[data-testid="protected-price-confirm-cancel"]',
   },
 
-  /**
-   * Multi-Price Purchase — price-card grid (section IA, no period toggle)
-   *
-   * Section IA (purchase-entry-optimization — current frontend
-   * `frontend/src/routes/$realmId/user/purchase-points.tsx`):
-   * The page splits options into two sections by billing type, and there is NO
-   * period toggle. Monthly + annual recurring options are shown together:
-   * - **Subscriptions section** (`purchase-section-subscriptions`): ALL
-   *   recurring options (both monthly and annual) rendered together under the
-   *   single grid `purchase-price-grid-subscriptions`.
-   * - **Credit packs section** (`purchase-section-credit-packs`): one_time
-   *   options only, rendered under `purchase-price-grid-credit-packs`.
-   *
-   * Price-card testid is period-invariant: always the bare
-   * `purchase-price-card-${priceId}` (NO `-annual` suffix). The same priceId
-   * never appears in two grids; disambiguation is by the containing grid.
-   * `priceId` is `externalPriceId ?? mappingId` (Creem NULL-price rows fall
-   * back to mapping id).
-   *
-   * `priceGrid(period)` is retained for call-site compatibility but now points
-   * at the single Subscriptions grid regardless of `period` (there is no
-   * period-keyed grid anymore). New code should prefer `subscriptionsGrid`.
-   */
+  // Price-card testid is period-invariant: bare purchase-price-card-${priceId} (no -annual
+  // suffix); the same priceId never appears in two grids. priceId = externalPriceId ??
+  // mappingId. `priceGrid(period)` kept for call-site compatibility but IGNORES period —
+  // prefer subscriptionsGrid.
   purchasePriceCard: {
     page: '[data-testid="purchase-points-page"]',
     noClientAppMessage: '[data-testid="no-client-app-message"]',
-    /** Subscriptions-section grid (all recurring options, both periods). */
     subscriptionsGrid: '[data-testid="purchase-price-grid-subscriptions"]',
-    /**
-     * Subscriptions-section grid. The `period` argument is accepted for
-     * call-site compatibility but is IGNORED — the current frontend renders a
-     * single Subscriptions grid with all recurring options; there is no
-     * period-keyed grid. Equivalent to `subscriptionsGrid`.
-     */
     priceGrid: (_period: 'month' | 'year') =>
       '[data-testid="purchase-price-grid-subscriptions"]',
-    /** Credit-packs-section grid (one_time options). */
     creditPacksGrid: '[data-testid="purchase-price-grid-credit-packs"]',
-    /**
-     * Price-card locator. `priceId` is `externalPriceId ?? mappingId`. The card
-     * testid is period-invariant (no `-annual` suffix); select an annual
-     * recurring card directly by its priceId — no period switch is required.
-     */
     priceCard: (priceId: string) =>
       `[data-testid="purchase-price-card-${priceId}"]`,
     priceCardReason: (priceId: string) =>
@@ -1299,26 +1052,10 @@ export const SELECTORS = {
     backButton: '[data-testid="purchase-back-button"]',
   },
 
-  /**
-   * Currency-grouped purchase blocks (multiple-currency feature).
-   *
-   * Anchors calibrated against
-   * frontend/src/components/billing/currency-purchase-group.tsx:
-   * - `entitlement(slug)` is one entitlement's block; `slug` is the kebab-case
-   *   entitlement key.
-   * - The switcher renders ONLY for switchable groups (all rows Stripe-priced
-   *   AND ≥2 currencies). Store-priced or single-currency groups degrade to a
-   *   flat list — assert the ABSENCE of `switch(slug)` for the degrade story.
-   * - A switchable group renders NO price cards until the user explicitly
-   *   picks a currency (no default), then renders ONLY the picked currency's
-   *   price cards — asserted via visible price cards (persistent page state),
-   *   not via transient styling.
-   * - `option(slug, currency)` takes an uppercase ISO code; the testid is
-   *   lowercase (DEC-multiple_currency-012 case normalization).
-   *
-   * User stories: US-MC-003 (grouping + explicit selection),
-   * US-MC-004 (explicit-row checkout), US-MC-006 (degrade display).
-   */
+  // The switcher renders ONLY for switchable groups (all rows Stripe-priced AND >=2
+  // currencies); degrade story = assert absence of `switch(slug)`. A switchable group renders
+  // no price cards until a currency is picked (no default); `option()` takes an uppercase ISO
+  // code (testid is lowercase, DEC-multiple_currency-012)
   purchaseCurrencyGroup: {
     entitlement: (slug: string) => `[data-testid="purchase-entitlement-${slug}"]`,
     switch: (slug: string) => `[data-testid="purchase-currency-switch-${slug}"]`,
@@ -1328,18 +1065,11 @@ export const SELECTORS = {
       `[data-testid="purchase-adaptive-pricing-note-${slug}"]`,
   },
 
-  /**
-   * Stripe Checkout Button
-   *
-   * The testid is keyed by the entitlement MAPPING id (not entitlement_key) so
-   * multiple prices under one shared key each resolve their own checkout target.
-   */
+  // Keyed by the entitlement MAPPING id (not entitlement_key) so multiple prices under
+  // one shared key each resolve their own checkout target
   stripeCheckoutButton: (mappingId: string) =>
     `[data-testid="stripe-checkout-button-${mappingId}"]`,
 
-  /**
-   * Unified Purchase - Purchase History (User)
-   */
   purchaseHistory: {
     page: '[data-testid="purchase-records-page"]',
     list: '[data-testid="purchase-history-list"]',
@@ -1357,9 +1087,6 @@ export const SELECTORS = {
     applyFiltersButton: '[data-testid="apply-filters-button"]',
   },
 
-  /**
-   * Legal Consent & Account Deletion Selectors
-   */
   legalConsent: {
     registerConsentCheckbox: '[data-testid="register-consent-checkbox"]',
     registerConsentError: '[data-testid="register-consent-error"]',
@@ -1389,7 +1116,7 @@ export const SELECTORS = {
 
     legalTab: '[data-testid="legal-tab"]',
     legalAgreementsTab: '[data-testid="legal-agreements-tab"]',
-    // Legal consent switch (US-RA-022): turns the realm's consent gate off.
+    // US-RA-022: turns the realm's consent gate off
     legalConsentSwitchCard: '[data-testid="legal-consent-switch-card"]',
     legalConsentSwitch: '[data-testid="legal-consent-switch"]',
     legalConsentSwitchOffNotice: '[data-testid="legal-consent-switch-off-notice"]',
@@ -1430,89 +1157,40 @@ export const SELECTORS = {
     deleteAccountErrorMessage: '[data-testid="delete-account-error-message"]',
   },
 
-  /**
-   * Email-OTP Login Selectors
-   *
-   * SHIPPED `data-testid` values (frontend phase is `completed`). Verified
-   * against:
-   * - `frontend/src/routes/$realmId/auth/login.tsx` (`email-otp-toggle` — the
-   *   login-route OTP entry toggle; note it is `email-otp-toggle`, NOT
-   *   `email-otp-login-toggle` which does not exist)
-   * - `frontend/src/components/auth/email-otp-login-form.tsx` (every user-side
-   *   form testid below)
-   * - `frontend/src/routes/$realmId/manage/settings.tsx` (Email-OTP controls
-   *   are NOT a standalone tab — since commit 364767b2 "merged email-otp
-   *   settings" they live inside the `email` tab as a
-   *   `data-testid="email-otp-section"` sub-block of EmailConfigForm)
-   * - `frontend/src/components/realm-config/email-config-form.tsx` + shared
-   *   `frontend/src/components/realm-config/config-switch-field.tsx`
-   *   (`config-switch-field` emits `data-testid={`${id}-switch`}`, yielding
-   *   `email-otp-enabled-switch` / `email-otp-auto-register-switch`)
-   *
-   * The per-digit code input testids are `email-otp-code-digit-0` …
-   * `email-otp-code-digit-5` (6 digits). There is NO consent checkbox —
-   * consent for auto-register is expressed by clicking
-   * `email-otp-agree-and-continue-button`.
-   *
-   * User stories: US-EO-001 / US-EO-002 (login flow), US-EO-003 (admin config).
-   */
+  // US-EO-001/002 (login flow), US-EO-003 (admin config). Toggle testid is `email-otp-toggle`
+  // (NOT email-otp-login-toggle). Per-digit inputs email-otp-code-digit-0..5. NO consent
+  // checkbox — consent is expressed by clicking email-otp-agree-and-continue-button.
   emailOtp: {
-    // Toggle on the password login route that switches into the OTP form.
     loginRouteToggle: '[data-testid="email-otp-toggle"]',
 
     form: '[data-testid="email-otp-login-form"]',
     emailInput: '[data-testid="email-otp-email-input"]',
     sendButton: '[data-testid="email-otp-send-btn"]',
-    // Wrapper around the 6 `<input>` digits; per-digit inputs resolved below.
     codeInput: '[data-testid="email-otp-code-input"]',
     codeDigit: (index: number) => `[data-testid="email-otp-code-digit-${index}"]`,
     verifyButton: '[data-testid="email-otp-verify-btn"]',
     resendButton: '[data-testid="email-otp-resend-btn"]',
     resendCountdown: '[data-testid="email-otp-resend-countdown"]',
-    // "use password instead" — back to password login (email step).
     backButton: '[data-testid="email-otp-back-button"]',
-    // Back to email step from the code step.
     backToEmailButton: '[data-testid="email-otp-back-to-email-button"]',
-    // Consent gate (auto-register): NO checkbox — consent is expressed by
-    // clicking this button.
     agreeAndContinueButton: '[data-testid="email-otp-agree-and-continue-button"]',
     agreementBackButton: '[data-testid="email-otp-agreement-back-button"]',
     errorMessage: '[data-testid="email-otp-error-message"]',
-    // 409 email_not_registered guidance (auto-register off).
+    // 409 email_not_registered guidance (auto-register off)
     notRegisteredMessage: '[data-testid="email-otp-not-registered-message"]',
     registerLink: '[data-testid="email-otp-register-link"]',
     backAfterConflictButton: '[data-testid="email-otp-back-after-conflict-button"]',
 
-    // Email-OTP is NOT a standalone tab: the two config switches + save button
-    // render inside the `email` tab as a `data-testid="email-otp-section"`
-    // sub-block of EmailConfigForm. `tab` is retained only for selector
-    // discoverability; navigation to the OTP controls must go through
-    // `email-tab` (see SettingsPage.switchToEmailOtpTab).
+    // Not a standalone tab: config switches + save render in the `email` tab's
+    // email-otp-section; navigation goes through email-tab
     tab: '[data-testid="email-otp-section"]',
     enabledSwitch: '[data-testid="email-otp-enabled-switch"]',
     autoRegisterSwitch: '[data-testid="email-otp-auto-register-switch"]',
     saveButton: '[data-testid="email-otp-save-button"]',
   },
 
-  /**
-   * Corporate-directory (LDAP) login — login route + admin Settings tab.
-   *
-   * Anchors calibrated against shipped source (data-testid verified):
-   * - frontend/src/routes/$realmId/auth/login.tsx (`ldap-toggle` entry,
-   *   rendered only when the public ldap-status query reports enabled===true)
-   * - frontend/src/components/auth/ldap-login-form.tsx (form + fields + submit
-   *   + back; failures render in the route's shared `login-error-message`
-   *   region — reuse SELECTORS.login.errorMessage)
-   * - frontend/src/components/realm-config/ldap-config-form.tsx (admin form
-   *   fields; switches via ConfigSwitchField `${id}-switch`)
-   *
-   * The form card root has NO `ldap-config-form` testid — treat
-   * `ldap-url-input` visibility as the form-ready signal.
-   *
-   * User stories: US-LD-001/US-LD-002 (login + JIT), US-LD-003 (admin config).
-   *
-   * @see docs/user-stories/auth/support-ldap.md
-   */
+  // US-LD-001/002 (login + JIT), US-LD-003 (admin config). The form card root has NO
+  // ldap-config-form testid — treat ldap-url-input visibility as the form-ready signal
   ldap: {
     loginRouteToggle: '[data-testid="ldap-toggle"]',
     form: '[data-testid="ldap-login-form"]',
@@ -1531,41 +1209,17 @@ export const SELECTORS = {
     userFilterInput: '[data-testid="ldap-user-filter-input"]',
     mailAttributeInput: '[data-testid="ldap-mail-attribute-input"]',
     saveButton: '[data-testid="ldap-save-button"]',
-    // Encryption-channel cross-field violation (ldap:// without StartTLS,
-    // ldaps:// with StartTLS) attaches to the starttls field.
+    // Encryption-channel cross-field violation (ldap:// without StartTLS, ldaps:// with
+    // StartTLS) attaches to the starttls field
     starttlsError: '[data-testid="ldap-starttls-error"]',
-    // Blocked-save gate: enabling with a service-account DN but neither a
-    // stored nor a newly-typed password.
+    // Blocked-save gate: enabling with a service-account DN but neither a stored nor a
+    // newly-typed password
     bindPasswordError: '[data-testid="ldap-bind-password-error"]',
   },
 
-  /**
-   * IAP (App Store / Google Play) — provider configuration + create-mapping page
-   *
-   * Anchors calibrated against shipped source (all `data-testid` verified in the
-   * DE-D01 session):
-   * - frontend/src/components/billing/payment-providers-page.tsx (page shell,
-   *   provider rows, add/edit/delete buttons)
-   * - frontend/src/components/billing/DeleteConfirmDialog.tsx (delete dialog)
-   * - frontend/src/components/billing/AppleIapConfigForm.tsx (Apple config form)
-   * - frontend/src/components/billing/GooglePlayConfigForm.tsx (Google config form)
-   * - frontend/src/components/billing/create-entitlement-mapping-page.tsx
-   *   (create-mapping page — consumed by DE-D02)
-   *
-   * LOUD NOTE — Google form inputs ship canonical testids:
-   * `google-package-name-input` and `google-service-account-json-input` are
-   * present on the shipped GooglePlayConfigForm. Use them directly; NO
-   * label-based semantic fallback is required. If a testid is missing at
-   * execution time, fall back to the label→ancestor-field pattern used by
-   * the readonly-field helpers in `entitlement-mappings-page.ts`
-   * (`page.locator('label', { hasText })
-   *   .locator('xpath=ancestor::div[starts-with(@class,"space-y-1")][1]')
-   *   .locator('input')`) and record the gap in the DE-D01 Handoff.
-   *
-   * User stories: US-IAP-001 (provider config), US-IAP-002 (create mapping —
-   * DE-D02 consumes the create-mapping page selectors below).
-   * @see docs/user-stories/billing/support-iap.md
-   */
+  // US-IAP-001 (provider config), US-IAP-002 (create mapping). Google form ships canonical
+  // testids (google-package-name-input / google-service-account-json-input) — use them
+  // directly; no label-based fallback required.
   iap: {
     paymentProvidersPage: '[data-testid="payment-providers-page"]',
     providerList: '[data-testid="provider-list"]',
@@ -1577,12 +1231,11 @@ export const SELECTORS = {
     editWechatButton: '[data-testid="edit-wechat-button"]',
     deleteAppleButton: '[data-testid="delete-apple-button"]',
     deleteGoogleButton: '[data-testid="delete-google-button"]',
-    // `add-${type}-button` is rendered per unconfigured provider type.
+    // `add-${type}-button` is rendered per unconfigured provider type
     addButton: (type: 'apple' | 'google') => `[data-testid="add-${type}-button"]`,
 
-    // Note: when the provider protects active subscriptions, `delete-confirm-button`
-    // is NOT rendered (the dialog surfaces the active-sub count + a Cancel-only
-    // footer). Tests asserting the delete path assume an empty subscription set.
+    // When the provider protects active subscriptions, delete-confirm-button is NOT
+    // rendered (active-sub count + Cancel-only footer); delete tests assume an empty set
     deleteConfirmDialog: '[data-testid="delete-confirm-dialog"]',
     deleteConfirmButton: '[data-testid="delete-confirm-button"]',
     deleteCancelButton: '[data-testid="delete-cancel-button"]',
@@ -1607,10 +1260,6 @@ export const SELECTORS = {
     googleConfigSubmitButton: '[data-testid="google-config-page-submit-button"]',
     googleConfigCancelButton: '[data-testid="google-config-page-cancel-button"]',
 
-    // The page is reached from the entitlement-mappings list via
-    // `create-mapping-button` (navigates to /manage/billing/entitlement-mappings/new).
-    // Billing period is conditionally rendered for a
-    // recurring mapping; points fields use the shared pointRule selectors.
     createMappingPage: '[data-testid="create-entitlement-mapping-page"]',
     createMappingButton: '[data-testid="create-mapping-button"]',
     createMappingProviderSelect: '[data-testid="create-mapping-provider-select"]',
@@ -1626,27 +1275,7 @@ export const SELECTORS = {
     createMappingCancelButton: '[data-testid="create-mapping-cancel-button"]',
   },
 
-  /**
-   * Phone login (SMS-OTP) — login route, Security page dialogs, admin Settings
-   * sms tab.
-   *
-   * Anchors calibrated against shipped source (data-testid verified):
-   * - frontend/src/routes/$realmId/auth/login.tsx (`phone-otp-toggle`, rendered
-   *   only when the public phone-login status query reports enabled===true)
-   * - frontend/src/components/auth/sms-otp-login-form.tsx (form + steps; per-digit
-   *   testids `phone-otp-code-digit-0`…`-5` from OtpCodeInput testIdBase)
-   * - frontend/src/components/profile/phone-security-section.tsx (tab content,
-   *   bound value, bind/unbind entries)
-   * - frontend/src/components/profile/change-phone-dialog.tsx (reauth → phone →
-   *   code steps; digits `phone-bind-code-digit-0`…`-5`)
-   * - frontend/src/components/profile/phone-unbind-dialog.tsx (confirm → reauth
-   *   → done)
-   * - frontend/src/components/realm-config/sms-config-form.tsx (admin tab form,
-   *   test SMS, phone-login switch via ConfigSwitchField `${id}-switch`)
-   *
-   * User stories: US-PL-001 (bind/rebind/unbind), US-PL-002 (SMS-OTP login),
-   * US-PL-004 (admin channel + switch).
-   */
+  // US-PL-001 (bind/rebind/unbind), US-PL-002 (SMS-OTP login), US-PL-004 (admin channel)
   phoneOtp: {
     loginRouteToggle: '[data-testid="phone-otp-toggle"]',
     form: '[data-testid="phone-otp-login-form"]',
@@ -1660,7 +1289,7 @@ export const SELECTORS = {
     backButton: '[data-testid="phone-otp-back-button"]',
     backToPhoneButton: '[data-testid="phone-otp-back-to-phone-button"]',
     errorMessage: '[data-testid="phone-otp-error-message"]',
-    // 409 phone_not_registered guidance (no auto-register, no consent branch).
+    // 409 phone_not_registered guidance (no auto-register, no consent branch)
     notRegisteredMessage: '[data-testid="phone-otp-not-registered-message"]',
     registerLink: '[data-testid="phone-otp-register-link"]',
     backAfterConflictButton: '[data-testid="phone-otp-back-after-conflict-button"]',
@@ -1671,7 +1300,6 @@ export const SELECTORS = {
     bindButton: '[data-testid="phone-bind-button"]',
     unbindButton: '[data-testid="phone-unbind-button"]',
     bindDialog: '[data-testid="phone-bind-dialog"]',
-    // reauth step (single password factor on the demo user)
     bindPasswordInput: '[data-testid="phone-bind-password-input"]',
     bindVerifyFactorButton: '[data-testid="phone-bind-verify-button"]',
     bindPhoneInput: '[data-testid="phone-bind-phone-input"]',
@@ -1682,7 +1310,6 @@ export const SELECTORS = {
     bindDonePanel: '[data-testid="phone-bind-done-panel"]',
     bindDoneButton: '[data-testid="phone-bind-done-button"]',
     bindDialogError: '[data-testid="phone-bind-error-message"]',
-    // unbind dialog: confirm → reauth → done
     unbindDialog: '[data-testid="phone-unbind-dialog"]',
     confirmUnbindButton: '[data-testid="confirm-unbind-phone-button"]',
     unbindPasswordInput: '[data-testid="phone-unbind-password-input"]',
@@ -1693,8 +1320,7 @@ export const SELECTORS = {
     smsTab: '[data-testid="sms-tab"]',
     smsConfigForm: '[data-testid="sms-config-form"]',
     smsProviderRadio: '[data-testid="sms-provider-radio"]',
-    // RadioGroupItem has no per-value data-testid; anchored on its DOM id.
-    // Root fix: add data-testid="sms-provider-aliyun" in sms-config-form.tsx.
+    // RadioGroupItem has no per-value testid; anchored on its DOM id
     smsProviderAliyun: '#sms-provider-aliyun',
     smsAliyunAccessKeyIdInput: '[data-testid="sms-aliyun-access-key-id-input"]',
     smsAliyunAccessKeySecretInput: '[data-testid="sms-aliyun-access-key-secret-input"]',
@@ -1707,7 +1333,6 @@ export const SELECTORS = {
     smsTestSendButton: '[data-testid="sms-test-send-button"]',
     smsTestSuccess: '[data-testid="sms-test-success"]',
     smsTestError: '[data-testid="sms-test-error"]',
-    // ConfigSwitchField emits `${id}-switch` for id="phone-login-enabled".
     phoneLoginSwitch: '[data-testid="phone-login-enabled-switch"]',
     phoneLoginSwitchTooltip: '[data-testid="phone-login-enabled-switch-tooltip"]',
     phoneLoginSwitchTooltipTrigger: '[data-testid="phone-login-enabled-switch-tooltip-trigger"]',
@@ -1715,37 +1340,15 @@ export const SELECTORS = {
     phoneLoginSaveButton: '[data-testid="phone-login-save-button"]',
   },
 
-  /**
-   * User Attributes (declarative custom user attributes) — Settings tab,
-   * definition dialog, edit-user dialog section, profile self-service form.
-   *
-   * Anchors calibrated against shipped source (data-testid verified):
-   * - frontend/src/routes/$realmId/manage/settings.tsx (`user-attributes-tab`)
-   * - frontend/src/components/settings/user-attributes-panel.tsx (panel, list,
-   *   create button, per-row testids keyed by attribute NAME)
-   * - frontend/src/components/settings/attribute-definition-dialog.tsx
-   * - frontend/src/components/users/user-attributes-section.tsx +
-   *   shared/attribute-values-editor.tsx (`user-attribute-` prefix)
-   * - frontend/src/components/profile/self-service-attributes-form.tsx +
-   *   shared/attribute-values-editor.tsx (`my-attribute-` prefix)
-   *
-   * LOUD NOTE — definition value-type select: the
-   * `attribute-value-type-select` testid sits on the Radix Select ROOT
-   * (renders no DOM node), so it is NOT observable. The SelectTrigger carries
-   * the DOM id `attribute-value-type`; locate the trigger by that id inside
-   * the definition dialog. The value-editor selects DO carry their testids on
-   * the trigger button and are directly usable.
-   *
-   * User stories: US-UA-001 (definition CRUD), US-UA-002 (admin maintenance),
-   * US-UA-005 (self-service editing).
-   */
+  // US-UA-001 (definition CRUD), US-UA-002 (admin maintenance), US-UA-005 (self-service).
+  // LOUD NOTE: the `attribute-value-type-select` testid sits on the Radix Select ROOT (no
+  // DOM node) — the SelectTrigger carries the DOM id `attribute-value-type`; locate the
+  // trigger by that id inside the definition dialog. Value-editor selects carry testids on
+  // the trigger button directly.
   userAttributes: {
     settingsTab: '[data-testid="user-attributes-tab"]',
     panel: '[data-testid="user-attributes-panel"]',
     createButton: '[data-testid="create-attribute-button"]',
-    // The displayName cell span carries `attribute-row-{name}`; the row's
-    // edit/delete buttons carry `attribute-row-{name}-edit-button` /
-    // `attribute-row-{name}-delete-button` (unique per name — no row scoping).
     row: (name: string) => `[data-testid="attribute-row-${name}"]`,
     rowEditButton: (name: string) => `[data-testid="attribute-row-${name}-edit-button"]`,
     rowDeleteButton: (name: string) => `[data-testid="attribute-row-${name}-delete-button"]`,
@@ -1753,7 +1356,7 @@ export const SELECTORS = {
     definitionDialog: '[data-testid="attribute-definition-dialog"]',
     nameInput: '[data-testid="attribute-name-input"]',
     displayNameInput: '[data-testid="attribute-display-name-input"]',
-    // Radix trigger DOM id (see the loud note above) — NOT a testid.
+    // Radix trigger DOM id — NOT a testid
     valueTypeSelectTrigger: '#attribute-value-type',
     maxLengthInput: '[data-testid="attribute-max-length-input"]',
     regexInput: '[data-testid="attribute-regex-input"]',
@@ -1770,7 +1373,7 @@ export const SELECTORS = {
     deleteDialog: '[data-testid="delete-attribute-dialog"]',
     confirmDeleteButton: '[data-testid="confirm-delete-attribute-button"]',
 
-    // Edit-user dialog section (AttributeValuesEditor, prefix `user-attribute-`).
+    // Edit-user dialog section (prefix `user-attribute-`)
     section: '[data-testid="user-attributes-section"]',
     attributeField: (prefix: string, name: string, kind: 'input' | 'select' | 'error') =>
       `[data-testid="${prefix}${name}-${kind}"]`,
@@ -1779,18 +1382,13 @@ export const SELECTORS = {
     attributeAddRow: (prefix: string, name: string) =>
       `[data-testid="${prefix}${name}-add-row"]`,
 
-    // Profile self-service form (prefix `my-attribute-`).
+    // Profile self-service form (prefix `my-attribute-`)
     selfServiceSection: '[data-testid="self-service-attributes-section"]',
     selfServiceSaveButton: '[data-testid="self-service-attributes-save-button"]',
   },
 };
 
-/**
- * Selector helper for multiple fallback selectors
- *
- * @example
- * const button = page.locator(getSelector(SELECTORS.common.dialogSubmitButton))
- */
+// Selector helper for multiple fallback selectors
 export function getSelector(selector: string | string[]): string {
   if (Array.isArray(selector)) {
     return selector.join(", ");

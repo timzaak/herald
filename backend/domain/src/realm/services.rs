@@ -85,7 +85,6 @@ where
         }
     }
 
-    /// Get the RBAC initialization service
     /// This is used during application startup to initialize admin realm RBAC
     pub fn get_rbac_init_service(&self) -> Arc<RB> {
         self.rbac_init_service.clone()
@@ -523,7 +522,7 @@ where
         }
 
         // Audit events are scoped to the actor's realm (where the admin is
-        // operating from), not the newly created realm. Otherwise the events
+        // operating from), not the realm being created. Otherwise the events
         // would be invisible: the audit list filters by the viewer's realm, so
         // a create performed from the `admin` realm must be recorded under
         // `admin` to be visible. The created realm's id is kept in `target_id`

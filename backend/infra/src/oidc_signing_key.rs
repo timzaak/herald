@@ -1,15 +1,6 @@
-//! Platform-level OIDC signing key store.
-//!
-//! Owns the `oidc_signing_key` table lifecycle: startup bootstrapping of the
-//! first key, per-request retrieval of the single active key, JWKS publication
-//! of active + unexpired retained keys, and single-transaction rotation.
-//!
-//! Private keys are stored as AES-256-GCM ciphertext (`nonce(12B) || ct`),
-//! with the KEK derived as SHA256(domain-separation prefix + `[jwt] secret`).
-//! Deriving the KEK from the existing `[jwt] secret` adds no configuration
-//! surface; the cost is that rotating `[jwt] secret` invalidates stored
-//! ciphertexts — after such a change one signing-key rotation must be run to
-//! restore JWKS/id_token issuance (documented in the docs-web OIDC guide).
+//! Private keys are AES-256-GCM ciphertext (`nonce(12B) || ct`), KEK derived
+//! as SHA256(prefix + `[jwt] secret`). Rotating `[jwt] secret` invalidates
+//! stored ciphertexts — one signing-key rotation must follow (docs-web OIDC guide).
 
 use aes_gcm::{
     Aes256Gcm,
@@ -26,8 +17,6 @@ use rsa::{
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
-/// Domain-separation prefix for the OIDC signing-key KEK. Keeps the derived
-/// key independent from any other direct use of the raw `[jwt] secret`.
 const OIDC_SIGNING_KEY_KEK_PREFIX: &str = "herald:v1:oidc-signing-key:";
 
 pub struct OidcSigningKeyStore {
@@ -35,8 +24,6 @@ pub struct OidcSigningKeyStore {
     kek: [u8; 32],
 }
 
-/// The decrypted active signing key. Plaintext exists only in memory for the
-/// duration of one signing/JWKS operation.
 pub struct ActiveSigningKey {
     pub kid: String,
     pub private_key_pem: String,
@@ -82,7 +69,6 @@ fn encrypt_pem(kek: &[u8; 32], pem: &str) -> Result<Vec<u8>, OidcSigningKeyError
     let ciphertext = cipher
         .encrypt(&nonce, pem.as_bytes())
         .map_err(|e| OidcSigningKeyError::Crypto(format!("encryption failed: {e}")))?;
-    // Stored layout: nonce(12B) || ciphertext.
     let mut stored = nonce.to_vec();
     stored.extend_from_slice(&ciphertext);
     Ok(stored)
@@ -98,8 +84,7 @@ fn decrypt_pem(kek: &[u8; 32], stored: &[u8]) -> Result<String, OidcSigningKeyEr
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| OidcSigningKeyError::Crypto(format!("KEK invalid: {e}")))?;
     let plaintext = cipher.decrypt(nonce.into(), ciphertext).map_err(|_| {
-        // Most common cause: [jwt] secret changed after this row was
-        // written. Recovery is one signing-key rotation.
+        // Common cause: [jwt] secret rotated after this row was written; one key rotation recovers.
         OidcSigningKeyError::Crypto(
             "signing-key decryption failed (was [jwt] secret rotated?)".to_string(),
         )
@@ -137,8 +122,6 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
     )
 }
 
-/// Insert a fresh active-key row. The partial unique index turns a lost
-/// bootstrap/rotation race into a unique-violation error the caller maps.
 async fn insert_active_key<'e, E>(
     executor: E,
     kid: uuid::Uuid,
@@ -169,10 +152,8 @@ impl OidcSigningKeyStore {
         })
     }
 
-    /// Ensure an active key exists; generate one when absent. Safe to call
-    /// concurrently from multiple instances: the partial unique index makes the
-    /// second INSERT fail with 23505, which means another instance won the
-    /// race and is treated as success.
+    /// Concurrent-safe bootstrap: a losing 23505 on the partial unique index
+    /// means another instance won — treated as success.
     pub async fn ensure_active_key(&self) -> Result<(), OidcSigningKeyError> {
         let existing: Option<(uuid::Uuid,)> =
             sqlx::query_as("SELECT id FROM oidc_signing_key WHERE status = 'active'")
@@ -196,9 +177,7 @@ impl OidcSigningKeyStore {
         }
     }
 
-    /// Fetch and decrypt the single active key. Called per token issuance /
-    /// JWKS request; the table holds single-digit row counts, so caching is
-    /// deliberately avoided (rotation visibility beats the lookup cost).
+    /// No cache by design: rotation visibility beats the single-digit-row lookup cost.
     pub async fn active_signing_key(&self) -> Result<ActiveSigningKey, OidcSigningKeyError> {
         let row: Option<(uuid::Uuid, Vec<u8>)> = sqlx::query_as(
             "SELECT id, private_key_pem_encrypted FROM oidc_signing_key WHERE status = 'active'",
@@ -214,14 +193,10 @@ impl OidcSigningKeyStore {
         })
     }
 
-    /// The JWKS publication set: active key plus retained keys whose overlap
-    /// window is still open. n/e are derived from the decrypted private key so
-    /// no public-key column can drift out of sync. A retained row that no
-    /// longer decrypts (typically after a `[jwt] secret` change followed by a
-    /// rotation) is skipped with an error log — its public half is
-    /// unrecoverable either way, and failing the whole response would also
-    /// break verification of tokens signed by the new key. An undecryptable
-    /// ACTIVE key stays fail-closed.
+    /// JWKS set: active key + retained keys within the overlap window. An
+    /// undecryptable retained row (post-secret-change) is skipped with an error
+    /// log — failing the whole response would break verification of tokens
+    /// signed by the new key. An undecryptable ACTIVE key stays fail-closed.
     pub async fn jwks_public_keys(&self) -> Result<Vec<JwkPublicKey>, OidcSigningKeyError> {
         let rows: Vec<(uuid::Uuid, String, Vec<u8>)> = sqlx::query_as(
             "SELECT id, status, private_key_pem_encrypted FROM oidc_signing_key
@@ -249,10 +224,8 @@ impl OidcSigningKeyStore {
         Ok(keys)
     }
 
-    /// Rotate in a single transaction: retire expired retained keys
-    /// (housekeeping), demote the active key to retained with a fresh overlap
-    /// window, then insert the new active key. The partial unique index turns
-    /// a concurrent rotation into `ConcurrentRotation` for the loser.
+    /// Single-transaction rotation; the partial unique index turns a concurrent
+    /// rotation into `ConcurrentRotation` for the loser.
     pub async fn rotate(&self) -> Result<RotationOutcome, OidcSigningKeyError> {
         let retained_until = chrono::Utc::now()
             .checked_add_signed(chrono::Duration::seconds(

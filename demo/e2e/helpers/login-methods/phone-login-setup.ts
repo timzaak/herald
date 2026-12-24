@@ -1,36 +1,4 @@
-/**
- * Phone-Login Realm Setup Helpers for Demo Tests
- *
- * Convenience wrappers that flip the realm's "phone login" switch (and the
- * fake SMS channel it is gated on) for the US-PL-001/002 user-flow demos and
- * the US-PL-004 admin-config demo.
- *
- * The switch is flipped via the admin REST API (PUT
- * /api/realms/{realmId}/config/phone-login — the same endpoint the Settings
- * UI saves through), NOT through the Settings UI:
- *
- * - Enabling requires `sms_status.configured === true` (fail-closed write
- *   guard, DEC-phone-login-006), so a minimal FAKE Aliyun channel is
- *   provisioned first via POST /api/configs/batch. The credentials only need
- *   to be non-empty: `SmsService::is_sms_configured` checks presence, and the
- *   demos intercept the browser-side send requests anyway (`page.route`).
- * - Unlike the email-OTP setup, the fake channel is KEPT while the switch is
- *   on: the Security-page phone tab and the Settings switch gate both read
- *   `configured`, and the real send would fail loudly (502) through fake
- *   Aliyun credentials — interception happens in the browser, never here.
- * - Teardown order matters: the config KV delete guard rejects deleting the
- *   channel rows while the switch is on (`ensure_provider_config_deletable`),
- *   so the switch goes off FIRST, then the rows are deleted and the status is
- *   polled back to `configured: false` (the pristine state the config demo's
- *   initial assertions depend on).
- *
- * These helpers do NOT edit seed data or SQL (phone bindings on accounts are
- * seeded via `phone-db-helper.ts`).
- *
- * @see ../../../../backend/core/src/third/sms.rs (`ALIYUN_REQUIRED_KEYS`, `SmsConfigStatus`)
- * @see ../../../../backend/api/src/application/http/realm/phone_login_config.rs (fail-closed PUT)
- * @see ../auth.ts (`createAdminApiContext`, `clearSessionData`)
- */
+// Provisions phone-password + SMS-OTP login for demo runs against Redis-only codes (no real SMS).
 
 import { Page, expect, type APIRequestContext } from '@playwright/test'
 import type { UnifiedLogger } from 'playwright-unified-logger'
@@ -38,10 +6,6 @@ import { clearSessionData, createAdminApiContext } from '../auth'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-/**
- * The channel form also writes empty fields for the unselected provider.
- * Cleanup must remove those rows even when the channel is not configured.
- */
 const SMS_CONFIG_KEYS = [
   'provider',
   'aliyun_access_key_id',
@@ -62,7 +26,6 @@ interface SmsChannelStatus {
   missingFields?: string[]
 }
 
-/** GET /api/configs/sms/status, failing loud on transport/server errors. */
 async function fetchSmsStatus(api: APIRequestContext): Promise<SmsChannelStatus> {
   const response = await api.get(`${BASE_URL}/api/configs/sms/status`)
   if (!response.ok()) {
@@ -72,9 +35,6 @@ async function fetchSmsStatus(api: APIRequestContext): Promise<SmsChannelStatus>
   return await response.json()
 }
 
-/**
- * A failed status request is not evidence that the channel is unconfigured.
- */
 async function pollSmsConfigured(api: APIRequestContext, expected: boolean): Promise<void> {
   await expect
     .poll(
@@ -84,11 +44,6 @@ async function pollSmsConfigured(api: APIRequestContext, expected: boolean): Pro
     .toBe(expected)
 }
 
-/**
- * PUT the realm's phone-login configuration via the admin API. Body keys are
- * camelCase (`enabled`, `defaultCountryCode`) per the backend request schema
- * (UpdateRealmPhoneLoginConfigRequest, serde rename_all = "camelCase").
- */
 async function putPhoneLoginConfig(
   api: APIRequestContext,
   realmId: string,
@@ -108,11 +63,6 @@ async function putPhoneLoginConfig(
   expect(data.enabled).toBe(enabled)
 }
 
-/**
- * Read the realm's phone-login config via the admin REST API (the same
- * endpoint the switch saves through) — authoritative post-save assertion
- * independent of the switch UI state.
- */
 export async function getPhoneLoginConfig(
   api: APIRequestContext,
   realmId: string
@@ -124,13 +74,6 @@ export async function getPhoneLoginConfig(
   return await response.json()
 }
 
-/**
- * Provision a minimal (fake) Aliyun SMS channel via the admin API.
- *
- * Idempotent: when the status endpoint already reports `configured: true`,
- * nothing is written. The credential values only need to be non-empty —
- * see the file header for why the channel is safe to leave configured.
- */
 export async function ensureSmsChannelConfigured(
   api: APIRequestContext,
   demoLogger: UnifiedLogger,
@@ -192,11 +135,6 @@ export async function ensureSmsChannelConfigured(
   await pollSmsConfigured(api, true)
 }
 
-/**
- * Delete every SMS channel config row. 404 (never stored) is tolerated;
- * fails loud on anything else. Returns true when a delete was rejected by
- * the KV delete guard (400 — phone login still enabled).
- */
 async function deleteAllSmsKeys(api: APIRequestContext, realmId: string): Promise<boolean> {
   let deleteGuarded = false
   for (const key of SMS_CONFIG_KEYS) {
@@ -215,21 +153,12 @@ async function deleteAllSmsKeys(api: APIRequestContext, realmId: string): Promis
   return deleteGuarded
 }
 
-/**
- * Restore the "SMS channel not configured" pristine state for the realm.
- *
- * MUST run after the switch is off: the KV delete guard rejects deleting the
- * channel rows while phone login is enabled. When the delete answers 400
- * (dangling-enabled leftover from an interrupted run), the switch is turned
- * off once and the delete retried before failing loud.
- */
 export async function ensureSmsChannelNotConfigured(
   api: APIRequestContext,
   demoLogger: UnifiedLogger,
   realmId: string
 ): Promise<void> {
-  // No-op fast path: the authoritative list is the cleanup's own final
-  // assertion — an empty list already IS the pristine state.
+  // No-op fast path: the authoritative list is the cleanup's own final assertion.
   const existing = await api.get(`${BASE_URL}/api/configs/sms`)
   if (!existing.ok()) {
     const body = await existing.text().catch(() => '')
@@ -270,14 +199,6 @@ export async function ensureSmsChannelNotConfigured(
   expect(await remaining.json(), 'All channel rows created by the demo must be removed').toEqual([])
 }
 
-/**
- * Enable phone login for a realm (the "Given Realm has phone login on" step).
- *
- * Logs in as the realm admin, provisions the temporary fake Aliyun channel
- * (fail-closed write guard requires one — see ensureSmsChannelConfigured),
- * then flips the switch on via the admin API. Idempotent: the PUT re-writes
- * the same values when the switch is already on.
- */
 export async function enablePhoneLoginForRealm(
   page: Page,
   demoLogger: UnifiedLogger,
@@ -293,18 +214,12 @@ export async function enablePhoneLoginForRealm(
     await api.dispose()
   }
 
-  // Leave a clean unauthenticated state: the caller's next step is typically
-  // `goto /realm/auth/login`, which the root loader redirects away from while
-  // the admin session is still alive.
+  // Clear the admin session or the next goto /realm/auth/login is redirected away by the root loader.
   await clearSessionData(page)
 
   demoLogger.testCode.log(`[PhoneLogin Setup] Phone login enabled for realm "${realmId}"`)
 }
 
-/**
- * Switch off before deleting channel rows: the backend guards active channels.
- * Cleanup failures propagate so polluted state cannot be accepted as a pass.
- */
 export async function disablePhoneLoginAndClearChannel(
   page: Page,
   demoLogger: UnifiedLogger,

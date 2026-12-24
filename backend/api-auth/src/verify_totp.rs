@@ -1,10 +1,6 @@
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
 use axum::{
@@ -62,12 +58,10 @@ impl Validate for VerifyTotpRequest {
     fn validate(&self) -> Result<(), validator::ValidationErrors> {
         let mut errors = validator::ValidationErrors::new();
 
-        // Validate temp_token
         if self.temp_token.is_empty() {
             errors.add("temp_token", validator::ValidationError::new("required"));
         }
 
-        // Validate that either code or backup_code is provided
         if self.code.is_none() && self.backup_code.is_none() {
             errors.add(
                 "",
@@ -75,14 +69,12 @@ impl Validate for VerifyTotpRequest {
             );
         }
 
-        // Validate code format if provided
         if let Some(code) = &self.code
             && (code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()))
         {
             errors.add("code", validator::ValidationError::new("invalid_format"));
         }
 
-        // Validate backup_code format if provided
         if let Some(backup_code) = &self.backup_code
             && (backup_code.len() != 6 || !backup_code.chars().all(|c| c.is_ascii_digit()))
         {
@@ -117,7 +109,6 @@ pub struct VerifyTotpResponse {
     pub restricted_session: Option<BrowserTokenResponse>,
 }
 
-/// Temporary session data for TOTP verification
 #[derive(Serialize, Deserialize)]
 struct TempSessionData {
     user_id: String,
@@ -227,7 +218,6 @@ pub async fn handle_verify_totp(
         ));
     }
 
-    // Resolve the same Client App bound into the temporary login state.
     let client_app = state
         .service
         .client_service()
@@ -241,7 +231,6 @@ pub async fn handle_verify_totp(
         return Err(ApiError::unauthorized("Invalid temporary token"));
     }
 
-    // 2. Check rate limits
     rate_limit_hit(
         &state,
         format!("totp:verify:user:{}", temp_session.user_id),
@@ -257,7 +246,6 @@ pub async fn handle_verify_totp(
     )
     .await?;
 
-    // 3. Check failure count (Redis)
     let fail_count_key = format!("totp:fail_count:{}", temp_session.user_id);
     let fail_count: Option<i64> = state
         .cache
@@ -277,7 +265,6 @@ pub async fn handle_verify_totp(
         ));
     }
 
-    // 4. Get user TOTP configuration
     let user_id = Uuid::parse_str(&temp_session.user_id).map_err(|_| {
         tracing::error!(
             "Invalid user_id format in temp session: {}",
@@ -299,24 +286,20 @@ pub async fn handle_verify_totp(
         return Err(ApiError::unauthorized("TOTP is not enabled".to_string()));
     }
 
-    // 5. Verify TOTP code or backup code using service layer
     let _using_totp_code = req.code.is_some();
 
-    // For backup codes, we need to fetch them from the database
     let backup_codes = if req.backup_code.is_some() {
         totp_repo.get_backup_codes(totp_config.id).await?
     } else {
         Vec::new()
     };
 
-    // Check for replay attacks: track last used code (only for TOTP codes)
     let last_code_data: Option<String> = if req.code.is_some() {
         crate::totp_replay::load_last_code(&state.cache, &temp_session.user_id).await?
     } else {
         None
     };
 
-    // Call service layer for verification
     let verification_result = UserTotpService::verify_totp_or_backup_code(
         &totp_config,
         req.code.clone(),
@@ -325,13 +308,9 @@ pub async fn handle_verify_totp(
         last_code_data.as_deref(),
     )?;
 
-    // Atomic ceremony claim: when the submitted credential is
-    // verification-shaped, the temp session itself is consumed (GETDEL)
-    // BEFORE the credential is spent. The claim — not the earlier read — is
-    // the one-time gate on the ceremony: of two concurrent completions
-    // sharing one temp token (same OR different still-valid code), only the
-    // claim winner can reach session issuance, and the loser's failure-path
-    // temp delete can no longer invalidate the winner's session mint.
+    // Atomic ceremony claim: for verification-shaped credentials the temp session is consumed (GETDEL)
+    // BEFORE the credential is spent — of two concurrent completions sharing one temp token, only the
+    // claim winner reaches session issuance and the loser's cleanup cannot invalidate the winner's mint.
     if matches!(
         verification_result,
         TotpVerificationResultWithBackup::Valid
@@ -362,19 +341,15 @@ pub async fn handle_verify_totp(
         }
     }
 
-    // Handle verification result
     let mut verification_result = verification_result;
     match verification_result {
         TotpVerificationResultWithBackup::Valid => {
-            // One-time consumption is the atomic check-and-set below: two
-            // concurrent submissions of one still-valid code cannot both
-            // record it, so the racing loser is rejected as a replay instead
-            // of minting a second session.
+            // Atomic check-and-set: two concurrent submissions of one still-valid code cannot both
+            // record it — the racing loser is rejected as a replay instead of minting a second session.
             match crate::totp_replay::consume_last_code(
                 &state.cache,
                 &temp_session.user_id,
-                // `Valid` is only produced inside the `Some(code)` branch of
-                // `verify_totp_or_backup_code`, so the unwrap is infallible.
+                // Valid is only produced in the Some(code) branch, so the unwrap is infallible.
                 req.code.as_deref().expect("Valid implies req.code is Some"),
             )
             .await?
@@ -390,13 +365,9 @@ pub async fn handle_verify_totp(
             }
         }
         TotpVerificationResultWithBackup::BackupCodeUsed(code_id) => {
-            // Mark backup code as used. The claim is conditional on
-            // used = false, so a concurrent submission of the same backup
-            // code loses the claim and surfaces Conflict here. Any other
-            // error means the burn was never recorded — issuing a session
-            // would leave the one-time code replayable on the next
-            // submission, so the error must reject the login instead of
-            // being dropped.
+            // The claim is conditional on used = false, so a concurrent submission of the same
+            // backup code loses and surfaces Conflict here. Any other error means the burn was
+            // never recorded — issuing a session would leave the code replayable, so reject.
             match totp_repo.mark_backup_code_used(code_id).await {
                 Ok(_) => {}
                 Err(error @ CoreError::Conflict(_)) => {
@@ -415,24 +386,20 @@ pub async fn handle_verify_totp(
                 user_id = %temp_session.user_id,
                 "TOTP code expired (outside valid time window)"
             );
-            // Fall through to error handling
         }
         TotpVerificationResultWithBackup::Replay => {
             tracing::warn!(
                 user_id = %temp_session.user_id,
                 "TOTP code reuse detected (replay attack)"
             );
-            // Fall through to error handling
         }
     }
 
-    // Check if verification failed
     if !matches!(
         verification_result,
         TotpVerificationResultWithBackup::Valid
             | TotpVerificationResultWithBackup::BackupCodeUsed(_)
     ) {
-        // Record failure
         let failure_count: i64 = state.cache.incr(&fail_count_key, 1).await.map_err(|e| {
             tracing::error!("Failed to increment fail count: {}", e);
             ApiError::internal("Redis operation error".to_string())
@@ -448,13 +415,11 @@ pub async fn handle_verify_totp(
                 })?;
         }
 
-        // Delete temp token on failure (security measure)
         state.cache.del(&temp_key).await.map_err(|e| {
             tracing::error!("Failed to delete temp token: {}", e);
             ApiError::internal("Redis operation error".to_string())
         })?;
 
-        // Return specific error message
         let error_message = "验证码已过期或无效".to_string();
 
         record_totp_login_audit(
@@ -470,14 +435,12 @@ pub async fn handle_verify_totp(
         return Err(ApiError::unauthorized(error_message));
     }
 
-    // 6. The temp token was already claimed atomically (GETDEL) above for
-    // every verification-shaped result; clear the failure count.
+    // The temp token was already claimed (GETDEL) above; clear the failure count.
     state.cache.del(&fail_count_key).await.map_err(|e| {
         tracing::error!("Failed to delete fail count: {}", e);
         ApiError::internal("Redis operation error".to_string())
     })?;
 
-    // 7. Update TOTP last used time
     let mut updated_config = totp_config.clone();
     updated_config.update_last_used();
     totp_repo.update_config(updated_config).await?;
@@ -521,7 +484,6 @@ pub async fn handle_verify_totp(
         return Ok(response);
     }
 
-    // 8. Check for OAuth context
     let has_oauth = temp_session.oauth_client_id.is_some()
         && temp_session.redirect_uri.is_some()
         && temp_session.state.is_some();
@@ -534,7 +496,7 @@ pub async fn handle_verify_totp(
         let redirect_uri = temp_session.redirect_uri.as_ref().expect("checked above");
         let state_param = temp_session.state.as_ref().expect("checked above");
 
-        // Validate Redis state (atomic GET+DELETE for one-time use)
+        // Atomic GET+DEL: one-time use.
         let state_key = format!("oauth:state:{}", state_param);
         let state_json: Option<String> = state
             .cache
@@ -558,7 +520,6 @@ pub async fn handle_verify_totp(
             ApiError::internal("Redis operation error".to_string())
         })?;
 
-        // Validate that Redis state fields match the temp session
         let stored_client_id = state_data["client_id"].as_str().unwrap_or("");
         let stored_realm_id = state_data["realm_id"].as_str().unwrap_or("");
         let stored_redirect_uri = state_data["redirect_uri"].as_str().unwrap_or("");
@@ -579,9 +540,7 @@ pub async fn handle_verify_totp(
             ));
         }
 
-        // The authorize endpoint checked the client when the flow started;
-        // the pending state can outlive a disable, so re-check at login
-        // completion before any code is minted.
+        // Pending state can outlive a client disable; re-check before minting any code.
         crate::oauth_oidc::ensure_mcp_client_still_enabled(
             &state,
             &temp_session.realm_id,
@@ -589,14 +548,12 @@ pub async fn handle_verify_totp(
         )
         .await?;
 
-        // Generate authorization code
         let auth_code = format!("ac_{}", Uuid::now_v7());
         let code_challenge = state_data["code_challenge"]
             .as_str()
             .unwrap_or("")
             .to_string();
 
-        // Store authorization code in Redis
         let code_key = format!("oauth:code:{}", auth_code);
         let code_value = crate::oauth_oidc::build_oauth_code_record_from_state(
             &code_challenge,

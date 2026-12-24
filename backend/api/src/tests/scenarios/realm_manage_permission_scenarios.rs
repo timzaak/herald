@@ -1,20 +1,4 @@
-// Verifies that the refactored permission model enforces realm.manage as the
-// sole permission governing realm CRUD operations in the admin realm, that
-// realm.view alone cannot create or update realms, and that legacy permissions
-// (realm.admin, realm.admin:{realm_id}, realm.create) are absent from RBAC
-// initialization.
-//
-// User Stories covered:
-// - US-AR-001: Realm isolation access — admin realm context
-// - US-AR-004: Realm creation permission control
-// - US-BP-001: Default role and permission protection (no legacy permissions)
-//
-// Reference: docs/user-stories/core/admin-realm.md (US-AR-001, US-AR-004)
-// Reference: docs/user-stories/core/builtin-protection.md (US-BP-001)
-//
-// Routes:
-//   POST /api/realms                       — requires realm.manage
-//   PUT  /api/realms/{realmId}             — self-realm only, requires settings.manage
+// realm.manage is the sole realm-CRUD permission in the admin realm; realm.view cannot create/update; legacy permissions (realm.admin, realm.admin:{id}, realm.create) absent from RBAC init (US-AR-001, US-AR-004, US-BP-001).
 //   GET  /api/realms                       — requires realm.view (admin realm only)
 
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
@@ -28,10 +12,7 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// Creates a role with a single permission and assigns it to the user.
-///
-/// Reuses the pattern from dashboard_audit_permission_scenarios and
-/// api_keys_permission_scenarios.
+/// Grants exactly one permission via a dedicated role (pattern shared with dashboard_audit/api_keys_permission scenarios).
 async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &str, action: &str) {
     let role_uuid = uuid::Uuid::now_v7();
     sqlx::query(
@@ -85,24 +66,16 @@ async fn grant_single_permission(ctx: &TestContext, user_id: &str, resource: &st
         .await;
 }
 
-/// User Story: docs/user-stories/core/admin-realm.md — Story 1 (US-AR-001)
-/// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
-/// Covers: User with realm.manage permission can create a new realm
-///
-/// Given a user in the admin realm with ONLY realm.manage permission,
-/// When calling POST /api/realms with a valid realm payload,
-/// Then response is 201 Created.
+/// US-AR-001, US-AR-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_manage_grants_create_in_admin_realm(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user in admin realm with realm.manage permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "realm-manage-create@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "realm", "manage").await;
 
-    // Invalidate realm cache so the new policy is picked up
     let _ = ctx
         ._app_state
         .permission_checker
@@ -111,7 +84,6 @@ async fn test_scenario_realm_manage_grants_create_in_admin_realm(ctx: &mut TestC
 
     let test_realm_id = format!("test-manage-create-{}", ctx._realm_id);
 
-    // When: creating a new realm
     let req = Request::builder()
         .method("POST")
         .uri("/api/realms")
@@ -132,7 +104,6 @@ async fn test_scenario_realm_manage_grants_create_in_admin_realm(ctx: &mut TestC
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 201 Created
     assert_eq!(
         resp.status(),
         StatusCode::CREATED,
@@ -140,23 +111,16 @@ async fn test_scenario_realm_manage_grants_create_in_admin_realm(ctx: &mut TestC
     );
 }
 
-/// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
-/// Covers: User with ONLY realm.view permission cannot create realms
-///
-/// Given a user in the admin realm with ONLY realm.view permission,
-/// When calling POST /api/realms with a valid realm payload,
-/// Then response is 403 Forbidden.
+/// US-AR-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_view_cannot_create(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: user in admin realm with ONLY realm.view permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "realm-view-no-create@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "realm", "view").await;
 
-    // Invalidate realm cache so the new policy is picked up
     let _ = ctx
         ._app_state
         .permission_checker
@@ -165,7 +129,6 @@ async fn test_scenario_realm_view_cannot_create(ctx: &mut TestContext) {
 
     let test_realm_id = format!("test-view-nocreate-{}", ctx._realm_id);
 
-    // When: attempting to create a realm
     let req = Request::builder()
         .method("POST")
         .uri("/api/realms")
@@ -186,7 +149,6 @@ async fn test_scenario_realm_view_cannot_create(ctx: &mut TestContext) {
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 403 Forbidden
     assert_eq!(
         resp.status(),
         StatusCode::FORBIDDEN,
@@ -194,22 +156,13 @@ async fn test_scenario_realm_view_cannot_create(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: docs/user-stories/core/admin-realm.md — Story 1 (US-AR-001)
-/// Covers: Even Super Admin (realm.manage) cannot update another realm's metadata
-///
-/// Given a user in the admin realm with ONLY realm.manage permission,
-///   and a target realm exists (not the user's own realm),
-/// When calling PUT /api/realms/{realmId} with updated name,
-/// Then response is 403 Forbidden.
-///
-/// Note: realm.manage is for create/delete only. Cross-realm metadata editing
-/// is not allowed — each realm's admin edits their own realm with settings.manage.
+/// US-AR-001
+/// realm.manage is create/delete only: cross-realm metadata editing is not allowed (each realm's admin edits their own realm with settings.manage).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_manage_cannot_update_other_realm(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: first set up a full admin to create a target realm
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "realm-update-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
@@ -240,19 +193,16 @@ async fn test_scenario_realm_manage_cannot_update_other_realm(ctx: &mut TestCont
         "Setup: target realm creation should succeed"
     );
 
-    // Given: a second user with ONLY realm.manage permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "realm-manage-update@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "realm", "manage").await;
 
-    // Invalidate realm cache so the new policy is picked up
     let _ = ctx
         ._app_state
         .permission_checker
         .invalidate_realm_cache(&ctx._realm_id)
         .await;
 
-    // When: attempting to update the target realm
     let update_req = Request::builder()
         .method("PUT")
         .uri(format!("/api/realms/{}", target_realm_id))
@@ -269,7 +219,6 @@ async fn test_scenario_realm_manage_cannot_update_other_realm(ctx: &mut TestCont
 
     let resp = app.clone().oneshot(update_req).await.unwrap();
 
-    // Then: 403 Forbidden — cross-realm editing is not allowed
     assert_eq!(
         resp.status(),
         StatusCode::FORBIDDEN,
@@ -277,25 +226,12 @@ async fn test_scenario_realm_manage_cannot_update_other_realm(ctx: &mut TestCont
     );
 }
 
-/// User Story: docs/user-stories/core/admin-realm.md — Story 1 (US-AR-001)
-/// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
-/// Covers: User with ONLY realm.view permission cannot update another realm
-///
-/// Given a user in the admin realm with ONLY realm.view permission,
-///   and a target realm exists (not the user's own realm),
-/// When calling PUT /api/realms/{realmId} with updated name,
-/// Then response is 403 Forbidden.
-///
-/// Note: The original task specified a DELETE scenario, but the current API
-//  does not expose a DELETE /api/realms/{realmId} endpoint. This test
-//  validates the same permission boundary (realm.manage required for
-//  cross-realm mutations) via the update operation instead.
+/// US-AR-001, US-AR-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_view_cannot_update_other_realm(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Given: first set up a full admin to create a target realm
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "realm-view-update-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
@@ -326,19 +262,16 @@ async fn test_scenario_realm_view_cannot_update_other_realm(ctx: &mut TestContex
         "Setup: target realm creation should succeed"
     );
 
-    // Given: a second user with ONLY realm.view permission
     let (user_token, user_id) =
         create_admin_session_with_user(ctx, "realm-view-no-update@test.com", 1800).await;
     grant_single_permission(ctx, &user_id, "realm", "view").await;
 
-    // Invalidate realm cache so the new policy is picked up
     let _ = ctx
         ._app_state
         .permission_checker
         .invalidate_realm_cache(&ctx._realm_id)
         .await;
 
-    // When: attempting to update the target realm
     let update_req = Request::builder()
         .method("PUT")
         .uri(format!("/api/realms/{}", target_realm_id))
@@ -355,7 +288,6 @@ async fn test_scenario_realm_view_cannot_update_other_realm(ctx: &mut TestContex
 
     let resp = app.clone().oneshot(update_req).await.unwrap();
 
-    // Then: 403 Forbidden
     assert_eq!(
         resp.status(),
         StatusCode::FORBIDDEN,
@@ -363,21 +295,10 @@ async fn test_scenario_realm_view_cannot_update_other_realm(ctx: &mut TestContex
     );
 }
 
-/// User Story: docs/user-stories/core/builtin-protection.md (US-BP-001)
-/// Covers: Legacy permissions (realm.admin, realm.admin:{realm_id}) are not
-///   present in role_policies after RBAC initialization
-///
-/// Given a realm has been initialized through RBAC init,
-/// When querying role_policies for that realm,
-/// Then no policy has action='admin' on resource='realm',
-///   and no policy has a resource matching 'realm.admin:*'.
+/// US-BP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_no_realm_admin_in_rbac_init(ctx: &mut TestContext) {
-    // Given: the test realm has already been initialized via SchemaTestContext
-    //   setup. Query role_policies for this realm to inspect what was created.
-
-    // Check: no policy with action='admin' on resource='realm'
     let admin_action_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM role_policies WHERE realm_id = $1 AND resource = 'realm' AND action = 'admin'",
     )
@@ -391,7 +312,6 @@ async fn test_scenario_no_realm_admin_in_rbac_init(ctx: &mut TestContext) {
         "No policy with action='admin' on resource='realm' should exist — legacy 'realm.admin' permission has been removed"
     );
 
-    // Check: no policy with resource matching 'realm.admin:*' pattern
     let realm_admin_wildcard_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM role_policies WHERE realm_id = $1 AND resource LIKE 'realm.admin%'",
     )
@@ -406,21 +326,10 @@ async fn test_scenario_no_realm_admin_in_rbac_init(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: docs/user-stories/core/admin-realm.md — Story 4 (US-AR-004)
-/// Covers: Legacy permission 'realm.create' is absent from RBAC init;
-///   the new 'realm.manage' policy DOES exist for admin realm
-///
-/// Given the admin realm has been initialized through RBAC init,
-/// When querying role_policies for the admin realm,
-/// Then no policy has action='create' on resource='realm',
-///   and a policy with action='manage' on resource='realm' DOES exist.
+/// US-AR-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_no_realm_create_in_rbac_init(ctx: &mut TestContext) {
-    // Given: the test realm is initialized. For admin realm context,
-    //   the test verifies the expected policies exist.
-
-    // Check: no policy with action='create' on resource='realm'
     let create_action_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM role_policies WHERE realm_id = $1 AND resource = 'realm' AND action = 'create'",
     )
@@ -434,7 +343,6 @@ async fn test_scenario_no_realm_create_in_rbac_init(ctx: &mut TestContext) {
         "No policy with action='create' on resource='realm' should exist — legacy 'realm.create' permission has been replaced by 'realm.manage'"
     );
 
-    // Check: policy with action='manage' on resource='realm' DOES exist (only for admin realm)
     if ctx._realm_id == "admin" {
         let manage_action_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM role_policies WHERE realm_id = $1 AND resource = 'realm' AND action = 'manage'",
@@ -451,11 +359,7 @@ async fn test_scenario_no_realm_create_in_rbac_init(ctx: &mut TestContext) {
     }
 }
 
-/// Regression: builtin `user` role must NOT receive `points.view` during RBAC init.
-///
-/// WHY: `points.view` is an admin realm-wide read authority (cross-user wallets,
-/// transactions, buckets, stats, and MCP admin tools). Regular users read their
-/// own points via `/api/user/*` (token scope + caller identity pinning).
+/// Builtin user role must NOT receive points.view during RBAC init: it is an admin realm-wide read authority (cross-user wallets/transactions/stats/MCP admin tools); regular users read via /api/user/*.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_role_has_no_points_view_in_rbac_init(ctx: &mut TestContext) {

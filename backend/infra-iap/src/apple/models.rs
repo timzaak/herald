@@ -1,13 +1,5 @@
-//! Apple type re-exports.
-//!
-//! The decoded payloads (`JWSTransactionDecodedPayload`,
-//! `ResponseBodyV2DecodedPayload`) and the request builders
-//! (`NotificationHistoryRequest`, `TransactionHistoryRequest`) are re-exported
-//! to depend on the upstream crate directly.
-//!
-//! We intentionally do not wrap these in new structs: they are stable,
-//! `Option`-heavy payloads whose surface area is exactly what Apple documents,
-//! and re-wrapping them would just hide fields the reconciliation job needs.
+//! Upstream types re-exported directly; intentionally not wrapped in new
+//! structs (re-wrapping would just hide fields the reconciliation job needs).
 
 pub use app_store_server_library::primitives::auto_renew_status::AutoRenewStatus;
 pub use app_store_server_library::primitives::environment::Environment;

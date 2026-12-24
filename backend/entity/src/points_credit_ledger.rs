@@ -1,7 +1,3 @@
-//! `SeaORM` Entity for points_credit_ledger table
-//!
-//! This table is the source of truth for all points credits, tracking grants, usage, and revocation.
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -13,30 +9,20 @@ pub struct Model {
     pub user_id: Uuid,
     pub realm_id: String,
     pub bucket_id: Uuid,
-
-    // 积分类型与来源
     pub credit_type: String, // "topup_credit" | "subscription_credit"
     pub source_type: String, // "subscription_initial" | "subscription_renewal" | "subscription_upgrade" | "topup" | "system_grant"
     pub source_id: String,
-
-    // 积分数量追踪
     pub granted_amount: i64,
     pub used_amount: i64,
     pub revoked_amount: i64,
     pub remaining_amount: i64, // 计算字段: granted_amount - used_amount - revoked_amount
-
-    // 时间与状态
     pub expires_at: Option<DateTimeWithTimeZone>,
-    /// Expected effective time. NULL ⟺ immediately
-    /// available; non-null ⟺ enters the available set only when
-    /// `effective_at <= NOW()`. Anchored to the expected period start
-    /// (subscription `period_start`, free-periodic `next_grant_time`).
+    /// Expected effective time. NULL = immediately available; non-null = available
+    /// only when `effective_at <= NOW()` (anchored to expected period start).
     pub effective_at: Option<DateTimeWithTimeZone>,
     pub status: String, // "active" | "revoked" | "expired" | "fully_used"
-
-    /// Distribution attribution. Both NULL = direct write (admin/sdk grant,
-    /// demo/test-only internal quota); both set = rule-executed grant.
-    /// Paired-null invariant enforced by `points_credit_ledger_attribution_pair`.
+    /// Both NULL = direct write; both set = rule-executed grant (paired-null
+    /// invariant enforced by `points_credit_ledger_attribution_pair`).
     #[sea_orm(nullable)]
     pub distribution_event_id: Option<Uuid>,
     #[sea_orm(nullable)]

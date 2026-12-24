@@ -1,17 +1,4 @@
-/**
- * Dashboard Stats Demo Tests
- *
- * User Stories: US-RA-010, US-RA-011, US-RA-012
- *
- * Test Coverage:
- * - US-RA-010: Dashboard 用户活跃概览 (stats cards: total, new, active users)
- * - US-RA-011: Dashboard 认证趋势图 (auth trend chart visibility)
- * - US-RA-012: Dashboard 快捷导航跳转 (recent-activity card links navigation)
- *
- * Test Data Strategy:
- * - Uses Demo Seed admin realm with admin@cas.com
- * - Dashboard displays stats from seeded data; no additional data creation needed
- */
+// US-RA-010, US-RA-011, US-RA-012 - dashboard stats, auth trend chart, quick navigation.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 

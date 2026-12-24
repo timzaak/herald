@@ -55,10 +55,7 @@ export function CreemConfigFormPage({ realmId, mode, initialValues }: CreemConfi
         )
       )
         return
-      // The mutation's `onError` surfaces the failure toast and logs the error.
-      // Swallow the rejected promise so it doesn't propagate as an unhandled
-      // rejection (per vitest config, rejections are expected to be handled in
-      // components). Sibling forms share this latent leak; see FE-T06 handoff.
+      // onError already toasts; swallow the rejection so it isn't unhandled.
       await saveMutation.mutateAsync(value).catch(() => {})
     },
   })

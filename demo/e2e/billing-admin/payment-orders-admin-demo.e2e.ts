@@ -1,29 +1,3 @@
-/**
- * Payment Orders admin page demo (/manage/billing/orders).
- *
- * The page is the admin-side READ-ONLY reconciliation view over payment
- * attempts: an order aggregates exactly one attempt's refunds, granted
- * points/quotas, payment-source roles, subscriptions and invoices — never
- * inferring fulfillment from the current product configuration or from other
- * purchases by the same account. That reconciliation rule is pinned by backend
- * scenario tests (fulfillment_subscription_lifecycle_scenarios.rs); this demo
- * covers the UI main path only.
- *
- * Coverage:
- * - S1: the sidebar entry (Transactions group) renders the page with the
- *   exact-match filter form (reference / user / provider-ref / refund-id +
- *   provider + status + with-refunds)
- * - S2: an order created and fulfilled inside this run is findable by payment
- *   reference; the detail dialog (?orderId= deep link) shows the order summary
- *   and every reconciliation section
- * - S3: status / refunded filters narrow deterministically against the order
- *   created in S2 (Pending + this reference → empty; With refunds + this
- *   reference → empty)
- *
- * NOT covered here (anchored by backend scenario tests instead):
- * - 403 for viewers without billing.view, permission-trimmed grants/roles
- *   fields, cross-realm 404, pagination hasMore semantics
- */
 
 import { expect } from '@playwright/test'
 
@@ -65,8 +39,7 @@ test.describe('[Billing Admin] 支付订单只读对账页', () => {
     demoLogger,
   }) => {
     await test.step('Given: 从侧边栏 Transactions 组进入 Payment Orders', async () => {
-      // The Transactions group starts collapsed (only Authorization is open
-      // by default), so expand it before clicking the Payment Orders entry.
+      // The Transactions group starts collapsed (only Authorization is open by default), so expand it first.
       await page.locator(SELECTORS.paymentOrders.sidebarGroupTrigger).click()
       await page.locator(SELECTORS.paymentOrders.sidebarMenu).click()
       await expect(page).toHaveURL(new RegExp(ORDERS_URL))
@@ -93,12 +66,8 @@ test.describe('[Billing Admin] 支付订单只读对账页', () => {
     })
 
     await test.step('And: 列表区域渲染（seed 订单表格；空态视为异常并记录）', async () => {
-      // The seeded realm carries completed purchases, so the TABLE branch is
-      // the expected one — and when it renders, it must carry real rows (a
-      // header-only table is a regression). The empty state is legal only if
-      // prior cleanup removed the seed orders: record it loudly instead of
-      // silently letting the or() branch pass (场景2 asserts the deterministic
-      // self-created order row separately).
+      // The seeded realm should render the TABLE branch with real rows; the empty state is legal only after prior
+            // cleanup removed seed orders, so it is recorded loudly instead of letting the or() branch pass silently.
       const table = page.locator(SELECTORS.paymentOrders.table)
       const empty = page.locator(SELECTORS.paymentOrders.empty)
       await expect(table.or(empty)).toBeVisible()
@@ -138,9 +107,8 @@ test.describe('[Billing Admin] 支付订单只读对账页', () => {
     })
 
     await test.step('When: 管理员按支付单号精确搜索该订单', async () => {
-      // The aborted stripe checkout redirect leaves the tab on a settling
-      // chrome-error document; a login-page goto fired in that window can
-      // fail with "interrupted by another navigation".
+      // The aborted Stripe checkout redirect can leave the tab mid-navigation; a goto in that window fails with
+            // "interrupted by another navigation", hence the retry helper.
       await gotoAppPageWithInterruptRetry(page, `/${REALM_ID}/auth/login`)
       await loginWithCredentials(page, {
         realmId: REALM_ID,
@@ -166,11 +134,9 @@ test.describe('[Billing Admin] 支付订单只读对账页', () => {
 
       const dialog = page.locator(SELECTORS.paymentOrders.detailDialog)
       await expect(dialog).toBeVisible()
-      // The dialog header carries the payment reference (the order id).
       await expect(dialog).toContainText(attemptId)
 
-      // Reconciliation is scoped to exactly this attempt: every section
-      // renders (empty ones show the no-linked-records notice).
+      // Every section renders even when empty (no-linked-records notice).
       for (const key of ['refunds', 'grants', 'roles', 'subscriptions', 'invoices'] as const) {
         await expect(
           dialog.locator(SELECTORS.paymentOrders.section(key)),
@@ -185,9 +151,7 @@ test.describe('[Billing Admin] 支付订单只读对账页', () => {
     })
 
     await test.step('And: status=Pending + 该单号必须为空（该订单已 Succeeded）', async () => {
-      // The order from this run is Succeeded — the Pending lane must not
-      // surface it. This pins the reconciliation scope: filters match the
-      // attempt's own records, not an aggregate guess.
+      // This run's order is Succeeded — Pending must not surface it (filters match the attempt's own records).
       await page.locator(SELECTORS.paymentOrders.statusSelect).selectOption('Pending')
       await page.locator(SELECTORS.paymentOrders.searchButton).click()
       await expect(page).toHaveURL(/status=Pending/)

@@ -1,7 +1,3 @@
-// Points API for Third-Party Integration
-//
-// Allows third-party apps to query and consume points using API Key authentication.
-
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
@@ -226,14 +222,9 @@ async fn ensure_idempotency_fingerprint(
                 json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError)
             })?;
         if first_writer {
-            // Freshly seeded fingerprint. If the main idempotency record for
-            // this key already exists, the fingerprint horizon was violated —
-            // the cached record OUTLIVED the fingerprint that proves payload
-            // identity (completion lagged start by over the 1h slack, or the
-            // fingerprint key was evicted). Replaying the cached transaction
-            // now would answer with a payload whose identity cannot be
-            // verified — the "fabricated amount" shape. Fail closed
-            // (audit run-2: consume-idempotency-fingerprint-horizon-gap).
+            // Fingerprint horizon violated: the cached record outlived the
+            // fingerprint proving payload identity — replay would answer with
+            // an unverifiable payload ("fabricated amount"). Fail closed.
             let main_key = herald_core::domain::points::idempotency_service::idempotency_record_key(
                 idempotency_scope,
                 idempotency_key,
@@ -247,13 +238,9 @@ async fn ensure_idempotency_fingerprint(
                     idempotency_key = %idempotency_key,
                     "Cached idempotency record outlived its request fingerprint — refusing unguarded replay"
                 );
-                // The freshly-seeded fingerprint records THIS request's
-                // payload; leaving it in place would let an immediate
-                // byte-identical resubmission pass the comparison and replay
-                // the cached transaction beside a fabricated amount. Remove
-                // it so the key stays unwritten for any payload the cached
-                // record cannot vouch for. If the delete itself fails, answer
-                // 500 rather than pretend the key is clean.
+                // Remove the freshly-seeded fingerprint so the key stays
+                // unwritten for any payload the cached record cannot vouch
+                // for; a failed delete answers 500 rather than a "clean" key.
                 if let Err(e) = state.cache.del(&fp_key).await {
                     tracing::error!(
                         %e,
@@ -288,10 +275,7 @@ async fn ensure_idempotency_fingerprint(
                     ErrorCode::IdempotencyConflict,
                 ));
             }
-            // The fingerprint vanished between the SET NX and the GET (TTL
-            // boundary / eviction): a byte-identical replay must not be
-            // misjudged as a conflict — retry, letting the next SET NX
-            // re-anchor the fingerprint.
+            // Fingerprint vanished (TTL/eviction): retry so the next SET NX re-anchors it.
             None => continue,
         }
     }
@@ -353,8 +337,6 @@ pub async fn get_balance_ext(
     {
         return resp.into_response();
     }
-
-    // 2. Extract user_id from query parameter
     let user_id = match query.get("userId") {
         Some(user_id_str) => match user_id_str.parse::<Uuid>() {
             Ok(uuid) => uuid,
@@ -368,8 +350,6 @@ pub async fn get_balance_ext(
             return json_error(StatusCode::BAD_REQUEST, ErrorCode::MissingUserId);
         }
     };
-
-    // 3. Query balance. A client-app-bound key is scoped to the buckets its
     // app covers (same coverage set it can consume from); admin-api keys and
     // unbound keys see the realm-wide total.
     let bound_client_app_id = identity
@@ -412,8 +392,6 @@ pub async fn get_balance_ext(
             };
         }
     };
-
-    // 4. Build response
     let response = ExtPointsBalanceResponse {
         user_id: balance.user_id.to_string(),
         balance: balance.balance,
@@ -500,10 +478,8 @@ pub async fn consume_points_ext(
         "Points consumption requested"
     );
 
-    // 0. Check realm isolation - API key must be for the requested realm.
-    // This must run BEFORE any rate limiting: the limit keys are derived from
-    // the caller's validated realm, otherwise a foreign-realm caller could
-    // exhaust another realm's shared budget (cross-realm DoS).
+    // Realm isolation BEFORE rate limiting: limit keys derive from the caller's
+    // realm, so an unvalidated foreign realm could exhaust another realm's budget.
     if !identity.has_access_to_realm(&realm_id) {
         tracing::warn!(
             api_key_realm_id = %api_key_realm_id,
@@ -513,8 +489,7 @@ pub async fn consume_points_ext(
         return json_error(StatusCode::FORBIDDEN, ErrorCode::CrossRealmAccessForbidden);
     }
 
-    // 1. Apply rate limiting (parallel checks for better performance),
-    // keyed on the API key's own (already validated) realm.
+    // Rate limiting, keyed on the validated realm.
     let (realm_result, user_result) = tokio::join!(
         rate_limit(
             &state,
@@ -568,9 +543,8 @@ pub async fn consume_points_ext(
         return resp;
     }
 
-    // 2. Validate request fields before touching Redis idempotency storage so
-    // malformed payloads (invalid amount/userId or oversized description) never
-    // leave 24h records behind.
+    // Validate before touching idempotency storage: malformed payloads must
+    // never leave 24h records behind.
     if request.amount <= 0 || request.amount > 1_000_000 {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidAmount);
     }
@@ -589,23 +563,17 @@ pub async fn consume_points_ext(
     {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
-
-    // 3. Check idempotency if key is provided
     if let Some(ref idempotency_key) = request.idempotency_key {
-        // The caller-chosen key is embedded verbatim into three Redis key
-        // names and the stored request value with 24h+ TTLs and no failure-path
-        // cleanup — an unbounded key turns one authorized API key into a
-        // persistent Redis-storage write primitive on the shared instance
-        // (audit run-2: consume-idempotency-key-uncapped-redis-retention).
+        // The caller key is embedded verbatim into Redis key names with 24h+
+        // TTLs and no failure cleanup — an unbounded key is a persistent
+        // Redis-storage write primitive on the shared instance.
         const IDEMPOTENCY_KEY_MAX_BYTES: usize = 255;
         if idempotency_key.len() > IDEMPOTENCY_KEY_MAX_BYTES {
             return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
         }
         let idempotency_service = &state.idempotency_service;
-        // Scope idempotency keys to the calling principal, not just the realm:
-        // multiple API keys (potentially bound to different client apps) share
-        // a realm, and a realm-wide namespace would let one key replay or
-        // suppress another key's transaction by colliding on the key string.
+        // Scope keys to the calling principal: multiple keys share a realm,
+        // and a realm-wide namespace would let one key replay/suppress another's.
         let idempotency_scope = format!("{}:{}", realm_id, identity.id());
         let request_data = serde_json::to_string(&request).unwrap_or_else(|_| {
             tracing::warn!(
@@ -619,13 +587,10 @@ pub async fn consume_points_ext(
             hex::encode(Sha256::digest(request_data.as_bytes()))
         };
 
-        // Request-fingerprint guard: an idempotency key must answer only
-        // replays of the SAME request. Without this, a key reused with a
-        // different payload replays the FIRST consume's transactions while
-        // echoing the second request's amount — a fabricated financial
-        // response. The sha256 fingerprint is stored beside the idempotency
-        // record (first writer wins, same 24h horizon as the store's
-        // IDEMPOTENCY_TTL) and compared before the cached branch.
+        // Fingerprint guard: a key must answer only replays of the SAME request,
+        // else a reused key replays the first consume while echoing the second's
+        // amount — a fabricated financial response. sha256 stored beside the
+        // record (same 24h horizon), compared before the cached branch.
         if let Err(resp) = ensure_idempotency_fingerprint(
             &state,
             &idempotency_scope,
@@ -642,13 +607,9 @@ pub async fn consume_points_ext(
             .await
         {
             Ok(herald_core::domain::points::IdempotencyResult::Cached { transaction }) => {
-                // Idempotent replay. The cached `transaction` is
-                // the primary transaction (first by bucket_id ASC). To return the
-                // FULL original result set across the correlation_id group
-                // (multi-pool consume shares one correlation_id across N
-                // per-bucket transactions), reassemble the siblings from the
-                // primary WITHOUT re-deducting. Legacy single-pool rows
-                // (correlation_id = NULL) replay as the single primary.
+                // Replay: the cached transaction is the primary (first by
+                // bucket_id ASC); reassemble correlation_id siblings WITHOUT
+                // re-deducting. Legacy NULL-correlation rows replay as primary only.
                 let response = match state
                     .points_service
                     .replay_consume(&realm_id, transaction.id)
@@ -659,10 +620,7 @@ pub async fn consume_points_ext(
                         sorted.sort_by_key(|t| t.bucket_id);
                         let primary = sorted.first().unwrap_or(&transaction);
 
-                        // Surface the original consume's ledger-level
-                        // allocations. Multi-pool replays
-                        // share a correlation_id; legacy single-pool rows have
-                        // none and surface an empty slice.
+                        // Ledger allocations; legacy single-pool rows have none.
                         let allocations = match primary.correlation_id.as_deref() {
                             Some(cid) => {
                                 match state
@@ -715,10 +673,8 @@ pub async fn consume_points_ext(
                             error = %e,
                             "Failed to reassemble consume replay from primary transaction"
                         );
-                        // Fall back to the cached primary-only response rather
-                        // than failing the replay outright — the deduction has
-                        // already happened; surfacing a partial result is safer
-                        // than erroring on an already-completed operation.
+                        // Sibling reassembly failed: partial replay beats erroring
+                        // on an already-completed deduction.
                         build_consume_response_from_primary(&transaction, Vec::new())
                     }
                 };
@@ -751,7 +707,6 @@ pub async fn consume_points_ext(
         }
     }
 
-    // 4. Create input DTO
     let input = ConsumePointsInput {
         user_id: user_id.to_string(),
         client_app_id: client_app_id.to_string(),
@@ -759,9 +714,7 @@ pub async fn consume_points_ext(
         description: request.description.clone(),
     };
 
-    // 6. Consume points — returns one transaction per affected bucket.
-    // All share one correlation_id; each carries its own
-    // wallet_id/bucket_id/balance_after.
+    // One transaction per affected bucket, all sharing one correlation_id.
     let transactions = match state
         .points_service
         .consume_points(identity.clone(), &realm_id, input)
@@ -770,12 +723,9 @@ pub async fn consume_points_ext(
         Ok(transactions) => transactions,
         Err(e) => {
             tracing::error!("Failed to consume points: {}", e);
-            // Mark the idempotency record Failed so a same-key retry can
-            // re-execute: consume_points is a single atomic transaction, so
-            // an Err means no deduction landed. Without this mark the
-            // 60s processing marker expires beside the still-existing main
-            // key, and every retry inside the 24h horizon hits the
-            // unknown-marker fail-closed 409 instead of re-running.
+            // Mark Failed so a retry re-executes: consume_points is atomic, so
+            // an Err means no deduction landed. Without the mark, retries inside
+            // the 24h horizon hit the unknown-marker fail-closed 409.
             if let Some(ref idempotency_key) = request.idempotency_key {
                 let idempotency_scope = format!("{}:{}", realm_id, identity.id());
                 if let Err(mark_error) = state
@@ -794,9 +744,7 @@ pub async fn consume_points_ext(
         }
     };
 
-    // 7. Sort transactions by bucket_id ASC (deterministic output, mirrors the
-    // infra write order; transaction.amount is stored negative — deduction
-    // magnitude is its absolute value).
+    // Deterministic bucket_id ASC order; stored amount is negative.
     let mut sorted = transactions.clone();
     sorted.sort_by_key(|t| t.bucket_id);
 
@@ -808,10 +756,7 @@ pub async fn consume_points_ext(
         }
     };
 
-    // Surface the ledger-level allocations of this consume.
-    // Multi-bucket consumes share one correlation_id across their N transactions;
-    // legacy single-pool rows (NULL correlation_id) have no grouping key and
-    // surface an empty slice.
+    // Ledger allocations; NULL correlation_id (legacy) → empty slice.
     let allocations = match primary.correlation_id.as_deref() {
         Some(cid) => match state
             .points_service
@@ -861,9 +806,7 @@ pub async fn consume_points_ext(
         "Points consumed successfully (per-bucket transactions)"
     );
 
-    // Audit trail: distinguish the API key that performed the deduction
-    // (actor) from the user whose points were spent (subject). Enables
-    // post-incident attribution and key-scoped revocation.
+    // Audit: actor (API key) vs subject (user) enables key-scoped revocation.
     tracing::info!(
         target: "herald.audit.points_consume",
         actor_api_key_id = %identity.id(),
@@ -875,9 +818,7 @@ pub async fn consume_points_ext(
         "points consumed"
     );
 
-    // 8. Save idempotency result if key was provided — cache the primary
-    // transaction (first by bucket_id ASC), matching the infra primary_txn_id
-    // semantics.
+    // Cache the primary transaction (first by bucket_id ASC).
     if let Some(ref idempotency_key) = request.idempotency_key {
         let idempotency_service = &state.idempotency_service;
         // Must match the scope used by check_or_create above.
@@ -957,8 +898,7 @@ pub async fn grant_points_ext(
         "Points grant requested"
     );
 
-    // 0. Check realm isolation. Runs BEFORE rate limiting for the same
-    // cross-realm DoS reason as the consume path.
+    // Realm isolation before rate limiting (cross-realm DoS, see consume path).
     if !identity.has_access_to_realm(&realm_id) {
         tracing::warn!(
             api_key_realm_id = %api_key_realm_id,
@@ -967,8 +907,6 @@ pub async fn grant_points_ext(
         );
         return json_error(StatusCode::FORBIDDEN, ErrorCode::CrossRealmAccessForbidden);
     }
-
-    // 1. Apply rate limiting (realm 100/min, user 20/min), keyed on the API
     // key's own (already validated) realm.
     let (realm_result, user_result) = tokio::join!(
         rate_limit(
@@ -1010,13 +948,9 @@ pub async fn grant_points_ext(
     {
         return resp.into_response();
     }
-
-    // 2. Validate amount (1 to 1,000,000)
     if request.amount <= 0 || request.amount > 1_000_000 {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidAmount);
     }
-
-    // 3. Parse user_id as UUID
     let user_id = match request.user_id.parse::<Uuid>() {
         Ok(uuid) => uuid,
         Err(_) => {
@@ -1025,10 +959,7 @@ pub async fn grant_points_ext(
         }
     };
 
-    // 4. bucketId is REQUIRED: every grant must target an
-    // explicit Credit Bucket. Missing → 400 `grant_bucket_required`; present
-    // but malformed → 400 grant_bucket_required as well (consumers should fix
-    // the request either way).
+    // bucketId is REQUIRED (400 grant_bucket_required when missing or malformed).
     let bucket_id = match request.bucket_id.as_deref().map(str::trim) {
         None | Some("") => {
             tracing::warn!("Missing required bucketId for points grant");
@@ -1043,29 +974,21 @@ pub async fn grant_points_ext(
         },
     };
 
-    // 4b. Client-app scope: a key bound to one app may only grant into
-    // buckets covered by that app (consumption draws exclusively from
-    // covered buckets; grants must respect the same boundary, otherwise a
-    // bound key could mint points into other apps' pools).
+    // App-bound keys may only grant into their app's covered buckets
+    // (consumption already respects this boundary; grants must too).
     if let Err(resp) =
         ensure_bucket_in_client_app_scope(&state, &identity, &realm_id, bucket_id).await
     {
         return resp;
     }
-
-    // 5. Validate reason non-empty
     if request.reason.trim().is_empty() {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
-
-    // 6. Validate validity_days is None or > 0
     if let Some(days) = request.validity_days
         && days <= 0
     {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
-
-    // 7. Determine source_id from API key identity
     let source_id = identity
         .as_third_party()
         .map(|api_key| {
@@ -1382,8 +1305,6 @@ pub async fn get_transaction_ext(
     {
         return resp.into_response();
     }
-
-    // 2. Parse transaction_id
     let transaction_id = match transaction_id_str.parse::<Uuid>() {
         Ok(uuid) => uuid,
         Err(_) => {
@@ -1394,8 +1315,6 @@ pub async fn get_transaction_ext(
             );
         }
     };
-
-    // 3. Get transaction
     let transaction = match state
         .points_service
         .get_transaction(identity.clone(), &realm_id, transaction_id)
@@ -1425,9 +1344,7 @@ pub async fn get_transaction_ext(
                 return resp;
             }
         }
-        // Transactions without client-app attribution (admin/SDK grants,
-        // registration credits) are realm-level records: a key bound to one
-        // client app must not read them — only realm-admin (unbound) keys can.
+        // Unattributed transactions are realm-level: app-bound keys cannot read them.
         None => match is_admin_api_key(&state, &identity).await {
             Ok(true) => {}
             Ok(false) => return json_error(StatusCode::FORBIDDEN, ErrorCode::Forbidden),

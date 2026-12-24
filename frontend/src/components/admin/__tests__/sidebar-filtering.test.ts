@@ -16,7 +16,6 @@ interface MenuItem {
   children?: MenuItem[]
 }
 
-// Dummy icon component — only needed to satisfy the MenuItem interface
 const DummyIcon = () => null
 
 function makeItem(overrides: Partial<MenuItem> & { name: string }): MenuItem {
@@ -61,9 +60,7 @@ describe('filterByPermission', () => {
     expect(result).toHaveLength(0)
   })
 
-  // The permission check itself is generic (filter-by-permission.ts has no
-  // per-permission logic), so one shows/hides pair pins the branch for every
-  // menu item; only realm-gated 'realms' has its own tests below.
+  // The permission check is generic; one show/hide pair pins the branch for every item.
 
   it('hides parent when ALL children are filtered out by permissions', () => {
     const items: MenuItem[] = [
@@ -77,7 +74,6 @@ describe('filterByPermission', () => {
       ]),
     ]
 
-    // User has no relevant permissions
     const result = filterByPermission(items, [PERMISSION.DASHBOARD_VIEW])
 
     expect(result).toHaveLength(0)
@@ -95,7 +91,6 @@ describe('filterByPermission', () => {
       ]),
     ]
 
-    // User has roles.view but not permissions.view
     const result = filterByPermission(items, [PERMISSION.ROLES_VIEW])
 
     expect(result).toHaveLength(1)
@@ -116,7 +111,6 @@ describe('filterByPermission', () => {
 
     const result = filterByPermission(items, [])
 
-    // Only the null-permission leaf item survives; parent with no visible children is removed
     expect(result).toHaveLength(1)
     expect(result[0].name).toBe('Public Page')
   })

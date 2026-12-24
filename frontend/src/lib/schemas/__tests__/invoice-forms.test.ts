@@ -9,8 +9,6 @@ import {
   getApplyFormDefaults,
 } from '../invoice-forms'
 
-// ---------- Shared valid line item ----------
-
 const validLineItem = {
   name: 'Consulting',
   description: 'Dev work',
@@ -67,8 +65,6 @@ const validEditForm = {
   paymentTerms: 'Net 30',
   notes: 'Thank you',
 }
-
-// ==================== invoiceCreateFormSchema ====================
 
 describe('invoiceCreateFormSchema', () => {
   it('accepts valid full form', () => {
@@ -312,8 +308,6 @@ describe('invoiceCreateFormSchema', () => {
   })
 })
 
-// ==================== invoiceEditFormSchema ====================
-
 describe('invoiceEditFormSchema', () => {
   it('accepts valid full form', () => {
     const result = invoiceEditFormSchema.safeParse(validEditForm)
@@ -381,8 +375,6 @@ describe('invoiceEditFormSchema', () => {
   })
 })
 
-// ==================== invoiceSellerConfigSchema ====================
-
 describe('invoiceSellerConfigSchema', () => {
   it('accepts valid config', () => {
     const result = invoiceSellerConfigSchema.safeParse({
@@ -439,8 +431,6 @@ describe('invoiceSellerConfigSchema', () => {
     expect(result.success).toBe(false)
   })
 })
-
-// ==================== applyInvoiceSchema ====================
 
 describe('applyInvoiceSchema', () => {
   it('accepts valid form with paymentAttemptId', () => {
@@ -535,8 +525,6 @@ describe('applyInvoiceSchema', () => {
   })
 })
 
-// ==================== voidInvoiceSchema ====================
-
 describe('voidInvoiceSchema', () => {
   it('accepts valid form with voidReason', () => {
     const result = voidInvoiceSchema.safeParse({
@@ -571,8 +559,6 @@ describe('voidInvoiceSchema', () => {
     expect(result.success).toBe(true)
   })
 })
-
-// ==================== Helper Functions ====================
 
 describe('getInvoiceFormDefaults', () => {
   it('merges seller config when provided', () => {

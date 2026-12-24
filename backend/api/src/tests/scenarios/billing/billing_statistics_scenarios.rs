@@ -1,20 +1,5 @@
-// =============================================================================
-// Billing Statistics Scenario Tests
-// =============================================================================
-//
-// Verifies the two read-only statistics endpoints backing the admin billing
-// statistics page:
-//
-//   GET /api/bill/stats/payments      -> billing.view
-//   GET /api/points/stats/consumption -> points.view
-//
-// User Stories covered:
-// - US-BS-001: 查看支付统计总览（成功/失败笔数、成功率、按币种与渠道分组）
-// - US-BS-002: 查看积分消耗统计（总消耗、用户数、按账户分组、按日趋势）
-//
-// Reference: docs/user-stories/billing/billing-statistics.md
-//
-// =============================================================================
+// US-BS-001, US-BS-002 — GET /api/bill/stats/payments (billing.view)
+// and GET /api/points/stats/consumption (points.view).
 
 use crate::tests::helpers::async_payment_helpers::create_test_user;
 use crate::tests::helpers::auth_helpers::{
@@ -32,10 +17,6 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// =============================================================================
-// Seeding helpers
-// =============================================================================
-
 async fn seed_realm(ctx: &TestContext, realm_id: &str, name: &str) {
     sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
         .bind(realm_id)
@@ -45,8 +26,7 @@ async fn seed_realm(ctx: &TestContext, realm_id: &str, name: &str) {
         .expect("Failed to seed realm");
 }
 
-/// Create a role carrying exactly the given permissions and assign it to the
-/// user. Used to pin that billing.view and points.view never imply each other.
+/// Role with exactly the given permissions; billing.view and points.view never imply each other.
 async fn grant_permissions(
     ctx: &TestContext,
     realm_id: &str,
@@ -104,10 +84,6 @@ async fn grant_permissions(
         .await;
 }
 
-/// Insert a finalized/pending payment attempt attributed to `created_at`.
-///
-/// Statistics attribute attempts to their initiation day, so the seed date is
-/// the created_at, not completed_at.
 async fn seed_payment_attempt(
     ctx: &TestContext,
     realm_id: &str,
@@ -159,8 +135,6 @@ async fn seed_credit_bucket(
     .await
 }
 
-/// Insert a points transaction attributed to `created_at`, ensuring the
-/// (realm, user, bucket) wallet row exists for the FK.
 async fn seed_points_transaction(
     ctx: &TestContext,
     realm_id: &str,
@@ -198,20 +172,6 @@ async fn get_json(app: axum::Router, uri: String, token: &str) -> (StatusCode, s
     }
 }
 
-// =============================================================================
-// Scenario 1: payment stats aggregate by currency, provider and day
-// =============================================================================
-
-/// Covers: multi-currency / multi-provider aggregation, per-currency amounts
-/// without any cross-currency total, provider nesting, zero-filled trend, and
-/// the pending-attempt exclusion.
-///
-/// Given a realm with finalized attempts across two days, two providers and
-/// two currencies plus one pending attempt,
-/// When calling GET /api/bill/stats/payments,
-/// Then counts, per-currency amounts, provider groups and the daily trend
-/// reflect only the finalized attempts and the response carries no
-/// cross-currency amount field.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_payment_stats_aggregates_by_currency_provider_and_day(
@@ -283,7 +243,7 @@ async fn test_scenario_payment_stats_aggregates_by_currency_provider_and_day(
         two_days_ago,
     )
     .await;
-    // Today: 1 succeeded + 1 pending that must not be counted anywhere.
+    // Today: 1 succeeded + 1 pending excluded everywhere.
     seed_payment_attempt(
         ctx,
         &realm_id,
@@ -308,10 +268,7 @@ async fn test_scenario_payment_stats_aggregates_by_currency_provider_and_day(
     );
     assert_eq!(body["failedCount"].as_i64(), Some(2));
 
-    // Per-currency amounts with no cross-currency total anywhere: USD 4000
-    // (1000+2500+500) and CNY 800 are separate entries (the SQL orders
-    // currencies alphabetically), and the response has no other amount-like
-    // top-level field.
+    // Per-currency amounts only — no cross-currency total anywhere in the response.
     let amounts = body["amountsByCurrency"]
         .as_array()
         .expect("amountsByCurrency array");
@@ -362,7 +319,7 @@ async fn test_scenario_payment_stats_aggregates_by_currency_provider_and_day(
     assert_eq!(wechat["failedCount"].as_i64(), Some(1));
     assert_eq!(wechat["amountsByCurrency"][0]["amount"].as_i64(), Some(800));
 
-    // Trend: full 7-day window, seeded day aggregated, gap days zero-filled.
+    // Trend: full window, seeded day aggregated, gap days zero-filled.
     let trend = body["paymentTrend"].as_array().expect("paymentTrend array");
     assert_eq!(
         trend.len(),
@@ -399,17 +356,6 @@ async fn test_scenario_payment_stats_aggregates_by_currency_provider_and_day(
     assert_eq!(entry_yesterday["failedCount"].as_i64(), Some(0));
 }
 
-// =============================================================================
-// Scenario 2: invalid window values are rejected on both endpoints
-// =============================================================================
-
-/// Covers: days validation — only 7 and 30 are legal, anything else 400s and
-/// the omitted parameter defaults to a 7-day window, on both endpoints.
-///
-/// Given an admin holding both permissions,
-/// When calling either stats endpoint with days=45 or days=0,
-/// Then the response is 400; without days the response is 200 with
-/// windowDays=7.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_stats_rejects_invalid_window(ctx: &mut TestContext) {
@@ -452,16 +398,6 @@ async fn test_scenario_stats_rejects_invalid_window(ctx: &mut TestContext) {
     }
 }
 
-// =============================================================================
-// Scenario 3: window boundary day-20 counts only in the 30-day window
-// =============================================================================
-
-/// Covers: the two-window semantics — a record 20 days back is inside the
-/// 30-day window and outside the 7-day window, for both endpoints.
-///
-/// Given a succeeded payment and a consume transaction 20 days ago,
-/// When calling either stats endpoint with days=30 vs days=7,
-/// Then the day-20 records count only in the 30-day window.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_stats_window_boundary(ctx: &mut TestContext) {
@@ -548,19 +484,6 @@ async fn test_scenario_stats_window_boundary(ctx: &mut TestContext) {
     assert_eq!(body["consumptionTrend"].as_array().expect("trend").len(), 7);
 }
 
-// =============================================================================
-// Scenario 4: consumption counts consume rows only
-// =============================================================================
-
-/// Covers: consume-only caliber — recharge and refund_revoke rows are excluded
-/// and a refund revocation never offsets consumption — plus per-bucket
-/// grouping and distinct consuming-user counting.
-///
-/// Given consume, recharge and refund_revoke transactions in the same window
-/// across two users and two buckets,
-/// When calling GET /api/points/stats/consumption,
-/// Then totals, trend and buckets reflect only the consume rows and
-/// consumingUsers counts distinct users.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_points_stats_count_consume_only(ctx: &mut TestContext) {
@@ -579,9 +502,7 @@ async fn test_scenario_points_stats_count_consume_only(ctx: &mut TestContext) {
     seed_points_transaction(ctx, &realm_id, user_a, bucket_a, "consume", -100, now).await;
     seed_points_transaction(ctx, &realm_id, user_a, bucket_a, "consume", -50, now).await;
     seed_points_transaction(ctx, &realm_id, user_b, bucket_b, "consume", -70, now).await;
-    // Non-consume rows in the same window: a recharge and a 30-point refund
-    // revocation. Neither may enter totals, and the revocation must not
-    // subtract from the consumed figures.
+    // Recharge + refund revocation must not enter or offset the consumed figures.
     seed_points_transaction(ctx, &realm_id, user_a, bucket_a, "recharge", 200, now).await;
     seed_points_transaction(ctx, &realm_id, user_a, bucket_a, "refund_revoke", -30, now).await;
 
@@ -622,19 +543,6 @@ async fn test_scenario_points_stats_count_consume_only(ctx: &mut TestContext) {
     assert_eq!(today_entry["consumedPoints"].as_i64(), Some(220));
 }
 
-// =============================================================================
-// Scenario 5: billing.view and points.view never imply each other
-// =============================================================================
-
-/// Covers: the two statistics endpoints are gated by independent permissions —
-/// a billing.view-only admin cannot read consumption stats and a points.view
-/// -only admin cannot read payment stats.
-///
-/// Given one admin holding only billing.view and another holding only
-/// points.view,
-/// When each calls both statistics endpoints,
-/// Then each gets 200 only on the endpoint their permission covers and 403 on
-/// the other.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_stats_permissions_are_separate(ctx: &mut TestContext) {
@@ -705,19 +613,6 @@ async fn test_scenario_stats_permissions_are_separate(ctx: &mut TestContext) {
     );
 }
 
-// =============================================================================
-// Scenario 6: statistics never leak across realms
-// =============================================================================
-
-/// Covers: strict realm isolation — another realm's payments and consumption
-/// never appear in this realm's statistics, and a foreign-realm admin cannot
-/// query another realm's stats at all.
-///
-/// Given realm-2 with a succeeded payment and a consume transaction and
-/// realm-1 with none,
-/// When realm-1's admin queries both endpoints,
-/// Then all figures are zero/empty; and when realm-1's admin targets realm-2's
-/// path, the response is 403.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_stats_realm_isolation(ctx: &mut TestContext) {
@@ -782,23 +677,9 @@ async fn test_scenario_stats_realm_isolation(ctx: &mut TestContext) {
         "realm-2 consumption must not leak into realm-1 stats"
     );
 
-    // Realm boundary is enforced by construction: the stats realm comes
-    // from the session token, so realm-2's seeded data can never be queried
-    // through realm-1's token (asserted above by the zero-leak expectations).
+    // The stats realm comes from the session token, so realm-2 data is unreachable via realm-1.
 }
 
-// =============================================================================
-// Scenario 7: empty realm returns zeroed stats, not an error
-// =============================================================================
-
-/// Covers: the empty-realm contract — a realm without payments or consumption
-/// gets 200 with zero counts, empty grouping arrays and a fully zero-filled
-/// trend covering the whole window.
-///
-/// Given a freshly created realm whose admin holds both permissions,
-/// When calling both statistics endpoints,
-/// Then each responds 200 with zeroed counts, empty groups and a complete
-/// zero trend of window-length days.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_stats_empty_realm_returns_zeros(ctx: &mut TestContext) {

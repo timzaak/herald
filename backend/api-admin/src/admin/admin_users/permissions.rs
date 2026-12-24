@@ -50,8 +50,7 @@ pub async fn get_user_permissions(
     let realm_id = admin.realm_id().to_string();
     admin.require_permission(&state, "users", "view").await?;
 
-    // Get user's direct permissions from role_policies table
-    // Note: Direct user permissions are stored with user_id as role_id
+    // Direct user permissions are stored in role_policies with user_id as role_id.
     let permissions = sqlx::query(
         "SELECT resource, action FROM role_policies WHERE realm_id = $1 AND role_id = $2::uuid",
     )
@@ -122,9 +121,7 @@ pub async fn assign_user_permission(
         "Assigning direct permission to user"
     );
 
-    // Security: Cannot create "All" or wildcard policies — shared guard with
-    // the other policy-creation surfaces so the same names (including
-    // action-segment `All`/`*`) are rejected everywhere.
+    // Shared wildcard guard with the other policy-creation surfaces.
     if crate::admin::middleware::is_reserved_wildcard(&payload.resource, &payload.action) {
         tracing::warn!(
             current_user_id = %current_user_id,
@@ -136,17 +133,13 @@ pub async fn assign_user_permission(
         return Err(ApiError::forbidden("Cannot create privileged policies"));
     }
 
-    // Check policies.manage permission
     admin
         .require_permission(&state, "policies", "manage")
         .await?;
 
-    // Security: a delegated policies.manage holder must not grant a
-    // permission they do not hold themselves — otherwise a sub-admin could
-    // self-assign e.g. ("users","manage") and take over the realm. Custom
-    // (non-builtin-platform) permissions skip self-hold when the caller
-    // holds permissions.manage (permissions.md §4.1) — the same shared
-    // guard as the role-definition and role-policy surfaces.
+    // A delegated policies.manage holder must not grant permissions they don't hold
+    // (else a sub-admin self-assigns and takes over the realm); custom permissions
+    // skip self-hold under permissions.manage (permissions.md §4.1).
     crate::admin::middleware::require_grantor_self_hold(
         &state,
         &admin,
@@ -155,10 +148,8 @@ pub async fn assign_user_permission(
     )
     .await?;
 
-    // Security: the target user must exist in this realm, so policy rows are
-    // never written for arbitrary ids (including users of other realms).
-    // Deleted(3) targets are refused: the anonymized tombstone must not gain
-    // authorization surface (users.md §4.2 terminal state).
+    // Target must exist in this realm; Deleted(3) refused — the anonymized
+    // tombstone must not gain authorization surface (users.md §4.2).
     crate::admin::middleware::ensure_target_writable(
         &state.pool,
         &realm_id,
@@ -168,7 +159,6 @@ pub async fn assign_user_permission(
     )
     .await?;
 
-    // Check if permission already exists
     let existing = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM role_policies
          WHERE realm_id = $1 AND role_id = $2::uuid AND resource = $3 AND action = $4",
@@ -200,8 +190,7 @@ pub async fn assign_user_permission(
         return Ok(ApiResult::ok(()));
     }
 
-    // Add the permission policy to role_policies table
-    // Direct user permissions are stored with user_id as role_id
+    // Stored with user_id as role_id, same as the read path above.
     let policy_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO role_policies (id, role_id, realm_id, resource, action)
@@ -225,7 +214,6 @@ pub async fn assign_user_permission(
         ApiError::internal("Failed to add permission policy")
     })?;
 
-    // Invalidate cache for the user
     let _ = permission_checker
         .invalidate_user_role_cache(&realm_id, &target_user_id.to_string())
         .await;
@@ -279,15 +267,11 @@ pub async fn remove_user_permission(
 
     let permission_checker = &state.permission_checker;
 
-    // Check policies.manage permission
     admin
         .require_permission(&state, "policies", "manage")
         .await?;
 
-    // Security: the target user must exist in this realm, matching the
-    // assignment path (policy rows are only ever removed for realm users).
-    // Deleted(3) targets are refused like on the assignment path: the
-    // anonymized tombstone's authorization surface is a compliance record.
+    // Same target guard as the assignment path; Deleted(3) refused (see above).
     crate::admin::middleware::ensure_target_writable(
         &state.pool,
         &realm_id,
@@ -297,7 +281,6 @@ pub async fn remove_user_permission(
     )
     .await?;
 
-    // Delete the permission policy from role_policies table
     let result = sqlx::query(
         "DELETE FROM role_policies
          WHERE role_id = $1::uuid AND realm_id = $2 AND resource = $3 AND action = $4",
@@ -328,7 +311,6 @@ pub async fn remove_user_permission(
         );
     }
 
-    // Invalidate cache for the user
     let _ = permission_checker
         .invalidate_user_role_cache(&realm_id, &target_user_id.to_string())
         .await;
@@ -376,8 +358,6 @@ pub async fn get_effective_permissions(
     admin.require_permission(&state, "users", "view").await?;
 
     let user_permission_service = &state.user_permission_service;
-
-    // Call service layer to get effective permissions
     let permissions = user_permission_service
         .get_effective_permissions(admin.identity().clone(), &realm_id, target_user_id)
         .await
@@ -415,8 +395,7 @@ pub async fn get_effective_permissions(
             }
         })?;
 
-    // Group PermissionDetail entries by (resource, action) so each effective
-    // permission appears once with all granting sources (roles + direct).
+    // One entry per (resource, action) with all granting sources.
     let mut grouped: BTreeMap<(String, String), Vec<EffectivePermissionSource>> = BTreeMap::new();
     for p in permissions {
         let entry = match p.source {

@@ -10,11 +10,9 @@ use tracing::{debug, error, info, warn};
 
 use super::cache::PermissionCache;
 
-/// Cache key builder for consistent key formatting
 struct CacheKey;
 
 impl CacheKey {
-    /// Build a principal permission check result cache key
     fn principal_permission(
         realm_id: &str,
         principal_type: &str,
@@ -28,7 +26,6 @@ impl CacheKey {
         )
     }
 
-    /// Build a principal role bindings cache key
     fn principal_role_bindings(realm_id: &str, principal_type: &str, principal_id: &str) -> String {
         format!(
             "principal_role_bindings:{}:{}:{}",
@@ -36,22 +33,18 @@ impl CacheKey {
         )
     }
 
-    /// Build a role policies cache key
     fn role_policies(realm_id: &str, role_id: &str) -> String {
         format!("role_policies:{}:{}", realm_id, role_id)
     }
 
-    /// Build a user roles invalidation pattern
     fn user_roles_pattern(realm_id: &str) -> String {
         format!("user_roles:{}:*", realm_id)
     }
 
-    /// Build a principal role bindings invalidation pattern
     fn principal_role_bindings_pattern(realm_id: &str) -> String {
         format!("principal_role_bindings:{}:*", realm_id)
     }
 
-    /// Build a permission cache invalidation pattern
     fn permission_pattern(realm_id: &str, user_id: Option<&str>) -> String {
         match user_id {
             Some(uid) => format!("perm:{}:{}:*", realm_id, uid),
@@ -59,7 +52,6 @@ impl CacheKey {
         }
     }
 
-    /// Build a principal permission cache invalidation pattern
     fn principal_permission_pattern(
         realm_id: &str,
         principal_type: Option<&str>,
@@ -73,23 +65,18 @@ impl CacheKey {
         }
     }
 
-    /// Build a role policies invalidation pattern
     fn role_policies_pattern(realm_id: &str) -> String {
         format!("role_policies:{}:*", realm_id)
     }
 }
 
-/// Cache TTL constants (in seconds)
+/// Cache TTLs, seconds.
 mod cache_ttl {
-    /// Short cache for denials (1 minute)
     pub const DENIAL: u64 = 60;
-    /// Cache for user roles (5 minutes)
     pub const USER_ROLES: u64 = 300;
-    /// Cache for role policies (10 minutes)
     pub const ROLE_POLICIES: u64 = 600;
 }
 
-/// Permission Checker - Infrastructure implementation
 #[derive(Debug)]
 pub struct CachedPermissionChecker {
     db: Arc<DatabaseConnection>,
@@ -104,8 +91,6 @@ impl CachedPermissionChecker {
 }
 
 impl PermissionService for CachedPermissionChecker {
-    /// Check if a user has permission to access a resource.
-    ///
     /// Delegates to `check_principal_permission` with `principal_type = "user"`.
     async fn check_permission(
         &self,
@@ -118,8 +103,6 @@ impl PermissionService for CachedPermissionChecker {
             .await
     }
 
-    /// Get all roles for a user.
-    ///
     /// Delegates to `get_principal_roles` with `principal_type = "user"`.
     async fn get_user_roles(
         &self,
@@ -130,11 +113,7 @@ impl PermissionService for CachedPermissionChecker {
             .await
     }
 
-    /// Get all policies for a role (with caching)
-    ///
-    /// # Caching
-    /// * TTL: 10 minutes (600 seconds)
-    /// * Invalidated on: role policy changes
+    /// Cached 10 minutes; invalidated on role policy changes.
     async fn get_role_policies(
         &self,
         realm_id: &str,
@@ -142,17 +121,14 @@ impl PermissionService for CachedPermissionChecker {
     ) -> Result<Vec<Policy>, CoreError> {
         let cache_key = CacheKey::role_policies(realm_id, role_id);
 
-        // Return cached policies if available
         if let Some(cached) = self.get_cached::<Vec<Policy>>(&cache_key).await {
             debug!("Role policies from cache");
             return Ok(cached);
         }
 
-        // Parse role_id as UUID
         let role_uuid = uuid::Uuid::parse_str(role_id)
             .map_err(|_| CoreError::BadRequest(format!("Invalid role_id UUID: {}", role_id)))?;
 
-        // Query from database
         let db_results = role_policies::Entity::find()
             .filter(role_policies::Column::RealmId.eq(realm_id))
             .filter(role_policies::Column::RoleId.eq(role_uuid))
@@ -171,7 +147,6 @@ impl PermissionService for CachedPermissionChecker {
             })
             .collect();
 
-        // Cache for 10 minutes
         self.cache(&cache_key, &policies, cache_ttl::ROLE_POLICIES)
             .await;
         debug!(count = policies.len(), "Role policies from database");
@@ -179,10 +154,7 @@ impl PermissionService for CachedPermissionChecker {
         Ok(policies)
     }
 
-    /// Invalidate user role cache
-    ///
-    /// Call this when a user's roles are assigned/removed.
-    /// Also invalidates the principal-oriented caches for the same user.
+    /// Call when a user's roles change; also invalidates the principal-oriented caches.
     async fn invalidate_user_role_cache(
         &self,
         realm_id: &str,
@@ -210,9 +182,7 @@ impl PermissionService for CachedPermissionChecker {
         Ok(())
     }
 
-    /// Invalidate role policy cache
-    ///
-    /// Call this when a role's policies are added/removed
+    /// Call when a role's policies are added/removed.
     async fn invalidate_role_policy_cache(
         &self,
         realm_id: &str,
@@ -234,14 +204,8 @@ impl PermissionService for CachedPermissionChecker {
         Ok(())
     }
 
-    /// Invalidate all cache for a realm
-    ///
-    /// Call this when a realm's RBAC configuration is initialized or updated
-    /// This invalidates:
-    /// - All user role caches for the realm
-    /// - All principal role binding caches for the realm
-    /// - All role policy caches for the realm
-    /// - All permission check result caches for the realm
+    /// Invalidates every cache family for the realm (user roles, principal
+    /// bindings, role policies, permission results).
     async fn invalidate_realm_cache(&self, realm_id: &str) -> Result<(), CoreError> {
         let patterns = vec![
             CacheKey::user_roles_pattern(realm_id),
@@ -262,24 +226,9 @@ impl PermissionService for CachedPermissionChecker {
 
     /// Get user's effective permissions
     ///
-    /// Returns all permissions a user has, including:
-    /// - Permissions inherited from roles
-    /// - Direct permissions assigned to the user
-    /// - Hierarchy-implied permissions (`manage` conveys `view`/`create` on
-    ///   the same resource), so exact-string consumers see the same access
-    ///   the check path enforces
-    ///
-    /// Returns permission strings in dot form "resource.action"
-    /// (e.g., "users.view", "roles.manage"), matching the canonical permission
-    /// names stored in the database and consumed by the frontend.
-    ///
-    /// # Arguments
-    /// * `realm_id` - Realm ID for multi-tenant isolation
-    /// * `user_id` - User ID to get permissions for
-    ///
-    /// # Returns
-    /// * `Ok(Vec<String>)` - List of unique permissions
-    /// * `Err(CoreError)` if an error occurs
+    /// Effective permissions (roles + direct + manage→view/create hierarchy) in
+    /// dot form "resource.action", matching the canonical names stored in the
+    /// database and consumed by the frontend.
     async fn get_user_permissions(
         &self,
         realm_id: &str,
@@ -296,7 +245,6 @@ impl PermissionService for CachedPermissionChecker {
 
         let mut permissions = Vec::new();
 
-        // 1. Get user's roles from user_roles table
         let role_ids: Vec<uuid::Uuid> = user_roles::Entity::find()
             .filter(user_roles::Column::RealmId.eq(realm_id))
             .filter(user_roles::Column::UserId.eq(user_uuid))
@@ -310,7 +258,6 @@ impl PermissionService for CachedPermissionChecker {
             .map(|r| r.role_id)
             .collect();
 
-        // 2. Get permissions inherited from roles
         if !role_ids.is_empty() {
             let role_permissions = role_policies::Entity::find()
                 .filter(role_policies::Column::RealmId.eq(realm_id))
@@ -327,7 +274,7 @@ impl PermissionService for CachedPermissionChecker {
             }
         }
 
-        // 3. Get direct user permissions (stored with user_id as role_id)
+        // Direct permissions: role_policies rows keyed by the user's own uuid.
         let direct_permissions = role_policies::Entity::find()
             .filter(role_policies::Column::RealmId.eq(realm_id))
             .filter(role_policies::Column::RoleId.eq(user_uuid))
@@ -342,12 +289,9 @@ impl PermissionService for CachedPermissionChecker {
             permissions.push(format!("{}.{}", policy.resource, policy.action));
         }
 
-        // 4. Expand the manage→view/create hierarchy and deduplicate,
-        //    preserving first-seen order. Callers do exact-string matching
-        //    (frontend menu gating, admin-console eligibility), so the
-        //    returned set must be the *effective* permissions — identical to
-        //    what `action_matches_hierarchy` enforces on the check path
-        //    (permissions PRD §4.1).
+        // Expand manage→view/create and deduplicate: callers do exact-string
+        // matching, so the returned set must equal what the check path enforces
+        // (permissions PRD §4.1).
         let unique_permissions = expand_permission_hierarchy(permissions);
 
         debug!(
@@ -358,24 +302,12 @@ impl PermissionService for CachedPermissionChecker {
         Ok(unique_permissions)
     }
 
-    /// Check if a principal has permission to access a resource
-    ///
-    /// Generalized permission check for any principal type (user, api_key, client).
-    ///
-    /// Uses a two-tier caching strategy:
-    /// - **Denial cache**: negative results (permission denied) are cached with a
-    ///   short TTL to reduce DB load on repeated denied checks.
-    /// - **Grant**: positive results are NOT cached as a top-level permission result.
-    ///   Instead, they are derived from the cached role bindings and role policies,
-    ///   which are invalidated atomically on role changes.  This eliminates the
-    ///   TOCTOU race where a concurrent request re-caches a stale "granted" result
-    ///   after cache invalidation.
+    /// Denials are cached with a short TTL; grants are NOT cached — they derive
+    /// from role bindings + role policies invalidated atomically, avoiding the
+    /// TOCTOU race where a stale "granted" result is re-cached after invalidation.
     #[tracing::instrument(
-        // Governance: realm_id / principal_id are tenant +
-        // user identifiers (principal_id is commonly a user_id) — skipped.
-        // resource/action are low-cardinality enums but skipped to stay
-        // conservative and keep the span minimal; only db.system + cache.hit
-        // (bool, low cardinality) are recorded.
+        // Governance: tenant/user identifiers are skipped from spans; only
+        // db.system + cache.hit (bool) are recorded.
         skip(self, realm_id, principal_type, principal_id, resource, action),
         fields(db.system = "redis")
     )]
@@ -416,16 +348,13 @@ impl PermissionService for CachedPermissionChecker {
             debug!("Ignoring stale cached grant, re-evaluating from role bindings");
         }
 
-        // 2. Query principal's roles (uses role bindings cache internally)
         let mut roles = self
             .get_principal_roles(realm_id, principal_type, principal_id)
             .await?;
 
-        // Direct user permissions are stored as role_policies rows keyed by
-        // the user's own uuid (role_id = user_id — the same convention
-        // get_user_permissions reads). Include that key in the policy lookup
-        // so a granted direct permission actually authorizes, instead of only
-        // appearing in the effective-permissions display.
+        // Direct permissions live as role_policies rows keyed by the user's own
+        // uuid (role_id = user_id, same convention get_user_permissions reads);
+        // include that key so direct grants actually authorize.
         if principal_type == principal_types::USER && !roles.iter().any(|r| r == principal_id) {
             roles.push(principal_id.to_string());
         }
@@ -439,13 +368,11 @@ impl PermissionService for CachedPermissionChecker {
 
         debug!(count = roles.len(), "Found roles for principal");
 
-        // 3. Check role policies for permission match (uses role policies cache internally)
         let has_permission = self
             .check_roles_policies(&roles, realm_id, principal_id, resource, action)
             .await?;
 
-        // 4. Only cache denials; grants are derived from role bindings + policies
-        //    which have their own cache layers with proper invalidation.
+        // Only cache denials (see check_principal_permission doc).
         if !has_permission {
             self.cache_result(&cache_key, false, cache_ttl::DENIAL)
                 .await;
@@ -491,11 +418,8 @@ impl PermissionService for CachedPermissionChecker {
 }
 
 impl CachedPermissionChecker {
-    /// Batch-delete cache entries matching multiple patterns under a single write lock.
-    ///
-    /// Acquires the write lock once, collects all matching keys, and deletes them
-    /// in a single `DEL` call.  This avoids repeated lock acquisition when several
-    /// patterns need invalidation (e.g. on role-policy change).
+    /// One write lock + single `DEL` for all patterns, avoiding repeated lock
+    /// acquisition on multi-pattern invalidation.
     async fn invalidate_patterns(&self, patterns: &[String]) {
         let cache = self.cache.write().await;
         let mut all_keys = Vec::new();
@@ -514,9 +438,7 @@ impl CachedPermissionChecker {
         }
     }
 
-    /// Check if any role grants the requested permission
-    ///
-    /// Iterates through all roles and their policies to find a matching permission.
+    /// Iterates all roles and their policies for a matching permission.
     async fn check_roles_policies(
         &self,
         roles: &[String],
@@ -547,9 +469,7 @@ impl CachedPermissionChecker {
         Ok(false)
     }
 
-    /// Get all roles for a principal (with caching)
-    ///
-    /// Queries by (realm_id, principal_type, principal_id).
+    /// Queries by (realm_id, principal_type, principal_id), cached.
     async fn get_principal_roles(
         &self,
         realm_id: &str,
@@ -558,26 +478,21 @@ impl CachedPermissionChecker {
     ) -> Result<Vec<String>, CoreError> {
         let cache_key = CacheKey::principal_role_bindings(realm_id, principal_type, principal_id);
 
-        // Return cached roles if available
         if let Some(cached) = self.get_cached::<Vec<String>>(&cache_key).await {
             debug!("Principal roles from cache");
             return Ok(cached);
         }
 
-        // Query from database
         let roles = self
             .query_principal_roles_from_db(realm_id, principal_type, principal_id)
             .await?;
 
-        // Cache for 5 minutes
         self.cache(&cache_key, &roles, cache_ttl::USER_ROLES).await;
         debug!(count = roles.len(), "Principal roles from database");
 
         Ok(roles)
     }
 
-    /// Query principal roles from database
-    ///
     /// Queries by (realm_id, principal_type, principal_id).
     async fn query_principal_roles_from_db(
         &self,
@@ -629,7 +544,7 @@ impl CachedPermissionChecker {
         matches
     }
 
-    /// Get cached value with error handling (fallback to None on error)
+    /// Falls back to `None` on cache error.
     async fn get_cached<T>(&self, key: &str) -> Option<T>
     where
         T: for<'de> serde::Deserialize<'de>,
@@ -646,12 +561,10 @@ impl CachedPermissionChecker {
             .flatten()
     }
 
-    /// Get cached permission check result
     async fn get_cached_result(&self, key: &str) -> Option<bool> {
         self.get_cached::<bool>(key).await
     }
 
-    /// Cache a value with error handling
     async fn cache<T>(&self, key: &str, value: &T, ttl: u64)
     where
         T: serde::Serialize,
@@ -661,19 +574,13 @@ impl CachedPermissionChecker {
         }
     }
 
-    /// Cache permission check result
     async fn cache_result(&self, key: &str, value: bool, ttl: u64) {
         self.cache(key, &value, ttl).await;
     }
 }
 
-/// Expand a raw permission list into the effective set.
-///
-/// For every `resource.action`, appends `resource.<implied>` for each implied
-/// action the hierarchy grants. Deduplicates while preserving first-seen
-/// order. `get_user_permissions` feeds exact-string consumers (frontend menu
-/// gating, admin-console eligibility), so the expansion here keeps the listed
-/// set identical to what `action_matches_hierarchy` enforces on checks.
+/// Expands `resource.action` into the effective set per MANAGE_IMPLIES,
+/// deduplicated in first-seen order — identical to what the check path enforces.
 fn expand_permission_hierarchy(permissions: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::with_capacity(permissions.len());
     let mut expanded: Vec<String> = Vec::with_capacity(permissions.len());
@@ -697,13 +604,8 @@ fn expand_permission_hierarchy(permissions: Vec<String>) -> Vec<String> {
     expanded
 }
 
-// Hierarchy-expansion unit tests.
-//
-// WHY: `get_user_permissions` feeds exact-string consumers (frontend menu
-// gating, admin-console eligibility). If the expansion ever diverges from
-// `action_matches_hierarchy` — e.g. stops deriving view/create from manage,
-// or starts deriving from view/create — a manage-only custom role would pass
-// backend checks while the frontend hides every entry, or vice versa.
+// If the expansion diverges from `action_matches_hierarchy`, a manage-only role
+// would pass backend checks while the frontend hides every entry (or vice versa).
 #[cfg(test)]
 mod hierarchy_expansion_tests {
     use super::expand_permission_hierarchy;

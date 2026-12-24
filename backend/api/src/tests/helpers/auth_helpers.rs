@@ -24,9 +24,7 @@ use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::user::UserRepository;
 use totp_lite::Sha256;
 
-/// Generate the current TOTP code for a base32-encoded secret — 30s period,
-/// 6 digits, SHA-256, matching the production verification parameters, so
-/// second-factor scenario tests complete deterministically.
+/// 30s period, 6 digits, SHA-256 — matches the production verification parameters.
 pub fn generate_totp_code(secret: &str) -> String {
     let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
         .expect("test TOTP secret must decode");
@@ -37,13 +35,8 @@ pub fn generate_totp_code(secret: &str) -> String {
     totp_lite::totp_custom::<Sha256>(30, 6, &secret_bytes, current_time)
 }
 
-/// Drive the full enable-TOTP ceremony over HTTP for an already-authenticated
-/// session — reauth (bind_authenticator) → setup → verify — exactly as a real
-/// user does, returning `(secret, backup_codes)`. Shared by the passkey,
-/// OAuth-PKCE and TOTP scenario suites so the ceremony is defined once.
-///
-/// `backup_codes` is best-effort: callers that need a backup-code login
-/// fallback assert non-emptiness themselves.
+/// Full enable-TOTP ceremony (reauth → setup → verify), defined once and
+/// shared by the passkey / OAuth-PKCE / TOTP suites.
 pub async fn enable_totp_for_session(
     ctx: &TestContext,
     session_token: &str,
@@ -56,8 +49,8 @@ pub async fn enable_totp_for_session(
 
     let app = ctx.create_unified_test_router();
 
-    // TOTP setup is a high-assurance operation: exchange the password for a
-    // single-use reauth ticket first.
+    // High-assurance operation: exchange the password for a single-use
+    // reauth ticket first.
     let reauth_token =
         obtain_reauth_token(ctx, session_token, "bind_authenticator", password).await;
 
@@ -136,7 +129,6 @@ pub async fn create_admin_session_with_user(
 ) -> (String, String) {
     use uuid::Uuid;
 
-    // 检查用户是否已存在
     let existing_user: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM account WHERE email = $1 AND realm_id = $2")
             .bind(email)
@@ -148,7 +140,6 @@ pub async fn create_admin_session_with_user(
     let user_uuid = if let Some(uuid) = existing_user {
         uuid
     } else {
-        // 创建新用户
         let new_user_uuid = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO account (id, realm_id, email, password, status) VALUES ($1, $2, $3, $4, 1)"
@@ -189,16 +180,9 @@ pub async fn create_admin_session_with_user(
     (token, user_id_str)
 }
 
-/// 为既有用户直接铸 FirstParty browser token family。
-///
-/// 双轨凭证类：密码登录签发的是 CustomUserUi family（scope 上限不含
-/// ChangeEmail）。自助改邮箱等 FirstParty-only 端点在测试里通过该 helper
-/// 取得 FirstParty 会话（生产路径是各直登/换客户端入口）。
-///
-/// client_app 按用户自己的 realm 解析（而非 ctx._realm_id）：token family
-/// 必须由用户所属 realm 的 first-party client 签发，调用方可能为非默认
-/// realm 的用户铸 token（ctx._client_id 恒为共享的 'admin-web-console'，
-/// 目标 realm 需已存在该 client_app 行）。
+/// FirstParty-only endpoints (self email change etc.) need this family, not
+/// the CustomUserUi family password login issues. The client_app resolves
+/// against the user's own realm (ctx._client_id is shared 'admin-web-console').
 pub async fn mint_first_party_session(ctx: &TestContext, user_id: uuid::Uuid) -> String {
     let user = ctx
         ._app_state
@@ -231,13 +215,6 @@ pub async fn create_admin_session(ctx: &TestContext, email: &str, ttl_seconds: u
     token
 }
 
-/// 创建已授予 Realm Admin 角色的管理员会话
-///
-/// `create_admin_session_with_user` + `grant_realm_admin_role` 的组合，
-/// 供需要管理端权限（如创建 Client App）的场景直接搭建。
-///
-/// **返回**: token (String)
-///
 pub async fn create_admin_session_with_role(
     ctx: &TestContext,
     email: &str,
@@ -248,43 +225,9 @@ pub async fn create_admin_session_with_role(
     admin_token
 }
 
-/// 授予 Realm Admin 角色（通过 user_roles 表）
-///
-/// 将用户加入 realm-admin 角色，自动获得标准权限：
-/// - realm.view, dashboard.view, audit.view
-/// - users.view, users.manage
-/// - clients.view, clients.manage
-/// - roles.view, roles.manage
-/// - permissions.view, permissions.manage
-/// - policies.view, policies.manage
-/// - settings.view, settings.manage
-/// - api_keys.view, api_keys.manage
-/// - billing.view, billing.manage
-/// - points.view, points.manage
-///
-/// **特殊权限（仅 admin realm）**：
-/// - realm.manage (仅当 realm_id == "admin" 时授予)
-///
-/// **参数**:
-/// - `ctx`: 测试上下文
-/// - `user_id`: 用户 ID
-///
-/// **参考**:
-/// - RBAC 初始化: `core/src/domain/rbac_init/services.rs` 第 75-265 行
-/// - 权限标准文档: `docs/permission-standard.md` 第 52-66 行
-///
-/// **示例**:
-/// ```no_run
-/// # use crate::tests::helpers::auth_helpers::grant_realm_admin_role;
-/// # async fn test(ctx: &mut TestContext) {
-/// let (token, user_id) = create_admin_session_with_user(ctx, "admin@test.com", 1800).await;
-/// grant_realm_admin_role(ctx, &user_id).await;
-/// // 用户现在拥有 Realm Admin 的所有权限
-/// // （如果是 admin realm，还包括创建 Realm 的权限）
-/// # }
-/// ```
+/// Idempotently creates the realm-admin role with standard permissions, adds
+/// the user, and invalidates the role cache. `realm.manage` only in "admin".
 pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
-    // 检查 realm-admin 角色是否存在，不存在则创建
     let realm_admin_role_id: String = match sqlx::query_scalar(
         "SELECT id::text FROM roles WHERE realm_id = $1 AND name = 'realm-admin'",
     )
@@ -299,7 +242,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
         }
         None => {
             tracing::debug!(realm_id = %ctx._realm_id, "realm-admin role not found, creating it");
-            // 创建 realm-admin 角色
             let role_uuid = uuid::Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO roles (id, name, description, realm_id, client_id, is_builtin)
@@ -313,8 +255,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
             .expect("Failed to create realm-admin role");
             let role_id = role_uuid.to_string();
 
-            // 为 realm-admin 角色添加标准权限（统一 action: view, manage）
-            // 注意：只有 admin realm 才有 realm.manage 权限
             let mut permissions = vec![
                 ("realm", "view"),
                 ("dashboard", "view"),
@@ -339,12 +279,10 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
                 ("points", "manage"),
             ];
 
-            // 只有 admin realm 才有管理 Realm 的权限
             if ctx._realm_id == "admin" {
                 permissions.push(("realm", "manage"));
             }
 
-            // 为每个权限添加策略到 role_policies 表
             for (resource, action) in &permissions {
                 let policy_id = uuid::Uuid::now_v7();
                 let role_uuid =
@@ -376,7 +314,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
         }
     };
 
-    // 通过 user_roles 表将用户加入角色
     let user_role_id = uuid::Uuid::now_v7();
     let user_uuid = uuid::Uuid::parse_str(user_id).expect("Failed to parse user_id as UUID");
     let role_uuid =
@@ -396,7 +333,6 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
     .await
     .expect("Failed to add user to realm-admin role");
 
-    // Invalidate cache
     let _ = ctx
         ._app_state
         .permission_checker
@@ -411,14 +347,9 @@ pub async fn grant_realm_admin_role(ctx: &TestContext, user_id: &str) {
     );
 }
 
-/// 授予 points-viewer 角色（仅 `points.view`，**不含** `points.manage`）。
-///
-/// 与 `grant_realm_admin_role` 同构，但角色只绑定单条策略 `(points, view)`，
-/// 用于构造"普通用户"（非 admin）测试身份：能查询自己的钱包/交易，但无跨用户
-/// 管理权限。角色创建幂等（不存在则建，存在则复用）；用户绑定走 `user_roles`
-/// 的 `ON CONFLICT DO NOTHING`。授予后失效该用户的角色缓存，确保当次会话立即生效。
+/// Non-admin identity: only `points.view` (no manage) — can read its own
+/// wallet/trades.
 pub async fn grant_points_view_role(ctx: &TestContext, user_id: &str) {
-    // 复用或创建 points-viewer 角色
     let role_id: String = match sqlx::query_scalar(
         "SELECT id::text FROM roles WHERE realm_id = $1 AND name = 'points-viewer'",
     )
@@ -441,7 +372,6 @@ pub async fn grant_points_view_role(ctx: &TestContext, user_id: &str) {
             .await
             .expect("Failed to create points-viewer role");
 
-            // 关键：只授予 (points, view)，不含 (points, manage)
             let policy_id = uuid::Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO role_policies (id, role_id, realm_id, resource, action)
@@ -458,7 +388,6 @@ pub async fn grant_points_view_role(ctx: &TestContext, user_id: &str) {
         }
     };
 
-    // 将用户加入 points-viewer 角色
     let user_uuid = uuid::Uuid::parse_str(user_id).expect("Failed to parse user_id as UUID");
     let role_uuid = uuid::Uuid::parse_str(&role_id).expect("Failed to parse role_id as UUID");
     sqlx::query(
@@ -476,7 +405,6 @@ pub async fn grant_points_view_role(ctx: &TestContext, user_id: &str) {
     .await
     .expect("Failed to add user to points-viewer role");
 
-    // 失效权限缓存，确保本次会话立即生效
     let _ = ctx
         ._app_state
         .permission_checker
@@ -582,7 +510,7 @@ pub async fn obtain_reauth_token(
         .to_owned()
 }
 
-/// 尝试用密码换取 reauth ticket，返回原始响应（用于断言失败场景的负向测试）。
+/// Returns the raw response, for negative tests asserting failure.
 pub async fn attempt_reauth_verify(
     ctx: &TestContext,
     session_token: &str,

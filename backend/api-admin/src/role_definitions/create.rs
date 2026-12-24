@@ -10,7 +10,6 @@ use herald_core::domain::audit::{
 };
 use herald_core::domain::authentication::Identity;
 
-/// Create a new role
 #[utoipa::path(
     post,
     path = "/api/roles/define",
@@ -74,7 +73,6 @@ pub async fn create_role(
         }
     };
 
-    // Record audit event (failure does not fail the operation)
     if let Err(e) = state
         .audit_event_repository
         .create(NewAuditEvent {
@@ -101,9 +99,7 @@ pub async fn create_role(
     Ok(ApiResult::created(row))
 }
 
-/// Record a failed role-creation attempt (audit.md requires failed RBAC
-/// writes to be audited alongside successes). Best-effort, like the success
-/// path above.
+/// Failed creates are audited alongside successes (audit.md); best-effort.
 async fn record_role_create_failure(
     state: &AppState,
     admin: &AdminIdentity,

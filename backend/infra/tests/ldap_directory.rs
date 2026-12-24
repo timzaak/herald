@@ -1,29 +1,15 @@
-// Integration tests for `Ldap3Authenticator` against a REAL OpenLDAP
-// directory (cas-test-ldap container, started by scripts/test-start.py).
-//
-// The api-level scenario tests replace `LdapAuthenticator` with a mock, so
-// everything in the thin ldap3 adapter itself — TLS negotiation, real slapd
-// filter semantics, the DEC-009 unique-hit rule, and the 401/503 error
-// classification — is only exercised here.
-//
-// Run via the unified entry (never bare cargo test):
+// Real-OpenLDAP integration tests (cas-test-ldap container): TLS negotiation,
+// real slapd filter semantics, the DEC-009 unique-hit rule, and 401/503
+// classification — the api scenario tests only use a mock. Run via the unified
+// entry (never bare cargo test):
 //   uv run scripts/backend-test.py -- -E 'package(herald-infra) and test(test_ldap_it_)'
-//
-// Directory fixture (tests/ldap-directory-assets/seed.ldif):
-//   uid=alice (mail=alice@example.com), uid=bob (no mail), and TWO uid=dup
-//   entries under different OUs so `(uid=dup)` yields 2 hits.
-// The service account is the suffix rootDN `cn=admin,dc=herald,dc=test`
-// (fixed SSHA password baked into the container env) — the container's
-// default ACL denies `entry` reads to non-rootDN identities, while the
-// client-side code paths are identical for any service DN.
 
 use herald_domain::ldap::{
     LdapAuthError, LdapAuthenticator, LdapDirectorySettings, LdapLoginConfig,
 };
 use herald_infra::ldap::Ldap3Authenticator;
 
-/// The container directory's private CA, trusted via the realm setting
-/// `caCertPem` (same trust path a real private-CA deployment would use).
+/// The container's private CA, trusted via the realm `caCertPem` setting.
 const CA_PEM: &str = include_str!("ldap-directory-assets/certs/ca.crt");
 const STARTTLS_URL: &str = "ldap://127.0.0.1:13890";
 const LDAPS_URL: &str = "ldaps://127.0.0.1:13636";
@@ -48,8 +34,6 @@ fn config(url: &str, starttls: bool, ca_cert_pem: Option<&str>) -> LdapLoginConf
     }
 }
 
-/// Config that trusts the container's CA — the shape a realm admin would
-/// save for a private-CA directory.
 fn trusted_config(url: &str, starttls: bool) -> LdapLoginConfig {
     config(url, starttls, Some(CA_PEM))
 }
@@ -121,9 +105,7 @@ async fn test_ldap_it_zero_hits_is_invalid_credentials() {
     );
 }
 
-// DEC-009: two entries match `(uid=dup)` — authentication must fail without
-// ever attempting to bind as either entry (no guess-binding). This branch is
-// unreachable for the mock in scenario tests, which always returns ≤1 user.
+// DEC-009: two `(uid=dup)` hits must fail without guess-binding.
 #[tokio::test]
 async fn test_ldap_it_multiple_hits_is_invalid_credentials() {
     let err = authenticate(&trusted_config(STARTTLS_URL, true), "dup", "duponepass")
@@ -135,11 +117,7 @@ async fn test_ldap_it_multiple_hits_is_invalid_credentials() {
     );
 }
 
-// Injection defense against a REAL slapd filter evaluator: the raw username
-// must reach the directory escaped, so these payloads match nobody. If the
-// escaping were dropped, `(uid=*)(objectClass=*)` / `(uid=*)` would match
-// every entry and the login would (wrongly) hit the unique-hit/401 path via
-// a different route — or worse, a crafted payload could select a victim.
+// RFC 4515 escaping against a real filter evaluator: unescaped payloads would match every entry.
 #[tokio::test]
 async fn test_ldap_it_injection_payloads_match_nobody() {
     for payload in ["*", "*)(objectClass=*", "alice)(objectClass=*"] {
@@ -153,9 +131,7 @@ async fn test_ldap_it_injection_payloads_match_nobody() {
     }
 }
 
-// A rejected service-account bind is a DIRECTORY misconfiguration (PRD §4.2):
-// the user did nothing wrong, so it must classify as 503 Unavailable — never
-// as 401, which would leak "directory broken" as "bad credentials".
+// Rejected service-account bind = directory misconfiguration → 503, never 401.
 #[tokio::test]
 async fn test_ldap_it_service_bind_rejected_is_unavailable() {
     let mut cfg = trusted_config(STARTTLS_URL, true);
@@ -169,13 +145,9 @@ async fn test_ldap_it_service_bind_rejected_is_unavailable() {
     );
 }
 
-// The container CA is self-signed: with no caCertPem configured the rustls
-// handshake fails against the system trust store, and a TLS failure is a
-// 503 Unavailable — not a 401 that would blame the user's credentials.
+// TLS failure against the system trust store is 503, never 401.
 #[tokio::test]
 async fn test_ldap_it_untrusted_certificate_is_unavailable() {
-    // No caCertPem configured: only the system store is trusted, and the
-    // container's self-signed CA is not in it.
     let err = authenticate(&config(STARTTLS_URL, true, None), "alice", "alicepass")
         .await
         .expect_err("handshake against an untrusted CA must fail");
@@ -185,8 +157,7 @@ async fn test_ldap_it_untrusted_certificate_is_unavailable() {
     );
 }
 
-// Unreachable directory (nothing listens on this port) is a 503 Unavailable,
-// bounded by the connect timeout rather than hanging the request worker.
+// Unreachable directory is a 503 bounded by the connect timeout.
 #[tokio::test]
 async fn test_ldap_it_dead_directory_is_unavailable() {
     let err = authenticate(

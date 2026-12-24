@@ -5,24 +5,12 @@ import { m } from '@/paraglide/messages'
 import { pointDistributionRulesSchema } from '@/lib/schemas/billing-forms'
 
 /**
- *
- * Kept as its own file (NOT merged into `billing-forms.ts`) because the field
- * set (paymentProvider / externalProductId / entitlementKey / bucketId /
- * billingType / billingPeriod / grantedRoleIds ...) is a different schema
- * family from the `priceMappingUpdateSchema` / `batchEntitlementMappingsSchema`
- * (batch-update, price-granularity PATCH) family that lives there. Merging
- * would conflate single-create vs batch-update semantics.
- *
- * - `billingType === 'recurring'` ⇒ `billingPeriod` is required (monthly/yearly).
- * - `billingType === 'one_time'` ⇒ `validityDays` is optional-but-fillable;
- *   `billingPeriod` is dropped on submit.
- * - `billingType === 'non_renewing'` ⇒ `serviceDurationDays` is required (≥1),
- *   and `billingPeriod` is mutually exclusive (rejected at the billingPeriod
- *   path so the message can name the conflict, not the recurring-required wording).
- *
- * `externalPriceId` is optional: IAP (apple/google) and Creem leave it empty;
- * Stripe requires it (the backend enforces — we don't hard-fail client-side to
- * keep the form permissive for the IAP primary case).
+ * Kept separate from `billing-forms.ts`: single-create semantics, not the
+ * batch-update PATCH family. Billing-type rules: `recurring` ⇒ billingPeriod
+ * required; `one_time` ⇒ validityDays optional, billingPeriod dropped;
+ * `non_renewing` ⇒ serviceDurationDays required, billingPeriod mutually
+ * exclusive. `externalPriceId` optional (IAP/Creem leave it empty; Stripe
+ * requires it, enforced server-side).
  */
 
 const billingPeriodValues = Object.values(BILLING_PERIODS) as [string, ...string[]]
@@ -31,10 +19,9 @@ const billingPeriodValues = Object.values(BILLING_PERIODS) as [string, ...string
 const MAJOR_UNIT_PRICE_PATTERN = /^\d+(\.\d{1,2})?$/
 
 /**
- * Convert a major-unit price string ("19.9") to integer minor units (1990 —
- * the unit the API, the DB and the WeChat order protocol all use). String-split
- * parsing instead of float math so "19.9" cannot degrade to 1989.99….
- * Returns null for empty/invalid input (the schema gates validity first).
+ * Major-unit string ("19.9") → integer minor units (1990) via string-split
+ * parsing, not float math ("19.9" cannot degrade to 1989.99…); `null` for
+ * empty/invalid input (schema gates validity first).
  */
 export function majorUnitsToMinor(price: string | null | undefined): number | null {
   if (!price) return null
@@ -43,10 +30,7 @@ export function majorUnitsToMinor(price: string | null | undefined): number | nu
   return Number(whole) * 100 + Number(frac.padEnd(2, '0'))
 }
 
-/**
- * Inverse of {@link majorUnitsToMinor} for editing an existing stored price:
- * 1990 → "19.90". Integer math only; empty string for absent values.
- */
+/** Inverse of {@link majorUnitsToMinor}: 1990 → "19.90"; '' for absent values. */
 export function minorToMajorUnits(minor: number | null | undefined): string {
   if (minor == null) return ''
   const sign = minor < 0 ? '-' : ''
@@ -56,9 +40,8 @@ export function minorToMajorUnits(minor: number | null | undefined): string {
 
 export const createEntitlementMappingSchema = z
   .object({
-    // Plain string (not z.enum) so the unselected Select state ('') is a valid
-    // runtime form value while still failing the `.min(1)` required check.
-    // Mirrors `batchEntitlementMappingsSchema.paymentProvider` in billing-forms.
+    // Plain string (not z.enum) so the unselected '' state is a valid runtime
+    // value that still fails the `.min(1)` required check.
     paymentProvider: z
       .string()
       .min(1, { error: () => m['billing.create_mapping_provider_required']() }),

@@ -10,16 +10,8 @@ import { Button } from '@/components/ui/button'
 import { m } from '@/paraglide/messages'
 
 /**
- * Protected-price confirmation dialog.
- *
- * Used ONLY for the protected-price second-confirm that appears when a batch
- * save returns 409 `mapping_in_use` after the admin toggles `enabled` off on a
- * price that protects active subscriptions.
- *
- * The dialog is purely informational + acknowledge: the backend rejects the
- * disable (the batch rolled back), so there is no "force" action here — the
- * admin closes it and adjusts their edits. The active-subscription count is
- * surfaced for transparency.
+ * Second-confirm after a batch save 409 `mapping_in_use`. Purely informational:
+ * the backend rejected the disable (batch rolled back); there is no force action.
  */
 interface ProtectedPriceConfirmDialogProps {
   open: boolean

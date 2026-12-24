@@ -31,18 +31,10 @@ interface SmsConfigFormProps {
   disabled?: boolean
   smsStatus?: SmsStatusResponse | null
   smsStatusError?: string | null
-  // The phone-login switch is gated on the SMS channel above being
-  // configured: the switch stays disabled until `smsStatus.configured` is
-  // true (fail-closed; the server re-checks on PUT). Passed through from the
-  // settings page.
+  // Phone-login switch disabled until the SMS channel is configured (fail-closed; server re-checks on PUT).
   phoneLoginInitialConfig?: PhoneLoginConfigFormValues
-  /**
-   * Settle state of the phone-login config query. `defaultValues` seed once
-   * at mount, so the switch section renders only after the query has settled:
-   * a late or failed query would otherwise leave the switch showing seed
-   * defaults that a save would persist (silently disabling phone login
-   * realm-wide).
-   */
+  // Render the switch section only after the config query settles: defaultValues seed once at
+  // mount, and a late/failed query would persist seed defaults (silently disabling phone login).
   phoneLoginLoading?: boolean
   phoneLoginError?: string | null
   onSavePhoneLogin?: (config: PhoneLoginConfigFormValues) => Promise<void>
@@ -90,12 +82,8 @@ export function SmsConfigForm({
     },
   })
 
-  // Fail-closed switch gate (US-PL-004 scene 3 UI surface), direction-aware:
-  // the server rejects ENABLING without a configured channel but accepts a
-  // disable, so an enabled switch stays interactive when the channel breaks —
-  // locking it would strand a dangling enabled config with no in-UI way out.
-  // The dependency re-evaluates live because `smsStatus` is invalidated on
-  // channel save.
+  // Direction-aware gate (US-PL-004): the server rejects ENABLING without a configured channel but
+  // accepts a disable, so an enabled switch stays interactive when the channel breaks.
   const smsConfigured = smsStatus?.configured ?? false
   const phoneLoginEnabled = useStore(phoneLoginForm.store, (state) => state.values.enabled)
   const phoneLoginDisabled = disabled || (!smsConfigured && !phoneLoginEnabled)
@@ -113,8 +101,7 @@ export function SmsConfigForm({
   })
 
   const handleSendTestSms = () => {
-    // Non-empty only: the server is the phone format authority
-    // (DEC-phone-login-004); its uniform invalid-phone copy surfaces verbatim.
+    // Non-empty only: the server is the phone format authority (DEC-phone-login-004).
     if (!testPhone.trim()) return
     testSmsMutation.mutate(testPhone.trim())
   }

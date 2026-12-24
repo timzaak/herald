@@ -291,7 +291,6 @@ where
             .await;
     }
 
-    /// Revoke all currently remaining fixed/quota results for the subscription
     /// and execute the new Mapping's upgrade rules in one repository
     /// transaction. Replays return the original upgrade results without
     /// repeating either half.

@@ -64,11 +64,9 @@ describe('TransactionFilters', () => {
         />
       )
 
-      // Click on the select trigger (combobox)
       const typeSelectTrigger = screen.getByRole('combobox', { name: /transaction type/i })
       await user.click(typeSelectTrigger)
 
-      // Select recharge option using role for better specificity
       const rechargeOption = screen.getByRole('option', { name: 'Recharge' })
       await user.click(rechargeOption)
 
@@ -121,11 +119,9 @@ describe('TransactionFilters', () => {
         />
       )
 
-      // Click on the select trigger (combobox)
       const clientAppSelectTrigger = screen.getByRole('combobox', { name: /client app/i })
       await user.click(clientAppSelectTrigger)
 
-      // Select app 1 option using role for better specificity
       const app1Option = screen.getByRole('option', { name: 'App 1' })
       await user.click(app1Option)
 
@@ -150,11 +146,9 @@ describe('TransactionFilters', () => {
         />
       )
 
-      // Click on the select trigger (combobox)
       const typeSelectTrigger = screen.getByRole('combobox', { name: /transaction type/i })
       await user.click(typeSelectTrigger)
 
-      // Select all types option using role for better specificity
       const allTypesOption = screen.getByRole('option', { name: 'All types' })
       await user.click(allTypesOption)
 

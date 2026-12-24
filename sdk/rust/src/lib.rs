@@ -34,17 +34,10 @@ pub struct Rule {
 #[derive(Serialize, Deserialize, Debug, Clone, Hash, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionCheckRequest {
-    /// Browser access token issued by `/api/auth/{realmId}/login`.
-    ///
-    /// Serialized as `accessToken` to match the `/api/ext/permission/check`
-    /// request body contract (`api-ext::permission::PermissionCheckRequest`
-    /// is `#[serde(rename_all = "camelCase")]` on `access_token`).
+    /// Browser access token issued by `/api/auth/{realmId}/login`; serialized as `accessToken`.
     pub access_token: String,
-    /// Required by the backend: a missing/empty `rules` array is a 400
-    /// `rules_required`, and at most 50 rules are accepted per request (400
-    /// `rules_too_many`), so the field is non-optional here. (The backend body
-    /// has no `clientId` field — the client identity travels in the
-    /// `X-API-Key` header.)
+    /// Non-optional per the backend: missing/empty is a 400 `rules_required`, and at most 50 rules
+    /// per request (400 `rules_too_many`). Client identity travels in the `X-API-Key` header.
     pub rules: Vec<Rule>,
 }
 
@@ -54,13 +47,9 @@ pub struct PermissionCheckResponse {
     pub allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
-    /// Why Herald refused to answer the check. Absent on an allow and on a
-    /// plain rule denial: `allowed == false` without `error` means the user
-    /// is authenticated but not permitted.
-    ///
-    /// Values: `token_not_found` / `invalid_token` (treat as 401),
-    /// `cross_realm_access_forbidden` / `forbidden` (this key may not check
-    /// the token, treat as 403), `internal_error` (Herald could not answer).
+    /// Absent on an allow and on a plain rule denial (`allowed == false` without `error` means
+    /// authenticated but not permitted). Values: `token_not_found` / `invalid_token` (treat as 401),
+    /// `cross_realm_access_forbidden` / `forbidden` (treat as 403), `internal_error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -87,9 +76,7 @@ pub struct SubscriptionDetail {
     pub status: SubscriptionStatus,
     pub entitlement_key: String,
     pub payment_provider: String,
-    /// Provider price id bound to this subscription.
-    /// `None` for price-less providers (Creem) or when the subscription has no
-    /// bound price yet.
+    /// `None` for price-less providers (Creem) or before a price is bound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_price_id: Option<String>,
     pub current_period_start: Option<String>,
@@ -100,13 +87,12 @@ pub struct SubscriptionDetail {
     pub updated_at: String,
 }
 
-/// Points balance response
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PointsBalanceResponse {
     pub user_id: String,
     pub balance: i64,
-    /// Balance per credit pool; `balance` is their total.
+    /// Per credit pool; `balance` is their total.
     #[serde(default)]
     pub topup_balance: i64,
     #[serde(default)]
@@ -125,13 +111,11 @@ pub struct PointsBalanceResponse {
     #[serde(default)]
     pub currency: String,
     pub updated_at: String,
-    /// Earliest upcoming pool expiry (RFC3339) within this balance's scope;
-    /// `None` when no pool balance expires.
+    /// Earliest upcoming pool expiry (RFC3339); `None` when nothing expires.
     #[serde(default)]
     pub expires_at: Option<String>,
 }
 
-/// Points consume request
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsumePointsRequest {
@@ -144,10 +128,7 @@ pub struct ConsumePointsRequest {
     pub idempotency_key: Option<String>,
 }
 
-/// Per-bucket transaction inside a multi-bucket consume response.
-///
-/// Single-pool consume → `transactions` has length 1 (structure unified with
-/// the multi-bucket case). `amount` is the deduction magnitude (positive).
+/// Single-pool consume still yields one entry; `amount` is the deduction magnitude.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BucketTransaction {
@@ -159,7 +140,6 @@ pub struct BucketTransaction {
     pub balance_after: i64,
 }
 
-/// Ledger-level allocation detail for a consume.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AllocationDetail {
@@ -170,8 +150,6 @@ pub struct AllocationDetail {
     pub allocated_amount: i64,
 }
 
-/// Points consume response (per-bucket multi-transaction shape — breaking
-/// change from the old single-transaction response).
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsumePointsResponse {
@@ -182,24 +160,19 @@ pub struct ConsumePointsResponse {
     pub allocations: Vec<AllocationDetail>,
 }
 
-/// Points grant request (admin/SDK)
-///
-/// `bucket_id` is REQUIRED: every grant must target an
-/// explicit Credit Bucket.
+/// `bucket_id` is REQUIRED: every grant targets an explicit Credit Bucket.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GrantPointsRequest {
     pub user_id: String,
     pub bucket_id: String,
     pub amount: i64,
-    /// Audit reason. Must be non-empty and at most 500 characters (the
-    /// backend rejects longer values with a 400).
+    /// Non-empty; at most 500 characters (backend 400s otherwise).
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub validity_days: Option<i64>,
 }
 
-/// Points grant response (admin/SDK)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GrantPointsResponse {
@@ -213,11 +186,7 @@ pub struct GrantPointsResponse {
     pub expires_at: Option<String>,
 }
 
-/// Points transaction detail (single-transaction query response)
-///
-/// Mirrors the api-ext `ExtTransactionResponse` shape. The backend serializes
-/// absent optional fields as `null` (no omit), so no `skip_serializing_if`
-/// here either — the struct round-trips the exact wire form.
+/// Mirrors api-ext `ExtTransactionResponse`: absent optionals arrive as explicit `null`, never omitted.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TransactionDetail {
@@ -234,7 +203,6 @@ pub struct TransactionDetail {
     pub created_at: String,
 }
 
-/// Per-credit-type balances (`balancesByType`).
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BalancesByType {
@@ -250,14 +218,8 @@ pub struct BalancesByType {
     pub granted: i64,
 }
 
-/// Quota window read view (`QuotaWindowView`), mirrors the api-points
-/// `QuotaWindowViewResponse`.
-///
-/// One row per distinct window `key` for a (user, bucket). `key` is the stable
-/// display identity derived from the window length (e.g. `5h`/`week`/`month`),
-/// NOT a row ordinal. `isTightest` flags the minimum-remaining window (the
-/// spendable-from-quota constraint); `exhausted` flags `remaining == 0`.
-/// `resetsAt` is an ISO8601 string (matches the SDK's string-date convention).
+/// One row per distinct window `key` for a (user, bucket); `key` is the display identity derived
+/// from the window length, not a row ordinal. `is_tightest` flags the minimum-remaining window.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowView {
@@ -278,12 +240,7 @@ pub struct QuotaWindowView {
     pub exhausted: bool,
 }
 
-/// Wallet balances grouped by Credit Bucket (`WalletByBucket`).
-///
-/// Mirrors the api-points `WalletByBucketResponse` shape. For the admin
-/// (`billing/points/wallets`) view, `user_id` is populated and rows group per
-/// `(user, bucket)`; for the `users/me/points/wallets` view, `user_id` is the
-/// calling user.
+/// Wallet balances grouped by Credit Bucket (mirrors api-points `WalletByBucketResponse`).
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WalletByBucket {
@@ -292,27 +249,19 @@ pub struct WalletByBucket {
     pub enabled: Option<bool>,
     pub user_id: String,
     pub balances_by_type: BalancesByType,
-    /// Currently spendable total for this bucket = window-available
-    /// (`spendable_from_quota`) + pool balance (`spendable_from_pool`).
+    /// Spendable total = `spendable_from_quota` + `spendable_from_pool`.
     pub bucket_total: i64,
-    /// Per-window quota view for this (user, bucket) (points-grant-redesign
-    /// §4.2.2). `None` for a pool-only bucket (no active subscription /
-    /// free-periodic quota entitlement).
+    /// `None` for a pool-only bucket.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota_windows: Option<Vec<QuotaWindowView>>,
-    /// Window-quota available amount = minimum `remaining` across
-    /// `quota_windows` (the tightest constraint). `None` for pool-only buckets.
+    /// Minimum `remaining` across `quota_windows`; `None` for pool-only buckets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spendable_from_quota: Option<i64>,
-    /// Pool-side balance sum (topup + registration + granted credit types)
-    /// for this bucket. `None` for window-only buckets with no pool balance.
+    /// Pool-side sum (topup + registration + granted); `None` for window-only buckets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spendable_from_pool: Option<i64>,
 }
 
-// Realm types
-
-/// Request body for creating a realm
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateRealmSdkRequest {
@@ -321,7 +270,6 @@ pub struct CreateRealmSdkRequest {
     pub admin_user: AdminUserSdkInput,
 }
 
-/// Admin user input for realm creation
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserSdkInput {
@@ -329,7 +277,6 @@ pub struct AdminUserSdkInput {
     pub password: String,
 }
 
-/// Admin user output in realm detail
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserSdkOutput {
@@ -338,7 +285,6 @@ pub struct AdminUserSdkOutput {
     pub role: String,
 }
 
-/// Realm detail (create/get response)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RealmInfo {
@@ -350,7 +296,6 @@ pub struct RealmInfo {
     pub updated_at: String,
 }
 
-/// Realm list item
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RealmItem {
@@ -428,9 +373,6 @@ pub enum CreditType {
     GrantedCredit,
 }
 
-// User types
-
-/// Request body for creating a user
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateUserSdkRequest {
@@ -439,7 +381,6 @@ pub struct CreateUserSdkRequest {
     pub nickname: Option<String>,
 }
 
-/// User info (create/get/list response)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInfo {
@@ -450,9 +391,6 @@ pub struct UserInfo {
     pub created_at: String,
 }
 
-// Client App types
-
-/// Request body for creating a client app
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateClientAppSdkRequest {
@@ -461,7 +399,6 @@ pub struct CreateClientAppSdkRequest {
     pub redirect_uris: Vec<String>,
 }
 
-/// Client app detail (create/get response)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientAppInfo {
@@ -475,7 +412,6 @@ pub struct ClientAppInfo {
     pub created_at: String,
 }
 
-/// Client app list item
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientAppItem {
@@ -486,18 +422,15 @@ pub struct ClientAppItem {
     pub created_at: String,
 }
 
-/// Request body for creating an organization
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateOrgSdkRequest {
-    /// App-side identifier (workspace id etc.); unique per Client App.
-    /// Replaying an existing externalId returns it with `created = false`.
+    /// Unique per Client App; replaying an existing externalId answers `created = false`.
     pub external_id: String,
     pub name: Option<String>,
     pub owner_id: String,
 }
 
-/// Organization detail (create response)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgInfo {
@@ -511,7 +444,6 @@ pub struct OrgInfo {
     pub created: bool,
 }
 
-/// Tier reference (id + name) of an organization role
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgRoleRef {
@@ -519,20 +451,16 @@ pub struct OrgRoleRef {
     pub name: String,
 }
 
-/// Request body for the member upsert (add or change tier)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UpsertOrgMemberSdkRequest {
     pub user_id: String,
-    /// Tier name within (realm, the organization's client_id): built-ins
-    /// `org-owner` / `org-admin` / `org-member` or an app-defined tier.
+    /// Built-ins `org-owner` / `org-admin` / `org-member` or an app-defined tier.
     pub role: String,
-    /// When set, the change passes that user's in-org management and
-    /// self-hold authority instead of the application's full rights.
+    /// When set, the change uses that user's in-org authority instead of the app's full rights.
     pub actor_user_id: Option<String>,
 }
 
-/// Membership view (upsert response)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgMemberInfo {
@@ -544,14 +472,12 @@ pub struct OrgMemberInfo {
     pub updated_at: String,
 }
 
-/// One rule of an organization permission check
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct OrgCheckRule {
     pub resource: String,
     pub action: String,
 }
 
-/// Request body for the organization permission check
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgPermissionCheckSdkRequest {
@@ -560,17 +486,15 @@ pub struct OrgPermissionCheckSdkRequest {
     pub rules: Vec<OrgCheckRule>,
 }
 
-/// Organization permission check result (denials are structured 200 bodies)
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgPermissionCheckResult {
-    /// false = the user is not a member (distinct from a denied member)
+    /// false = not a member (distinct from a denied member).
     pub member: bool,
     pub allowed: bool,
     pub role: Option<OrgRoleRef>,
 }
 
-/// Member row of an organization member list
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgMemberListItem {
@@ -582,7 +506,6 @@ pub struct OrgMemberListItem {
     pub joined_at: String,
 }
 
-/// Paginated organization member list
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgMemberPage {
@@ -592,7 +515,6 @@ pub struct OrgMemberPage {
     pub total: i64,
 }
 
-/// Single-member tier query result
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgMemberLookup {
@@ -603,7 +525,6 @@ pub struct OrgMemberLookup {
     pub joined_at: Option<String>,
 }
 
-/// Row of a user's organization list
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UserOrgListItem {
@@ -615,7 +536,6 @@ pub struct UserOrgListItem {
     pub joined_at: String,
 }
 
-/// Paginated user-organization list
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UserOrgPage {
@@ -625,22 +545,18 @@ pub struct UserOrgPage {
     pub total: i64,
 }
 
-// Wrapper types for list API responses (single-pass deserialization)
 #[derive(Debug, Deserialize)]
 struct RealmListResponse {
     #[serde(rename = "realms")]
     items: Vec<RealmItem>,
 }
 
-/// One page of the paginated user list (`list_users_page`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPage {
     pub items: Vec<UserInfo>,
-    /// 1-based page number echo.
     pub page: u64,
     pub page_size: u64,
-    /// Total matching users across all pages.
     pub total: i64,
 }
 
@@ -653,18 +569,14 @@ pub enum UserAttributeValueType {
     Decimal,
 }
 
-/// One declared attribute of the realm with the target user's values.
-/// Mirrors the wire `UserAttributeEntry` 1:1; validator fields the backend
-/// always emits as null are Option
-/// (never skipped).
+/// Mirrors the wire `UserAttributeEntry` 1:1; validator fields arrive as null, not omitted.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UserAttributeEntry {
     pub name: String,
     pub display_name: String,
     pub value_type: UserAttributeValueType,
-    /// Required means writes must not leave this attribute empty
-    /// (DEC-user-attributes-007); the server rejects clearing it.
+    /// Writes must not leave it empty (DEC-user-attributes-007); clearing is rejected.
     pub required: bool,
     /// Length cap; `None` = unconstrained (wire null).
     pub max_length: Option<u32>,
@@ -674,16 +586,12 @@ pub struct UserAttributeEntry {
     pub regex: Option<String>,
     pub multi_value: bool,
     pub self_editable: bool,
-    /// Metadata only. This is a permission-granted surface: every declared
-    /// attribute is returned regardless of the flag (DEC-user-attributes-006).
+    /// Metadata only — every declared attribute is returned regardless (DEC-user-attributes-006).
     pub third_party_visible: bool,
-    /// The user's current values; empty = unset.
+    /// Current values; empty = unset.
     pub values: Vec<String>,
 }
 
-/// Response of `get_user_attributes` / `set_user_attributes` — the wire
-/// `UserAttributesResponse`. JSON has no type names, so the SDK-side name
-/// `UserAttributes` maps the wire object 1:1.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UserAttributes {
@@ -691,9 +599,7 @@ pub struct UserAttributes {
     pub attributes: Vec<UserAttributeEntry>,
 }
 
-/// Value for one key of the merge write (wire union `string | [string] |
-/// null`). Untagged: `Single` ↔ string, `Multiple` ↔ array (multi-valued
-/// attributes; an empty array also clears), `Clear` ↔ null (removes values).
+/// Wire union `string | [string] | null`: an empty array also clears, null removes values.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(untagged)]
 pub enum UserAttributeValue {
@@ -702,10 +608,8 @@ pub enum UserAttributeValue {
     Clear,
 }
 
-/// Merge-write request (wire `SetUserAttributesRequest`): each provided key
-/// replaces that attribute's values, omitted keys stay untouched, and the
-/// call is all-or-nothing on the server. `BTreeMap` keeps serialized key
-/// order deterministic (stable wire bytes for logging and tests).
+/// Each provided key replaces that attribute's values; omitted keys stay untouched; all-or-nothing
+/// on the server. `BTreeMap` keeps serialized key order deterministic.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SetUserAttributesRequest {
     pub attributes: std::collections::BTreeMap<String, UserAttributeValue>,
@@ -743,9 +647,7 @@ const TOKEN_EXPIRY_THRESHOLD: Duration = Duration::from_secs(300);
 const MAX_PERMISSION_CACHE_ENTRIES: u64 = 10_000;
 const MAX_TOKEN_CACHE_ENTRIES: u64 = 10_000;
 
-/// Percent-encode a single URL path segment (RFC 3986 unreserved characters
-/// pass through unchanged; `/`, `?`, `#`, `%`, spaces, and non-ASCII bytes are
-/// percent-encoded) so caller-supplied IDs cannot alter the request path.
+/// RFC 3986 encodes a path segment so caller-supplied IDs cannot alter the request path.
 fn encode_path_segment(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(value.len());
@@ -771,11 +673,8 @@ pub struct Client {
     token_cache: Cache<String, Instant>,
 }
 
-/// Anchored match of a full dotted-quad IPv4 literal in 127.0.0.0/8,
-/// mirroring the Node SDK's `/^127\.\d+\.\d+\.\d+$/` guard. An unanchored
-/// `starts_with("127.")` would classify look-alike DNS names such as
-/// `127.evil.com` as loopback and let the API key travel over plaintext
-/// http to a non-loopback host.
+/// Anchored dotted-quad 127.0.0.0/8 match (mirrors the Node SDK): `127.evil.com` must not be
+/// classified as loopback or the API key could travel over plaintext http.
 fn is_127_loopback_literal(host: &str) -> bool {
     let octets: Vec<&str> = host.split('.').collect();
     octets.len() == 4
@@ -785,27 +684,18 @@ fn is_127_loopback_literal(host: &str) -> bool {
 
 impl Client {
     pub fn new(base_url: String, api_key: String, cache_duration: Option<Duration>) -> Self {
-        // The API key is a bearer credential attached to every
-        // request — a non-https base_url would send it in cleartext. Explicit
-        // escape hatches mirror the Node SDK: loopback hosts (local mock
-        // servers / dev gateways) and RFC 2606 reserved `.test` hostnames
-        // (guaranteed non-routable). Anything else fails at construction
-        // time — a configuration programming error — rather than leaking the
-        // key on every request.
+        // The API key is a bearer credential on every request: http is allowed only for loopback
+        // hosts and RFC 2606 `.test` hostnames (mirrors the Node SDK); anything else fails at
+        // construction time rather than leaking the key per request.
         let authority = base_url
             .strip_prefix("https://")
             .or_else(|| base_url.strip_prefix("http://"))
             .and_then(|rest| rest.split(['/', '?', '#']).next())
-            // Strip any userinfo/credentials component before the host.
-            .and_then(|rest| rest.rsplit('@').next())
+            .and_then(|rest| rest.rsplit('@').next()) // strip userinfo before the host
             .unwrap_or_default()
             .to_ascii_lowercase();
-        // Extract the host from the authority. Bracketed IPv6 literals must
-        // be taken whole — their address contains ':' and the port separator
-        // is the ':' *after* the closing ']' — keeping the `[::1]` form the
-        // Node SDK's `new URL().hostname` yields, so the two SDKs' escape
-        // hatches accept the same URLs. Unbracketed hosts split host:port at
-        // the first ':'.
+        // Bracketed IPv6 literals must be taken whole (the port separator is the ':' after ']'),
+        // matching the Node SDK's `new URL().hostname` form; unbracketed hosts split at the first ':'.
         let host = if authority.starts_with('[') {
             match authority.find(']') {
                 Some(end) => authority[..=end].to_string(),
@@ -861,14 +751,9 @@ impl Client {
         }
     }
 
-    /// Single construction point for the underlying HTTP client so the
-    /// default and timeout-configured variants cannot drift apart.
-    ///
-    /// Redirects are disabled — reqwest follows up to 10 hops by
-    /// default and does NOT strip custom headers like `X-API-Key` on
-    /// redirect, so auto-following would replay the bearer credential to the
-    /// redirect target. A 3xx from the API host therefore surfaces as an
-    /// opaque non-2xx response instead of an authorized follow.
+    /// Single construction point so the default and timeout variants cannot drift. Redirects are
+    /// disabled: reqwest does not strip `X-API-Key` on redirect, so auto-following would replay the
+    /// bearer credential to the redirect target.
     fn build_http_client(timeout: Option<Duration>) -> ReqwestClient {
         let mut builder = ReqwestClient::builder()
             .no_proxy()
@@ -885,37 +770,23 @@ impl Client {
             .header("X-API-Key", &self.api_key)
     }
 
-    /// Set a per-request HTTP timeout (total request time). Without this the
-    /// underlying client waits indefinitely, matching the historical default;
-    /// a timed-out request surfaces as `Error::Reqwest` whose inner error
-    /// reports `is_timeout() == true`.
+    /// Per-request total timeout; without it the client waits indefinitely. Timeouts surface as
+    /// `Error::Reqwest` with `is_timeout() == true`.
     pub fn with_http_timeout(mut self, timeout: Duration) -> Self {
         self.http_client = Self::build_http_client(Some(timeout));
         self
     }
 
-    /// Checks if a user has a specific permission
-    ///
-    /// # Arguments
-    ///
-    /// * `req` - Permission check request containing user, resource, and action
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(PermissionCheckResponse)` if the check was performed successfully
+    /// Checks a permission; results are cached per (token, rules).
     ///
     /// # Errors
-    ///
-    /// Returns `Err(Error::Reqwest)` if the HTTP request fails or times out
-    /// (check `error.is_timeout()` on the inner reqwest error; a timeout only
-    /// occurs when one was configured via [`Client::with_http_timeout`])
-    /// Returns `Err(Error::Unauthorized)` if the client credentials are invalid
-    /// Returns `Err(Error::ApiError)` if the API returns an error response
+    /// `Error::Reqwest` on failure/timeout (`error.is_timeout()`; timeouts only occur when
+    /// configured via [`Client::with_http_timeout`]); `Error::Unauthorized` on bad credentials;
+    /// `Error::ApiError` on an API error response.
     pub async fn check_permission(
         &self,
         req: PermissionCheckRequest,
     ) -> Result<PermissionCheckResponse, Error> {
-        // Check if token is expired
         if self.is_token_expired(&req.access_token).await {
             self.invalidate_cache(&req.access_token).await;
         }
@@ -933,7 +804,6 @@ impl Client {
 
         let resp: PermissionCheckResponse = handle_response(response).await?;
 
-        // Update token cache timestamp
         self.token_cache
             .insert(req.access_token.clone(), Instant::now())
             .await;
@@ -949,24 +819,20 @@ impl Client {
 
     async fn is_token_expired(&self, token: &str) -> bool {
         if let Some(timestamp) = self.token_cache.get(token).await {
-            return timestamp.elapsed() > TOKEN_EXPIRY_THRESHOLD; // 5分钟阈值
+            return timestamp.elapsed() > TOKEN_EXPIRY_THRESHOLD;
         }
         false
     }
 
     pub async fn invalidate_cache(&self, token: &str) {
         self.token_cache.invalidate(token).await;
-        // ATOMIC: Remove and get keys in one operation
         if let Some((_, keys)) = self.token_index.remove(token) {
-            // Batch invalidate all cache entries for this token
             let invalidation_futures: Vec<_> = keys
                 .iter()
                 .map(|key| async {
                     self.cache.invalidate(key).await;
                 })
                 .collect();
-
-            // Wait for all invalidations to complete
             join_all(invalidation_futures).await;
         }
     }
@@ -1009,22 +875,6 @@ impl Client {
         resp
     }
 
-    /// Get user points balance
-    ///
-    /// # Arguments
-    ///
-    /// * `realm_id` - The realm ID
-    /// * `user_id` - The user ID
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(PointsBalanceResponse)` if the request succeeds
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(Error::Unauthorized)` if the API key is invalid
-    /// Returns `Err(Error::Forbidden)` if cross-realm access is attempted
-    /// Returns `Err(Error::NotFound)` if the account is not found
     pub async fn get_balance(
         &self,
         realm_id: &str,
@@ -1050,28 +900,8 @@ impl Client {
         resp
     }
 
-    /// Consume points from user account
-    ///
-    /// # Arguments
-    ///
-    /// * `realm_id` - The realm ID
-    /// * `user_id` - The user ID
-    /// * `client_app_id` - The client app consuming points, by its UUID `id`
-    ///   (the `id` of `ClientAppInfo` / `ClientAppItem`), not its `client_id`
-    /// * `amount` - The amount of points to consume
-    /// * `description` - Optional description of the consumption
-    /// * `idempotency_key` - Optional idempotency key to prevent duplicate charges
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(ConsumePointsResponse)` if the request succeeds
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(Error::Unauthorized)` if the API key is invalid
-    /// Returns `Err(Error::Forbidden)` if cross-realm access is attempted
-    /// Returns `Err(Error::NotFound)` if the account is not found
-    /// Returns `Err(Error::ApiError)` for other API errors (e.g., insufficient points)
+    /// `client_app_id` is the UUID `id` of `ClientAppInfo` / `ClientAppItem`, not its `client_id`.
+    /// `idempotency_key` prevents duplicate charges.
     pub async fn consume_points(
         &self,
         realm_id: &str,
@@ -1107,27 +937,7 @@ impl Client {
         resp
     }
 
-    /// Grant points to a user
-    ///
-    /// # Arguments
-    ///
-    /// * `realm_id` - The realm ID
-    /// * `user_id` - The user ID to grant points to
-    /// * `bucket_id` - The target Credit Bucket (REQUIRED)
-    /// * `amount` - The amount of points to grant (must be > 0)
-    /// * `reason` - The reason for granting points (must be non-empty)
-    /// * `validity_days` - Optional validity period in days (None = permanent)
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(GrantPointsResponse)` on success
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(Error::Unauthorized)` if the API key is invalid
-    /// Returns `Err(Error::Forbidden)` if cross-realm access or insufficient permissions
-    /// Returns `Err(Error::NotFound)` if the user is not found
-    /// Returns `Err(Error::ApiError)` for other API errors (e.g., missing/invalid bucketId)
+    /// `validity_days = None` is permanent; `bucket_id` is required.
     pub async fn grant_points(
         &self,
         realm_id: &str,
@@ -1163,23 +973,6 @@ impl Client {
         resp
     }
 
-    /// Get a single points transaction by ID
-    ///
-    /// # Arguments
-    ///
-    /// * `realm_id` - The realm ID
-    /// * `transaction_id` - The transaction ID (UUID)
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(TransactionDetail)` if the request succeeds
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(Error::Unauthorized)` if the API key is invalid
-    /// Returns `Err(Error::Forbidden)` if cross-realm access is attempted
-    /// Returns `Err(Error::NotFound)` if the transaction is not found
-    /// Returns `Err(Error::ApiError)` if the transaction ID is not a valid UUID (400)
     pub async fn get_transaction(
         &self,
         realm_id: &str,
@@ -1199,8 +992,6 @@ impl Client {
         debug!(status = %status, "API Response for get_transaction: {:?}", resp);
         resp
     }
-
-    // Realm methods
 
     /// Create a new realm
     pub async fn create_realm(&self, request: CreateRealmSdkRequest) -> Result<RealmInfo, Error> {
@@ -1268,16 +1059,12 @@ impl Client {
         resp
     }
 
-    /// List users in a realm, first page with the server defaults
-    /// (page = 1, pageSize = 20).
+    /// First page with server defaults (page = 1, pageSize = 20).
     pub async fn list_users(&self, realm_id: &str) -> Result<Vec<UserInfo>, Error> {
         Ok(self.list_users_page(realm_id, None, None).await?.items)
     }
 
-    /// List users in a realm with pagination.
-    ///
-    /// `page` is 1-based and defaults to 1 when `None`; `page_size` defaults
-    /// to 20 and is clamped to 100 by the server.
+    /// `page` is 1-based; `page_size` defaults to 20 and is clamped to 100 by the server.
     pub async fn list_users_page(
         &self,
         realm_id: &str,
@@ -1324,10 +1111,8 @@ impl Client {
         resp
     }
 
-    /// Read every declared attribute of the realm together with the user's
-    /// values. Permission surface: API Key + `users.view`. All declared
-    /// attributes are returned regardless of `thirdPartyVisible`
-    /// (DEC-user-attributes-006: permission-granted surface).
+    /// API Key + `users.view`; all declared attributes are returned regardless of
+    /// `thirdPartyVisible` (DEC-user-attributes-006).
     pub async fn get_user_attributes(
         &self,
         realm_id: &str,
@@ -1347,15 +1132,10 @@ impl Client {
         resp
     }
 
-    /// Merge-write attribute values: each provided key replaces that
-    /// attribute's values (`UserAttributeValue::Clear` or an empty array
-    /// removes), omitted keys stay untouched, and the whole call is
-    /// all-or-nothing on the server. Permission surface: API Key +
-    /// `users.manage`. Writing an undeclared attribute or an invalid value
-    /// fails with a 400 whose message names the attribute (US-UA-003
-    /// scenario 3) — see the error passthrough contract in the README; the
-    /// SDK performs no client-side allow-list or validation, the server is
-    /// the single gate.
+    /// Merge-write: provided keys replace values (`Clear`/empty array removes), omitted keys stay
+    /// untouched, all-or-nothing on the server. API Key + `users.manage`. The server is the single
+    /// gate: the SDK performs no client-side validation, and a 400 body names the attribute
+    /// (error passthrough contract in the README).
     pub async fn set_user_attributes(
         &self,
         realm_id: &str,
@@ -1401,8 +1181,7 @@ impl Client {
 
         let status = response.status();
         let resp: Result<ClientAppInfo, Error> = handle_response(response).await;
-        // The response body carries client_secret — log identity only, never
-        // Debug-format the payload (secret hygiene).
+        // The body carries client_secret — log identity only, never Debug-format the payload.
         let client_app_id = resp.as_ref().ok().map(|app| app.id.as_str());
         debug!(
             status = %status,
@@ -1443,8 +1222,7 @@ impl Client {
 
         let status = response.status();
         let resp: Result<ClientAppInfo, Error> = handle_response(response).await;
-        // The response body carries client_secret — log identity only, never
-        // Debug-format the payload (secret hygiene).
+        // The body carries client_secret — log identity only, never Debug-format the payload.
         let client_app_id = resp.as_ref().ok().map(|app| app.id.as_str());
         debug!(
             status = %status,
@@ -1454,10 +1232,7 @@ impl Client {
         resp
     }
 
-    /// Create an organization (idempotent on `(clientApp, externalId)`)
-    ///
-    /// The first creation for a `(realm, client app)` also seeds the three
-    /// built-in tiers. A replay answers 200 with `created = false`.
+    /// Idempotent on `(clientApp, externalId)`; the first creation seeds the three built-in tiers.
     pub async fn create_org(
         &self,
         realm_id: &str,
@@ -1489,16 +1264,13 @@ impl Client {
             encode_path_segment(org_id)
         );
         let response = self.build_request(Method::DELETE, &url).send().await?;
-        // 204 carries an empty body — nothing to deserialize into ().
         if response.status().as_u16() == 204 {
             return Ok(());
         }
         handle_response(response).await
     }
 
-    /// Add or change an organization member (idempotent upsert)
-    ///
-    /// Granting the `org-owner` tier performs an atomic ownership transfer.
+    /// Idempotent upsert; granting `org-owner` performs an atomic ownership transfer.
     pub async fn upsert_org_member(
         &self,
         realm_id: &str,
@@ -1543,15 +1315,13 @@ impl Client {
             request = request.query(&[("actorUserId", actor_user_id)]);
         }
         let response = request.send().await?;
-        // 204 carries an empty body — nothing to deserialize into ().
         if response.status().as_u16() == 204 {
             return Ok(());
         }
         handle_response(response).await
     }
 
-    /// List an organization's members, first page with server defaults
-    /// (page = 1, pageSize = 20).
+    /// First page with server defaults.
     pub async fn list_org_members(
         &self,
         realm_id: &str,
@@ -1643,8 +1413,7 @@ impl Client {
         resp
     }
 
-    /// List a user's organizations in the caller's Client App, first page
-    /// with server defaults (page = 1, pageSize = 20).
+    /// First page with server defaults.
     pub async fn list_user_orgs(
         &self,
         realm_id: &str,
@@ -1654,8 +1423,6 @@ impl Client {
             .await
     }
 
-    /// List a user's organizations in the caller's Client App with
-    /// pagination.
     pub async fn list_user_orgs_page(
         &self,
         realm_id: &str,
@@ -1731,11 +1498,9 @@ mod tests {
         server.verify().await;
     }
 
-    // WHY: the backend answers every refusal with HTTP 200 and `allowed:
-    // false`, and never sends `user_id` on a denial. `error` is the only
-    // field separating "token is dead" (401) from "authenticated but not
-    // permitted" (403) and "Herald could not answer" (503); a server that
-    // keys on `user_id` treats every denial as an expired session.
+    // WHY: `error` is the only field separating a dead token (401-like) from "authenticated but
+    // not permitted" and "Herald could not answer"; keying on `user_id` would treat every denial
+    // as an expired session.
     #[tokio::test]
     async fn test_check_permission_surfaces_denial_reason() {
         let server = MockServer::start().await;
@@ -1769,8 +1534,7 @@ mod tests {
         server.verify().await;
     }
 
-    // WHY: a rule denial is `{ "allowed": false }` — no `error`, no `userId`.
-    // Both must deserialize to `None`, so a caller can tell it from a refusal.
+    // WHY: a rule denial carries no `error`/`userId`; both must deserialize to `None`.
     #[tokio::test]
     async fn test_check_permission_rule_denial_has_no_error() {
         let server = MockServer::start().await;
@@ -1834,17 +1598,13 @@ mod tests {
             }],
         };
 
-        // First call, should hit the server
         let _ = client.check_permission(req.clone()).await.unwrap();
-
-        // Second call, should be cached
         let _ = client.check_permission(req.clone()).await.unwrap();
 
         server.verify().await;
 
         tokio::time::sleep(Duration::from_secs(2)).await;
 
-        // Third call, after cache expiration, should hit the server again
         server.reset().await;
         Mock::given(method("POST"))
             .and(path("/api/ext/permission/check"))
@@ -1892,18 +1652,15 @@ mod tests {
             }],
         };
 
-        // First calls, should hit the server
         let _ = client.check_permission(req1.clone()).await.unwrap();
         let _ = client.check_permission(req2.clone()).await.unwrap();
 
-        // Invalidate cache for token1
         client.invalidate_cache("token1").await;
         assert!(
             client.token_cache.get("token1").await.is_none(),
             "invalidate_cache must also drop token_cache bookkeeping"
         );
 
-        // Call again, req1 should hit the server, req2 should be cached
         let _ = client.check_permission(req1.clone()).await.unwrap();
         let _ = client.check_permission(req2.clone()).await.unwrap();
 
@@ -1941,8 +1698,6 @@ mod tests {
         assert_eq!(user.id, "u-1");
         server.verify().await;
     }
-
-    // Billing API Tests
 
     #[tokio::test]
     async fn test_get_subscription_success() {
@@ -1983,11 +1738,8 @@ mod tests {
         server.verify().await;
     }
 
-    // WHY: the balance is consumed pool by pool and `expiresAt` drives expiry
-    // warnings, but this struct used to stop at the legacy totals — every
-    // per-pool field the backend sends was dropped at deserialization. This
-    // pins the full wire shape: a field the backend sends without an SDK
-    // counterpart fails here.
+    // WHY: pins the full wire shape — a backend field without an SDK counterpart must fail here,
+    // not silently drop (this struct once stopped at the legacy totals).
     #[tokio::test]
     async fn test_get_balance_parses_every_wire_field() {
         let server = MockServer::start().await;
@@ -2034,10 +1786,7 @@ mod tests {
         server.verify().await;
     }
 
-    // WHY: the backend sends `expiresAt: null` (not an absent key) when no
-    // pool balance expires, and the per-pool fields are `#[serde(default)]` so
-    // this SDK still deserializes answers from servers that predate them —
-    // neither case may turn a successful balance read into a decode error.
+    // WHY: `expiresAt: null` and legacy (pre-per-pool) server shapes must both deserialize.
     #[tokio::test]
     async fn test_get_balance_tolerates_null_expiry_and_legacy_shape() {
         let server = MockServer::start().await;
@@ -2092,9 +1841,7 @@ mod tests {
     #[tokio::test]
     async fn test_sdk_timeout_handling() {
         let server = MockServer::start().await;
-        // The mock DELAYS its response past the configured HTTP timeout, so
-        // the request must fail with a reqwest timeout error (not a 404 from
-        // an unmatched mock path — the request path must match the real one).
+        // The mock delays past the configured timeout; the request path must match the real one.
         Mock::given(method("GET"))
             .and(path("/api/ext/bill/realm1/subscriptions/client1"))
             .respond_with(
@@ -2116,8 +1863,6 @@ mod tests {
             other => panic!("expected reqwest timeout error, got: {other:?}"),
         }
     }
-
-    // Realm API Tests
 
     #[tokio::test]
     async fn test_create_realm_success() {
@@ -2272,8 +2017,6 @@ mod tests {
         server.verify().await;
     }
 
-    // User API Tests
-
     #[tokio::test]
     async fn test_create_user_success() {
         let server = MockServer::start().await;
@@ -2390,11 +2133,7 @@ mod tests {
 
         server.verify().await;
     }
-    // User attribute API tests (user-attributes, US-UA-003)
-    //
-    // WHY: the wire shape is the contract the backend produces and the Node
-    // SDK mirrors — a renamed field or flipped nullability only explodes at
-    // runtime; these tests pin every field (plus the error passthrough).
+    // US-UA-003: pins every wire field — a field-name change or flipped nullability only explodes at runtime.
 
     #[tokio::test]
     async fn test_get_user_attributes_success() {
@@ -2483,8 +2222,6 @@ mod tests {
         assert_eq!(tags.enum_options, None);
         assert_eq!(tags.values, vec!["vip".to_string(), "beta".to_string()]);
 
-        // Unset = empty array, never null; a self-editable,
-        // third-party-visible declaration rides along as metadata.
         let unset = &attrs.attributes[2];
         assert!(unset.values.is_empty());
         assert!(unset.self_editable);
@@ -2516,9 +2253,8 @@ mod tests {
             ]
         });
 
-        // Capture the request body to pin the untagged union's wire forms:
-        // single = string, multi = array, clear = null. The sync mutex is
-        // held only inside the (synchronous) responder closure.
+        // Captures the request body to pin the untagged union's wire forms: single = string,
+        // multi = array, clear = null.
         let body_capture = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let capture = body_capture.clone();
         Mock::given(method("PUT"))
@@ -2728,8 +2464,6 @@ mod tests {
         server.verify().await;
     }
 
-    // Client App API Tests
-
     #[tokio::test]
     async fn test_create_client_app_success() {
         let server = MockServer::start().await;
@@ -2879,8 +2613,6 @@ mod tests {
 
         server.verify().await;
     }
-
-    // Cross-cutting error tests
 
     #[tokio::test]
     async fn test_realm_unauthorized() {
@@ -3053,8 +2785,7 @@ mod tests {
         let server = MockServer::start().await;
         let client = Client::new(server.uri(), "test-api-key".to_string(), None);
 
-        // Wire shape mirrors the api-ext `ExtTransactionResponse`: absent
-        // optionals come back as explicit `null`, never omitted.
+        // Absent optionals come back as explicit `null`, never omitted.
         let transaction_response = json!({
             "transactionId": "0198e5d2-0000-7000-8000-000000000001",
             "walletId": "wallet-001",
@@ -3127,8 +2858,7 @@ mod tests {
         let server = MockServer::start().await;
         let client = Client::new(server.uri(), "test-api-key".to_string(), None);
 
-        // '#' would truncate the query into a fragment and '&' would spawn a
-        // stray parameter if the actor id were concatenated unencoded.
+        // '#' would truncate the query into a fragment; '&' would spawn a stray parameter.
         Mock::given(method("DELETE"))
             .and(path(
                 "/api/ext/realms/realm1/orgs/00000000-0000-0000-0000-000000000001/members/00000000-0000-0000-0000-000000000002",

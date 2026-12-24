@@ -4,22 +4,13 @@ import { TriangleAlert, RefreshCw, Home } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { RealmRequiredError } from '@/lib/realm-routing'
 
-/**
- * Root-level error boundary UI for TanStack Router.
- *
- * Rendered when any route loader (or component tree) throws and no nearer
- * `errorComponent` handles it. Replaces the library's default inline-styled
- * "Something went wrong!" page with the app's own design system so a failed
- * load still looks like part of the product.
- */
 export function RootRouteError({ error, reset }: ErrorComponentProps) {
   const router = useRouter()
   const [showDetail, setShowDetail] = useState(false)
   const needsRealm = error instanceof RealmRequiredError
 
   const retry = () => {
-    // Re-run the failed loader (invalidate marks it stale) then clear the
-    // catch boundary so the route re-renders instead of staying on the error.
+    // Invalidate re-runs the failed loader; reset clears the catch boundary.
     router.invalidate()
     reset()
   }
@@ -39,9 +30,7 @@ export function RootRouteError({ error, reset }: ErrorComponentProps) {
             : '抱歉，加载此页面时出现问题。请稍后重试，或返回首页继续操作。'}
         </p>
         <div className="flex items-center justify-center gap-3">
-          {/* Retry re-runs the same loader; a missing realm prefix is decided
-              by the URL alone, so retry can never succeed — offer only the
-              way out. */}
+          {/* No retry for a missing realm prefix: it is decided by the URL alone, retry can never succeed. */}
           {!needsRealm && (
             <Button onClick={retry}>
               <RefreshCw />

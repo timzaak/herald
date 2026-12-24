@@ -1,13 +1,6 @@
-// Stripe Webhook Patch Scenario Tests
-//
-// Tests for Stripe webhook handlers added in the billing patch:
-// - Checkout lifecycle: expired, async_payment_succeeded/failed, completed(unpaid)
-// - Disputes: created, closed (won/lost)
-// - Subscription lifecycle: paused, resumed, updated (scheduled_cancel/reactivate), deleted
-// - Idempotency: checkout.session.expired duplicate event_id
-//
-// Covers: checkout.session.expired/async_*, dispute.created/closed,
-//         subscription paused/resumed/updated/deleted
+// US-PA-003 patch handlers — checkout lifecycle (expired/async_*/completed-unpaid),
+// disputes (created/closed won+lost), subscription lifecycle (paused/resumed/
+// updated/deleted), duplicate-event idempotency.
 
 #[cfg(test)]
 mod tests {
@@ -25,9 +18,6 @@ mod tests {
 
     use SchemaTestContext as WebhookPatchTestContext;
 
-    // Shared Helpers
-
-    /// Create a test user in the test realm and return their UUID.
     async fn create_test_user(ctx: &SchemaTestContext, realm_id: &str, email: &str) -> Uuid {
         let user_id = Uuid::now_v7();
         sqlx::query(
@@ -45,7 +35,6 @@ mod tests {
         user_id
     }
 
-    /// Create a points wallet for a user with zero balances.
     async fn create_points_wallet(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) {
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
@@ -68,7 +57,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Create a points wallet for a user with an initial subscription_balance.
     async fn create_points_wallet_with_sub_balance(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -173,8 +161,6 @@ mod tests {
         .expect("Failed to update wallet balance");
     }
 
-    /// Create a one-time entitlement mapping with points.
-    /// Returns the mapping ID.
     async fn create_one_time_mapping(
         ctx: &mut SchemaTestContext,
         realm_id: &str,
@@ -202,8 +188,6 @@ mod tests {
         .await
     }
 
-    /// Create a recurring entitlement mapping with points.
-    /// Returns the mapping ID.
     async fn create_recurring_mapping(
         ctx: &mut SchemaTestContext,
         realm_id: &str,
@@ -231,8 +215,6 @@ mod tests {
         .await
     }
 
-    /// Pre-create a subscription via SQL with the given fields.
-    /// Returns the subscription ID (internal UUID).
     async fn pre_create_subscription(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -269,7 +251,6 @@ mod tests {
         subscription_id
     }
 
-    /// Get subscription status by internal ID.
     async fn get_subscription_status(ctx: &SchemaTestContext, subscription_id: Uuid) -> String {
         sqlx::query_scalar::<_, String>("SELECT status FROM subscription WHERE id = $1")
             .bind(subscription_id)
@@ -278,7 +259,6 @@ mod tests {
             .expect("Subscription not found")
     }
 
-    /// Get cancel_at_period_end for a subscription.
     async fn get_cancel_at_period_end(ctx: &SchemaTestContext, subscription_id: Uuid) -> bool {
         sqlx::query_scalar::<_, bool>(
             "SELECT COALESCE(cancel_at_period_end, false) FROM subscription WHERE id = $1",
@@ -289,7 +269,6 @@ mod tests {
         .unwrap_or(false)
     }
 
-    /// Get topup_balance for a user's wallet.
     async fn get_topup_balance(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) -> i64 {
         sqlx::query_scalar::<_, i64>(
             "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
@@ -310,7 +289,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Get subscription window availability for a user's wallet.
     async fn get_subscription_balance(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -331,8 +309,6 @@ mod tests {
         .await
     }
 
-    /// Create a pending payment attempt targeting the given mapping.
-    /// Returns the attempt ID.
     async fn create_pending_payment_attempt(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -374,7 +350,6 @@ mod tests {
         attempt_id
     }
 
-    /// Get payment attempt status by ID.
     async fn get_payment_attempt_status(
         ctx: &SchemaTestContext,
         attempt_id: Uuid,
@@ -386,7 +361,6 @@ mod tests {
             .unwrap_or(None)
     }
 
-    /// Count subscription_history entries for a given subscription_id and event_type.
     async fn count_history_events(
         ctx: &SchemaTestContext,
         subscription_id: Uuid,
@@ -402,7 +376,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Count payment_event rows for a given external_event_id.
     async fn count_payment_events(ctx: &SchemaTestContext, external_event_id: &str) -> i64 {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM payment_event WHERE external_event_id = $1",
@@ -412,8 +385,6 @@ mod tests {
         .await
         .unwrap_or(0)
     }
-
-    // Stripe Payload Builders
 
     fn build_stripe_checkout_expired(
         event_id: &str,
@@ -742,14 +713,6 @@ mod tests {
         })
     }
 
-    // Test 1: Stripe checkout.session.expired marks attempt failed
-
-    /// User Story: US-PA-003
-    /// Covers: checkout.session.expired + attemptId -> fail payment attempt
-    ///
-    /// Given: A one-time mapping with 500 points, a user + wallet, and a pending payment attempt
-    /// When: checkout.session.expired arrives with the attempt's ID in metadata
-    /// Then: Attempt status becomes "Failed" and no points are granted.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_checkout_expired_marks_attempt_failed(ctx: &mut WebhookPatchTestContext) {
@@ -781,14 +744,6 @@ mod tests {
         assert_eq!(topup, 0, "No points should be granted on expired checkout");
     }
 
-    // Test 2: Stripe checkout.session.expired without attemptId -> OK, no crash
-
-    /// User Story: US-PA-003
-    /// Covers: checkout.session.expired without attemptId -> graceful no-op
-    ///
-    /// Given: Stripe config is set up
-    /// When: checkout.session.expired arrives without attemptId in metadata
-    /// Then: Response is 200 OK, no crash.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_checkout_expired_without_attempt_id_ok(ctx: &mut WebhookPatchTestContext) {
@@ -809,14 +764,6 @@ mod tests {
         );
     }
 
-    // Test 3: Stripe async_payment_succeeded fulfills attempt
-
-    /// User Story: US-PA-003, US-PU-006
-    /// Covers: checkout.session.async_payment_succeeded + mode=payment -> fulfill
-    ///
-    /// Given: A one-time mapping with 500 points, a user + wallet, and a pending payment attempt
-    /// When: checkout.session.async_payment_succeeded arrives with the attempt's ID
-    /// Then: Attempt status becomes "Succeeded" and topup_balance = 500.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_async_payment_succeeded_fulfills_attempt(
@@ -856,14 +803,6 @@ mod tests {
         );
     }
 
-    // Test 4: Stripe async_payment_failed marks attempt failed
-
-    /// User Story: US-PA-003
-    /// Covers: checkout.session.async_payment_failed + attemptId -> fail
-    ///
-    /// Given: A user with a pending payment attempt
-    /// When: checkout.session.async_payment_failed arrives with the attempt's ID
-    /// Then: Attempt status becomes "Failed".
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_async_payment_failed_marks_attempt_failed(
@@ -893,14 +832,6 @@ mod tests {
         assert_eq!(attempt_status, "Failed", "Payment attempt should be Failed");
     }
 
-    // Test 5: Stripe checkout.session.completed (unpaid) defers fulfillment
-
-    /// User Story: US-PA-003
-    /// Covers: checkout.session.completed with payment_status=unpaid -> defer
-    ///
-    /// Given: A one-time mapping with 500 points, a user + wallet, and a pending payment attempt
-    /// When: checkout.session.completed arrives with payment_status="unpaid"
-    /// Then: Attempt status remains "Pending" and no points are granted.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_checkout_completed_unpaid_defers_fulfillment(
@@ -945,14 +876,6 @@ mod tests {
         assert_eq!(topup, 0, "No points should be granted for unpaid checkout");
     }
 
-    // Test 6: Stripe dispute.created sets dispute status
-
-    /// User Story: US-BILL-DISPUTE
-    /// Covers: charge.dispute.created + herald_subscription_id -> status=dispute
-    ///
-    /// Given: A recurring mapping, a user, and a pre-existing subscription in 'active' status
-    /// When: charge.dispute.created arrives with herald_subscription_id pointing to the subscription
-    /// Then: Subscription status becomes "dispute" and history has "disputed" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_dispute_created_sets_dispute_status(ctx: &mut WebhookPatchTestContext) {
@@ -994,14 +917,6 @@ mod tests {
         );
     }
 
-    // Test 7: Stripe dispute.closed (won) reactivates
-
-    /// User Story: US-BILL-DISPUTE
-    /// Covers: charge.dispute.closed with status=won -> reactivate subscription
-    ///
-    /// Given: A recurring mapping, a user, and a pre-existing subscription in 'dispute' status
-    /// When: charge.dispute.closed arrives with status="won"
-    /// Then: Subscription status becomes "active" and history has "reactivated" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_dispute_closed_won_reactivates(ctx: &mut WebhookPatchTestContext) {
@@ -1046,16 +961,6 @@ mod tests {
         );
     }
 
-    // Test 8: Stripe dispute.closed (lost) cancels
-
-    /// User Story: US-BILL-DISPUTE
-    /// Covers: charge.dispute.closed with status=lost -> cancel + revoke credits
-    ///
-    /// Given: A recurring mapping, a user + wallet with subscription_balance > 0,
-    ///        and a pre-existing subscription in 'dispute' status
-    /// When: charge.dispute.closed arrives with status="lost"
-    /// Then: Subscription status becomes "canceled", subscription_balance = 0 (credits revoked),
-    ///       and history has "canceled" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_dispute_closed_lost_cancels(ctx: &mut WebhookPatchTestContext) {
@@ -1116,14 +1021,6 @@ mod tests {
         );
     }
 
-    // Test 9: Stripe subscription.paused syncs status
-
-    /// User Story: US-BILL-PAUSE
-    /// Covers: customer.subscription.paused -> status=paused
-    ///
-    /// Given: A recurring mapping, a user, and a pre-existing subscription in 'active' status
-    /// When: customer.subscription.paused arrives with status="paused" and matching entitlement_key
-    /// Then: Subscription status becomes "paused" and history has "paused" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_subscription_paused_syncs_status(ctx: &mut WebhookPatchTestContext) {
@@ -1173,14 +1070,6 @@ mod tests {
         );
     }
 
-    // Test 10: Stripe subscription.resumed syncs status
-
-    /// User Story: US-BILL-PAUSE
-    /// Covers: customer.subscription.resumed -> status=active (reactivated)
-    ///
-    /// Given: A recurring mapping, a user, and a pre-existing subscription in 'paused' status
-    /// When: customer.subscription.resumed arrives with status="active" and matching entitlement_key
-    /// Then: Subscription status becomes "active" and history has "reactivated" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_subscription_resumed_syncs_status(ctx: &mut WebhookPatchTestContext) {
@@ -1235,14 +1124,6 @@ mod tests {
 
     // Test B1: Stripe customer.subscription.updated -> scheduled_cancel
 
-    /// User Story: US-BILL-SCHED-CANCEL
-    /// Covers: customer.subscription.updated + cancel_at_period_end=true -> scheduled_cancel
-    ///
-    /// Given: A recurring mapping, a user + wallet with subscription credits, and an active subscription
-    /// When: customer.subscription.updated arrives with cancel_at_period_end=true
-    /// Then: Subscription status becomes "scheduled_cancel", cancel_at_period_end=true,
-    ///       subscription credits are NOT revoked (still has access until period end),
-    ///       and history has "scheduled_cancel" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_subscription_updated_scheduled_cancel(ctx: &mut WebhookPatchTestContext) {
@@ -1318,13 +1199,6 @@ mod tests {
 
     // Test B2: Stripe customer.subscription.updated -> reactivate from scheduled_cancel
 
-    /// User Story: US-BILL-REACTIVATE
-    /// Covers: customer.subscription.updated + cancel_at_period_end=false -> reactivate
-    ///
-    /// Given: A recurring mapping, a user + wallet, and a subscription in "scheduled_cancel" status
-    /// When: customer.subscription.updated arrives with cancel_at_period_end=false
-    /// Then: Subscription status becomes "active", cancel_at_period_end=false,
-    ///       and history has "reactivated" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_subscription_updated_reactivate_from_scheduled_cancel(
@@ -1387,13 +1261,6 @@ mod tests {
 
     // Test B3: Stripe customer.subscription.deleted -> canceled + revoke credits
 
-    /// User Story: US-BILL-CANCEL
-    /// Covers: customer.subscription.deleted -> status=canceled, credits revoked
-    ///
-    /// Given: A recurring mapping, a user + wallet with subscription credits, and an active subscription
-    /// When: customer.subscription.deleted arrives
-    /// Then: Subscription status becomes "canceled", subscription_balance drops to 0 (credits revoked),
-    ///       and history has "canceled" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_subscription_deleted_cancels(ctx: &mut WebhookPatchTestContext) {
@@ -1460,14 +1327,6 @@ mod tests {
         );
     }
 
-    // Test 18: Stripe checkout.expired idempotent (same event_id twice)
-
-    /// User Story: US-PA-003
-    /// Covers: Duplicate checkout.session.expired with same event_id -> no double fail
-    ///
-    /// Given: Stripe config, a user, and a pending payment attempt
-    /// When: checkout.session.expired is sent twice with the SAME event_id
-    /// Then: Both return 200 OK, exactly 1 payment_event row, and attempt is "Failed".
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_checkout_expired_idempotent_no_double_fail(
@@ -1485,7 +1344,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, "stripe").await;
 
-        // Use the SAME event_id for both sends
         let event_id = format!("evt_idemp_expired_{}", Uuid::now_v7());
         let payload = build_stripe_checkout_expired(&event_id, &realm_id, Some(attempt_id));
 
@@ -1506,7 +1364,6 @@ mod tests {
             "Duplicate send should return 200 OK (idempotent)"
         );
 
-        // Exactly 1 payment_event row
         let event_count = count_payment_events(ctx, &event_id).await;
         assert_eq!(
             event_count, 1,
@@ -1514,7 +1371,6 @@ mod tests {
             event_count
         );
 
-        // Attempt is Failed
         let attempt_status = get_payment_attempt_status(ctx, attempt_id)
             .await
             .expect("Payment attempt should exist");
@@ -1523,15 +1379,6 @@ mod tests {
 
     // Test C1: Sequence - checkout.unpaid -> async_payment_succeeded fulfills
 
-    /// User Story: US-PA-003
-    /// Covers: checkout.session.completed(unpaid) -> async_payment_succeeded sequence
-    ///
-    /// Sequence test: checkout.session.completed(unpaid) -> async_payment_succeeded
-    ///
-    /// Given: A one-time mapping with 500 points, a user + wallet, and a pending payment attempt
-    /// When: First, checkout.session.completed arrives with payment_status=unpaid (attempt stays Pending)
-    ///       Then, checkout.session.async_payment_succeeded arrives with the same attemptId
-    /// Then: After the sequence, attempt status is "Succeeded" and topup_balance = 500.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_checkout_unpaid_then_async_succeeded_fulfills(
@@ -1551,7 +1398,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, "stripe").await;
 
-        // Step 1: checkout.session.completed with payment_status=unpaid -> attempt stays Pending
         let event_id_1 = generate_test_event_id();
         let payload_1 = build_stripe_checkout_completed_unpaid(
             &event_id_1,
@@ -1583,7 +1429,6 @@ mod tests {
             "No points should be granted after unpaid checkout"
         );
 
-        // Step 2: async_payment_succeeded with same attemptId -> attempt becomes Succeeded
         let event_id_2 = generate_test_event_id();
         let payload_2 = build_stripe_async_payment_succeeded(&event_id_2, &realm_id, attempt_id);
         let response2 =
@@ -1611,15 +1456,6 @@ mod tests {
 
     // Test C2: Sequence - checkout.unpaid -> async_payment_failed marks failed
 
-    /// User Story: US-PA-003
-    /// Covers: checkout.session.completed(unpaid) -> async_payment_failed sequence
-    ///
-    /// Sequence test: checkout.session.completed(unpaid) -> async_payment_failed
-    ///
-    /// Given: A one-time mapping with 500 points, a user + wallet, and a pending payment attempt
-    /// When: First, checkout.session.completed arrives with payment_status=unpaid (attempt stays Pending)
-    ///       Then, checkout.session.async_payment_failed arrives with the same attemptId
-    /// Then: After the sequence, attempt status is "Failed" and no points are granted.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_checkout_unpaid_then_async_failed_marks_failed(
@@ -1639,7 +1475,6 @@ mod tests {
         let attempt_id =
             create_pending_payment_attempt(ctx, &realm_id, user_id, mapping_id, "stripe").await;
 
-        // Step 1: checkout.session.completed with payment_status=unpaid -> attempt stays Pending
         let event_id_1 = generate_test_event_id();
         let payload_1 = build_stripe_checkout_completed_unpaid(
             &event_id_1,
@@ -1665,7 +1500,6 @@ mod tests {
             "Attempt should remain Pending after unpaid checkout"
         );
 
-        // Step 2: async_payment_failed with same attemptId -> attempt becomes Failed
         let event_id_2 = generate_test_event_id();
         let payload_2 = build_stripe_async_payment_failed(&event_id_2, &realm_id, attempt_id);
         let response2 =
@@ -1693,17 +1527,6 @@ mod tests {
 
     // Test C3: Sequence - Active -> Dispute -> Won -> Active (credits preserved)
 
-    /// User Story: US-BILL-DISPUTE
-    /// Covers: charge.dispute.created -> charge.dispute.closed(won) sequence
-    ///
-    /// Sequence test: Active -> Dispute -> Won -> Active
-    ///
-    /// Given: A recurring mapping with 500 points, a user + wallet with ledger-backed credits,
-    ///        and an active subscription
-    /// When: First, charge.dispute.created arrives (status -> dispute)
-    ///       Then, charge.dispute.closed with status=won arrives (status -> active)
-    /// Then: After the sequence, subscription is "active" with 2 history events:
-    ///       1 "disputed" and 1 "reactivated". Credits are preserved.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_stripe_dispute_full_lifecycle_active_to_dispute_to_won(
@@ -1741,7 +1564,6 @@ mod tests {
         )
         .await;
 
-        // Step 1: charge.dispute.created -> status becomes "dispute"
         let event_id_1 = generate_test_event_id();
         let payload_1 = build_stripe_dispute_created(&event_id_1, sub_id);
         let response1 =
@@ -1758,7 +1580,6 @@ mod tests {
             "Subscription should be in 'dispute' status"
         );
 
-        // Step 2: charge.dispute.closed with status=won -> status becomes "active"
         let event_id_2 = generate_test_event_id();
         let payload_2 = build_stripe_dispute_closed(&event_id_2, sub_id, "won");
         let response2 =
@@ -1794,8 +1615,6 @@ mod tests {
         );
     }
 
-    // 审计 run-2 回归：charge.refunded 元数据订阅跨 realm 不受检
-
     /// 回归（审计 run-2：charge-refunded-metadata-subscription-realm-unchecked）：
     /// charge.refunded 的 Herald 元数据分支曾用无 realm 谓词的主键查找解析
     /// subscription —— 用 B realm 的 webhook 密钥签名、metadata 指向 A realm
@@ -1812,7 +1631,6 @@ mod tests {
         let realm_a = ctx._realm_id.clone();
         let webhook_secret = "whsec_patch_foreign_realm";
 
-        // Realm B：接收方 realm，持有自己的 Stripe webhook 密钥。
         let realm_b = format!("realm-b-{}", Uuid::now_v7().simple());
         sqlx::query("INSERT INTO realm (id, name) VALUES ($1, 'Foreign Realm')")
             .bind(&realm_b)
@@ -1821,7 +1639,6 @@ mod tests {
             .expect("realm B should insert");
         setup_stripe_config(ctx, &realm_b, "sk_test_foreign_b", webhook_secret).await;
 
-        // Realm A 的用户与活跃订阅（内部主键将被塞进 B 的事件元数据）。
         let user_a = create_test_user(ctx, &realm_a, "foreign-realm-a@test.com").await;
         let sub_internal_id = Uuid::now_v7();
         let external_sub_id = format!("sub_stripe_{}", Uuid::now_v7());
@@ -1867,8 +1684,6 @@ mod tests {
 
         let response =
             send_stripe_webhook_with_signature(&app, &realm_b, payload, webhook_secret).await;
-        // 修复后：跨 realm 元数据不可解析 → 按无订阅路由 → 400（诚实失败），
-        // 绝不能对 A 的订阅产生任何效果。
         assert_eq!(
             response.status(),
             StatusCode::BAD_REQUEST,

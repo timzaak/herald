@@ -1,6 +1,4 @@
-// =============================================================================
 // Points System Scenario Test 13: Concurrent Consumption
-// =============================================================================
 
 use crate::tests::scenarios::points::fixtures::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;

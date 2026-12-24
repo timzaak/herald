@@ -1,12 +1,4 @@
-/**
- * Corporate-directory (LDAP) login form.
- *
- * Presentational: fields + Turnstile + submit/back. The route owns the login
- * mutation and all post-login routing (second factor / consent / OAuth
- * redirect / success); submitted values travel up through `onSubmit`. Errors
- * render in the route's shared `login-error-message` region — including the
- * 503/429 localized mappings from `resolveLdapLoginError` below.
- */
+// Presentational LDAP form; the route owns the login mutation and post-login routing.
 
 import { useForm } from '@tanstack/react-form'
 import { Button } from '@/components/ui/button'
@@ -28,16 +20,11 @@ export interface LdapLoginFormValues {
 
 export interface LdapLoginFormProps {
   realmId: string
-  /** Whether the realm's legal consent gate is active (public-config). */
   legalConsentEnabled: boolean
-  /** Shared login-mutation pending state; disables inputs + submit. */
   isPending: boolean
-  /** Blocks submission while OAuth params are incomplete (same guard as the password form). */
   hasPartialOAuth?: boolean
-  /** Client App-level Turnstile status resolved by the route. */
   turnstileStatus?: TurnstileStatusResponse | null
   onSubmit: (values: LdapLoginFormValues) => void
-  /** Return to the password form. */
   onBack: () => void
 }
 

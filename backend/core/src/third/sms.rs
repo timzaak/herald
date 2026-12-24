@@ -29,8 +29,7 @@ pub enum SmsError {
     Upstream(String),
 }
 
-/// 6-digit zero-padded OTP from the random tail of a UUIDv7: 74 random bits
-/// far exceed the 6-digit space, and no RNG dependency is needed.
+/// 6-digit zero-padded OTP from the random tail of a UUIDv7 (74 random bits, no RNG dependency).
 pub fn generate_sms_code() -> String {
     let id = uuid::Uuid::now_v7();
     let bytes = id.as_bytes();
@@ -45,8 +44,7 @@ pub fn generate_sms_code() -> String {
 mod code_tests {
     use super::*;
 
-    /// WHY: provider templates pin the code to exactly 6 positions and
-    /// verify entrances enforce `^[0-9]{6}$`.
+    /// WHY: provider templates pin the code to exactly 6 digits; entrances enforce `^[0-9]{6}$`.
     #[test]
     fn sms_codes_are_six_ascii_digits() {
         for _ in 0..100 {
@@ -187,8 +185,8 @@ impl SmsProvider for AliyunSmsClient {
             .await
             .map_err(|e| SmsError::Upstream(format!("aliyun request failed: {e}")))?;
         let status = resp.status();
-        // Aliyun answers 200 with a JSON body whose Code must be "OK"; body
-        // fields carry no credentials, so they are safe in error text.
+        // Aliyun answers 200 with a JSON body whose Code must be "OK"; body fields carry no
+        // credentials, so they are safe in error text.
         let body: AliyunSendResponse = resp
             .json()
             .await
@@ -208,7 +206,7 @@ impl SmsProvider for AliyunSmsClient {
 
 #[derive(Debug, Deserialize)]
 struct AliyunSendResponse {
-    // Aliyun keys are capitalized; serde is case-sensitive, hence the renames.
+    // Aliyun keys are capitalized; serde is case-sensitive.
     #[serde(rename = "Code")]
     code: Option<String>,
     #[serde(rename = "Message")]
@@ -276,8 +274,7 @@ impl SmsProvider for TwilioSmsClient {
             .http
             .post(self.messages_url())
             .header("Authorization", self.authorization_header())
-            // Content stays in the provider-approved template; only the code
-            // is passed as a template variable (no local SMS rendering).
+            // Content stays in the provider-approved template; only the code is a template variable.
             .form(&[
                 ("To", to_e164),
                 ("From", self.from.as_str()),
@@ -326,8 +323,8 @@ const TWILIO_REQUIRED_KEYS: [&str; 3] = [
     "twilio_auth_token",
     "twilio_content_sid",
 ];
-/// E.164 sender or Messaging Service SID; separate from the auth tuple so
-/// the missing-field list stays provider-idiomatic.
+/// E.164 sender or Messaging Service SID; separate from the auth tuple so the missing-field list
+/// stays provider-idiomatic.
 const TWILIO_FROM_KEY: &str = "twilio_from";
 
 #[derive(Default)]
@@ -431,8 +428,7 @@ impl SmsService {
             match key.as_str() {
                 "provider" => cfg.provider = value,
                 "aliyun_access_key_id" => cfg.aliyun_access_key_id = Some(value),
-                // Secret rows are sealed at rest — unseal on the
-                // way out; legacy plaintext rows pass through unchanged.
+                // Sealed at rest — unseal on the way out; legacy plaintext passes through.
                 "aliyun_access_key_secret" => {
                     cfg.aliyun_access_key_secret = Some(
                         herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
@@ -526,22 +522,20 @@ mod tests {
 
     #[test]
     fn percent_encode_encodes_space_as_percent20_not_plus() {
-        // form-urlencoded emits `+` for space but Aliyun requires `%20`; a
-        // regression invalidates every signature with a spaced value.
+        // form-urlencoded emits `+` for space but Aliyun requires `%20`; a regression invalidates
+        // every signature with a spaced value.
         assert_eq!(percent_encode(" "), "%20");
         assert_eq!(percent_encode("a b"), "a%20b");
     }
 
     #[test]
     fn percent_encode_encodes_star_and_slash_but_keeps_tilde() {
-        // `*` must be %2A (form encoders leave it raw), `/` must be %2F, and
-        // `~` is an RFC3986 unreserved character that must NOT be encoded
+        // `*` must be %2A, `/` must be %2F; `~` is RFC3986 unreserved and must NOT be encoded
         // (encoding it is the other classic Aliyun signature failure).
         assert_eq!(percent_encode("*"), "%2A");
         assert_eq!(percent_encode("/"), "%2F");
         assert_eq!(percent_encode("~"), "~");
         assert_eq!(percent_encode("a+b"), "a%2Bb");
-        // Uppercase hex, non-ASCII (UTF-8 bytes) encoded per byte.
         assert_eq!(percent_encode("签名"), "%E7%AD%BE%E5%90%8D");
     }
 
@@ -559,8 +553,7 @@ mod tests {
         assert_eq!(sts, "GET&%2F&Action%3DSendSms%26Format%3DJSON");
     }
 
-    /// Fixed vector computed independently (python hmac/sha1/base64), key
-    /// `testsecret&`; anchors the signature composition end-to-end.
+    /// Fixed vector computed independently (python hmac/sha1/base64); anchors signature composition.
     #[test]
     fn aliyun_signature_matches_independent_fixed_vector() {
         let sts = "GET&%2F&Action%3DSendSms%26Format%3DJSON";
@@ -589,7 +582,6 @@ mod tests {
             .expect("canonical query follows the signature");
         let (sig_value, canonical) = rest.split_at(amp);
         let canonical = &canonical[1..];
-        // The signature must cover exactly the remaining sorted pairs.
         let sts = aliyun_string_to_sign(canonical);
         let expected = percent_encode(&aliyun_signature("testsecret", &sts));
         assert_eq!(sig_value, expected);

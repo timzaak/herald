@@ -9,17 +9,14 @@ import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
 import type { ResolvedRealmContext } from '@/lib/realm-routing'
 import { canViewPurchases, isPointsEntryVisible } from '@/lib/points-entry'
 
-/** Menu sections of the account center. `account` always exists; `billing`
- * entries follow the realm's feature availability. */
 export type ProfileMenuGroup = 'account' | 'billing'
 
 export interface ProfileMenuItem {
-  /** Uppercase name kept stable for the `profile-menu-*` / `profile-hub-menu-*` testids. */
+  // Uppercase name kept stable for the profile-menu-* / profile-hub-menu-* testids.
   name: string
   group: ProfileMenuGroup
   path: string
   icon: LucideIcon
-  /** Carried on the item so adding a section never needs a parallel name→label map. */
   label: () => string
   visible?: boolean
 }
@@ -27,20 +24,16 @@ export interface ProfileMenuItem {
 export interface UserFeatureVisibility {
   subscriptionVisible?: boolean
   pointsVisible?: boolean
-  /** Backend-created wallet exists for this user (points visibility rule). */
+  // Backend-created wallet exists (points visibility rule).
   hasWallet?: boolean
-  /** Realm has purchasable one-time packs (purchase entry, wallet-independent). */
+  // Realm has purchasable one-time packs (purchase entry, wallet-independent).
   purchaseVisible?: boolean
   invoicesVisible?: boolean
 }
 
 export const PROFILE_MENU_GROUP_ORDER: readonly ProfileMenuGroup[] = ['account', 'billing']
 
-/**
- * Single source of the account-center menu: item order, feature gates and
- * grouping are shared by the desktop sidebar and the mobile hub so the two
- * navigation surfaces can never drift apart.
- */
+// Single source of the account-center menu shared by desktop sidebar and mobile hub.
 export function buildProfileMenuItems(
   realmContext: ResolvedRealmContext,
   realmId: string,
@@ -68,8 +61,7 @@ export function buildProfileMenuItems(
       path: to('/user/my-subscriptions'),
       icon: CreditCard,
       label: m['nav_profile.subscription'],
-      // US-BI-009 scenario 0: the entry follows the realm's subscription
-      // capability (enabled entitlement mappings), not mere history records.
+      // US-BI-009: follows the realm's subscription capability, not mere history records.
       visible: userFeatures?.subscriptionVisible === true,
     },
     {
@@ -78,9 +70,7 @@ export function buildProfileMenuItems(
       path: to('/user/points'),
       icon: Coins,
       label: m['nav_profile.points'],
-      // Wallet existence drives user-side points visibility; purchasable
-      // packs alone still expose the entry (cold start: first purchase
-      // creates the wallet).
+      // Purchasable packs alone still expose the entry (cold start: first purchase creates the wallet).
       visible: isPointsEntryVisible(userFeatures),
     },
     {
@@ -102,11 +92,6 @@ export function buildProfileMenuItems(
   ]
 }
 
-/**
- * Shared preamble of every account-center navigation surface (desktop
- * sidebar, mobile hub, mobile section header): resolve the realm from the
- * URL, load the feature gates and build the menu from the single source.
- */
 export function useProfileMenu() {
   const realmContext = useResolvedRealmContext()
   const storeRealmId = useRealmId()

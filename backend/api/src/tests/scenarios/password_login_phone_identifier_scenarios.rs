@@ -1,6 +1,4 @@
-// Scenario tests: password login with the phone identifier (three-way split).
-// Coverage: US-PL-003 — phone + password success, numeric-username protection,
-// switch-off regression.
+// Password login with phone identifier (US-PL-003): success, numeric-username protection, switch-off regression.
 
 use crate::tests::helpers::otp_helpers::{
     seed_phone_login_config, seed_sms_channel_aliyun, unique_cn_phone,
@@ -73,8 +71,6 @@ async fn test_scenario_password_login_with_phone_identifier_success_all_forms(
             StatusCode::OK,
             "phone form {form:?} + password must log in"
         );
-        // Plain success returns the BrowserTokenResponse shape (userId only
-        // appears on the second-factor / consent branches).
         let (resp, token) = crate::tests::extract_bearer_token(resp).await;
         assert!(
             token.is_some(),
@@ -107,7 +103,6 @@ async fn test_scenario_password_login_unknown_phone_and_numeric_username_fallbac
         "unknown phone must reuse the existing unknown-identifier error: {body}"
     );
 
-    // Phone parse fails → the raw username falls through to exact match.
     let email = format!("pl003-num-{}@test.com", uuid::Uuid::now_v7().simple());
     let (user_id, _) = create_user_and_login(ctx, &email, "password123").await;
     sqlx::query("UPDATE account SET username = '7304115' WHERE id = $1")

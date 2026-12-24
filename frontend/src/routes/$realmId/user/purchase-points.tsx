@@ -158,7 +158,6 @@ export function PurchasePointsPage({
     return () => window.clearTimeout(timer)
   }, [confirmingCheckout])
 
-  // Store actions
   const { setPurchaseState, setPaymentAttempt, clearPurchaseState, canRecover } =
     usePurchaseFlowActions()
   const paymentAttempt = usePaymentAttempt()
@@ -216,7 +215,6 @@ export function PurchasePointsPage({
     [options, selectedMappingId]
   )
 
-  // Poll payment status if attempt exists
   const paymentStatusQuery = useQuery({
     ...paymentAttemptStatusQueryOptions(realmId, attemptId || ''),
     enabled: !!attemptId && currentStep === 'processing',

@@ -1,20 +1,6 @@
-/**
- * US-UA-002 — Realm Admin maintains a user's attribute values (maintenance demo).
- *
- * Covers the acceptance scenarios the edit dialog can actually present:
- * - scenario 1: the section renders per the declarations (enum → select,
- *   multi-value → row editor) and a legal save persists (admin-API assert)
- * - scenario 2: field-level rejection — enums are structurally un-enterable
- *   (select lists only declared options), so the invalid value is presented
- *   through a regex attribute (server-authoritative, client does not mirror
- *   RE2); the rejection keeps the dialog open, keeps the field error beside
- *   the input, and changes NOTHING server-side (save-order invariant: the
- *   base-info update never fires when attributes are rejected)
- * - reopen shows the persisted values (read-back, not toast)
- *
- * NOT covered here (backend scenario tests): attribute_undeclared writes,
- * 404/409 target-user guards, the exact 400 details.errors matrix.
- */
+// US-UA-002 - maintain user attribute values; enum values are structurally un-enterable, so invalid input
+// is exercised via a regex attribute. Rejected attributes must prevent the base-info save entirely.
+
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { createAdminApiContext, DEMO_USERS } from '../helpers/auth'
@@ -33,7 +19,6 @@ const PLAN = 'ua-demo-plan'
 const TAGS = 'ua-demo-tags'
 const CODE = 'ua-demo-code'
 const TARGET_USER = DEMO_USERS.user1
-/** All seeded definitions — cleanup and persistence assertions iterate this. */
 const SEEDED = [PLAN, TAGS, CODE]
 
 test.describe('[Realm Admin] User attribute maintenance (US-UA-002)', () => {

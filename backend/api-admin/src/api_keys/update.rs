@@ -57,7 +57,6 @@ pub async fn update_api_key(
         return Err(ApiError::not_found("API key not found"));
     }
 
-    // Apply partial updates
     if let Some(name) = payload.name {
         api_key.name = name;
     }
@@ -80,12 +79,9 @@ pub async fn update_api_key(
         ApiError::internal("Failed to update API key")
     })?;
 
-    // Authentication caches the enabled/expiry state by this digest. Audit
-    // Instead of deleting the entry (a racing validation request could
-    // repopulate the pre-update state after the eviction and resurrect it for
-    // the full TTL), overwrite the entry with the post-update truth. A racing
-    // pre-update validation write is `set_if_absent` and therefore rejected;
-    // a cache hit now sees the fresh enabled/expiry state immediately.
+    // Overwrite the cached entry with post-update truth instead of evicting: a
+    // racing validation could repopulate the pre-update state for the full TTL;
+    // racing pre-update writes are set_if_absent and rejected.
     let mut cache_value: ApiKeyCacheValue = (&saved).into();
     cache_value.client_app_enabled = true;
     if let Err(e) = state
@@ -99,8 +95,7 @@ pub async fn update_api_key(
         ));
     }
 
-    // The documented response shape includes the key's roles; an empty array
-    // here makes the UI drop role chips.
+    // An empty array here would make the UI drop role chips.
     let roles = api_key_role_summaries(&state, admin.identity(), &realm_id, &saved.id).await?;
 
     let (client_app_name, client_app_enabled) =

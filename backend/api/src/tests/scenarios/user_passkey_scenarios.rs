@@ -329,8 +329,7 @@ async fn create_other_realm(ctx: &TestContext, realm_id: &str) {
     .expect("other realm client should insert");
 }
 
-/// User Story: US-PK-004
-/// Covers: passkey design §4.1 registration, §4.3 persistence, §6.1 ceremony tests.
+/// US-PK-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_registration_finish_persists_credential(ctx: &mut TestContext) {
@@ -378,8 +377,7 @@ async fn test_passkey_registration_finish_persists_credential(ctx: &mut TestCont
     assert!(body["credentials"][0]["backupState"].is_boolean());
 }
 
-/// User Story: US-PK-005
-/// Covers: passkey design §4.1 first-factor login, §4.5 counter/last-used update, §6.1.
+/// US-PK-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_first_factor_login_success_and_counter_updates(ctx: &mut TestContext) {
@@ -427,11 +425,7 @@ async fn test_passkey_first_factor_login_success_and_counter_updates(ctx: &mut T
     assert!(row.1.is_some(), "successful assertion records last_used_at");
 }
 
-/// Covers: users.md "被禁用的用户无法登录" — the passkey entrance must reject a
-/// disabled account even when the credential assertion itself is valid. Every
-/// other entrance (password, email-OTP, LDAP, OAuth callback) refuses before
-/// issuing tokens; without this check a Forbidden/Deleted user could complete
-/// passkey login and mint a fresh token family.
+/// Disabled account must be rejected at the passkey entrance even with a valid assertion — every other entrance refuses; without this a Forbidden/Deleted user could mint a fresh token family.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_first_factor_login_rejects_disabled_user(ctx: &mut TestContext) {
@@ -452,8 +446,6 @@ async fn test_passkey_first_factor_login_rejects_disabled_user(ctx: &mut TestCon
     .await;
     let credential_bytes = credential_bytes_for_id(ctx, &credential_id).await;
 
-    // Disable the account directly (mirrors user_sessions_scenarios): the
-    // disable happened outside this login flow, so no session teardown ran.
     sqlx::query("UPDATE account SET status = 2, updated_at = NOW() WHERE id = $1::uuid")
         .bind(&user_id)
         .execute(&ctx._app_state.pool)
@@ -482,8 +474,7 @@ async fn test_passkey_first_factor_login_rejects_disabled_user(ctx: &mut TestCon
     );
 }
 
-/// User Story: US-PK-006
-/// Covers: passkey design §4.1 second-factor login, §4.2.2 temp session reuse, §6.1.
+/// US-PK-006
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_second_factor_login_success(ctx: &mut TestContext) {
@@ -530,7 +521,7 @@ async fn test_passkey_second_factor_login_success(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-PK-007
+/// US-PK-007
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_list_rename_and_delete(ctx: &mut TestContext) {
@@ -601,8 +592,7 @@ async fn test_passkey_list_rename_and_delete(ctx: &mut TestContext) {
     assert_eq!(rows, vec![(first_id, Some("Renamed".to_string()))]);
 }
 
-/// User Story: US-PK-009
-/// Covers: passkey design §6.3 delete-last regression and §5.3 secondFactors derivation.
+/// US-PK-009
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_delete_last_passkey_removes_from_second_factors(ctx: &mut TestContext) {
@@ -638,9 +628,8 @@ async fn test_delete_last_passkey_removes_from_second_factors(ctx: &mut TestCont
     assert!(body.get("tempToken").is_none() || body["tempToken"].is_null());
 }
 
-/// User Story: US-PK-001 / US-PK-005
-/// 禁用是全域硬关停：第一因素 options 也统一 404（PRD passkey §4.1）；但重新
-/// 启用后入口立即恢复，已注册凭证不因禁用被困死。
+/// US-PK-001, US-PK-005
+/// 禁用是全域硬关停：第一因素 options 也统一 404（passkey §4.1）；重新启用后入口立即恢复，已注册凭证不因禁用被困死。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_first_factor_options_disabled_then_restored_on_reenable(ctx: &mut TestContext) {
@@ -696,11 +685,7 @@ async fn test_first_factor_options_disabled_then_restored_on_reenable(ctx: &mut 
     );
 }
 
-/// Listing passkey credentials must be gated on realm enablement, mirroring
-/// registration/begin. When the realm has Passkey disabled, the list endpoint
-/// returns 404 rather than a misleading 200 empty list — so the user security
-/// page never shows an empty "add passkey" affordance for a feature the realm
-/// turned off.
+/// Listing passkey credentials gated on realm enablement: disabled realm → 404 (not a misleading 200 empty list), so the security page never shows an "add passkey" affordance for a turned-off feature.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_list_credentials_returns_404_when_realm_passkey_disabled(ctx: &mut TestContext) {
@@ -795,8 +780,7 @@ async fn test_assertion_failure_returns_unified_message_no_internal_cause(ctx: &
     }
 }
 
-/// User Story: US-PK-005
-/// Covers: passkey design §4.5 cross-realm isolation and §4.2.3 401 for wrong realm credential.
+/// US-PK-005
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_first_factor_cross_realm_credential_isolated(ctx: &mut TestContext) {
@@ -843,8 +827,7 @@ async fn test_first_factor_cross_realm_credential_isolated(ctx: &mut TestContext
     );
 }
 
-/// User Story: US-PK-004
-/// Covers: passkey design §4.2.3 409 on finish duplicate credential and §4.3 unique index.
+/// US-PK-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_registration_finish_duplicate_credential_id_conflict(ctx: &mut TestContext) {
@@ -900,8 +883,7 @@ async fn test_registration_finish_duplicate_credential_id_conflict(ctx: &mut Tes
     assert_eq!(response.status(), StatusCode::CONFLICT);
 }
 
-/// User Story: US-PK-008
-/// Covers: passkey design §5.3 and §6.3 password+TOTP backward compatibility.
+/// US-PK-008
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_password_totp_login_backward_compat_after_second_factors_field(
@@ -942,11 +924,8 @@ async fn test_password_totp_login_backward_compat_after_second_factors_field(
     );
 }
 
-/// 回归（审计 run-2：passkey-challenge-consumption-not-atomic）：
-/// passkey 断言的一次性由 challenge 的消费承载。旧代码 GET→DEL 分离，两个
-/// 并发提交同一断言都读到同一份 ceremony 状态、都通过确定性验证、都完成
-/// 登录/2FA/reauth 仪式。修复后 finish_authentication 以 GETDEL 原子消费
-/// challenge —— 同一断言恰好完成一次仪式，败者 401。
+/// 回归：passkey 断言一次性由 challenge 消费承载——旧代码 GET→DEL 分离，两个并发提交同一断言都完成仪式。修复后 finish_authentication 以 GETDEL 原子消费，
+/// 同一断言恰好完成一次仪式，败者 401。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_duplicate_concurrent_assertion_completes_once(ctx: &mut TestContext) {
@@ -977,7 +956,6 @@ async fn test_passkey_duplicate_concurrent_assertion_completes_once(ctx: &mut Te
     let temp_token = login_body["tempToken"].as_str().unwrap().to_string();
 
     let (options, auth_token) = begin_second_factor(ctx, &temp_token).await;
-    // ONE assertion, submitted twice concurrently — the replay shape.
     let assertion = authenticator.authenticate(&options, RP_ORIGIN);
     let payload = json!({
         "tempToken": temp_token,
@@ -1029,7 +1007,6 @@ async fn test_passkey_duplicate_concurrent_assertion_completes_once(ctx: &mut Te
         "one passkey assertion must complete the ceremony exactly once"
     );
 
-    // 顺序重放同样失败：challenge 已被原子消费。
     let replay = ctx
         .create_unified_test_router()
         .oneshot(make_req())
@@ -1038,12 +1015,8 @@ async fn test_passkey_duplicate_concurrent_assertion_completes_once(ctx: &mut Te
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// 回归（审计 run-2：passkey-second-factor-probe-fails-open-on-rp-resolution）：
-/// 登录的二因素探测曾把任何 RP 解析失败当作 has_passkey=false —— 包括由
-/// 请求 Origin 头触发的 bad_request —— 于是对 passkey-2FA-only 账户，攻击者
-/// 只需带一个未映射的 Origin 头即可让密码登录跳过第二因素直接签发会话。
-/// 修复后：请求侧解析失败改走 realm 级凭据检查（fail closed），伪造 Origin
-/// 仍要求完成 2FA 仪式；对照：无 Origin 头与 TOTP-only 用户同样必须完成仪式。
+/// 回归：二因素探测曾把任何 RP 解析失败（含请求 Origin 触发的 bad_request）当作 has_passkey=false——对 passkey-2FA-only 账户，攻击者带未映射 Origin 即可跳过第二因素直接签发会话。
+/// 修复后请求侧解析失败改走 realm 级凭据检查（fail closed）；对照：无 Origin 头与 TOTP-only 用户同样必须完成仪式。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_password_login_crafted_origin_cannot_drop_passkey_second_factor(
@@ -1083,8 +1056,6 @@ async fn test_password_login_crafted_origin_cannot_drop_passkey_second_factor(
         builder.body(Body::from(payload.to_string())).unwrap()
     };
 
-    // Crafted unmapped Origin: the second factor must still be required —
-    // the response must NOT carry a browser token family.
     let resp = ctx
         .create_unified_test_router()
         .oneshot(login_with_origin(Some("https://unmapped.example")))
@@ -1106,7 +1077,6 @@ async fn test_password_login_crafted_origin_cannot_drop_passkey_second_factor(
         "the 2FA ceremony must be reachable for the legitimate user"
     );
 
-    // Control: no Origin header — same ceremony requirement.
     let resp = ctx
         .create_unified_test_router()
         .oneshot(login_with_origin(None))
@@ -1116,8 +1086,6 @@ async fn test_password_login_crafted_origin_cannot_drop_passkey_second_factor(
     assert_eq!(body["secondFactors"], json!(["passkey"]));
     assert!(body["accessToken"].is_null());
 
-    // Control: a TOTP-only user under the same crafted Origin still faces the
-    // ceremony (OTP login must not bypass an existing second factor either).
     let totp_email = "totp-probe-origin@test.com";
     create_test_user(ctx, totp_email, PASSWORD).await;
     setup_realm_totp_config(ctx, true, false).await;
@@ -1162,11 +1130,7 @@ async fn begin_reauth_probe(ctx: &TestContext, session: &str) -> (StatusCode, Va
     (status, response_body(response).await)
 }
 
-/// 回归（bug：未配置 RP_ID/RP_ORIGIN 的部署上 reauth 类自助操作 500）：
-/// begin_reauth 曾无条件解析 passkey RP，而解析第一步就要求 RP_ID/
-/// RP_ORIGIN env —— 从未启用 passkey 的部署上，纯密码用户的改密码/
-/// 删账号在 reauth 第一步即 500。修复后 realm 未启用 passkey 就不触碰
-/// RP env：begin 200、factors 仅 password、无 passkey challenge。
+/// 回归：未配置 RP_ID/RP_ORIGIN 的部署上 begin_reauth 曾无条件解析 passkey RP → 纯密码用户的改密码/删账号在 reauth 第一步即 500；修复后 realm 未启用 passkey 就不触碰 RP env。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_reauth_begin_password_only_user_without_passkey_env(ctx: &mut TestContext) {
@@ -1188,12 +1152,8 @@ async fn test_reauth_begin_password_only_user_without_passkey_env(ctx: &mut Test
     );
 }
 
-/// 回归（bug：未配置 RP_ID/RP_ORIGIN 的部署上 reauth 类自助操作 500）
-/// 补充路径：realm 已启用 passkey 但部署缺 RP env 时，RP 解析失败按
-/// 「不提供 passkey」降级（该配置下 passkey ceremony 同样无法运行，
-/// 登录二因素探测对同类 env 缺配同样降级），用户仍可用密码完成
-/// reauth，而不是整个 reauth 500。凭据行直接落库模拟 env 缺配前
-/// 已注册的 passkey。
+/// 回归补充路径：realm 已启用 passkey 但部署缺 RP env 时，RP 解析失败按「不提供 passkey」降级（该配置下 ceremony 同样无法运行），用户仍可用密码完成 reauth；
+/// 凭据行直接落库模拟 env 缺配前已注册的 passkey。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_reauth_begin_degrades_passkey_factor_when_rp_env_missing(ctx: &mut TestContext) {
@@ -1232,9 +1192,7 @@ async fn test_reauth_begin_degrades_passkey_factor_when_rp_env_missing(ctx: &mut
     assert!(body["challenge"].is_null());
 }
 
-/// 防回归：修复只降级「不可运行」的 passkey 探测。env 齐配、realm 启用
-/// 且用户已注册 passkey 时，begin_reauth 仍须列出 passkey 因子并预发
-/// challenge（challengeToken + options）。
+/// 防回归：修复只降级"不可运行"的探测——env 齐配且用户已注册 passkey 时 begin_reauth 仍须列出 passkey 因子并预发 challenge（challengeToken + options）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_reauth_begin_still_offers_passkey_factor_when_configured(ctx: &mut TestContext) {
@@ -1264,9 +1222,7 @@ async fn test_reauth_begin_still_offers_passkey_factor_when_configured(ctx: &mut
     assert!(body["challenge"]["options"].is_object());
 }
 
-/// 回归（审计 run-3：passkey-second-factor-probe-fails-open-on-rp-resolution Ok 分支）：
-/// 当 realm 配置了多个合法 origin（如主域 + 同 realm 下客户端的另一个 allowed_origin），
-/// 攻击者在密码登录时带入用户未注册 passkey 的兄弟合法 origin，不能跳过 passkey 2FA。
+/// 回归：realm 配置多个合法 origin 时，攻击者带入用户未注册 passkey 的兄弟合法 origin 不能跳过 passkey 2FA。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_password_login_sibling_configured_origin_cannot_drop_passkey_second_factor(
@@ -1288,7 +1244,6 @@ async fn test_password_login_sibling_configured_origin_cannot_drop_passkey_secon
     )
     .await;
 
-    // Add a second configured origin on the realm's client app whose RP has no passkey for this user.
     let sibling_origin = "https://sibling.herald-test.example";
     sqlx::query(
         "UPDATE client_app SET allowed_origins = $1 WHERE realm_id = $2 AND client_id = $3",
@@ -1321,9 +1276,6 @@ async fn test_password_login_sibling_configured_origin_cannot_drop_passkey_secon
         .await
         .unwrap();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-    // The login response requires the second factor via the temp-token
-    // challenge shape (`secondFactors` + `tempToken`, no session); there is no
-    // legacy `requiresTwoFactor` field.
     assert!(
         body["secondFactors"]
             .as_array()
@@ -1340,14 +1292,11 @@ async fn test_password_login_sibling_configured_origin_cannot_drop_passkey_secon
     );
 }
 
-/// 回归（审计 run-3：herald.passkey.login-face-toggle-not-enforced）：
-/// 当 realm 关闭 passkey 开关时，4 个 passkey 登录/2FA 端点必须统一返回 404，
-/// 且密码登录探测返回 false（不会因关闭开关把已注册 passkey 的用户锁死）。
+/// 回归：realm 关闭 passkey 开关时 4 个 passkey 登录/2FA 端点统一 404，密码登录探测返回 false（不因关闭开关锁死已注册用户）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_passkey_login_and_2fa_rejected_when_realm_toggle_disabled(ctx: &mut TestContext) {
     setup_passkey_env();
-    // First enable to register a passkey, then disable the realm toggle.
     setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
     let email = "passkey-toggle-disabled@test.com";
     let user_id = create_test_user(ctx, email, PASSWORD).await;
@@ -1400,7 +1349,6 @@ async fn test_passkey_login_and_2fa_rejected_when_realm_toggle_disabled(ctx: &mu
         );
     }
 
-    // Password login must succeed without demanding a disabled passkey 2FA.
     let login_payload = json!({
         "clientId": ctx._client_id,
         "email": email,

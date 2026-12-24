@@ -1,14 +1,4 @@
-// =============================================================================
-// Invoice PDF Generation and Template Tests
-// =============================================================================
-//
-// Tests for HTML template rendering, XSS prevention via HTML escaping,
-// IronPress PDF output validation, and edge cases (unicode, amounts).
-//
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-IV-009 (PDF Download) validation criteria
-//
-// =============================================================================
+// US-IV-009 (PDF Download)
 
 use chrono::Utc;
 use herald_domain::billing::invoice::{
@@ -18,10 +8,6 @@ use herald_domain::billing::invoice::{
 
 use super::invoice_pdf_generator::IronPressInvoicePdfGenerator;
 use herald_domain::billing::invoice::InvoicePdfGenerator;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn sample_invoice() -> Invoice {
     Invoice {
@@ -112,17 +98,11 @@ fn sample_detail_with_items() -> InvoiceDetail {
         history: vec![],
     }
 }
-// =========================================================================
-// PDF Generation Tests
-// =========================================================================
-
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-IV-009 -- handles non-ASCII characters
+// US-IV-009: non-ASCII characters
 
 #[tokio::test]
 async fn test_generate_pdf_with_unicode() {
     let mut detail = sample_detail_with_items();
-    // Use Chinese characters in buyer name and notes to test unicode handling
     detail.invoice.billing_name = Some("\u{5317}\u{4eac}\u{516c}\u{53f8}".to_string()); // Beijing Company in Chinese
     detail.invoice.notes = Some("\u{611f}\u{8c22}\u{60a8}\u{7684}\u{4e1a}\u{52a1}".to_string()); // Thank you for your business
 
@@ -136,7 +116,6 @@ async fn test_generate_pdf_with_unicode() {
     );
     let bytes = result.unwrap();
 
-    // Must still be a valid PDF
     assert_eq!(
         &bytes[0..4],
         b"%PDF",

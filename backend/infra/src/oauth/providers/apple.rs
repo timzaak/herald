@@ -1,5 +1,3 @@
-// Apple OAuth provider implementation (Sign in with Apple)
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::{
     entities::ProviderType,
@@ -23,12 +21,9 @@ pub struct AppleOAuthProvider;
 impl AppleOAuthProvider {
     const AUTH_URL: &'static str = "https://appleid.apple.com/auth/authorize";
     const TOKEN_URL: &'static str = "https://appleid.apple.com/auth/token";
-    // `pub` so the `[apple_oauth]` config default and the web redirect caller
-    // both resolve the canonical Apple JWKS endpoint from one place.
     pub const JWKS_URL: &'static str = "https://appleid.apple.com/auth/keys";
 }
 
-// Apple's token response
 #[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct AppleTokenResponse {
@@ -39,7 +34,6 @@ struct AppleTokenResponse {
     id_token: String,
 }
 
-// JWT claims for Apple client secret
 #[cfg(test)]
 #[derive(Debug, Serialize)]
 struct AppleClientSecretClaims {
@@ -50,9 +44,6 @@ struct AppleClientSecretClaims {
     exp: u64,
 }
 
-// Decoded ID token claims. `pub` because `verify_apple_id_token` is a public
-// function whose return type must be equally visible; the Apple native login
-// handler (different crate) reads these fields after verification.
 #[derive(Debug, Deserialize)]
 pub struct AppleIdTokenClaims {
     pub sub: String, // Apple's unique user ID
@@ -60,7 +51,6 @@ pub struct AppleIdTokenClaims {
     pub aud: String,
     pub exp: u64,
     pub email: Option<String>,
-    // Apple serializes this as the string "true"/"false" (never a bool).
     pub email_verified: Option<String>,
 }
 
@@ -90,7 +80,6 @@ impl OAuthProviderHandler for AppleOAuthProvider {
             .set_auth_uri(AuthUrl::new(Self::AUTH_URL.to_string())?)
             .set_redirect_uri(RedirectUrl::new(config.redirect_uri.clone())?);
 
-        // Honor realm-configured scopes; fall back to Apple default if none.
         let scopes: Vec<Scope> = if config.scopes.is_empty() {
             vec![
                 Scope::new("name".to_string()),
@@ -125,10 +114,6 @@ impl OAuthProviderHandler for AppleOAuthProvider {
         H: HttpClient + Send + Sync,
     {
         async move {
-            // Note: For Apple, you need to pass AppleOAuthConfig instead of OAuthConfig
-            // This is a simplified implementation that requires the client_secret parameter
-            // to be generated externally using JWT with the private key
-
             // Exchange code for tokens
             let token_body = format!(
                 "client_id={}&client_secret={}&code={}&grant_type=authorization_code&redirect_uri={}",
@@ -173,11 +158,8 @@ impl OAuthProviderHandler for AppleOAuthProvider {
             )
             .await?;
 
-            // A hidden/withheld Apple email must not fail the login (the
-            // account row has a NOT NULL email): synthesize the deterministic
-            // placeholder `{sub}@apple.placeholder` with `verified=false`,
-            // same contract as the Apple native entrance. First-party UI then
-            // guides the user to bind a real mailbox.
+            // Withheld Apple email → deterministic `{sub}@apple.placeholder` with
+            // verified=false (NOT NULL email column); first-party UI guides binding.
             let (email, verified) = match claims.email {
                 Some(email) => (email, claims.email_verified.as_deref() == Some("true")),
                 None => (
@@ -250,8 +232,6 @@ where
     Ok(token_data.claims)
 }
 
-// Helper to generate Apple client secret JWT (if needed)
-// Note: This requires the 'jsonwebtoken' crate and p8 private key
 #[cfg(test)] // 保留用于测试环境
 pub fn generate_apple_client_secret(
     client_id: &str,

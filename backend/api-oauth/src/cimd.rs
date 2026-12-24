@@ -1,7 +1,6 @@
-// CIMD client resolution orchestration: per-IP/per-realm rate limits (the
-// fetch is the amplification cost), positive/negative caching (a broken
-// origin must not turn repeated authorize attempts into a fetch loop), and
-// the failure mapping — see `resolve_cimd_client` for the 400-not-302 rule.
+// Per-IP/per-realm rate limits (the fetch is the amplification cost) plus positive/negative
+// caching (a broken origin must not turn repeated attempts into a fetch loop) — see
+// `resolve_cimd_client` for the 400-not-302 rule.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -28,10 +27,9 @@ fn cache_key(prefix: &str, client_id: &str) -> String {
     format!("{prefix}{}", URL_SAFE_NO_PAD.encode(digest))
 }
 
-/// Resolve a CIMD client for an authorize flow (cache → limits → fetch).
-/// All failures are 400 bad_request: the client's callback cannot be
-/// trusted before its identity validates, so no OAuth error redirect is
-/// ever issued for this path.
+/// Resolves a CIMD client (cache → limits → fetch). All failures are 400 bad_request: the
+/// client's callback cannot be trusted before its identity validates, so no OAuth error
+/// redirect is ever issued for this path.
 pub(crate) async fn resolve_cimd_client(
     state: &AppState,
     realm_id: &str,
@@ -65,8 +63,7 @@ pub(crate) async fn resolve_cimd_client(
         serde_json::from_str::<ClientMetadataDocument>(&json)
             .map_err(|_| ApiError::internal("Internal server error".to_string()))?
     } else {
-        // Cache miss: this is the attempt that pays the outbound cost, so
-        // it is the one the double rate limit bounds.
+        // Cache miss: this attempt pays the outbound cost, so it is the one the rate limit bounds.
         rate_limit_hit(
             state,
             format!("rl:cimd-fetch:ip:{ip}"),
@@ -85,11 +82,8 @@ pub(crate) async fn resolve_cimd_client(
         let fetcher = &state.cimd_metadata_fetcher;
         match fetcher.fetch(client_id).await {
             Ok(document) => {
-                // TTL = min(origin max-age, hard ceiling); no hint → the
-                // default. A zero hint is a legal "always revalidate"
-                // instruction, but SETEX needs a positive expiry: clamp to
-                // 1s so a successful fetch cannot 500 (with no negative
-                // cache written, retries would re-fetch until rate-limited).
+                // TTL = min(origin max-age, ceiling); a zero hint is legal "always revalidate"
+                // but SETEX needs a positive expiry — clamp to 1s so a successful fetch cannot 500.
                 let ttl = document
                     .cache_max_age
                     .unwrap_or(CIMD_SUCCESS_CACHE_TTL_SECONDS)

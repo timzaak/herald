@@ -1,4 +1,3 @@
-/// Normalize to E.164 using the realm's default country code; any failure
 /// collapses to `None` so callers emit one uniform `invalid_phone`
 /// (anti-enumeration). Length is checked before parsing: the raw value
 /// feeds Redis rate-limit keys.

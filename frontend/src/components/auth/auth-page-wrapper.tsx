@@ -10,46 +10,25 @@ import { m } from '@/paraglide/messages'
 interface AuthPageWrapperProps {
   children: React.ReactNode
   realmName?: string | null
-  /**
-   * Public white-label configuration read from `GET /api/public-config/{realmId}`.
-   * The wrapper is a pure component: it never issues its own query, callers
-   * (auth routes) pass the resolved value in.
-   */
+  /** From `GET /api/public-config/{realmId}`; pure component — callers pass the resolved value. */
   whiteLabel?: PublicWhiteLabelConfig | null
 }
 
-/**
- * A gradient string is only applied when it begins with a safe, supported
- * prefix. Anything else silently falls back to the default Herald gradient so a
- * malformed/malicious value cannot inject arbitrary CSS.
- */
+/** Only safe gradient prefixes are applied; anything else falls back so a realm value cannot inject arbitrary CSS. */
 function isSafeGradient(value: string | null | undefined): value is string {
   if (!value) return false
   const trimmed = value.trim()
   return trimmed.startsWith('linear-gradient(') || trimmed.startsWith('radial-gradient(')
 }
 
-/**
- * Accept hex only (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`). The set is
- * intentionally narrower than what CSS allows: the admin form's WCAG contrast
- * warning (`getContrastRatio` in white-label-contrast.ts) only parses hex, so
- * restricting application to hex keeps the warning coverage identical to the
- * applied-color set. A non-hex value (e.g. `rgb(...)`, a stray string) is
- * ignored so it cannot collapse Tailwind v4's theme (which composes
- * `oklch(var(--primary))`).
- */
+/** Hex only: the WCAG warning checker parses hex, and non-hex values could collapse the Tailwind v4 oklch theme. */
 const SAFE_COLOR_RE = /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
 
 function isValidAccentColor(value: string | null | undefined): value is string {
   return Boolean(value && SAFE_COLOR_RE.test(value.trim()))
 }
 
-/**
- * Preload a background image URL via a hidden `Image()` so a broken/inaccessible
- * URL never produces a broken-paint. Resolves `true` once the image decodes,
- * `false` on any error. Cleanup runs on both outcomes so repeated prop changes
- * do not leak listeners.
- */
+/** Preload via a hidden Image() so a broken URL never produces a broken-paint; resolves false on error. */
 function preloadImage(url: string): { promise: Promise<boolean>; cancel: () => void } {
   const img = new Image()
   let settled = false
@@ -73,8 +52,7 @@ function preloadImage(url: string): { promise: Promise<boolean>; cancel: () => v
   const cancel = () => {
     if (settled) return
     settled = true
-    // Reassign handlers so a late native callback becomes a no-op, and clear
-    // `src` to abort the in-flight request where the platform supports it.
+    // Late native callbacks become no-ops; clearing src aborts the request where supported.
     img.onload = null
     img.onerror = null
     img.src = ''
@@ -135,15 +113,13 @@ export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWra
     }
   }, [brandName, faviconUrl])
 
-  // Background image: preload before painting so a broken URL silently keeps
-  // the default gradient.
+  // Preload before painting so a broken URL silently keeps the default gradient.
   const [bgImageUrl, setBgImageUrl] = useState<string | null>(null)
 
   useEffect(() => {
     const url = background?.type === 'image' ? background.value?.trim() || null : null
     if (!url) {
-      // No image to preload: defer the reset so we never call setState
-      // synchronously inside the effect body (avoids cascading renders).
+      // Deferred reset: never setState synchronously in the effect body.
       const id = window.setTimeout(() => setBgImageUrl(null), 0)
       return () => window.clearTimeout(id)
     }
@@ -155,19 +131,13 @@ export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWra
     return cancel
   }, [background])
 
-  // Root style: accent color overrides the `--primary` / `--ring` CSS custom
-  // properties only. Never concatenated into className. Invalid CSS color values
-  // are ignored by the browser when assigned here, which is the safe fallback.
+  // Accent color overrides only the --primary/--ring custom properties, never className.
   const rootStyle: CSSProperties = {}
   if (isValidAccentColor(accentColor)) {
-    // Custom properties are not part of React's typed `CSSProperties`; assigning
-    // via a record cast is the documented pattern for shadcn/Tailwind v4 theming.
     ;(rootStyle as Record<string, string>)['--primary'] = accentColor
     ;(rootStyle as Record<string, string>)['--ring'] = accentColor
   }
 
-  // Background style: prefer a validated gradient string, else a successfully
-  // preloaded image. Anything else leaves the default gradient class intact.
   if (background?.type === 'gradient' && isSafeGradient(background.value)) {
     ;(rootStyle as Record<string, string>)['backgroundImage'] = background.value.trim()
   } else if (bgImageUrl) {
@@ -214,16 +184,11 @@ export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWra
           <div aria-hidden="true" className="mt-4 h-[2.5px] w-8 rounded-full bg-gold" />
         </div>
         {children}
-        {/* The testid wraps only the footer text: hoisting it to the row
-            would leak the switcher's label into e2e textContent assertions. */}
+        {/* Testid wraps only the footer text: hoisting it would leak the switcher label into e2e assertions. */}
         <div className="mt-8 border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <div data-testid={footerText ? 'auth-brand-footer' : 'auth-powered-by'}>
-              {/* Default footer content when the realm has not configured its own
-                  footer text — the white-label fallback rule (unconfigured field →
-                  default Herald presentation). Opens in a new tab so a user
-                  mid-login never navigates away from the page where they are
-                  typing credentials. */}
+              {/* New tab: a user mid-login must never navigate away from this page. */}
               {footerText || (
                 <a
                   href={BRAND_WEBSITE_URL}

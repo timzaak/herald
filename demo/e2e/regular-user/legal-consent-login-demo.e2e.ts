@@ -1,20 +1,4 @@
-/**
- * Login Re-consent Demo Tests
- *
- * User story: US-RU-012
- *
- * Scenarios:
- * - Agree path: after an admin publishes a new agreement version, a
- *   regular user logging in is prompted to re-consent. Agreeing completes login
- *   and issues a session.
- * - Refusal path: the same prompt offers a "Back to login" option.
- *   Clicking it returns the user to the login form without issuing a session.
- *
- * Compliance rules:
- * - All operations go through the UI (no direct API calls).
- * - Shared selectors are used for all DOM assertions.
- * - Test users are cleaned up after each test while preserving the realm admin.
- */
+// US-RU-012 - re-consent on login: agreeing completes login; refusal returns to the form without a session.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -49,9 +33,6 @@ test.describe('[Regular User] Login Re-consent Demo Tests', () => {
     })
   })
 
-  /**
-   * Register a fresh regular user through the UI and return the credentials.
-   */
   async function registerTestUser(
     page: Page,
     startTime: number
@@ -120,9 +101,6 @@ test.describe('[Regular User] Login Re-consent Demo Tests', () => {
     return { email, password }
   }
 
-  /**
-   * Clear all session state so the next login starts from an anonymous context.
-   */
   async function clearSession(page: Page): Promise<void> {
     await page.context().clearCookies()
     await page.evaluate(() => {

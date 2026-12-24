@@ -1,34 +1,6 @@
-/**
- * LDAP corporate-directory login demo tests.
- *
- * Covers the corporate-login user stories (docs/user-stories/auth/support-ldap.md)
- * as ONE login-flow file (they share the ldap-toggle → ldap-login-form closure
- * and the realm setup helper):
- *   - US-LD-001: employee signs in with the corporate directory account
- *     (happy path + anti-enumeration failures + directory-unavailable)
- *   - US-LD-002: first login JIT-provisions the Herald account with zero
- *     registration steps (consent, when the realm requires it, comes before
- *     the account is created)
- *   - US-LD-003 (login side): admin disables LDAP → entry hidden, password
- *     login unaffected (regression guard for the shared login state machine)
- *
- * The directory is the REAL demo OpenLDAP container (seeded users: alice with
- * mail, a duplicate uid under two OUs). The realm's config — including the
- * private-CA trust the v1 Settings UI does not manage — is seeded via the
- * admin configs API by helpers/login-methods/ldap-setup.ts; every user-visible step below
- * is driven through the UI. This mirrors the email-otp demos reading the OTP
- * code from Redis: the flow is real, the out-of-band input is injected.
- *
- * Anti-enumeration is asserted as EQUALITY: wrong password, unknown user and
- * multi-match (the duplicate uid) must produce the exact same error text —
- * never per-cause differences.
- *
- * NOT-COVERED (explicit): disabled-account rejection, directory-email
- * matching an existing account, no-mail JIT provisioning (placeholder), the
- * TOTP/OAuth co-existence flows and audit visibility — all covered by backend
- * scenario tests; the no-mail user also needs an uncleanable placeholder
- * account. Cross-realm config isolation is covered by backend tests.
- */
+// US-LD-001/002 + US-LD-003 (login side) - corporate-directory login, JIT provisioning, disable degradation.
+// Real demo OpenLDAP container; realm config incl. private-CA trust is seeded via the admin configs API
+// (ldap-setup.ts). Anti-enumeration asserts EXACT equality of error text across all failure causes.
 
 import { test, expect, cleanupTestData, type Page } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -82,11 +54,6 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
   // Per-test list of JIT-created accounts to delete in afterEach.
   let usedEmails: string[] = []
 
-  /**
-   * Drive the corporate login UI: fresh session → login page → switch into
-   * the corporate form → fill credentials → submit. Returns the
-   * POST /login/ldap response so callers can assert its status.
-   */
   async function submitLdapLogin(page: Page, username: string, password: string): Promise<Response> {
     await page.context().clearCookies()
     await page.evaluate(() => {
@@ -110,15 +77,6 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
     return responsePromise
   }
 
-  /**
-   * Submit corporate credentials and return the shared login error region's
-   * text once it renders (the failure surface for every LDAP login error).
-   *
-   * The rendered 401 text appends a per-request correlation id in parentheses
-   * (frontend getErrorMessage behavior for support); the anti-enumeration
-   * invariant lives in the message copy itself, so the id is stripped before
-   * callers compare texts for equality.
-   */
   async function submitLdapLoginAndReadError(page: Page, username: string, password: string): Promise<string> {
     const response = await submitLdapLogin(page, username, password)
     expect(response.status()).toBe(401)
@@ -254,7 +212,7 @@ test.describe('[Regular User] LDAP corporate-directory login demo tests', () => 
     })
 
     await test.step('Then: reload login — the corporate entry is NOT visible', async () => {
-      // Clear any cached public ldap-status (React Query) before reloading so
+      // Clear the cached public ldap-status (React Query) before reloading so
       // a stale enabled:true does not keep the toggle mounted.
       await page.context().clearCookies()
       await page.evaluate(() => {

@@ -1,43 +1,5 @@
-/**
- * Credit Bucket Directory Management Demo Tests (Realm Admin)
- *
- * User Stories:
- * - US-CB-001 场景1 (a): admin create + edit a Credit Bucket.
- * - US-CB-001 场景1 (b): a fresh bucket starts with zero distribution-rule
- *   references, while a seeded bucket already targeted by rules exposes those
- *   references read-only in its editor (the current "single registration pool"
- *   contract is expressed through distribution rules, NOT a per-realm flag).
- * - US-CB-001 场景2: disabling a bucket keeps already-held balances intact.
- * - US-CB-002 场景1: a coverage set of ≥1 client app is required (schema
- *   `.min(1)` — fail-loud validation error, no silent submit).
- * - US-CB-003 场景1: an entitlement mapping targets a bucket via a
- *   distribution rule; that binding is surfaced on the bucket as a read-only
- *   `ruleReferences` entry and reflected in `ruleReferenceCount`.
- * - US-CB-001 删除: bucket_in_use 409 blocks an in-use bucket; an empty
- *   throwaway bucket deletes cleanly.
- *
- * Design truth: `backend/api-billing/src/credit_bucket_handlers.rs` —
- * `BucketResponse` carries `ruleReferenceCount` and `BucketDetailResponse`
- * carries read-only `ruleReferences`. Error codes: `bucket_key_duplicate` 400,
- * `bucket_in_use` 409. There is NO `registration_pool_conflict` and NO
- * `receivesRegistrationCredits` field (removed by multi-wallet-grant-rules).
- *
- * Role: realm-admin (`REALM_ADMINS[realmId]`). Navigation is by route
- * `/manage/billing/credit-buckets` — the sidebar entry testid
- * `sidebar-menu-credit-buckets` is i18n-derived and therefore intentionally
- * NOT used (see selectors.ts creditBucket loud note).
- *
- * Test Structure:
- * - `test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)')`.
- * - Each `test()` maps to one US scenario with BDD `test.step('Given/When/Then …')`
- *   in Chinese, mirroring `billing-admin/points-admin-comprehensive-demo.e2e.ts`.
- * - `beforeEach`: `verifyTestEnvironment`; `afterEach`: `cleanupTestData`.
- * - All assertions land on persistent state (list-item / detail / disabled-badge
- *   / stable error region / admin-wallets row). Toasts are auxiliary only.
- *
- * Authoring only (DE-D02). Execution is owned by DE-D06 via
- * `--grep "Credit Bucket 目录管理"`. This file is type-checked, not run, here.
- */
+// US-CB-001/002/003 - bucket CRUD + disable keeps held balances + rule references + bucket_in_use 409.
+// Navigate by route: the sidebar testid is i18n-derived and intentionally unused.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { SELECTORS } from '../selectors'
@@ -59,24 +21,8 @@ import {
   CREDIT_BUCKET_REALMS,
 } from '../helpers/billing/bucket-seed-ids'
 
-/**
- * Realm used for admin-side directory tests.
- *
- * `realm-001` is the primary demo realm: it seeds the Credit Bucket directory
- * (`primary-pool` registration receiver + `promo-pool` secondary), a points
- * demo user (`user@realm-001.com`) holding balance in `primary-pool`, and
- * one-time entitlement mappings (one intentionally `bucket_id = NULL`).
- */
 const REALM_ID = CREDIT_BUCKET_REALMS.POINTS
 
-/**
- * Design truth: NO `isDefault` / `set-default` / `default-bucket` control
- * exists anywhere in the Bucket editor (docs/user-stories/billing/credit-bucket.md;
- * `frontend/src/components/billing/credit-bucket/*.tsx` — verified by grep:
- * no `data-testid` matching these patterns is emitted). The test below asserts
- * this absence with a negative locator so a future regression that reintroduces
- * a default-bucket control is caught loudly.
- */
 const A4_DEFAULT_CONTROL_TESTIDS =
   '[data-testid*="is-default"], [data-testid*="set-default"], [data-testid*="default-bucket"]'
 
@@ -120,7 +66,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
 
     let createdBucketId: string
     await test.step('When: 新建 Bucket（填写 bucket_key + name + ≥1 覆盖项）', async () => {
-      // Resolve a real client-app id by briefly opening the editor to read the
+      // Resolve a coverage client-app id by briefly opening the editor to read the
       // coverage multiselect (lists every client app in the realm). This avoids
       // hardcoding an app UUID that could drift across re-seeds. The create flow
       // itself is then driven by `createBucketViaUI`, which owns navigation +
@@ -138,7 +84,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     await test.step('Then: 目录列表渲染新 bucket 项；默认启用（无 -disabled-badge）', async () => {
       const item = page.locator(SELECTORS.creditBucket.listItem(createdBucketId!))
       await expect(item).toBeVisible({ timeout: 10000 })
-      // Newly created bucket defaults to enabled=true (POST default). The
+      // A bucket created via POST defaults to enabled=true. The
       // disabled badge is conditionally rendered only when enabled=false, so its
       // absence on the item is the persistent signal of the default-enabled state.
       await expect(
@@ -161,8 +107,6 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
 
     await test.step('Then: A4 — 编辑器内不存在 *is-default* / *set-default* / *default-bucket* 控件', async () => {
-      // Open the editor for the just-edited bucket and assert no default-bucket
-      // control exists within the editor scope. Documents design decision.
       await openBucketEditor(page, createdBucketId!)
       const editorScope = page.locator(SELECTORS.creditBucket.editor)
       await expect(editorScope.locator(A4_DEFAULT_CONTROL_TESTIDS)).toHaveCount(0)
@@ -360,9 +304,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     await test.step('Then: 列表项持久化渲染 coveredClientAppCount ≥1', async () => {
       // The list item footer renders `m.credit_buckets.covered_apps_count({count})`.
       // Assert the count is non-zero by checking the rendered text contains a
-      // digit ≥1 for the coverage count. The list item carries the bucketKey
-      // text plus counts in its footer; assert it contains at least one covered
-      // app by checking the item text reflects a non-zero coverage.
+      // digit ≥1 for the coverage count.
       const item = page.locator(SELECTORS.creditBucket.listItem(createdBucketId!))
       await expect(item).toBeVisible()
       // Persistent state: the bucketKey is present and the coverage count text
@@ -547,7 +489,7 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
       )
       const [, userId, bucketId] = rowTestid!.match(rowTestidRe)!
 
-      // Read the held balance TOTAL from this row before disabling. The row
+      // Before the disable, snapshot the held balance TOTAL from this row: the row
       // renders the bucket total inside a `<div class="text-2xl font-bold">`
       // (PointsWalletsPage.tsx renderWalletRow). Reading the WHOLE row text
       // would be brittle: disabling the bucket later inserts a `Disabled`
@@ -566,7 +508,6 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     })
 
     await test.step('When: 禁用该 bucket（editor-enabled 关闭并保存）', async () => {
-      // Navigate back to the directory and disable the bucket via the editor.
       await page.goto(`/${REALM_ID}/manage/billing/credit-buckets`)
       await expect(page.locator(SELECTORS.creditBucket.directoryPage)).toBeVisible()
       await editBucketViaUI(page, bucketId, { enabled: false })
@@ -684,21 +625,11 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
 
   // Helper: resolve the first coverage app id from the editor multiselect.
 
-  /**
-   * Resolve a client-app id from the coverage multiselect by briefly opening the
-   * "new bucket" editor, reading the first item's testid suffix, then navigating
-   * back to the directory root. Used to avoid hardcoding client-app UUIDs that
-   * could drift across re-seeds. The directory POM is used so the helper leaves
-   * the page on the directory page (no open editor) when it returns.
-   *
-   * Implemented as a module-scope helper so every test in this describe shares
-   * one deterministic coverage-id resolution path.
-   */
   async function discoverFirstCoverageAppId(
     page: import('@playwright/test').Page,
     directory: CreditBucketDirectoryPage,
   ): Promise<string> {
-    // Navigate to the directory root (closes any open editor), then open the
+    // Return to the directory root (closes any open editor), then open the
     // create editor to read the coverage multiselect. The multiselect search
     // input lives inside a Radix Popover and is NOT in the DOM until the
     // `bucket-coverage-multiselect` trigger is clicked — click the trigger
@@ -716,8 +647,8 @@ test.describe('[Realm Admin] Credit Bucket 目录管理 (US-CB-001/002/003)', ()
     // this the popover stays open and interferes with the next editor interaction).
     await page.keyboard.press('Escape')
     await expect(search).toBeHidden({ timeout: 2000 })
-    // Return to the directory root so callers (e.g. `createBucketViaUI`) start
-    // from a known navigation state.
+    // gotoDirectory returns the helper's navigation to the directory root so callers
+    // (e.g. `createBucketViaUI`) start from a known navigation state.
     await directory.gotoDirectory(REALM_ID)
     return testid!.replace('bucket-coverage-multiselect-item-', '')
   }

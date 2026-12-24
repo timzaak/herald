@@ -93,7 +93,6 @@ function RolePermissionMatrix({
 
   const [localAssignedIds, setLocalAssignedIds] = useState<string[]>(assignedPermissionIds)
 
-  // Reset local edits when switching roles or when server state refreshes.
   const assignedKey = useMemo(
     () => `${role.id}:${assignedPermissionIds.slice().sort().join(',')}`,
     [role.id, assignedPermissionIds]

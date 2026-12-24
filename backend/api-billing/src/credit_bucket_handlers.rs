@@ -1,10 +1,4 @@
-//! Credit Bucket directory handlers (reads + writes/overview).
-//!
-//! Implements the directory endpoints over `PostgresBillingRepository`'s inherent
-//! bucket directory methods. Permission gate: Realm Admin `points.manage`.
-//! HTTP contracts follow the crate's camelCase convention. Each management
-//! response surfaces the distribution rules referencing the bucket
-//! (`ruleReferences`); registration routing is configured through those rules.
+//! Credit Bucket directory handlers; Realm Admin `points.manage` gate.
 
 use axum::{
     Json,
@@ -29,12 +23,9 @@ use herald_core::domain::common::entities::app_errors::CoreError;
 /// (mirrors DB CHECK constraint `chk_credit_buckets_key`).
 const BUCKET_KEY_MAX_LEN: usize = 64;
 
-//
-// Surfaced as typed OpenAPI schemas so `@hey-api/openapi-ts` can generate
-// strongly-typed clients.
+// Surfaced as typed OpenAPI schemas for openapi-ts clients.
 
-/// 400 `bucket_key_duplicate` body: the requested `bucketKey`
-/// already exists in this realm (`uq_credit_buckets_realm_key`).
+/// 400 `bucket_key_duplicate` body (`uq_credit_buckets_realm_key`).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct BucketKeyDuplicateErrorBody {
     pub code: &'static str,
@@ -48,12 +39,9 @@ pub struct BucketInUseErrorBody {
     pub code: &'static str,
     pub active_subscriptions: i64,
     pub holders_with_balance: i64,
-    /// Distribution rules / quota entitlements still targeting the bucket —
-    /// without this dimension a rule-only block answered 409 with all-zero
-    /// counts.
+    /// Distribution rules / quota entitlements still targeting the bucket.
     pub rule_references: i64,
-    /// Historical wallet/transaction/ledger rows still referencing the bucket.
-    /// A zero-balance bucket with history must be disabled, not deleted.
+    /// Historical rows referencing the bucket: zero-balance with history is disabled, not deleted.
     pub history_references: i64,
 }
 
@@ -74,12 +62,8 @@ fn validate_bucket_key(key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Translate a `CreditBucketError` into the error contract.
-///
-/// Structured variants produce 400/409 with the exact body shapes; passthrough
-/// `Other(CoreError)` keeps the wrapped error's status (404 for NotFound, 500
-/// for DatabaseError, etc.). Must NOT flatten structured variants through
-/// `From<CreditBucketError> for CoreError`.
+/// Structured variants → 400/409 bodies; Other(CoreError) passthrough. Never
+/// flatten structured variants via the CoreError conversion.
 fn map_bucket_error(err: CreditBucketError) -> ApiError {
     match err {
         CreditBucketError::BucketKeyDuplicate { realm_id: _ } => {
@@ -105,19 +89,12 @@ fn map_bucket_error(err: CreditBucketError) -> ApiError {
     }
 }
 
-/// Best-effort fallback when a `CoreError` is surfaced directly (overview path
-/// does not use `CreditBucketError`). Mirrors `ApiError::from(CoreError)` but
-/// inlined here so the overview handler stays explicit about its mapping.
+/// Best-effort CoreError mapping for the overview path (no CreditBucketError there).
 fn map_core_error(err: CoreError) -> ApiError {
     ApiError::from(err)
 }
 
-/// Permission check helper for Credit Bucket directory operations and sibling
-/// `points.manage`-gated writes (e.g. entitlement-mapping ownership writes).
-///
-/// Mirrors `handlers::require_billing_permission` but gated on `points.manage`
-/// (bucket directory / ownership / grant management requires Realm
-/// Admin `points.manage`). Performs realm boundary + business permission check.
+/// Realm boundary + `points.manage` check (bucket directory / ownership / grants).
 pub(crate) async fn require_points_manage_permission(
     state: &AppState,
     identity: &Identity,
@@ -128,9 +105,7 @@ pub(crate) async fn require_points_manage_permission(
     admin.require_permission(state, "points", "manage").await
 }
 
-/// Read-side gate for the Credit Bucket catalog (`points.view` is the read
-/// authority; `points.manage` is write-only, its holders keep read via the
-/// manage⇒view implication). Mirrors `require_points_manage_permission`.
+/// Read-side gate (`points.view`; manage holders keep read via implication).
 pub(crate) async fn require_points_view_permission(
     state: &AppState,
     identity: &Identity,
@@ -141,11 +116,7 @@ pub(crate) async fn require_points_view_permission(
     admin.require_permission(state, "points", "view").await
 }
 
-/// Reference to a Client App covered by a Credit Bucket (detail view).
-///
-/// Only carries an id today; the frontend resolves display metadata via the
-/// existing client-app directory. Kept as a struct (not a bare `Uuid`) so the
-/// SDK contract is forward-compatible with future enrichment.
+/// Client App reference (struct, not bare Uuid, so the SDK contract stays extensible).
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientAppRef {
@@ -162,8 +133,7 @@ pub struct BucketResponse {
     pub display_order: i32,
     pub enabled: bool,
     pub covered_client_app_count: i64,
-    /// Number of distribution rules currently targeting this bucket (across
-    /// both `entitlement_mapping` and `realm_registration` owners).
+    /// Distribution rules targeting this bucket (mapping + registration owners).
     pub rule_reference_count: i64,
 }
 
@@ -174,8 +144,7 @@ pub struct BucketDetailResponse {
     pub id: Uuid,
     pub bucket_key: String,
     pub name: String,
-    /// Optional human-readable description (echoed from the stored bucket;
-    /// POST/PUT already accept this field).
+    /// Echoed from the stored bucket.
     pub description: Option<String>,
     pub display_order: i32,
     pub enabled: bool,
@@ -328,11 +297,7 @@ pub async fn get_credit_bucket_handler(
     Ok(Json(bucket_detail_to_response(detail)))
 }
 
-/// Request body for creating a Credit Bucket.
-///
-/// `client_app_ids` (coverage set) MUST be non-empty — enforced fail-loud at the
-/// handler layer (400). Registration routing is configured via distribution
-/// rules rather than a bucket-level switch.
+/// Coverage set must be non-empty (400); registration routing is rule-owned.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateCreditBucketRequest {
@@ -345,11 +310,7 @@ pub struct CreateCreditBucketRequest {
     pub client_app_ids: Vec<Uuid>,
 }
 
-/// Request body for updating a Credit Bucket (PUT).
-///
-/// All provided fields fully replace the stored state (coverage set is
-/// replaced, not merged). Clearing the coverage set (`client_app_ids` empty) is
-/// rejected with 400. Registration routing remains rule-owned.
+/// PUT fully replaces state; an empty coverage set is rejected with 400.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCreditBucketRequest {

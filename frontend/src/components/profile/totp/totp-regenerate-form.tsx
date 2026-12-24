@@ -43,8 +43,7 @@ export function TotpRegenerateForm({ onSuccess, onCancel }: TotpRegenerateFormPr
 
   const regenerateMutation = useFormMutation({
     mutationFn: async (data: { password: string }) => {
-      // Bind-authenticator reauth: obtain a single-use ticket with the user's
-      // password, then regenerate the TOTP secret with it.
+      // Single-use reauth ticket from the user's password, then regenerate the TOTP secret with it.
       const reauth_token = await obtainReauthToken('bind_authenticator', data.password)
       const response = await withTimeout(handleRegenerateTotp({ body: { ...data, reauth_token } }))
       return response.data as RegenerateTotpResponse

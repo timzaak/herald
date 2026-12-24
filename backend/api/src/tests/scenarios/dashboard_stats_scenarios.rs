@@ -45,7 +45,6 @@ async fn create_first_party_token_for_user(ctx: &TestContext, user_id: &str) -> 
         .access_token
 }
 
-/// Insert an audit event directly into the database for seeding test data.
 async fn seed_audit_event(
     ctx: &TestContext,
     realm_id: &str,
@@ -67,7 +66,6 @@ async fn seed_audit_event(
     .expect("Failed to seed audit event");
 }
 
-/// Insert a user directly into the database for seeding test data.
 async fn seed_user(
     ctx: &TestContext,
     realm_id: &str,
@@ -90,7 +88,6 @@ async fn seed_user(
     user_id.to_string()
 }
 
-/// Create a second realm in the test schema for isolation tests.
 async fn seed_realm(ctx: &TestContext, realm_id: &str, name: &str) {
     sqlx::query("INSERT INTO realm (id, name) VALUES ($1, $2)")
         .bind(realm_id)
@@ -100,12 +97,6 @@ async fn seed_realm(ctx: &TestContext, realm_id: &str, name: &str) {
         .expect("Failed to seed realm");
 }
 
-/// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-010
-/// Covers: totalUsers, newUsers (within 7 days), activeUsers (distinct actors with successful logins)
-///
-/// Given a realm with known users (some recent, some older) and known audit events,
-/// When calling GET /api/dashboard/stats,
-/// Then response contains correct totalUsers, newUsers, and activeUsers counts.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestContext) {
@@ -119,13 +110,10 @@ async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestCont
     let three_days_ago = now - chrono::Duration::days(3);
     let ten_days_ago = now - chrono::Duration::days(10);
 
-    // Given: 1 admin user created by helper + 2 recent users + 1 older user = 4 total
     let _recent_user_a = seed_user(ctx, realm_id, "recent-a@test.com", &three_days_ago).await;
     let _recent_user_b = seed_user(ctx, realm_id, "recent-b@test.com", &three_days_ago).await;
     let _older_user = seed_user(ctx, realm_id, "older@test.com", &ten_days_ago).await;
 
-    // Given: audit events for active users (auth.login within 7 days)
-    // admin_user_id, recent_user_a have successful logins
     seed_audit_event(ctx, realm_id, "auth.login", &admin_user_id, &three_days_ago).await;
     seed_audit_event(
         ctx,
@@ -136,7 +124,6 @@ async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestCont
     )
     .await;
 
-    // When: admin calls dashboard stats
     let req = Request::builder()
         .method("GET")
         .uri("/api/dashboard/stats".to_string())
@@ -146,7 +133,6 @@ async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestCont
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 200 OK with correct counts
     assert_eq!(resp.status(), StatusCode::OK, "Expected 200 OK");
 
     let body: serde_json::Value = crate::tests::response_json(resp).await;
@@ -167,14 +153,12 @@ async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestCont
         .as_i64()
         .expect("Expected activeUsers as integer");
 
-    // 4 users total: admin (created by helper) + 2 recent + 1 older
     assert!(
         total_users >= 4,
         "Expected totalUsers >= 4, got {}",
         total_users
     );
 
-    // newUsers: only users created within last 7 days (admin + 2 recent = 3, older is excluded)
     assert!(
         new_users >= 3,
         "Expected newUsers >= 3 (admin + 2 recent users within 7 days), got {}",
@@ -189,12 +173,7 @@ async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestCont
     );
 }
 
-/// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-011
-/// Covers: authTrend array with correct date grouping, success_count and failure_count per day
-///
-/// Given a realm with audit events spanning multiple days (auth.login and auth.login_failed),
-/// When calling GET /api/dashboard/stats,
-/// Then response contains authTrend with correct daily aggregation.
+/// US-RA-011
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_dashboard_stats_auth_trend_aggregated(ctx: &mut TestContext) {
@@ -206,7 +185,6 @@ async fn test_scenario_dashboard_stats_auth_trend_aggregated(ctx: &mut TestConte
     let realm_id = &ctx._realm_id;
     let now = chrono::Utc::now();
 
-    // Given: events on today and yesterday
     let today = now;
     let yesterday = now - chrono::Duration::days(1);
 
@@ -224,7 +202,6 @@ async fn test_scenario_dashboard_stats_auth_trend_aggregated(ctx: &mut TestConte
     )
     .await;
 
-    // When: admin calls dashboard stats
     let req = Request::builder()
         .method("GET")
         .uri("/api/dashboard/stats".to_string())
@@ -241,7 +218,6 @@ async fn test_scenario_dashboard_stats_auth_trend_aggregated(ctx: &mut TestConte
         .as_array()
         .expect("Expected authTrend array in response");
 
-    // Then: authTrend should have 30 entries (last 30 days)
     assert!(!auth_trend.is_empty(), "Expected non-empty authTrend array",);
 
     // Find today's entry
@@ -372,7 +348,6 @@ async fn test_scenario_dashboard_stats_empty_realm_returns_zeros(ctx: &mut TestC
         "Precondition: no audit events in empty realm"
     );
 
-    // When: admin calls dashboard stats for the empty realm
     let req = Request::builder()
         .method("GET")
         .uri("/api/dashboard/stats".to_string())
@@ -382,7 +357,6 @@ async fn test_scenario_dashboard_stats_empty_realm_returns_zeros(ctx: &mut TestC
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 200 OK with zeroed metrics
     assert_eq!(resp.status(), StatusCode::OK, "Expected 200 OK");
 
     let body: serde_json::Value = crate::tests::response_json(resp).await;
@@ -423,12 +397,7 @@ async fn test_scenario_dashboard_stats_empty_realm_returns_zeros(ctx: &mut TestC
     }
 }
 
-/// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-001
-/// Covers: realm isolation -- stats for one realm must not leak data from another
-///
-/// Given two realms, Realm A with users and events, Realm B with only an admin user,
-/// When calling stats API for Realm B,
-/// Then Realm B stats show only its own data, not Realm A's.
+/// US-RA-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut TestContext) {
@@ -514,7 +483,6 @@ async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut Test
 
     let realm_b_session_token = create_first_party_token_for_user(ctx, &realm_b_admin_id).await;
 
-    // When: calling stats API for Realm B
     let req = Request::builder()
         .method("GET")
         .uri("/api/dashboard/stats".to_string())
@@ -527,7 +495,6 @@ async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut Test
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: Realm B stats show only its own data, not Realm A's
     assert_eq!(resp.status(), StatusCode::OK, "Expected 200 OK");
 
     let body: serde_json::Value = crate::tests::response_json(resp).await;
@@ -568,12 +535,7 @@ async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut Test
     }
 }
 
-/// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-001
-/// Covers: non-admin users cannot access dashboard stats
-///
-/// Given a realm with a regular (non-admin) user,
-/// When regular user calls stats API,
-/// Then returns 403 Forbidden.
+/// US-RA-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_dashboard_stats_non_admin_forbidden(ctx: &mut TestContext) {
@@ -584,7 +546,6 @@ async fn test_scenario_dashboard_stats_non_admin_forbidden(ctx: &mut TestContext
         create_admin_session_with_user(ctx, "dashboard-no-role@test.com", 1800).await;
     // Deliberately NOT calling grant_realm_admin_role
 
-    // When: regular user calls dashboard stats
     let req = Request::builder()
         .method("GET")
         .uri("/api/dashboard/stats".to_string())
@@ -594,7 +555,6 @@ async fn test_scenario_dashboard_stats_non_admin_forbidden(ctx: &mut TestContext
 
     let resp = app.clone().oneshot(req).await.unwrap();
 
-    // Then: 403 Forbidden
     assert_eq!(
         resp.status(),
         StatusCode::FORBIDDEN,

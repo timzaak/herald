@@ -86,14 +86,12 @@ impl AuditEventRepository for PostgresAuditEventRepository {
         let page_size = filters.page_size;
         let offset = page.saturating_mul(page_size);
 
-        // Get total count
         let total = query
             .clone()
             .count(&self.db)
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // Get paginated results
         let items: Vec<AuditEvent> = query
             .order_by_desc(audit_event::Column::CreatedAt)
             .offset(offset)

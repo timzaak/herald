@@ -28,13 +28,8 @@ interface PurchaseHistoryListProps {
   isLoading: boolean
   error?: unknown
   onDetailsClick: (attemptId: string) => void
-  /**
-   * Render a per-row Invoice button gated by the apply-eligibility API.
-   * Only rendered when the outer realm-level `invoicesVisible` gate is open
-   * AND the purchase is not a Stripe transaction (Stripe invoices are pushed
-   * via webhook — users apply through "My Invoices", never manually). The
-   * button itself reflects per-resource eligibility (P1-3/P1-4).
-   */
+  // Row Invoice button: hidden for Stripe purchases (webhook-pushed invoices;
+  // applied via "My Invoices"), per-row eligibility via the apply-eligibility API.
   realmId?: string
   onApplyInvoice?: (attemptId: string) => void
 }

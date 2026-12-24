@@ -1,38 +1,4 @@
-/**
- * IAP Provider Configuration Demo (US-IAP-001)
- *
- * User story source: docs/user-stories/billing/support-iap.md
- *   - US-IAP-001 (P0): Configure IAP payment channel credentials
- *
- * Coverage:
- *   - S1: Apple App Store — create, edit keeps the .p8 secret, delete.
- *   - S2: Google Play — create, edit keeps the Service Account JSON.
- *
- * NOT covered (declared gap):
- *   - US-IAP-001 scenario 3 (delete protection under active IAP subscriptions).
- *     The demo env has no active IAP subscriptions, so the 409 `delete-conflict`
- *     branch (DeleteConfirmDialog renders an active-sub count + Cancel-only
- *     footer; no `delete-confirm-button`) cannot be exercised via the UI. That
- *     branch is covered by backend tests. Do NOT mask this gap.
- *
- * Assertion discipline:
- *   - Assertions land on PERSISTENT state (provider row testids, the
- *     payment-providers list URL, the add-button reappearing post-delete).
- *   - Toasts (sonner) are NEVER used as a primary assertion — they are
- *     auto-dismissed and locale/volatile.
- *
- * Fixture discipline:
- *   - Unified fixture (`test` / `expect` / `cleanupTestData` from
- *     demo-page.fixtures). `demoLogger` is auto-finalized inside the fixture —
- *     tests MUST NOT call `logger.finalize()` manually.
- *   - `afterEach` runs `cleanupTestData(page, 'admin', { timestamp })`.
- *
- * Runner (this demo is compile-only):
- *   uv run scripts/demo-test-runner.py \
- *     "demo/e2e/billing-admin/iap-provider-config-demo.e2e.ts" \
- *     --run-id <RUN_ID> --grep "<test title>" --no-ngrok
- *   (--no-ngrok: IAP config is management-path only, no webhook dependency.)
- */
+// US-IAP-001
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -61,10 +27,6 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
     })
     await demoLogger.testCode.log('Test data cleaned up')
   })
-
-  // ==========================================================================
-  // S1: Apple App Store — create, edit keeps .p8, delete
-  // ==========================================================================
 
   test('[US-IAP-001 S1] Apple provider configuration — create, edit keeps .p8, delete', async ({
     page,
@@ -106,10 +68,8 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
     })
 
     await test.step('When edit Apple and leave .p8 blank', async () => {
-      // Edit with editSensitiveLeaveEmpty: change the non-secret fields to NEW
-      // values and intentionally leave the .p8 input blank. The successful save
-      // back to the list is the retention proof (the backend keeps the prior
-      // secret key when none is sent).
+      // editSensitiveLeaveEmpty: the save returning to the list is the retention proof (backend keeps the prior
+            // secret when none is sent).
       await paymentProvidersPage.configureIapProvider(
         'apple',
         {
@@ -125,9 +85,6 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
     })
 
     await test.step('Then edit persisted (provider row still present)', async () => {
-      // Retention of the prior .p8 is implied by the backend accepting the save
-      // with no secret sent — assert the save returned to the list (persistent
-      // state), NOT a toast.
       await expect(page.getByTestId('apple-provider-row')).toBeVisible()
       await expect(page.getByTestId('edit-apple-button')).toBeVisible()
       await demoLogger.testCode.log('Apple provider row present post-edit')
@@ -140,15 +97,10 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
 
     await test.step('Then Apple removed', async () => {
       await expect(page.getByTestId('apple-provider-row')).toHaveCount(0)
-      // The add-button reappears once the provider is no longer configured.
       await expect(page.getByTestId('add-apple-button')).toBeVisible()
       await demoLogger.testCode.log('Apple provider removed; add-button reappeared')
     })
   })
-
-  // ==========================================================================
-  // S2: Google Play — create, edit keeps Service Account JSON
-  // ==========================================================================
 
   test('[US-IAP-001 S2] Google provider configuration — create, edit keeps Service Account JSON', async ({
     page,
@@ -156,8 +108,7 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
   }) => {
     const runId = Date.now()
     const createPackageName = `com.cas.google.${runId}`
-    // A valid-shaped service-account JSON literal (structure only — the backend
-    // stores it; no live API calls happen in the management path).
+    // Structure-only service-account JSON; backend stores it, no live API calls on the management path.
     const serviceAccountJson = JSON.stringify({
       type: 'service_account',
       project_id: `cas-iap-${runId}`,
@@ -190,9 +141,6 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
     })
 
     await test.step('When edit Google and leave Service Account JSON blank', async () => {
-      // Edit with editSensitiveLeaveEmpty: change packageName, leave the
-      // service-account JSON input blank to assert retention of the prior
-      // secret. The successful save back to the list is the retention proof.
       await paymentProvidersPage.configureIapProvider(
         'google',
         {
@@ -210,10 +158,7 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
       await demoLogger.testCode.log('Google provider row present post-edit')
     })
 
-    // NOTE: Google is intentionally NOT deleted here. The US-IAP-002 Google
-    // one_time mapping demo needs a configured provider; leaving Google
-    // configured provides a stable fixture. That demo creates its own providers
-    // in its beforeAll if it needs a clean state. If it only requires Apple,
-    // this Google row can be deleted in a follow-up.
+    // Google intentionally NOT deleted: the US-IAP-002 Google one_time demo needs a configured provider; that
+        // demo provisions its own providers in beforeAll when it needs a clean state.
   })
 })

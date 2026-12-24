@@ -55,9 +55,8 @@ pub struct AssignRolesRequest {
 #[utoipa::path(
     get,
     path = "/api/permission/users/{userId}/roles",
-    // Must not collide with the self-service GET /api/user/roles handler (also
-    // fn get_user_roles): duplicate operationIds let one variant silently
-    // shadow the other in the generated TS SDK.
+    // Must not collide with the self-service GET /api/user/roles handler (same
+    // fn name): duplicate operationIds silently shadow in the generated TS SDK.
     operation_id = "permissionGetUserRoles",
     params(
         ("userId" = Uuid, Path, description = "User ID")
@@ -80,11 +79,8 @@ pub async fn get_user_roles(
     admin.require_permission(&state, "users", "view").await?;
     let realm_id = admin.realm_id().to_string();
 
-    // The realm is pinned by the admin session (permissions.md §4.2: admin
-    // endpoints take no realm path segment and cross-realm resources 404), so
-    // verify the target user exists in the caller's realm instead of loading
-    // the user globally and rejecting the realm mismatch with a 403 — that
-    // 403/404 split leaked cross-realm user existence.
+    // Realm pinned by the admin session (§4.2); scoped lookup instead of
+    // load-then-403, which leaked cross-realm user existence.
     let user_exists = account::Entity::find()
         .filter(account::Column::Id.eq(user_id))
         .filter(account::Column::RealmId.eq(realm_id.as_str()))
@@ -99,7 +95,6 @@ pub async fn get_user_roles(
         return Err(ApiError::not_found("User not found"));
     }
 
-    // Query user_roles with join to roles table
     let user_roles_data = user_roles::Entity::find()
         .filter(user_roles::Column::UserId.eq(user_id))
         .filter(user_roles::Column::RealmId.eq(realm_id.clone()))
@@ -151,7 +146,6 @@ pub async fn assign_roles_to_user(
     Path(user_id): Path<Uuid>,
     Json(request): Json<AssignRolesRequest>,
 ) -> Result<ApiResult<PermissionUserRolesResponse>, ApiError> {
-    // Validate request
     if let Err(errors) = request.validate() {
         return Err(ApiError::bad_request(format!(
             "Invalid request: {}",
@@ -163,10 +157,8 @@ pub async fn assign_roles_to_user(
     admin.require_permission(&state, "roles", "manage").await?;
     let realm_id = admin.realm_id().to_string();
 
-    // Scope the target lookup to the admin session's realm (permissions.md
-    // §4.2: cross-realm resources 404 rather than 403) and refuse Deleted(3)
-    // targets (users.md §4.2) — same guard as the users-module role/update
-    // write paths.
+    // Scoped to the admin realm (§4.2) and refuses Deleted(3) targets
+    // (users.md §4.2) — same guard as the users-module write paths.
     crate::admin::middleware::ensure_target_writable(
         &state.pool,
         &realm_id,
@@ -210,15 +202,10 @@ pub async fn assign_roles_to_user(
         ));
     }
 
-    // Security: grantor self-hold (permissions PRD §4.1 rules 2/3) — a
-    // delegated roles.manage holder must not reach beyond their own level by
-    // assigning a privileged builtin role (e.g. realm-admin) or another
-    // administrator's custom role to themselves. Assigning any role other
-    // than the plain builtin "user" role requires holding every permission it
-    // grants — only satisfied by callers already at that level. Custom
-    // (non-builtin-platform) permissions skip self-hold when the caller
-    // holds permissions.manage (§4.1 rule 5) — the same shared guard as the
-    // other grant surfaces and the domain role-assignment service.
+    // Grantor self-hold (§4.1 rules 2/3): a delegated roles.manage holder must
+    // not assign a role granting permissions beyond their own level — assigning
+    // anything but the builtin "user" role requires holding every permission it
+    // grants (custom permissions skip self-hold under permissions.manage, §4.1 rule 5).
     for role in &matching_roles {
         if role.is_builtin && role.name == "user" {
             continue;
@@ -243,7 +230,6 @@ pub async fn assign_roles_to_user(
         }
     }
 
-    // Assign each role
     let mut granted_events = Vec::new();
     for role_id in &unique_role_ids {
         let user_role = user_roles::ActiveModel {
@@ -252,28 +238,22 @@ pub async fn assign_roles_to_user(
             user_id: ActiveValue::Set(Some(user_id)),
             role_id: ActiveValue::Set(*role_id),
             // Provenance must match the other admin-console manual-grant
-            // surfaces (users-module PUT/create-user, realm bootstrap):
-            // Identity::client_id() is "" for the Identity::User callers that
-            // reach this handler, and the manual-row unique index ignores
-            // client_id — a divergent value would survive PUT role-replace
-            // revocation (which deletes ALL manual rows) and collide on re-grant.
+            // surfaces: a divergent client_id would survive PUT role-replace
+            // revocation (deletes ALL manual rows) and collide on re-grant.
             client_id: ActiveValue::Set(Some(ADMIN_WEB_CONSOLE_CLIENT_ID.to_string())),
             principal_type: ActiveValue::Set(principal_types::USER.to_string()),
             principal_id: ActiveValue::Set(user_id.to_string()),
-            // Admin-assign path is a manual grant (no payment
-            // origin, no subscription expiry).
+            // Admin-assign path is a manual grant (no payment origin, no expiry).
             source: ActiveValue::Set("manual".to_string()),
             source_id: ActiveValue::Set(None),
             expires_at: ActiveValue::Set(None),
             created_at: ActiveValue::Set(chrono::Utc::now().into()),
         };
 
-        // Try to insert
         match user_role.insert(state.db.as_ref()).await {
             Ok(_) => {
                 tracing::debug!(user_id = %user_id, role_id = %role_id, "Role assigned to user");
-                // Granted-only event collection — duplicate inserts are
-                // idempotent skips, not grants.
+                // Granted-only — duplicate inserts are idempotent skips.
                 granted_events.push(OutboundEventInput {
                     realm_id: realm_id.clone(),
                     event_type: OutboundEventType::RoleGranted,
@@ -291,7 +271,6 @@ pub async fn assign_roles_to_user(
                 });
             }
             Err(e) => {
-                // Check if this is a duplicate key error (idempotent)
                 if validation::is_duplicate_key_error(&e) {
                     tracing::debug!(
                         user_id = %user_id,
@@ -315,13 +294,11 @@ pub async fn assign_roles_to_user(
         state.webhook_outbound.emit(granted_events).await;
     }
 
-    // Invalidate user role cache
     let _ = state
         .permission_checker
         .invalidate_user_role_cache(&realm_id, &user_id.to_string())
         .await;
 
-    // Query and return updated user roles list
     let updated_roles = user_roles::Entity::find()
         .filter(user_roles::Column::UserId.eq(user_id))
         .find_also_related(roles::Entity)
@@ -392,9 +369,7 @@ pub async fn remove_role_from_user(
     admin.require_permission(&state, "roles", "manage").await?;
     let realm_id = admin.realm_id().to_string();
 
-    // Scope the target lookup to the admin session's realm (permissions.md
-    // §4.2: cross-realm resources 404 rather than 403) and refuse Deleted(3)
-    // targets (users.md §4.2) — same guard as the assignment path.
+    // Scoped to the admin realm (§4.2), refuses Deleted(3) targets (users.md §4.2).
     crate::admin::middleware::ensure_target_writable(
         &state.pool,
         &realm_id,
@@ -404,10 +379,8 @@ pub async fn remove_role_from_user(
     )
     .await?;
 
-    // Snapshot the doomed assignment's provenance before the delete — the
-    // role.revoked payload reports the actual grant source (this endpoint
-    // can also remove payment-granted rows), and the rows are unrecoverable
-    // afterwards.
+    // Snapshot provenance before the delete — role.revoked reports the actual
+    // grant source (this endpoint can also remove payment-granted rows).
     let removed_source = user_roles::Entity::find()
         .filter(user_roles::Column::UserId.eq(user_id))
         .filter(user_roles::Column::RoleId.eq(role_id))
@@ -425,7 +398,6 @@ pub async fn remove_role_from_user(
         })?
         .map(|row| row.source);
 
-    // Find and delete the user_role assignment
     let result = user_roles::Entity::delete_many()
         .filter(user_roles::Column::UserId.eq(user_id))
         .filter(user_roles::Column::RoleId.eq(role_id))
@@ -456,7 +428,6 @@ pub async fn remove_role_from_user(
         return Err(ApiError::not_found("User role assignment not found"));
     }
 
-    // Invalidate user role cache
     invalidate_user_role_cache(&state, &user_id.to_string()).await;
 
     tracing::info!(
@@ -508,8 +479,7 @@ pub fn router() -> axum::Router<AppState> {
         )
 }
 
-/// Record a user-role write outcome (audit.md requires failed RBAC writes to
-/// be audited alongside successes). Best-effort.
+/// Failed RBAC writes are audited alongside successes (audit.md). Best-effort.
 async fn record_user_role_audit(
     state: &AppState,
     identity: &Identity,
@@ -543,11 +513,7 @@ async fn record_user_role_audit(
     }
 }
 
-/// Invalidate user role cache after role changes
-///
-/// This helper function reduces nesting by extracting the cache invalidation logic
 async fn invalidate_user_role_cache(state: &AppState, user_id: &str) {
-    // Parse user_id once, reuse for both query and cache invalidation
     if let Ok(uuid) = Uuid::parse_str(user_id)
         && let Ok(Some(user)) = account::Entity::find()
             .filter(account::Column::Id.eq(uuid))

@@ -1,38 +1,3 @@
-// Scenario tests: Google One Tap login.
-//
-// Exercises the Google One Tap endpoint end-to-end through the HTTP layer:
-//   POST /api/oauth/{realmId}/google/one-tap
-//
-// Coverage focus:
-//   - direct-session mode: new-user creation + token family
-//   - account linkage by open_id and by email
-//   - downstream mode: downstream authorization code + PKCE exchange
-//   - rejections: invalid signature / expired token / audience mismatch /
-//     unverified email
-//   - provider config: realm without Google provider → 404
-//   - JWKS unreachable → 503 "Upstream service unavailable"
-//   - legal consent: the social entrances record deemed consent
-//     (source=oauth_callback) and issue the session in the same pass
-//     (direct + downstream modes)
-//
-// Framework alignment: mirrors `email_otp_send_verify_scenarios.rs` /
-// `realm_totp_config_scenarios.rs`:
-//   - `use crate::tests::helpers::*;` family imports
-//   - `SchemaTestContext as TestContext`
-//   - `#[test_context(TestContext)]` + `#[tokio::test]`
-//   - `ctx.create_unified_test_router()` + `tower::ServiceExt::oneshot`
-//   - Function names use the `google_one_tap_*` prefix — the runner locates
-//     the module by its unique module name.
-//
-// JWKS INJECTION (dependency injection via AppState)
-// `verify_google_id_token` accepts a `jwks_url` parameter. The production
-// `google_one_tap` handler reads it from `state.google_jwks_url`, which is
-// wired from the `[google_oauth]` config section (default = the real Google
-// endpoint). Scenario tests override that one field on a private owned
-// `AppState` copy via `ctx.create_unified_test_router_with_state(...)` — no
-// process-wide env var, so the scenarios are safe under parallel nextest runs
-// without `--test-threads=1`.
-
 use crate::tests::helpers::google_one_tap_helpers::{
     EmailVerifiedValue, MintIdTokenOpts, default_keypair, full_jwks_url, mint_test_google_id_token,
     spawn_default_jwks, spawn_wiremock_jwks, test_kid, wrong_keypair,
@@ -51,16 +16,10 @@ use serde_json::{Value, json};
 use test_context::test_context;
 use tower::ServiceExt;
 
-// Mirrored from `herald_core::domain::security_constants::OAUTH_STATE_TTL_SECONDS`
-// so the downstream-state seed below matches production TTL semantics.
+// Mirrors OAUTH_STATE_TTL_SECONDS so the seeded downstream state matches production TTL semantics.
 const OAUTH_STATE_TTL_SECONDS: u64 = 300;
 
-// Local setup helpers
-
-/// Insert an enabled Google provider config for the test Realm (mirrors the
-/// `public_config_scenarios.rs` direct-SQL seeding pattern). `client_id`
-/// defaults to `OAuthProviderTestConfig::google().client_id` so test ID
-/// Tokens minted with the same `aud` will validate.
+/// Seeds an enabled Google provider config; client_id defaults to OAuthProviderTestConfig::google() so test-minted tokens' aud validates.
 async fn enable_google_provider(ctx: &TestContext) {
     sqlx::query(
         "INSERT INTO oauth_provider_config (id, realm_id, provider_type, client_id, client_secret, scopes, enabled)
@@ -79,10 +38,7 @@ async fn enable_google_provider(ctx: &TestContext) {
     .expect("failed to seed enabled Google provider config");
 }
 
-/// Enable the realm registration policy so OAuth auto-provisioning of new
-/// accounts is permitted (mirrors `email_otp_send_verify_scenarios.rs` /
-/// `client_app_turnstile_scenarios.rs`). Without this, `find_or_create_user`
-/// rejects new-account creation with HTTP 409.
+/// Enables realm registration policy; without it OAuth auto-provisioning is rejected with 409.
 async fn enable_registration(ctx: &TestContext) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -96,13 +52,7 @@ async fn enable_registration(ctx: &TestContext) {
     .expect("failed to enable registration");
 }
 
-/// POST /api/oauth/{realmId}/google/one-tap with the given body fields.
-///
-/// `jwks_url` overrides the One Tap handler's JWKS source on a private owned
-/// `AppState` copy (via `create_unified_test_router_with_state`) so the
-/// request drives signature verification against the scenario's wiremock
-/// JWKS rather than the real Google endpoint. The shared `ctx.app_state` is
-/// untouched. Caller owns the response.
+/// POST google/one-tap; jwks_url overrides the JWKS source on a private owned AppState copy (ctx.app_state untouched).
 async fn post_one_tap(
     ctx: &TestContext,
     jwks_url: &str,
@@ -132,12 +82,7 @@ async fn post_one_tap(
     .unwrap()
 }
 
-/// Seed `oauth:state:{downstream_state}` in Redis with a valid
-/// `DownstreamAuthorizationState` JSON shape (mirrors production
-/// `backend/api-oauth/src/helper.rs:38-43` + the `issue_downstream_authorization_code`
-/// reader at `:722`). Returns the PKCE `code_verifier` that matches the
-/// stored `code_challenge`, so the scenario can subsequently exchange the
-/// issued `ac_*` code via `/token`.
+/// Seeds oauth:state:{state} in Redis with the production DownstreamAuthorizationState shape; returns the matching PKCE code_verifier.
 async fn seed_downstream_state(
     ctx: &TestContext,
     downstream_state: &str,
@@ -165,10 +110,7 @@ async fn seed_downstream_state(
     code_verifier
 }
 
-/// Return the number of `provider` rows linked to the given open_id (Google
-/// `sub`) for the test Realm. The production table is `provider` (not
-/// `oauth_provider_link`), with column `type` (not `provider_type`) and
-/// `open_id` (not `provider_user_id`) — see migration 0001_core.sql:61.
+/// Production table is `provider` (not oauth_provider_link) with columns `type`/`open_id` (migration 0001_core.sql:61).
 async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT COUNT(*) FROM provider
@@ -181,25 +123,13 @@ async fn count_provider_links_by_open_id(ctx: &TestContext, provider_user_id: &s
     .unwrap_or(0)
 }
 
-// Scenarios
-
-/// direct-session mode, brand-new Google `sub` → user auto-created → response
-/// is `OneTapDirectResponse`-shaped with a non-empty `accessToken`; DB gains
-/// exactly one user + one `oauth_provider_link` to Google.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_creates_new_user_and_returns_token_family(ctx: &mut TestContext) {
     enable_google_provider(ctx).await;
     enable_registration(ctx).await;
-    // This scenario asserts user creation + token family + registration
-    // credit. A brand-new OAuth user has no consent rows, but the social
-    // entrance deems consent at the callback (deemed-consent variant —
-    // covered by `google_one_tap_deemed_consent_records_consent_and_issues_tokens`),
-    // so the platform-default agreements can stay deployed without gating
-    // this session.
-    // OAuth first-login creation is a registration for points purposes
-    // (points PRD 注册积分): seed a Registration rule so the grant is
-    // observable.
+    // New OAuth user has no consent rows: the social entrance deems consent at the callback (see the deemed-consent scenario), so defaults stay deployed without gating this session.
+    // OAuth first-login creation is a registration for points purposes (注册积分): seed a Registration rule so the grant is observable.
     const REGISTRATION_BONUS: i64 = 1000;
     crate::tests::helpers::points_helpers::seed_realm_registration_rules(
         &ctx._app_state.pool,
@@ -210,8 +140,6 @@ async fn google_one_tap_creates_new_user_and_returns_token_family(ctx: &mut Test
         1,
     )
     .await;
-    // Start the wiremock JWKS serving the default keypair under `test_kid()`,
-    // and point the One Tap handler at it via the AppState override.
     let jwks = spawn_default_jwks().await;
     let jwks_url = full_jwks_url(&jwks.0.uri());
 
@@ -249,7 +177,6 @@ async fn google_one_tap_creates_new_user_and_returns_token_family(ctx: &mut Test
         .expect("response must include userId");
     let user_id = uuid::Uuid::parse_str(user_id_str).expect("userId must be a valid UUID");
 
-    // DB: a new active account exists under this realm with a Google link.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND id = $2")
             .bind(&ctx._realm_id)
@@ -265,7 +192,6 @@ async fn google_one_tap_creates_new_user_and_returns_token_family(ctx: &mut Test
         "One Tap must create exactly one oauth_provider_link to Google"
     );
 
-    // The created account received the registration credit once.
     let ledgers = crate::tests::helpers::points_helpers::get_user_ledgers_by_credit_type(
         ctx,
         user_id,
@@ -280,8 +206,6 @@ async fn google_one_tap_creates_new_user_and_returns_token_family(ctx: &mut Test
     );
 }
 
-/// second login with the same Google `sub` reuses the same Herald `user_id`;
-/// no duplicate account or link.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_matches_existing_user_by_open_id(ctx: &mut TestContext) {
@@ -293,7 +217,6 @@ async fn google_one_tap_matches_existing_user_by_open_id(ctx: &mut TestContext) 
     let google_sub = format!("ot-returning-{}", uuid::Uuid::now_v7());
     let email = format!("ot-return-{}@test.com", uuid::Uuid::now_v7());
 
-    // First One Tap login → creates the account.
     let first_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: google_sub.clone(),
         email: email.clone(),
@@ -307,7 +230,6 @@ async fn google_one_tap_matches_existing_user_by_open_id(ctx: &mut TestContext) 
         .expect("first login must return userId")
         .to_string();
 
-    // Second One Tap login with the same `sub` must reuse the same user_id.
     let second_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: google_sub.clone(),
         email: email.clone(),
@@ -329,7 +251,6 @@ async fn google_one_tap_matches_existing_user_by_open_id(ctx: &mut TestContext) 
         "One Tap must reuse the same user_id for the same Google sub"
     );
 
-    // No duplicate account or provider link.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
@@ -349,9 +270,6 @@ async fn google_one_tap_matches_existing_user_by_open_id(ctx: &mut TestContext) 
     );
 }
 
-/// `open_id → email → create` chain: a pre-existing email/password user is
-/// re-used when the same email arrives via One Tap (linked under the Google
-/// provider, same account, no duplicate).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_matches_existing_user_by_email(ctx: &mut TestContext) {
@@ -359,7 +277,6 @@ async fn google_one_tap_matches_existing_user_by_email(ctx: &mut TestContext) {
     let jwks = spawn_default_jwks().await;
     let jwks_url = full_jwks_url(&jwks.0.uri());
 
-    // Pre-existing email/password account.
     let email = format!("ot-email-{}@test.com", uuid::Uuid::now_v7());
     let existing_user_id = uuid::Uuid::now_v7();
     sqlx::query(
@@ -397,7 +314,6 @@ async fn google_one_tap_matches_existing_user_by_email(ctx: &mut TestContext) {
         "One Tap must bind to the pre-existing email/password account, not create a new one"
     );
 
-    // Exactly one account, plus a Google provider link on the existing account.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
@@ -414,12 +330,7 @@ async fn google_one_tap_matches_existing_user_by_email(ctx: &mut TestContext) {
     );
 }
 
-/// downstream / Code+PKCE: `downstreamState` present (valid Redis
-/// `oauth:state:{ds}`) → the entrance records deemed consent for the fresh
-/// user (zero consent records) and issues `OneTapCodeResponse` with
-/// `redirectUri` containing `?code=ac_...&state=...` in the SAME response —
-/// no consentRequired detour; the issued `ac_*` code then exchanges via
-/// `/token` with the matching PKCE `verifier`.
+/// Downstream mode: records deemed consent for the fresh user and issues the ac_* code in the SAME response (no consentRequired detour); code exchanges via /token with the PKCE verifier.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_downstream_mode_issues_authorization_code(ctx: &mut TestContext) {
@@ -435,12 +346,8 @@ async fn google_one_tap_downstream_mode_issues_authorization_code(ctx: &mut Test
         ..Default::default()
     });
 
-    // Seed a valid downstream state. The downstream OAuth client_id must be a
-    // registered, enabled Herald ClientApp — reusing the pre-seeded first-party
-    // `admin-web-console` app (ctx._client_id). The redirect_uri must satisfy
-    // the first-party redirect gate (`validate_first_party_redirect`), which
-    // requires exactly `<public_base_url>/callback` = http://localhost:8080/callback
-    // (the test AppState's public_base_url).
+    // Downstream client_id must be a registered enabled ClientApp (reuse pre-seeded first-party admin-web-console);
+    // redirect_uri must satisfy validate_first_party_redirect: exactly http://localhost:8080/callback.
     let downstream_oauth_client_id = ctx._client_id.clone();
     let redirect_uri = "http://localhost:8080/callback";
     let downstream_state = format!("ds-{}", uuid::Uuid::now_v7());
@@ -477,7 +384,6 @@ async fn google_one_tap_downstream_mode_issues_authorization_code(ctx: &mut Test
         .as_str()
         .expect("downstream mode must return redirectUri directly");
 
-    // Extract the `ac_*` authorization code from the redirect URI.
     let auth_code = extract_auth_code_from_redirect(redirect_uri_resp)
         .expect("redirectUri must carry an authorization code");
     assert!(
@@ -485,7 +391,6 @@ async fn google_one_tap_downstream_mode_issues_authorization_code(ctx: &mut Test
         "downstream auth code must use the ac_ prefix; got {auth_code}"
     );
 
-    // Exchange the code via /token with the matching PKCE verifier.
     let token_resp = oauth_token_exchange(
         ctx,
         &ctx._realm_id,
@@ -508,8 +413,6 @@ async fn google_one_tap_downstream_mode_issues_authorization_code(ctx: &mut Test
     );
 }
 
-/// rejection: ID Token signed by a different RSA private key (not matching
-/// the JWKS served under `kid`) → 401.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_rejects_invalid_signature(ctx: &mut TestContext) {
@@ -517,9 +420,7 @@ async fn google_one_tap_rejects_invalid_signature(ctx: &mut TestContext) {
     let jwks = spawn_default_jwks().await;
     let jwks_url = full_jwks_url(&jwks.0.uri());
 
-    // Sign with the *wrong* keypair, but keep the `kid` pointing at the JWKS
-    // served from the *default* keypair — so `verify_google_id_token` finds
-    // the JWK but signature verification fails.
+    // Sign with the wrong keypair but keep kid pointing at the served JWKS: JWK is found, signature fails.
     let wrong_pem = wrong_keypair().private_key_pem.clone();
     let id_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: format!("ot-badsig-{}", uuid::Uuid::now_v7()),
@@ -536,7 +437,6 @@ async fn google_one_tap_rejects_invalid_signature(ctx: &mut TestContext) {
     let _: Value = response_json(resp).await;
 }
 
-/// rejection: `exp` in the past → 401.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_rejects_expired_token(ctx: &mut TestContext) {
@@ -564,7 +464,6 @@ async fn google_one_tap_rejects_expired_token(ctx: &mut TestContext) {
     let _: Value = response_json(resp).await;
 }
 
-/// rejection: `aud` set to a different client_id → 401.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_rejects_audience_mismatch(ctx: &mut TestContext) {
@@ -574,7 +473,6 @@ async fn google_one_tap_rejects_audience_mismatch(ctx: &mut TestContext) {
 
     let id_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: format!("ot-badaud-{}", uuid::Uuid::now_v7()),
-        // Token is for a different audience than the realm's Google client_id.
         aud: "some-other-google-client-id".to_string(),
         ..Default::default()
     });
@@ -588,7 +486,6 @@ async fn google_one_tap_rejects_audience_mismatch(ctx: &mut TestContext) {
     let _: Value = response_json(resp).await;
 }
 
-/// rejection: `email_verified = false` (bool) → 401.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_rejects_unverified_email(ctx: &mut TestContext) {
@@ -609,14 +506,12 @@ async fn google_one_tap_rejects_unverified_email(ctx: &mut TestContext) {
         "an ID Token whose email_verified is not true must be rejected with 401"
     );
     let body: Value = response_json(resp).await;
-    // Handler emits the explicit "Email not verified by Google" message.
     let message = body["message"].as_str().unwrap_or("");
     assert!(
         message.to_lowercase().contains("verified"),
         "unverified-email rejection should mention verification; got {message:?}"
     );
 
-    // String-form `email_verified: "false"` must also be rejected.
     let id_token_str_false = mint_test_google_id_token(&MintIdTokenOpts {
         sub: format!("ot-unverified-str-{}", uuid::Uuid::now_v7()),
         email_verified: EmailVerifiedValue::Str("false".to_string()),
@@ -631,14 +526,9 @@ async fn google_one_tap_rejects_unverified_email(ctx: &mut TestContext) {
     let _: Value = response_json(resp_str).await;
 }
 
-/// rejection: realm with NO Google provider configured/enabled → 404
-/// `"Google provider not configured or not enabled"`.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_rejects_when_google_provider_not_configured(ctx: &mut TestContext) {
-    // Ensure NO enabled google provider exists for this fresh realm.
-    // (The schema clone seeds no oauth_provider_config rows; we delete
-    // defensively in case a prior shared-realm row exists.)
     sqlx::query(
         "DELETE FROM oauth_provider_config
          WHERE realm_id = $1 AND provider_type = 'google'",
@@ -648,9 +538,7 @@ async fn google_one_tap_rejects_when_google_provider_not_configured(ctx: &mut Te
     .await
     .unwrap();
 
-    // Token content and JWKS URL are irrelevant — the handler returns 404
-    // before ID Token verification when no Google provider is configured. The
-    // JWKS mock is spawned only to satisfy `post_one_tap`'s signature.
+    // Handler returns 404 before ID token verification when no provider configured; the JWKS mock only satisfies the helper signature.
     let jwks = spawn_default_jwks().await;
     let jwks_url = full_jwks_url(&jwks.0.uri());
     let id_token = mint_test_google_id_token(&MintIdTokenOpts::default());
@@ -669,21 +557,14 @@ async fn google_one_tap_rejects_when_google_provider_not_configured(ctx: &mut Te
     );
 }
 
-/// Google JWKS endpoint returns HTTP 500 → 503 `"Upstream service
-/// unavailable"`. The handler must NOT silently downgrade this to 401 or skip
-/// signature verification.
+/// JWKS endpoint 500 → 503; must not silently downgrade to 401 or skip signature verification.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_returns_503_when_jwks_unreachable(ctx: &mut TestContext) {
     enable_google_provider(ctx).await;
 
-    // Spawn a JWKS mock that returns HTTP 500. We use the default keypair's
-    // public components (irrelevant for an unreachable response, but keeps
-    // the helper signature uniform).
     let kp = default_keypair();
     let jwks = spawn_wiremock_jwks(test_kid(), &kp.n_b64, &kp.e_b64, 500).await;
-    // Point the One Tap handler at the unreachable (HTTP 500) wiremock so the
-    // 503 branch is exercised.
     let jwks_url = full_jwks_url(&jwks.uri());
 
     let id_token = mint_test_google_id_token(&MintIdTokenOpts::default());
@@ -702,18 +583,11 @@ async fn google_one_tap_returns_503_when_jwks_unreachable(ctx: &mut TestContext)
     );
 }
 
-/// rejection: a registration-disabled Realm must NOT auto-provision an account
-/// via OAuth. A brand-new Google `sub` with a verified email is otherwise valid,
-/// but because no `registration/enabled` row exists the realm defaults to
-/// registration-disabled, so `find_or_create_user` must refuse account creation
-/// with HTTP 409 and leave the DB untouched. This guards the policy-bypass fix
-/// (OAuth auto-register must respect realm registration policy, PRD: 注册政策优先).
+/// Registration-disabled realm must NOT auto-provision via OAuth: valid new sub + verified email still 409 with DB untouched (PRD 注册政策优先).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_blocked_when_registration_disabled(ctx: &mut TestContext) {
     enable_google_provider(ctx).await;
-    // Intentionally do NOT call enable_registration(ctx) — realm defaults to
-    // registration-disabled, which is the condition under test.
     let jwks = spawn_default_jwks().await;
     let jwks_url = full_jwks_url(&jwks.0.uri());
 
@@ -739,8 +613,6 @@ async fn google_one_tap_blocked_when_registration_disabled(ctx: &mut TestContext
         body["code"]
     );
 
-    // No account must have been created for this email — the policy gate must
-    // short-circuit before any INSERT into `account`.
     let user_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&ctx._realm_id)
@@ -754,24 +626,9 @@ async fn google_one_tap_blocked_when_registration_disabled(ctx: &mut TestContext
     );
 }
 
-/// OAuth direct-login deemed consent: the third-party entrances surface the
-/// agreements BEFORE the provider redirect (login-page consent checkbox), so
-/// a returning social callback records deemed consent for the current ToS +
-/// Privacy versions and issues the full token family in the SAME response —
-/// no consentRequired, no restricted session. The gate lives in
-/// `issue_callback_token_response`, so this One Tap scenario exercises the
-/// shared branch used by the OAuth callback / One Tap / Apple native / WeChat
-/// continuation direct-session entrances.
-///
-/// WHY this matters: the social entrance must not be a consent BLACK HOLE
-/// either. The provider credential is single-use and cannot replay with
-/// agreements inline, so the compliance record lives in the database: the
-/// `user_agreement_consent` rows must point at the current effective versions
-/// and the `agreement.consent` audit event must carry
-/// `details.source = oauth_callback` so downstream audit queries can
-/// distinguish deemed consent from register/explicit/reconsent sources. The
-/// interactive re-consent gate stays on the credential entrances
-/// (password/OTP/LDAP/passkey), where the login CAN be replayed.
+/// Deemed consent: the callback records consent (source=oauth_callback) for current ToS+Privacy and issues the full family in the SAME response; gate lives in issue_callback_token_response (shared by OAuth callback/One Tap/Apple/WeChat entrances).
+/// WHY: the provider credential is single-use and cannot replay with agreements inline, so the compliance record lives in the DB (consent rows at current versions + agreement.consent audit with source=oauth_callback);
+/// the interactive re-consent gate stays on the credential entrances where login CAN be replayed.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn google_one_tap_deemed_consent_records_consent_and_issues_tokens(ctx: &mut TestContext) {
@@ -783,8 +640,6 @@ async fn google_one_tap_deemed_consent_records_consent_and_issues_tokens(ctx: &m
     let google_sub = format!("ot-consent-{}", uuid::Uuid::now_v7());
     let email = format!("ot-consent-{}@test.com", uuid::Uuid::now_v7());
 
-    // The account is auto-provisioned with zero consent rows; the callback
-    // must deem-consent AND issue the full family in this single response.
     let id_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: google_sub.clone(),
         email: email.clone(),
@@ -818,8 +673,6 @@ async fn google_one_tap_deemed_consent_records_consent_and_issues_tokens(ctx: &m
             .await
             .expect("the auto-provisioned account must exist");
 
-    // Compliance record 1: consent rows for BOTH agreement types, pointing at
-    // the versions the public agreements endpoint currently serves.
     let agreements_request = Request::builder()
         .method("GET")
         .uri(format!("/api/legal/public/{}/agreements", ctx._realm_id))
@@ -872,8 +725,6 @@ async fn google_one_tap_deemed_consent_records_consent_and_issues_tokens(ctx: &m
         );
     }
 
-    // Compliance record 2: one audit event attributing the consent to the
-    // oauth_callback (deemed) source.
     let audit_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM audit_events
          WHERE realm_id = $1

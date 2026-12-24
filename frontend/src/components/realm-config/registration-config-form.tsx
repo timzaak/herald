@@ -26,13 +26,9 @@ interface RegistrationConfigFormProps {
   isLoading?: boolean
   disabled?: boolean
   emailConfigured?: boolean
-  /**
-   * True while any legal agreement still rides the platform default template.
-   * Enabling registration then intercepts the save with a reminder dialog.
-   * Unknown (undefined) fails open so the reminder always gets a chance.
-   */
+  // True while any agreement rides the platform default template; enabling registration
+  // then intercepts the save with a reminder. Undefined fails open.
   agreementsUsingDefault?: boolean
-  /** Jump to the agreements/legal settings tab from the reminder dialog. */
   onGoToLegal?: () => void
 }
 
@@ -46,8 +42,7 @@ export function RegistrationConfigForm({
   onGoToLegal,
 }: RegistrationConfigFormProps) {
   const { handleSubmit: submitConfig, isSubmitting } = useFormSubmit(onSave)
-  // Validated form values parked behind the agreements reminder dialog;
-  // confirming drains them into onSave, cancel/go-configure drops them.
+  // Validated values parked behind the reminder dialog; confirm drains them into onSave.
   const [pendingEnable, setPendingEnable] = React.useState<RegistrationConfigFormValues | null>(
     null
   )
@@ -59,12 +54,8 @@ export function RegistrationConfigForm({
       requireEmailVerification: true,
     },
     onSubmit: async ({ value }) => {
-      // Opening registration is the moment users start consenting to this
-      // realm's agreements; if either one is still the platform default
-      // placeholder, hold the save and remind the admin to publish their
-      // own version first. Confirmable — advice, not a hard gate. Only the
-      // disabled→enabled transition triggers it so routine saves on an
-      // already-open realm don't nag.
+      // Remind only on the disabled→enabled transition so routine saves on an
+      // already-open realm don't nag; confirmable advice, not a hard gate.
       const wasEnabled = initialConfig?.enabled ?? false
       if (value.enabled && !wasEnabled && (agreementsUsingDefault ?? true)) {
         setPendingEnable(value)
@@ -73,8 +64,7 @@ export function RegistrationConfigForm({
       try {
         await submitConfig(value)
       } catch {
-        // useFormSubmit already logged; the parent's mutation onError toast
-        // is the user-facing error surface.
+        // useFormSubmit already logged; the parent's mutation onError toast is the user-facing surface.
       }
     },
   })
@@ -94,7 +84,6 @@ export function RegistrationConfigForm({
             }}
             className="space-y-4"
           >
-            {/* Allow Registration */}
             <form.Field
               name="enabled"
               children={(field) => (
@@ -110,7 +99,6 @@ export function RegistrationConfigForm({
               )}
             />
 
-            {/* Require Email Verification */}
             <form.Field
               name="requireEmailVerification"
               children={(field) => (
@@ -144,11 +132,7 @@ export function RegistrationConfigForm({
           </form>
         </AppForm>
 
-        {/* Agreements reminder: opening signup while the realm still uses the
-            platform default agreement templates. Cancel drops the (unsaved)
-            switch state — the tab remounts from the saved config on return —
-            and optionally jumps to the agreements tab; the action proceeds
-            with the parked save. */}
+        {/* Agreements reminder: cancel drops the unsaved switch state and optionally jumps to the legal tab. */}
         <AlertDialog
           open={pendingEnable !== null}
           onOpenChange={(open) => {
@@ -176,8 +160,7 @@ export function RegistrationConfigForm({
               </AlertDialogCancel>
               <AlertDialogAction
                 onClick={() => {
-                  // Cancel/Action auto-close the dialog, which clears
-                  // pendingEnable via onOpenChange; capture it first.
+                  // Auto-close clears pendingEnable via onOpenChange; capture it first.
                   const value = pendingEnable
                   if (value) void submitConfig(value).catch(() => {})
                 }}

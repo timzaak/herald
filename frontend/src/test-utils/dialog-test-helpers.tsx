@@ -4,24 +4,10 @@ import userEvent from '@testing-library/user-event'
 
 type Screen = ReturnType<typeof render>
 
-/**
- * Dialog test helpers - Common utilities for testing dialog components
- * Reduces code duplication across create/edit dialog tests
- */
-
-/**
- * Asserts that dialog fields are not present when dialog is closed
- * @param testId - The data-testid of the input to check
- */
 export async function assertDialogClosed(testId: string): Promise<void> {
   expect(screen.queryByTestId(testId)).toBeNull()
 }
 
-/**
- * Asserts that cancel button calls onOpenChange with false
- * @param screen - Vitest screen
- * @param handleOpenChange - Mock function to check
- */
 export function assertCancelButtonWorks(
   screen: Screen,
   handleOpenChange: ReturnType<typeof vi.fn>
@@ -33,13 +19,6 @@ export function assertCancelButtonWorks(
   expect(handleOpenChange).toHaveBeenCalledWith(false)
 }
 
-/**
- * Asserts that typing in an input updates its value
- * @param screen - Vitest screen
- * @param testId - The data-testid of the input
- * @param value - The value to type
- * @param clearFirst - Whether to clear the input first (default: false)
- */
 export async function assertInputUpdates(
   screen: Screen,
   testId: string,

@@ -83,9 +83,7 @@ interface SubscriptionListSearch {
 interface AdminSubscriptionListPageProps {
   realmId: string
   search: SubscriptionListSearch
-  // The URL is the single source of truth for these filters: controls bind
-  // to `search` and every edit is a patch the route navigates with, so deep
-  // links/back-forward always match what the controls show.
+  // URL is the single source of truth for filters (deep links match controls).
   onSearchChange: (patch: Partial<SubscriptionListSearch>) => void
 }
 
@@ -127,7 +125,6 @@ export function AdminSubscriptionListPage({
         headingTestId="admin-subscription-list-heading"
       />
 
-      {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-4">
         <Input
           placeholder={m['billing.subscription_filter_entitlement_key_placeholder']()}
@@ -178,7 +175,6 @@ export function AdminSubscriptionListPage({
         </Select>
       </div>
 
-      {/* Table or empty state */}
       {isLoading ? (
         <LoadingSkeleton />
       ) : subscriptions.length === 0 ? (

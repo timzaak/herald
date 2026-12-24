@@ -70,16 +70,13 @@ pub async fn request(
 ) -> Result<ApiResult<ResetPasswordRequestResponse>, ApiError> {
     let email = normalize_email(&payload.email);
 
-    // Resolve the Client App (validates realm/enabled) before Turnstile so the
-    // human-verification check can read its Turnstile config (D-PROTECT-01).
+    // Client App resolved before Turnstile so its Turnstile config is readable (D-PROTECT-01).
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
 
-    // turnstile 校验（按 Client App 配置，D-PROTECT-01）
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // ip + email 限流
     rate_limit_hit(
         &state,
         format!("rl:reset_password:req:ip:{ip}"),
@@ -95,7 +92,6 @@ pub async fn request(
     )
     .await?;
 
-    // Use UserService to request password reset
     let code = state
         .service
         .user_service()
@@ -106,10 +102,7 @@ pub async fn request(
             ApiError::internal("Failed to store reset password code".to_string())
         })?;
 
-    // The verification-code row stores only the digest; mirror
-    // the raw code under the non-production debug echo so demo/E2E suites
-    // without a readable mailbox can complete the flow. Production never
-    // writes it.
+    // Row stores only the digest; raw code mirrored under the non-production debug echo (demo/E2E), never in production.
     store_email_code_debug_echo(&state, &realm_id, "reset_password", &email, &code).await;
 
     mailflow::store(
@@ -121,9 +114,8 @@ pub async fn request(
     )
     .await?;
 
-    // Send email (best effort: don't expose email failure to caller)
-    // Link points to the frontend reset-password page, which reads the code
-    // from the query string and POSTs to the confirm endpoint via the API client.
+    // Best-effort send: don't expose email failure to the caller. Link targets the
+    // frontend reset-password page, which POSTs the code to the confirm endpoint.
     let link = realm_public_url(
         &state,
         &realm_id,
@@ -187,12 +179,10 @@ pub async fn confirm(
     Path((realm_id, code)): Path<(String, String)>,
     Valid(Json(payload)): Valid<Json<ResetPasswordConfirmRequest>>,
 ) -> Result<Response, ApiError> {
-    // Resolve the Client App via the mailflow code before Turnstile so the
-    // human-verification check can read its Turnstile config (D-PROTECT-01).
+    // Client App resolved via the mailflow code before Turnstile (D-PROTECT-01).
     let client =
         mailflow::load_client(&state, &code, &realm_id, MailflowType::ResetPassword).await?;
 
-    // turnstile 校验（按 Client App 配置，D-PROTECT-01）
     verify_turnstile_for_client_app(&state, &client, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
@@ -204,7 +194,6 @@ pub async fn confirm(
     )
     .await?;
 
-    // Use UserService to confirm password reset
     let user_id = state
         .service
         .user_service()
@@ -220,10 +209,8 @@ pub async fn confirm(
             }
         })?;
 
-    // Revoke all active sessions for the user after a successful password
-    // reset, so any potentially compromised session is invalidated. This is a
-    // best-effort post-reset security action: the password has already been
-    // changed, so a revocation failure is logged but does not undo the reset.
+    // Best-effort post-reset session revocation: the password has already changed,
+    // so a revocation failure is logged but does not undo the reset.
     let token_service = &state.browser_token_service;
     if let Err(e) = token_service
         .revoke_user_families(&user_id.to_string())

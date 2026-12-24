@@ -31,14 +31,10 @@ import {
   type SignupFormValues,
 } from '@/lib/schemas/realm-signup'
 
-// Self-service signup is an admin-realm-only public entry (DEC-001). All API
-// calls are fixed to the admin realm regardless of the URL the page was opened
-// under, and the Turnstile probe targets the admin-web-console Client App
-// (DEC-008) — not the user-account-center default of `turnstileStatusQueryOptions`.
+// Self-service signup is an admin-realm-only public entry (DEC-001): all API calls
+// are fixed to the admin realm, and Turnstile targets the admin-web-console Client App (DEC-008).
 
-// Resend cooldown for the signup email verification code. The backend's own
-// limiter is 1 request / 120s per IP and per mailbox; the button's countdown is
-// the gentler client-side guard (60s), matching the email-otp login form.
+// Client-side guard (60s); the backend's own limiter is 1 request / 120s per IP and mailbox.
 const EMAIL_CODE_COUNTDOWN_SECONDS = 60
 
 interface SignupFormProps {
@@ -47,15 +43,11 @@ interface SignupFormProps {
 }
 
 export function SignupForm({ onSuccess }: SignupFormProps) {
-  // Turnstile is bound to the admin realm's admin-web-console Client App
-  // (DEC-008). Pass the client id explicitly — the default would probe
-  // user-account-center, which is not the signup entry's Client App.
   const { data: turnstileStatus, isLoading: loadingTurnstile } = useQuery(
     turnstileStatusQueryOptions(ADMIN_REALM_ID, ADMIN_WEB_CONSOLE_CLIENT_ID)
   )
 
-  // Whether the signup flow must collect a mailbox verification code (admin
-  // realm registration config; fail-open `false` when no mail channel).
+  // Mailbox code required per admin-realm registration config; fail-open false when no mail channel.
   const { data: signupStatus } = useQuery(signupStatusQueryOptions(ADMIN_REALM_ID))
   const emailVerificationRequired = signupStatus?.emailVerificationRequired === true
 
@@ -85,9 +77,7 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
     getSuccessMessage: () => m['auth.signup.success_title'](),
     invalidateQueries: [queryKeys.realmsList()],
     onSuccess: async (data) => {
-      // The signup body issues a first-party token set for the NEW realm
-      // (DEC-012). Persist it, hydrate permissions/profile, then navigate the
-      // user into the new realm's management console.
+      // Signup issues a first-party token set for the NEW realm (DEC-012).
       try {
         const { redirectPath } = await completeSignup(
           data.realmId,
@@ -96,16 +86,13 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
         )
         onSuccess(redirectPath, data.realmId)
       } catch (error) {
-        // Hydration failed after the realm was created — surface the error;
-        // completeSignup already tore down the partial session.
+        // Hydration failed after realm creation; completeSignup already tore down the partial session.
         toast.error((error as Error)?.message ?? m['auth.signup.error_loading']())
       }
     },
   })
 
-  // The flag is stable once the status query resolves; rebuild the schema only
-  // when it flips, so re-renders (typing, the per-second countdown tick) don't
-  // hand the form a new validator identity.
+  // Rebuild only when the flag flips: countdown ticks/typing must not change validator identity.
   const signupSchema = useMemo(
     () => createSignupSchema(emailVerificationRequired),
     [emailVerificationRequired]
@@ -122,17 +109,12 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
       emailVerificationCode: '',
     },
     onSubmit: async ({ value }) => {
-      // `useFormMutation` surfaces errors via its `onError` (toast). React
-      // Query's `mutateAsync` also re-throws after `onError`; catch it here so
-      // the form's onSubmit promise doesn't reject unhandled, while still
-      // keeping the user-visible error display from `onError`.
+      // mutateAsync re-throws after onError; swallow so the form promise doesn't reject unhandled.
       await mutate(value).catch(() => {})
     },
   })
 
-  // Send-code countdown (seconds remaining), `null` while none is active.
-  // Declared before the mutation hook below closes over `startCountdown`
-  // (project `react-hooks/immutability` rule).
+  // Declared before the hook below closes over `startCountdown` (react-hooks/immutability rule).
   const { countdown, startCountdown } = useCountdown()
 
   const sendCodeMutation = useMutation({
@@ -152,13 +134,10 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
       startCountdown(EMAIL_CODE_COUNTDOWN_SECONDS)
     },
     onError: (error) => {
-      // 429 rate-limit and every other failure share the unified error toast.
       toast.error(getErrorMessage(error))
     },
   })
 
-  // The send button targets the mailbox the user typed — gate it on the same
-  // basic email validation the schema applies to the field.
   const email = useStore(form.store, (state) => state.values.email)
   const emailValid = signupEmailSchema.safeParse(email).success
   const sendCodeDisabled =

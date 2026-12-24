@@ -171,8 +171,7 @@ pub async fn handle_begin_passkey_registration(
         .collect::<Vec<_>>();
     let service = passkey_service(&state, repo)?;
 
-    // Consume the single-use reauth ticket only after all prerequisites have
-    // been validated and just before the state-mutating operation.
+    // Consume the single-use reauth ticket only after prerequisites validate, just before the state mutation.
     consume_reauth(
         &state,
         &identity,
@@ -230,8 +229,7 @@ pub async fn handle_finish_passkey_registration(
     let nickname = load_registration_nickname(&state, &req.reg_token).await?;
     ensure_passkey_enabled(&state, &identity.realm_id()).await?;
 
-    // Consume the single-use reauth ticket only after validating the registration
-    // token and just before the state-mutating operation.
+    // Consume the single-use reauth ticket only after validating the reg token, just before the state mutation.
     consume_reauth(
         &state,
         &identity,
@@ -427,8 +425,7 @@ pub async fn handle_delete_passkey_credential(
     )
     .await?;
 
-    // Consume the single-use reauth ticket only after validating the credential
-    // id and origin, and just before the state-mutating delete.
+    // Consume the single-use reauth ticket only after validating the credential id and origin, just before the delete.
     consume_reauth(
         &state,
         &identity,

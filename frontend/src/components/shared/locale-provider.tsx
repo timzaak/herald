@@ -16,11 +16,6 @@ type LocaleContextValue = {
 
 const LocaleContext = createContext<LocaleContextValue | null>(null)
 
-/**
- * Detect the user's preferred locale from browser settings.
- * - zh prefix -> 'zh-CN'
- * - everything else -> 'en' (baseLocale)
- */
 function detectBrowserLocale(): string {
   const browserLang = navigator.language
   if (browserLang.startsWith('zh')) {
@@ -29,10 +24,7 @@ function detectBrowserLocale(): string {
   return baseLocale
 }
 
-/**
- * Resolve the initial locale: localStorage > browser detection > baseLocale.
- * Returns a locale that is in the project's supported locales list.
- */
+// localStorage > browser detection > baseLocale, validated against supported locales.
 function resolveInitialLocale(): Locale {
   const stored = localStorage.getItem('herald-locale')
   if (stored && locales.includes(stored as Locale)) {
@@ -48,7 +40,6 @@ function resolveInitialLocale(): Locale {
 export function LocaleProvider({ children }: { children: ReactNode }) {
   const [locale, setLocalState] = useState<Locale>(resolveInitialLocale)
 
-  // Initialize Paraglide runtime on mount
   useEffect(() => {
     setLocale(locale, { reload: false })
   }, [locale])
@@ -57,10 +48,8 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     (newLocale: Locale) => {
       if (!locales.includes(newLocale)) return
       if (newLocale === locale) return
-      // Flip the paraglide runtime locale without a page reload (PRD i18n §6:
-      // switching must not reload or re-navigate). Remounting the tree below
-      // via `key={locale}` re-evaluates every `m.*` call site in the new
-      // locale — only context consumers would re-render otherwise.
+      // No reload/re-navigate on switch (PRD i18n §6); key={locale} remounts the tree
+      // so every m.* call site re-evaluates (context consumers alone would not).
       setLocale(newLocale, { reload: false })
       setLocalState(newLocale)
     },
@@ -83,11 +72,8 @@ export function useLocale(): LocaleContextValue {
   return ctx
 }
 
-/**
- * Non-throwing variant for optional chrome — returns null when no
- * LocaleProvider is mounted (isolated unit-test renders). UI that drives
- * i18n must keep `useLocale` so a missing provider stays a loud failure.
- */
+// Non-throwing variant for optional chrome (returns null without a provider);
+// i18n-driving UI must keep useLocale so a missing provider stays a loud failure.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useOptionalLocale(): LocaleContextValue | null {
   return useContext(LocaleContext)

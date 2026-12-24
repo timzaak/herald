@@ -1,9 +1,4 @@
-// Test the SDK user-attribute surface (get_user_attributes /
-// set_user_attributes) against the real API. Covers US-UA-003: read
-// returns every declared attribute regardless of thirdPartyVisible
-// (permission face, DEC-user-attributes-006), merge round-trip,
-// undeclared-name loud rejection, required clear rejection, the
-// users.manage write gate, and cross-realm isolation.
+// US-UA-003
 
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::client_api_keys::services::ClientApiKeyService;
@@ -15,9 +10,6 @@ use sqlx::query;
 use std::collections::BTreeMap;
 use test_context::test_context;
 use uuid::Uuid;
-
-// Helpers are local copies per the sdk_* file convention — no shared
-// module.
 
 async fn setup_api_key_with_permissions(
     ctx: &SchemaTestContext,
@@ -108,7 +100,6 @@ async fn start_test_server(ctx: &SchemaTestContext) -> (String, tokio::task::Joi
     (base_url, handle)
 }
 
-/// Seed one attribute definition.
 #[allow(clippy::too_many_arguments)]
 async fn declare_attribute(
     ctx: &SchemaTestContext,
@@ -163,13 +154,7 @@ fn payload(entries: &[(&str, UserAttributeValue)]) -> SetUserAttributesRequest {
     SetUserAttributesRequest { attributes }
 }
 
-// User Story: US-UA-003 场景 1 + 2
-// Covers: merge write + read-back round trip; omitted keys stay untouched
-// (merge semantics: 'level' stays unset).
-//
-// WHY: the SDK is the merge contract's most programmatic consumer — a
-// partial update that erased unmentioned keys would destroy data on every
-// integration that "just updates one field".
+// US-UA-003 场景 1 + 2
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_sdk_user_attributes_roundtrip(ctx: &mut SchemaTestContext) {
@@ -199,7 +184,6 @@ async fn test_scenario_sdk_user_attributes_roundtrip(ctx: &mut SchemaTestContext
     let client = Client::new(base_url, api_key, None);
     let user = create_sdk_user(&client, &realm).await;
 
-    // Merge-write plan + tags; 'level' stays untouched.
     let written = client
         .set_user_attributes(
             &realm,
@@ -232,7 +216,6 @@ async fn test_scenario_sdk_user_attributes_roundtrip(ctx: &mut SchemaTestContext
     );
     assert_eq!(find(&written, "level").values, Vec::<String>::new());
 
-    // GET agrees with the write response.
     let read = client
         .get_user_attributes(&realm, &user.id)
         .await
@@ -247,18 +230,10 @@ async fn test_scenario_sdk_user_attributes_roundtrip(ctx: &mut SchemaTestContext
     handle.abort();
 }
 
-// User Story: US-UA-003 场景 1 (DEC-user-attributes-006)
-// Covers: a view-only key reads an attribute declared NOT third-party
-// visible — the SDK read is a permission-granted surface, the visibility
-// flag never filters it.
-//
-// WHY: confusing the passive-exposure face (OIDC claims) with the
-// permission face here would silently hide data integrations paid for
-// with users.view — the exact DEC-006 confusion.
+// US-UA-003 场景 1 (DEC-user-attributes-006)
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_sdk_user_attributes_read_all_declared(ctx: &mut SchemaTestContext) {
-    // Manage key seeds; view-only key reads.
     let (manage_key, _m, realm) = setup_api_key_with_permissions(
         ctx,
         &ctx._realm_id,
@@ -310,18 +285,12 @@ async fn test_scenario_sdk_user_attributes_read_all_declared(ctx: &mut SchemaTes
     handle.abort();
 }
 
-// User Story: US-UA-003 (权限)
-// Covers: a view-only key cannot write (Error::Forbidden).
-//
-// WHY: the write gate must be users.manage — a read grant widening into
-// attribute writes would break the RBAC contract integrations rely on.
+// US-UA-003 (权限)
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_sdk_user_attributes_write_requires_users_manage(
     ctx: &mut SchemaTestContext,
 ) {
-    // The target user is created through a manage-capable key; the
-    // write attempt itself runs with the view-only key.
     let (manage_key, _m, realm) = setup_api_key_with_permissions(
         ctx,
         &ctx._realm_id,
@@ -365,13 +334,7 @@ async fn test_scenario_sdk_user_attributes_write_requires_users_manage(
     handle.abort();
 }
 
-// User Story: US-UA-003 场景 3 (DEC-user-attributes-001)
-// Covers: writing an undeclared attribute rejects with the 400 raw-body
-// error that NAMES the attribute — never a fake success, never dropped.
-//
-// WHY: loud rejection is the whole reason the declarative model exists
-// (the Keycloak silent-drop failure mode); the SDK's passthrough is the
-// contract's carrier.
+// US-UA-003 场景 3 (DEC-user-attributes-001)
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_sdk_user_attributes_undeclared_rejected(ctx: &mut SchemaTestContext) {
@@ -408,13 +371,7 @@ async fn test_scenario_sdk_user_attributes_undeclared_rejected(ctx: &mut SchemaT
     handle.abort();
 }
 
-// User Story: DEC-user-attributes-007 (via PRD §4.1)
-// Covers: clearing a required attribute rejects with 400
-// attribute_validation_failed in the raw body.
-//
-// WHY: "required = writes must not clear" is the boundary that keeps a
-// required attribute's data meaningful without forcing every user to
-// hold one.
+// DEC-user-attributes-007
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_sdk_user_attributes_required_clear_rejected(ctx: &mut SchemaTestContext) {
@@ -432,7 +389,6 @@ async fn test_scenario_sdk_user_attributes_required_clear_rejected(ctx: &mut Sch
     let client = Client::new(base_url, api_key, None);
     let user = create_sdk_user(&client, &realm).await;
 
-    // Set the required value, then try to clear it.
     client
         .set_user_attributes(
             &realm,
@@ -463,12 +419,7 @@ async fn test_scenario_sdk_user_attributes_required_clear_rejected(ctx: &mut Sch
     handle.abort();
 }
 
-// User Story: US-UA-003 (Realm 隔离，US-TP-013 场景 5 同口径)
-// Covers: a key of realm A targeting realm B's attribute path is 403
-// Forbidden — cross-realm attribute access is structurally impossible.
-//
-// WHY: the ext attribute face must not become a cross-tenant probe: the
-// realm membership gate runs before any attribute data is read.
+// US-UA-003 (Realm 隔离，US-TP-013 场景 5 同口径)
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_sdk_user_attributes_cross_realm_forbidden(ctx: &mut SchemaTestContext) {
@@ -491,7 +442,6 @@ async fn test_scenario_sdk_user_attributes_cross_realm_forbidden(ctx: &mut Schem
     let client = Client::new(base_url.clone(), api_key, None);
     let user = create_sdk_user(&client, &realm).await;
 
-    // Cross-realm read and write both reject with Forbidden.
     let read = client.get_user_attributes(&other_realm_id, &user.id).await;
     assert!(matches!(read, Err(Error::Forbidden(_))));
 

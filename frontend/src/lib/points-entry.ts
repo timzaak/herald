@@ -1,10 +1,7 @@
 /**
- * Points balance entry rule: wallet OR
- * purchasable packs. A wallet-less user with purchasable packs still gets the
- * entry — the first purchase creates the wallet in the same fulfillment
- * transaction (cold start). Named predicate shared by the profile menu items
- * and the user-route guards so "menu visible" and "route lets you in" can
- * never drift apart.
+ * Points entry rule: wallet OR purchasable packs (first purchase creates the
+ * wallet in the same fulfillment transaction — cold start). Shared predicate
+ * so menu visibility and route guards never drift.
  */
 type BillingFeatures =
   | { hasWallet?: boolean; purchaseVisible?: boolean; subscriptionVisible?: boolean }

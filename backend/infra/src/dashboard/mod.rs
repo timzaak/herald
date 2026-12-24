@@ -103,7 +103,6 @@ impl PostgresDashboardRepository {
         .await
         .map_err(|e: sqlx::Error| CoreError::DatabaseError(e.to_string()))?;
 
-        // Build map from date to counts, then fill missing dates with zero.
         let mut map: BTreeMap<NaiveDate, (i64, i64)> = rows
             .into_iter()
             .map(|r| (r.date, (r.success_count, r.failure_count)))

@@ -1,10 +1,7 @@
-//! Internal OIDC signing-key rotation endpoint.
-//!
-//! Operations surface for rotating the platform signing key: the previous
-//! key moves into its 7-day retained overlap window (still published in
-//! JWKS), a fresh active key takes over signing immediately. Guarded by the
-//! same `X-Herald-Ask-Key` shared secret as the Caddy on-demand-TLS ask
-//! endpoint — constant-time comparison plus a local failure throttle.
+//! Internal signing-key rotation: the previous key moves into its 7-day retained overlap window
+//! (still published in JWKS) and a fresh active key signs immediately. Guarded by the same
+//! `X-Herald-Ask-Key` shared secret as the Caddy on-demand-TLS ask endpoint (constant-time
+//! comparison plus a local failure throttle).
 
 use axum::{
     Json,
@@ -23,8 +20,7 @@ use herald_core::domain::audit::{
 use herald_core::domain::realm::ADMIN_REALM_ID;
 use herald_core::infrastructure::oidc_signing_key::{OidcSigningKeyError, RotationOutcome};
 
-// Own budget so rotation-key guessing cannot lock out (or be masked by) the
-// custom-domain ask gate's throttle.
+// Own budget so rotation-key guessing cannot lock out (or be masked by) the ask gate's throttle.
 static ROTATE_KEY_FAILURE_THROTTLE:
     herald_api_base::application::http::internal_auth::FailureThrottle =
     herald_api_base::application::http::internal_auth::FailureThrottle::new();
@@ -59,8 +55,7 @@ async fn audit_rotation(state: &AppState, outcome: &RotationOutcome) {
     if let Err(error) = state
         .audit_event_repository
         .create(NewAuditEvent {
-            // Platform-level asset: audit_events.realm_id is NOT NULL, so the
-            // rotation lands in the admin realm where operations reads it.
+            // Platform-level asset: audit_events.realm_id is NOT NULL, so the rotation lands in the admin realm.
             realm_id: ADMIN_REALM_ID.to_string(),
             category: AuditCategory::OAuth,
             action: AuditAction::OidcSigningKeyRotate,
@@ -103,8 +98,6 @@ pub async fn oidc_rotate_signing_key(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<(StatusCode, Json<OidcRotationResponse>), ApiError> {
-    // Same shared-secret gate as the Caddy ask endpoint (constant-time
-    // compare, guesses throttled); see `require_ask_key` for the protocol.
     herald_api_base::application::http::internal_auth::require_ask_key(
         &headers,
         &state.custom_domain_ask_key,

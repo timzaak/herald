@@ -1,12 +1,3 @@
-// =============================================================================
-// OAuth Test Helpers
-// =============================================================================
-//
-// Reusable helper functions for OAuth provider testing to eliminate code duplication
-// between google_oauth_scenarios.rs and github_oauth_scenarios.rs
-//
-// =============================================================================
-
 use crate::tests::schema_test_context::SchemaTestContext;
 use axum::{
     body::Body,
@@ -15,7 +6,6 @@ use axum::{
 use serde_json::json;
 use tower::ServiceExt;
 
-/// OAuth provider configuration data
 #[derive(Debug, Clone)]
 pub struct OAuthProviderConfig {
     pub provider_type: String,
@@ -43,9 +33,6 @@ impl OAuthProviderConfig {
     }
 }
 
-/// Create OAuth provider configuration
-///
-/// Returns the token and creates the provider config in the database
 pub async fn create_oauth_provider_config(
     ctx: &mut SchemaTestContext,
     config: &OAuthProviderConfig,
@@ -73,7 +60,6 @@ pub async fn create_oauth_provider_config(
     app.oneshot(create_request).await.unwrap()
 }
 
-/// Generate OAuth authorization URL and extract state token
 pub async fn generate_auth_url_and_extract_state(
     ctx: &mut SchemaTestContext,
     realm_id: &str,
@@ -89,17 +75,14 @@ pub async fn generate_auth_url_and_extract_state(
 
     let auth_response = app.oneshot(auth_request).await.unwrap();
 
-    // Save the original status
     let status = auth_response.status();
 
-    // Extract JSON body to get auth_url and state
     let body = axum::body::to_bytes(auth_response.into_body(), usize::MAX)
         .await
         .expect("Failed to read response body");
 
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
-    // Handle error responses (404, 400, etc.) that don't have state
     if !status.is_success() {
         return (
             axum::response::Response::builder()
@@ -111,13 +94,12 @@ pub async fn generate_auth_url_and_extract_state(
         );
     }
 
-    // oauth_login is a B-class interface (OAuth protocol), so response is direct JSON: { state: "...", authUrl: "..." }
+    // oauth_login is a B-class interface (OAuth protocol): direct JSON response.
     let state_token = json["state"]
         .as_str()
         .expect("Response should contain state")
         .to_string();
 
-    // Recreate response with the original status and body
     let auth_response = axum::response::Response::builder()
         .status(status)
         .header("content-type", "application/json")
@@ -127,7 +109,6 @@ pub async fn generate_auth_url_and_extract_state(
     (auth_response, state_token)
 }
 
-/// Send OAuth callback with code and state
 pub async fn send_oauth_callback(
     ctx: &mut SchemaTestContext,
     realm_id: &str,
@@ -151,7 +132,6 @@ pub async fn send_oauth_callback(
     app.oneshot(callback_request).await.map_err(|e| match e {})
 }
 
-/// Get OAuth provider configuration by type
 pub async fn get_oauth_provider_config(
     ctx: &mut SchemaTestContext,
     _realm_id: &str,
@@ -170,7 +150,6 @@ pub async fn get_oauth_provider_config(
     app.oneshot(get_request).await.unwrap()
 }
 
-/// List enabled OAuth providers
 pub async fn list_enabled_oauth_providers(
     ctx: &mut SchemaTestContext,
     _realm_id: &str,
@@ -188,7 +167,6 @@ pub async fn list_enabled_oauth_providers(
     app.oneshot(list_request).await.unwrap()
 }
 
-/// Delete OAuth provider configuration
 pub async fn delete_oauth_provider_config(
     ctx: &mut SchemaTestContext,
     _realm_id: &str,
@@ -207,7 +185,6 @@ pub async fn delete_oauth_provider_config(
     app.oneshot(delete_request).await.unwrap()
 }
 
-/// Verify provider config in database
 pub async fn verify_provider_config_in_db(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -230,22 +207,14 @@ pub async fn verify_provider_config_in_db(
     assert_eq!(db_enabled, expected_enabled);
 }
 
-/// Assert the consentRequired shape a gated OAuth login entrance must answer
-/// with (fresh user, zero consent records), then run the recovery loop the
-/// real client would: record explicit consent through the consent-restricted
-/// browser family via the actual POST /api/user/consent endpoint.
-/// After this returns, re-triggering the same entrance yields its normal
-/// response (the downstream_state is deliberately left unconsumed by the
-/// gated path).
-///
-/// `body` is the parsed JSON body of the gated entrance response.
+/// Gated entrance must withhold the downstream code; after consent is recorded
+/// via the real POST /api/user/consent endpoint, the same entrance replays
+/// normally (the gated path deliberately leaves `downstream_state` unconsumed).
 pub async fn assert_consent_required_and_recover(
     ctx: &mut SchemaTestContext,
     body: &serde_json::Value,
 ) {
-    // The entrance must withhold the downstream authorization code and answer
-    // consentRequired with a consent-restricted browser family instead —
-    // issuing the code now would hand the downstream app a session over an
+    // Issuing the code now would hand the downstream app a session over an
     // un-consented account.
     assert_eq!(
         body["consentRequired"].as_bool(),

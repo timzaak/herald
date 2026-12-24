@@ -1,8 +1,4 @@
-// Custom-domain host→realm mapping repository implementation
-//
-// Mirrors `PostgresRealmConfigRepository` patterns: `Arc<DatabaseConnection>`,
-// sqlx queries via `db.get_postgres_connection_pool()`, and a `row_to_entity`
-// helper. See design §4.3.2 (table) and §5.1 (effectiveness rule).
+// Mirrors PostgresRealmConfigRepository patterns. Design §4.3.2 (table), §5.1 (effectiveness rule).
 
 use sea_orm::DatabaseConnection;
 use std::future::Future;
@@ -95,9 +91,7 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
         let db = self.db.clone();
 
         async move {
-            // Idempotent fast path: the realm already has this hostname enabled.
-            // Per design §4.2.2 publish, re-publishing the same hostname is a
-            // no-op and must NOT reset CNAME/TLS status.
+            // Re-publishing the same hostname is a no-op — must NOT reset CNAME/TLS status (design §4.2.2).
             let existing: Option<(uuid::Uuid,)> = sqlx::query_as(
                 "SELECT id FROM custom_domain_mapping
                  WHERE realm_id = $1 AND hostname = $2 AND enabled = true",
@@ -136,7 +130,6 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
                     CoreError::InternalServerError(e.to_string())
                 })?;
 
-            // Conflict guard: the hostname is already owned by another realm.
             let owner: Option<(String,)> = sqlx::query_as(
                 "SELECT realm_id FROM custom_domain_mapping WHERE hostname = $1",
             )
@@ -161,9 +154,7 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
                 )));
             }
 
-            // Delete the realm's prior enabled hostname row(s) so at most one
-            // enabled row exists per realm (design §4.3.2 invariant). The old
-            // hostname is removed (not disabled).
+            // At most one enabled row per realm (design §4.3.2); the old hostname is removed, not disabled.
             sqlx::query(
                 "DELETE FROM custom_domain_mapping
                  WHERE realm_id = $1 AND hostname <> $2",
@@ -177,10 +168,8 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
                 CoreError::InternalServerError(e.to_string())
             })?;
 
-            // Insert-or-replace the new hostname. ON CONFLICT(hostname) handles
-            // the case where this realm previously owned the same hostname row
-            // but with enabled=false (re-publish after restore). Status fields
-            // reset to pending for a (re)published hostname (design §4.2.2).
+            // ON CONFLICT(hostname) covers re-publish after restore (enabled=false row
+            // of the same realm); status resets to pending (design §4.2.2).
             let row: MappingDbRow = sqlx::query_as(&format!(
                 "INSERT INTO custom_domain_mapping (id, realm_id, hostname, enabled, cname_verified, tls_ready, status_checked_at, created_at, updated_at)
                  VALUES (uuidv7(), $1, $2, true, false, false, NULL, now(), now())
@@ -220,8 +209,7 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
 
         async move {
             if realm_id.is_none() && hostname.is_none() {
-                // No filter => delete-all is never the intended restore shape.
-                // Fail loud rather than wipe the table.
+                // No filter => delete-all is never intended; fail loud rather than wipe the table.
                 return Err(CoreError::bad_request(
                     "custom domain mapping delete",
                     "delete_by_realm_or_hostname requires at least one of realm_id or hostname",

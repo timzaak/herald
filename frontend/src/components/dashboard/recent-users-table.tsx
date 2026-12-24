@@ -59,9 +59,7 @@ interface RecentUsersTableProps {
   realmId: string
 }
 
-/** Newest signups on the manage dashboard — the first 5 users of the
- * admin list (backend orders by created_at desc). Hidden when the admin
- * lacks users.view. */
+/** First 5 users of the admin list; hidden without users.view. */
 export function RecentUsersTable({ realmId }: RecentUsersTableProps) {
   const { hasPermission } = usePermission()
   const canView = hasPermission(PERMISSION.USERS_VIEW)

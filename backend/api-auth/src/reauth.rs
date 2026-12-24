@@ -90,8 +90,7 @@ pub async fn handle_begin_reauth(
     headers: HeaderMap,
     Json(request): Json<ReauthBeginRequest>,
 ) -> Result<ApiResult<ReauthBeginResponse>, ApiError> {
-    // The factor inventory (password/TOTP/passkey presence) is profile-level
-    // data; custom-UI credentials need ProfileRead before reauth may start.
+    // Factor inventory is profile-level data; custom-UI credentials need ProfileRead first.
     require_token_scope(&identity, &context, CredentialScope::ProfileRead)?;
     Ok(ApiResult::ok(
         begin_reauth(
@@ -213,14 +212,9 @@ pub async fn begin_reauth(
     })
 }
 
-/// Resolve the relying party for the reauth factor probe, returning `None`
-/// when passkey cannot participate: the realm has not enabled Passkey, or RP
-/// resolution failed (e.g. a deployment that never configured `RP_ID`/
-/// `RP_ORIGIN`). Every resolution failure degrades to "passkey not offered" —
-/// deliberately broader tolerance than the login second-factor probe
-/// (`login_second_factor_has_passkey`), which fail-closes 400-class origin
-/// errors into a realm-wide credential check: a password/TOTP reauth must
-/// never hard-fail on global passkey env config the user may not even use.
+/// RP resolution for the reauth factor probe; every failure degrades to "passkey not offered" —
+/// deliberately broader tolerance than the login probe: a password/TOTP reauth must never
+/// hard-fail on global passkey env config the user may not even use.
 async fn reauth_probe_rp(
     state: &AppState,
     realm_id: &str,
@@ -286,11 +280,8 @@ pub async fn verify_reauth(
                 .filter(|config| config.enabled)
                 .ok_or_else(invalid_factor)?;
             let secret = UserTotpService::decrypt_secret(&config.secret_hash)?;
-            // Step-up must enforce the same one-time TOTP semantics as the
-            // login ceremony: the totp:last_code:{user} record is shared with
-            // verify-totp, so a code consumed at login (or at a previous
-            // reauth) is rejected here and vice versa, and previous-step codes
-            // are rejected as expired.
+            // Step-up shares the totp:last_code:{user} record with the login ceremony: a code
+            // consumed at login (or a previous reauth) is rejected here and vice versa.
             let last_code_data = crate::totp_replay::load_last_code(&state.cache, &user.id).await?;
             match UserTotpService::verify_totp_with_replay_protection(
                 &secret,
@@ -298,10 +289,8 @@ pub async fn verify_reauth(
                 last_code_data.as_deref(),
             )? {
                 TotpVerificationResult::Valid => {
-                    // Atomic one-time consumption, shared with the login
-                    // ceremony: two concurrent step-up submissions of one
-                    // still-valid code cannot both record it — the racing
-                    // loser is a replay and gets no ticket.
+                    // Atomic one-time consumption shared with login: two concurrent step-up
+                    // submissions of one code cannot both record it — the loser is a replay.
                     match crate::totp_replay::consume_last_code(&state.cache, &user.id, &code)
                         .await?
                     {

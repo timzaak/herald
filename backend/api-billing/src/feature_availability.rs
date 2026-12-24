@@ -22,9 +22,7 @@ pub struct FeatureAvailabilityResponse {
     pub admin: AdminFeatureAvailability,
     pub user: UserFeatureAvailability,
     pub facts: FeatureAvailabilityFacts,
-    /// Realm-level invoice eligibility. Consumed by regular users to gate
-    /// Create/Apply invoice buttons before submit; reuses the seller-config
-    /// fact already loaded above (no second seller-config query).
+    /// Realm-level invoice eligibility (reuses the seller-config fact loaded above).
     pub invoice_eligibility: InvoiceEligibilitySummary,
 }
 
@@ -49,35 +47,21 @@ pub struct AdminFeatureAvailability {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserFeatureAvailability {
-    /// Whether the user-side points area (balance page, purchase history) is
-    /// visible: true iff the user holds at least one points wallet row.
-    /// Wallets are created lazily by grants/purchases/consumes, so existence
-    /// is the proof the realm's points flow has reached this user.
+    /// Points area visible iff the user holds a wallet row (created lazily by grants/purchases).
     pub points_visible: bool,
-    /// Whether the user holds at least one wallet row. Same signal as
-    /// `points_visible`, exposed separately so the frontend can render a
-    /// "no wallet yet" empty state (vs. hiding the whole area) when a
-    /// purchasable pack exists.
+    /// Same signal as `points_visible`, separate so the frontend can render a "no wallet yet" state.
     pub has_wallet: bool,
-    /// Whether the user can buy points: the realm has at least one enabled
-    /// one-time (purchasable) entitlement mapping. Independent of wallet
-    /// existence — first purchase creates the wallet in the same fulfillment
-    /// transaction, so the purchase entry must stay reachable for wallet-less
-    /// users (cold start).
+    /// Can buy points: at least one enabled purchasable mapping. Independent of
+    /// wallet existence (first purchase creates the wallet — cold start).
     pub purchase_visible: bool,
     pub subscription_visible: bool,
     pub invoices_visible: bool,
-    /// Whether Passkey authentication is enabled for this realm. Consumed by
-    /// the user security page (to gate the passkey tab) and the login page
-    /// (to gate the passkey entry) before any passkey endpoint is called.
+    /// Passkey enabled for this realm (gates the security tab and login entry).
     pub passkey_enabled: bool,
     /// Whether TOTP is enabled for this realm. Consumed by the user security
     /// page to gate the TOTP tab before any TOTP endpoint is called.
     pub totp_enabled: bool,
-    /// Whether the realm forces TOTP (`force_enabled`). Exposed so the user
-    /// security page can render the "set up TOTP" guidance banner the PRD's
-    /// force mode requires (totp.md §5.2) — force mode never blocks login,
-    /// it only guides.
+    /// TOTP force mode (totp.md §5.2): guides, never blocks login.
     pub totp_force_enabled: bool,
 }
 
@@ -134,16 +118,8 @@ pub async fn get_feature_availability(
     }
     let admin_billing_visible = can_view_billing;
     let admin_points_visible = can_view_points;
-    // The admin response embeds a realm-level approximation of the user-side
-    // experience (this endpoint has no "the user"). Per-user truth lives in
-    // `/api/user/feature-availability`, where `points_visible` = the caller
-    // holds a wallet. Here the proxy is "any wallet exists in the realm" —
-    // proof the tenant's points flow has actually reached someone, which
-    // US-CB-005's registration/subscription credit satisfies as soon as it
-    // is granted (grant creates the wallet).
-    //
-    // facts / wallet / passkey / totp are independent reads — join them
-    // instead of stacking serial round trips on this management-console path.
+    // Admin proxy for the user-side experience: "any wallet in realm" (per-user
+    // truth lives in /api/user/feature-availability). Independent reads are joined.
     let (facts_res, user_points_visible, passkey_enabled, (totp_enabled, totp_force_enabled)) = tokio::join!(
         load_feature_facts(&state, &realm_id),
         points_wallet_exists(&state, &realm_id, None),
@@ -155,8 +131,7 @@ pub async fn get_feature_availability(
     let user_purchase_visible = facts.has_one_time_mappings;
     let user_invoices_visible = facts.has_invoice_seller_config;
 
-    // Realm-level invoice eligibility: reuse the already-loaded seller-config
-    // fact so we do not issue a second seller-config query here.
+    // Reuse the already-loaded seller-config fact.
     let invoice_eligibility =
         evaluate_realm_invoice_eligibility(&state, &realm_id, facts.has_invoice_seller_config)
             .await?;
@@ -214,16 +189,10 @@ pub async fn get_user_feature_availability(
     let realm_id = identity.realm_id();
     let user_id =
         require_authenticated_user_in_realm(&identity, &realm_id, "user feature availability")?;
-    // Same independent-read group as the admin endpoint: facts / wallet /
-    // passkey / totp are joined; invoice eligibility depends on facts and
-    // stays after the join. This endpoint gates three user-area beforeLoads,
-    // so it pays off on every points/purchase entry.
+    // Independent reads joined; invoice eligibility depends on facts, stays after.
     let (facts_res, has_wallet, passkey_enabled, (totp_enabled, totp_force_enabled)) = tokio::join!(
         load_feature_facts(&state, &realm_id),
-        // Wallet-existence is the per-user points visibility rule: a
-        // backend-created wallet proves the realm's points flow has
-        // reached this user (registration rule, purchase fulfillment,
-        // subscription or manual grant).
+        // Wallet existence = per-user points visibility rule.
         points_wallet_exists(&state, &realm_id, Some(&user_id)),
         read_realm_passkey_enabled(&state, &realm_id),
         read_realm_totp_flags(&state, &realm_id),
@@ -297,16 +266,8 @@ async fn load_feature_facts(state: &AppState, realm_id: &str) -> Result<FeatureF
     })
 }
 
-/// Does a points wallet row exist — for this user (`Some`), or for ANY user
-/// in the realm (`None`, the realm-level proxy the admin endpoint's embedded
-/// user view uses: that endpoint has no "the user"; per-user truth lives in
-/// `/api/user/feature-availability`)?
-///
-/// Best-effort like the other readers (`read_realm_passkey_enabled`): a query
-/// failure resolves to `false` so feature-availability never hard-fails over
-/// the wallet lookup. Wallet rows are created lazily inside grant / purchase /
-/// consume transactions, so existence is the proof the realm's points flow has
-/// reached this user — the per-user points visibility rule.
+/// Wallet row exists: for this user (Some) or anyone in the realm (None proxy).
+/// Best-effort — a query failure reads as false rather than failing the response.
 async fn points_wallet_exists(state: &AppState, realm_id: &str, user_id: Option<&Uuid>) -> bool {
     let row = sqlx::query_as::<_, (bool,)>(
         "SELECT EXISTS(SELECT 1 FROM points_wallets
@@ -330,15 +291,8 @@ async fn points_wallet_exists(state: &AppState, realm_id: &str, user_id: Option<
     }
 }
 
-/// Read the realm's passkey `enabled` flag from `realm_config`
-/// (`config_type='passkey'`, `config_key='settings'`).
-///
-/// Mirrors the gating SQL in `ensure_passkey_enabled` (api-auth). Returns
-/// `false` when the config row is absent or the inner `enabled` flag is
-/// missing/false — i.e. a realm that never configured passkey is treated as
-/// disabled. This is the single user-visible signal the frontend uses to gate
-/// the passkey tab/login entry without relying on a 404 from a passkey
-/// endpoint.
+/// Realm passkey `enabled` flag, mirroring the gating SQL in api-auth's
+/// `ensure_passkey_enabled`; unconfigured/false reads as disabled.
 async fn read_realm_passkey_enabled(state: &AppState, realm_id: &str) -> bool {
     let row = sqlx::query_as::<_, (String,)>(
         "SELECT config_value FROM realm_config
@@ -353,9 +307,7 @@ async fn read_realm_passkey_enabled(state: &AppState, realm_id: &str) -> bool {
             .ok()
             .and_then(|v| v.get("enabled").and_then(|e| e.as_bool()))
             .unwrap_or(false),
-        // Absent config or query failure: treat as disabled. We log query
-        // errors but never propagate them — feature-availability must not
-        // hard-fail the whole response over a passkey flag lookup.
+        // Absent config or query failure: disabled, never propagated.
         Ok(None) => false,
         Err(e) => {
             tracing::warn!(realm_id = %realm_id, error = %e, "Failed to read passkey realm config");

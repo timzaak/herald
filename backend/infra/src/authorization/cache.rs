@@ -60,15 +60,7 @@ impl PermissionCache {
         }
     }
 
-    /// Set a cached value with TTL
-    ///
-    /// # Type Parameters
-    /// * `T` - Type to serialize (must implement Serialize)
-    ///
-    /// # Arguments
-    /// * `key` - Cache key
-    /// * `value` - Value to cache
-    /// * `ttl` - Time to live in seconds
+    /// Cache failures are logged and swallowed — operations continue without cache.
     pub async fn set<T>(
         &self,
         key: &str,
@@ -94,10 +86,6 @@ impl PermissionCache {
         Ok(())
     }
 
-    /// Delete a cached value
-    ///
-    /// # Arguments
-    /// * `key` - Cache key to delete
     pub async fn delete(
         &self,
         key: &str,

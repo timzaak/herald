@@ -16,20 +16,17 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// 使用 Schema 隔离的测试上下文，避免测试间数据冲突
 use SchemaTestContext as RealmTestContext;
 
 #[test_context(RealmTestContext)]
 #[tokio::test]
 async fn test_create_realm_success(ctx: &mut RealmTestContext) {
-    // Create admin user in admin realm and grant realm-admin role (includes realms.create permission)
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "realmtest@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // Test 1: Create realm with auto-generated UUID v7
     let payload = json!(CreateRealmValidator {
         id: None,
         name: "Test Realm Auto".to_string(),
@@ -56,7 +53,6 @@ async fn test_create_realm_success(ctx: &mut RealmTestContext) {
     assert!(!realm["id"].as_str().unwrap().is_empty());
     assert!(realm["meta"].is_null());
 
-    // Test 2: Create realm with custom ID
     let payload = json!(CreateRealmValidator {
         id: Some("customrealm".to_string()),
         name: "Custom Realm".to_string(),
@@ -86,14 +82,12 @@ async fn test_create_realm_success(ctx: &mut RealmTestContext) {
 #[test_context(RealmTestContext)]
 #[tokio::test]
 async fn test_list_realms(ctx: &mut RealmTestContext) {
-    // Create admin user and grant realm-admin role
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "listrealms@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // Create a test realm first
     let payload = json!(CreateRealmValidator {
         id: Some("listtest".to_string()),
         name: "List Test Realm".to_string(),
@@ -115,7 +109,6 @@ async fn test_list_realms(ctx: &mut RealmTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
 
-    // List all realms
     let req = Request::builder()
         .method("GET")
         .uri("/api/realms")
@@ -135,14 +128,12 @@ async fn test_list_realms(ctx: &mut RealmTestContext) {
 #[test_context(RealmTestContext)]
 #[tokio::test]
 async fn test_update_realm(ctx: &mut RealmTestContext) {
-    // Create admin user and grant realm-admin role (for creating the realm)
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "updaterealm@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // Create a test realm first (admin creates it via super-admin powers)
     let payload = json!(CreateRealmValidator {
         id: Some("updatetest".to_string()),
         name: "Original Name".to_string(),
@@ -164,8 +155,8 @@ async fn test_update_realm(ctx: &mut RealmTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
 
-    // The realm creation auto-creates a realm-admin user in "updatetest".
-    // Look up that user and create a session for them (self-realm editing).
+    // Creation auto-creates a realm-admin user in "updatetest"; we drive the
+    // update as that user to exercise self-realm editing.
     let realm_admin_user_id: uuid::Uuid = sqlx::query_scalar(
         "SELECT id FROM account WHERE realm_id = 'updatetest' AND email = 'updateadmin@test.com'",
     )
@@ -194,7 +185,6 @@ async fn test_update_realm(ctx: &mut RealmTestContext) {
         .unwrap()
         .access_token;
 
-    // Grant realm-admin role to the updatetest user in updatetest realm
     let role_id: uuid::Uuid = sqlx::query_scalar(
         "SELECT id FROM roles WHERE realm_id = 'updatetest' AND name = 'realm-admin'",
     )
@@ -217,14 +207,12 @@ async fn test_update_realm(ctx: &mut RealmTestContext) {
     .await
     .expect("grant realm-admin role");
 
-    // Invalidate permission cache for this user
     let _ = ctx
         ._app_state
         .permission_checker
         .invalidate_user_role_cache("updatetest", &realm_admin_user_id.to_string())
         .await;
 
-    // Update the realm using the realm's own admin (self-realm editing)
     let update_payload = json!(UpdateRealmValidator {
         name: "Updated Name".to_string(),
         description: None,
@@ -249,14 +237,12 @@ async fn test_update_realm(ctx: &mut RealmTestContext) {
 #[test_context(RealmTestContext)]
 #[tokio::test]
 async fn test_create_realm_duplicate_id_fails(ctx: &mut RealmTestContext) {
-    // Create admin user and grant realm-admin role
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "duplicate@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // Create first realm
     let payload = json!(CreateRealmValidator {
         id: Some("duplicate".to_string()),
         name: "First Realm".to_string(),
@@ -278,7 +264,6 @@ async fn test_create_realm_duplicate_id_fails(ctx: &mut RealmTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
 
-    // Try to create realm with same ID
     let payload = json!(CreateRealmValidator {
         id: Some("duplicate".to_string()),
         name: "Second Realm".to_string(),
@@ -308,14 +293,12 @@ async fn test_create_realm_duplicate_id_fails(ctx: &mut RealmTestContext) {
 #[test_context(RealmTestContext)]
 #[tokio::test]
 async fn test_delete_realm_not_supported(ctx: &mut RealmTestContext) {
-    // Create admin user and grant realm-admin role
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "delete@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // Create a test realm
     let payload = json!(CreateRealmValidator {
         id: Some("deletetest".to_string()),
         name: "Delete Test Realm".to_string(),
@@ -337,7 +320,6 @@ async fn test_delete_realm_not_supported(ctx: &mut RealmTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
 
-    // Attempt to delete (should fail with Method Not Allowed)
     let req = Request::builder()
         .method("DELETE")
         .uri("/api/realms/deletetest")

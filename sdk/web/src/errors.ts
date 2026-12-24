@@ -1,8 +1,6 @@
 /**
- * Typed, programmatically-discriminable error union (US-JS-008).
- *
- * Every public SDK method rejects with a `HeraldError`. Branch on the stable
- * `kind` field instead of parsing messages.
+ * Typed, programmatically-discriminable error union (US-JS-008): every public
+ * SDK method rejects with a `HeraldError`; branch on `kind`, not messages.
  */
 
 export type HeraldErrorKind =
@@ -89,13 +87,10 @@ function kindForStatus(status: number): HeraldErrorKind {
 }
 
 /**
- * Map a generated-client op result error to a `HeraldError`.
- *
- * - `response === undefined` ⇒ the underlying `fetch` threw. The browser cannot
- *   reliably distinguish a CORS rejection (origin not pre-registered on the
- *   Client App) from a generic network failure, so we report `network` and hint
- *   at origin pre-registration.
- * - otherwise map by HTTP status, preserving backend `code`/`requestId`/`details`.
+ * Map a generated-client op result error to a `HeraldError`. No `response`
+ * ⇒ `fetch` threw: the browser cannot distinguish CORS rejection (origin not
+ * pre-registered) from a network fault, so report `network` with a hint;
+ * otherwise map by status, preserving `code`/`requestId`/`details`.
  */
 export function toHeraldError(error: unknown, response: Response | undefined): HeraldError {
   if (!response) {

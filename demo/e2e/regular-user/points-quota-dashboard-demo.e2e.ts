@@ -1,26 +1,4 @@
-/**
- * Points Quota Dashboard Demo Tests (DE-D02)
- *
- * Role: regular-user
- * Route: /{realmId}/user/points
- *
- * User Story:
- * - US-PU-010 (docs/user-stories/billing/points-user.md) — 滚动窗口额度与充值余额的可用性体验
- *
- * Design contract:
- * - quota-window semantics per US-PU-010 acceptance scenarios
- * - UI layout per DESIGN.md (visual single source of truth)
- * - Converged testid contract: demo/e2e/selectors.ts (pointsQuota group)
- *
- * This file reuses the selectors, fixtures and helpers produced by DE-D01:
- * - `demo/e2e/selectors.ts`
- * - `demo/e2e/fixtures/points-quota.fixtures.ts`
- * - `demo/e2e/helpers/billing/points-quota-helpers.ts`
- *
- * Assertion discipline: every business assertion lands on a persistent page
- * element, a stable `data-testid`, or the wallet API response. No toast-only
- * assertions.
- */
+// US-PU-010 - points quota dashboard.
 
 import { expect, type Page } from '@playwright/test'
 
@@ -68,29 +46,14 @@ const ADMIN_PASSWORD = QUOTA_DEMO_PASSWORD
 const TOPUP_GRANT_AMOUNT = 1_000
 const CONSUME_SMALL_AMOUNT = 50
 
-/**
- * WinKey of the smallest window (5h). This is the window the tests will exhaust.
- */
 const SMALLEST_WINDOW_KEY = '5h'
 
-/**
- * Stable anchor for the internal quota-entitlement grant used across tests.
- * The fast suite grants quota directly via the internal API (see
- * `quota-entitlement-helpers.ts`) instead of driving a real Stripe purchase —
- * seeded price IDs are placeholders that must never reach Stripe (DE-D01 §27).
- * Each test revokes then re-grants using this fixed source_id for a clean
- * baseline.
- */
 const QUOTA_SOURCE_ID = 'demo-quota-dashboard'
 
 interface SetupContext {
-  /** UUID of the `primary-pool` bucket (window quota + topup live here). */
   bucketId: string
-  /** UUID of the seeded demo regular user. */
   userId: string
-  /** UUID of the seeded `points-demo-app` client app (consume scope). */
   clientAppId: string
-  /** API key with `points.manage` bound to `points-demo-app` in realm-001. */
   apiKey: ApiKeyWithPermission
 }
 
@@ -240,7 +203,7 @@ test.beforeAll(async ({ browser }) => {
 })
 
 test.afterEach(async ({ page }) => {
-  // Revoke the seeded quota entitlement so no window-quota leaks across demo
+  // Revoke the quota entitlement so no window-quota leaks across demo
   // files (the kept demo user persists between runs).
   const ctx = setupCtx
   if (ctx) {
@@ -249,7 +212,6 @@ test.afterEach(async ({ page }) => {
       bucketId: ctx.bucketId,
       sourceId: QUOTA_SOURCE_ID,
     }).catch(() => {
-      /* best-effort; cleanupTestData still runs below */
     })
   }
   await cleanupTestData(page, TEST_REALM, {
@@ -262,16 +224,6 @@ function assertSetup(): SetupContext {
   return setupCtx!
 }
 
-/**
- * Seed a clean window-quota entitlement for the demo user via the internal API.
- *
- * Revokes any prior grant under the fixed `QUOTA_SOURCE_ID` (idempotent no-op
- * if none), then grants a fresh one from `DEMO_QUOTA_WINDOWS`. This replaces the
- * legacy purchase→fulfill flow: the internal fulfill path does NOT issue quota
- * entitlements (only the Stripe webhook does), and seeded price IDs are
- * placeholders that must never reach Stripe (DE-D01 §27), so fast demos seed
- * quota directly here.
- */
 async function seedQuotaEntitlement(page: Page): Promise<void> {
   const { userId, bucketId } = assertSetup()
   const request = page.context().request
@@ -299,9 +251,6 @@ async function seedQuotaEntitlement(page: Page): Promise<void> {
   ).toBeTruthy()
 }
 
-/**
- * Consume points through the external API using the shared API key.
- */
 async function consumeForTest(amount: number): Promise<void> {
   const { apiKey, userId, clientAppId } = assertSetup()
   const result = await consumePointsViaExtApi(apiKey.apiKey, TEST_REALM, {
@@ -321,7 +270,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
       requiredUsers: [USER_EMAIL],
     })
 
-    // Re-seed a fresh window-quota entitlement for each test so consume
+    // A fresh window-quota entitlement is granted per test so consume
     // scenarios start from a known baseline (revoke-then-grant).
     await loginPage.loginAsUser(USER_EMAIL, USER_PASSWORD, TEST_REALM)
     await seedQuotaEntitlement(page)
@@ -329,8 +278,7 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     await page.goto(`/${TEST_REALM}/user/points`)
     // The demo user may hold multiple buckets, so the broad `page` selector
     // matches every `points-usage-dashboard-*` card and trips strict mode.
-    // Wait for the TARGET bucket's card — the in-block assertions all key off
-    // this bucket — mirroring the bucket-scoped waits in the cases below.
+    // Scope the dashboard-card GET to this bucket — mirroring the bucket-scoped waits in the cases below.
     const { bucketId } = assertSetup()
     await expect(
       page.locator(`[data-testid="points-usage-dashboard-${bucketId}"]`),
@@ -442,8 +390,6 @@ test.describe('[Regular User] 积分配额仪表盘 (US-PU-010)', () => {
     }
   })
 
-  // Resets-at visible after consume
-
   test('US-PU-010 场景5: 消费后窗口行显示恢复时点文案', async ({ page }) => {
     const { bucketId } = assertSetup()
 
@@ -518,7 +464,6 @@ test('US-PU-010 加载态: 初始加载时显示骨架占位', async ({
 
   await page.goto(`/${TEST_REALM}/user/points`)
 
-  // Assert skeleton placeholders are visible while the request is in flight.
   // The exact count depends on the component layout; we assert at least one
   // skeleton exists and the dashboard container has not yet rendered data rows.
   const skeletons = page.locator(
@@ -526,8 +471,7 @@ test('US-PU-010 加载态: 初始加载时显示骨架占位', async ({
   )
   await expect(skeletons.first()).toBeVisible({ timeout: 5000 })
 
-  // Wait for the delayed request to finish and the dashboard to render. The
-  // demo user may hold multiple buckets, so the broad `page` selector (which
+  // The demo user may hold multiple buckets, so the broad `page` selector (which
   // matches every `points-usage-dashboard-*` card) trips strict mode; scope to
   // the target bucket's card, mirroring the bucket-scoped waits elsewhere.
   const { bucketId } = assertSetup()
@@ -565,7 +509,6 @@ test('US-PU-010 空态: 无配额且无余额的用户显示空态提示', async
   const emptyUserApi = await createBearerApiContext(loginPage.getAccessToken())
   let drainedTotal = 0
   try {
-    // Resolve the empty user's id + live total from their own (points.view)
     // endpoints so the drain is robust to grant-amount changes in the seed.
     const backendUrl =
       process.env.API_BASE_URL ||

@@ -125,11 +125,8 @@ impl From<InvoiceHistory> for InvoiceHistoryResponse {
     }
 }
 
-/// Per-resource invoice apply-eligibility (read-only, context-level).
-///
-/// Returned by `GET /api/user/bill/invoices/apply-eligibility` so the
-/// frontend can gate the Apply Invoice button BEFORE submit. Users consume
-/// this verdict; they do NOT read admin config/policy APIs directly.
+/// Per-resource invoice apply-eligibility, consumed by the frontend to gate
+/// the Apply button before submit.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceApplyEligibilityResponse {
@@ -474,14 +471,8 @@ pub struct InvoiceListResponse {
     pub data: Vec<InvoiceResponse>,
 }
 
-/// A succeeded payment attempt with no invoice linked via `payment_attempt_id`.
-///
-/// Surfaced by `GET /api/bill/invoice-attribution/anomalies` so an
-/// admin can investigate attribution gaps. Covers both renewal and one-time/
-/// checkout attempts — both write the canonical `target_type = 'entitlement_mapping'`
-/// (`subscription_entitlement` is only a legacy read alias).
-///
-/// `target_id` is the entitlement-mapping id the attempt was charged against.
+/// A succeeded attempt with no invoice linked via payment_attempt_id
+/// (attribution-anomaly discovery). target_id = entitlement-mapping id charged.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PaymentWithoutInvoiceResponse {

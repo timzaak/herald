@@ -1,32 +1,6 @@
-//
-// End-to-end coverage of the /mcp/{realmId} endpoint after the API-Key -> OAuth
-// migration: a real rmcp client transport (Streamable HTTP) drives a real
-// unified test router over an ephemeral TCP listener for the success paths,
-// and raw HTTP POSTs pin the transport-side contracts (RFC 9728 challenges,
-// strict envelope preflight, per-user rate limit, body ceiling) that live
-// before rmcp.
-//
-// Coverage map (verified contract source: docs/user-stories/integration/mcp-server.md):
-// - connection + tools/list: nine read-only tools, never hidden by permissions
-// - 401 challenge states: missing token, forged token, browser token, both
-//   Client API Key forms (the MCP face no longer parses API keys)
-// - scope preflight: 403 challenge before any read; batch/duplicate-key/
-//   malformed envelopes rejected whole
-// - admin-face RBAC: view-only suffices, denial guidance, cross-realm targets
-//   read as not_found, missing targets never misreport as zero balances
-// - self-face: scope-only (no RBAC), userId structurally rejected
-// - V6 output: realm balance summary, minimized transaction/audit/config/
-//   subscription surfaces, page-independent subscription summary
-// - V5 lifecycle: standard refresh with scope inheritance, family reuse
-//   detection, binding rejections, disable->re-enable never revives
-//   (generation), concurrent refresh single winner, user family revocation
-// - V3 isolation: MCP credentials rejected on every browser face, probes
-//   never introspect them
-//
-// Tests are independent: each seeds its own users/subscriptions under its own
-// schema-isolated context.
-//
-// Reference: docs/user-stories/integration/mcp-server.md
+// /mcp/{realmId} end-to-end after the API-Key→OAuth migration: real rmcp client (Streamable HTTP) over an ephemeral TCP listener for success paths;
+// raw HTTP POSTs pin transport-side contracts before rmcp (RFC 9728 challenges, strict envelope preflight, per-user rate limit, body ceiling).
+// Coverage map: docs/user-stories/integration/mcp-server.md. Tests are independent (schema-isolated contexts).
 
 use axum::{
     body::Body,
@@ -58,11 +32,7 @@ use herald_core::domain::authentication::BrowserTokenService;
 
 type McpClient = RunningService<RoleClient, ()>;
 
-/// Spawn the full production router (create_api_routes) on an ephemeral
-/// loopback port and return the MCP base URL (`http://{addr}/mcp`). The rmcp
-/// client transport needs a real URL; oneshot cannot host it. The audience
-/// check uses the configured canonical resource, so the ephemeral address is
-/// fine as the connection target.
+/// Spawns the full production router on an ephemeral loopback port and returns the MCP base URL; the rmcp transport needs a real URL (oneshot cannot host it).
 async fn spawn_mcp_server(ctx: &TestContext) -> String {
     let router = ctx.create_unified_test_router();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -77,10 +47,7 @@ async fn spawn_mcp_server(ctx: &TestContext) -> String {
     format!("http://{addr}/mcp")
 }
 
-/// Connect an rmcp client authenticated with an MCP OAuth access token.
-/// `auth_header` takes the bare token — the transport renders it as
-/// `Authorization: Bearer <token>` on every request (initialize, POST and
-/// the SSE GET alike).
+/// Connects an rmcp client authenticated with an MCP OAuth access token; auth_header takes the bare token (transport renders Authorization: Bearer on every request).
 async fn connect_mcp(url: &str, access_token: &str) -> Result<McpClient, ClientInitializeError> {
     let transport = StreamableHttpClientTransport::with_client(
         rmcp_test_reqwest::Client::new(),
@@ -116,7 +83,6 @@ fn result_json(result: &CallToolResult) -> serde_json::Value {
     serde_json::from_str(&result_text(result)).expect("tool output is valid JSON")
 }
 
-/// Assert a tool-level business error: isError + "<code>: ..." prefix.
 fn assert_tool_error(result: &CallToolResult, code: &str) {
     assert_eq!(
         result.is_error,
@@ -131,7 +97,6 @@ fn assert_tool_error(result: &CallToolResult, code: &str) {
     );
 }
 
-/// A minimal single-request JSON-RPC envelope for `tools/call`.
 fn tool_call_envelope(name: &str, arguments: serde_json::Value) -> String {
     json!({
         "jsonrpc": "2.0",
@@ -142,12 +107,8 @@ fn tool_call_envelope(name: &str, arguments: serde_json::Value) -> String {
     .to_string()
 }
 
-/// Raw POST against the spawned MCP server. Returns the reqwest response so
-/// callers can pin status, headers and body of the transport-side contracts
-/// (everything that happens before rmcp). The Accept header satisfies the
-/// streamable-HTTP transport's content negotiation once a request survives
-/// the middleware — without it rmcp answers 406 before any tool runs, which
-/// would mask the contract under test.
+/// Raw POST against the spawned MCP server; pins status/headers/body of transport-side contracts. The Accept header satisfies streamable-HTTP content negotiation —
+/// without it rmcp answers 406 before any tool runs, masking the contract under test.
 async fn raw_mcp_post(
     url: &str,
     authorization: Option<&str>,
@@ -178,11 +139,7 @@ async fn response_body(response: rmcp_test_reqwest::Response) -> Value {
     })
 }
 
-/// Prove a token is live on the MCP face with one full rmcp client
-/// round-trip (initialize → get_my_profile). A raw POST cannot make this
-/// claim: the streamable transport requires an initialize request as the
-/// first message of every session, so a bare tools/call is refused 422
-/// before any tool runs.
+/// Proves a token is live on the MCP face via a full rmcp round-trip (initialize → get_my_profile); a bare tools/call is refused 422 (initialize must be first), so raw POST cannot make this claim.
 async fn mcp_token_works(url: &str, token: &str) -> bool {
     let Ok(mut client) = connect_mcp(url, token).await else {
         return false;
@@ -193,8 +150,7 @@ async fn mcp_token_works(url: &str, token: &str) -> bool {
     works
 }
 
-/// The dead-credential counterpart of [`mcp_token_works`]: the middleware's
-/// 401 challenge surfaces as a client-initialize transport error.
+/// Dead-credential counterpart: the middleware 401 challenge surfaces as a client-initialize transport error.
 async fn mcp_token_is_dead(url: &str, token: &str) -> bool {
     connect_mcp(url, token).await.is_err()
 }
@@ -224,8 +180,6 @@ async fn seed_audit_event(ctx: &TestContext, category: &str, action: &str, actor
     .expect("Failed to seed audit event");
 }
 
-/// Seed one subscription row for a user. Control created_at so
-/// list_my_subscriptions page ordering is deterministic.
 async fn seed_user_subscription(
     ctx: &mut TestContext,
     realm_id: &str,
@@ -264,8 +218,6 @@ async fn herald_mcp_client_app_id(ctx: &TestContext, realm_id: &str) -> uuid::Uu
         .expect("the per-realm built-in herald-mcp client must exist")
 }
 
-/// Toggle the built-in MCP client through the real admin API (the same path
-/// an administrator uses), asserting the update succeeded.
 async fn set_herald_mcp_enabled(
     ctx: &TestContext,
     admin_token: &str,
@@ -291,14 +243,8 @@ async fn set_herald_mcp_enabled(
     );
 }
 
-// Given a user holding all four MCP scopes (and NO admin RBAC roles),
-// When an agent client connects and lists tools,
-// Then the handshake succeeds and exactly the nine read-only tools are
-// listed — discovery is never filtered by the caller's permissions, so the
-// agent can see (and be told it lacks) management tools.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 连接成功并展示完整查询工具清单
+// Discovery is never filtered by the caller's permissions; the agent can see (and be told it lacks) management tools.
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_connect_lists_all_nine_tools(ctx: &mut TestContext) {
@@ -339,16 +285,9 @@ async fn mcp_connect_lists_all_nine_tools(ctx: &mut TestContext) {
     let _ = client.close().await;
 }
 
-// Given the MCP face accepts ONLY OAuth MCP tokens,
-// When raw HTTP POSTs arrive with (a) no credential, (b) a forged token,
-// (c) a genuine browser token from the normal PKCE flow, (d) a Client API
-// Key in X-API-Key form, (e) a Client API Key in Bearer form,
-// Then every case is a 401 whose WWW-Authenticate points at this realm's
-// RFC 9728 protected-resource metadata — the API-Key parsing path is gone,
-// and a browser credential is just another wrong-audience token.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 凭证无效/非 MCP 凭证被拒绝并给出标准挑战
+// (c) genuine browser token from the normal PKCE flow, (d) Client API Key in X-API-Key form, (e) in Bearer form:
+// the API-Key parsing path is gone and a browser credential is just another wrong-audience token (RFC 9728 protected-resource metadata).
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_unauthorized_challenges_for_non_mcp_credentials(ctx: &mut TestContext) {
@@ -362,7 +301,6 @@ async fn mcp_unauthorized_challenges_for_non_mcp_credentials(ctx: &mut TestConte
     let url = format!("{}/{}", spawn_mcp_server(ctx).await, realm_id);
     let envelope = tool_call_envelope("get_my_profile", json!({}));
 
-    // (a) No credential: the bootstrap challenge also hints the minimal scope.
     let response = raw_mcp_post(&url, None, None, envelope.clone()).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -371,7 +309,6 @@ async fn mcp_unauthorized_challenges_for_non_mcp_credentials(ctx: &mut TestConte
         "the missing-token challenge must carry the PRM and the minimal scope hint"
     );
 
-    // (b) Forged bearer: same challenge plus error="invalid_token".
     let response = raw_mcp_post(&url, Some("not-a-real-token"), None, envelope.clone()).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -380,8 +317,6 @@ async fn mcp_unauthorized_challenges_for_non_mcp_credentials(ctx: &mut TestConte
         "a presented-but-invalid token must be challenged with invalid_token"
     );
 
-    // (c) A genuine browser token from the ordinary PKCE flow (no resource,
-    // browser credential class): audience mismatch, not a missing token.
     let email = "mcp-browser-token@test.com";
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
@@ -436,8 +371,6 @@ async fn mcp_unauthorized_challenges_for_non_mcp_credentials(ctx: &mut TestConte
         "a browser credential must read as invalid on the MCP face"
     );
 
-    // (d)+(e) Client API Keys in both transport forms: the MCP face no longer
-    // parses API keys at all — both are just unauthenticated callers.
     let (api_key, _entity) = create_test_api_key(ctx, "mcp-legacy-key", true, None).await;
 
     let response = raw_mcp_post(&url, None, Some(&api_key), envelope.clone()).await;
@@ -464,14 +397,8 @@ async fn mcp_unauthorized_challenges_for_non_mcp_credentials(ctx: &mut TestConte
     );
 }
 
-// Given an MCP request addressed to a realm that does not exist,
-// When the request arrives,
-// Then the response is 404 — never a 401 challenge — so an agent never
-// bootstraps an authorization flow against a nonexistent tenant, and a 404
-// can never be mistaken for an authentication verdict.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 未知租户地址返回 404
+// A nonexistent tenant bootstraps an authorization flow — 404 can never be mistaken for an authentication verdict.
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_unknown_realm_returns_404(ctx: &mut TestContext) {
@@ -486,19 +413,9 @@ async fn mcp_unknown_realm_returns_404(ctx: &mut TestContext) {
     assert_eq!(body["error"], "not_found");
 }
 
-// Given a token carrying ONLY mcp:profile:read,
-// When get_my_points_balance is called,
-// Then the transport rejects it with the RFC 6750 insufficient_scope
-// challenge BEFORE any business read — a scope shortfall must be a
-// re-authorization prompt, never a 200 tool message — while the same token
-// calling get_my_profile (whose scope it holds) succeeds;
-// And batch arrays, duplicate keys (envelope and params levels) and
-// non-JSON bodies are each rejected whole with 400 invalid_request: the
-// strict preflight exists to close interpretation gaps with rmcp's typed
-// parse, so none of these may reach dispatch.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-008
-// Covers: US-MCP-008 缺少 scope 时得到 403 挑战且零读取；协议面 envelope 负例
+// Scope preflight fires BEFORE any business read (403 challenge, never a 200 tool message) while the same token calling get_my_profile succeeds;
+// batch/duplicate-key/non-JSON envelopes are rejected whole with 400 invalid_request — the strict preflight closes interpretation gaps with rmcp's typed parse.
+// US-MCP-008
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestContext) {
@@ -511,8 +428,6 @@ async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestCo
 
     let url = format!("{}/{}", spawn_mcp_server(ctx).await, realm_id);
 
-    // 403 challenge: exact header shape, and a body with nothing but the
-    // error pair — no business data may leak alongside the challenge.
     let response = raw_mcp_post(
         &url,
         Some(&tokens.access_token),
@@ -542,8 +457,6 @@ async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestCo
         "a scope challenge must carry no business payload: {body}"
     );
 
-    // The same token holds mcp:profile:read, so the profile tool succeeds —
-    // the preflight is per-scope, not per-connection.
     let mut client = connect_mcp(&url, &tokens.access_token)
         .await
         .expect("profile-only token must connect");
@@ -551,8 +464,6 @@ async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestCo
     assert_eq!(profile.is_error, Some(false));
     assert_eq!(result_json(&profile)["email"], email);
 
-    // Batch: rejected whole, nothing dispatched (partial execution would run
-    // some reads before failing the rest).
     let batch = json!([
         { "jsonrpc": "2.0", "id": 1, "method": "tools/list" },
         { "jsonrpc": "2.0", "id": 2, "method": "ping" }
@@ -563,21 +474,17 @@ async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestCo
     let body = response_body(response).await;
     assert_eq!(body["error"], "invalid_request");
 
-    // Duplicate keys at envelope level: serde's Value would silently collapse
-    // them — rejecting raw closes the outside/rmcp interpretation gap.
     let duplicated_envelope =
         r#"{"jsonrpc":"2.0","jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string();
     let response = raw_mcp_post(&url, Some(&tokens.access_token), None, duplicated_envelope).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response_body(response).await["error"], "invalid_request");
 
-    // Duplicate keys at params level (nested objects must recurse).
     let duplicated_params = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_my_profile","name":"query_users","arguments":{}}}"#.to_string();
     let response = raw_mcp_post(&url, Some(&tokens.access_token), None, duplicated_params).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response_body(response).await["error"], "invalid_request");
 
-    // Non-JSON body.
     let response = raw_mcp_post(
         &url,
         Some(&tokens.access_token),
@@ -591,14 +498,8 @@ async fn mcp_scope_preflight_challenges_and_envelope_rejections(ctx: &mut TestCo
     let _ = client.close().await;
 }
 
-// Given a user whose ONLY permission is users.view (no manage, no other
-// resources),
-// When query_users lists and fetches a detail,
-// Then both succeed — the MCP admin queries are read-only and gated on the
-// view action alone, mirroring the least-privilege console viewer.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-002
-// Covers: US-MCP-002 列表与详情查询成功（仅 users.view 即可）
+// Admin-face RBAC: users.view alone (least-privilege console viewer).
+// US-MCP-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_query_users_succeeds_with_view_only_permission(ctx: &mut TestContext) {
@@ -653,14 +554,8 @@ async fn mcp_query_users_succeeds_with_view_only_permission(ctx: &mut TestContex
     let _ = client.close().await;
 }
 
-// Given a user with NO roles at all,
-// When admin tools are called,
-// Then each denial is an agent-readable permission_denied that names the
-// missing permission and points at the realm administrator — the agent can
-// relay the remedy instead of retrying login or widening its scopes.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-002
-// Covers: US-MCP-002/003/004/005/006 缺权限时的指引文案
+// Denial guidance points at the missing permission and the realm administrator — the agent can relay the remedy instead of retrying login or widening scopes.
+// US-MCP-002/003/004/005/006
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_admin_tool_denial_guides_to_realm_administrator(ctx: &mut TestContext) {
@@ -709,15 +604,8 @@ Ask your realm administrator to grant a role with this permission.",
     let _ = client.close().await;
 }
 
-// Given targets that live in another realm or match no user at all,
-// When admin tools query them,
-// Then every case reads as not_found — realm comes from the credential so a
-// cross-realm read is structurally inexpressible, and a missing user can
-// never misreport as a zero balance (get_balance synthesizes zeros for
-// wallet-less users; the existence pre-check is what keeps that honest).
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-002
-// Covers: US-MCP-002 场景 4/5（跨租户与不存在目标）
+// Cross-realm read is structurally inexpressible; a missing user never misreports as zero balance (get_balance synthesizes zeros — the existence pre-check keeps that honest).
+// US-MCP-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_cross_realm_and_missing_targets_read_as_not_found(ctx: &mut TestContext) {
@@ -728,7 +616,6 @@ async fn mcp_cross_realm_and_missing_targets_read_as_not_found(ctx: &mut TestCon
     grant_mcp_user_permission(ctx, actor_id, "users", "view").await;
     grant_mcp_user_permission(ctx, actor_id, "points", "view").await;
 
-    // A user that exists only in a foreign realm.
     let foreign_user_id = uuid::Uuid::now_v7();
     sqlx::query(
         "INSERT INTO account (id, realm_id, email, password, status)
@@ -779,15 +666,8 @@ async fn mcp_cross_realm_and_missing_targets_read_as_not_found(ctx: &mut TestCon
     let _ = client.close().await;
 }
 
-// Given a permissioned caller,
-// When a tool receives a structurally invalid argument (a non-UUID userId),
-// Then the tool answers invalid_argument naming the offending field — an
-// agent can self-correct the id instead of reading a protocol-level opaque
-// failure, and a lenient parse regression (silently succeeding or drifting
-// to not_found) fails here.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-002
-// Covers: US-MCP-002 invalid_argument 参数自纠契约
+// Invalid arguments self-correct (the agent fixes the id instead of reading an opaque protocol failure); a lenient-parse regression fails here.
+// US-MCP-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_invalid_argument_on_malformed_uuid(ctx: &mut TestContext) {
@@ -818,8 +698,6 @@ async fn mcp_invalid_argument_on_malformed_uuid(ctx: &mut TestContext) {
         );
     }
 
-    // Swapped time bounds are a parameter error, not an empty period: the
-    // agent must be told instead of reasoning over zero rows.
     let swapped = call_tool(
         &client,
         "list_my_points_transactions",
@@ -836,15 +714,8 @@ async fn mcp_invalid_argument_on_malformed_uuid(ctx: &mut TestContext) {
     let _ = client.close().await;
 }
 
-// Given a user with NO RBAC roles but all four MCP scopes,
-// When self tools are called,
-// Then they succeed — the self face is gated by scopes only, RBAC plays no
-// part — and the outputs are pinned to the verified identity: the balance
-// summary belongs to the caller, and a userId argument is structurally
-// rejected (deny_unknown_fields) so reading another user is inexpressible.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-007, US-MCP-008, US-MCP-009
-// Covers: US-MCP-007/008/009 self 面仅凭 scope 成功；userId 参数被拒绝
+// Self-face outputs pinned to the verified identity: balance summary belongs to the caller; a userId argument is structurally rejected (deny_unknown_fields).
+// US-MCP-007/008/009
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_self_tools_are_scope_gated_and_reject_user_id_arguments(ctx: &mut TestContext) {
@@ -897,7 +768,6 @@ async fn mcp_self_tools_are_scope_gated_and_reject_user_id_arguments(ctx: &mut T
         );
     }
 
-    // An empty own-transaction list is a normal result, not an error.
     let transactions = call_tool(&client, "list_my_points_transactions", json!({})).await;
     assert_eq!(transactions.is_error, Some(false));
     let transactions_body = result_json(&transactions);
@@ -907,12 +777,6 @@ async fn mcp_self_tools_are_scope_gated_and_reject_user_id_arguments(ctx: &mut T
     );
     assert_eq!(transactions_body["total"], 0);
 
-    // deny_unknown_fields: a userId on a self tool is rejected at the
-    // argument layer (rmcp renders the deserialization failure as an
-    // isError tool result naming the unknown field). Argument-less self
-    // tools carry an empty deny_unknown_fields input for the same reason —
-    // silently ignoring the argument would let a client believe it queried
-    // another user.
     let rejected = call_tool(
         &client,
         "list_my_points_transactions",
@@ -947,17 +811,9 @@ async fn mcp_self_tools_are_scope_gated_and_reject_user_id_arguments(ctx: &mut T
     let _ = client.close().await;
 }
 
-// Given a points.view-only viewer (NOT the target, and without
-// points.manage) and a seeded target wallet with a recharge and a consume,
-// When the balance and transactions of the TARGET are queried,
-// Then the balance is the realm-summed figure with every bucket field, and
-// the transaction rows belong to the target (the direct repository read must
-// NOT narrow a non-manage viewer to their own rows), amounts are signed, and
-// the ledger attribution fields never appear — agents may carry tool output
-// into third-party models.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-003, US-MCP-004
-// Covers: US-MCP-003/004 管理面余额与流水输出（目标非本人、字段最小化）
+// V6 output minimization: transaction rows belong to the target (repository read must NOT narrow a non-manage viewer), amounts signed, ledger attribution fields never appear —
+// agents may carry tool output into third-party models.
+// US-MCP-003/004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_admin_balance_summary_and_cross_user_transactions(ctx: &mut TestContext) {
@@ -1080,16 +936,8 @@ async fn mcp_admin_balance_summary_and_cross_user_transactions(ctx: &mut TestCon
     let _ = client.close().await;
 }
 
-// Given an audit.view + settings.view viewer and seeded audit events,
-// When audit logs are listed with a category filter and the config status is
-// read,
-// Then the filter holds and the audit payload omits ip / user agent / trace
-// id / details (the most sensitive read surface), and the config status
-// reports per-entry enablement without any configValue — values never leave,
-// not even non-sensitive ones.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-005, US-MCP-006
-// Covers: US-MCP-005/006 审计与配置状态输出字段最小化
+// Audit/config surfaces minimized: id/details (the most sensitive read) present; config status reports per-entry enablement without any configValue — values never leave.
+// US-MCP-005/006
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_admin_audit_and_config_status_minimized_output(ctx: &mut TestContext) {
@@ -1160,25 +1008,14 @@ async fn mcp_admin_audit_and_config_status_minimized_output(ctx: &mut TestContex
     let _ = client.close().await;
 }
 
-// Given a user with no subscriptions, and a user with an active and two
-// expired subscriptions in a controlled creation order,
-// When list_my_subscriptions is called,
-// Then the no-subscription answer is false/false/[]/total 0 (a normal
-// result), expired rows stay visible with hasAccess=false and empty
-// activeEntitlements, the active row reports hasAccess=true with
-// activeEntitlements containing exactly its own entitlement key, and
-// hasActiveSubscription is computed over ALL rows — page 2 shows only an
-// expired row yet still reports true. Payment external ids never surface.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-010
-// Covers: US-MCP-010 空列表/expired 可见/active 权益/分页汇总与字段最小化
+// Subscription summary: expired rows visible with hasAccess=false, active row hasAccess=true + its entitlement key, hasActiveSubscription computed over ALL rows (page 2 expired-only still true); external ids never surface.
+// US-MCP-010
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_my_subscriptions_lifecycle_and_page_independent_summary(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     let url = format!("{}/{}", spawn_mcp_server(ctx).await, realm_id);
 
-    // Fresh user: no subscription rows at all.
     let empty_email = "mcp-subs-empty@test.com";
     let empty_password = "password123";
     let _empty_user = create_test_user(ctx, empty_email, empty_password).await;
@@ -1206,9 +1043,6 @@ async fn mcp_my_subscriptions_lifecycle_and_page_independent_summary(ctx: &mut T
     assert_eq!(body["total"], 0);
     let _ = empty_client.close().await;
 
-    // Populated user: newest-first order is [expired_newest, expired_mid,
-    // active_oldest] via backdated created_at, so page 1 (size 2) shows only
-    // expired rows while the active row sits on page 2.
     let email = "mcp-subs-populated@test.com";
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
@@ -1247,8 +1081,6 @@ async fn mcp_my_subscriptions_lifecycle_and_page_independent_summary(ctx: &mut T
         );
     }
 
-    // The active row is alone on page 2; the summary stays true because it is
-    // computed over the full row set, not the current page.
     assert_eq!(
         page1_body["hasActiveSubscription"], true,
         "the summary must not depend on which rows the page shows: {page1_body}"
@@ -1295,16 +1127,9 @@ async fn mcp_my_subscriptions_lifecycle_and_page_independent_summary(ctx: &mut T
     let _ = client.close().await;
 }
 
-// Given a full-chain MCP family,
-// When the standard refresh grant runs,
-// Then rotation succeeds with the scope set inherited verbatim (absent
-// scope) or accepted when explicitly equal; a DIFFERENT explicit scope is
-// invalid_scope and consumes nothing; and reusing an already-rotated refresh
-// token is invalid_grant that revokes the whole family — the successor
-// access token dies with it (reuse detection must not leave a live branch).
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 标准刷新继承绑定与 family 复用检测
+// Refresh: absent scope inherited verbatim; explicit equal accepted; a DIFFERENT explicit scope is invalid_scope consuming nothing; reusing a rotated refresh token is invalid_grant revoking the whole family —
+// the successor access token dies with it (reuse detection must not leave a live branch).
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_refresh_rotates_inherits_scope_and_reuse_kills_family(ctx: &mut TestContext) {
@@ -1317,7 +1142,6 @@ async fn mcp_refresh_rotates_inherits_scope_and_reuse_kills_family(ctx: &mut Tes
 
     let url = format!("{}/{}", spawn_mcp_server(ctx).await, realm_id);
 
-    // Absent scope: inherited verbatim from the family.
     let response = mcp_refresh_request(
         ctx,
         &realm_id,
@@ -1333,13 +1157,11 @@ async fn mcp_refresh_rotates_inherits_scope_and_reuse_kills_family(ctx: &mut Tes
     let access2 = rotated["access_token"].as_str().unwrap().to_string();
     let refresh2 = rotated["refresh_token"].as_str().unwrap().to_string();
 
-    // The rotated access token is live on the MCP face.
     assert!(
         mcp_token_works(&url, &access2).await,
         "the rotated access token must work"
     );
 
-    // Explicit equal scope: accepted.
     let response = mcp_refresh_request(
         ctx,
         &realm_id,
@@ -1357,7 +1179,6 @@ async fn mcp_refresh_rotates_inherits_scope_and_reuse_kills_family(ctx: &mut Tes
     let rotated: Value = crate::tests::response_json(response).await;
     let refresh3 = rotated["refresh_token"].as_str().unwrap().to_string();
 
-    // Explicit different scope: rejected, and the token is NOT consumed.
     let response = mcp_refresh_request(
         ctx,
         &realm_id,
@@ -1384,8 +1205,6 @@ async fn mcp_refresh_rotates_inherits_scope_and_reuse_kills_family(ctx: &mut Tes
     let rotated: Value = crate::tests::response_json(response).await;
     let refresh4 = rotated["refresh_token"].as_str().unwrap().to_string();
 
-    // Reuse of an already-rotated refresh token: invalid_grant + family
-    // revocation — the successor access token must die with the family.
     let response =
         mcp_refresh_request(ctx, &realm_id, &refresh4, "herald-mcp", &resource, None).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1412,15 +1231,8 @@ async fn mcp_refresh_rotates_inherits_scope_and_reuse_kills_family(ctx: &mut Tes
     );
 }
 
-// Given a live MCP family,
-// When the refresh grant is attempted with a wrong resource, a non-MCP
-// client_id, or against another realm's token path,
-// Then each is rejected with its specific OAuth error and none of them
-// consumes the token — the bindings (realm/client/resource) come from the
-// family record, and a request may only repeat them.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 刷新绑定负例（invalid_target/unsupported_grant_type/realm mismatch）
+// Binding negative cases: refresh against a wrong resource/client_id or another realm's token path consumes nothing — bindings come from the family record and a request may only repeat them.
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestContext) {
@@ -1431,7 +1243,6 @@ async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestCon
     let _user_id = create_test_user(ctx, email, password).await;
     let tokens = obtain_mcp_tokens(ctx, &realm_id, email, password, Some(MCP_ALL_SCOPES)).await;
 
-    // Wrong resource: invalid_target.
     let wrong_resource = format!("{resource}-attacker");
     let response = mcp_refresh_request(
         ctx,
@@ -1446,7 +1257,6 @@ async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestCon
     let body: Value = crate::tests::response_json(response).await;
     assert_eq!(body["error"], "invalid_target");
 
-    // A client other than the built-in MCP client: the grant is not for them.
     let response = mcp_refresh_request(
         ctx,
         &realm_id,
@@ -1458,12 +1268,8 @@ async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestCon
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body: Value = crate::tests::response_json(response).await;
-    // The MCP-class refresh recheck reads invalid_grant — the grant was
-    // issued to a different client, which is a token-binding failure, not
-    // a grant-type mismatch.
     assert_eq!(body["error"], "invalid_grant");
 
-    // Another realm's token path: the family realm binding refuses.
     let other_realm = format!("other-realm-{}", uuid::Uuid::now_v7().simple());
     let response = mcp_refresh_request(
         ctx,
@@ -1483,7 +1289,6 @@ async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestCon
         "a cross-realm refresh attempt is named for what it is: {body}"
     );
 
-    // None of the rejections consumed the refresh token.
     let response = mcp_refresh_request(
         ctx,
         &realm_id,
@@ -1500,16 +1305,8 @@ async fn mcp_refresh_binding_rejections_leave_token_unconsumed(ctx: &mut TestCon
     );
 }
 
-// Given a live MCP family,
-// When an administrator disables the built-in herald-mcp client and later
-// re-enables it,
-// Then the disable immediately kills the existing access token (401) and
-// refresh token (invalid_grant), and the RE-ENABLE does not revive them —
-// the persisted generation was bumped, so old families stay dead by
-// construction instead of relying on Redis eviction surviving the round trip.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-011
-// Covers: US-MCP-011 停用立即失效；重新启用不复活旧凭证
+// Disable → immediate refresh failure (invalid_grant); RE-ENABLE does not revive old families — the persisted generation was bumped, so they stay dead by construction.
+// US-MCP-011
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_client_disable_then_reenable_never_revives_credentials(ctx: &mut TestContext) {
@@ -1528,7 +1325,6 @@ async fn mcp_client_disable_then_reenable_never_revives_credentials(ctx: &mut Te
 
     let url = format!("{}/{}", spawn_mcp_server(ctx).await, realm_id);
 
-    // Sanity before the toggle: the credential works.
     assert!(
         mcp_token_works(&url, &tokens.access_token).await,
         "the issued access token must work before the toggle"
@@ -1557,8 +1353,6 @@ async fn mcp_client_disable_then_reenable_never_revives_credentials(ctx: &mut Te
         "the refresh path re-checks the live client row"
     );
 
-    // Re-enabling restores the client for NEW authorizations but must not
-    // resurrect the disabled-generation families.
     set_herald_mcp_enabled(ctx, &admin_token, mcp_app_id, true).await;
 
     assert!(
@@ -1580,14 +1374,8 @@ async fn mcp_client_disable_then_reenable_never_revives_credentials(ctx: &mut Te
     assert_eq!(body["error"], "invalid_grant");
 }
 
-// Given one valid refresh token,
-// When two refresh grants run it CONCURRENTLY,
-// Then exactly one rotation succeeds — the atomic Redis rotation is the
-// serialization point — and the loser is told invalid_grant. Two winners
-// would mean two live families from one token (token replay).
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 并发刷新仅一个成功
+// Concurrent refresh: serialization allows one winner (loser told invalid_grant) — two winners would mean two live families from one token (replay).
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_concurrent_refresh_has_exactly_one_winner(ctx: &mut TestContext) {
@@ -1635,11 +1423,8 @@ async fn mcp_concurrent_refresh_has_exactly_one_winner(ctx: &mut TestContext) {
     let loser_body: Value = crate::tests::response_json(loser).await;
     assert_eq!(loser_body["error"], "invalid_grant");
 
-    // The loser's failed attempt is a REPLAY of the consumed refresh token:
-    // reuse detection atomically revokes the whole family, so the winner's
-    // freshly rotated tokens die with it. That is the strong guarantee —
-    // two live families from one refresh token must never coexist, even at
-    // the cost of forcing the client back through authorization.
+    // The loser's failed attempt is a REPLAY of the consumed refresh token: reuse detection revokes the whole family, so the winner's fresh tokens die with it —
+    // two live families from one refresh token must never coexist, even at the cost of forcing re-authorization.
     let url = format!("{}/{}", spawn_mcp_server(ctx).await, realm_id);
     assert!(
         mcp_token_is_dead(&url, &rotated_access).await,
@@ -1647,14 +1432,8 @@ async fn mcp_concurrent_refresh_has_exactly_one_winner(ctx: &mut TestContext) {
     );
 }
 
-// Given a live MCP family,
-// When the user is disabled / force-logged-out (the admin path revokes all
-// of the user's token families through the shared service),
-// Then the MCP access token answers 401 and the refresh token invalid_grant
-// — user-status enforcement covers the MCP face, not just browser sessions.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 用户禁用/强制下线撤销 MCP family
+// User disable/force-logout revokes the MCP family through the shared service — user-status enforcement covers the MCP face, not just browser sessions.
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_user_family_revocation_kills_credentials(ctx: &mut TestContext) {
@@ -1672,8 +1451,6 @@ async fn mcp_user_family_revocation_kills_credentials(ctx: &mut TestContext) {
         "the access token must work before the revocation"
     );
 
-    // The same revocation primitive the admin user-disable / force-logout
-    // paths call.
     ctx._app_state
         .browser_token_service
         .clone()
@@ -1697,16 +1474,9 @@ async fn mcp_user_family_revocation_kills_credentials(ctx: &mut TestContext) {
     assert_eq!(body["error"], "invalid_grant");
 }
 
-// Given a valid MCP access token,
-// When it is presented as a Bearer credential on browser-facing endpoints
-// (session status, the points REST surface, change-email, OIDC userinfo,
-// switch-client),
-// Then every one answers 401: the MCP credential face is accepted by exactly
-// one resource, so an agent token can never be upgraded into a browser
-// session or a first-party UI token.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 MCP 凭证在 browser 面全部 401
+// V3 isolation: MCP credentials rejected on every browser face (session status, points REST, change-email, OIDC userinfo, switch-client);
+// an agent token can never be upgraded into a browser session or a first-party UI token (family bound to one resource).
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_tokens_rejected_on_browser_face(ctx: &mut TestContext) {
@@ -1784,14 +1554,8 @@ async fn mcp_tokens_rejected_on_browser_face(ctx: &mut TestContext) {
     }
 }
 
-// Given a valid MCP refresh token,
-// When it is presented to the BROWSER refresh endpoint,
-// Then the answer is 401 AND the token is not consumed — the standard MCP
-// refresh grant still succeeds afterwards, proving the browser endpoint
-// neither rotated nor revoked the family it refused.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 MCP refresh token 在 browser 刷新面 401 且不旋转
+// MCP refresh token on the browser refresh face: 401 AND the browser endpoint neither rotates nor revokes the family it refused (the standard MCP grant still works afterwards).
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_refresh_token_rejected_by_browser_refresh_without_rotation(ctx: &mut TestContext) {
@@ -1809,7 +1573,6 @@ async fn mcp_refresh_token_rejected_by_browser_refresh_without_rotation(ctx: &mu
         "the browser refresh endpoint must refuse MCP refresh tokens"
     );
 
-    // Non-consumption proof: the standard MCP grant still rotates it.
     let response = mcp_refresh_request(
         ctx,
         &realm_id,
@@ -1826,16 +1589,8 @@ async fn mcp_refresh_token_rejected_by_browser_refresh_without_rotation(ctx: &mu
     );
 }
 
-// Given an MCP access token,
-// When it is probed through the browser permission check (by its own user,
-// with a genuine browser session) and through the ext permission check
-// (with a valid API key),
-// Then both answer allowed=false with NO user id (the ext probe adds
-// error="invalid_token") — the probe surfaces must never introspect an
-// agent credential into permissions or identity.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 权限探测不泄露 MCP 凭证信息
+// Probes never introspect an agent credential into permissions or identity (browser probe with a genuine session + ext permission check with a valid API key, both invalid_token).
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_permission_probes_do_not_introspect_mcp_tokens(ctx: &mut TestContext) {
@@ -1845,9 +1600,6 @@ async fn mcp_permission_probes_do_not_introspect_mcp_tokens(ctx: &mut TestContex
     let _user_id = create_test_user(ctx, email, password).await;
     let tokens = obtain_mcp_tokens(ctx, &realm_id, email, password, Some(MCP_ALL_SCOPES)).await;
 
-    // Browser probe: the SAME user authenticates with a genuine browser
-    // session (plain login — the account already exists) and offers the
-    // MCP token as the probed credential.
     let browser_token = login_user(ctx, email, password).await;
 
     let request = Request::builder()
@@ -1881,7 +1633,6 @@ async fn mcp_permission_probes_do_not_introspect_mcp_tokens(ctx: &mut TestContex
         "the probe must not reveal who owns the MCP token: {probe}"
     );
 
-    // Ext probe (SDK surface): a valid API key introspects the MCP token.
     let (api_key, _entity) = create_test_api_key(ctx, "mcp-probe-ext", true, None).await;
     let request = Request::builder()
         .method("POST")
@@ -1915,20 +1666,9 @@ async fn mcp_permission_probes_do_not_introspect_mcp_tokens(ctx: &mut TestContex
     );
 }
 
-// Given the per-user MCP quota of 60 requests / 60s (keyed by the
-// AUTHENTICATED user, so quotas never leak across users),
-// When the budget is consumed by raw POSTs and a 61st arrives in the same
-// window,
-// Then the 61st is rejected 429 while a DIFFERENT user's token still passes;
-// And a body over the 1 MiB transport buffer is rejected 413 regardless of
-// the quota — the ceiling is a pre-parse bound, not a rate decision.
-//
-// Raw POSTs instead of an rmcp client: the limiter sits in middleware before
-// any MCP semantics, so this pins the quota boundary exactly (60 pass, 61st
-// 429) without 60 full protocol handshakes.
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: US-MCP-001 per-user 限流 429 与 1 MiB body 上限 413
+// Per-user rate limit (60/window, per AUTHENTICATED user) + 1 MiB body ceiling 413 (a pre-parse bound, not a rate decision).
+// Raw POSTs pin the middleware quota boundary exactly (60 pass, 61st 429) without 60 full protocol handshakes.
+// US-MCP-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn mcp_rate_limit_per_user_and_body_ceiling(ctx: &mut TestContext) {
@@ -1957,7 +1697,6 @@ async fn mcp_rate_limit_per_user_and_body_ceiling(ctx: &mut TestContext) {
         "the 61st request in the same window must be rejected with 429"
     );
 
-    // The quota is per-user: another authenticated user is unaffected.
     let other_email = "mcp-ratelimit-b@test.com";
     let _other_user = create_test_user(ctx, other_email, password).await;
     let other_tokens = obtain_mcp_tokens(
@@ -1981,7 +1720,6 @@ async fn mcp_rate_limit_per_user_and_body_ceiling(ctx: &mut TestContext) {
         "a different user must have an independent budget"
     );
 
-    // Body ceiling: just over 1 MiB is refused before any parsing.
     let oversized = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\"{}\"}}",
         "a".repeat(1024 * 1024)

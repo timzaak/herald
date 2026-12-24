@@ -1,22 +1,8 @@
-// The nine read-only Herald MCP tools.
-//
-// Common structure (the three-check contract: authenticate → authorize → read):
-// 1. The protocol middleware authenticated the caller (Identity in Parts)
-//    against the MCP credential face — an OAuth user token bound to this
-//    realm's canonical resource.
-// 2. `ensure_permission` is the FIRST business statement of every admin tool
-//    — the user and points services do not gate unscoped reads, so the tool
-//    layer is the only RBAC defense on this surface. Self tools instead
-//    verify the transport preflight marker (the scope check already ran
-//    outside, before any read).
-// 3. realm always comes from the credential; no tool accepts a realmId
-//    argument, so cross-realm reads are structurally inexpressible (a user
-//    of another realm simply reads as not_found).
-//
-// Field minimization is part of the contract, not style: agents may carry
-// tool output into third-party models, so audit details (ip, user agent,
-// trace id, details), config values, payment metadata and ledger attribution
-// fields are deliberately absent from the DTOs.
+// The nine read-only MCP tools: authenticate (protocol middleware) → authorize (`ensure_permission`
+// first in every admin tool — the only RBAC defense here; self tools verify the preflight marker)
+// → read, realm always from the credential (cross-realm reads structurally inexpressible).
+// Field minimization is contract: output may reach third-party models, so audit details, config
+// values and payment metadata are deliberately absent.
 
 use http::request::Parts;
 use rmcp::ServerHandler;
@@ -54,8 +40,7 @@ fn json_success<T: Serialize>(value: &T) -> Result<CallToolResult, rmcp::ErrorDa
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
-/// Uniform tool exit: success serializes to JSON text, business failures
-/// become agent-readable tool errors (HTTP stays 200).
+/// Uniform tool exit: success serializes to JSON text, business failures become agent-readable tool errors.
 fn finish_tool<T: Serialize>(
     result: Result<T, ToolError>,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -65,8 +50,7 @@ fn finish_tool<T: Serialize>(
     }
 }
 
-/// The wire name of a serde string enum (audit category/action/… have no
-/// Display impl); the empty-string fallback is unreachable for these enums.
+/// Wire name of a serde string enum (no Display impl); the empty-string fallback is unreachable for these enums.
 fn enum_str<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
@@ -88,7 +72,6 @@ fn user_item(
     }
 }
 
-/// Render realm attribute entries as the minimal MCP per-attribute view.
 fn mcp_attributes(
     entries: Vec<herald_core::domain::user_attributes::UserAttributeEntry>,
 ) -> Vec<dto::McpUserAttribute> {
@@ -102,11 +85,9 @@ fn mcp_attributes(
         .collect()
 }
 
-/// Attribute read for a tool. Returns the raw domain error so callers can
-/// keep the user-lookup error contract deterministic (see
-/// map_user_attribute_error): for an unknown/undeclared target both the
-/// user lookup and the attribute read fail with UserNotFound, and whichever
-/// wins a concurrent join must surface the same not_found.
+/// Returns the raw domain error so callers keep the lookup contract deterministic: for an
+/// unknown target both lookups fail with UserNotFound, and whichever wins a join must surface
+/// the same not_found.
 async fn tool_user_attributes(
     state: &AppState,
     realm_id: &str,
@@ -120,11 +101,8 @@ async fn tool_user_attributes(
         .map(mcp_attributes)
 }
 
-/// Map a user-attribute read failure to a tool error. A missing target is
-/// the same condition the user lookup reports — it surfaces as not_found
-/// (identical wording) so the two failure paths of query_users' joined
-/// reads agree; every other failure is internal (DB) — the raw domain error
-/// goes to tracing only, per the MCP error contract.
+/// A missing target is the same condition the user lookup reports — identical not_found wording
+/// so the two joined failure paths agree; other failures are internal, raw error to tracing only.
 fn map_user_attribute_error(
     error: herald_core::domain::user_attributes::UserAttributeError,
     user_id: uuid::Uuid,
@@ -178,10 +156,8 @@ fn transactions_page(
     }
 }
 
-/// Verify the transport preflight marker for a self tool. The middleware ran
-/// the scope check before any read and tagged the request; a missing or
-/// drifted marker means the middleware contract was violated — an internal
-/// protocol error, never a silently-downgraded tool message.
+/// Verifies the transport preflight marker for a self tool; a missing or drifted marker means
+/// the middleware contract was violated — an internal protocol error, never a downgraded tool message.
 fn require_preflight(parts: &Parts, tool: &'static str) -> Result<(), rmcp::ErrorData> {
     let ok = parts
         .extensions
@@ -206,21 +182,17 @@ impl HeraldMcpService {
         Self { state }
     }
 
-    /// The streamable-HTTP factory builds a service per request, and
-    /// `#[tool_handler]` hits the router on every tools/call and tools/list —
-    /// the router is stateless (fn pointers + cached schemas), so build it
-    /// once per process instead of per request.
+    /// The factory builds a service per request and `#[tool_handler]` hits the router on every
+    /// call; the router is stateless (fn pointers + cached schemas), so build it once per process.
     fn shared_router() -> &'static ToolRouter<Self> {
         static ROUTER: std::sync::LazyLock<ToolRouter<HeraldMcpService>> =
             std::sync::LazyLock::new(HeraldMcpService::tool_router);
         &ROUTER
     }
 
-    /// Verify a target user exists in the credential's realm WITHOUT any
-    /// users.view grant: a direct repository read plus a realm comparison.
-    /// `user_service.get_user` would demand the admin view permission,
-    /// which points.view targets must not need; cross-realm and missing
-    /// targets are indistinguishable and both read as not_found.
+    /// Existence check WITHOUT any users.view grant (direct repo read + realm comparison):
+    /// `user_service.get_user` would demand admin view permission; cross-realm and missing
+    /// targets both read as not_found.
     async fn ensure_target_user_exists(
         &self,
         realm_id: &str,
@@ -270,10 +242,9 @@ impl HeraldMcpService {
 
             if let Some(user_id) = input.user_id.as_deref() {
                 let uuid = dto::parse_uuid("userId", user_id)?;
-                // Single-user detail: attribute values ride along (Admin
-                // face = every declared attribute, DEC-user-attributes-006).
-                // User lookup and attribute reads are independent — join
-                // them instead of paying two serial DB round-trips.
+                // Attribute values ride along (Admin face = every declared attribute,
+                // DEC-user-attributes-006); lookup and attribute reads are independent, so join
+                // instead of two serial DB round-trips.
                 let (user, attributes) = tokio::try_join!(
                     async {
                         self.state
@@ -317,8 +288,7 @@ impl HeraldMcpService {
                     .await
                     .map_err(|e| map_core_error(e, "users.view"))?;
                 Ok(dto::UsersPage {
-                    // List branch: no attribute data — the list response
-                    // stays minimal (field minimization contract).
+                    // List branch: no attribute data (field minimization contract).
                     users: users.into_iter().map(|u| user_item(u, None)).collect(),
                     page,
                     page_size,
@@ -348,8 +318,8 @@ impl HeraldMcpService {
 
         let result: Result<dto::PointsBalanceView, ToolError> = async {
             let user_id = dto::parse_uuid("userId", &input.user_id)?;
-            // Existence first: the balance path synthesizes zero balances for
-            // wallet-less users and would misreport "no such user" as 0.
+            // Existence first: the balance path synthesizes zero balances for wallet-less users
+            // and would misreport "no such user" as 0.
             self.ensure_target_user_exists(&realm_id, user_id).await?;
 
             let balance = self
@@ -389,11 +359,9 @@ impl HeraldMcpService {
             let (page, page_size) = dto::normalize_page(input.page, input.page_size)?;
             let (start_time, end_time) =
                 dto::parse_time_range(input.start_time.as_deref(), input.end_time.as_deref())?;
-            // Direct repository read with the target user and realm pinned:
-            // PointsService::list_transactions narrows non-points.manage
-            // users to their own rows (the REST rule), which would silently
-            // blank this admin query. The two filters are hard overrides —
-            // the tool surface never accepts a clientAppId.
+            // Direct repository read with user and realm pinned: PointsService::list_transactions
+            // narrows non-points.manage users to their own rows (the REST rule), which would
+            // silently blank this admin query. The tool surface never accepts a clientAppId.
             let filters = TransactionFilters {
                 user_id: Some(user_id),
                 transaction_type: input
@@ -443,8 +411,7 @@ impl HeraldMcpService {
             let (page, page_size) = dto::normalize_page(input.page, input.page_size)?;
             let (start_time, end_time) =
                 dto::parse_time_range(input.start_time.as_deref(), input.end_time.as_deref())?;
-            // The audit repository paginates 0-based (offset = page*size);
-            // the tool surface is 1-based like every other tool.
+            // The audit repository paginates 0-based (offset = page*size); the tool surface is 1-based.
             let filters = AuditEventFilters {
                 category: input
                     .category
@@ -516,8 +483,7 @@ impl HeraldMcpService {
         let result: Result<dto::RealmConfigStatus, ToolError> = async {
             let realm_id = identity.realm_id();
             // Direct repository read: realm_config_service's policy check keys on
-            // identity.user_id(), which is empty for the service's expected
-            // callers — the permission gate above is the real check.
+            // identity.user_id(), empty for this service's callers — the permission gate above is the real check.
             let configs = self
                 .state
                 .realm_config_repository
@@ -545,10 +511,8 @@ impl HeraldMcpService {
         finish_tool(result)
     }
 
-    // Self-face tools: the operating user is the verified identity; no tool
-    // accepts a userId, so reading another user is structurally inexpressible.
-    // The scope gate ran in the transport preflight; the marker check below
-    // guards against drift.
+    // Self-face tools: the operating user is the verified identity; no tool accepts a userId.
+    // The scope gate ran in the transport preflight; the marker check guards against drift.
 
     #[tool(description = "Get your own account profile, including the \
         realm's self-service editable custom attributes and your values for \
@@ -623,8 +587,7 @@ impl HeraldMcpService {
             let (page, page_size) = dto::normalize_page(input.page, input.page_size)?;
             let (start_time, end_time) =
                 dto::parse_time_range(input.start_time.as_deref(), input.end_time.as_deref())?;
-            // The self path through PointsService applies exactly the right
-            // rule: the requesting user's own rows only.
+            // The self path through PointsService returns the requesting user's own rows only.
             let filters = TransactionFilters {
                 user_id: Some(user.id),
                 transaction_type: input
@@ -692,9 +655,7 @@ impl HeraldMcpService {
                         current_period_start: sub.current_period_start.map(|t| t.to_rfc3339()),
                         current_period_end: sub.current_period_end.map(|t| t.to_rfc3339()),
                         cancel_at_period_end: sub.cancel_at_period_end,
-                        // Only the row's own entitlement surfaces, and only
-                        // while it actually grants access — payment metadata
-                        // and external ids never do.
+                        // Only the row's own entitlement surfaces, and only while it grants access.
                         active_entitlements: if has_access {
                             vec![sub.entitlement_key]
                         } else {

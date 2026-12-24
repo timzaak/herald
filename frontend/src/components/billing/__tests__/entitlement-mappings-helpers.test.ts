@@ -3,10 +3,7 @@ import { groupByProduct, groupByEntitlementKey } from '../entitlement-mapping-gr
 import { deriveSharedKeyColor } from '../shared-key-color'
 import { makeMapping, multiPriceMappingList } from '@/test/fixtures/entitlement-mappings'
 
-// Unit-level contracts for the admin master-detail grouping + shared-key color
-// helpers. The dev component test (entitlement-mappings-page.test.tsx) exercises
-// these only via rendered DOM; here we assert the CONTRACT directly — ordering,
-// grouping shape, determinism, boundary (empty). No MSW, no rendering.
+// Unit contracts for grouping + shared-key color helpers: ordering, grouping shape, determinism.
 
 describe('grouping multi-price mappings by product', () => {
   describe('groupByProduct', () => {
@@ -15,19 +12,16 @@ describe('grouping multi-price mappings by product', () => {
 
       const groups = groupByProduct(items)
 
-      // prod_pro (monthly + annual) collapses to one entry; prod_starter is its own.
       expect(groups).toHaveLength(2)
       expect(groups[0].paymentProvider).toBe('stripe')
       expect(groups[0].externalProductId).toBe('prod_pro')
       expect(groups[0].prices).toHaveLength(2)
-      // The price-less Creem product is its own group despite externalPriceId: null.
       expect(groups[1].paymentProvider).toBe('creem')
       expect(groups[1].externalProductId).toBe('prod_starter')
       expect(groups[1].prices).toHaveLength(1)
     })
 
     it('preserves first-seen group order regardless of later rows', () => {
-      // Deliberately reorder so prod_starter appears first in the input.
       const items = [
         makeMapping({ externalProductId: 'prod_starter', paymentProvider: 'creem' }),
         makeMapping({ externalProductId: 'prod_pro', paymentProvider: 'stripe' }),
@@ -40,8 +34,7 @@ describe('grouping multi-price mappings by product', () => {
 
       const groups = groupByProduct(items)
 
-      // First-seen order: starter group must come first even though the flat
-      // list is alphabetically different.
+      // First-seen order must beat alphabetical input order.
       expect(groups.map((g) => g.externalProductId)).toEqual(['prod_starter', 'prod_pro'])
     })
 
@@ -72,7 +65,6 @@ describe('grouping multi-price mappings by product', () => {
 
       const keyGroups = groupByEntitlementKey(prodPro)
 
-      // Both prod_pro prices share the pro-plan key → a single group.
       expect(keyGroups).toHaveLength(1)
       expect(keyGroups[0].entitlementKey).toBe('pro-plan')
       expect(keyGroups[0].prices).toHaveLength(2)
@@ -88,7 +80,6 @@ describe('grouping multi-price mappings by product', () => {
       const keyGroups = groupByEntitlementKey(prices)
 
       expect(keyGroups.map((g) => g.entitlementKey)).toEqual(['pro-plan', 'starter'])
-      // The later pro-plan price merges into the first group, preserving order.
       expect(keyGroups[0].prices.map((p) => p.externalPriceId)).toEqual(['a', 'c'])
     })
 
@@ -99,9 +90,7 @@ describe('grouping multi-price mappings by product', () => {
 })
 
 describe('shared-key color derivation', () => {
-  // Contract: the SAME key always maps to the SAME hue so the admin can scan
-  // which prices share a key. We assert STABILITY, not a specific hue value
-  // (the algorithm is implementation; determinism is the contract).
+  // Contract: same key → same hue (stability, not a specific value).
   it.each(['pro-plan', 'starter', 'a', 'team-2026', 'some-very-long-entitlement-key-name-12345'])(
     'derives a stable hue for key %s across repeated calls',
     (key) => {
@@ -110,14 +99,12 @@ describe('shared-key color derivation', () => {
 
       expect(first.hue).toBe(second.hue)
       expect(first.className).toBe(second.className)
-      // hue is always within the valid HSL range.
       expect(first.hue).toBeGreaterThanOrEqual(0)
       expect(first.hue).toBeLessThan(360)
     }
   )
 
   it('returns equal results for the same key called from independent call sites', () => {
-    // Two different code paths deriving the color for the same key must agree.
     const fromProductA = deriveSharedKeyColor('shared-key-xyz')
     const fromProductB = deriveSharedKeyColor('shared-key-xyz')
 
@@ -125,9 +112,7 @@ describe('shared-key color derivation', () => {
   })
 
   it('does not require two DIFFERENT keys to produce different hues (no anti-collision contract)', () => {
-    // The contract is stability per key, not uniqueness across keys. We only
-    // assert that calling with two different keys returns *some* valid value;
-    // a hash collision between two keys is acceptable behavior, not a bug.
+    // Stability per key, not uniqueness across keys: a hash collision is acceptable.
     const a = deriveSharedKeyColor('key-one')
     const b = deriveSharedKeyColor('key-two')
 

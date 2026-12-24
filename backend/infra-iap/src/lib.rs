@@ -1,28 +1,8 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code; test exempt (no allow-in-tests switch).
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
-
-//! herald-infra-iap: Apple App Store IAP + Google Play Billing infrastructure.
-//!
-//! The crate is self-contained: it does **not** depend on `herald-domain`
-//! and exposes only the types and constructors BE-D03 (api-billing wiring)
-//! and BE-D04 (worker reconciliation) consume.
-//!
-//! # Quick map
-//!
-//! - [`apple::AppleVerifier`] — JWS/x5c verifier rooted at the bundled Apple
-//!   Root CA - G3 (ES256, OCSP off).
-//! - [`apple::AppleServerApiClient`] — App Store Server API client
-//!   (subscription status, transaction history, notification history).
-//! - [`google::GoogleServiceAccountAuth`] — RS256 JWT grant + access-token
-//!   cache.
-//! - [`google::GoogleDeveloperClient`] — Play Developer API thin client
-//!   (6 endpoints).
-//! - [`error::IapError`] — single error enum with documented HTTP mapping.
 
 pub mod apple;
 pub mod error;

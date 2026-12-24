@@ -1,5 +1,3 @@
-//! `SeaORM` Entity for points_grant_records table
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -14,11 +12,8 @@ pub struct Model {
     pub period_number: i64,
     pub granted_amount: i64,
     pub grant_time: DateTimeWithTimeZone,
-    /// FK bridge to the single `points_credit_ledger` row this grant record
-    /// deduplicates. NOT NULL at the SQL layer
-    /// (NOT NULL); pre-launch, no backfill. Reclaim resolves
-    /// `(schedule_id, period_number) -> ledger_id -> ledger row` through this
-    /// column without needing `schedule_id` on `points_credit_ledger`.
+    /// Dedup bridge to the `points_credit_ledger` row for this (schedule_id, period_number);
+    /// reclaim resolves ledger_id -> ledger row without needing schedule_id on the ledger.
     pub ledger_id: Uuid,
     pub created_at: DateTimeWithTimeZone,
 }

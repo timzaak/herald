@@ -12,9 +12,7 @@ import type { InvoiceResponse, InvoiceListResponse } from '@/lib/api-generated'
 import { getInvoiceStatusLabel } from '@/lib/invoice-utils'
 import { server } from '@/test/mocks/server'
 
-// TanStack Router's <Link> requires a router context; in component tests we
-// only care about its rendered href/children, so render a plain <a>. This
-// mirrors the pattern used in profile-sidebar.test.tsx.
+// TanStack Router's <Link> needs a router context; tests only need href/children, so render a plain <a>.
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
     to,
@@ -37,8 +35,6 @@ vi.mock('@tanstack/react-router', () => ({
     )
   },
 }))
-
-// ==================== Test Helpers ====================
 
 const REALM_ID = 'test-realm'
 const BASE_URL = 'http://localhost:3000'
@@ -88,12 +84,6 @@ function makeListResponse(
   }
 }
 
-// ==================== Tests ====================
-
-/**
- * Default feature-availability payload: an eligible realm (policy set, seller
- * configured) so the Create Invoice button stays enabled in happy-path tests.
- */
 function makeFeatureAvailabilityEligible() {
   return {
     admin: {
@@ -203,8 +193,6 @@ describe('InvoiceAdminPage', () => {
     server.use(...defaultHandlers)
   })
 
-  // ==================== Action Menu ====================
-
   describe('action menu per status', () => {
     const ALL_ACTIONS = ['View', 'Edit', 'Issue', 'Void', 'Mark Paid', 'Download PDF']
 
@@ -215,7 +203,6 @@ describe('InvoiceAdminPage', () => {
     }
 
     async function getVisibleActions() {
-      // Wait for the dropdown menu content to appear
       const menuContent = await screen.findByRole('menu')
       const items = within(menuContent).getAllByRole('menuitem')
       return items.map((item) => item.textContent?.trim())
@@ -348,8 +335,6 @@ describe('InvoiceAdminPage', () => {
     })
   })
 
-  // ==================== Pagination ====================
-
   describe('pagination', () => {
     const MANY_INVOICES: InvoiceResponse[] = Array.from({ length: 45 }, (_, i) =>
       makeInvoice({
@@ -383,18 +368,15 @@ describe('InvoiceAdminPage', () => {
 
       renderWithProviders(<InvoiceAdminPage realmId={REALM_ID} />)
 
-      // Wait for initial load (page 0)
       await waitFor(() => {
         expect(capturedPage).toBe(0)
       })
 
-      // Verify page 0 data
       await waitFor(() => {
         expect(screen.getByText('INV-P001')).toBeInTheDocument()
       })
 
-      // Click next — PaginationNext renders as <a> without href;
-      // fireEvent.click is more reliable than userEvent for this case.
+      // PaginationNext renders as <a> without href; fireEvent.click is more reliable than userEvent.
       const nextButton = screen.getByTestId('invoice-pagination-next')
       fireEvent.click(nextButton)
 
@@ -405,14 +387,11 @@ describe('InvoiceAdminPage', () => {
         { timeout: 5000 }
       )
 
-      // Page 0 items should be gone, page 1 items should appear
       await waitFor(() => {
         expect(screen.getByText('INV-P021')).toBeInTheDocument()
       })
     })
   })
-
-  // ==================== Callbacks ====================
 
   describe('action callbacks', () => {
     it('calls onIssueInvoice when Issue is clicked in draft action menu', async () => {
@@ -432,10 +411,8 @@ describe('InvoiceAdminPage', () => {
         expect(screen.getByText('INV-001')).toBeInTheDocument()
       })
 
-      // Open action menu
       await user.click(screen.getByTestId('invoice-actions-menu-inv-cb'))
 
-      // Click Issue
       const issueItem = await screen.findByTestId('invoice-issue-inv-cb')
       await user.click(issueItem)
 
@@ -444,8 +421,6 @@ describe('InvoiceAdminPage', () => {
       )
     })
   })
-
-  // ==================== Create Invoice Eligibility Gating ====================
 
   describe('Create Invoice eligibility gating', () => {
     function overrideFeatureAvailability(overrides: Record<string, unknown>) {
@@ -483,13 +458,11 @@ describe('InvoiceAdminPage', () => {
       const onCreateInvoice = vi.fn()
       renderWithProviders(<InvoiceAdminPage realmId={REALM_ID} onCreateInvoice={onCreateInvoice} />)
 
-      // The reason span only renders once eligibility resolves and disables the button;
-      // waiting on it avoids racing the feature-availability query.
+      // Waiting on the reason span avoids racing the feature-availability query.
       const reason = await screen.findByTestId('create-invoice-disabled-reason')
       expect(reason).toHaveTextContent('This realm does not issue Herald invoices.')
 
       expect(screen.getByTestId('create-invoice-button')).toBeDisabled()
-      // No configure link in the no-policy branch
       expect(screen.queryByTestId('create-invoice-configure-link')).not.toBeInTheDocument()
     })
 
@@ -506,15 +479,12 @@ describe('InvoiceAdminPage', () => {
 
       const link = screen.getByTestId('create-invoice-configure-link')
       expect(link).toHaveTextContent('Configure')
-      // Deep-link to the invoices route with the seller-config open param.
+      // Deep-link with the seller-config open param.
       expect(link).toHaveAttribute('href', `/${REALM_ID}/manage/billing/invoices?open=seller`)
     })
   })
 
-  // ==================== Attribution Filter ====================
-  //
-  // Business contract: selecting "Unattributed" in the attribution Select must
-  // drive attribution=missing on the listInvoices request.
+  // Business contract: "Unattributed" must drive attribution=missing on listInvoices.
 
   describe('attribution filter', () => {
     it('sends attribution=missing when "Unattributed" is selected', async () => {
@@ -548,12 +518,8 @@ describe('InvoiceAdminPage', () => {
     })
   })
 
-  // ==================== Unattributed Row Badge ====================
-  //
-  // Business state: the amber badge marks external invoices that have no local
-  // payment attribution. It must NOT appear on manual invoices (manual invoices
-  // legitimately have no payment attribution) nor on rows that are already
-  // attributed via subscriptionId/paymentAttemptId.
+  // The amber badge marks external invoices without payment attribution; manual
+  // invoices legitimately have none, so the badge must not appear on them.
 
   describe('unattributed row badge', () => {
     it.each([
@@ -615,14 +581,8 @@ describe('InvoiceAdminPage', () => {
     })
   })
 
-  // ==================== Refunded Column Refund Chip ====================
-  //
-  // Business contract: the Refunded column only renders a source-colored chip
-  // when the invoice has a refund dimension (stripe/manual with amountRefunded
-  // > 0). Creem is Merchant of Record and does not maintain invoice-level
-  // refund vouchers in Herald, so its cell falls back to an em dash placeholder
-  // to preserve column alignment. amountRefunded=0 means there is nothing to
-  // show, so the chip is also omitted.
+  // Refund chip only renders with a refund dimension (stripe/manual, amountRefunded > 0).
+  // Creem is Merchant of Record: no invoice-level refund vouchers, cell shows an em dash.
   describe('refunded column refund chip', () => {
     it.each([
       {
@@ -693,8 +653,6 @@ describe('InvoiceAdminPage', () => {
       }
     })
 
-    // Regression guard: adding the refund chip must not alter the primary
-    // status semantics. The status badge still reflects the invoice status.
     it('does not change status badge when refund chip is shown', async () => {
       const invoice = makeInvoice({
         id: 'inv-status-stable',

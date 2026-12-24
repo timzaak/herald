@@ -1,20 +1,6 @@
-//! Apple `SignedDataVerifier` wrapper.
-//!
-//! Wraps [`app_store_server_library::signed_data_verifier::SignedDataVerifier`]
-//! with Herald defaults: the bundled Apple Root CA - G3 as the trust anchor and
-//! an explicit OCSP-off posture.
-//!
-//! ## OCSP posture
-//!
-//! The `app-store-server-library` 4.3.0 crates OCSP behind a **non-default
-//! `ocsp` cargo feature** (see its `Cargo.toml`): with the feature disabled
-//! (the default, and the configuration this crate uses — see
-//! `infra-iap/Cargo.toml`) verification is purely offline and the
-//! `SignedDataVerifier::new` constructor takes no OCSP flag at all. The
-//! intended security posture (trust-anchor self-managed, OCSP not consulted)
-//! is therefore achieved simply by not enabling the `ocsp` feature. This file
-//! documents that fact where a runtime knob was expected to exist; no
-//! behaviour is lost.
+//! Wraps the upstream `SignedDataVerifier` with the bundled Apple Root CA - G3
+//! trust anchor. OCSP is off because the upstream gates it behind a non-default
+//! `ocsp` cargo feature (not enabled here) — offline verification, no runtime knob.
 
 use crate::apple::models::{
     Environment, JWSTransactionDecodedPayload, ResponseBodyV2DecodedPayload,
@@ -23,51 +9,34 @@ use crate::error::IapError;
 use app_store_server_library::signed_data_verifier::{SignedDataVerifier, SignedDataVerifierError};
 use std::sync::Arc;
 
-/// Apple Root CA - G3, downloaded from the Apple PKI Portal and bundled with
-/// the crate as the JWS verification trust anchor.
-///
-/// Update flow (operations, not implemented here): download a fresh copy from
-/// <https://www.apple.com/certificateauthority/>, replace this file, open a PR.
+/// Bundled Apple Root CA - G3 (from the Apple PKI Portal), the JWS verification
+/// trust anchor. Update flow: re-download from apple.com/certificateauthority,
+/// replace the file, open a PR.
 pub const APPLE_ROOT_CA_G3: &[u8] = include_bytes!("../../certs/AppleRootCA-G3.cer");
 
-/// Apple JWS/x5c verifier configured for Herald.
-///
-/// The underlying `SignedDataVerifier` is not `Clone`, so the wrapper holds it
-/// behind an `Arc`. Verification is read-only and cheap to share across
-/// concurrent receipts / notifications for the same realm.
+/// The upstream verifier is not `Clone`, hence the `Arc`; verification is
+/// read-only and cheap to share.
 #[derive(Clone)]
 pub struct AppleVerifier {
     inner: Arc<SignedDataVerifier>,
 }
 
 impl AppleVerifier {
-    /// Build a verifier rooted at the bundled Apple Root CA - G3.
-    ///
-    /// `bundle_id` is the App Bundle ID the decoded payload's `bundleId` claim
-    /// must match; `environment` selects Sandbox / Production and is matched
-    /// against the decoded payload's `environment` claim.
-    ///
-    /// OCSP is **off** by design (see module docs): the bundled Root CA is the
-    /// long-lived trust anchor and no online revocation check is performed.
+    /// Rooted at the bundled Apple Root CA - G3; `bundle_id` / `environment`
+    /// are matched against the decoded payload's claims.
     pub fn new(bundle_id: String, environment: Environment) -> Self {
-        // The upstream constructor accepts a *vector* of DER-encoded roots so
-        // callers can pin multiple trust anchors. Herald pins the single
-        // Apple Root CA - G3 that backs all current App Store signing chains.
+        // Upstream takes a vector of roots; Herald pins the single Apple Root CA - G3.
         let root_certificates = vec![APPLE_ROOT_CA_G3.to_vec()];
-        // app_apple_id is None: Herald identifies Apple apps by bundle_id, and
-        // the upstream verifier only consults app_apple_id for Production
-        // notifications whose payload lacks a bundleId (rare / legacy case).
+        // app_apple_id is None: apps are identified by bundle_id; upstream only
+        // consults it for Production payloads lacking a bundleId (rare/legacy).
         let inner = SignedDataVerifier::new(root_certificates, environment, bundle_id, None);
         Self {
             inner: Arc::new(inner),
         }
     }
 
-    /// Build a verifier rooted at a caller-supplied trust anchor.
-    ///
-    /// Provided for tests that construct a self-signed x5c chain fixture and
-    /// must pin the test root instead of the real Apple Root CA. Production
-    /// callers should use [`AppleVerifier::new`].
+    /// Test-only: pin a caller-supplied (self-signed fixture) trust anchor;
+    /// production uses [`AppleVerifier::new`].
     pub fn with_root_certificates(
         root_certificates: Vec<Vec<u8>>,
         bundle_id: String,
@@ -79,11 +48,7 @@ impl AppleVerifier {
         }
     }
 
-    /// Verify and decode a StoreKit 2 `jwsRepresentation` (signed transaction).
-    ///
-    /// Returns the decoded transaction payload on success, or
-    /// [`IapError::AppleVerification`] on any verification failure (bad
-    /// signature, broken chain, bundle-id mismatch, environment mismatch).
+    /// Verifies a StoreKit 2 `jwsRepresentation`; any failure maps to [`IapError::AppleVerification`].
     pub fn verify_signed_transaction(
         &self,
         signed_transaction: &str,
@@ -93,11 +58,8 @@ impl AppleVerifier {
             .map_err(map_verifier_error)
     }
 
-    /// Verify and decode an App Store Server Notification V2 payload.
-    ///
     /// The decoded payload's `data.signedTransactionInfo` (when present) is a
-    /// *separate* signed JWS that the caller verifies with
-    /// [`AppleVerifier::verify_signed_transaction`].
+    /// separate signed JWS the caller verifies via [`AppleVerifier::verify_signed_transaction`].
     pub fn verify_and_decode_notification(
         &self,
         signed_payload: &str,
@@ -107,11 +69,8 @@ impl AppleVerifier {
             .map_err(map_verifier_error)
     }
 
-    /// Verify and decode a notification's `data.signedRenewalInfo` JWS.
-    ///
-    /// Renewal info carries the auto-renew flag and the grace-period
-    /// expiration that lifecycle notifications (DID_FAIL_TO_RENEW,
-    /// DID_CHANGE_RENEWAL_STATUS) act on.
+    /// Renewal info carries the auto-renew flag and grace-period expiry that
+    /// DID_FAIL_TO_RENEW / DID_CHANGE_RENEWAL_STATUS act on.
     pub fn verify_signed_renewal_info(
         &self,
         signed_renewal_info: &str,
@@ -122,50 +81,26 @@ impl AppleVerifier {
     }
 }
 
-/// Flatten the upstream's verbose error enum into a single string-bearing
-/// `IapError::AppleVerification`. The original variant name is preserved in the
-/// message so logs retain enough detail to distinguish bundle-id mismatches
-/// from chain failures without leaking the upstream type across the crate
-/// boundary.
+/// The upstream variant name is preserved in the message so logs can
+/// distinguish bundle-id mismatches from chain failures.
 fn map_verifier_error(err: SignedDataVerifierError) -> IapError {
     IapError::AppleVerification(err.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    //! Apple verifier three-state coverage.
-    //!
-    //! The upstream `SignedDataVerifier` is built around Apple's real ES256 +
-    //! x5c certificate chain. Reconstructing a valid cryptographic chain inside
-    //! a unit test requires minting a self-signed EC P-256 root + leaf and
-    //! signing a JWS with it — non-trivial and brittle. The upstream crate
-    //! itself solves this in its own test suite with the `LocalTesting`
-    //! environment, which **skips signature/chain verification** and base64-
-    //! decodes the payload segment directly.
-    //!
-    //! We use the same strategy to cover the three verification states our
-    //! wrapper promises, while still exercising the *real* bundle-id /
-    //! environment guards the wrapper inherits:
-    //!
-    //! 1. **valid** — a JWS whose decoded payload's `bundleId` + `environment`
-    //!    match the verifier, decoded successfully under `LocalTesting`.
-    //! 2. **tampered / malformed** — a string that is not a 3-segment JWS, or
-    //!    whose payload segment is not valid JSON, is rejected with
-    //!    `AppleVerification`.
-    //! 3. **wrong trust anchor / app identifier** — under a *Production*
-    //!    verifier, even a well-formed JWS without a valid x5c chain is
-    //!    rejected (mirrors "wrong trust anchor"); and under `LocalTesting`
-    //!    a payload whose `bundleId` does not match is rejected as
-    //!    `InvalidAppIdentifier`.
+    //! Covers the three verification states via the upstream `LocalTesting`
+    //! trick (skips signature/chain verification, as minting a real chain is
+    //! brittle): valid decode, malformed rejection, and bundle-id /
+    //! trust-anchor rejection — while exercising the real bundle-id +
+    //! environment guards.
 
     use super::*;
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-    /// Encode a `LocalTesting`-acceptable JWS: a minimal header, the payload
-    /// JSON, and a dummy signature. `decode_signed_object` under
-    /// `LocalTesting` only requires 3 dot-separated segments, a decodable
-    /// header, and a base64-decodable payload segment.
+    /// Encodes a `LocalTesting`-acceptable JWS: minimal header, payload JSON,
+    /// dummy signature.
     fn make_local_testing_jws(payload_json: &serde_json::Value) -> String {
         let header = serde_json::json!({ "alg": "ES256", "typ" : "JWS" });
         let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
@@ -176,9 +111,6 @@ mod tests {
 
     #[test]
     fn verify_signed_transaction_accepts_matching_bundle_and_environment() {
-        // LocalTesting skips cryptographic verification; the wrapper's
-        // bundle-id + environment guards still run, so this exercises the
-        // "valid receipt decoded" happy path end-to-end.
         let verifier = AppleVerifier::with_root_certificates(
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
@@ -215,7 +147,6 @@ mod tests {
             Environment::LocalTesting,
         );
 
-        // Not a 3-segment JWS.
         let result = verifier.verify_signed_transaction("not-a-jws");
         assert!(
             matches!(result, Err(IapError::AppleVerification(_))),
@@ -225,10 +156,7 @@ mod tests {
 
     #[test]
     fn verify_signed_transaction_rejects_bundle_id_mismatch() {
-        // The wrapper inherits the upstream's bundle-id guard: a payload whose
-        // bundleId differs from the verifier's must be rejected with
-        // InvalidAppIdentifier (mapped to AppleVerification). This stands in
-        // for the "wrong app / trust anchor" rejection state.
+        // Stands in for the "wrong app / trust anchor" rejection state.
         let verifier = AppleVerifier::with_root_certificates(
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
@@ -252,12 +180,8 @@ mod tests {
 
     #[test]
     fn verify_signed_transaction_rejects_real_jws_under_production_no_chain() {
-        // Under a Production verifier the upstream demands a valid ES256 x5c
-        // certificate chain. A JWS that carries no x5c header (or any
-        // locally-fabricated JWS) is therefore rejected — this is the
-        // "wrong / missing trust anchor" rejection state. We build a fully
-        // well-formed JWS (valid header + payload + signature segments) but
-        // without a real Apple-signed chain, so verification must fail.
+        // A Production verifier demands a real ES256 x5c chain; a well-formed
+        // local JWS without one must be rejected.
         let verifier = AppleVerifier::with_root_certificates(
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
@@ -289,9 +213,7 @@ mod tests {
             Environment::LocalTesting,
         );
 
-        // Notification payload carries the bundleId / environment on the
-        // inner `data` object the upstream's notification verifier reads.
-        // `notificationUUID` is a required field on the decoded payload.
+        // bundleId / environment live on the inner `data`; notificationUUID is required.
         let payload = serde_json::json!({
             "notificationType": "DID_RENEW",
             "notificationUUID": "00000000-0000-0000-0000-000000000000",
@@ -310,8 +232,6 @@ mod tests {
             decoded.notification_type,
             crate::apple::models::NotificationTypeV2::DidRenew
         );
-        // The signedTransactionInfo is an opaque string at this layer; the
-        // caller verifies it separately via verify_signed_transaction.
         assert_eq!(
             decoded
                 .data
@@ -323,9 +243,7 @@ mod tests {
 
     #[test]
     fn default_constructor_pins_bundled_apple_root_ca() {
-        // Smoke test: the bundled Root CA constant is non-empty and DER-shaped
-        // (starts with an ASN.1 SEQUENCE tag), so the default trust anchor is
-        // actually wired into include_bytes!.
+        // Smoke: the bundled CA is non-empty and DER-shaped, i.e. actually wired into include_bytes!.
         assert!(
             APPLE_ROOT_CA_G3.len() > 100,
             "bundled Apple Root CA must be non-trivially sized"

@@ -29,8 +29,7 @@ function getSubmitButtonText(isSubmitting: boolean): string {
 export function TotpDisableForm({ onSuccess, onCancel, isForceTotpEnabled }: TotpDisableFormProps) {
   const { isSubmitting, mutate } = useFormMutation({
     mutationFn: async (data: { password: string }) => {
-      // Remove-authenticator reauth: obtain a single-use ticket with the user's
-      // password, then disable TOTP with it.
+      // Single-use reauth ticket from the user's password, then disable TOTP with it.
       const reauth_token = await obtainReauthToken('remove_authenticator', data.password)
       const response = await withTimeout(handleDisableTotp({ body: { ...data, reauth_token } }))
       return response.data as DisableTotpResponse

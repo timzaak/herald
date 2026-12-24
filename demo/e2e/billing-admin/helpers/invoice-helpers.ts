@@ -1,21 +1,12 @@
-/**
- * Invoice Admin Helpers
- *
- * Shared helper functions for admin invoice lifecycle demo tests.
- * Covers: create, edit, issue, void, mark-paid, and table verification.
- *
- * All amounts are in smallest currency unit (cents).
- * unitPrice in the form is an integer (cents).
- * Fee value inputs are in display/major-currency units (e.g. "5" means 5.00 = 500 cents for fixed,
- * "6" means 6% for percent).
- */
+// Amounts are cents in DB/code; unitPrice form input is major units (cents/100). Fee value inputs are
+// display units ("5" = 5.00 = 500 cents for fixed, "6" = 6% for percent).
 
 import { Page, expect } from '@playwright/test'
 
 export interface InvoiceLineItemData {
   name: string
-  quantity?: string   // default '1'
-  unitPrice?: number  // in cents, default 0
+  quantity?: string
+  unitPrice?: number
 }
 
 export interface InvoiceCreateData {
@@ -29,7 +20,7 @@ export interface InvoiceCreateData {
   sellerAddress?: string
   sellerTaxId?: string
   lineItems: InvoiceLineItemData[]
-  dueDate: string           // ISO date string, e.g. '2026-12-31'
+  dueDate: string
   discountMode?: 'fixed' | 'percent' | null
   discountValue?: string | null
   taxMode?: 'fixed' | 'percent' | null
@@ -131,8 +122,7 @@ export async function createInvoice(
   await page.waitForURL(`**/manage/billing/invoices`, { timeout: 10000 })
   await expect(page.getByTestId('invoice-admin-page')).toBeVisible({ timeout: 10000 })
 
-  // New invoices are always in draft status, so filtering by status avoids matching
-  // stale rows left behind from previous failed test runs.
+  // New invoices are always Draft; the status filter avoids matching stale rows from previous failed runs.
   const row = page.locator('tr').filter({ hasText: data.billingName }).filter({ hasText: 'Draft' }).first()
   await expect(row).toBeVisible({ timeout: 10000 })
   const invoiceNumber = await row.locator('td').nth(1).textContent()
@@ -245,7 +235,6 @@ export async function issueInvoice(
   await expect(page.getByTestId('issue-confirm-dialog')).toBeHidden({ timeout: 10000 })
   await page.waitForLoadState('networkidle')
   await expect(row.getByText('Issued', { exact: true })).toBeVisible({ timeout: 10000 })
-  // Technical delay: allow table to refresh
   await page.waitForTimeout(300)
 }
 
@@ -271,7 +260,6 @@ export async function voidInvoice(
 
   await expect(page.getByTestId('void-confirm-dialog')).toBeHidden({ timeout: 10000 })
   await page.waitForLoadState('networkidle')
-  // Technical delay: allow table to refresh
   await page.waitForTimeout(300)
 }
 
@@ -291,15 +279,9 @@ export async function markPaidInvoice(
 
   await expect(page.getByTestId('mark-paid-confirm-dialog')).toBeHidden({ timeout: 10000 })
   await page.waitForLoadState('networkidle')
-  // Technical delay: allow table to refresh
   await page.waitForTimeout(300)
 }
 
-/**
- * Verify that a specific invoice appears in the table with the expected status.
- *
- * Status labels (from InvoiceStatusBadge): Draft, Issued, Paid, Void, Overdue
- */
 export async function verifyInvoiceInTable(
   page: Page,
   invoiceNumber: string,

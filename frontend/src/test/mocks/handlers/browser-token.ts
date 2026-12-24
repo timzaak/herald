@@ -1,18 +1,8 @@
 /**
- * MSW handler factories for the Bearer browser-token refresh endpoint
- * (design §4.4 — `POST /api/auth/browser-token/refresh`).
- *
- * These are **not** registered in the global default `handlers` export (see
- * `src/test/mocks/handlers.ts`) to avoid polluting other suites. The API client
- * interceptor tests import the factories here and install them ad-hoc via
- * `server.use(...)`, which lets each test control the exact response sequence
- * (success rotation, reuse-detected 401, absolute-expiry 401, etc.).
- *
- * The refresh endpoint rotates the refresh token family: a 200 returns a NEW
- * access token AND a NEW refresh token. A 401 means the presented refresh token
- * was invalid/expired/revoked, OR — critically — was reused (an old family
- * member presented again), which triggers backend family revocation. The
- * `error` string lets callers distinguish reuse vs ordinary expiry.
+ * MSW handler factories for the browser-token refresh endpoint (design §4.4);
+ * NOT registered globally — installed ad-hoc via server.use(). The endpoint
+ * rotates the family (200 = new AT + RT); 401 covers invalid/expired AND
+ * reuse-triggered family revocation — the `error` string distinguishes them.
  */
 
 import { http, HttpResponse } from 'msw'

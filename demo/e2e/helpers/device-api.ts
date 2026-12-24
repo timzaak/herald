@@ -1,25 +1,10 @@
-/**
- * Device Code API helpers for E2E tests.
- *
- * Low-level HTTP helpers that interact with device code grant endpoints.
- * These wrap the raw API calls so demo tests can set up device code state
- * without going through the UI for the "CLI tool" side of the flow.
- *
- * Usage:
- *   import { deviceAuthorize, deviceTokenPoll } from '../helpers/device-api'
- *
- *   const { device_code, user_code } = await deviceAuthorize('demo-realm', 'my-client-id')
- *   // ... user verifies via UI ...
- *   const token = await deviceTokenPoll('demo-realm', device_code)
- */
+// Low-level HTTP wrappers for the device-code endpoints so demo tests can drive the "CLI tool" side of the
+// flow without UI.
 
 import { type APIRequestContext, type Page } from '@playwright/test'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface DeviceAuthorizeResponse {
   device_code: string
@@ -42,23 +27,11 @@ export interface DeviceTokenErrorResponse {
 }
 
 export interface SeedDeviceCodeClientAppResult {
-  /** OAuth client_id used in deviceAuthorize calls */
   clientId: string
-  /** UUID of the client app (for edit/delete via admin UI) */
   appId: string
 }
 
-// ---------------------------------------------------------------------------
-// Cookie extraction
-// ---------------------------------------------------------------------------
 
-/**
- * Extract the X-Auth session cookie from the browser context.
- *
- * @param page Playwright Page (must be authenticated)
- * @returns The cookie value string
- * @throws If X-Auth cookie is not found
- */
 export async function getSessionCookie(page: Page): Promise<string> {
   const cookies = await page.context().cookies()
   const xAuth = cookies.find((c) => c.name === 'X-Auth')
@@ -68,21 +41,8 @@ export async function getSessionCookie(page: Page): Promise<string> {
   return xAuth.value
 }
 
-// ---------------------------------------------------------------------------
-// Client App Seed
-// ---------------------------------------------------------------------------
 
-/**
- * Create a Client App with device code grant enabled via API.
- *
- * Uses `request` (APIRequestContext) which inherits the browser context's
- * auth cookies. Call AFTER the page is authenticated.
- *
- * @param request APIRequestContext (e.g., page.request)
- * @param realmId Realm ID
- * @param appName Optional app name (default: "Device Code Test App")
- * @returns Object with clientId (OAuth client_id) and appId (UUID)
- */
+// request inherits the browser context's auth cookies — call AFTER the page is authenticated.
 export async function seedDeviceCodeClientApp(
   request: APIRequestContext,
   realmId: string,
@@ -118,21 +78,8 @@ export async function seedDeviceCodeClientApp(
   return { clientId, appId }
 }
 
-// ---------------------------------------------------------------------------
-// Device Authorization (RFC 8628 §3.1)
-// ---------------------------------------------------------------------------
 
-/**
- * POST /api/device/{realmId}/authorize
- *
- * Initiates a device code authorization request.
- * **Content-Type must be application/x-www-form-urlencoded** per RFC 8628.
- *
- * @param baseUrl Base URL (default: http://localhost:3000)
- * @param realmId Realm ID
- * @param clientId OAuth client_id of the device code enabled client app
- * @returns Device authorization response with device_code and user_code
- */
+// Content-Type must be application/x-www-form-urlencoded per RFC 8628.
 export async function deviceAuthorize(
   baseUrl: string = BASE_URL,
   realmId: string,
@@ -163,24 +110,8 @@ export async function deviceAuthorize(
   return data
 }
 
-// ---------------------------------------------------------------------------
-// Device Token Poll (RFC 8628 §3.4, §3.5)
-// ---------------------------------------------------------------------------
 
-/**
- * POST /api/device/{realmId}/token
- *
- * Single polling request to check if the user has authorized the device code.
- * **Content-Type must be application/x-www-form-urlencoded** per RFC 8628.
- *
- * For repeated polling, call this function in a loop with appropriate interval
- * and error handling for "authorization_pending" / "slow_down" responses.
- *
- * @param baseUrl Base URL (default: http://localhost:3000)
- * @param realmId Realm ID
- * @param deviceCode The device_code from deviceAuthorize
- * @returns Token response on success, or error response object
- */
+// Content-Type must be x-www-form-urlencoded per RFC 8628; loop with handling for authorization_pending/slow_down.
 export async function deviceTokenPoll(
   baseUrl: string = BASE_URL,
   realmId: string,
@@ -207,22 +138,8 @@ export async function deviceTokenPoll(
   return data as DeviceTokenErrorResponse
 }
 
-// ---------------------------------------------------------------------------
-// Device Verify (user enters code)
-// ---------------------------------------------------------------------------
 
-/**
- * POST /api/device/{realmId}/verify
- *
- * Verifies a user_code, transitioning the device state from "pending" to "verified".
- * Requires an authenticated session (X-Auth cookie).
- *
- * @param baseUrl Base URL (default: http://localhost:3000)
- * @param realmId Realm ID
- * @param userCode User code in XXXX-XXXX format
- * @param sessionCookie X-Auth session cookie value
- * @returns Verify response with client_app_name and client_app_icon_url
- */
+// Requires an authenticated session (X-Auth cookie).
 export async function deviceVerify(
   baseUrl: string = BASE_URL,
   realmId: string,
@@ -248,23 +165,8 @@ export async function deviceVerify(
   return await response.json()
 }
 
-// ---------------------------------------------------------------------------
-// Device Confirm (user approves/denies)
-// ---------------------------------------------------------------------------
 
-/**
- * POST /api/device/{realmId}/confirm
- *
- * Confirms or denies a device authorization after verification.
- * Requires an authenticated session (X-Auth cookie).
- *
- * @param baseUrl Base URL (default: http://localhost:3000)
- * @param realmId Realm ID
- * @param userCode User code in XXXX-XXXX format
- * @param approved Whether to authorize (true) or deny (false)
- * @param sessionCookie X-Auth session cookie value
- * @returns Confirm response with status ("authorized" or "denied")
- */
+// Requires an authenticated session (X-Auth cookie).
 export async function deviceConfirm(
   baseUrl: string = BASE_URL,
   realmId: string,

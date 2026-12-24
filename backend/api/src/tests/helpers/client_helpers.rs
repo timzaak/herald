@@ -1,12 +1,3 @@
-// Client API 测试辅助函数
-//
-// 提供客户端 API 密钥管理相关的测试辅助函数，包括：
-// - 创建测试 API Key
-// - 播种内置 API Key Client App
-// - 清理缓存
-// - 查询 API Key 统计
-//
-
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use chrono::{Duration, Utc};
 use herald_core::domain::authorization::principal_types;
@@ -16,38 +7,16 @@ use herald_core::domain::client_api_keys::services::ClientApiKeyService;
 use herald_core::infrastructure::client_api_keys::cache::ApiKeyCacheValue;
 use uuid::Uuid;
 
-// Client API Key 辅助函数
-///
-/// 创建测试用 API Key
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `name` - API Key 名称
-/// * `enabled` - 是否启用
-/// * `expires_at` - 过期时间（None 表示永不过期）
-///
-/// # Returns
-/// 返回 (api_key_plaintext, api_key_entity) 元组
-///
-/// # Example
-/// ```rust,no_run
-/// let (api_key, entity) = create_test_api_key(ctx, "Test Key", true, None).await;
-/// // 使用 api_key 调用 API
-/// // entity 包含数据库中的完整信息
-/// ```
 pub async fn create_test_api_key(
     ctx: &TestContext,
     name: &str,
     enabled: bool,
     expires_at: Option<chrono::DateTime<Utc>>,
 ) -> (String, ClientApiKey) {
-    // 1. 生成 API Key (UUID v7)
     let api_key_plaintext = ClientApiKeyService::generate_api_key();
 
-    // 2. 哈希 API Key
     let api_key_hash = ClientApiKeyService::hash_api_key(&api_key_plaintext);
 
-    // 3. 创建数据库记录
     let id = Uuid::now_v7();
     let api_key_entity = ClientApiKey {
         id: id.to_string(),
@@ -83,24 +52,6 @@ pub async fn create_test_api_key(
     (api_key_plaintext, api_key_entity)
 }
 
-/// 创建带权限的测试用户（简化版）
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `email` - 用户邮箱
-/// * `permissions` - 权限列表（格式：[(resource, action), ...]）
-///
-/// # Returns
-/// 返回 (user_id, session_token) 元组
-///
-/// # Example
-/// ```rust,no_run
-/// let (user_id, token) = create_test_user_with_permissions(
-///     ctx,
-///     "test@example.com",
-///     &[("article", "read"), ("article", "write")]
-/// ).await;
-/// ```
 pub async fn create_test_user_with_permissions(
     ctx: &TestContext,
     email: &str,
@@ -110,7 +61,6 @@ pub async fn create_test_user_with_permissions(
     use herald_core::domain::client::ports::ClientService;
     use herald_core::domain::user::UserRepository;
 
-    // 1. 创建用户
     let user_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO account (id, realm_id, email, password, status) VALUES ($1, $2, $3, $4, 1)",
@@ -123,7 +73,6 @@ pub async fn create_test_user_with_permissions(
     .await
     .expect("Failed to create user");
 
-    // 2. 创建测试角色
     let role_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO roles (id, name, realm_id, client_id, is_builtin) VALUES ($1, $2, $3, $4, false)"
@@ -136,7 +85,6 @@ pub async fn create_test_user_with_permissions(
     .await
     .expect("Failed to create role");
 
-    // 3. 授予角色权限（插入 role_policies 表）
     for (resource, action) in permissions {
         if let Err(e) = sqlx::query(
             "INSERT INTO role_policies (id, role_id, realm_id, resource, action) VALUES ($1, $2, $3, $4, $5)"
@@ -153,7 +101,6 @@ pub async fn create_test_user_with_permissions(
         }
     }
 
-    // 4. 将用户分配到角色（插入 user_roles 表）
     sqlx::query(
         "INSERT INTO user_roles (id, user_id, role_id, realm_id, client_id, principal_type, principal_id) VALUES ($1, $2, $3, $4, $5, $6, $2::text)"
     )
@@ -167,7 +114,6 @@ pub async fn create_test_user_with_permissions(
     .await
     .expect("Failed to assign role to user");
 
-    // 5. 为该用户签发 FirstParty Bearer token
     let user = ctx
         ._app_state
         .user_repository
@@ -192,30 +138,6 @@ pub async fn create_test_user_with_permissions(
     (user_id.to_string(), session_token)
 }
 
-/// 创建测试订阅（第三方 API 专用）
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `status` - 订阅状态 ("active", "canceled", "expired", "trialing")
-/// * `entitlement_key` - 权益标识 (e.g. "professional", "starter")
-/// * `plan_name` - 方案名称（未使用，保留签名兼容）
-///
-/// # Returns
-/// 返回 subscription_id
-///
-/// # Note
-/// 此函数命名为 `create_third_party_test_subscription` 以避免与
-/// `billing_helpers::create_test_subscription` 冲突。
-///
-/// # Example
-/// ```rust,no_run
-/// let subscription_id = create_third_party_test_subscription(
-///     ctx,
-///     "active",
-///     "professional",
-///     None
-/// ).await;
-/// ```
 pub async fn create_third_party_test_subscription(
     ctx: &TestContext,
     status: &str,
@@ -235,9 +157,7 @@ pub async fn create_third_party_test_subscription(
     .await
     .expect("Failed to create subscription owner");
 
-    // subscription.bucket_id was removed by the distribution-rules refactor;
-    // grant routing is configured via distribution rules.
-    // Note: external_product_id is required by the schema but not used for third-party API tests
+    // external_product_id is required by the schema but unused by these tests.
     sqlx::query(
         r#"
         INSERT INTO subscription
@@ -264,26 +184,15 @@ pub async fn create_third_party_test_subscription(
     subscription_id.to_string()
 }
 
-/// 清空 API Key 缓存
-///
-/// 删除 Redis 中的所有 API Key 缓存（用于测试缓存未命中场景）
-///
-/// # Example
-/// ```rust,no_run
-/// clear_api_key_cache(ctx).await;
-/// // 后续请求将查询数据库
-/// ```
+/// Deletes every `api_key:*` Redis key so subsequent requests hit the database.
 pub async fn clear_api_key_cache(ctx: &TestContext) {
-    // 删除所有 api_key:* 键
     let cache = ctx._app_state.cache.clone();
 
-    // 使用 SCAN 查找所有 api_key: 键
     let keys = cache
         .scan_keys("api_key:*")
         .await
         .expect("Failed to scan keys");
 
-    // 删除所有找到的键
     if !keys.is_empty() {
         cache
             .delete_keys(&keys)
@@ -292,31 +201,15 @@ pub async fn clear_api_key_cache(ctx: &TestContext) {
     }
 }
 
-/// 禁用 API Key
-///
-/// 将 API Key 的 enabled 字段设置为 false 并删除缓存
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `api_key_id` - API Key ID
-/// * `api_key_plaintext` - 明文 API Key（用于删除缓存）
-///
-/// # Example
-/// ```rust,no_run
-/// disable_api_key(ctx, &api_key_id, &api_key_plaintext).await;
-/// // 后续请求将返回 401 api_key_disabled
-/// ```
 pub async fn disable_api_key(ctx: &TestContext, api_key_id: &str, api_key_plaintext: &str) {
-    // 更新数据库
     sqlx::query("UPDATE client_api_keys SET enabled = false WHERE id = $1")
         .bind(api_key_id)
         .execute(&ctx._app_state.pool)
         .await
         .expect("Failed to disable API key");
 
-    // 写入禁用墓碑（缓存 key 是 API key 的 SHA-256 摘要，与认证中间件一致）。
-    // 生产管理路径不再删除条目，而是覆写为禁用真值——测试助手
-    // 镜像同一语义，使场景断言钉住生产行为。
+    // Mirrors production: the management path overwrites the cache entry with
+    // a disabled tombstone instead of deleting it, so scenarios pin that.
     tracing::debug!(
         api_key_id = %api_key_id,
         api_key_length = api_key_plaintext.len(),
@@ -347,33 +240,17 @@ pub async fn disable_api_key(ctx: &TestContext, api_key_id: &str, api_key_plaint
     tracing::debug!("API key tombstone written");
 }
 
-/// 删除 API Key（使用明文 Key 删除缓存）
-///
-/// 从数据库中删除 API Key 并使用明文 Key 删除缓存
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `api_key_id` - API Key ID
-/// * `api_key_plaintext` - 明文 API Key（用于删除缓存）
-///
-/// # Example
-/// ```rust,no_run
-/// delete_api_key_with_plaintext(ctx, &api_key_id, &api_key_plaintext).await;
-/// // 后续请求将返回 401 invalid_api_key
-/// ```
 pub async fn delete_api_key_with_plaintext(
     ctx: &TestContext,
     api_key_id: &str,
     api_key_plaintext: &str,
 ) {
-    // 删除数据库记录
     sqlx::query("DELETE FROM client_api_keys WHERE id::text = $1")
         .bind(api_key_id)
         .execute(&ctx._app_state.pool)
         .await
         .expect("Failed to delete API key");
 
-    // 删除缓存（缓存 key 是 API key 的 SHA-256 摘要，与认证中间件一致）
     let cache_key = ClientApiKeyService::hash_api_key(api_key_plaintext);
     ctx._app_state
         .api_key_cache
@@ -382,25 +259,10 @@ pub async fn delete_api_key_with_plaintext(
         .expect("Failed to delete API key from cache");
 }
 
-/// 查询 API Key 使用统计
-///
-/// # Arguments
-/// * `ctx` - 测试上下文
-/// * `api_key_id` - API Key ID
-///
-/// # Returns
-/// 返回 last_used_at（None = 从未使用）
-///
-/// # Example
-/// ```rust,no_run
-/// let last_used_at = get_api_key_stats(ctx, &api_key_id).await;
-/// assert!(last_used_at.is_some());
-/// ```
 pub async fn get_api_key_stats(
     ctx: &TestContext,
     api_key_id: &str,
 ) -> Option<chrono::DateTime<Utc>> {
-    // usage_count column removed; this helper now returns only last_used_at.
     let row: (Option<chrono::DateTime<Utc>>,) =
         sqlx::query_as("SELECT last_used_at FROM client_api_keys WHERE id::text = $1")
             .bind(api_key_id)
@@ -411,16 +273,9 @@ pub async fn get_api_key_stats(
     row.0
 }
 
-/// Creates the built-in API Key Client App (client_id='admin-api-client',
-/// ENABLED) for the test realm and returns its UUID. Idempotent: if the row
-/// already exists (created by realm init), returns the existing UUID — and
-/// re-enables it, because the production seed default is DISABLED (opt-in,
-/// same policy as herald-mcp) while these scenarios assert the
-/// post-admin-opt-in state. The disabled default itself is pinned by the
-/// client-app scenarios' fresh-realm seed test.
-///
-/// The built-in API Key Client App is seeded only at realm creation and has no
-/// auto-recreation path, so tests that rely on it must ensure it exists first.
+/// Idempotent; re-enables an existing row because the seed default is DISABLED
+/// (opt-in) while these scenarios assert the post-opt-in state. Seeded only at
+/// realm creation — no auto-recreation path.
 pub async fn seed_realm_api_key_client(ctx: &TestContext) -> uuid::Uuid {
     let app_id = uuid::Uuid::now_v7();
     let inserted: Option<(uuid::Uuid,)> = sqlx::query_as(
@@ -440,8 +295,6 @@ pub async fn seed_realm_api_key_client(ctx: &TestContext) -> uuid::Uuid {
         return id;
     }
 
-    // Row already exists (created by realm init, seeded disabled); fetch its
-    // id and flip it to the enabled state these scenarios assume.
     let (existing_id,): (uuid::Uuid,) =
         sqlx::query_as("SELECT id FROM client_app WHERE realm_id = $1 AND client_id = $2")
             .bind(&ctx._realm_id)

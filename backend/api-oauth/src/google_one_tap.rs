@@ -1,11 +1,5 @@
-// Google One Tap login handler (GIS ID Token verification path).
-//
-// Mirrors `wechat_miniprogram_login` (direct POST, no redirect) and
-// `oauth_callback` (direct-session vs downstream-code branching). Reuses
-// `verify_google_id_token` for ID Token verification and the existing
-// `find_or_create_user` / `issue_callback_token_response` /
-// `issue_downstream_authorization_code` helpers so One Tap produces the same
-// Herald account as the redirect Google login path.
+// Google One Tap login (GIS ID Token path); produces the same account as the redirect Google
+// login path (match key `open_id: Some(claims.sub)`).
 
 use axum::{
     Json,
@@ -28,9 +22,7 @@ use herald_core::domain::authentication::BrowserTokenSet;
 use herald_core::domain::oauth::entities::ProviderType;
 use herald_core::domain::oauth::value_objects::OAuthUserInfo;
 use herald_core::domain::security_constants::OAUTH_UPSTREAM_LOGIN_IP_RATE_LIMIT;
-// `StringOrBool` lives on the nested `google` module; the `providers/mod.rs`
-// re-export only lifts the free `verify_google_id_token` function, not this
-// enum, so reference it via the submodule path.
+// `StringOrBool` is only exported from the nested `google` module, not re-exported by providers/mod.rs.
 use herald_core::infrastructure::oauth::google::StringOrBool;
 use herald_core::infrastructure::oauth::{ReqwestHttpClient, verify_google_id_token};
 
@@ -43,19 +35,12 @@ pub struct OneTapRequest {
     /// Herald ClientApp `client_id` that the direct-session token family binds to.
     #[validate(length(min = 1))]
     pub client_id: String,
-    /// Optional downstream authorization transaction identifier (OAuth `state`).
-    /// Presence selects the downstream-authorization-code branch; absence the
-    /// direct-session branch.
+    /// Presence selects the downstream-code branch; absence the direct-session branch.
     pub downstream_state: Option<String>,
 }
 
-// `OneTapDirectResponse` mirrors the shape of `OAuthCallbackResponse`:
-// `message` + `user_id` + flattened `BrowserTokenSet`. It exists only for the
-// OpenAPI schema — the direct-session branch reuses
-// `issue_callback_token_response`, whose body is already this shape, so this
-// struct is never constructed at runtime (`#[allow(dead_code)]`). Stale legal
-// consent is recorded as deemed consent before issuance, so the runtime body
-// always carries the token fields (see the utoipa annotation below).
+// OpenAPI schema only — the direct-session branch reuses `issue_callback_token_response`
+// (same shape), so this struct is never constructed (`#[allow(dead_code)]`).
 #[allow(dead_code)]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -69,8 +54,7 @@ pub struct OneTapDirectResponse {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OneTapCodeResponse {
-    /// Full redirect URI returned by `issue_downstream_authorization_code`,
-    /// including `?code=ac_...&state=...` for the downstream Code+PKCE flow.
+    /// Full redirect URI including `?code=...&state=...` for the downstream Code+PKCE flow.
     pub redirect_uri: String,
 }
 
@@ -109,9 +93,7 @@ pub async fn google_one_tap(
 ) -> Result<Response, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // `payload.credential` is a Google ID Token — a secret. Never record it in
-    // span fields; log only low-cardinality context (realm_id, provider,
-    // failure category, user_id).
+    // `credential` is a Google ID Token (secret): never recorded in span fields.
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {}", e)))?;
@@ -122,8 +104,7 @@ pub async fn google_one_tap(
         "Google One Tap login request"
     );
 
-    // Per-IP cap before any upstream call: verification fetches Google JWKS,
-    // so unthrottled requests amplify into outbound HTTPS traffic.
+    // Per-IP cap before any upstream call: verification fetches Google JWKS, so unthrottled requests amplify outbound HTTPS.
     rate_limit_hit(
         &state,
         format!("rl:oauth-one-tap:ip:{ip}"),
@@ -147,11 +128,8 @@ pub async fn google_one_tap(
             ApiError::not_found("Google provider not configured or not enabled".to_string())
         })?;
 
-    // `verify_google_id_token` returns `CoreError::BadRequest` for
-    // signature/issuer/audience/expiry failures and `InternalServerError` when
-    // Google JWKS is unreachable. Map the former to 401 (validation failure)
-    // and the latter to 503 (upstream unavailable) — a 401 here would wrongly
-    // blame the caller for an upstream outage.
+    // `BadRequest` = validation failure (401), `InternalServerError` = Google JWKS unreachable
+    // (503) — a 401 there would wrongly blame the caller for an upstream outage.
     let http_client = ReqwestHttpClient::from_client(state.http_client.clone());
 
     let claims = match verify_google_id_token(
@@ -178,11 +156,8 @@ pub async fn google_one_tap(
         }
     };
 
-    // Reject unverified email. `verify_google_id_token` only decodes claims;
-    // the "reject unverified" policy lives in the handler. Google may serialize
-    // `email_verified` as a bool OR the string "true"/"false" — an `or`-pattern
-    // cannot share a single `if` guard when only one arm binds `s`, so the two
-    // cases are matched explicitly.
+    // Reject unverified email (the policy lives here; the verifier only decodes claims).
+    // Google may serialize `email_verified` as bool OR string, matched explicitly.
     let email_verified = match claims.email_verified {
         Some(StringOrBool::Bool(true)) => true,
         Some(StringOrBool::Str(ref s)) => s == "true",
@@ -217,9 +192,7 @@ pub async fn google_one_tap(
         .ok_or_else(|| ApiError::unauthorized("Google ID token is missing email"))?
         .to_string();
 
-    // Match/create the Herald user with the same key as the redirect Google
-    // login path: `open_id: Some(claims.sub)` ≡ redirect path's
-    // `open_id: Some(user_info.id)`.
+    // Same match key as the redirect Google login path: `open_id: Some(claims.sub)`.
     let user_info = OAuthUserInfo {
         provider_type: ProviderType::Google,
         provider_user_id: claims.sub.clone(),

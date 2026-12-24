@@ -1,21 +1,5 @@
-// Exercises the consent gate injected into the existing auth endpoints by
-// BE-D08. The gate runs after credentials (and after TOTP when enabled) and
-// before session issuance:
-//
-//   credentials → TOTP → consent check → session
-//
-// The login path returns `requires_totp` before checking consent. The
-// verify-totp issuance point then runs the same consent gate before creating
-// an OAuth code or session.
-//
-// HTTP routes used (no new paths per BE-D08):
-//   POST /api/auth/{realmId}/login
-//   POST /api/auth/{realmId}/register
-//   POST /api/user/consent   (existing consent endpoint, BE-D05)
-//   PUT  /api/legal/admin/agreements/{type}   (admin publish)
-//
-// User stories: docs/user-stories/core/legal-consent-account-deletion.md
-//   US-RU-011, US-RU-012, US-RU-015, US-RA-022 (realm switch scenarios)
+// BE-D08 consent gate runs after credentials (and after TOTP when enabled) and before session issuance:
+// credentials → TOTP → consent check → session. US-RU-011, US-RU-012, US-RU-015, US-RA-022.
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_user, generate_totp_code, grant_realm_admin_role,
@@ -34,8 +18,7 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Enable registration and disable email verification so that a register call
-/// immediately creates an active user that can log in.
+/// Enable registration + disable email verification so a register call immediately creates an active, loginable user.
 async fn enable_instant_registration(ctx: &TestContext) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -56,9 +39,7 @@ async fn enable_instant_registration(ctx: &TestContext) {
     .expect("failed to disable email verification");
 }
 
-/// POST /api/auth/{realmId}/register with the given credentials.
-///
-/// The caller owns the returned response and must consume its body.
+/// POST /api/auth/{realmId}/register; caller owns the returned response and must consume its body.
 async fn register_user(
     ctx: &TestContext,
     realm_id: &str,
@@ -86,9 +67,7 @@ async fn register_user(
         .expect("register request must dispatch")
 }
 
-/// POST /api/auth/{realmId}/login with the given credentials.
-///
-/// Returns the response together with the issued browser access token, if any.
+/// POST /api/auth/{realmId}/login; returns the response together with the issued browser access token, if any.
 async fn login_user(
     ctx: &TestContext,
     realm_id: &str,
@@ -119,7 +98,6 @@ async fn login_user(
     crate::tests::extract_bearer_token(response).await
 }
 
-/// POST /api/auth/{realmId}/login/verify-totp with the temporary token.
 async fn verify_totp_login(
     ctx: &TestContext,
     realm_id: &str,
@@ -148,7 +126,6 @@ async fn verify_totp_login(
     crate::tests::extract_bearer_token(response).await
 }
 
-/// Insert an enabled TOTP config and return the plaintext secret for code generation.
 async fn seed_enabled_totp(ctx: &TestContext, realm_id: &str, user_id: Uuid) -> String {
     let secret = UserTotpService::generate_secret();
     let secret_hash =
@@ -170,7 +147,6 @@ async fn seed_enabled_totp(ctx: &TestContext, realm_id: &str, user_id: Uuid) -> 
     secret
 }
 
-/// POST /api/user/consent on behalf of an already-authenticated user.
 async fn consent_to_current(
     ctx: &TestContext,
     _realm_id: &str,
@@ -211,9 +187,7 @@ async fn consent_to_current(
     );
 }
 
-/// Resolve the current effective version_id for both agreement types via the
-/// public agreements endpoint. Returns at least ToS + Privacy when the seed
-/// defaults are present.
+/// Resolve the current effective version_id for both agreement types via the public agreements endpoint.
 async fn current_version_ids(ctx: &TestContext, realm_id: &str) -> Vec<(AgreementType, Uuid)> {
     let request = Request::builder()
         .method("GET")
@@ -258,8 +232,7 @@ async fn current_version_ids(ctx: &TestContext, realm_id: &str) -> Vec<(Agreemen
         .collect()
 }
 
-/// Admin publish a new custom version of the given agreement type and return
-/// the newly minted `version_id`.
+/// Admin-publish a new custom version of the agreement type and return the newly minted version_id.
 async fn publish_new_version_as_admin(
     ctx: &TestContext,
     _realm_id: &str,
@@ -305,16 +278,8 @@ async fn publish_new_version_as_admin(
     .expect("version_id must be a UUID")
 }
 
-// Scenario tests
-
-/// User Story: US-RU-015 (login when already consented to the latest version)
-/// Covers: Design §5.1 — when the user's recorded consent matches the current
-/// effective versions, login falls through to the existing session issuance
-/// without recording consent again.
-///
-/// WHY this matters: this is the happy path after the gate is injected. It must
-/// remain indistinguishable from the pre-BE-D08 login flow: a valid password
-/// still yields a session cookie and no frontend-visible consent flag.
+/// US-RU-015
+/// Consent current → login falls through to session issuance without re-recording; must stay indistinguishable from the pre-gate flow.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_login_consented_latest_issues_session(ctx: &mut TestContext) {
@@ -383,15 +348,8 @@ async fn test_login_consented_latest_issues_session(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-012 / US-RU-015 (version mismatch blocks session issuance)
-/// Covers: Design §4.1/§4.2 — when the effective version has changed since the
-/// user last consented, login returns HTTP 200 + consent_required=true +
-/// current effective summaries, and NO session is issued.
-///
-/// WHY this matters: the legal gate must not invent a new HTTP status code. By
-/// mirroring the existing `requires_totp` 200-flag pattern, the frontend can
-/// reuse the same flow (collect consent, re-submit login) without special-case
-/// 4xx handling.
+/// US-RU-012, US-RU-015
+/// Version mismatch → 200 + consent_required=true + summaries, NO session; mirrors the requires_totp 200-flag pattern (no new status code).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_login_version_mismatch_returns_consent_required(ctx: &mut TestContext) {
@@ -401,7 +359,6 @@ async fn test_login_version_mismatch_returns_consent_required(ctx: &mut TestCont
     let email = "login-mismatch@cas.com";
     let password = "password123";
 
-    // Register records consent to the current (seed default) versions.
     let reg_resp = register_user(&*ctx, &realm_id, email, password).await;
     assert_eq!(
         reg_resp.status(),
@@ -409,7 +366,6 @@ async fn test_login_version_mismatch_returns_consent_required(ctx: &mut TestCont
         "registration must succeed"
     );
 
-    // Admin publishes a newer custom ToS → the user's ToS consent becomes stale.
     let new_tos_id = publish_new_version_as_admin(&*ctx, &realm_id, "terms_of_service").await;
 
     let (login_resp, token) = login_user(&*ctx, &realm_id, email, password).await;
@@ -461,12 +417,8 @@ async fn test_login_version_mismatch_returns_consent_required(ctx: &mut TestCont
     );
 }
 
-/// User Story: US-RU-012 / US-RU-015 (TOTP users are gated after second factor)
-/// Covers: Design §4.1 order — credentials -> TOTP -> consent -> session.
-///
-/// WHY this matters: TOTP-enabled users must not bypass a newly published
-/// agreement version. The first password step may only return a temp token;
-/// the verify-totp issuance point must block before creating a session.
+/// US-RU-012, US-RU-015
+/// TOTP users are gated after the second factor: the verify-totp issuance point must block before creating a session.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_verify_totp_version_mismatch_returns_consent_required(ctx: &mut TestContext) {
@@ -553,13 +505,8 @@ async fn test_verify_totp_version_mismatch_returns_consent_required(ctx: &mut Te
     );
 }
 
-/// User Story: US-RU-012 / US-RU-015 (re-consent closes the gate)
-/// Covers: Design §5.1 — after a version change, the user records consent to
-/// the new current version, and the next login issues a session normally.
-///
-/// WHY this matters: the re-consent step must actually unblock the gate. If
-/// recording consent did not reset the verdict, users would be trapped in a
-/// consent loop even after explicitly agreeing.
+/// US-RU-012, US-RU-015
+/// Re-consent must actually unblock the gate — otherwise users are trapped in a consent loop after explicitly agreeing.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_login_signs_session_after_consent_recorded(ctx: &mut TestContext) {
@@ -576,15 +523,12 @@ async fn test_login_signs_session_after_consent_recorded(ctx: &mut TestContext) 
         "registration must succeed"
     );
 
-    // First login: consent is current, so a session is issued.
     let (first_login_resp, token) = login_user(&*ctx, &realm_id, email, password).await;
     assert_eq!(first_login_resp.status(), StatusCode::OK);
     let token = token.expect("first login must issue a session");
 
-    // Publish a new ToS while the user still holds a valid Bearer access token.
     publish_new_version_as_admin(&*ctx, &realm_id, "terms_of_service").await;
 
-    // The user's consent/status now flags ToS as needing re-consent.
     let status_request = Request::builder()
         .method("GET")
         .uri("/api/user/consent/status".to_string())
@@ -612,11 +556,9 @@ async fn test_login_signs_session_after_consent_recorded(ctx: &mut TestContext) 
         "new publish must flip needs_reconsent=true"
     );
 
-    // Record consent to the new current versions while logged in.
     let current = current_version_ids(&*ctx, &realm_id).await;
     consent_to_current(&*ctx, &realm_id, &token, &current).await;
 
-    // Subsequent login must now issue a session again.
     let (login_resp, token2) = login_user(&*ctx, &realm_id, email, password).await;
     assert_eq!(login_resp.status(), StatusCode::OK);
     assert!(
@@ -634,15 +576,8 @@ async fn test_login_signs_session_after_consent_recorded(ctx: &mut TestContext) 
     );
 }
 
-/// User Story: US-RU-011 (registration records consent with source=Register)
-/// Covers: Design §5.1 — a successful registration best-effort records consent
-/// to the current effective ToS and Privacy versions, attributed to the
-/// Register source.
-///
-/// WHY this matters: "register = consent" is the legal baseline. The database
-/// and audit trail must both reflect that the user agreed at account creation
-/// time, using the Register source so downstream audit queries can distinguish
-/// it from login-time auto-renewal or explicit re-consent.
+/// US-RU-011
+/// Registration best-effort records consent (source=Register) to the current versions — the legal baseline, distinguishable from login-time renewal.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_register_records_consent_register_source(ctx: &mut TestContext) {
@@ -724,18 +659,11 @@ async fn test_register_records_consent_register_source(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-011 best-effort fallback
-/// Covers: Design §5.1 — consent recording at registration is best-effort. If
-/// no effective agreement version is deployed (seed missing), registration must
-/// still succeed and must not write any consent rows.
-///
-/// WHY this matters: making registration depend on legal seed data would be a
-/// dangerous coupling. A realm without deployed agreements must still allow
-/// account creation; the user will simply be prompted at first login.
+/// US-RU-011
+/// Consent recording at registration is best-effort: no effective versions → registration still succeeds with zero consent rows (must not depend on legal seed).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_register_does_not_block_when_seed_missing(ctx: &mut TestContext) {
-    // Remove the platform-default templates for this isolated schema.
     sqlx::query("DELETE FROM legal_agreement_version WHERE realm_id IS NULL")
         .execute(&ctx.app_state.pool)
         .await
@@ -778,14 +706,8 @@ async fn test_register_does_not_block_when_seed_missing(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-015 / Design §6.3 (no-version-change regression)
-/// Covers: Design §6.3 — when nothing has changed, injecting the consent gate
-/// must not alter the normal login/register behavior. A registered user with
-// current consent still gets a session and sees no consent flag.
-///
-/// WHY this matters: BE-D08 changes a hot authentication path. This test guards
-/// against the gate accidentally blocking or changing the response shape for
-/// the vast majority of users who are already up to date.
+/// US-RU-015
+/// No-version-change regression: the injected gate must not alter normal login/register behavior or the response shape.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_login_no_version_change_regression(ctx: &mut TestContext) {
@@ -819,23 +741,14 @@ async fn test_login_no_version_change_regression(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-RU-012 / US-RU-015
-/// Covers: Design §4.2 serialization constraint — `consent_required` and
-/// `agreements` use `skip_serializing_if = Option::is_none`. They must appear
-/// only on the stale-consent branch and be absent on the normal branch, so
-/// existing callers/frontends are unaffected.
-///
-/// WHY this matters: adding optional fields to a response can break clients that
-/// treat unknown keys as errors or that branch on key presence. The
-/// `skip_serializing_if` guarantee is part of the contract and must hold on the
-/// wire.
+/// US-RU-012, US-RU-015
+/// consent_required/agreements use skip_serializing_if: present only on the stale branch (clients that reject unknown keys must be unaffected).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_consent_required_appears_only_when_flag_true(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
     enable_instant_registration(&*ctx).await;
 
-    // Branch A: consent current → no consent-related keys.
     let email_current = "login-current-flag@cas.com";
     let password_current = "password123";
     let reg_resp_a = register_user(&*ctx, &realm_id, email_current, password_current).await;
@@ -857,7 +770,6 @@ async fn test_consent_required_appears_only_when_flag_true(ctx: &mut TestContext
         "agreements must be absent on the current-consent branch"
     );
 
-    // Branch B: version mismatch → keys present.
     let email_stale = "login-stale-flag@cas.com";
     let password_stale = "password123";
     let reg_resp_b = register_user(&*ctx, &realm_id, email_stale, password_stale).await;
@@ -882,8 +794,7 @@ async fn test_consent_required_appears_only_when_flag_true(ctx: &mut TestContext
     );
 }
 
-/// Upsert the realm's legal consent switch row directly (the admin HTTP
-/// surface for the same row is covered in legal_http_scenarios.rs).
+/// Upsert the realm's legal consent switch row directly (admin HTTP face covered in legal_http_scenarios.rs).
 async fn set_legal_consent_switch(ctx: &TestContext, realm_id: &str, enabled: bool) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
@@ -920,12 +831,8 @@ async fn consent_status_items(ctx: &TestContext, token: &str) -> Vec<Value> {
         .clone()
 }
 
-/// User Story: US-RA-022 (disable switch → gate inert)
-/// Covers: legal-consent PRD 租户级开关规则 — with the switch off, a
-/// stale-consent login proceeds straight to a full session; an internal
-/// deployment must not dead-end users at a consent screen it never shows.
-/// Pins the password entrance (the shared `evaluate_login_consent_gate`
-/// short-circuit covers the rest).
+/// US-RA-022
+/// Switch off → stale-consent login proceeds to a full session (internal deployments must not dead-end at a consent screen); pins the password entrance.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_disabled_switch_stale_consent_login_proceeds(ctx: &mut TestContext) {
@@ -961,7 +868,6 @@ async fn test_disabled_switch_stale_consent_login_proceeds(ctx: &mut TestContext
         "disabled switch: no consent_required flag on the login response"
     );
 
-    // The status endpoint (root polling → ReconsentDialog) stays quiet too.
     let items = consent_status_items(&*ctx, &token.expect("token checked above")).await;
     assert!(
         items
@@ -985,10 +891,8 @@ async fn test_disabled_switch_stale_consent_login_proceeds(ctx: &mut TestContext
     );
 }
 
-/// User Story: US-RA-022 (register during disabled window records nothing)
-/// Covers: legal-consent PRD 租户级开关规则 — "注册即同意" is skipped while the
-/// switch is off; a consent row the user never affirmatively gave (and no UI
-/// asked for) would be a false compliance record.
+/// US-RA-022
+/// 注册即同意 skipped while the switch is off — a consent row the user never affirmatively gave would be a false compliance record.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_disabled_switch_register_records_no_consent(ctx: &mut TestContext) {
@@ -1027,8 +931,7 @@ async fn test_disabled_switch_register_records_no_consent(ctx: &mut TestContext)
         "re-enabled switch: gap-consent user must be gated at first login"
     );
 
-    // The gated login issues the consent-restricted token family, which is
-    // allowed to submit the self-service consent endpoint.
+    // The gated login issues the consent-restricted token family, which is allowed to submit the self-service consent endpoint.
     let versions = current_version_ids(&*ctx, &realm_id).await;
     let gated_body: Value = crate::tests::response_json(login_resp).await;
     let restricted_token = gated_body["restrictedSession"]["accessToken"]
@@ -1045,11 +948,8 @@ async fn test_disabled_switch_register_records_no_consent(ctx: &mut TestContext)
     );
 }
 
-/// User Story: US-RA-022 (malformed switch row must fail OPEN)
-/// Covers: legal-consent PRD 租户级开关规则 — "缺失或损坏的配置行一律按开启
-/// 处理": a stored row whose JSON lacks the `enabled` key (e.g. `{}` written
-/// through the generic config API) must NOT silently turn the gate off for
-/// a public-facing realm.
+/// US-RA-022
+/// 损坏的开关行必须 fail-OPEN：JSON 缺 enabled 键（如经通用配置 API 写入的 {}）不得静默关掉公共 realm 的门。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_malformed_switch_row_keeps_gate_active(ctx: &mut TestContext) {
@@ -1062,8 +962,7 @@ async fn test_malformed_switch_row_keeps_gate_active(ctx: &mut TestContext) {
     let reg_resp = register_user(&*ctx, &realm_id, email, password).await;
     assert_eq!(reg_resp.status(), StatusCode::OK);
 
-    // Make the user's consent stale, then store a MALFORMED switch row
-    // (valid JSON, missing the `enabled` key).
+    // Store a MALFORMED switch row (valid JSON, missing the enabled key).
     publish_new_version_as_admin(&*ctx, &realm_id, "terms_of_service").await;
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)

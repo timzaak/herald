@@ -53,8 +53,6 @@ use herald_infra_stripe::{
     CreateCheckoutRequest as StripeCreateCheckoutRequest, CreatePaymentIntentRequest, StripeClient,
 };
 
-/// flow × provider × billing_type combination gate. `PaymentIntent` is a
-/// Stripe-only, one-time-only escape hatch from the hosted checkout journey.
 fn validate_flow_combination(
     payment_provider: &str,
     billing_type: Option<BillingType>,
@@ -86,13 +84,7 @@ where
     public_base_url: String,
     billing_repository: Arc<B>,
     payment_attempt_service: Arc<PaymentAttemptService<PA>>,
-    /// Direct handle to the payment-attempt repo for the M3 ownership gate
-    /// (`has_succeeded_attempt`). `PaymentAttemptService` keeps its repo
-    /// private, so this shares the same `Arc<PA>` instance constructed at
-    /// startup — no second connection or duplicate state.
     payment_attempt_repository: Arc<PA>,
-    /// User-role repo for the M3 ownership gate
-    /// (`user_has_any_role`).
     user_role_repository: Arc<UR>,
     fulfillment_service: Arc<F>,
 }
@@ -144,10 +136,7 @@ where
             )
             .await?;
 
-        // CHECK(amount > 0) on `payment_attempts` rejects 0. A mapping without
-        // `provider_product_info.price` resolves to amount=0 (see `resolve_target`);
-        // coerce to the sentinel `1` so the row satisfies the constraint without
-        // fabricating a real price. Mirrors `create_iap_payment_attempt`.
+        // CHECK(amount > 0): price-less mappings coerce to sentinel 1, mirroring `create_iap_payment_attempt`.
         let amount = if target.amount > 0 { target.amount } else { 1 };
 
         let (attempt, _) = self
@@ -225,19 +214,9 @@ where
         Ok(CreatedPaymentAttempt { attempt, context })
     }
 
-    /// support-iap §5.2).
-    ///
-    /// IAP (Apple App Store / Google Play) is a reverse-payment semantic: the
-    /// purchase has already happened on the store and the client submits a
-    /// credential (Apple `jwsRepresentation` / Google `purchaseToken`). This
-    /// method therefore reuses `resolve_target` (mapping lookup + M3
-    /// one-time-role ownership gate) and the attempt-row creation path, but
-    /// **skips** `build_payment_context` (IAP returns no checkout URL) and
-    /// binds the store-side transaction id as `provider_reference` up-front.
-    ///
-    /// The attempt is created in `Pending` status; the caller drives it to
-    /// `Succeeded` via `complete_succeeded_payment_attempt` inside the
-    /// fulfillment transaction (which for Google also performs the in-tx
+    /// IAP reverse-payment (support-iap §5.2): the purchase already happened on
+    /// the store; created `Pending`, driven to `Succeeded` inside the fulfillment
+    /// transaction
     pub async fn create_iap_payment_attempt(
         &self,
         input: CreateIapAttemptInput,
@@ -252,15 +231,9 @@ where
             )
             .await?;
 
-        // IAP amount semantics: Apple/Google are the merchant-of-record, so
-        // the store-side price is not authoritative for Herald's
-        // `payment_attempts` row (the column exists for the Stripe/Creem
-        // checkout flow). The `payment_attempts.amount CHECK(amount > 0)`
-        // constraint, however, rejects 0. When the entitlement mapping has no
-        // optional / manually entered), `resolve_target` returns amount=0; we
-        // coerce to a sentinel `1` so the row satisfies the CHECK without
-        // pretending to know the real store price. A non-zero mapping price is
-        // still passed through verbatim when present.
+        // Apple/Google are merchant-of-record — the store price is not
+        // authoritative here; price-less mappings coerce to sentinel 1 to satisfy
+        // CHECK(amount > 0). Non-zero mapping prices pass through verbatim.
         let amount = if target.amount > 0 { target.amount } else { 1 };
 
         let (attempt, _) = self
@@ -280,9 +253,6 @@ where
                     })?,
                     amount,
                     currency: target.currency.clone(),
-                    // Bind the store-side transaction id up-front (Apple
-                    // originalTransactionId / Google purchaseToken). Unlike
-                    // Stripe/Creem, IAP has no intermediate checkout session.
                     provider_reference: Some(input.provider_reference),
                     metadata: input.metadata,
                     is_one_time_role: target.is_one_time_role,
@@ -300,10 +270,7 @@ where
         Ok(attempt)
     }
 
-    /// Fulfill a payment attempt based on billing type from entitlement mapping.
-    /// When `billing_type_override` is provided, it takes precedence.
-    /// When absent, resolves from the entitlement mapping — returns an error if
-    /// the mapping is missing or has no billing_type set.
+    /// `billing_type_override` takes precedence; otherwise resolved from the mapping.
     pub async fn fulfill_payment_attempt(
         &self,
         attempt: PaymentAttempt,
@@ -345,8 +312,6 @@ where
                     .fulfill_subscription_purchase(&attempt, provider_transaction_id)
                     .await
             }
-            // Subscription with a fixed service period that does not auto-renew;
-            // `service_duration_days` from the mapping drives current_period_end.
             BillingType::NonRenewing => {
                 self.fulfillment_service
                     .fulfill_non_renewing_purchase(&attempt, provider_transaction_id)
@@ -366,10 +331,8 @@ where
             .get_payment_attempt_by_id_only(input.attempt_id)
             .await?;
 
-        // Realm binding: provider events carry the attempt id in
-        // client-influenced metadata, and the lookup above is deliberately
-        // realm-free. An event signed for realm A must never complete an
-        // attempt belonging to realm B.
+        // An event signed for realm A must never complete an attempt of realm B
+        // (attempt ids travel in client-influenced metadata).
         if let Some(expected_realm_id) = &input.expected_realm_id
             && &attempt_for_realm.realm_id != expected_realm_id
         {
@@ -409,7 +372,6 @@ where
     ) -> PurchaseResult<PurchaseTargetSnapshot> {
         let parsed_target_type = target_type.parse::<PurchasableTarget>()?;
 
-        // All purchasable targets are now EntitlementMapping
         let mapping = self
             .billing_repository
             .find_entitlement_mapping_by_id(target_id)

@@ -1,26 +1,4 @@
-/**
- * Realm Admin RBAC Comprehensive Demo Tests
- *
- * User Stories:
- * - US-RA-002: Role Definition Management
- * - US-RA-003: Permission Definition Management
- * - US-RA-004/005: Role Permission Assignment
- * - US-RA-006: User Role Assignment
- * - US-BP-001: Built-in Role and Permission Protection
- *
- * Test Phases:
- * - Phase 2: Permission Definition Management (US-RA-003)
- * - Phase 3: Role Definition Management (US-RA-002)
- * - Phase 4: Role Permission Assignment (US-RA-004/005)
- * - Phase 5: User Role Assignment (US-RA-006)
- * - Phase 6: Built-in Protection Mechanisms (US-BP-001)
- * - Phase 7: Complete RBAC Loop Demo
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through the 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by the fixture
- * - Logs are saved to demo/test-results/console-logs/
- */
+// US-RA-002/003/004/005/006 + US-BP-001 - RBAC definitions, assignments, built-in protection.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { PermissionsPage, type PermissionData } from '../pages/permissions-page'
@@ -52,7 +30,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
       // ✅ 添加登录步骤（必须在所有操作之前）
       await loginPage.loginAsAdmin('admin@cas.com', 'password', 'admin')
 
-      // Phase 2.1: 完整权限定义管理流程
       await test.step('Phase 2.1: 完整权限定义管理流程', async () => {
         const testPermission: PermissionData = {
           name: `reports.view_${testStartTime}`,
@@ -70,7 +47,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           const permissionsPage = new PermissionsPage(page, demoLogger)
           await permissionsPage.createPermission(testPermission)
 
-          // 验证权限创建成功
           await expect(permissionsPage.table).toBeVisible()
           const exists = await permissionsPage.permissionExists(testPermission.name)
           expect(exists).toBeTruthy()
@@ -83,13 +59,11 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
             description: 'Updated description: Can view all reports',
           })
 
-          // 重新打开编辑对话框验证
           await permissionsPage.clickEditPermission(testPermission.name)
           const descriptionValue = await permissionsPage.descriptionInput.inputValue()
           expect(descriptionValue).toContain('Updated description')
           demoLogger.testCode.log('Permission description updated successfully')
 
-          // 关闭对话框并验证关闭
           await permissionsPage.dialogCancelButton.click()
           await expect(permissionsPage.dialog).toBeHidden({ timeout: 5000 })
         })
@@ -98,14 +72,12 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           const permissionsPage = new PermissionsPage(page, demoLogger)
           await permissionsPage.deletePermission(testPermission.name)
 
-          // 验证权限已删除
           const exists = await permissionsPage.permissionExists(testPermission.name)
           expect(exists).toBeFalsy()
           demoLogger.testCode.log(`Permission "${testPermission.name}" deleted successfully`)
         })
       })
 
-      // Phase 2.2: 内置权限保护验证
       await test.step('Phase 2.2: 内置权限保护验证', async () => {
         const permissionsPage = new PermissionsPage(page, demoLogger)
         await test.step('Given: 导航到权限管理页面', async () => {
@@ -137,7 +109,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
       })
 
-      // Phase 2.3: XSS 输入转义验证
       await test.step('Phase 2.3: XSS 输入转义验证', async () => {
         const permissionsPage = new PermissionsPage(page, demoLogger)
         const xssPayload = `<script>alert("xss-${testStartTime}")</script>`
@@ -159,11 +130,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
 
         await test.step('Then: 验证 XSS 防护机制生效', async () => {
-          // 刷新页面以确保从服务器重新加载数据
           await page.reload()
           await permissionsPage.waitForReady()
 
-          // 验证 1: 检查权限是否显示
           const xssPermissionName = `test.xss_${testStartTime}`
           const row = permissionsPage.findPermissionRow(xssPermissionName)
           const isVisible = await row.isVisible().catch(() => false)
@@ -175,7 +144,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
             expect(chipText).toBeTruthy()
             demoLogger.testCode.log(`Permission displayed as text: "${chipText}"`)
 
-            // 验证页面中没有可执行的 XSS script 标签（仅检查 chip 内部）
             const scriptInChip = await row.locator('script').count()
             expect(scriptInChip).toBe(0)
             demoLogger.testCode.log('No executable script tags in permission chip')
@@ -184,7 +152,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
             demoLogger.testCode.log('XSS payload filtered (not displayed in table)')
           }
 
-          // 验证 2: 确保页面源码中没有原始 XSS script 标签
           const pageContent = await page.content()
           const hasXSSScript = pageContent.includes('<script>alert("xss-')
           expect(hasXSSScript).toBeFalsy()
@@ -198,7 +165,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
       })
 
-      // Phase 3.1: 完整角色定义管理流程
       await test.step('Phase 3.1: 完整角色定义管理流程', async () => {
         const rolesPage = new RolesPage(page, demoLogger)
         const testRole: RoleData = {
@@ -215,7 +181,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await test.step('When: 创建新角色', async () => {
           await rolesPage.createRole(testRole)
 
-          // 验证角色创建成功
           await expect(rolesPage.workspace).toBeVisible()
           const exists = await rolesPage.roleExists(testRole.name)
           expect(exists).toBeTruthy()
@@ -227,20 +192,17 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
             description: 'Updated: Content administrator with full permissions',
           })
 
-          // 重新打开编辑对话框验证
           await rolesPage.clickEditRole(testRole.name)
           const descriptionValue = await rolesPage.descriptionInput.inputValue()
           expect(descriptionValue).toContain('Updated:')
           demoLogger.testCode.log('Role description updated successfully')
 
-          // 关闭对话框
           await rolesPage.dialogCancelButton.click()
         })
 
         await test.step('Then: 删除自定义角色', async () => {
           await rolesPage.deleteRole(testRole.name)
 
-          // 验证角色已删除
           const exists = await rolesPage.roleExists(testRole.name)
           expect(exists).toBeFalsy()
           demoLogger.testCode.log(`Role "${testRole.name}" deleted successfully`)
@@ -285,7 +247,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
               `Role "${namespacedRole.name}" created under client "${namespaceClient}"`
             )
 
-            // 清理：删除角色；Client App 走 API 删除（cleanupTestData 不覆盖这两类数据）
             await rolesPage.deleteRole(namespacedRole.name)
           } finally {
             if (clientAppId) {
@@ -296,7 +257,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
       })
 
-      // Phase 3.2: 内置角色保护验证
       await test.step('Phase 3.2: 内置角色保护验证', async () => {
         const rolesPage = new RolesPage(page, demoLogger)
         await test.step('Given: 导航到角色管理页面', async () => {
@@ -335,7 +295,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           expect(descriptionDisabled).toBeFalsy()
           demoLogger.testCode.log('Built-in role description input is enabled')
 
-          // 关闭对话框
           await rolesPage.dialogCancelButton.click()
         })
       })
@@ -368,53 +327,43 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
       })
 
       await test.step('When: 为角色分配权限', async () => {
-        // 勾选一些权限
         await rolesPage.setPermission('users.view', true)
         await rolesPage.setPermission('users.manage', true)
         await rolesPage.setPermission('roles.view', true)
 
-        // 保存更改
         await rolesPage.savePermissions()
         console.log('✓ Permissions assigned to role')
       })
 
       await test.step('Then: 验证权限分配成功', async () => {
-        // 重新打开权限对话框
         await rolesPage.clickPermissionsButton(testRoleName)
 
-        // 验证权限已被勾选
         expect(await rolesPage.isPermissionChecked('users.view')).toBeTruthy()
         expect(await rolesPage.isPermissionChecked('users.manage')).toBeTruthy()
         expect(await rolesPage.isPermissionChecked('roles.view')).toBeTruthy()
 
         console.log('✓ Permissions verified as assigned')
 
-        // 关闭对话框
         await rolesPage.cancelPermissions()
       })
 
       await test.step('When: 移除角色权限', async () => {
         await rolesPage.clickPermissionsButton(testRoleName)
 
-        // 取消勾选权限
         await rolesPage.setPermission('users.manage', false)
 
-        // 保存更改
         await rolesPage.savePermissions()
         console.log('✓ Permission removed from role')
       })
 
       await test.step('Then: 验证权限移除成功', async () => {
-        // 重新打开权限对话框
         await rolesPage.clickPermissionsButton(testRoleName)
 
-        // 验证 users.manage 已被取消勾选
         expect(await rolesPage.isPermissionChecked('users.view')).toBeTruthy()
         expect(await rolesPage.isPermissionChecked('users.manage')).toBeFalsy()
 
         console.log('✓ Permission removal verified')
 
-        // 关闭对话框
         await rolesPage.cancelPermissions()
       })
     })
@@ -443,7 +392,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         expect(usersManageDisabled).toBeTruthy()
         console.log('✓ Built-in permission "users.manage" checkbox is disabled')
 
-        // 关闭对话框
         await rolesPage.cancelPermissions()
       })
 
@@ -452,7 +400,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         // 改由 permissions.manage 门控 —— 新建权限无人持有，严格自持将使其永远无法授予。
         // admin 持有 permissions.manage，授予内置角色必须 200；豁免回退为自持（403）则本步变红。
 
-        // 创建自定义权限
         await permissionsPage.goto()
 
         const customPermission: PermissionData = {
@@ -462,24 +409,20 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await permissionsPage.createPermission(customPermission)
         console.log('✓ Custom permission created')
 
-        // 打开 realm-admin 的权限对话框
         await rolesPage.goto()
         await rolesPage.clickPermissionsButton('realm-admin')
 
-        // 勾选自定义权限并保存 — 期望豁免自持、授予成功
         await rolesPage.setPermission(customPermission.name, true)
         const response = await rolesPage.clickSavePermissions()
         expect(response.status()).toBe(200)
         console.log(`✓ Grant accepted (custom permission exempt from self-hold): ${response.status()}`)
 
-        // 保存成功前端隐藏未保存变更栏；若守卫重新拒绝（403），保存栏保持可见，
         // 此断言失败，保证测试在契约回退时变红
         await expect(rolesPage.saveBar).toBeHidden()
         console.log('✓ Save bar dismissed after successful save')
       })
 
       await test.step('Then: 验证内置角色的权限保护机制', async () => {
-        // 重新打开权限对话框
         await rolesPage.clickPermissionsButton('realm-admin')
 
         // US-BP-001 Scenario 7: 内置角色已分配的内置权限受保护（复选框禁用，不可移除）
@@ -518,7 +461,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
       const testRoleName = `test-role-${testStartTime}`
 
       await test.step('Given: 创建测试角色和用户', async () => {
-        // 创建角色
         await rolesPage.goto()
         const testRole: RoleData = {
           name: testRoleName,
@@ -527,33 +469,26 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await rolesPage.createRole(testRole)
         console.log(`✓ Test role "${testRoleName}" created`)
 
-        // 创建用户
         await usersPage.goto()
         await usersPage.clickAddUser()
 
-        // 填写用户表单
         await usersPage.fillUserForm({
           email: testUserEmail,
           nickname: `Test User ${testStartTime}`,
           password: 'password123',
         })
 
-        // Select the "User" role (required by schema)
-        // Wait for role checkbox to be visible and interactive
         const roleCheckbox = page.locator('[data-testid="user-create-role-checkbox"]')
         await expect(roleCheckbox).toBeVisible({ timeout: 5000 })
         await expect(roleCheckbox).toBeEnabled()
 
-        // Check the role checkbox
         await roleCheckbox.check()
         console.log('✓ Role checkbox checked (User role selected)')
 
-        // Verify checkbox is actually checked before submitting
         const isChecked = await roleCheckbox.isChecked()
         expect(isChecked).toBeTruthy()
         console.log('✓ Verified role checkbox is checked')
 
-        // Submit the form
         await usersPage.submitUserForm()
         console.log(`✓ Test user "${testUserEmail}" created`)
       })
@@ -562,41 +497,33 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         // 角色分配已合并进编辑弹窗（列表页 Actions 聚合为「详情 + ⋯ 菜单」）
         await usersPage.clickEditUser(testUserEmail)
 
-        // 使用 RoleSelector 选择角色（自动保存）
-        // 点击角色选择器触发器
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
         await roleSelectorTrigger.click()
 
-        // 等待下拉菜单打开并选择角色
         // 注意：role-selector-item 使用 role.id，但我们不知道 ID，所以通过文本内容查找
         const roleItem = page.locator('[data-testid^="role-selector-item-"]').filter({ hasText: testRoleName }).first()
         await expect(roleItem).toBeVisible()
         await roleItem.click()
 
-        // 等待自动保存完成（验证角色选择器显示角色名）
         await expect(roleSelectorTrigger).toContainText(testRoleName, { timeout: 5000 })
 
         console.log(`✓ Role "${testRoleName}" assigned to user (auto-saved)`)
       })
 
       await test.step('Then: 验证用户拥有角色', async () => {
-        // 关闭当前对话框
         await page.locator('[data-testid="user-edit-cancel-button"]').click()
 
         await usersPage.clickEditUser(testUserEmail)
 
-        // 验证角色已被选中（通过检查角色选择器中是否显示该角色）
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
         await expect(roleSelectorTrigger).toContainText(testRoleName)
 
         console.log('✓ User role assignment verified')
 
-        // 关闭对话框
         await page.locator('[data-testid="user-edit-cancel-button"]').click()
       })
 
       await test.step('When: 为用户分配多个角色', async () => {
-        // 创建第二个角色
         await rolesPage.goto()
         const secondRoleName = `test-role-2-${testStartTime}`
         const secondRole: RoleData = {
@@ -610,48 +537,39 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         await usersPage.goto()
         await usersPage.clickEditUser(testUserEmail)
 
-        // 使用 RoleSelector 选择第二个角色（自动保存）
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
         await roleSelectorTrigger.click()
 
-        // 通过文本内容查找角色项
         const roleItem2 = page.locator('[data-testid^="role-selector-item-"]').filter({ hasText: secondRoleName }).first()
         await expect(roleItem2).toBeVisible()
         await roleItem2.click()
 
-        // 等待自动保存完成（验证角色选择器显示角色名）
         await expect(roleSelectorTrigger).toContainText(secondRoleName, { timeout: 5000 })
 
         console.log('✓ Second role assigned to user (auto-saved)')
       })
 
       await test.step('Then: 移除用户角色', async () => {
-        // 关闭当前对话框（如果打开）- 使用 Escape 键确保覆盖层消失
         await page.keyboard.press('Escape')
         // Brief wait for overlay animation to complete
         await expect(page.locator('[data-state="open"][data-slot$="overlay"]')).toBeHidden({ timeout: 3000 }).catch(() => {})
-        // Wait for any remaining overlays to disappear
         const anyOverlay = page.locator('[data-state="open"][data-slot$="overlay"]')
         if (await anyOverlay.count() > 0) {
           await page.keyboard.press('Escape')
           await expect(anyOverlay).toHaveCount(0, { timeout: 5000 })
         }
 
-        // 打开编辑弹窗（角色分配在其内）
         await usersPage.goto()
         await usersPage.clickEditUser(testUserEmail)
 
-        // 使用 RoleSelector 取消选择角色（自动保存）
         const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
         await roleSelectorTrigger.click()
 
-        // 点击已选中的角色以取消选择
         // 注意：role-selector-item 使用 role.id，所以我们通过文本内容查找（与角色分配步骤一致）
         const roleItem = page.locator('[data-testid^="role-selector-item-"]').filter({ hasText: testRoleName }).first()
         await expect(roleItem).toBeVisible()
         await roleItem.click()
 
-        // 等待自动保存完成（验证角色选择器不再显示该角色）
         await expect(roleSelectorTrigger).not.toContainText(testRoleName, { timeout: 5000 })
 
         console.log(`✓ Role "${testRoleName}" removed from user (auto-saved)`)
@@ -671,9 +589,7 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
       const rolesPage = new RolesPage(page, demoLogger)
       const usersPage = new UsersPage(page, demoLogger)
 
-      // Phase 6: 完整内置保护机制验证
       await test.step('Phase 6: 完整内置保护机制验证', async () => {
-        // 确保所有对话框覆盖层已关闭（Phase 5 可能留下 dialog-overlay）
         await page.keyboard.press('Escape')
         // Brief wait for overlay animation to complete
         await expect(page.locator('[data-state="open"][data-slot$="overlay"]')).toBeHidden({ timeout: 3000 }).catch(() => {})
@@ -690,7 +606,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
 
         await test.step('When: 验证内置权限保护', async () => {
-          // 检查多个内置权限
           const builtInPermissions = ['users.manage', 'roles.view', 'roles.manage']
 
           for (const permissionName of builtInPermissions) {
@@ -713,7 +628,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           await rolesPage.goto()
           await rolesPage.waitForReady()
 
-          // 检查 realm-admin 角色
           const exists = await rolesPage.roleExists('realm-admin')
           expect(exists).toBeTruthy()
 
@@ -738,7 +652,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
             console.log(`✓ Built-in permission "${permissionName}" checkbox is disabled for built-in role`)
           }
 
-          // 关闭对话框
           await rolesPage.cancelPermissions()
         })
 
@@ -747,7 +660,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           // 改由 permissions.manage 门控 —— 新建权限无人持有，严格自持将使其永远无法授予。
           // admin 持有 permissions.manage，授予内置角色必须 200；豁免回退为自持（403）则本步变红。
 
-          // 创建自定义权限
           await permissionsPage.goto()
 
           const customPermission: PermissionData = {
@@ -766,10 +678,8 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           expect(response.status()).toBe(200)
           console.log(`✓ Grant accepted (custom permission exempt from self-hold): ${response.status()}`)
 
-          // 保存成功前端隐藏未保存变更栏；若守卫重新拒绝（403），保存栏保持可见
           await expect(rolesPage.saveBar).toBeHidden()
 
-          // 验证授予生效：自定义权限位于已选面板（复选框启用）
           await rolesPage.clickPermissionsButton('realm-admin')
 
           const isDisabled = await rolesPage.isPermissionCheckboxDisabled(customPermission.name)
@@ -785,9 +695,7 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
         })
       })
 
-      // Phase 7: 完整 RBAC 管理闭环演示
       await test.step('Phase 7: 完整 RBAC 管理闭环演示', async () => {
-        // 确保所有对话框覆盖层已关闭（Phase 6 可能留下 alert-dialog-overlay）
         await page.keyboard.press('Escape')
         // Brief wait for overlay animation to complete
         await expect(page.locator('[data-state="open"][data-slot$="overlay"]')).toBeHidden({ timeout: 3000 }).catch(() => {})
@@ -799,7 +707,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
         const permission1Name = `reports_${testStartTime}.view`
         const permission2Name = `reports_${testStartTime}.manage`
-        // Step 3/7 授予并验证的权限：调用者（realm-admin）已持有的内置权限。
         // 现行契约（permissions.md §4.1 规则 5，共享守卫 require_grantor_self_hold）：
         // 自定义权限授予豁免授予方自持（permissions.manage 门控），内置平台资源
         // 权限则要求授予者本人持有。闭环授予走内置权限路径与 US-RA-004 场景
@@ -814,7 +721,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           // 现行契约（permissions.md §4.1 规则 5）：自定义权限授予豁免授予方自持，
           // 由 permissions.manage 门控——这两个权限本可在 Step 3 授予（Phase 6
           // 已演示该豁免授予成功）。闭环仍授予内置权限，与 US-RA-004 场景的
-          // 授予对象保持一致。这两个自定义权限仅验证可创建，由 Cleanup 删除。
           await permissionsPage.goto()
 
           const permission1: PermissionData = {
@@ -829,7 +735,6 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           }
           await permissionsPage.createPermission(permission2)
 
-          // 验证两个自定义权限已创建
           expect(await permissionsPage.permissionExists(permission1Name)).toBeTruthy()
           expect(await permissionsPage.permissionExists(permission2Name)).toBeTruthy()
 
@@ -867,29 +772,23 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           await usersPage.goto()
           await usersPage.clickAddUser()
 
-          // 填写用户表单
           await usersPage.fillUserForm({
             email: userEmail,
             nickname: `Content User ${testStartTime}`,
             password: 'password123',
           })
 
-          // Select the "User" role (required by schema)
-          // Wait for role checkbox to be visible and interactive
           const roleCheckbox = page.locator('[data-testid="user-create-role-checkbox"]')
           await expect(roleCheckbox).toBeVisible({ timeout: 5000 })
           await expect(roleCheckbox).toBeEnabled()
 
-          // Check the role checkbox
           await roleCheckbox.check()
           console.log('✓ Role checkbox checked (User role selected)')
 
-          // Verify checkbox is actually checked before submitting
           const isChecked = await roleCheckbox.isChecked()
           expect(isChecked).toBeTruthy()
           console.log('✓ Verified role checkbox is checked')
 
-          // Submit the form
           await usersPage.submitUserForm()
 
           console.log('✓ Step 4: Created user')
@@ -899,34 +798,28 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           // 角色分配已合并进编辑弹窗（列表页 Actions 聚合为「详情 + ⋯ 菜单」）
           await usersPage.clickEditUser(userEmail)
 
-          // 使用 RoleSelector 选择角色（自动保存）
           const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
           await roleSelectorTrigger.click()
 
-          // 通过文本内容查找角色项
           const roleItem = page.locator('[data-testid^="role-selector-item-"]').filter({ hasText: roleName }).first()
           await expect(roleItem).toBeVisible()
           await roleItem.click()
 
-          // 等待自动保存完成（验证角色选择器显示角色名）
           await expect(roleSelectorTrigger).toContainText(roleName, { timeout: 5000 })
 
           console.log('✓ Step 5: Assigned role to user (auto-saved)')
         })
 
         await test.step('Step 6: 验证用户拥有正确角色', async () => {
-          // 关闭当前对话框
           await page.locator('[data-testid="user-edit-cancel-button"]').click()
 
           await usersPage.clickEditUser(userEmail)
 
-          // 验证角色已被选中
           const roleSelectorTrigger = page.locator('[data-testid="role-selector-trigger"]')
           await expect(roleSelectorTrigger).toContainText(roleName)
 
           console.log('✓ Step 6: Verified user has correct role')
 
-          // 关闭对话框
           await page.locator('[data-testid="user-edit-cancel-button"]').click()
         })
 
@@ -939,25 +832,20 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
 
           console.log('✓ Step 7: Verified role has correct permissions')
 
-          // 关闭对话框
           await rolesPage.cancelPermissions()
         })
 
         await test.step('Cleanup: 清理测试数据', async () => {
-          // 确保所有对话框覆盖层已关闭 - 使用多次 Escape 确保彻底关闭
           for (let i = 0; i < 3; i++) {
             await page.keyboard.press('Escape')
           }
-          // Wait for overlays to disappear using assertions
           const anyOverlay = page.locator('[data-state="open"][data-slot$="overlay"]')
           await expect(anyOverlay).toHaveCount(0, { timeout: 5000 }).catch(() => {})
-          // 额外等待 alert-dialog overlay 消失
           const alertDialogOverlay = page.locator('[data-slot="alert-dialog-overlay"][data-state="open"]')
           if (await alertDialogOverlay.count() > 0) {
             await page.keyboard.press('Escape')
             await expect(alertDialogOverlay).toHaveCount(0, { timeout: 3000 }).catch(() => {})
           }
-          // 删除用户（deleteUser内部会调用goto()）
           await usersPage.deleteUser(userEmail)
 
           // 再次确保无覆盖层
@@ -966,11 +854,9 @@ test.describe('[Realm Admin] RBAC Comprehensive Demo Tests', () => {
           }
           await page.locator('[data-state="open"][data-slot$="overlay"]').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {})
 
-          // 删除角色
           await rolesPage.goto()
           await rolesPage.deleteRole(roleName)
 
-          // 删除权限
           await permissionsPage.goto()
           await permissionsPage.deletePermission(permission1Name)
           await permissionsPage.deletePermission(permission2Name)

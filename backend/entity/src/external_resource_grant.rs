@@ -3,12 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
-/// Per-user consent memory with resource+scope dimensions for external
-/// resource and CIMD own-resource flows. `client_id` is the CIMD https
-/// identity or a registered ClientApp client_id — deliberately no FK to
-/// `client_app` because CIMD clients have no local row. `granted_scopes`
-/// grows monotonically (old UNION new); a repeat authorization is silent
-/// only when its requested set is a subset.
+/// Per-user consent for external resource scopes. `client_id` deliberately has no FK to `client_app`
+/// (CIMD clients have no local row); `granted_scopes` grows monotonically (old UNION new).
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "external_resource_grant")]
 pub struct Model {

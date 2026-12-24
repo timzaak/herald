@@ -11,9 +11,6 @@ import { getErrorMessage } from '@/lib/error-utils'
 import { queryKeys } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 
-/**
- * Hook for OAuth provider toggle (enable/disable)
- */
 export function useOauthToggleMutation(realmId: string) {
   const queryClient = useQueryClient()
 
@@ -40,9 +37,6 @@ export function useOauthToggleMutation(realmId: string) {
   })
 }
 
-/**
- * Hook for OAuth provider deletion
- */
 export function useOauthDeleteMutation(realmId: string, onDeleteSuccess?: () => void) {
   const queryClient = useQueryClient()
 
@@ -67,9 +61,6 @@ export function useOauthDeleteMutation(realmId: string, onDeleteSuccess?: () => 
   })
 }
 
-/**
- * Hook for OAuth provider save (create or update)
- */
 interface UseOauthSaveMutationOptions {
   realmId: string
   editingConfig?: OAuthConfigResponse

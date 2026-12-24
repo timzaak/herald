@@ -1,7 +1,4 @@
-/**
- * External MCP Whitelist Management Demo.
- * @see docs/user-stories/integration/mcp-server-auth.md (US-MSA-001/002)
- */
+// US-MSA-001/002 - external MCP whitelist management.
 
 import { test, expect } from '../fixtures/demo-auth.fixtures'
 import type { APIRequestContext } from '@playwright/test'
@@ -188,7 +185,6 @@ test.describe('[Realm Admin][External MCP] US-MSA-001/002: whitelist management'
     })
 
     await test.step('Admin disables the entry — direct switch, inline hint, no dialog', async () => {
-      // Return to app origin before clearing storage (previous step ended on blocked callback).
       await page.goto(`${BASE_URL}/${REALM_ID}/auth/login`, { waitUntil: 'domcontentloaded' }).catch(() => undefined)
       await clearSessionData(page)
       await loginAsAdmin(page, { realmId: REALM_ID, forceRelogin: true })

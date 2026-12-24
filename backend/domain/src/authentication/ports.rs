@@ -47,41 +47,22 @@ pub trait BrowserTokenService: Send + Sync {
         user_id: &str,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// List active session summaries for a user, filtering revoked/expired
-    /// families (and opportunistically pruning stale family ids from the user
-    /// set). Families created before the metadata index existed surface the
-    /// meta-derived fields as `None`.
+    /// Active session summaries for a user, filtering revoked/expired families (opportunistically
+    /// pruning stale family ids). Families predating the meta index surface meta fields as `None`.
     fn list_user_sessions(
         &self,
         user_id: &str,
     ) -> impl Future<Output = Result<Vec<UserSessionSummary>, CoreError>> + Send;
 
-    /// Returns the ownership + lifecycle status of a single family, read
-    /// directly from the family record (`bt:fam:{familyId}`) without the
-    /// active-only filtering applied by `list_user_sessions`.
-    ///
-    /// Used by the admin "revoke one session" guard (design kickoff-user
-    /// §4.2.2) to distinguish a family that is absent / belongs to another
-    /// user or realm (`Ok(None)` → caller returns 404, no cross-realm leak)
-    /// from a family that belongs to the target user/realm but is already
-    /// revoked or past its absolute expiry (returned `Some` with
-    /// `revoked`/`expired` set → caller returns 204 idempotent no-op).
-    ///
-    /// `expired` is computed at read time against `absolute_expires_at_ts`.
+    /// Ownership + lifecycle of one family read directly from its record (no active-only filtering).
+    /// `Ok(None)` = absent/foreign (caller 404s, no cross-realm leak); revoked/expired = `Some` (204 no-op).
     fn get_family_lifecycle(
         &self,
         family_id: Uuid,
     ) -> impl Future<Output = Result<Option<FamilyLifecycle>, CoreError>> + Send;
 
-    /// Login time of a browser token family, read from the session metadata
-    /// index (`bt:meta:{familyId}`). `Ok(None)` when the family predates the
-    /// index or the best-effort meta write failed at login — session-age
-    /// gates must treat that as NOT fresh (fail closed).
-    ///
-    /// Unlike the token's own `expires_at` (reset by every refresh rotation,
-    /// so a long-lived session can hold an arbitrarily young access token),
-    /// this timestamp only moves on a fresh login ceremony — which is what
-    /// "the user just re-authenticated at the provider" means.
+    /// Login time from the meta index; `Ok(None)` (predates index / meta write failed) must be treated
+    /// as NOT fresh (fail closed). Unlike `expires_at` (reset by rotation), this only moves on fresh login.
     fn family_created_at(
         &self,
         family_id: Uuid,

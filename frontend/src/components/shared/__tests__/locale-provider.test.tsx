@@ -2,9 +2,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
 import { LocaleProvider, useLocale } from '../locale-provider'
 
-/**
- * Helper component that reads locale context and exposes it + switchLocale for testing.
- */
 function LocaleConsumer({ onLocale }: { onLocale?: (locale: string) => void }) {
   const { locale, switchLocale } = useLocale()
   onLocale?.(locale)
@@ -18,16 +15,13 @@ function LocaleConsumer({ onLocale }: { onLocale?: (locale: string) => void }) {
 }
 
 describe('LocaleProvider', () => {
-  // Track calls to the paraglide setLocale to verify the runtime is initialized.
   let setLocaleCalls: Array<{ locale: string; options: { reload: boolean } }>
 
   beforeEach(() => {
     setLocaleCalls = []
 
-    // Reset localStorage and navigator between tests
     localStorage.clear()
 
-    // Default navigator.language to English
     Object.defineProperty(navigator, 'language', {
       value: 'en-US',
       configurable: true,
@@ -35,10 +29,6 @@ describe('LocaleProvider', () => {
     })
   })
 
-  /**
-   * Render the LocaleProvider with a consumer that captures the resolved locale.
-   * Returns helpers for inspecting locale state.
-   */
   function renderWithLocale() {
     const capturedLocales: string[] = []
     const result = render(
@@ -118,7 +108,6 @@ describe('LocaleProvider', () => {
   describe('returning visit — stored preference', () => {
     it('reads stored zh-CN from localStorage, ignoring browser language', () => {
       localStorage.setItem('herald-locale', 'zh-CN')
-      // Browser is English, but stored preference should win
       Object.defineProperty(navigator, 'language', {
         value: 'en-US',
         configurable: true,
@@ -132,7 +121,6 @@ describe('LocaleProvider', () => {
 
     it('reads stored en from localStorage', () => {
       localStorage.setItem('herald-locale', 'en')
-      // Browser is Chinese, but stored preference should win
       Object.defineProperty(navigator, 'language', {
         value: 'zh-CN',
         configurable: true,
@@ -156,7 +144,6 @@ describe('LocaleProvider', () => {
 
       const { result } = renderWithLocale()
 
-      // 'fr' is not in supported locales, so browser detection kicks in -> zh-CN
       expect(result.getByTestId('current-locale').textContent).toBe('zh-CN')
     })
 
@@ -170,7 +157,6 @@ describe('LocaleProvider', () => {
 
       const { result } = renderWithLocale()
 
-      // 'fr' is unsupported, 'ja' doesn't match 'zh' prefix -> en (baseLocale)
       expect(result.getByTestId('current-locale').textContent).toBe('en')
     })
   })
@@ -197,7 +183,7 @@ describe('LocaleProvider', () => {
         result.getByTestId('switch-zh-cn').click()
       })
 
-      // The paraglide runtime's setLocale with localStorage strategy writes to localStorage
+      // paraglide setLocale (localStorage strategy) writes to localStorage
       expect(localStorage.getItem('herald-locale')).toBe('zh-CN')
     })
 

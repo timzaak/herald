@@ -1,5 +1,3 @@
-// Points Transaction Handlers
-
 use axum::extract::{Extension, Query, State};
 use uuid::Uuid;
 
@@ -109,10 +107,8 @@ pub async fn list_transactions(
         .await
     {
         Ok(paginated) => {
-            // This admin endpoint requires `points.view` (read authority), so
-            // every reader here legitimately sees the full ledger row — including
-            // `effective_at`. Regular users are protected on the self endpoint
-            // `/api/user/transactions`, which always strips the field.
+            // points.view is the read authority: readers see the full ledger row
+            // (incl. effective_at); the self endpoint strips it for regular users.
             let data = paginated
                 .data
                 .into_iter()

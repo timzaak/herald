@@ -139,8 +139,6 @@ function DialogDescription({
   )
 }
 
-// ==================== Alert Dialog ====================
-
 const AlertDialog = Dialog
 
 const AlertDialogTrigger = DialogTrigger

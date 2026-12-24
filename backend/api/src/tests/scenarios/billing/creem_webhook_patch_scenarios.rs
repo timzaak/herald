@@ -1,11 +1,6 @@
-// Creem Webhook Patch Scenario Tests
-//
-// Tests for Creem webhook handlers added in the billing patch:
-// - Subscription lifecycle: active, trialing, paused, past_due, scheduled_cancel, expired
-// - Disputes: dispute.created
-// - Idempotency: subscription.scheduled_cancel duplicate event_id
-//
-// Covers: subscription lifecycle events, dispute.created
+// US-PA-003/US-PU-006 (patch) — Creem subscription lifecycle events
+// (active/trialing/paused/past_due/scheduled_cancel/expired/canceled/update),
+// dispute.created, and duplicate-event idempotency.
 
 #[cfg(test)]
 mod tests {
@@ -21,9 +16,6 @@ mod tests {
 
     use SchemaTestContext as WebhookPatchTestContext;
 
-    // Shared Helpers
-
-    /// Create a test user in the test realm and return their UUID.
     async fn create_test_user(ctx: &SchemaTestContext, realm_id: &str, email: &str) -> Uuid {
         let user_id = Uuid::now_v7();
         sqlx::query(
@@ -41,7 +33,6 @@ mod tests {
         user_id
     }
 
-    /// Create a points wallet for a user with zero balances.
     async fn create_points_wallet(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) {
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
@@ -66,7 +57,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Create a points wallet for a user with an initial subscription_balance.
     async fn create_points_wallet_with_sub_balance(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -172,8 +162,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Create a one-time entitlement mapping with points.
-    /// Returns the mapping ID.
     async fn create_one_time_mapping(
         ctx: &mut SchemaTestContext,
         realm_id: &str,
@@ -201,8 +189,6 @@ mod tests {
         .await
     }
 
-    /// Create a recurring entitlement mapping with points.
-    /// Returns the mapping ID.
     async fn create_recurring_mapping(
         ctx: &mut SchemaTestContext,
         realm_id: &str,
@@ -230,8 +216,6 @@ mod tests {
         .await
     }
 
-    /// Pre-create a subscription via SQL with the given fields.
-    /// Returns the subscription ID (internal UUID).
     async fn pre_create_subscription(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -269,7 +253,6 @@ mod tests {
         subscription_id
     }
 
-    /// Get subscription status by internal ID.
     async fn get_subscription_status(ctx: &SchemaTestContext, subscription_id: Uuid) -> String {
         sqlx::query_scalar::<_, String>("SELECT status FROM subscription WHERE id = $1")
             .bind(subscription_id)
@@ -278,7 +261,6 @@ mod tests {
             .expect("Subscription not found")
     }
 
-    /// Get cancel_at_period_end for a subscription.
     async fn get_cancel_at_period_end(ctx: &SchemaTestContext, subscription_id: Uuid) -> bool {
         sqlx::query_scalar::<_, bool>(
             "SELECT COALESCE(cancel_at_period_end, false) FROM subscription WHERE id = $1",
@@ -290,10 +272,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Get topup_balance for a user's wallet.
-    /// `points_wallets.topup_balance` was dropped; the available topup
-    /// balance is the derived SUM over `points_credit_ledger` topup/registration/
-    /// free_periodic rows (same predicate as production).
     async fn get_topup_balance(ctx: &SchemaTestContext, user_id: Uuid, realm_id: &str) -> i64 {
         sqlx::query_scalar::<_, i64>(
             "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
@@ -312,7 +290,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Get subscription window availability for a user's wallet.
     async fn get_subscription_balance(
         ctx: &SchemaTestContext,
         user_id: Uuid,
@@ -334,8 +311,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Create a pending payment attempt targeting the given mapping.
-    /// Returns the attempt ID.
     async fn create_pending_payment_attempt(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -363,7 +338,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Get payment attempt status by ID.
     async fn get_payment_attempt_status(
         ctx: &SchemaTestContext,
         attempt_id: Uuid,
@@ -375,7 +349,6 @@ mod tests {
             .unwrap_or(None)
     }
 
-    /// Count subscription_history entries for a given subscription_id and event_type.
     async fn count_history_events(
         ctx: &SchemaTestContext,
         subscription_id: Uuid,
@@ -392,7 +365,6 @@ mod tests {
     }
 
     #[allow(dead_code)]
-    /// Count payment_event rows for a given external_event_id.
     async fn count_payment_events(ctx: &SchemaTestContext, external_event_id: &str) -> i64 {
         sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM payment_event WHERE external_event_id = $1",
@@ -403,7 +375,6 @@ mod tests {
         .unwrap_or(0)
     }
 
-    /// Get entitlement_key for a subscription by internal ID.
     async fn get_entitlement_key(ctx: &SchemaTestContext, subscription_id: Uuid) -> String {
         sqlx::query_scalar::<_, String>("SELECT entitlement_key FROM subscription WHERE id = $1")
             .bind(subscription_id)
@@ -411,8 +382,6 @@ mod tests {
             .await
             .expect("Subscription not found")
     }
-
-    // Creem Payload Builders
 
     fn build_creem_subscription_lifecycle(
         event_id: &str,
@@ -540,13 +509,6 @@ mod tests {
         })
     }
 
-    // Test 11: Creem subscription.active syncs status
-
-    /// Covers: subscription.active -> reactivate from paused
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription in 'paused' status
-    /// When: Creem subscription.active arrives matching the external_subscription_id
-    /// Then: Subscription status becomes "active" and history has "reactivated" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_active_syncs_status(ctx: &mut WebhookPatchTestContext) {
@@ -603,13 +565,6 @@ mod tests {
         );
     }
 
-    // Test 12: Creem subscription.trialing syncs status
-
-    /// Covers: subscription.trialing -> status=trialing, history=created
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription
-    /// When: Creem subscription.trialing arrives
-    /// Then: Subscription status becomes "trialing" and history has "created" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_trialing_syncs_status(ctx: &mut WebhookPatchTestContext) {
@@ -671,13 +626,6 @@ mod tests {
         );
     }
 
-    // Test 13: Creem subscription.paused syncs status
-
-    /// Covers: subscription.paused -> status=paused, history=paused
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription in 'active' status
-    /// When: Creem subscription.paused arrives
-    /// Then: Subscription status becomes "paused" and history has "paused" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_paused_syncs_status(ctx: &mut WebhookPatchTestContext) {
@@ -734,14 +682,6 @@ mod tests {
         );
     }
 
-    // Test 14: Creem subscription.past_due syncs status (no credit revoke)
-
-    /// Covers: subscription.past_due -> status=past_due, no credit revoke
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription in 'active' status
-    /// When: Creem subscription.past_due arrives
-    /// Then: Subscription status becomes "past_due" and history has "past_due" event.
-    /// Note: past_due does NOT revoke credits -- only Expired does.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_past_due_syncs_status(ctx: &mut WebhookPatchTestContext) {
@@ -801,14 +741,6 @@ mod tests {
         );
     }
 
-    // Test 15: Creem subscription.scheduled_cancel syncs status
-
-    /// Covers: subscription.scheduled_cancel -> status=scheduled_cancel + cancel_at_period_end=true
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription in 'active' status
-    /// When: Creem subscription.scheduled_cancel arrives with currentPeriodEnd in the future
-    /// Then: Subscription status becomes "scheduled_cancel", cancel_at_period_end = true,
-    ///       and history has "scheduled_cancel" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_scheduled_cancel_syncs_status(
@@ -876,15 +808,6 @@ mod tests {
         );
     }
 
-    // Test 16: Creem subscription.expired revokes credits
-
-    /// Covers: subscription.expired -> status=expired, subscription_balance=0 (credits revoked)
-    ///
-    /// Given: Creem config, a recurring mapping, a user + wallet with subscription_balance > 0,
-    ///        and a subscription in 'active' status
-    /// When: Creem subscription.expired arrives
-    /// Then: Subscription status becomes "expired", subscription_balance = 0 (credits revoked),
-    ///       and history has "expired" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_expired_revokes_credits(ctx: &mut WebhookPatchTestContext) {
@@ -957,13 +880,6 @@ mod tests {
         );
     }
 
-    // Test 17: Creem dispute.created sets dispute status
-
-    /// Covers: Creem dispute.created -> status=dispute
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription in 'active' status
-    /// When: Creem dispute.created arrives with subscription.id matching external_subscription_id
-    /// Then: Subscription status becomes "dispute" and history has "disputed" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_dispute_created_sets_dispute_status(ctx: &mut WebhookPatchTestContext) {
@@ -1011,13 +927,6 @@ mod tests {
         );
     }
 
-    // Test 19: Creem subscription.scheduled_cancel idempotent
-
-    /// Covers: Duplicate subscription.scheduled_cancel with same event_id -> no double history
-    ///
-    /// Given: Creem config, a recurring mapping, a user, and a subscription
-    /// When: subscription.scheduled_cancel is sent twice with the SAME event_id
-    /// Then: Both return 200 OK and exactly 1 subscription_history entry for "scheduled_cancel".
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_scheduled_cancel_idempotent(
@@ -1051,7 +960,6 @@ mod tests {
         )
         .await;
 
-        // Use the SAME event_id for both sends
         let event_id = format!("evt_idemp_sched_{}", Uuid::now_v7());
         let payload = build_creem_subscription_lifecycle(
             &event_id,
@@ -1080,7 +988,6 @@ mod tests {
             "Duplicate send should return 200 OK (idempotent)"
         );
 
-        // Exactly 1 history entry for scheduled_cancel
         let history_count = count_history_events(ctx, sub_id, "scheduled_cancel").await;
         assert_eq!(
             history_count, 1,
@@ -1091,14 +998,6 @@ mod tests {
 
     // Test B4: Creem subscription.canceled immediate revokes credits
 
-    /// Covers: subscription.canceled with cancelAtPeriodEnd=false -> immediate cancel,
-    ///         credits revoked, status=canceled
-    ///
-    /// Given: Creem config, a recurring mapping (500 points), a user + wallet with ledger-backed
-    ///        subscription credits, and an active subscription
-    /// When: subscription.canceled arrives with cancelAtPeriodEnd=false
-    /// Then: Subscription status becomes "canceled", subscription_balance=0 (credits revoked),
-    ///       and history has "canceled" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_canceled_immediate_revokes_credits(
@@ -1176,13 +1075,6 @@ mod tests {
 
     // Test B5: Creem subscription.update changes entitlement key
 
-    /// Covers: subscription.update -> entitlement_key change from key-A to key-B,
-    ///         upgrade detected (500 -> 1000 points), history has "upgraded" event
-    ///
-    /// Given: Creem config, TWO recurring mappings (key-A with 500 pts, key-B with 1000 pts),
-    ///        a user + wallet, and an active subscription with entitlement_key=A
-    /// When: subscription.update arrives with new entitlement_key=B and previousAttributes.entitlement_key=A
-    /// Then: Subscription entitlement_key changes to B, history has "upgraded" event.
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_update_changes_entitlement_key(
@@ -1249,15 +1141,6 @@ mod tests {
 
     /// Sequence test: Active -> Paused -> Active (reactivation via lifecycle events)
     ///
-    /// Covers: subscription.paused followed by subscription.active (reactivation),
-    ///         credits preserved throughout pause/reactivation cycle
-    ///
-    /// Given: Creem config, a recurring mapping with 500 points, a user + wallet with
-    ///        ledger-backed subscription credits, and an active subscription
-    /// When: First, subscription.paused arrives (status -> paused)
-    ///       Then, subscription.active arrives (status -> active, reactivated)
-    /// Then: After the sequence, subscription is "active" with 2 history events:
-    ///       1 "paused" and 1 "reactivated". Credits are preserved (balance=500).
     #[test_context(WebhookPatchTestContext)]
     #[tokio::test]
     async fn test_creem_subscription_paused_then_active_reactivation_sequence(
@@ -1301,7 +1184,6 @@ mod tests {
         )
         .await;
 
-        // Step 1: Pause the subscription
         let event_id_1 = generate_test_event_id();
         let pause_payload = build_creem_subscription_lifecycle(
             &event_id_1,
@@ -1334,7 +1216,6 @@ mod tests {
             "Credits should NOT be revoked on pause, only on cancel/expired"
         );
 
-        // Step 2: Reactivate the subscription via subscription.active
         let event_id_2 = generate_test_event_id();
         let active_payload = build_creem_subscription_lifecycle(
             &event_id_2,
@@ -1361,7 +1242,6 @@ mod tests {
             "Subscription status should be 'active' after reactivation"
         );
 
-        // Final assertions
         let sub_balance = get_subscription_balance(ctx, user_id, &realm_id).await;
         assert_eq!(
             sub_balance, 500,

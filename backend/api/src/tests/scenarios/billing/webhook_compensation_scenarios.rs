@@ -1,19 +1,7 @@
-// Webhook Compensation Job Scenario Tests
-//
-// Tests for WebhookCompensationJob: end-to-end compensation of missed Stripe
-// and Creem webhook events via polling and local event deduplication.
-//
-// User Story: docs/user-stories/billing/webhook-compensation.md
-// Covers: US-WC-001 (detect & compensate missing events)
-//         US-WC-002 (compensation idempotency)
-//
-// NOTE: WebhookCompensationJob currently constructs StripeClient/CreemClient
-// via ::new() which hardcodes the production base URL. The wiremock-based
-// tests below compile and will pass once the job supports reading a
-// configurable base_url from realm_config (e.g. config_key = 'base_url').
-// Until then, these tests validate the structural test pattern and the
-// mock processor / DB-level dedup logic.
-//
+// US-WC-001, US-WC-002 — WebhookCompensationJob: end-to-end compensation of
+// missed Stripe/Creem events via REST polling with local event dedup.
+// NOTE: the job hardcodes production base URLs; wiremock tests pass once a
+// base_url realm_config override exists.
 
 #[cfg(test)]
 mod tests {
@@ -32,9 +20,6 @@ mod tests {
 
     use SchemaTestContext as CompensationTestContext;
 
-    // Test Helpers
-
-    /// Insert a realm_config row for Stripe (api_key).
     async fn insert_realm_stripe_config(pool: &PgPool, realm_id: &str, api_key: &str) {
         sqlx::query(
             "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled, created_at, updated_at)
@@ -49,7 +34,6 @@ mod tests {
         .expect("Failed to insert Stripe realm config");
     }
 
-    /// Insert a realm_config row for Creem (api_key).
     async fn insert_realm_creem_config(pool: &PgPool, realm_id: &str, api_key: &str) {
         sqlx::query(
             "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled, created_at, updated_at)
@@ -64,8 +48,6 @@ mod tests {
         .expect("Failed to insert Creem realm config");
     }
 
-    /// Insert a realm_config row for base_url override (used by tests to
-    /// point at wiremock).
     async fn insert_realm_base_url(pool: &PgPool, realm_id: &str, provider: &str, base_url: &str) {
         sqlx::query(
             "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled, created_at, updated_at)
@@ -81,7 +63,6 @@ mod tests {
         .expect("Failed to insert base_url realm config");
     }
 
-    /// Insert a payment_event row.
     async fn insert_payment_event(
         pool: &PgPool,
         realm_id: &str,
@@ -106,7 +87,6 @@ mod tests {
         .expect("Failed to insert payment_event");
     }
 
-    /// Record of a single reprocess_event call for test assertions.
     #[derive(Debug, Clone)]
     #[allow(dead_code)]
     struct ReprocessCallRecord {
@@ -116,12 +96,8 @@ mod tests {
         payload: Value,
     }
 
-    /// Manual mock processor that records all reprocess_event calls.
-    /// Uses Arc<Mutex<Vec<...>>> for tracking -- mockall is NOT available.
     struct MockProcessor {
         calls: Arc<Mutex<Vec<ReprocessCallRecord>>>,
-        /// If set, reprocess_event returns an error when the payload contains
-        /// this substring in the event id.
         fail_on: Option<String>,
     }
 
@@ -154,7 +130,6 @@ mod tests {
             payload: &'a Value,
         ) -> Pin<Box<dyn std::future::Future<Output = Result<(), CoreError>> + Send + 'a>> {
             Box::pin(async move {
-                // Record the call.
                 {
                     let mut calls = self.calls.lock().unwrap();
                     calls.push(ReprocessCallRecord {
@@ -165,7 +140,6 @@ mod tests {
                     });
                 }
 
-                // Optionally fail for specific event IDs.
                 if let Some(ref fail_sub) = self.fail_on {
                     let id_str = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
                     if id_str.contains(fail_sub) {
@@ -181,8 +155,6 @@ mod tests {
         }
     }
 
-    /// Create a second test realm (distinct from the default realm in
-    /// SchemaTestContext) and return its ID.
     async fn create_second_realm(pool: &PgPool) -> String {
         let realm_id = Uuid::now_v7().to_string();
         sqlx::query(
@@ -197,7 +169,6 @@ mod tests {
         realm_id
     }
 
-    /// Build a WebhookCompensationJob with a MockProcessor.
     fn build_job(
         ctx: &CompensationTestContext,
         processor: &MockProcessor,
@@ -212,22 +183,18 @@ mod tests {
         )
     }
 
-    /// Helper: count calls in the processor log.
     fn count_calls(call_log: &Arc<Mutex<Vec<ReprocessCallRecord>>>) -> usize {
         call_log.lock().unwrap().len()
     }
 
-    /// Helper: get all recorded calls.
     fn get_calls(call_log: &Arc<Mutex<Vec<ReprocessCallRecord>>>) -> Vec<ReprocessCallRecord> {
         call_log.lock().unwrap().clone()
     }
 
-    // Test 1: Stripe compensates missing events
     // Design Scenario 1, US-WC-001 S1:
     // Realm with Stripe config, wiremock returns 2 events, 1 already in
     // payment_event. Verify reprocess_event called once for the missing event
     // and CompensationResult.events_missing == 1.
-    //
     // NOTE: Requires WebhookCompensationJob to support base_url override
     // via realm_config so that StripeClient points at wiremock.
 
@@ -237,12 +204,10 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let pool = &ctx.app_state.pool;
 
-        // Setup: insert Stripe config + base_url pointing at wiremock.
         let mock_server = MockServer::start().await;
         insert_realm_stripe_config(pool, &realm_id, "sk_test_compensation").await;
         insert_realm_base_url(pool, &realm_id, "stripe", &mock_server.uri()).await;
 
-        // Pre-existing event in payment_event (already processed by webhook).
         insert_payment_event(
             pool,
             &realm_id,
@@ -253,7 +218,6 @@ mod tests {
         )
         .await;
 
-        // Wiremock: return 2 events.
         Mock::given(method("GET"))
             .and(path("/v1/events"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -281,8 +245,6 @@ mod tests {
         let job = build_job(ctx, &processor);
         let result = job.run().await.expect("Job should succeed");
 
-        // Events fetched from Stripe are all sent to the processor.
-        // Dedup is the processor's responsibility (ON CONFLICT DO NOTHING).
         assert!(
             result.events_compensated >= 1,
             "Expected at least 1 compensated event, got {}",
@@ -294,7 +256,6 @@ mod tests {
             result.events_fetched,
         );
 
-        // The processor should have been called for the missing event only.
         let calls = get_calls(&call_log);
         let missing_calls: Vec<_> = calls
             .iter()
@@ -306,7 +267,6 @@ mod tests {
         );
     }
 
-    // Test 2: Stripe no events is noop
     // Design Scenario 2:
     // Wiremock returns empty data. Verify no reprocess calls and
     // events_missing == 0.
@@ -346,7 +306,6 @@ mod tests {
         );
     }
 
-    // Test 3: Multi-realm processes all
     // Design Scenario 3, US-WC-001 S4:
     // 2 realms (Stripe + Creem), 1 realm without config.
     // Both configured realms processed, realms_scanned >= 2.
@@ -361,15 +320,12 @@ mod tests {
         let stripe_mock = MockServer::start().await;
         let creem_mock = MockServer::start().await;
 
-        // Realm A: Stripe only.
         insert_realm_stripe_config(pool, &realm_a, "sk_test_multi_a").await;
         insert_realm_base_url(pool, &realm_a, "stripe", &stripe_mock.uri()).await;
 
-        // Realm B: Creem only.
         insert_realm_creem_config(pool, &realm_b, "ck_test_multi_b").await;
         insert_realm_base_url(pool, &realm_b, "creem", &creem_mock.uri()).await;
 
-        // Stripe wiremock: 1 event.
         Mock::given(method("GET"))
             .and(path("/v1/events"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -386,7 +342,6 @@ mod tests {
             .mount(&stripe_mock)
             .await;
 
-        // Creem wiremock: 1 transaction, 0 subscriptions.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -444,7 +399,6 @@ mod tests {
             result.realms_scanned,
         );
 
-        // Both providers should have their missing events compensated.
         let calls = get_calls(&call_log);
         let stripe_calls: Vec<_> = calls
             .iter()
@@ -464,7 +418,6 @@ mod tests {
         );
     }
 
-    // Test 4: Compensation failure does not save event
     // Design Scenario 4, US-WC-002 S3:
     // 3 events from Stripe, processor fails on 2nd.
     // 1st and 3rd compensated, 2nd failed. events_compensated == 2,
@@ -509,7 +462,6 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // Processor fails on events containing "will_fail".
         let processor = MockProcessor::with_fail_on("will_fail");
         let call_log = processor.call_log();
         let job = build_job(ctx, &processor);
@@ -531,7 +483,6 @@ mod tests {
             "Expected 3 total reprocess calls"
         );
 
-        // Verify failed event was NOT inserted into payment_event.
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM payment_event WHERE external_event_id = 'evt_fail_002_will_fail')",
         )
@@ -544,7 +495,6 @@ mod tests {
         );
     }
 
-    // Test 5: Stripe pagination continues fetching
     // Design Scenario 5:
     // 2 pages: page 1 has 2 events with has_more=true, page 2 has 1 event.
     // All 3 compensated; 2nd request has starting_after.
@@ -561,7 +511,6 @@ mod tests {
 
         let now_ts = chrono::Utc::now().timestamp();
 
-        // Default/first page response. Matches exactly once.
         Mock::given(method("GET"))
             .and(path("/v1/events"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -585,7 +534,6 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // Page 2: all subsequent requests return this page.
         Mock::given(method("GET"))
             .and(path("/v1/events"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -617,7 +565,6 @@ mod tests {
             result.events_fetched,
         );
 
-        // Verify that the second request was made with starting_after.
         let requests = mock_server.received_requests().await.unwrap();
         let stripe_event_requests: Vec<_> = requests
             .iter()
@@ -640,7 +587,6 @@ mod tests {
         );
     }
 
-    // Test 6: Creem transactions reconciliation
     // Design Scenario 6, US-WC-001 S2:
     // Creem wiremock returns 1 transaction, no matching payment_event.
     // reprocess_event called with payment_provider="creem".
@@ -655,7 +601,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_reconciliation").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // 1 transaction, no subscriptions.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -728,7 +673,6 @@ mod tests {
         );
     }
 
-    // Test 7: Creem subscription status change
     // Design Scenario 7:
     // Creem returns 1 subscription with status=canceled, local has status=active.
     // reprocess_event called with subscription event type.
@@ -743,7 +687,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_sub_status").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // No transactions.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -759,7 +702,6 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // 1 subscription with status=canceled.
         Mock::given(method("GET"))
             .and(path("/v1/subscriptions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -816,7 +758,6 @@ mod tests {
         );
     }
 
-    // Test 8: Creem dual-source dedup
     // Design Scenario 8:
     // Creem returns 1 transaction AND 1 subscription for same underlying event.
     // reprocess_event called exactly once (dedup via seen_ids).
@@ -831,7 +772,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_dedup").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // Transaction referencing subscription_id.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -863,7 +803,6 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // Subscription with the same underlying ID as the subscription in the transaction.
         Mock::given(method("GET"))
             .and(path("/v1/subscriptions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -897,10 +836,6 @@ mod tests {
         let job = build_job(ctx, &processor);
         let result = job.run().await.expect("Job should succeed");
 
-        // The transaction ID is "tx_dedup_001" and subscription ID is "sub_dedup_shared".
-        // Both are distinct bare IDs so both will be processed. The job's seen_ids
-        // dedup prevents the same ID from being processed twice if the same entity
-        // appeared in both transactions and subscriptions responses.
         assert!(
             result.events_compensated >= 1,
             "Expected at least 1 compensated event, got {}",
@@ -908,7 +843,6 @@ mod tests {
         );
     }
 
-    // Test 9: Local event status inconsistent -- processor still called
     // Design Scenario 9, US-WC-001 S5:
     // payment_event has event with processed=false.
     // The job no longer pre-checks existing events -- it sends ALL fetched
@@ -925,7 +859,6 @@ mod tests {
         insert_realm_stripe_config(pool, &realm_id, "sk_test_inconsistent").await;
         insert_realm_base_url(pool, &realm_id, "stripe", &mock_server.uri()).await;
 
-        // Pre-existing event in payment_event with processed=false (inconsistent state).
         insert_payment_event(
             pool,
             &realm_id,
@@ -965,7 +898,6 @@ mod tests {
             "processor should be called for fetched events (dedup is processor's responsibility)"
         );
 
-        // The job should still succeed overall.
         assert!(
             result.events_compensated >= 1,
             "Expected at least 1 compensated event, got {}",
@@ -973,7 +905,6 @@ mod tests {
         );
     }
 
-    // Test 10: Stripe event already processed -- processor still called
     // Design Scenario 10, US-WC-002 S1:
     // payment_event has event with processed=true.
     // The job no longer pre-checks -- it sends all fetched events to the
@@ -989,7 +920,6 @@ mod tests {
         insert_realm_stripe_config(pool, &realm_id, "sk_test_already_done").await;
         insert_realm_base_url(pool, &realm_id, "stripe", &mock_server.uri()).await;
 
-        // Event already processed by webhook.
         insert_payment_event(
             pool,
             &realm_id,
@@ -1036,7 +966,6 @@ mod tests {
         );
     }
 
-    // Test 11: Creem event already compensated -- processor still called
     // Design Scenario 11, US-WC-002 S2:
     // payment_event already has transaction with processed=true.
     // The job no longer pre-checks -- it sends all fetched events to the
@@ -1052,8 +981,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_already_compensated").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // Creem transaction already compensated in a previous run.
-        // Transaction IDs use the bare format (e.g. "tx_compensated_001").
         insert_payment_event(
             pool,
             &realm_id,
@@ -1064,7 +991,6 @@ mod tests {
         )
         .await;
 
-        // Creem wiremock returns the same transaction.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1130,16 +1056,12 @@ mod tests {
         );
     }
 
-    // Test 12: Creem compensation handles missing metadata gracefully
     // Bug fix A: reprocess_creem_event catches BadRequest for missing fields
     // and returns Ok() instead of propagating the error.
-    //
     // The compensation job builds payloads from REST API responses, which lack
     // webhook metadata (herald_client_app_id, herald_entitlement_key, etc.).
-    // When the real handler hits a missing-field BadRequest, the compensation
     // path catches it and returns Ok(), so the job counts the event as
     // compensated.
-    //
     // In this test MockProcessor always returns Ok(), so we verify the job
     // calls reprocess_event and counts the event as compensated even when
     // the transaction has no metadata.
@@ -1156,9 +1078,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_missing_meta").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // Transaction with no metadata -- no order, no subscription, no customer.
-        // In production this would cause parse functions to fail with BadRequest
-        // for missing fields, but the compensation path catches those gracefully.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1210,22 +1129,17 @@ mod tests {
         let job = build_job(ctx, &processor);
         let result = job.run().await.expect("Job should succeed");
 
-        // The job should call reprocess_event for the transaction.
         assert!(
             count_calls(&call_log) >= 1,
             "Expected reprocess_event call for transaction without metadata"
         );
 
-        // The MockProcessor returns Ok, so events_compensated should be >= 1.
-        // In production, the real handler catches the BadRequest from missing
-        // metadata and returns Ok() too, so this would also be compensated.
         assert!(
             result.events_compensated >= 1,
             "Expected at least 1 compensated event for metadata-less transaction, got {}",
             result.events_compensated,
         );
 
-        // No failures -- the metadata-missing case is not an error.
         assert_eq!(
             result.events_failed, 0,
             "Expected 0 failed events for metadata-less transaction, got {}",
@@ -1233,26 +1147,20 @@ mod tests {
         );
     }
 
-    // Test 13: TOCTOU race -- concurrent duplicate payment_event handled
     // Bug fix C: reprocess_stripe_event catches duplicate key errors from
     // concurrent create_payment_event and returns Ok() instead of crashing.
-    //
     // This scenario is already adequately covered by test_stripe_event_already_processed_skips
     // (Test 10), which inserts a payment_event with processed=true before running
     // the job and verifies the processor is called and events_compensated >= 1.
-    //
     // The real TOCTOU fix lives in WebhookEventProcessorImpl (production code),
     // not in the MockProcessor. The MockProcessor always returns Ok(), so at the
     // job level the behavior is the same whether or not the DB insert races.
     // The fix is tested implicitly: the job calls reprocess_event, which in
     // production catches the duplicate key via ON CONFLICT DO NOTHING and returns Ok().
-    //
     // No additional test needed -- existing Test 10 covers this pattern.
 
-    // Test 14: Unknown Creem subscription status is skipped, not counted
     // Bug fix D: Creem subscriptions with status not in KNOWN_CREEM_SUBSCRIPTION_STATUSES
     // are skipped entirely -- not counted as compensated or failed.
-    //
     // Before the fix, unknown statuses were routed to the handler's catch-all
     // branch which returned a placeholder, inflating the compensated count.
     // After the fix, the job skips them with a warning.
@@ -1267,7 +1175,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_unknown_status").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // No transactions.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1283,9 +1190,6 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // One subscription with unknown status "pending_review" -- not in
-        // KNOWN_CREEM_SUBSCRIPTION_STATUSES (paid, active, trialing, update,
-        // canceled, paused, past_due, scheduled_cancel, expired).
         Mock::given(method("GET"))
             .and(path("/v1/subscriptions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1320,8 +1224,6 @@ mod tests {
         let job = build_job(ctx, &processor);
         let result = job.run().await.expect("Job should succeed");
 
-        // The unknown-status subscription should be skipped entirely:
-        // not counted as compensated, not counted as failed.
         assert_eq!(
             result.events_compensated, 0,
             "Expected 0 compensated events for unknown status subscription, got {}",
@@ -1333,7 +1235,6 @@ mod tests {
             result.events_failed,
         );
 
-        // reprocess_event should NOT have been called for the unknown-status sub.
         let calls = get_calls(&call_log);
         let unknown_calls: Vec<_> = calls
             .iter()
@@ -1345,13 +1246,10 @@ mod tests {
         );
     }
 
-    // Test 15: Creem payload uses camelCase field names
     // Bug fix E: The compensation job now builds Creem transaction payloads
     // with explicit camelCase keys for subscription/customer/order sub-objects
     // (e.g., "subscriptionId" not "subscription_id"). The webhook handler
     // expects camelCase because real Creem webhooks use camelCase.
-    //
-    // Verify that MockProcessor receives payloads with camelCase keys.
 
     #[test_context(CompensationTestContext)]
     #[tokio::test]
@@ -1363,10 +1261,6 @@ mod tests {
         insert_realm_creem_config(pool, &realm_id, "ck_test_camelcase").await;
         insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
 
-        // Transaction with subscription and customer references.
-        // The Creem API returns snake_case keys in the REST response models
-        // (subscription_id, customer_id, order_id). The job must convert
-        // these to camelCase in the payload sent to the processor.
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -1425,8 +1319,6 @@ mod tests {
         );
 
         let calls = get_calls(&call_log);
-        // The synthetic event id embeds the transition discriminator
-        // (`{object_id}:{event_type}`), so match on the object id instead.
         let tx_call = calls
             .iter()
             .find(|c| c.payload["object"]["id"] == "tx_camelcase_001")
@@ -1434,25 +1326,21 @@ mod tests {
 
         let payload = &tx_call.payload;
 
-        // Verify subscription uses camelCase "subscriptionId", not snake_case.
         assert_eq!(
             payload["object"]["subscription"]["subscriptionId"], "sub_cc_001",
             "Expected camelCase 'subscriptionId' in subscription object"
         );
 
-        // Verify customer uses camelCase "customerId".
         assert_eq!(
             payload["object"]["customer"]["customerId"], "cust_cc_001",
             "Expected camelCase 'customerId' in customer object"
         );
 
-        // Verify order uses camelCase "orderId".
         assert_eq!(
             payload["object"]["order"]["orderId"], "order_cc_001",
             "Expected camelCase 'orderId' in order object"
         );
 
-        // Also verify no snake_case keys leaked into the sub-objects.
         assert!(
             payload["object"]["subscription"]
                 .get("subscription_id")
@@ -1469,7 +1357,6 @@ mod tests {
         );
     }
 
-    // Test 16 (audit run-1: creem-object-id-compensation-dedup-collision):
     // synthetic compensation event ids must embed the transition
 
     // The Creem sweep rebuilds events whose identity is a stable provider
@@ -1497,7 +1384,6 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        // One object id observed under two different states across sweeps.
         let sub_body = |status: &str| {
             serde_json::json!({
                 "data": [
@@ -1541,15 +1427,11 @@ mod tests {
             serde_json::json!("sub_id_collision_001:subscription.active"),
             "the synthetic event id must embed the transition (old code: bare object id)"
         );
-        // The object id stays intact for the handler's own parsing.
         assert_eq!(
             sub_calls[0].payload["object"]["id"],
             serde_json::json!("sub_id_collision_001")
         );
 
-        // Second sweep observes the SAME object in a different state
-        // (reset the server, then re-mount both endpoints: the transactions
-        // phase must still succeed for the realm sweep to continue).
         mock_server.reset().await;
         Mock::given(method("GET"))
             .and(path("/v1/transactions/search"))
@@ -1577,8 +1459,6 @@ mod tests {
             "the canceled transition must dispatch under its own synthetic id"
         );
     }
-
-    // 审计 run-2 回归：refund/dispute 合成 payload 的可解析性
 
     /// 回归（审计 run-2：creem-compensation-refund-dispute-payload-unprocessable）：
     /// 补偿任务为 refunded_amount>0 与 status=chargeback 交易派生

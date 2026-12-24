@@ -1,10 +1,5 @@
-/**
- * Type-safe environment variable reader for demo tests.
- *
- * Values come from `.env.demo` (loaded by playwright.config.ts via dotenv).
- * All fields are `string | undefined` -- callers must check before use.
- */
-
+// Type-safe env reader for demo tests (values from .env.demo, loaded by playwright.config.ts);
+// all fields are string | undefined — callers must check before use
 export const secrets = {
   github: {
     clientId: process.env.GITHUB_CLIENT_ID,
@@ -38,8 +33,6 @@ export const secrets = {
   },
 } as const
 
-// --- Predicate helpers ---
-
 export function hasGitHubOAuth(): boolean {
   return !!(secrets.github.clientId && secrets.github.clientSecret)
 }
@@ -56,8 +49,6 @@ export function hasStripePayment(): boolean {
     secrets.stripe.productId
   )
 }
-
-// --- Require helpers (throw with actionable message) ---
 
 export function requireGitHubOAuth(): void {
   if (!hasGitHubOAuth()) {
@@ -96,8 +87,6 @@ export function getNgrokPublicUrl(): string | undefined {
     : undefined
 }
 
-// --- One-time payment predicate helpers ---
-
 export function hasStripeOneTimePayment(): boolean {
   return !!(
     secrets.stripe.publishableKey &&
@@ -115,8 +104,6 @@ export function hasCreemOneTimePayment(): boolean {
   )
 }
 
-// --- One-time payment require helpers ---
-
 export function requireStripeOneTimePayment(): void {
   if (!hasStripeOneTimePayment()) {
     throw new Error(
@@ -125,8 +112,6 @@ export function requireStripeOneTimePayment(): void {
     )
   }
 }
-
-// --- QQ SMTP helpers ---
 
 export function hasQqSmtp(): boolean {
   return !!(

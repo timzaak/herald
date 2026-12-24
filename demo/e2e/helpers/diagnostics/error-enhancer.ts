@@ -1,24 +1,7 @@
-/**
- * Error Context Enhancement for Demo Tests
- *
- * Provides comprehensive error context for better diagnosis
- * Captures element snapshots, page state, and recent API calls
- *
- * Usage in demo-diagnose:
- * ```typescript
- * import { enhanceError } from '../helpers/diagnostics/error-enhancer'
- * const context = await enhanceError(error, page, selector)
- * // console.log(context.elementSnapshot?.html)
- * // console.log(context.recentApiCalls)
- * ```
- */
 
 import { Page, Locator } from '@playwright/test'
 import { ApiRequestLog } from 'playwright-unified-logger'
 
-/**
- * Element snapshot with detailed information
- */
 export interface ElementSnapshot {
   html: string
   text: string
@@ -31,9 +14,6 @@ export interface ElementSnapshot {
   testId?: string
 }
 
-/**
- * Enhanced error context for diagnosis
- */
 export interface EnhancedErrorContext {
   originalError: string
   timestamp: string
@@ -71,14 +51,6 @@ export interface EnhancedErrorContext {
   screenshot?: string // base64
 }
 
-/**
- * Enhance error with comprehensive context
- *
- * @param error The original error
- * @param page Playwright Page object
- * @param selector Optional selector that caused the error
- * @returns Enhanced error context
- */
 export async function enhanceError(
   error: Error,
   page: Page,
@@ -97,7 +69,6 @@ export async function enhanceError(
   }
 
   try {
-    // Capture element snapshot if selector provided
     if (selector) {
       try {
         const locator = page.locator(selector)
@@ -111,7 +82,6 @@ export async function enhanceError(
       }
     }
 
-    // Capture visible elements with data-testid
     try {
       const elementsWithTestId = await page
         .locator('[data-testid]')
@@ -130,14 +100,11 @@ export async function enhanceError(
             testId: testId || undefined,
           })
         } catch {
-          // Skip elements that can't be accessed
         }
       }
     } catch {
-      // Ignore errors when capturing visible elements
     }
 
-    // Capture cookies (for auth diagnosis)
     try {
       const cookies = await page.context().cookies()
       context.cookies = cookies
@@ -148,26 +115,14 @@ export async function enhanceError(
           domain: c.domain,
         }))
     } catch {
-      // Ignore errors when capturing cookies
     }
 
-    // Capture console errors (already logged by ConsoleLogger, but we can add context here)
-    // Note: This is a placeholder - actual console errors are captured by ConsoleLogger
   } catch (contextError) {
-    // If context capture fails, at least keep the basic error info
-    // console.error('[ErrorEnhancer] Failed to capture full context:', contextError)
   }
 
   return context
 }
 
-/**
- * Capture element snapshot for detailed analysis
- *
- * @param locator The element locator
- * @param page Playwright Page object
- * @returns Element snapshot
- */
 async function captureElementSnapshot(
   locator: Locator,
   page: Page
@@ -183,23 +138,19 @@ async function captureElementSnapshot(
   }
 
   try {
-    // Check if element is attached
     const isAttached = await locator.count().then(count => count > 0)
     if (!isAttached) {
       snapshot.isDetached = true
       return snapshot
     }
 
-    // Capture visibility
     snapshot.isVisible = await locator.isVisible().catch(() => false)
 
-    // Capture bounding box
     const box = await locator.boundingBox().catch(() => null)
     if (box) {
       snapshot.boundingBox = box
     }
 
-    // Capture CSS properties
     const display = await locator.evaluate(el => {
       return window.getComputedStyle(el).display
     }).catch(() => 'unknown')
@@ -210,15 +161,12 @@ async function captureElementSnapshot(
     }).catch(() => 'unknown')
     snapshot.cssVisibility = visibility
 
-    // Capture text content
     const text = await locator.textContent().catch(() => '')
     snapshot.text = text?.substring(0, 200) || ''
 
-    // Capture HTML (only first 500 chars to avoid huge output)
     const html = await locator.evaluate(el => el.outerHTML).catch(() => '')
     snapshot.html = html?.substring(0, 500) || ''
 
-    // Capture data-testid and other attributes
     const testId = await locator.getAttribute('data-testid').catch(() => null)
     if (testId) {
       snapshot.attributes['data-testid'] = testId
@@ -234,33 +182,21 @@ async function captureElementSnapshot(
       snapshot.attributes['aria-label'] = ariaLabel
     }
   } catch (error) {
-    // Return partial snapshot even if some properties fail
-    // console.error('[ErrorEnhancer] Failed to capture element snapshot:', error)
   }
 
   return snapshot
 }
 
-/**
- * Add network context to enhanced error
- *
- * @param context Existing enhanced error context
- * @param networkLogs Network logs from UnifiedLogger
- * @returns Updated context with network information
- */
 export function addNetworkContext(
   context: EnhancedErrorContext,
   networkLogs: ApiRequestLog[],
   options: {
-    /** Number of recent API calls to include */
     includeRecent?: number
-    /** Include all failed calls */
     includeFailed?: boolean
   } = {}
 ): EnhancedErrorContext {
   const { includeRecent = 10, includeFailed = true } = options
 
-  // Add recent API calls
   const recentLogs = networkLogs.slice(-includeRecent)
   context.recentApiCalls = recentLogs.map(log => ({
     url: log.url,
@@ -270,7 +206,6 @@ export function addNetworkContext(
     requestId: log.requestId,
   }))
 
-  // Add failed API calls
   if (includeFailed) {
     const failedLogs = networkLogs.filter(log =>
       log.error || (log.status && log.status >= 400)
@@ -286,12 +221,6 @@ export function addNetworkContext(
   return context
 }
 
-/**
- * Format enhanced error context for diagnostic report
- *
- * @param context Enhanced error context
- * @returns Formatted markdown string
- */
 export function formatErrorContext(context: EnhancedErrorContext): string {
   const lines: string[] = []
 
@@ -305,7 +234,6 @@ export function formatErrorContext(context: EnhancedErrorContext): string {
   }
   lines.push('')
 
-  // Element snapshot
   if (context.elementSnapshot) {
     lines.push('### 失败元素快照')
     lines.push('')
@@ -331,7 +259,6 @@ export function formatErrorContext(context: EnhancedErrorContext): string {
     lines.push('')
   }
 
-  // Visible elements
   if (context.visibleElements.length > 0) {
     lines.push('### 可见元素 (data-testid)')
     lines.push('')
@@ -342,7 +269,6 @@ export function formatErrorContext(context: EnhancedErrorContext): string {
     lines.push('')
   }
 
-  // Recent API calls
   if (context.recentApiCalls.length > 0) {
     lines.push('### 最近的 API 调用')
     lines.push('')
@@ -356,7 +282,6 @@ export function formatErrorContext(context: EnhancedErrorContext): string {
     lines.push('')
   }
 
-  // Failed API calls
   if (context.failedApiCalls.length > 0) {
     lines.push('### 失败的 API 调用')
     lines.push('')
@@ -370,7 +295,6 @@ export function formatErrorContext(context: EnhancedErrorContext): string {
     lines.push('')
   }
 
-  // Cookies
   if (context.cookies.length > 0) {
     lines.push('### 认证 Cookies')
     lines.push('')
@@ -383,13 +307,6 @@ export function formatErrorContext(context: EnhancedErrorContext): string {
   return lines.join('\n')
 }
 
-/**
- * Find similar selectors based on element snapshot
- *
- * @param context Enhanced error context
- * @param allTestIds All available testids from frontend
- * @returns Array of similar selectors
- */
 export function findSimilarSelectors(
   context: EnhancedErrorContext,
   allTestIds: string[]
@@ -401,12 +318,10 @@ export function findSimilarSelectors(
   const targetTestid = context.elementSnapshot.testId || ''
   const targetText = context.elementSnapshot.text.toLowerCase()
 
-  // Calculate similarity based on testid and text
   const similar = allTestIds
     .map(testId => {
       let similarity = 0
 
-      // Compare testid similarity
       const testIdSimilarity = calculateLevenshteinSimilarity(targetTestid, testId)
       similarity = Math.max(similarity, testIdSimilarity)
 
@@ -419,9 +334,6 @@ export function findSimilarSelectors(
   return similar
 }
 
-/**
- * Calculate Levenshtein similarity (0-1)
- */
 function calculateLevenshteinSimilarity(str1: string, str2: string): number {
   const len1 = str1.length
   const len2 = str2.length

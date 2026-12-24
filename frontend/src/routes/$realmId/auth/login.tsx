@@ -96,14 +96,10 @@ interface ConsentStep {
   agreements: LegalAgreementSummary[]
   /**
    * Verbatim first-factor values that triggered the consent gate; replayed
-   * with `agreements` attached. The forms are not editable while the consent
-   * view is mounted, so the snapshot equals the current field values.
-   *
-   * Absent for OAuth direct-login entrances (Google One Tap): the provider
-   * credential is single-use, so the submission cannot be replayed with
-   * agreements attached. Agree instead records explicit consent via
-   * `POST /api/user/consent` using the restricted session the gate
-   * returned, and the user re-triggers the entrance for the full session.
+   * with `agreements` attached (forms are not editable while consent shows).
+   * Absent for OAuth direct-login entrances: the provider credential is
+   * single-use, so Agree records explicit consent via `POST /api/user/consent`
+   * with the restricted session, and the user re-triggers the entrance.
    */
   originalPayload?: LoginMutationValues
 }
@@ -129,8 +125,6 @@ interface PasskeySecondFactorStep {
 export const Route = createFileRoute('/$realmId/auth/login')({
   component: LoginPage,
   validateSearch: (search) => loginSearchSchema.parse(search),
-  // NOTE: Authentication and redirect logic is handled by __root.tsx
-  // This allows us to use cached auth data and avoid redundant API calls
 })
 
 export function LoginPage() {
@@ -147,10 +141,8 @@ export function LoginPage() {
   const [totpStep, setTotpStep] = useState<TotpStep | null>(null)
   const [consentStep, setConsentStep] = useState<ConsentStep | null>(null)
   const [globalError, setGlobalError] = useState<string | null>(null)
-  // Passkey second-factor step (reached when a password login returns
-  // secondFactors containing "passkey"). The first-factor entry point does
-  // not need a dedicated step — PasskeyLoginForm manages its own conditional
-  // UI lifecycle and is mounted alongside the password form.
+  // Passkey second-factor step. The first-factor entry needs no dedicated
+  // step — PasskeyLoginForm manages its own conditional UI lifecycle.
   const [passkeySecondFactor, setPasskeySecondFactor] = useState<PasskeySecondFactorStep | null>(
     null
   )
@@ -160,26 +152,18 @@ export function LoginPage() {
   // a defensive secondary fallback behind `passkeyEnabled` (the primary gate
   // from /passkey/status) — see the comment near the PasskeyLoginForm render.
   const [passkeyAvailable, setPasskeyAvailable] = useState(true)
-  // Google One Tap entry visibility. Defaults to true and is flipped to false
-  // when the GIS script fails to load or `window.google` is absent, hiding the
-  // entry without affecting the password/OAuth options. Separate from
-  // `googleProvider` (which gates on realm config) so a load failure still
-  // degrades gracefully even when the realm has Google enabled.
+  // One Tap entry visibility; flipped false when the GIS script fails or
+  // `window.google` is absent. Separate from `googleProvider` (realm config)
+  // so a load failure degrades gracefully even with Google enabled.
   const [oneTapAvailable, setOneTapAvailable] = useState(true)
-  // Email-OTP mode toggle. `false` (default) shows the password form; `true`
-  // swaps the card body for `EmailOtpLoginForm`. The toggle is only rendered
-  // when the public OTP-status query reports `enabled`, so the
-  // entry is hidden entirely for realms with OTP login off.
+  // Email-OTP mode toggle; rendered only when the public OTP-status query
+  // reports `enabled` — hidden entirely for realms with OTP login off.
   const [otpMode, setOtpMode] = useState(false)
-  // SMS-OTP mode toggle. Same shape as `otpMode`: swapped-in `SmsOtpLoginForm`
-  // card body, back button returns to the password form. The entry is rendered
-  // only on an explicit `enabled === true` from the public phone-login status
-  // query — loading and failed queries keep it hidden (fail-closed).
+  // SMS-OTP mode toggle; rendered only on explicit `enabled === true` —
+  // loading and failed queries keep it hidden (fail-closed).
   const [phoneOtpMode, setPhoneOtpMode] = useState(false)
-  // LDAP (corporate account) mode toggle. Same shape as `otpMode`: swapped-in
-  // `LdapLoginForm` card body, back button returns to the password form. The
-  // entry is rendered only on an explicit `enabled === true` from the public
-  // LDAP status query — loading and failed queries keep it hidden (fail-closed).
+  // LDAP (corporate account) mode toggle; rendered only on explicit
+  // `enabled === true` (fail-closed).
   const [ldapMode, setLdapMode] = useState(false)
   // Third-party login consent gate (legal-consent PRD, social-entrance rule):
   // the agreements must be accepted BEFORE the provider redirect — the
@@ -187,10 +171,9 @@ export function LoginPage() {
   // versions and issues the session directly.
   const [oauthConsentAgreed, setOauthConsentAgreed] = useState(false)
   const [oauthConsentError, setOauthConsentError] = useState(false)
-  // Provider currently seeding its PKCE transaction. The seed involves an
-  // /authorize round-trip during which a second click would race a duplicate
-  // flow (store and navigation can end up holding different states), so the
-  // buttons disable while it is in flight.
+  // Provider currently seeding its PKCE transaction: a second click during
+  // the /authorize round-trip would race a duplicate flow (store and
+  // navigation can end up holding different states), so buttons disable.
   const [oauthStartingProvider, setOauthStartingProvider] = useState<string | null>(null)
 
   const { data: publicConfig, isLoading } = useQuery(publicConfigQueryOptions(realmId))
@@ -201,8 +184,7 @@ export function LoginPage() {
   const { data: turnstileStatus, isLoading: loadingTurnstile } = useQuery(
     turnstileStatusQueryOptions(realmId, resolvedClientId)
   )
-  // Public OTP-login enablement flag. Gates the "Email code" entry visibility.
-  // Anonymous; safe to query unconditionally.
+  // Public OTP-login enablement flag. Anonymous; safe to query unconditionally.
   const { data: emailOtpStatus } = useQuery(emailOtpStatusQueryOptions(realmId))
   const emailOtpEnabled = emailOtpStatus?.enabled === true
 
@@ -449,10 +431,9 @@ export function LoginPage() {
     if (!consentStep) return
     setGlobalError(null)
 
-    // OAuth direct-login variant (no originalPayload): the provider
-    // credential is single-use, so the submission cannot be replayed with
-    // agreements attached — record explicit consent with the restricted
-    // session instead; the user then re-triggers the entrance.
+    // OAuth direct-login variant (no originalPayload): the provider credential
+    // is single-use and cannot be replayed with agreements — record explicit
+    // consent with the restricted session; the user re-triggers the entrance.
     if (!consentStep.originalPayload) {
       oauthConsentRecord.mutate()
       return
@@ -461,9 +442,8 @@ export function LoginPage() {
     const agreements = toAuthConsentAgreements(consentStep.agreements)
     const original = consentStep.originalPayload
 
-    // Replay the exact first-factor submission with the agreements attached.
-    // The factor snapshot selects the same performer (password vs LDAP) and
-    // the same error mapping as the original attempt.
+    // Replay the exact first-factor submission with agreements attached (the
+    // snapshot selects the same performer and error mapping).
     loginMutation.mutate(
       { ...original, agreements },
       {
@@ -500,11 +480,9 @@ export function LoginPage() {
   }
 
   /**
-   * Resolve the post-login redirect for the verify-success handlers (TOTP /
-   * Passkey / Email-OTP) and navigate: apply the safe-redirect guard, the
-   * '/' → admin/user home fallback, then the internal-vs-external rule. The
-   * OAuth/password path (`loginMutation`) does NOT use this — it may land the
-   * user in a different home realm.
+   * Resolve the post-login redirect for the verify-success handlers and
+   * navigate: safe-redirect guard, '/' → home fallback, internal-vs-external
+   * rule. The OAuth/password path does NOT use this (may land in another realm).
    */
   async function navigateAfterLoginSuccess(redirectPath: string | undefined): Promise<void> {
     // Prevent open redirect attacks; strip a forwarded legacy /{realmId}
@@ -543,10 +521,9 @@ export function LoginPage() {
   }
 
   /**
-   * Shared completion handler for a Passkey login that has already passed the
-   * consent interlock (handled inside the passkey forms). Behaviour mirrors
-   * `handleTotpSuccess`: fetch auth data, store it, redirect safely. Used by
-   * both the first-factor form and the second-factor form.
+   * Shared completion for a Passkey login past its consent interlock; mirrors
+   * `handleTotpSuccess` (fetch auth data, store, redirect safely). Used by
+   * both the first- and second-factor forms.
    */
   async function handlePasskeySuccess(verifyResponse: PasskeyVerifyResponse): Promise<void> {
     toast.success(m['auth.login.login_successful']())
@@ -562,14 +539,9 @@ export function LoginPage() {
   }
 
   /**
-   * Completion handler for an Email-OTP login, shared with the SMS-OTP form:
-   * it depends only on realmId + clientId, which is all either OTP form needs
-   * after the SDK applied the issued token set during verify.
-   * Mirrors `handlePasskeySuccess` minus the PKCE/`redirectTo` branch — OTP
-   * verify runs through the Herald SDK, which applies the issued token set
-   * itself, so `completeLoginAfterEmailOtp` only rebinds the routing clientId
-   * + hydrates. The `EmailOtpLoginForm`/`SmsOtpLoginForm` notified the route
-   * via their argument-less `onSuccess` prop.
+   * Completion for an Email-OTP login, shared with the SMS-OTP form (depends
+   * only on realmId + clientId). The SDK applied the token set during verify,
+   * so `completeLoginAfterEmailOtp` only rebinds the routing clientId + hydrates.
    */
   async function handleEmailOtpSuccess(): Promise<void> {
     toast.success(m['auth.login.login_successful']())
@@ -588,13 +560,10 @@ export function LoginPage() {
    * `OneTapLogin` component handed up the raw response via its `onSuccess` prop.
    *
    * Consent-gate variant: when the user's legal consent is stale the same
-   * endpoint answers with the shared `OAuthCallbackResponse` consent shape —
-   * `consentRequired: true` + `agreements` + `restrictedSession`, no token
-   * fields (OAuth direct login is not exempt from the consent gate). The
-   * generated `OneTapDirectResponse` type models only the success shape (the
-   * utoipa schema documents a single 200 body), hence the structural cast.
-   * The restricted family is applied so the consent view's Agree can record
-   * consent; the full session needs a fresh One Tap attempt afterwards.
+   * endpoint answers with the consent shape (`consentRequired` + agreements +
+   * restrictedSession, no token fields) — the generated type models only the
+   * success shape, hence the structural cast. The restricted family lets the
+   * consent view's Agree record consent; the full session needs a fresh attempt.
    */
   async function handleOneTapSuccess(tokenResponse: OneTapDirectResponse): Promise<void> {
     const gate = tokenResponse as OneTapDirectResponse & {

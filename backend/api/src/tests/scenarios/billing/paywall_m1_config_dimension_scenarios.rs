@@ -1,25 +1,5 @@
-// =============================================================================
-// Paywall M1 — Role-Grant Config Dimension Scenario Tests
-// =============================================================================
-//
-// Proves `grantedRoleIds` is a fully wired, validated, persisted, exposed
-// cross-cutting dimension on `provider_entitlement_mappings`:
-//   * PUT batch sets / clears / leaves-unchanged the column (three-state)
-//   * GET list + GET detail surface the field (always present, never null)
-//   * Cross-realm role id → structured HTTP 400 `role_not_in_realm`,
-//     whole batch rolled back (no partial write)
-//   * UUID[] array holds multiple values end-to-end
-//
-// Mirrors the existing `entitlement_mapping_crud_scenarios.rs` patterns
-// (auth_request helper, oneshot, setup_billing_admin_session,
-// setup_test_entitlement_mapping_full, create_role).
-//
-// User Story: US-PW-001 (entitlement→role mapping configuration)
-// Covers: design §1.3/§1.4, §4.2.2 (PUT/GET grantedRoleIds + 400 guard),
-//         §4.3.2 (UUID[] column), §5.2 (three-state + RoleNotInRealm),
-//         §6.1 (M1), §6.3 (non-regression)
-//
-// =============================================================================
+// US-PW-001 — grantedRoleIds dimension: PUT batch three-state (set/clear/
+// unchanged), GET always surfaces it, cross-realm id → 400 role_not_in_realm.
 
 #[cfg(test)]
 mod tests {
@@ -38,8 +18,6 @@ mod tests {
 
     use SchemaTestContext as PaywallM1Context;
 
-    // Helper: build request with admin auth cookie + JSON content-type.
-    // Copied verbatim from `entitlement_mapping_crud_scenarios.rs`.
     fn auth_request(method: &str, uri: String, token: &str, body: Option<Body>) -> Request<Body> {
         let mut builder = Request::builder()
             .method(method)
@@ -53,16 +31,9 @@ mod tests {
         }
     }
 
-    /// Read the persisted `granted_role_ids` column directly from
-    /// `provider_entitlement_mappings` for `mapping_id`. Asserts the DB
-    /// column (not just the API echo). The column is `UUID[] NOT NULL DEFAULT
-    /// '{}'` so sqlx decodes it straight to `Vec<Uuid>` (same encoding path the
-    /// infra repo uses for `Vec<Uuid>` → `uuid[]`).
+    /// Reads the persisted granted_role_ids column directly — asserts the DB
+    /// column, not just the API echo (UUID[] decodes straight to Vec<Uuid>).
     async fn fetch_mapping_granted_role_ids(ctx: &PaywallM1Context, mapping_id: Uuid) -> Vec<Uuid> {
-        // The column is `UUID[] NOT NULL DEFAULT '{}'`; sqlx decodes a Postgres
-        // uuid[] straight to `Vec<Uuid>` via `PgRow::get` (same encoding path
-        // the infra repo uses). Using `query` + `row.get` mirrors the proven
-        // `provider_ids` read in `account_self_delete_scenarios.rs`.
         let row =
             sqlx::query("SELECT granted_role_ids FROM provider_entitlement_mappings WHERE id = $1")
                 .bind(mapping_id)
@@ -72,11 +43,8 @@ mod tests {
         row.get::<Vec<Uuid>, _>("granted_role_ids")
     }
 
-    /// Read the persisted fixed-grant points for a mapping from its owned
-    /// distribution rule. `provider_entitlement_mappings.points_per_period` was
-    /// removed by the distribution-rules refactor; the grant amount now lives on
-    /// `points_distribution_rules.points_amount`. Returns the first fixed rule's
-    /// amount (the migrated equivalent of the old single mapping-level value).
+    /// Reads the grant amount from the mapping's owned distribution rule
+    /// (points_per_period was removed by the distribution-rules refactor).
     async fn fetch_mapping_points(ctx: &PaywallM1Context, mapping_id: Uuid) -> Option<i32> {
         sqlx::query_scalar::<_, Option<i64>>(
             "SELECT points_amount FROM points_distribution_rules
@@ -90,9 +58,8 @@ mod tests {
         .map(|v| v as i32)
     }
 
-    /// PUT batch with a single update carrying `grantedRoleIds` = `granted`.
-    /// Returns `(status, body_json)`. `None` → field omitted entirely;
-    /// `Some(vec)` → serialized (clear when empty, set when non-empty).
+    /// PUT batch with grantedRoleIds = `granted`. None → field omitted
+    /// (= unchanged); Some(vec) → serialized (clear when empty).
     async fn put_batch_granted_role_ids(
         app: axum::Router,
         _realm_id: &str,
@@ -102,8 +69,6 @@ mod tests {
         mapping_id: Uuid,
         granted: Option<Vec<Uuid>>,
     ) -> (StatusCode, Value) {
-        // Build the per-row update object. `grantedRoleIds` is only added
-        // when `granted.is_some()` so that `None` ⟺ field absent ⟺ unchanged.
         let mut update = json!({
             "mappingId": mapping_id,
         });
@@ -134,9 +99,6 @@ mod tests {
         (status, json)
     }
 
-    /// PUT batch helper that lets a test also carry extra fields alongside
-    /// `grantedRoleIds`. Used by the "unchanged when omitted" test which
-    /// changes `pointsPerPeriod` while omitting `grantedRoleIds`.
     async fn put_batch_update(
         app: axum::Router,
         _realm_id: &str,
@@ -165,11 +127,8 @@ mod tests {
         (status, json)
     }
 
-    /// Insert a role row directly with a foreign `realm_id` so it is NOT a
-    /// member of `home_realm_id`. `roles.realm_id` has no FK constraint and
-    /// `validate_granted_role_ids` does a string comparison on `roles.realm_id`,
-    /// so a hand-inserted foreign role is a faithful cross-realm stand-in
-    /// (avoids bootstrapping a second realm + second admin session).
+    /// Inserts a foreign-realm role; roles.realm_id has no FK and validation is
+    /// a string compare, so a hand-inserted row is a faithful cross-realm stand-in.
     async fn insert_foreign_role(
         ctx: &PaywallM1Context,
         foreign_realm_id: &str,
@@ -191,13 +150,7 @@ mod tests {
         role_id
     }
 
-    // =========================================================================
-    // 1. PUT batch sets grantedRoleIds
-    // =========================================================================
-
-    /// User Story: US-PW-001 (configure role-grant dimension)
-    /// Covers: design §4.2.2 (PUT batch grantedRoleIds set), §5.2 (persisted),
-    ///         §6.1 M1
+    // US-PW-001 — PUT batch sets grantedRoleIds (persisted + surfaced).
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_batch_update_sets_granted_role_ids(ctx: &mut PaywallM1Context) {
@@ -240,7 +193,6 @@ mod tests {
 
         assert_eq!(status, StatusCode::CREATED);
 
-        // Response prices[0].grantedRoleIds — order-insensitive compare.
         let resp_ids = json["prices"][0]["grantedRoleIds"]
             .as_array()
             .expect("prices[0].grantedRoleIds must be an array");
@@ -253,19 +205,13 @@ mod tests {
         want.sort();
         assert_eq!(got, want);
 
-        // DB column assertion.
         let db_ids = fetch_mapping_granted_role_ids(ctx, mapping_id).await;
         let mut db_sorted = db_ids.clone();
         db_sorted.sort();
         assert_eq!(db_sorted, want);
     }
 
-    // =========================================================================
-    // 2. PUT batch clears grantedRoleIds (Some([]))
-    // =========================================================================
-
-    /// User Story: US-PW-001 (two dimensions can each be empty)
-    /// Covers: design §4.2.2 (Some([]) = clear), §5.2 three-state semantics
+    // US-PW-001 — Some([]) clears the column.
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_batch_update_clears_granted_role_ids(ctx: &mut PaywallM1Context) {
@@ -294,7 +240,6 @@ mod tests {
 
         let role_a = create_role(ctx, &realm_id, &token, "pw1-clear-role", "clear role").await;
 
-        // Seed a non-empty array first so the DB has something to clear.
         let (status, _json) = put_batch_granted_role_ids(
             app.clone(),
             &realm_id,
@@ -311,7 +256,6 @@ mod tests {
             vec![role_a]
         );
 
-        // Now clear with Some(vec![]).
         let (status, json) = put_batch_granted_role_ids(
             app.clone(),
             &realm_id,
@@ -325,14 +269,13 @@ mod tests {
 
         assert_eq!(status, StatusCode::CREATED);
 
-        // DB column now empty.
         assert!(
             fetch_mapping_granted_role_ids(ctx, mapping_id)
                 .await
                 .is_empty()
         );
 
-        // GET single must surface `[]` (not null — always present).
+        // GET single must surface [] (not null — always present).
         let resp = app
             .clone()
             .oneshot(auth_request(
@@ -352,7 +295,6 @@ mod tests {
             detail["grantedRoleIds"]
         );
         assert!(detail["grantedRoleIds"].as_array().unwrap().is_empty());
-        // The response prices[0] after the clear also reflects empty.
         assert!(
             json["prices"][0]["grantedRoleIds"]
                 .as_array()
@@ -363,12 +305,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // 3. PUT batch leaves grantedRoleIds unchanged when omitted
-    // =========================================================================
-
-    /// User Story: US-PW-001 (None = unchanged, orthogonal to other fields)
-    /// Covers: design §4.2.2 (None = unchanged), §5.2 three-state, §6.3 regression
+    // US-PW-001 — omitted field = unchanged (COALESCE semantics).
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_batch_update_leaves_granted_role_ids_unchanged_when_omitted(
@@ -399,7 +336,6 @@ mod tests {
 
         let role_a = create_role(ctx, &realm_id, &token, "pw1-omit-role", "omit role").await;
 
-        // Set grantedRoleIds = [role_a] first.
         let (status, _) = put_batch_granted_role_ids(
             app.clone(),
             &realm_id,
@@ -416,10 +352,6 @@ mod tests {
             vec![role_a]
         );
 
-        // Now PUT batch changing a DIFFERENT field (pointRules) and OMITTING
-        // grantedRoleIds. (`pointsPerPeriod` was removed; points config is now
-        // `pointRules`.) Carry the existing rule's id so the upsert UPDATES the
-        // seeded 100-amount rule rather than creating a second rule.
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -456,7 +388,6 @@ mod tests {
 
         assert_eq!(status, StatusCode::CREATED);
 
-        // grantedRoleIds STILL [role_a] — unchanged (COALESCE semantics).
         let db_ids = fetch_mapping_granted_role_ids(ctx, mapping_id).await;
         assert_eq!(db_ids, vec![role_a]);
 
@@ -466,12 +397,7 @@ mod tests {
         assert_eq!(json["prices"][0]["pointRules"][0]["pointsAmount"], 999);
     }
 
-    // =========================================================================
-    // 4. GET detail returns grantedRoleIds
-    // =========================================================================
-
-    /// User Story: US-PW-001 (GET returns grantedRoleIds)
-    /// Covers: design §4.2.2 (GET single response field), §6.1 M1
+    // US-PW-001 — GET detail returns the field.
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_get_mapping_detail_returns_granted_role_ids(ctx: &mut PaywallM1Context) {
@@ -551,12 +477,7 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    // =========================================================================
-    // 5. GET list returns grantedRoleIds
-    // =========================================================================
-
-    /// User Story: US-PW-001 (GET list returns grantedRoleIds)
-    /// Covers: design §4.2.2 (GET list response field), §6.1 M1
+    // US-PW-001 — GET list returns the field.
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_list_mappings_returns_granted_role_ids(ctx: &mut PaywallM1Context) {
@@ -564,7 +485,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "pw1-list@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Mapping A: grantedRoleIds = [role_a].
         let mapping_a = setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -583,7 +503,6 @@ mod tests {
             None,
         )
         .await;
-        // Mapping B: empty grantedRoleIds (left as default '{}').
         let mapping_b = setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -635,7 +554,6 @@ mod tests {
         let items = json["items"].as_array().expect("items must be an array");
         assert_eq!(items.len(), 2);
 
-        // Index by mapping id for stable assertions.
         let by_id: std::collections::HashMap<String, &Value> = items
             .iter()
             .map(|it| {
@@ -664,13 +582,7 @@ mod tests {
         assert!(b["grantedRoleIds"].as_array().unwrap().is_empty());
     }
 
-    // =========================================================================
-    // 6. PUT batch rejects cross-realm role id → 400 role_not_in_realm
-    // =========================================================================
-
-    /// User Story: US-PW-001 (realm-membership validation)
-    /// Covers: design §4.2.2 (400 role_not_in_realm), §5.2 (RoleNotInRealm),
-    ///         §6.1 M1, §6.3
+    // US-PW-001 — cross-realm role id → exact 400 role_not_in_realm, whole batch rolled back.
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_batch_update_rejects_cross_realm_role_id(ctx: &mut PaywallM1Context) {
@@ -698,9 +610,6 @@ mod tests {
         )
         .await;
 
-        // A role in a DIFFERENT realm (distinct realm_id string). `roles.realm_id`
-        // has no FK; `validate_granted_role_ids` does a string compare, so a
-        // hand-inserted foreign role is a faithful cross-realm stand-in.
         let foreign_realm_id = format!("realm_foreign_{}", Uuid::now_v7());
         let foreign_role = insert_foreign_role(ctx, &foreign_realm_id, &client_id).await;
 
@@ -715,15 +624,13 @@ mod tests {
         )
         .await;
 
-        // EXACT 400 BAD_REQUEST — no is_client_error() weakening.
+        // Exact 400 required — no is_client_error() weakening.
         assert_eq!(status, StatusCode::BAD_REQUEST);
 
-        // Structured body.
         assert_eq!(json["code"], "role_not_in_realm");
         assert_eq!(json["roleId"], foreign_role.to_string());
         assert_eq!(json["realmId"], realm_id);
 
-        // No partial write — the whole batch was rejected before persisting.
         assert!(
             fetch_mapping_granted_role_ids(ctx, mapping_id)
                 .await
@@ -732,12 +639,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // 7. PUT batch accepts empty grantedRoleIds on a fresh mapping (pure-points)
-    // =========================================================================
-
-    /// User Story: US-PW-001 (pure-points package round-trips; dimension not required)
-    /// Covers: design §1.3 (orthogonal: empty role + points = pure points), §6.1 M1
+    // US-PW-001 — empty roles + points = pure-points package.
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_batch_update_accepts_empty_granted_role_ids_on_fresh_mapping(
@@ -747,7 +649,6 @@ mod tests {
         let token = setup_billing_admin_session(ctx, "pw1-purepoints@test.com").await;
         let realm_id = ctx._realm_id.clone();
 
-        // Fresh mapping; granted_role_ids defaults to '{}' on the column.
         let mapping_id = setup_test_entitlement_mapping_full(
             ctx,
             &realm_id,
@@ -772,8 +673,6 @@ mod tests {
                 .is_empty()
         );
 
-        // PUT batch with grantedRoleIds: [] and a topup pointRules grant.
-        // (`pointsPerPeriod` was removed; points config is now `pointRules`.)
         let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -801,7 +700,6 @@ mod tests {
 
         assert_eq!(status, StatusCode::CREATED);
 
-        // DB: empty role grant, points persisted.
         assert!(
             fetch_mapping_granted_role_ids(ctx, mapping_id)
                 .await
@@ -810,12 +708,7 @@ mod tests {
         assert_eq!(fetch_mapping_points(ctx, mapping_id).await, Some(500));
     }
 
-    // =========================================================================
-    // 8. PUT batch with multiple roles grants all (UUID[] array column)
-    // =========================================================================
-
-    /// User Story: US-PW-001 (multi-role binding, one-to-many)
-    /// Covers: design §1.4 (multi role), §4.3.2 (UUID[]), §6.1 M1
+    // US-PW-001 — multiple roles persist in the UUID[] column.
     #[test_context(PaywallM1Context)]
     #[tokio::test]
     async fn test_batch_update_with_multiple_roles_grants_all(ctx: &mut PaywallM1Context) {
@@ -859,7 +752,6 @@ mod tests {
 
         assert_eq!(status, StatusCode::CREATED);
 
-        // DB column holds exactly 3 UUIDs (order-insensitive).
         let mut db_ids = fetch_mapping_granted_role_ids(ctx, mapping_id).await;
         let mut want = vec![role_a, role_b, role_c];
         db_ids.sort();
@@ -867,7 +759,6 @@ mod tests {
         assert_eq!(db_ids, want);
         assert_eq!(db_ids.len(), 3);
 
-        // Response also surfaces 3.
         let resp_count = json["prices"][0]["grantedRoleIds"]
             .as_array()
             .map(|a| a.len())

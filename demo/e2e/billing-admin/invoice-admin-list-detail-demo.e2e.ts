@@ -1,18 +1,4 @@
-/**
- * Invoice Admin List & Detail Demo Tests
- *
- * User Stories:
- * - US-IV-003: View invoice list with filters (status, source, date range)
- * - US-IV-004: View invoice detail with line items, amounts, and status history
- * - Status-dependent action menu visibility
- *
- * User Stories: docs/user-stories/billing/invoice.md
- *
- * UnifiedLogger Usage:
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- * - Logger is automatically initialized and finalized by fixture
- * - Logs are saved to demo/test-results/console-logs/
- */
+// US-IV-003 / US-IV-004
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN } from '../helpers/auth'
@@ -26,10 +12,6 @@ import {
   verifyInvoiceInTable,
 } from './helpers/invoice-helpers'
 
-/**
- * Compute a future due date string (ISO format YYYY-MM-DD).
- * Returns a date 30 days from now.
- */
 function futureDueDate(): string {
   const d = new Date()
   d.setDate(d.getDate() + 30)
@@ -37,7 +19,6 @@ function futureDueDate(): string {
 }
 
 test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
-  // Verify test environment before each test
   test.beforeEach(async ({ page }) => {
     await verifyTestEnvironment(page, {
       requiredRealms: [DEMO_ADMIN.realmId],
@@ -45,17 +26,12 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
     })
   })
 
-  // Single test.afterEach for cleanup
   test.afterEach(async ({ page, testStartTime }) => {
     await cleanupTestData(page, DEMO_ADMIN.realmId, {
       keepUsers: [DEMO_ADMIN.email],
       timestamp: testStartTime,
     })
   })
-
-  // ============================================================================
-  // User Story US-IV-003: View Invoice List
-  // ============================================================================
 
   test.describe('US-IV-003: View Invoice List', () => {
     test('should display invoice list with table columns and pagination', async ({
@@ -74,7 +50,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
 
       await test.step('And: invoices exist in the system', async () => {
         await navigateToInvoiceAdminPage(page, DEMO_ADMIN.realmId)
-        // Create two invoices to ensure the list has data
         await createInvoice(page, DEMO_ADMIN.realmId, {
           accountId: userId,
           billingName,
@@ -92,17 +67,13 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       })
 
       await test.step('Then: invoice list page displays expected elements', async () => {
-        // Verify page heading
         await expect(page.getByTestId('invoice-heading')).toBeVisible()
         await expect(page.getByTestId('invoice-heading')).toHaveText('Invoices')
 
-        // Verify filter bar is present
         await expect(page.getByTestId('invoice-filter-bar')).toBeVisible()
 
-        // Verify table is present
         await expect(page.getByTestId('invoice-table')).toBeVisible()
 
-        // Verify the complete business column set and order.
         const tableHeaders = page.getByTestId('invoice-table').locator('th')
         await expect(tableHeaders).toHaveText([
           '#',
@@ -118,19 +89,16 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
           'Actions',
         ])
 
-        // Verify filter controls
         await expect(page.getByTestId('invoice-status-filter')).toBeVisible()
         await expect(page.getByTestId('invoice-source-filter')).toBeVisible()
         await expect(page.getByTestId('invoice-date-from-filter')).toBeVisible()
         await expect(page.getByTestId('invoice-date-to-filter')).toBeVisible()
         await expect(page.getByTestId('invoice-search-input')).toBeVisible()
 
-        // Verify create button
         await expect(page.getByTestId('create-invoice-button')).toBeVisible()
       })
 
       await test.step('And: pagination shows total results when invoices exist', async () => {
-        // With at least 2 invoices created, pagination summary should be visible
         await expect(page.getByTestId('invoice-pagination')).toBeVisible()
       })
 
@@ -180,7 +148,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       await test.step('When: filter by status "draft"', async () => {
         await page.getByTestId('invoice-status-filter').click()
         await page.getByRole('option', { name: 'Draft' }).click()
-        // Technical delay: wait for React Query to refetch with filter
         await page.waitForLoadState('networkidle')
         await page.waitForTimeout(300)
       })
@@ -258,7 +225,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         const today = new Date().toISOString().slice(0, 10)
         await page.getByTestId('invoice-date-from-filter').fill(today)
         await page.waitForLoadState('networkidle')
-        // Technical delay: wait for React Query to refetch with filter
         await page.waitForTimeout(300)
       })
 
@@ -269,7 +235,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       await test.step('When: set date-to filter to a past date (2020-01-01)', async () => {
         await page.getByTestId('invoice-date-to-filter').fill('2020-01-01')
         await page.waitForLoadState('networkidle')
-        // Technical delay: wait for React Query to refetch with filter
         await page.waitForTimeout(300)
       })
 
@@ -283,7 +248,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         await page.getByTestId('invoice-date-from-filter').fill('')
         await page.getByTestId('invoice-date-to-filter').fill('')
         await page.waitForLoadState('networkidle')
-        // Technical delay: wait for React Query to refetch without filter
         await page.waitForTimeout(300)
       })
 
@@ -325,7 +289,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         await page.getByTestId('invoice-source-filter').click()
         await page.getByRole('option', { name: 'Manual' }).click()
         await page.waitForLoadState('networkidle')
-        // Technical delay: wait for React Query to refetch with filter
         await page.waitForTimeout(300)
       })
 
@@ -337,7 +300,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         await page.getByTestId('invoice-source-filter').click()
         await page.getByRole('option', { name: 'Application' }).click()
         await page.waitForLoadState('networkidle')
-        // Technical delay: wait for React Query to refetch with filter
         await page.waitForTimeout(300)
       })
 
@@ -350,10 +312,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       await demoLogger.testCode.log('Source filter verified')
     })
   })
-
-  // ============================================================================
-  // User Story US-IV-004: View Invoice Detail
-  // ============================================================================
 
   test.describe('US-IV-004: View Invoice Detail', () => {
     test('should display invoice detail dialog with all sections', async ({
@@ -392,11 +350,9 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         const row = page.locator('tr').filter({ hasText: invoiceNumber }).first()
         await expect(row).toBeVisible({ timeout: 5000 })
 
-        // Open the actions dropdown menu
         const menuButton = row.getByRole('button', { name: 'Open menu' })
         await menuButton.click()
 
-        // Click View menu item
         const viewItems = page.getByRole('menuitem', { name: 'View' })
         await viewItems.first().click()
       })
@@ -423,13 +379,11 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
 
       await test.step('And: line items section is displayed with item details', async () => {
         await expect(page.getByTestId('invoice-line-items-section')).toBeVisible()
-        // Verify line item table headers
         const lineItemSection = page.getByTestId('invoice-line-items-section')
         await expect(lineItemSection.getByText('Name')).toBeVisible()
         await expect(lineItemSection.getByText('Qty')).toBeVisible()
         await expect(lineItemSection.getByText('Unit Price')).toBeVisible()
         await expect(lineItemSection.getByText('Subtotal')).toBeVisible()
-        // Verify the line item data
         await expect(lineItemSection.getByText('Detail Item')).toBeVisible()
       })
 
@@ -448,7 +402,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
 
       await test.step('And: status history section is displayed', async () => {
         await expect(page.getByTestId('invoice-status-history')).toBeVisible()
-        // History should show at least "Created" and "Issued" events
         await expect(page.getByTestId('invoice-status-history').getByText('Created')).toBeVisible()
         await expect(page.getByTestId('invoice-status-history').getByText('Issued', { exact: true })).toBeVisible()
       })
@@ -458,7 +411,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       })
 
       await test.step('Cleanup: close the detail dialog', async () => {
-        // Close the dialog by pressing Escape
         await page.keyboard.press('Escape')
         await expect(page.getByTestId('invoice-detail-dialog')).toBeHidden({ timeout: 5000 })
       })
@@ -515,7 +467,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
 
       await test.step('And: each history event shows actor type and timestamp', async () => {
         const historySection = page.getByTestId('invoice-status-history')
-        // Timestamps contain 4-digit years (e.g. "May 12, 2026, 9:36 AM")
         const eventTimestamps = historySection.getByText(/\d{4}/)
         await expect(eventTimestamps.first()).toBeVisible()
       })
@@ -528,10 +479,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       await demoLogger.testCode.log('Status change history verified')
     })
   })
-
-  // ============================================================================
-  // Status-Dependent Action Menu Visibility
-  // ============================================================================
 
   test.describe('Status-Dependent Actions', () => {
     test('should show correct actions for each invoice status', async ({
@@ -557,7 +504,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
       })
 
       await test.step('And: invoices in all four statuses exist', async () => {
-        // Create a draft invoice
         draftInvoiceId = await createInvoice(page, DEMO_ADMIN.realmId, {
           accountId: userId,
           billingName: billingNameDraft,
@@ -567,7 +513,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         })
         await verifyInvoiceInTable(page, draftInvoiceId, 'draft')
 
-        // Create and issue an invoice
         issuedInvoiceId = await createInvoice(page, DEMO_ADMIN.realmId, {
           accountId: userId,
           billingName: billingNameIssued,
@@ -579,7 +524,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         await issueInvoice(page, issuedInvoiceId)
         await verifyInvoiceInTable(page, issuedInvoiceId, 'issued')
 
-        // Create, issue, and mark as paid
         paidInvoiceId = await createInvoice(page, DEMO_ADMIN.realmId, {
           accountId: userId,
           billingName: billingNamePaid,
@@ -592,7 +536,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
         await markPaidInvoice(page, paidInvoiceId)
         await verifyInvoiceInTable(page, paidInvoiceId, 'paid')
 
-        // Create and void
         voidInvoiceId = await createInvoice(page, DEMO_ADMIN.realmId, {
           accountId: userId,
           billingName: billingNameVoid,
@@ -653,18 +596,6 @@ test.describe('[Billing Admin] Invoice Admin List & Detail Demo Tests', () => {
   })
 })
 
-// ============================================================================
-// Helper: Verify action menu items for an invoice
-// ============================================================================
-
-/**
- * Opens the actions dropdown for a specific invoice row (identified by billingName)
- * and verifies which menu items are visible or hidden.
- *
- * @param page Playwright Page
- * @param billingName Text to identify the invoice row
- * @param expectedActions Array of { label, expected } pairs
- */
 async function verifyActionsForInvoice(
   page: import('@playwright/test').Page,
   billingName: string,
@@ -673,11 +604,9 @@ async function verifyActionsForInvoice(
   const row = page.locator('tr').filter({ hasText: billingName }).first()
   await expect(row).toBeVisible({ timeout: 5000 })
 
-  // Open the actions menu
   const menuButton = row.getByRole('button', { name: 'Open menu' })
   await menuButton.click()
 
-  // Wait for the dropdown to appear
   const menuContent = page.locator('[role="menu"]')
   await expect(menuContent).toBeVisible({ timeout: 3000 })
 
@@ -692,7 +621,6 @@ async function verifyActionsForInvoice(
     }
   }
 
-  // Close the menu by pressing Escape
   await page.keyboard.press('Escape')
   await expect(menuContent).toBeHidden({ timeout: 3000 })
 }

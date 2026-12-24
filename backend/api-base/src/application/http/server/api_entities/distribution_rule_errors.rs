@@ -1,7 +1,5 @@
-//! Shared mapping from domain distribution-rule validation errors to the API
-//! error shape (error code, form field, HTTP status). Every rule-editing
-//! surface (api-billing entitlement mappings, api-points registration rules)
-//! must return the same code/field/status for the same domain error, so a new
+//! Shared mapping from domain distribution-rule validation errors to the API error shape. Every
+//! rule-editing surface must return the same code/field/status for the same domain error, so a new
 //! `DistributionRuleError` variant only needs wiring here.
 
 use axum::http::StatusCode;
@@ -10,8 +8,6 @@ use uuid::Uuid;
 use super::{ApiError, DistributionRuleErrorResponse};
 use herald_core::domain::points::DistributionRuleError;
 
-/// Map a domain [`DistributionRuleError`] to the API error returned by
-/// rule-validation failures, tagging it with the offending rule when known.
 pub fn distribution_rule_validation_error(
     error: DistributionRuleError,
     rule_id: Option<Uuid>,

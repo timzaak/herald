@@ -22,11 +22,6 @@ interface TransactionHistoryTableProps {
   filters: TransactionFilters
   admin?: boolean
   clientApps?: Array<{ id: string; name: string }>
-  /**
-   * Credit Bucket lookup source for the Bucket column. When
-   * provided the column renders; rows whose `bucketId` has no entry fall back
-   * to the first 8 chars of `bucketId` (mirrors the client-app fallback).
-   */
   buckets?: Array<{ id: string; name: string }>
 }
 
@@ -40,13 +35,11 @@ export function TransactionHistoryTable({
 }: TransactionHistoryTableProps) {
   const hasActiveFilters = useActiveFilters(filters)
 
-  // Memoized client app map for O(1) lookup
   const clientAppsMap = useMemo(
     () => new Map(clientApps?.map((app) => [app.id, app])),
     [clientApps]
   )
 
-  // Memoized bucket map for O(1) lookup by id.
   const bucketsMap = useMemo(
     () => new Map(buckets?.map((bucket) => [bucket.id, bucket])),
     [buckets]
@@ -72,7 +65,7 @@ export function TransactionHistoryTable({
         accessorKey: 'transactionType',
         header: m['points.transaction_col_type'](),
         cell: ({ row }) => {
-          // Since API uses 'type' field, we need to determine from amount sign
+          // API has no transaction type field; direction inferred from amount sign.
           const amount = row.getValue('amount') as number
           const type = amount >= 0 ? 'recharge' : 'consume'
           return (
@@ -107,9 +100,6 @@ export function TransactionHistoryTable({
           )
         },
       },
-      // Bucket dimension. Column renders whenever the caller
-      // supplies a bucket lookup; rows without a resolvable bucket fall back
-      // to the first 8 chars of `bucketId`, matching the client-app fallback.
       ...(buckets
         ? [
             {
@@ -118,10 +108,8 @@ export function TransactionHistoryTable({
               header: m['points.transaction_bucket_column'](),
               meta: { hiddenOnMobile: true },
               cell: ({ row }: { row: { original: PointsTransactionResponse; index: number } }) => {
-                // Read bucketId from `row.original` rather than `row.getValue('bucketId')`:
-                // this column sets an explicit `id: 'bucket'`, which overrides the
-                // accessor-derived id in TanStack Table v8, so `getValue('bucketId')`
-                // resolves to no column and logs "Column with id 'bucketId' does not exist".
+                // Read bucketId from row.original: the explicit id 'bucket' overrides the
+                // accessor-derived id in TanStack Table v8, so getValue('bucketId') finds no column.
                 const bucketId = row.original.bucketId
                 const bucket = bucketId ? bucketsMap.get(bucketId) : undefined
                 const label = bucket ? bucket.name : bucketId ? String(bucketId).slice(0, 8) : '-'

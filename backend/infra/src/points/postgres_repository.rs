@@ -1,5 +1,3 @@
-// PostgreSQL implementation of Points Repository
-
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -9,6 +7,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 use uuid::Uuid;
 
+use crate::points::{
+    points_consumption_allocation_from_model, points_credit_ledger_from_model,
+    points_credit_ledger_to_active_model, points_revocation_record_from_model,
+    points_revocation_record_to_active_model,
+};
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::points::{
     DistributionEvent, DistributionGrantResult, DistributionPolicy, DistributionRuleOwner,
@@ -34,21 +37,12 @@ use herald_domain::points::{
     },
     service::{MixedConsumePlan, plan_mixed_consume},
 };
-// Import mapping functions for ORM conversions
-use crate::points::{
-    points_consumption_allocation_from_model, points_credit_ledger_from_model,
-    points_credit_ledger_to_active_model, points_revocation_record_from_model,
-    points_revocation_record_to_active_model,
-};
 use herald_entity::{
     account, points_consumption_allocation, points_credit_ledger, points_grant_schedule,
     points_transaction, points_wallet,
 };
 
-/// Custom struct for SQLx query results from points_wallets table
-/// Implements FromRow to work with sqlx::query_as
-/// The 5 per-type balance fields and
-/// `total_balance` are gone; only the 4 lifetime analytics columns remain.
+/// Only the 4 lifetime analytics columns remain (balance columns dropped).
 #[derive(Debug, FromRow)]
 struct PointsWalletRow {
     pub id: Uuid,
@@ -64,8 +58,6 @@ struct PointsWalletRow {
     pub updated_at: sea_orm::prelude::DateTimeWithTimeZone,
 }
 
-/// Custom struct for SQLx query results from points_transactions table
-/// Implements FromRow to work with sqlx::query_as
 #[allow(dead_code)]
 #[derive(Debug, FromRow)]
 struct PointsTransactionRow {
@@ -85,17 +77,10 @@ struct PointsTransactionRow {
     pub subscription_id: Option<Uuid>,
     pub external_ref_id: Option<String>,
     pub correlation_id: Option<String>,
-    /// Sourced via LEFT JOIN to `points_credit_ledger.effective_at` for
-    /// grant-type transactions. `None`
-    /// for consume/refund/revoke/expiration or when the ledger row's
-    /// `effective_at` is NULL (immediately available). The domain
-    /// `PointsTransaction.effective_at` is populated from this column.
-    /// `#[sqlx(default)]` so `SELECT * FROM points_transactions` (which cannot
-    /// see the JOIN column) still deserializes — the value defaults to `None`
-    /// when absent, which is the correct semantics for the write-side replay
-    /// paths (`replay_consume_by_primary`, refund idempotency check) that do
-    /// not need effective_at. Only the admin/audit `find_transactions` read
-    /// path supplies the column via an explicit LEFT JOIN.
+    /// LEFT-JOINed from `points_credit_ledger.effective_at` (grant rows only).
+    /// `#[sqlx(default)]`: `SELECT * FROM points_transactions` cannot see the
+    /// JOIN column and must still deserialize (None is correct for the write-side
+    /// replay paths that don't need effective_at).
     #[sqlx(default)]
     pub effective_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
     #[sqlx(default)]
@@ -121,15 +106,10 @@ struct PointsCreditLedgerRow {
     pub revoked_amount: i64,
     pub remaining_amount: i64,
     pub expires_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
-    /// Expected effective time. NULL ⟺ immediately
-    /// available; non-null ⟺ gated by the `(effective_at IS NULL OR
-    /// effective_at <= NOW())` predicate in consumption selection and derived
-    /// balance.
+    /// NULL ⟺ immediately available; non-null ⟺ gated by the derived-balance predicate.
     pub effective_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
     pub status: String,
-    /// Distribution attribution. `#[sqlx(default)]` so legacy `SELECT`
-    /// projections that predate the columns still deserialize to NULL rather
-    /// than erroring (the write paths populate them).
+    /// `#[sqlx(default)]`: legacy SELECT projections predate the columns.
     #[sqlx(default)]
     pub distribution_event_id: Option<Uuid>,
     #[sqlx(default)]
@@ -138,16 +118,11 @@ struct PointsCreditLedgerRow {
     pub updated_at: sea_orm::prelude::DateTimeWithTimeZone,
 }
 
-/// Row captured during pre-grant reclaim (BE-TR production fix). `yanked` is
-/// the row's pre-update `remaining_amount` — the unused portion this reclaim
-/// moves into `revoked_amount`. `points_credit_ledger.remaining_amount` is a
-/// GENERATED column (`granted_amount - used_amount - revoked_amount`), so it
-/// regenerates to 0 the instant `revoked_amount` increases; reading it back
-/// from `RETURNING *` would yield 0 and the shortfall record would be written
-/// with `revoked_amount = 0`, violating
-/// `points_revocation_records.revoked_amount > 0`. The reclaim UPDATE uses a
-/// CTE that locks + captures the pre-update value so the debt record carries
-/// the real yanked portion.
+/// `yanked` is the pre-update `remaining_amount`. The column is GENERATED
+/// (`granted - used - revoked`) and regenerates to 0 the instant `revoked_amount`
+/// rises, so a `RETURNING *` read-back would yield 0 and violate
+/// `points_revocation_records.revoked_amount > 0` — the CTE captures the
+/// pre-update value.
 #[derive(Debug, FromRow)]
 struct ReclaimTargetRow {
     id: Uuid,
@@ -158,9 +133,6 @@ struct ReclaimTargetRow {
     yanked: i64,
 }
 
-/// `points_quota_entitlements` sqlx row. Mirrors `PointsCreditLedgerRow`'s
-/// style: timestamps as `DateTimeWithTimeZone`, enums as raw strings parsed
-/// in the domain converter, and `quota_windows` read as a raw JSON value
 #[derive(Debug, FromRow)]
 struct PointsQuotaEntitlementRow {
     pub id: Uuid,
@@ -183,14 +155,9 @@ struct PointsQuotaEntitlementRow {
     pub updated_at: sea_orm::prelude::DateTimeWithTimeZone,
 }
 
-/// JSONB serde boundary for `quota_windows`. The DB column is
-/// `[{windowSeconds, limit, key}]` (camelCase); the domain `QuotaWindow` is
-/// snake_case Rust. This struct isolates the rename at the infra boundary so
-/// the domain entity stays as defined (no DB-driven serde attrs on
-/// the entity). Mirrors how `client/mod.rs` round-trips `redirect_uris`.
-/// `pub(crate)` so the billing infra repository can reuse the same boundary for
-/// `provider_entitlement_mappings.quota_windows` instead of forking a
-/// second camelCase↔snake_case mapping.
+/// JSONB serde boundary for `quota_windows`: DB camelCase
+/// `[{windowSeconds, limit, key}]` ↔ domain snake_case. `pub(crate)` — reused
+/// by the billing repository for `provider_entitlement_mappings.quota_windows`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct QuotaWindowDbJson {
     #[serde(rename = "windowSeconds")]
@@ -199,12 +166,7 @@ pub(crate) struct QuotaWindowDbJson {
     pub(crate) key: String,
 }
 
-/// Parse a raw JSONB value into the domain `Vec<QuotaWindow>`. `None` /
-/// `Null` ⟹ empty vec (the column is nullable; empty means "no window-model
-/// grant"). Shares the `QuotaWindowDbJson` serde boundary
-/// with the `points_quota_entitlements.quota_windows` path.
-/// `pub(crate)` so the billing infra repository reuses it for
-/// `provider_entitlement_mappings.quota_windows`.
+/// `None`/`Null` ⟹ empty vec; shared `QuotaWindowDbJson` boundary.
 pub(crate) fn parse_quota_windows_value(
     raw: Option<serde_json::Value>,
 ) -> Result<Vec<QuotaWindow>, CoreError> {
@@ -226,12 +188,7 @@ pub(crate) fn parse_quota_windows_value(
     }
 }
 
-/// Serialize a `Vec<QuotaWindow>` into the JSONB column shape
-/// Returns `None` for an empty slice so
-/// the stored value stays SQL `NULL` (consistent with the read-path
-/// `parse_quota_windows_value` treating `None`/`Null` as "no window grant").
-/// `pub(crate)` so the billing infra repository reuses it for
-/// `provider_entitlement_mappings.quota_windows`.
+/// `None` for an empty slice so the stored value stays SQL NULL.
 pub(crate) fn serialize_quota_windows_value(
     windows: &[QuotaWindow],
 ) -> Result<Option<serde_json::Value>, CoreError> {
@@ -251,9 +208,6 @@ pub(crate) fn serialize_quota_windows_value(
     })
 }
 
-/// Pure output of [`PostgresPointsRepository::plan_consume_allocation`].
-/// Describes how a consume request splits across the locked ledgers, independent
-/// of wallet/transaction writes so it can be unit-tested without Postgres.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConsumePlan {
     allocations: Vec<PlannedAllocation>,
@@ -262,44 +216,26 @@ struct ConsumePlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlannedAllocation {
-    /// Index into the ledgers slice passed to `plan_consume_allocation`.
     ledger_index: usize,
     amount: i64,
 }
 
-/// Pure split of a single bucket's `window_part` across the two window
-/// credit_types, per the priority:
-///
-/// - `subscription_credit` is consumed first (`sub_part`),
-/// - `free_periodic_credit` makes up the remainder (`free_part`).
-///
-/// Inputs are the per-credit_type window spendables (each = `min over active
-/// windows of (limit − used)`). Output is the per-type consume amounts plus the
-/// residual `window_remainder` that could not be covered by this bucket's
-/// windows and must overflow to the next bucket (or to the pool side, which is
-/// already accounted for via the wholesale `pool_avail`).
-///
-/// This is deliberately free of DB / wallet concerns so the priority ordering,
-/// the `sub_part ≤ subscription_spendable` / `free_part ≤ free_spendable`
-/// overspend invariants and the exact `sub_part + free_part ≤ window_part`
-/// accounting can be unit-tested without Postgres (mirrors
+/// Priority: `subscription_credit` first, `free_periodic_credit` makes up the
+/// remainder; uncovered residue overflows to the next bucket / pool. DB-free by
+/// design so the overspend invariants are unit-testable (mirrors
 /// `plan_consume_allocation`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WindowCreditSplit {
     sub_part: i64,
     free_part: i64,
-    /// Part of `window_part` this bucket's windows could not absorb
-    /// (`window_part - sub_part - free_part`); overflowed to the next bucket.
     window_remainder: i64,
 }
 
-/// PostgreSQL implementation of PointsRepository
 pub struct PostgresPointsRepository {
     db: Arc<DatabaseConnection>,
     pool: PgPool,
 }
 
-/// Unique constraint names in the database
 mod constraints {
     pub const UK_POINTS_WALLETS_USER_ID: &str = "uk_points_wallets_user_id";
 }
@@ -312,15 +248,12 @@ impl PostgresPointsRepository {
         original_payment_amount: i64,
     ) -> Result<i64, CoreError> {
         if original_payment_amount <= 0 {
-            // Proration needs a payment to pro-rate against; anything else is
-            // corrupted refund data and must abort the refund, not guess.
+            // No payment to pro-rate against = corrupted refund data; abort, don't guess.
             return Err(CoreError::InternalServerError(format!(
                 "refund proration called with non-positive payment amount {original_payment_amount}"
             )));
         }
-        // i128 headroom: the product of two i64 values needs at most 126 bits
-        // and the divisor is guarded positive above, so every op below is
-        // exact for all representable inputs.
+        // i128 headroom keeps every op exact for all i64 inputs.
         let divisor = i128::from(original_payment_amount);
         let scaled = i128::from(granted_amount)
             .saturating_mul(i128::from(refund_amount))
@@ -337,9 +270,7 @@ impl PostgresPointsRepository {
         Self { db, pool }
     }
 
-    /// Convert database model to domain PointsWallet
     fn model_to_points_wallet(model: points_wallet::Model) -> Result<PointsWallet, CoreError> {
-        // Balance columns gone; analytics only.
         Ok(PointsWallet {
             id: model.id,
             user_id: model.user_id,
@@ -355,7 +286,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Convert PointsWalletRow to domain PointsWallet
     fn row_to_points_wallet(row: PointsWalletRow) -> Result<PointsWallet, CoreError> {
         use herald_domain::points::entities::WalletStatus;
 
@@ -377,7 +307,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Convert domain PointsWallet to database active model
     fn points_wallet_to_active_model(account: PointsWallet) -> points_wallet::ActiveModel {
         points_wallet::ActiveModel {
             id: Set(account.id),
@@ -400,7 +329,6 @@ impl PostgresPointsRepository {
         }
     }
 
-    /// Convert database model to domain PointsTransaction
     fn model_to_points_transaction(
         model: points_transaction::Model,
     ) -> Result<PointsTransaction, CoreError> {
@@ -428,12 +356,8 @@ impl PostgresPointsRepository {
             subscription_id: model.subscription_id,
             external_ref_id: model.external_ref_id,
             correlation_id: model.correlation_id,
-            // SeaORM `points_transaction::Model` has no `effective_at` column
-            // (the value lives on `points_credit_ledger`); callers needing it
-            // must use the raw-SQL path (`points_transaction_row_to_domain`)
-            // which JOINs the ledger. None here is correct for SeaORM-sourced
-            // reads (e.g. `find_transaction_by_id`); the admin/audit
-            // `list_transactions` path uses the JOIN-aware raw SQL.
+            // SeaORM model has no `effective_at` (lives on the ledger); use the
+            // raw-SQL JOIN path when it is needed.
             effective_at: None,
             created_at: chrono::DateTime::from(model.created_at),
             distribution_event_id: model.distribution_event_id,
@@ -441,7 +365,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Convert SQLx query result row to domain PointsTransaction
     fn points_transaction_row_to_domain(
         row: PointsTransactionRow,
     ) -> Result<PointsTransaction, CoreError> {
@@ -469,9 +392,6 @@ impl PostgresPointsRepository {
             subscription_id: row.subscription_id,
             external_ref_id: row.external_ref_id,
             correlation_id: row.correlation_id.clone(),
-            // Part B: sourced via LEFT JOIN to
-            // `points_credit_ledger.effective_at` in the raw-SQL queries that
-            // populate this row (see `find_transactions`, refund replay).
             effective_at: row.effective_at.map(chrono::DateTime::from),
             created_at: chrono::DateTime::from(row.created_at),
             distribution_event_id: row.distribution_event_id,
@@ -479,7 +399,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Convert domain PointsTransaction to database active model
     fn points_transaction_to_active_model(
         transaction: PointsTransaction,
     ) -> points_transaction::ActiveModel {
@@ -542,7 +461,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Apply transaction filters to a query (shared by find_transactions and count_transactions)
     fn apply_transaction_filters(
         mut query: sea_orm::Select<points_transaction::Entity>,
         filters: &TransactionFilters,
@@ -657,9 +575,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Convert `points_quota_entitlements` sqlx row to the domain entity.
-    /// The camelCase ↔ snake_case JSONB mapping for `quota_windows` is done
-    /// here at the infra boundary.
     fn row_to_points_quota_entitlement(
         row: PointsQuotaEntitlementRow,
     ) -> Result<PointsQuotaEntitlement, CoreError> {
@@ -693,8 +608,6 @@ impl PostgresPointsRepository {
         })
     }
 
-    /// Find a wallet for a specific (user, bucket) pair, locking the row for update
-    /// (single-wallet cleanup).
     async fn find_wallet_by_user_bucket_for_update(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -724,9 +637,7 @@ impl PostgresPointsRepository {
         user_id: Uuid,
         bucket_id: Uuid,
     ) -> Result<PointsWallet, CoreError> {
-        // Use ON CONFLICT to handle concurrent wallet creation:
-        // two concurrent requests for the same (user, bucket) may both see no wallet,
-        // then both try to INSERT. ON CONFLICT returns the existing row instead.
+        // ON CONFLICT: concurrent creation of the same (user, bucket) wallet.
         let row = sqlx::query_as::<_, PointsWalletRow>(
             r#"
             INSERT INTO points_wallets (
@@ -748,7 +659,6 @@ impl PostgresPointsRepository {
         .await
         .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // If ON CONFLICT DO NOTHING suppressed the INSERT, fetch the existing wallet
         let row = match row {
             Some(r) => r,
             None => sqlx::query_as::<_, PointsWalletRow>(
@@ -790,9 +700,6 @@ impl PostgresPointsRepository {
         }
     }
 
-    /// Ensure a wallet exists for the (user, bucket) pair within a transaction.
-    /// All write paths operate on an explicit bucket; there is no
-    /// single-wallet fallback.
     async fn ensure_wallet_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -811,8 +718,7 @@ impl PostgresPointsRepository {
         user_id: Uuid,
         bucket_ids: &[Uuid],
     ) -> Result<Vec<PointsCreditLedger>, CoreError> {
-        // Empty covered set is a caller bug; resolved higher up as
-        // NoCoveredPointsPool. Guard against accidental full-table lock.
+        // Empty covered set is a caller bug; guard against a full-table lock.
         if bucket_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -842,14 +748,8 @@ impl PostgresPointsRepository {
             .collect()
     }
 
-    /// Pure allocation plan for a multi-pool consume.
-    /// Inputs: the already-locked active ledgers in `expires_at ASC NULLS LAST,
-    /// created_at ASC` order, and the requested `amount`. Output is a sequence of
-    /// `(ledger_index, allocated_amount)` covering the request greedily in expiry
-    /// order, plus a `fully_covers` flag.
-    /// This is deliberately free of DB / wallet concerns so the cross-pool split,
-    /// permanent-pool-last ordering, partial-coverage rejection and exact-amount
-    /// boundary can be unit-tested without Postgres (testing requirement).
+    /// Greedy allocation in expiry order over already-locked ledgers; DB-free
+    /// by design so the ordering / coverage invariants are unit-testable.
     fn plan_consume_allocation(ledgers: &[PointsCreditLedger], amount: i64) -> ConsumePlan {
         let mut allocations: Vec<PlannedAllocation> = Vec::new();
         let mut remaining = amount;
@@ -865,8 +765,6 @@ impl PostgresPointsRepository {
                 ledger_index: index,
                 amount: take,
             });
-            // take = min(positive, remaining) <= remaining on every iteration,
-            // so the subtraction cannot underflow; saturating pins that proof.
             remaining = remaining.saturating_sub(take);
         }
         let fully_covers = remaining <= 0;
@@ -876,12 +774,9 @@ impl PostgresPointsRepository {
         }
     }
 
-    /// Resolve the covered Bucket set for a client app.
-    /// Explicit `credit_bucket_client_apps` rows — no default-bucket merging,
-    /// and NO `enabled` filter: disabling a bucket hides it from the catalog
-    /// and blocks new grants (grant-side guard), but balances already held in
-    /// it stay spendable (credit-bucket PRD §4.2). Sorted ascending
-    /// for deterministic lock ordering downstream.
+    /// Explicit coverage rows, NO `enabled` filter: disabling a bucket hides it
+    /// from the catalog but held balances stay spendable (credit-bucket PRD §4.2).
+    /// Sorted ascending for deterministic lock ordering.
     async fn find_covered_bucket_ids_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -905,20 +800,13 @@ impl PostgresPointsRepository {
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
-    /// Idempotency replay. Given the primary
-    /// transaction_id stored on `idempotency_keys`, reassemble the original
-    /// consume result set. Multi-pool rows share a `correlation_id` → fetch all
-    /// sibling transactions ordered by bucket_id. Legacy single-pool rows have
-    /// NULL `correlation_id` → return just the primary transaction.
-    /// Allocations are NOT re-fetched here; this fn returns the original
-    /// transaction rows so the caller can hand them back verbatim without
-    /// re-deducting.
+    /// Reassembles the original consume result set: multi-pool rows share a
+    /// `correlation_id`; legacy rows replay by the primary transaction alone.
     async fn replay_consume_by_primary(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
         primary_txn_id: Uuid,
     ) -> Result<Vec<PointsTransaction>, CoreError> {
-        // Read the primary transaction to discover its correlation_id.
         let primary_row = sqlx::query_as::<_, PointsTransactionRow>(
             r#"
             SELECT * FROM points_transactions
@@ -935,7 +823,6 @@ impl PostgresPointsRepository {
         let primary = Self::points_transaction_row_to_domain(primary_row)?;
 
         match &primary.correlation_id {
-            // Legacy single-pool consume row (pre multi-pool) → return as-is.
             None => Ok(vec![primary]),
             Some(correlation_id) => {
                 let rows = sqlx::query_as::<_, PointsTransactionRow>(
@@ -1017,19 +904,10 @@ impl PostgresPointsRepository {
             .collect()
     }
 
-    /// SINGLE writer of the `points_wallets` lifetime analytics columns.
-    /// The 5 per-type balance columns and
-    /// `total_balance` were physically dropped; available balance is now a
-    /// derived SUM over `points_credit_ledger`. This fn only advances the 4
-    /// monotonic analytics columns (`total_recharged` / `total_consumed` /
-    /// `total_topup_granted` / `total_subscription_granted`) inside the same
-    /// transaction as the ledger mutation, so analytics stay drift-free.
-    /// MUST be the only writer of these columns — any future direct ledger
-    /// write that bypasses this fn re-introduces analytics drift.
-    /// Returns the post-delta row. Callers that need the post-mutation
-    /// available balance for `balance_after` on a `points_transactions` row
-    /// must call `compute_available_balance_in_tx` (same predicate as the
-    /// derived balance) — this fn no longer returns any balance.
+    /// SINGLE writer of the wallet lifetime analytics columns, advanced in the
+    /// same transaction as the ledger mutation (drift-free). Must remain the
+    /// only writer — a bypassing ledger write re-introduces analytics drift.
+    /// Post-mutation available balance comes from `compute_available_balance_in_tx`.
     async fn apply_wallet_delta_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         wallet_id: Uuid,
@@ -1059,15 +937,9 @@ impl PostgresPointsRepository {
         Self::row_to_points_wallet(row)
     }
 
-    /// In-transaction derived available balance.
-    /// Same predicate as `compute_available_balance` (the public port uses
-    /// `&self.pool`; this variant runs against the caller's open tx so the
-    /// post-mutation snapshot reflects uncommitted ledger writes). Used to
-    /// fill `points_transactions.balance_after` (+typed snapshots) with the
-    /// REAL derived value at grant/consume/refund/revoke write time, replacing
-    /// the old `updated_wallet.total_balance` source that no longer exists.
-    /// `bucket_ids` empty ⟺ aggregate across ALL the user's buckets; non-empty
-    /// ⟺ restrict to listed buckets (used by per-bucket consume loop).
+    /// Same predicate as `compute_available_balance`, run against the caller's
+    /// open tx so `balance_after` reflects uncommitted ledger writes.
+    /// `bucket_ids` empty ⟺ all the user's buckets.
     async fn compute_available_balance_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -1129,10 +1001,8 @@ impl PostgresPointsRepository {
             .collect()
     }
 
-    /// Pure window-credit split for a single bucket. See [`WindowCreditSplit`].
-    /// Defensive: negative spendables (shrunk quota / aggregation glitch) are
-    /// clamped to 0 so the overspend invariant holds even if a negative slips
-    /// through — mirrors `plan_mixed_consume`'s clamp.
+    /// Negative spendables (shrunk quota / glitch) clamp to 0 so the overspend
+    /// invariant holds.
     fn split_window_part_by_credit_type(
         window_part: i64,
         subscription_spendable: i64,
@@ -1140,10 +1010,7 @@ impl PostgresPointsRepository {
     ) -> WindowCreditSplit {
         let sub_spendable = subscription_spendable.max(0);
         let free_spend = free_spendable.max(0);
-        // Priority: subscription_credit first, free_periodic_credit 补足.
         let sub_part = window_part.min(sub_spendable);
-        // sub_part = min(window_part, spendable >= 0) <= window_part on both
-        // sign regimes, so the saturating subtraction is overflow-free.
         let remaining_after_sub = window_part.saturating_sub(sub_part);
         let free_part = remaining_after_sub.min(free_spend);
         let window_remainder = remaining_after_sub.saturating_sub(free_part);
@@ -1154,18 +1021,8 @@ impl PostgresPointsRepository {
         }
     }
 
-    /// In-transaction window spendable for `(user, bucket, credit_type)`.
-    /// Returns the min over
-    /// active entitlement windows of `(limit − Σ consume in window)`, i.e. the
-    /// tightest window's remaining headroom for that credit_type.
-    /// Mirrors [`Self::compute_available_balance_in_tx`]: runs against the
-    /// caller's open tx so the window aggregation reflects the just-locked
-    /// `points_wallets FOR UPDATE` serialization (the anti-overspend
-    /// invariant). Reuses the SQL text + `PointsQuotaEntitlementRow` /
-    /// `QuotaWindowDbJson` serde boundary structs — does NOT duplicate the
-    /// query strings.
-    /// `now` is the consume timestamp; the window-start is derived per window as
-    /// `now - window_seconds`.
+    /// Min over active entitlement windows of `(limit − Σ consume in window)`;
+    /// runs in-tx so the aggregation reflects the wallet FOR UPDATE serialization.
     async fn compute_window_spendable_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -1174,8 +1031,6 @@ impl PostgresPointsRepository {
         credit_type: CreditType,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<i64, CoreError> {
-        // Reuse the SELECT text for active entitlements — same predicate,
-        // run in-tx instead of on `self.pool`.
         let entitlement_rows = sqlx::query_as::<_, PointsQuotaEntitlementRow>(
             r#"
             SELECT * FROM points_quota_entitlements
@@ -1198,7 +1053,6 @@ impl PostgresPointsRepository {
         .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
         if entitlement_rows.is_empty() {
-            // No active entitlement of this credit_type ⟹ no window capacity.
             return Ok(0);
         }
 
@@ -1210,9 +1064,7 @@ impl PostgresPointsRepository {
                 })?;
             for window in windows {
                 if window.window_seconds <= 0 || window.limit < 0 {
-                    // Defensive: a malformed window snapshot cannot add capacity.
-                    // Treat it as a zero-remaining constraint so the min stays
-                    // safe (overspend invariant over correctness).
+                    // Malformed window snapshot → zero remaining (overspend-safe).
                     return Ok(0);
                 }
                 let window_start = chrono::Duration::try_seconds(window.window_seconds)
@@ -1230,7 +1082,6 @@ impl PostgresPointsRepository {
                             ))
                         })
                     })?;
-                // Reuse the window-aggregation SQL text in-tx.
                 let used: i64 = sqlx::query_scalar(
                     r#"
                     SELECT COALESCE(SUM(ABS(amount)), 0)::BIGINT
@@ -1251,8 +1102,6 @@ impl PostgresPointsRepository {
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
-                // used comes from an SQL SUM that may include negative refund
-                // rows; saturating mirrors the defensive .max(0) clamp below.
                 let remaining = window.limit.saturating_sub(used);
                 tightest = Some(tightest.map_or(remaining, |t| t.min(remaining)));
             }
@@ -1261,11 +1110,6 @@ impl PostgresPointsRepository {
         Ok(tightest.unwrap_or(0).max(0))
     }
 
-    /// Build `(balance_after, topup_balance_after, subscription_balance_after)`
-    /// from a derived SUM result, for writing into `points_transactions`.
-    /// `balance_after` = total across all credit types; typed snapshots are
-    /// populated for topup/subscription and left `None` otherwise (matching
-    /// the original write convention where only those two were snapshotted).
     fn derived_to_balance_snapshots(
         derived: &[(CreditType, i64)],
     ) -> (i64, Option<i64>, Option<i64>) {
@@ -1273,9 +1117,7 @@ impl PostgresPointsRepository {
         let mut topup = Some(0i64);
         let mut subscription = Some(0i64);
         for (credit_type, amount) in derived {
-            // These are audit snapshots, not spendable figures; a pinned
-            // MAX snapshot is at least monotone-visible where a wrapped
-            // negative would read as a valid negative balance.
+            // Audit snapshots, not spendable figures; pinned MAX stays monotone-visible.
             total = total.saturating_add(*amount);
             match credit_type {
                 CreditType::TopupCredit => topup = Some(topup.unwrap_or(0).saturating_add(*amount)),
@@ -1306,9 +1148,6 @@ impl PostgresPointsRepository {
 
         let (used_amount, revoked_amount, expires_at, status) = match updates {
             LedgerUpdate::Consumption(amount) => {
-                // Checked: overflow here means the ledger totals are
-                // inconsistent with the requested delta — the same class of
-                // corruption the remaining < 0 guard rejects below.
                 let used_amount = ledger
                     .used_amount
                     .checked_add(amount)
@@ -1333,7 +1172,6 @@ impl PostgresPointsRepository {
                 )
             }
             LedgerUpdate::Revocation(amount) => {
-                // Checked for the same reason as Consumption above.
                 let revoked_amount = ledger
                     .revoked_amount
                     .checked_add(amount)
@@ -1492,8 +1330,7 @@ impl PostgresPointsRepository {
         tx: &mut Transaction<'_, Postgres>,
         allocation: &PointsConsumptionAllocation,
     ) -> Result<(), CoreError> {
-        // wallet_id is NOT NULL on points_consumption_allocations. The consume
-        // write path always resolves it; fail loud rather than silently writing NULL.
+        // wallet_id is NOT NULL; fail loud rather than silently writing NULL.
         let wallet_id = allocation.wallet_id.ok_or_else(|| {
             CoreError::InternalServerError(format!(
                 "consumption allocation requires wallet_id (ledger={}, transaction={})",
@@ -1740,8 +1577,6 @@ impl PostgresPointsRepository {
         Ok(())
     }
 
-    /// Validate a target bucket exists, belongs to the realm and is enabled.
-    /// Disabled or cross-realm buckets fail the whole event (all-or-nothing).
     async fn bucket_enabled_in_realm_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -1758,11 +1593,6 @@ impl PostgresPointsRepository {
         Ok(exists)
     }
 
-    /// Load the owner's enabled rules that declare `trigger`, in stable
-    /// `(display_order, rule_id)` order. Used by the `CurrentOwnerRules`
-    /// first-run selection. For a registration event the caller selects both
-    /// `Registration` and `FreePeriodicGrant` (two passes through this loader
-    /// share one transaction so the new user's whole initial set is atomic).
     async fn load_current_owner_rules_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -1795,12 +1625,6 @@ impl PostgresPointsRepository {
         Ok(select_and_sort_rules_owned(all, trigger))
     }
 
-    /// Load a single rule by id (for `ScheduledRule`). The load itself is
-    /// `enabled`-agnostic: rule disable deactivates the rule's schedules in
-    /// the same transaction (see `upsert_rules_in_tx`), so a due schedule
-    /// implies an enabled rule — except the tiny race where the schedule was
-    /// fetched as due just before the disable, which executes like any event
-    /// already in flight.
     async fn load_single_rule_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -1822,12 +1646,6 @@ impl PostgresPointsRepository {
         rule_row_to_domain(&row)
     }
 
-    /// Load the payment-attempt rule snapshot (for `CapturedPaymentRules`).
-    /// Returns `(rule, captured_bucket_id)` per snapshot row, in stable
-    /// `(display_order, rule_id)` order. A rule disabled after snapshot capture
-    /// is still fulfilled: the snapshot is the contract for an already-paid
-    /// attempt, and the captured bucket is used (not the rule's current
-    /// bucket).
     async fn load_captured_payment_rules(
         tx: &mut Transaction<'_, Postgres>,
         realm_id: &str,
@@ -1857,21 +1675,12 @@ impl PostgresPointsRepository {
             let captured_bucket_id: Uuid = row.get("captured_bucket_id");
             out.push((rule, captured_bucket_id));
         }
-        // Stable trigger containment + de-dup (pure). The captured snapshot may
-        // carry rules declaring multiple triggers; only those declaring this
-        // event's trigger fire.
         let picked = select_and_sort_captured(out, trigger);
         Ok(picked)
     }
 
-    /// Insert a `processing` event row. On the unique-key conflict, another
-    /// concurrent caller has already committed (or is committing) the same
-    /// `(realm, user, trigger, event_key)`; return the existing row's id +
-    /// status so the caller can take the replay branch. A `processing` row is
-    /// never committed (the inserting transaction either upgrades it to
-    /// `completed` in the same commit or rolls back), so an observed
-    /// `processing` status here means another in-flight caller — serialize by
-    /// retrying the lock.
+    /// Unique-key conflict → another caller owns the event; the existing row's
+    /// status decides replay vs retry (`processing` rows never commit).
     async fn insert_or_load_event_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event: &DistributionEvent,
@@ -1903,9 +1712,7 @@ impl PostgresPointsRepository {
         if inserted.rows_affected() == 1 {
             return Ok(EventInsertOutcome::InsertedProcessing(event_id));
         }
-        // Conflict: load the existing row. Lock FOR UPDATE so concurrent
-        // replayers serialize; a processing row blocks until that tx commits/
-        // rolls back (then the caller re-enters the executor).
+        // Lock FOR UPDATE so concurrent replayers serialize.
         let row = sqlx::query(
             "SELECT id, status FROM points_distribution_events \
              WHERE realm_id = $1 AND user_id = $2 AND trigger = $3 AND event_key = $4 \
@@ -1923,7 +1730,6 @@ impl PostgresPointsRepository {
         Ok(EventInsertOutcome::Existing { id, status })
     }
 
-    /// Lock + read a completed event for replay: `id`, `result_count`.
     async fn lock_completed_event_for_replay_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -1942,10 +1748,6 @@ impl PostgresPointsRepository {
             .and_then(|c| c))
     }
 
-    /// Finalize an event: set `status='completed'`, `result_count`,
-    /// `completed_at=NOW()`. Only valid for a row inserted in this same
-    /// transaction (a processing row); replayed completed rows take the replay
-    /// branch instead.
     async fn complete_event_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -1964,10 +1766,6 @@ impl PostgresPointsRepository {
         Ok(())
     }
 
-    /// Replay: read fixed ledger rows attributed to `event_id`. Returns
-    /// `(rule_id, bucket_id, ledger_id, amount)`. The first-period ledger of a
-    /// free-periodic schedule is included here and folded out by
-    /// `fold_replay_results` via the schedule's first-ledger id.
     async fn replay_ledger_rows_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -1996,8 +1794,6 @@ impl PostgresPointsRepository {
             .collect())
     }
 
-    /// Replay: read quota entitlement rows attributed to `event_id`. Returns
-    /// `(rule_id, bucket_id, entitlement_id)`.
     async fn replay_quota_rows_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -2025,11 +1821,6 @@ impl PostgresPointsRepository {
             .collect())
     }
 
-    /// Replay: read schedule rows attributed to `event_id` joined to their
-    /// first-period ledger via `points_grant_records`. Returns
-    /// `(rule_id, bucket_id, schedule_id, first_ledger_id)`. The first-ledger is
-    /// resolved through the grant-record bridge so it folds into the Schedule
-    /// result rather than being double-counted as a Fixed result.
     async fn replay_schedule_rows_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -2061,15 +1852,9 @@ impl PostgresPointsRepository {
         Ok(out)
     }
 
-    /// First-run execution: resolve rules for `selection`, validate every
-    /// target bucket, write all results + the first-period schedule of
-    /// free-periodic fixed rules, then finalize the event as `completed` with
-    /// `result_count`. Everything commits in the caller's transaction; any
-    /// failure propagates as `Err` so the caller rolls back and the
-    /// `processing` event row never persists.
-    ///
-    /// Zero matched rules is a valid completed event: writes nothing but
-    /// `result_count = 0` and the completion record.
+    /// All writes + completion commit in the caller's transaction; any failure
+    /// rolls back so the `processing` event row never persists. Zero matched
+    /// rules is a valid completed event.
     #[allow(clippy::too_many_arguments)]
     async fn execute_first_run_in_tx(
         tx: &mut Transaction<'_, Postgres>,
@@ -2080,20 +1865,12 @@ impl PostgresPointsRepository {
         let realm_id = &event.realm_id;
         let trigger = event.trigger;
 
-        // Resolve the rule set + target buckets for the selection. Each variant
-        // produces `(rule, effective_bucket_id)` pairs in stable
-        // `(display_order, rule_id)` order, de-duplicated by rule id.
         let mut resolved: Vec<(PointsDistributionRule, Uuid, DistributionTrigger)> = match selection
         {
             DistributionRuleSelection::CapturedPaymentRules(refs) => {
                 if refs.is_empty() {
-                    // No captured rules: a valid zero-result completed event.
                     Vec::new()
                 } else {
-                    // The payment attempt id is the event source for a topup /
-                    // subscription_initial fulfillment. The snapshot is loaded by
-                    // payment_attempt_id; the JOIN already returns the captured
-                    // bucket, which is the contract for an already-paid attempt.
                     let payment_attempt_id = Uuid::parse_str(&event.source_id).map_err(|_| {
                         CoreError::DatabaseError(format!(
                             "captured-payment selection requires a UUID source_id, got '{}'",
@@ -2108,10 +1885,6 @@ impl PostgresPointsRepository {
                 }
             }
             DistributionRuleSelection::CurrentOwnerRules => {
-                // A registration event selects both Registration and
-                // FreePeriodicGrant rules in one transaction (a new user's whole
-                // initial grant set is atomic). For all other triggers a single
-                // pass suffices.
                 let triggers: &[DistributionTrigger] = match trigger {
                     DistributionTrigger::Registration => &[
                         DistributionTrigger::Registration,
@@ -2155,9 +1928,6 @@ impl PostgresPointsRepository {
                 .then_with(|| left.id.cmp(&right.id))
         });
 
-        // Validate every target bucket exists, is in-realm and enabled BEFORE
-        // any write (all-or-nothing). Use the effective bucket (captured for
-        // snapshots, rule.bucket_id otherwise).
         for (rule, bucket_id, _) in &resolved {
             if !Self::bucket_enabled_in_realm_in_tx(tx, realm_id, *bucket_id).await? {
                 return Err(CoreError::BadRequest(format!(
@@ -2196,9 +1966,6 @@ impl PostgresPointsRepository {
                             amount: ledger.granted_amount,
                         });
                     } else if let Some(period_type) = grant_period_type {
-                        // Free-periodic fixed: schedule + first-period ledger +
-                        // grant record + transaction. The first ledger is folded
-                        // into the Schedule result (not emitted as Fixed).
                         let schedule_id = Uuid::now_v7();
                         let expires_at = period_type.calculate_expiration(now, *validity_days)?;
                         let first_ledger = Self::write_rule_ledger_in_tx(
@@ -2217,7 +1984,6 @@ impl PostgresPointsRepository {
                             now,
                         )
                         .await?;
-                        // The wallet + transaction for the first grant.
                         Self::write_rule_transaction_in_tx(
                             tx,
                             event_id,
@@ -2231,8 +1997,6 @@ impl PostgresPointsRepository {
                             now,
                         )
                         .await?;
-                        // points_grant_records bridges (schedule, period=1) →
-                        // ledger so replay can fold the first ledger out.
                         Self::write_grant_record_in_tx(
                             tx,
                             schedule_id,
@@ -2244,8 +2008,6 @@ impl PostgresPointsRepository {
                             now,
                         )
                         .await?;
-                        // Schedule row (NOT NULL attribution). next_grant_time
-                        // = base + 1 period; granted_periods = 1.
                         Self::write_schedule_in_tx(
                             tx,
                             schedule_id,
@@ -2267,8 +2029,6 @@ impl PostgresPointsRepository {
                             first_ledger_id: first_ledger.id,
                         });
                     } else {
-                        // Plain fixed grant: ledger + transaction. Result is a
-                        // Fixed carrying the ledger id.
                         let expires_at = Self::fixed_expires_at(*validity_days, credit_type)?;
                         let ledger = Self::write_rule_ledger_in_tx(
                             tx,
@@ -2334,7 +2094,6 @@ impl PostgresPointsRepository {
             }
         }
 
-        // Finalize the event: result_count covers zero-rule events too.
         let result_count = i32::try_from(results.len()).map_err(|_| {
             CoreError::InternalServerError("distribution event result count overflow".to_string())
         })?;
@@ -2447,13 +2206,8 @@ impl PostgresPointsRepository {
         Ok(ledger)
     }
 
-    /// Expiration for a plain (non-periodic) fixed grant. validity_days == 0
-    /// ⟺ permanent (None). RegistrationCredit is enforced permanent at the
-    /// rule-validation layer (points PRD §4.1); this guard is defense in
-    /// depth so no write path can ever expire it.
-    ///
-    /// Checked arithmetic: a persisted pre-bound unbounded validity_days
-    /// fails the grant instead of panicking the shared process.
+    /// validity_days == 0 ⟺ permanent. RegistrationCredit is enforced permanent
+    /// at rule validation (points PRD §4.1); this guard is defense in depth.
     fn fixed_expires_at(
         validity_days: i64,
         credit_type: CreditType,
@@ -2467,8 +2221,6 @@ impl PostgresPointsRepository {
         checked_expiration(chrono::Utc::now(), validity_days).map(Some)
     }
 
-    /// Write a rule-attributed ledger row + ensure its wallet exists + advance
-    /// the wallet lifetime totals. Returns the persisted ledger.
     async fn write_rule_ledger_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -2517,9 +2269,6 @@ impl PostgresPointsRepository {
         Ok(created)
     }
 
-    /// Write the rule-attributed `points_transactions` row for a grant. Uses the
-    /// derived bucket available balance as `balance_after` so it matches the
-    /// user-visible semantics.
     async fn write_rule_transaction_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -2575,9 +2324,6 @@ impl PostgresPointsRepository {
         Ok(())
     }
 
-    /// Write a `points_grant_records` bridge row linking
-    /// `(schedule_id, period_number)` to its ledger, so replay can fold the
-    /// schedule's first-period ledger out of the Fixed result set.
     async fn write_grant_record_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         schedule_id: Uuid,
@@ -2608,9 +2354,6 @@ impl PostgresPointsRepository {
         Ok(())
     }
 
-    /// Write a `points_grant_schedules` row with NOT NULL distribution
-    /// attribution. `granted_periods = 1` and `next_grant_time` = base + 1
-    /// period because the first period was just granted inline.
     async fn write_schedule_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         schedule_id: Uuid,
@@ -2651,9 +2394,6 @@ impl PostgresPointsRepository {
         Ok(())
     }
 
-    /// Write a rule-attributed `points_quota_entitlements` row. The unique
-    /// `(distribution_event_id, distribution_rule_id)` partial index makes the
-    /// rule-attributed grant idempotent at the (event, rule) level.
     async fn write_quota_entitlement_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         event_id: Uuid,
@@ -2701,21 +2441,11 @@ impl PostgresPointsRepository {
     }
 }
 
-/// Outcome of attempting to insert a `processing` event row.
 enum EventInsertOutcome {
-    /// This transaction inserted the processing row; the caller owns first-run
-    /// execution.
     InsertedProcessing(Uuid),
-    /// A row for this key already exists (committed by another caller). When
-    /// `status == "completed"` the caller replays; when `status ==
-    /// "processing"` another in-flight caller holds it and the caller retries.
     Existing { id: Uuid, status: String },
 }
 
-/// Hydrate a `PointsDistributionRule` from a raw sqlx row carrying the rule
-/// columns. Used by the executor's rule-loading helpers so they stay on raw
-/// sqlx (sharing the caller's transaction) rather than SeaORM, which cannot run
-/// against a raw `sqlx::Transaction`.
 fn rule_row_to_domain(row: &sqlx::postgres::PgRow) -> Result<PointsDistributionRule, CoreError> {
     use sqlx::Row;
     let owner = match row.try_get::<String, _>("owner_type") {
@@ -2764,23 +2494,16 @@ fn rule_row_to_domain(row: &sqlx::postgres::PgRow) -> Result<PointsDistributionR
     })
 }
 
-/// Owned-rule stable selection (the trait helper takes `&[PointsDistributionRule]`
-/// by reference; the executor owns the loaded set so adapt to owned values).
 fn select_and_sort_rules_owned(
     rules: Vec<PointsDistributionRule>,
     trigger: DistributionTrigger,
 ) -> Vec<PointsDistributionRule> {
-    // De-dup + filter + stable (display_order, rule_id) via the pure helper;
-    // `PointsDistributionRule: Clone`, so collect owned directly.
     select_and_sort_rules(&rules, trigger)
         .into_iter()
         .cloned()
         .collect()
 }
 
-/// Captured-snapshot stable selection: keep rules declaring `trigger`, using
-/// the captured bucket id (not the rule's current bucket). Stable
-/// `(display_order, rule_id)` order, de-dup by rule id.
 fn select_and_sort_captured(
     captured: Vec<(PointsDistributionRule, Uuid)>,
     trigger: DistributionTrigger,
@@ -2804,13 +2527,8 @@ fn select_and_sort_captured(
 }
 
 impl PointsRepository for PostgresPointsRepository {
-    /// User-total wallet view (read path for `get_balance` / `get_wallet`).
-    /// A user may hold one wallet row per Bucket; this returns a single
-    /// aggregated `PointsWallet` with `bucket_id = None` whose balance fields
-    /// are the SUM across the user's per-bucket wallet rows. For a single-bucket
-    /// user the result equals that bucket's row.
-    /// O(1) per row: reads the maintained projection columns, never aggregates
-    /// the ledger. Returns `None` if the user has no wallet row.
+    /// Aggregated per-user view (`bucket_id = None`); O(1) — reads the maintained
+    /// projection columns, never the ledger.
     async fn find_by_user_id(
         &self,
         realm_id: &str,
@@ -2829,13 +2547,8 @@ impl PointsRepository for PostgresPointsRepository {
             return Ok(None);
         }
 
-        // Aggregate into a single user-total view. Bucket_id = None signals
-        // "not tied to a specific pool" (matches the synthesized zero-balance
-        // wallet used when no row exists). Status reflects the most restrictive
-        // pool (any non-active row dominates); created_at/updated_at from the
-        // oldest / newest row respectively so the view is monotonic.
-        // Only analytics columns are aggregated;
-        // available balance is derived separately via `compute_available_balance`.
+        // bucket_id = None signals "not tied to a specific pool"; status reflects
+        // the most restrictive pool. Only analytics columns are aggregated.
         let first = rows
             .first()
             .expect("rows is non-empty (early return above)");
@@ -2853,9 +2566,6 @@ impl PointsRepository for PostgresPointsRepository {
             updated_at: chrono::DateTime::from(first.updated_at),
         };
         for row in rows {
-            // Analytics aggregates (display-only per the comment above): a
-            // saturated lifetime counter stays readable where a wrapped one
-            // would corrupt the dashboard.
             agg.total_recharged = agg.total_recharged.saturating_add(row.total_recharged);
             agg.total_consumed = agg.total_consumed.saturating_add(row.total_consumed);
             agg.total_topup_granted = agg
@@ -2895,7 +2605,6 @@ impl PointsRepository for PostgresPointsRepository {
         let active_model = Self::points_wallet_to_active_model(account);
 
         let result = active_model.insert(&*self.db).await.map_err(|e| {
-            // Check for unique constraint violation
             if e.to_string()
                 .contains(constraints::UK_POINTS_WALLETS_USER_ID)
             {
@@ -2970,8 +2679,6 @@ impl PointsRepository for PostgresPointsRepository {
         realm_id: &str,
         user_id: Uuid,
     ) -> Result<Vec<PointsTransaction>, CoreError> {
-        // Use raw SQL to find expired recharge transactions
-        // We need to filter by expires_at < NOW() which is not easily expressed in SeaORM
         let query = r#"
             SELECT id, realm_id, wallet_id, user_id, type, amount, balance_after,
                    topup_balance_after, subscription_balance_after, credit_type,
@@ -3019,37 +2726,12 @@ impl PointsRepository for PostgresPointsRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // Part B: raw-SQL paged fetch sourcing `effective_at`
-        // for grant-type transactions. The
-        // transaction→ledger relation has no FK, so we resolve the matching
-        // ledger row via a LATERAL subquery that picks EXACTLY ONE row per
-        // transaction. This fixes two issues with the prior plain LEFT JOIN:
-        // R1 (fan-out): a plain LEFT JOIN on the OR-based LIKE/equality
-        // conditions could match >1 ledger row per transaction (e.g. when
-        // the same `source_id` is reused across multiple grants), duplicating
-        // `points_transactions` rows and breaking pagination (`total` vs
-        // `len(data)` and LIMIT/OFFSET). LATERAL + LIMIT 1 guarantees at
-        // most one ledger row per transaction.
-        // R2 (subscription-grant miss): subscription grants write
-        // `ledger.source_id = "<entitlement_key>:<idempotency_key>"` and
-        // `txn.external_ref_id = "<idempotency_key>"`. The prior third
-        // branch `l.source_id LIKE (t.external_ref_id || ':%')` only matched
-        // when the entitlement_key prefix was absent. The corrected
-        // suffix-match branch `l.source_id LIKE '%:' || t.external_ref_id`
-        // matches the `<entitlement_key>:<idempotency_key>` form regardless
-        // of the entitlement-key prefix, so `points.manage` now returns the
-        // real `effective_at` for subscription grants.
-        // Match precedence (deterministic single pick via ORDER BY):
-        // 1. Exact equality `t.external_ref_id = l.source_id` (strongest),
-        // 2. Prefix form `t.external_ref_id LIKE l.source_id || ':%'`
-        // (grant_points_atomic / pregrant: txn ref = `<source_id>:<tx_id>`),
-        // 3. Suffix form `l.source_id LIKE '%:' || t.external_ref_id`
-        // (subscription grant: ledger source_id = `<ek>:<idem_key>`),
-        // then tie-break on `created_at DESC` for determinism.
-        // Non-grant rows (consume/refund/expiration) have NULL or non-matching
-        // external_ref_id and yield NULL effective_at (correct semantics).
-        // The filter clauses mirror `apply_transaction_filters` exactly so
-        // count and page stay consistent.
+        // LATERAL subquery picks EXACTLY ONE ledger row per transaction: a plain
+        // LEFT JOIN on the OR-based conditions could fan out (>1 ledger row per
+        // transaction), duplicating rows and breaking pagination. The suffix-match
+        // branch covers subscription grants (`source_id = "<ek>:<idem_key>"`).
+        // Non-grant rows yield NULL effective_at. Filter clauses mirror
+        // `apply_transaction_filters` exactly so count and page stay consistent.
         let mut sql = String::from(
             r#"
             SELECT t.id, t.realm_id, t.wallet_id, t.user_id, t.bucket_id, t.type, t.amount,
@@ -3079,8 +2761,6 @@ impl PointsRepository for PostgresPointsRepository {
             WHERE t.realm_id = $1
             "#,
         );
-        // Bounded by the fixed filter count below; saturating keeps the query
-        // builder panic-free without pretending the bound can be exceeded.
         let mut param_idx = 2u32;
 
         if filters.user_id.is_some() {
@@ -3124,9 +2804,6 @@ impl PointsRepository for PostgresPointsRepository {
         ));
         let offset = page.saturating_sub(1).saturating_mul(page_size);
 
-        // Bind in the same order as the WHERE clauses were appended, then the
-        // trailing LIMIT/OFFSET. Re-evaluating each condition keeps the bind
-        // type concrete (sqlx::Query::bind is monomorphic per call).
         let mut query = sqlx::query_as::<_, PointsTransactionRow>(&sql).bind(realm_id);
         if let Some(user_id) = filters.user_id {
             query = query.bind(user_id);
@@ -3196,7 +2873,6 @@ impl PointsRepository for PostgresPointsRepository {
         realm_id: &str,
         idempotency_key: &str,
     ) -> Result<Option<Uuid>, CoreError> {
-        // Query the idempotency_keys table
         let query = r#"
             SELECT transaction_id
             FROM idempotency_keys
@@ -3223,8 +2899,6 @@ impl PointsRepository for PostgresPointsRepository {
         idempotency_key: &str,
         transaction_id: Uuid,
     ) -> Result<(), CoreError> {
-        // Insert into idempotency_keys table with ON CONFLICT DO NOTHING
-        // This ensures idempotency at the database level
         let query = r#"
             INSERT INTO idempotency_keys (
                 realm_id,
@@ -3304,17 +2978,14 @@ impl PointsRepository for PostgresPointsRepository {
             }
         };
 
-        // Get total count
         let total = query
             .clone()
             .count(&*self.db)
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-        // Order by created_at DESC
         query = query.order_by_desc(points_wallet::Column::CreatedAt);
 
-        // Apply pagination
         let results = query
             .paginate(&*self.db, page_size)
             .fetch_page(page.saturating_sub(1))
@@ -3404,7 +3075,6 @@ impl PointsRepository for PostgresPointsRepository {
                 query = query.filter(points_credit_ledger::Column::CreatedAt.lte(end_time));
             }
 
-            // Always order by created_at DESC for ledger queries (newest first)
             query = query.order_by_desc(points_credit_ledger::Column::CreatedAt);
 
             let pagination = filters.pagination.unwrap_or_default();
@@ -3488,9 +3158,6 @@ impl PointsRepository for PostgresPointsRepository {
         let realm_id = realm_id.to_string();
         let correlation_id = correlation_id.to_string();
         async move {
-            // Two-step lookup: transactions sharing the correlation_id → their
-            // allocations, each joined with its ledger to surface credit_type
-            // (needed for the SDK consume response AllocationDetail).
             let txn_ids: Vec<Uuid> = points_transaction::Entity::find()
                 .filter(points_transaction::Column::RealmId.eq(&realm_id))
                 .filter(points_transaction::Column::CorrelationId.eq(&correlation_id))
@@ -3619,10 +3286,6 @@ impl PointsRepository for PostgresPointsRepository {
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            // consume, reassemble the original result set WITHOUT re-deducting.
-            // Primary transaction → correlation_id → all N sibling transactions
-            // (ordered by bucket_id) + their allocations. Legacy single-pool rows
-            // with NULL correlation_id replay by the single primary transaction_id.
             if let Some(ref key) = idempotency_key
                 && let Some(primary_txn_id) =
                     Self::check_completed_idempotency_in_tx(&mut tx, &realm_id, key).await?
@@ -3637,21 +3300,15 @@ impl PointsRepository for PostgresPointsRepository {
 
             let correlation_id = Uuid::now_v7().to_string();
 
-            // only, enabled=true; no default-bucket merging).
             let covered_bucket_ids =
                 Self::find_covered_bucket_ids_in_tx(&mut tx, &realm_id, client_app_id).await?;
             if covered_bucket_ids.is_empty() {
                 return Err(CoreError::NoCoveredPointsPool { client_app_id });
             }
 
-            // `points_wallets FOR UPDATE` per bucket, bucket_id ASC) BEFORE the
-            // window+pool availability computation. This serializes the
-            // mixed-consume coordination: two concurrent
-            // consumes for the same (user, bucket) compute window+pool spendable
-            // under the same row lock, so neither can overdraw a window or the
-            // pool. The window-quota model is per-(user, bucket, credit_type), so
-            // the lock must cover every bucket whose entitlements may be drawn.
-            // A closed/frozen wallet is rejected wholesale (account-status rule).
+            // Wallets locked FOR UPDATE per bucket (bucket_id ASC) BEFORE computing
+            // availability: concurrent consumes compute window+pool spendable under
+            // the same row lock, so neither can overdraw.
             let now = chrono::Utc::now();
             use std::collections::BTreeMap;
             let mut bucket_wallets: BTreeMap<Uuid, Uuid> = BTreeMap::new();
@@ -3667,9 +3324,8 @@ impl PointsRepository for PostgresPointsRepository {
                 bucket_wallets.insert(*bucket_id, wallet.id);
             }
 
-            // Lock pool ledgers after the bucket wallet rows. Refund/revoke paths
-            // also lock wallet before ledger, so this ordering avoids wallet<->ledger
-            // deadlocks under concurrent consume/refund races.
+            // Ledgers locked after wallets — same ordering as refund/revoke avoids
+            // wallet<->ledger deadlocks.
             let ledgers = Self::find_active_ledgers_by_expiration_for_update(
                 &mut tx,
                 &realm_id,
@@ -3678,12 +3334,7 @@ impl PointsRepository for PostgresPointsRepository {
             )
             .await?;
 
-            // window_avail_total = Σ over covered buckets of (min over active
-            // windows of (limit − used)) for BOTH window credit_types
-            // (subscription_credit + free_periodic_credit). Pool_avail is the
-            // existing locked-ledger remaining sum (unchanged source).
-            // `plan_mixed_consume` rejects wholesale when
-            // `amount > window_avail + pool_avail` (no partial deduction).
+            // `plan_mixed_consume` rejects wholesale — no partial deduction.
             let pool_available: i64 = ledgers.iter().map(|l| l.remaining_amount).sum();
             let mut window_avail_total: i64 = 0;
             for bucket_id in &covered_bucket_ids {
@@ -3705,9 +3356,6 @@ impl PointsRepository for PostgresPointsRepository {
                     now,
                 )
                 .await?;
-                // Per-bucket window headroom = subscription + free (each already
-                // clamped ≥ 0 by the helper). Checked: this total feeds
-                // `plan_mixed_consume`'s overspend verdict.
                 window_avail_total = window_avail_total
                     .checked_add(sub_spendable)
                     .and_then(|t| t.checked_add(free_spendable))
@@ -3720,8 +3368,6 @@ impl PointsRepository for PostgresPointsRepository {
                     window_part,
                     pool_part,
                 } => (window_part, pool_part),
-                // Wholesale reject — rollback the whole transaction; NO partial
-                // deduction.
                 MixedConsumePlan::Insufficient => {
                     return Err(CoreError::insufficient_points(
                         amount,
@@ -3730,23 +3376,16 @@ impl PointsRepository for PostgresPointsRepository {
                 }
             };
 
-            // Pool-side allocation plan, now scoped to `pool_part` only (the
-            // window side does NOT touch the ledger). The plan / ledger-decrement
-            // / per-bucket transaction bodies below are UNCHANGED — they simply
-            // receive `pool_part` instead of `amount`.
+            // Pool-side plan scoped to `pool_part` (the window side never touches the ledger).
             let plan = Self::plan_consume_allocation(&ledgers, pool_part);
             if pool_part > 0 && !plan.fully_covers {
-                // Defensive: the gate already guaranteed pool_part ≤ pool_available,
-                // so a non-covering plan is drift (concurrent ledger mutation
-                // slipped past the wallet lock). Fail loud rather than under-deduct.
+                // A non-covering plan is drift past the wallet lock — fail loud.
                 return Err(CoreError::InternalServerError(format!(
                     "pool consume allocation drift: planned {} but ledgers cover < pool_part",
                     pool_part
                 )));
             }
 
-            // `per_bucket` keyed by bucket_id; processed in bucket_id ASC below for
-            // deterministic wallet-lock ordering (deadlock avoidance).
             #[derive(Default)]
             struct BucketAccumulator {
                 wallet_id: Option<Uuid>,
@@ -3754,8 +3393,6 @@ impl PointsRepository for PostgresPointsRepository {
             }
             let mut per_bucket: BTreeMap<Uuid, BucketAccumulator> = BTreeMap::new();
             let mut allocations: Vec<PointsConsumptionAllocation> = Vec::new();
-            // transaction_id is assigned per-bucket during the write loop below;
-            // allocations reference the transaction of their owning bucket.
             let mut bucket_txn_id: BTreeMap<Uuid, Uuid> = BTreeMap::new();
 
             for planned in &plan.allocations {
@@ -3770,10 +3407,6 @@ impl PointsRepository for PostgresPointsRepository {
                 .await?;
 
                 let bucket_id = ledger.bucket_id;
-                // The wallet for this (user, bucket) was already locked in
-                // Step 4b; `bucket_wallets` holds its id. Re-resolve via
-                // `ensure_wallet_in_tx` would re-lock the same row (a no-op in
-                // the same tx), so reuse the locked id directly.
                 let wallet_id = *bucket_wallets
                     .get(&bucket_id)
                     .expect("bucket_wallets covers every covered bucket (Step 4b)");
@@ -3785,8 +3418,6 @@ impl PointsRepository for PostgresPointsRepository {
                     .checked_add(planned.amount)
                     .ok_or_else(|| CoreError::overflow_error("per-bucket consume total"))?;
 
-                // Defer the transaction_id binding: we allocate it lazily the first
-                // time a bucket is touched so allocations can reference it.
                 let txn_id = *bucket_txn_id.entry(bucket_id).or_insert_with(Uuid::now_v7);
 
                 allocations.push(PointsConsumptionAllocation {
@@ -3803,8 +3434,6 @@ impl PointsRepository for PostgresPointsRepository {
                 });
             }
 
-            // Sanity: the pool plan guaranteed full coverage of `pool_part`;
-            // guard against drift.
             let pool_consumed_total: i64 = per_bucket.values().map(|a| a.total).sum();
             if pool_consumed_total != pool_part {
                 return Err(CoreError::InternalServerError(format!(
@@ -3813,24 +3442,11 @@ impl PointsRepository for PostgresPointsRepository {
                 )));
             }
 
-            // Distribute `window_part` across covered buckets in bucket_id ASC
-            // (window-first per bucket, mirroring the pool's greedy-in-order
-            // pattern), and within each bucket split by credit_type priority
-            // (subscription_credit first, free_periodic_credit 补足) via the
-            // pure `split_window_part_by_credit_type`. Each non-zero part writes
-            // ONE `points_transactions(type='consume', credit_type=<window type>)`
-            // row — NO ledger decrement (the window model tracks usage via the
-            // consume row itself, counted by `sum_consume_in_window`).
-            // Overspend invariant: per-bucket `sub_part ≤ subscription_spendable`
-            // and `free_part ≤ free_spendable` (enforced by the pure split's
-            // `min`); Σ `sub_part + free_part` ≤ `window_part` (any residual
-            // overflows to the next bucket; the already guaranteed
-            // `window_part ≤ window_avail_total`).
+            // Window distribution: per bucket, subscription first via the pure
+            // split; each non-zero part writes ONE consume transaction row —
+            // NO ledger decrement (usage tracked via `sum_consume_in_window`).
             let mut transactions: Vec<PointsTransaction> = Vec::new();
             let mut window_remaining = window_part;
-            // Per-bucket window consumption totals, folded into the same
-            // `WalletDelta.total_consumed` accounting as the pool side so wallet
-            // analytics stay correct.
             let mut window_per_bucket: BTreeMap<Uuid, i64> = BTreeMap::new();
             for bucket_id in covered_bucket_ids.iter().copied() {
                 if window_remaining <= 0 {
@@ -3870,7 +3486,6 @@ impl PointsRepository for PostgresPointsRepository {
                     if part <= 0 {
                         continue;
                     }
-                    // Wallet delta for this window consume (total_consumed only).
                     let delta = WalletDelta {
                         total_recharged: 0,
                         total_consumed: part,
@@ -3879,9 +3494,6 @@ impl PointsRepository for PostgresPointsRepository {
                     };
                     let _updated_wallet =
                         Self::apply_wallet_delta_in_tx(&mut tx, wallet_id, delta).await?;
-                    // Pool-derived balance snapshot for this bucket (window rows
-                    // do not touch ledger, so this is unaffected by the window
-                    // consume — consistent with the pool-side transaction write).
                     let derived = Self::compute_available_balance_in_tx(
                         &mut tx,
                         &realm_id,
@@ -3928,9 +3540,6 @@ impl PointsRepository for PostgresPointsRepository {
                 }
                 window_remaining = split.window_remainder;
             }
-            // The guaranteed window_part ≤ window_avail_total, so the
-            // per-bucket distribution MUST have fully absorbed it. Fail loud on
-            // drift (concurrent entitlement revoke slipped past the wallet lock).
             let window_consumed_total: i64 = window_per_bucket.values().sum();
             if window_consumed_total != window_part {
                 return Err(CoreError::InternalServerError(format!(
@@ -3939,14 +3548,8 @@ impl PointsRepository for PostgresPointsRepository {
                 )));
             }
 
-            // (BTreeMap iterates ascending). One transaction per affected bucket,
-            // all sharing correlation_id; external_ref_id NULL.
-            // `balance_after` is the REAL post-consume derived SUM for
-            // this bucket (same predicate as `compute_available_balance`),
-            // sourced in-tx so it reflects the just-applied ledger mutations.
-            // The per-type consume split is preserved in the ledger `used_amount`
-            // increments (Step 5) and in the consumption allocations (Step 8),
-            // not in any Stored balance column (dropped).
+            // One transaction per affected bucket, all sharing correlation_id;
+            // `balance_after` is the real in-tx post-consume derived SUM.
             for (bucket_id, acc) in per_bucket.iter() {
                 let wallet_id = acc.wallet_id.ok_or_else(|| {
                     CoreError::InternalServerError(format!(
@@ -3963,7 +3566,6 @@ impl PointsRepository for PostgresPointsRepository {
                 let _updated_wallet =
                     Self::apply_wallet_delta_in_tx(&mut tx, wallet_id, delta).await?;
 
-                // Real post-consume derived snapshot for THIS bucket only.
                 let derived = Self::compute_available_balance_in_tx(
                     &mut tx,
                     &realm_id,
@@ -4014,7 +3616,6 @@ impl PointsRepository for PostgresPointsRepository {
                 Self::create_consumption_allocation_in_tx(&mut tx, allocation).await?;
             }
 
-            // ASC (transactions Vec is already in that order from the loop above).
             if let Some(ref key) = idempotency_key {
                 let primary_txn_id = transactions.first().map(|t| t.id).ok_or_else(|| {
                     CoreError::InternalServerError("consume produced no transactions".to_string())
@@ -4038,10 +3639,6 @@ impl PointsRepository for PostgresPointsRepository {
         let pool = self.pool.clone();
         let realm_id = realm_id.to_string();
         async move {
-            // Read-only replay. Opens its own short transaction so the HTTP-layer
-            // Redis-cache replay path can reassemble the original per-bucket
-            // result set without re-deducting. Legacy single-pool
-            // rows (NULL correlation_id) replay as a 1-element vec.
             let mut tx = pool
                 .begin()
                 .await
@@ -4085,7 +3682,6 @@ impl PointsRepository for PostgresPointsRepository {
                 return Ok(RevokePointsOutput::empty());
             }
 
-            // 如果该 (user, bucket) 钱包不存在，返回"撤销 0 点"的结果（webhook 幂等处理）
             let _wallet = match Self::find_wallet_by_user_bucket_for_update(
                 &mut tx, &realm_id, user_id, bucket_id,
             )
@@ -4188,8 +3784,7 @@ impl PointsRepository for PostgresPointsRepository {
                 }
             };
 
-            // Find the specific ledger by source_id (scoped to the target bucket
-            // so we never touch credits belonging to a different pool)
+            // Scoped to the target bucket so other pools' credits are untouched.
             let ledger = sqlx::query_as::<_, (Uuid, i64, String)>(
                 "SELECT id, remaining_amount, credit_type FROM points_credit_ledger WHERE realm_id = $1 AND user_id = $2 AND bucket_id = $3 AND source_id = $4 AND remaining_amount > 0 FOR UPDATE"
             )
@@ -4202,7 +3797,6 @@ impl PointsRepository for PostgresPointsRepository {
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
             let Some((ledger_id, remaining_amount, credit_type_str)) = ledger else {
-                // No active ledger for this source_id — nothing to revoke
                 tx.commit()
                     .await
                     .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
@@ -4216,7 +3810,6 @@ impl PointsRepository for PostgresPointsRepository {
                 ))
             })?;
 
-            // Update ledger remaining_amount to 0
             let updated_ledger = Self::update_ledger_in_tx(
                 &mut tx,
                 ledger_id,
@@ -4224,7 +3817,6 @@ impl PointsRepository for PostgresPointsRepository {
             )
             .await?;
 
-            // Create revocation record
             let record = PointsRevocationRecord {
                 id: Uuid::now_v7(),
                 ledger_id: updated_ledger.id,
@@ -4375,14 +3967,10 @@ impl PointsRepository for PostgresPointsRepository {
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            // Creem's in-statement SUM aggregates only rows visible to this
-            // transaction's snapshot: two concurrent refunds of the same
-            // attempt would each see the pre-existing committed rows only and
-            // persist undercounted cumulatives (READ COMMITTED never sees the
-            // sibling's uncommitted insert). The SUM path therefore serializes
-            // refund recording per attempt with a transaction-scoped advisory
-            // lock; Stripe trusts the provider-authoritative payload
-            // cumulative and needs no lock.
+            // READ COMMITTED: two concurrent refunds would each SUM only the
+            // committed rows and persist undercounted cumulatives — the SUM path
+            // serializes per attempt via a transaction-scoped advisory lock
+            // (Stripe trusts the provider-authoritative cumulative, no lock).
             if provider_cumulative_refunded.is_none() {
                 sqlx::query("SELECT pg_advisory_xact_lock($1)")
                     .bind((attempt_id.as_u64_pair().0 ^ attempt_id.as_u64_pair().1) as i64)
@@ -4391,14 +3979,9 @@ impl PointsRepository for PostgresPointsRepository {
                     .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
             }
 
-            // Persist the refund row and dedup on the provider refund id in
-            // the SAME transaction as the revocation: committing the row first
-            // would make a failed-revocation retry look like a duplicate and
-            // silently skip a real revocation forever. The cumulative figure
-            // is computed in the INSERT itself: Creem's refund payload carries
-            // no cumulative, so the in-statement SUM aggregates the attempt's
-            // previously recorded refunds (Stripe instead trusts the
-            // provider-authoritative payload cumulative passed as $8).
+            // Refund row + revocation must commit together: committing the row
+            // first would make a failed-revocation retry look like a duplicate
+            // and silently skip a real revocation forever.
             let inserted = sqlx::query_as::<_, (Uuid, i64)>(
                 "INSERT INTO payment_refunds \
                      (id, realm_id, payment_provider, payment_attempt_id, refund_id, \
@@ -4423,10 +4006,8 @@ impl PointsRepository for PostgresPointsRepository {
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
             let Some((_refund_row_id, cumulative_refunded_after)) = inserted else {
-                // Duplicate delivery of an already-recorded refund: report the
-                // row's own gate state instead of a fabricated false, so a
-                // caller whose best-effort role revocation failed after this
-                // row committed can reconcile it on re-delivery.
+                // Duplicate delivery reports the row's own gate state so a
+                // failed role-revocation can reconcile on re-delivery.
                 let (existing_cumulative, existing_original) = sqlx::query_as::<_, (i64, i64)>(
                     "SELECT cumulative_refunded_after, original_payment_amount \
                          FROM payment_refunds \
@@ -4449,10 +4030,6 @@ impl PointsRepository for PostgresPointsRepository {
             };
 
             let fully_refunded = cumulative_refunded_after >= original_payment_amount;
-            // At the full-refund gate, revoke against the whole original
-            // amount: proportional caps at each grant's remaining balance, so
-            // this sweeps every remaining point of the source — including the
-            // rounding residue accumulated by half-up across partial refunds.
             let effective_refund_amount = if fully_refunded {
                 original_payment_amount
             } else {
@@ -4483,8 +4060,7 @@ impl PointsRepository for PostgresPointsRepository {
             let mut total_revoked = 0i64;
             let mut ledger_ids = Vec::new();
             for ledger in ledgers {
-                // Calculate independently from each original rule grant, then
-                // cap at its unused balance so unrelated credits are untouched.
+                // Cap at each grant's unused balance so unrelated credits are untouched.
                 let amount_to_revoke = Self::proportional_refund_for_grant(
                     ledger.granted_amount,
                     ledger.remaining_amount,
@@ -4571,10 +4147,8 @@ impl PointsRepository for PostgresPointsRepository {
                 return Err(CoreError::NotFound);
             }
 
-            // The bucket must exist in the grant's realm: the wallet/ledger
-            // FK alone would accept a bucket UUID from another realm, silently
-            // writing cross-tenant references into wallet and ledger rows
-            // (bucket ids surface in transactions, so they are not secret).
+            // The FK alone would accept a cross-realm bucket UUID, silently
+            // writing cross-tenant references.
             let bucket_in_realm: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM credit_buckets WHERE id = $1 AND realm_id = $2)",
             )
@@ -4593,7 +4167,6 @@ impl PointsRepository for PostgresPointsRepository {
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            // Idempotency guard: if a completed record exists, return a zero-amount placeholder
             if let Some(ref key) = idempotency_key
                 && Self::check_completed_idempotency_in_tx(&mut tx, &realm_id, key)
                     .await?
@@ -4657,12 +4230,7 @@ impl PointsRepository for PostgresPointsRepository {
             let created_ledger = Self::create_ledger_in_tx(&mut tx, &ledger).await?;
             let delta = WalletDelta::grant(credit_type, amount);
             let _ = Self::apply_wallet_delta_in_tx(&mut tx, wallet.id, delta).await?;
-            // balance_after = real post-grant derived SUM for this bucket
-            // (in-tx, reflects the just-inserted ledger row). For grant
-            // rows with a future `effective_at`, the derived SUM predicate
-            // excludes the row until effective_at <= NOW(), so balance_after
-            // reflects the immediately-available balance (matching the user's
-            // visible balance semantics).
+            // Future-effective rows are excluded by the predicate, so balance_after is the immediately-available balance.
             let derived = Self::compute_available_balance_in_tx(
                 &mut tx,
                 &realm_id,
@@ -4677,9 +4245,6 @@ impl PointsRepository for PostgresPointsRepository {
             let tx_description = description
                 .unwrap_or_else(|| format!("{}: {} points granted", source_type.as_str(), amount));
             let transaction_id = Uuid::now_v7();
-            // Use a unique external_ref_id by combining source_id with transaction_id
-            // to avoid unique constraint violations when the same admin grants points
-            // to the same user multiple times
             let external_ref_id = format!("{}:{}", source_id, transaction_id);
             let _ = Self::create_transaction_in_tx(
                 &mut tx,
@@ -4708,7 +4273,6 @@ impl PointsRepository for PostgresPointsRepository {
             )
             .await?;
 
-            // Record idempotency key after successful grant
             if let Some(ref key) = idempotency_key {
                 Self::record_completed_idempotency_in_tx(&mut tx, &realm_id, key, transaction_id)
                     .await?;
@@ -4783,8 +4347,6 @@ impl PointsRepository for PostgresPointsRepository {
             let delta = WalletDelta::grant(credit_type, amount);
             let _ = Self::apply_wallet_delta_in_tx(&mut tx, wallet.id, delta).await?;
 
-            // balance_after = real post-recharge derived SUM for this bucket
-            // (recharge is immediately available: effective_at = NULL).
             let derived = Self::compute_available_balance_in_tx(
                 &mut tx,
                 &realm_id,
@@ -4880,9 +4442,6 @@ impl PointsRepository for PostgresPointsRepository {
                     created_at: now,
                 };
                 Self::create_revocation_record_in_tx(&mut tx, &record).await?;
-                // Lock this ledger's bound wallet (per-ledger by bucket_id)
-                // and assert it exists; the revoke no longer mutates the
-                // wallet projection (derived balance).
                 let bucket_id = ledger.bucket_id;
                 let _wallet = Self::find_wallet_by_user_bucket_for_update(
                     &mut tx,
@@ -4905,15 +4464,9 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Derived available balance SUM(remaining_amount) grouped by credit_type.
-    /// Same predicate as consumption selection — "seen
-    /// balance == spendable balance" — so future-effective rows are excluded
-    /// from the user-visible balance and bucket totals. Replaces reading
-    /// `points_wallets` Stored balance columns for available-balance semantics.
-    /// `bucket_ids` empty ⟺ aggregate across ALL the user's buckets (used by
-    /// `get_balance`'s user-total view); non-empty ⟺ restrict to listed
-    /// buckets (per-bucket grant responses). Empty-slice maps to no
-    /// `bucket_id` filter (the predicate still scopes by realm+user).
+    /// Derived SUM(remaining_amount) by credit_type — same predicate as
+    /// consumption selection, so seen balance == spendable balance and
+    /// future-effective rows are excluded. `bucket_ids` empty ⟺ all buckets.
     async fn compute_available_balance(
         &self,
         realm_id: &str,
@@ -4927,17 +4480,9 @@ impl PointsRepository for PostgresPointsRepository {
         Ok(balances)
     }
 
-    /// Single-scan source of the shared availability predicate: aggregates
-    /// `SUM(remaining_amount)` (per credit_type) and `MIN(expires_at)` (the
-    /// earliest upcoming pool expiry) over the SAME predicate consumption
-    /// selects from, in one `GROUP BY credit_type` query — so a balance read
-    /// never pays a second round trip for its expiry projection, and the two
-    /// figures can never be computed over different row sets. The expiry
-    /// gate (`expires_at > now`) drops permanent (NULL) and already-expired
-    /// rows, so the MIN is over live expiring rows only; the overall value
-    /// is the MIN across the per-credit-type MINs. `None` ⟺ no expiring
-    /// pool balance in scope. `bucket_ids` semantics mirror
-    /// `compute_available_balance` (empty ⟺ all the user's buckets).
+    /// One `GROUP BY credit_type` query yields both the balance SUMs and the
+    /// earliest `MIN(expires_at)` over the SAME predicate — the two figures can
+    /// never come from different row sets. `None` ⟺ no expiring pool balance.
     fn compute_available_balance_with_expiry(
         &self,
         realm_id: &str,
@@ -4950,9 +4495,7 @@ impl PointsRepository for PostgresPointsRepository {
         let realm_id = realm_id.to_string();
         let bucket_ids = bucket_ids.to_vec();
         async move {
-            // Coalesce to a sentinel-safe form: empty slice ⇒ no bucket_id
-            // filter (aggregate across all the user's buckets). ANY() on an
-            // empty array evaluates to FALSE, so we branch the SQL.
+            // ANY() on an empty array is FALSE, so empty slice branches the SQL.
             let rows: Vec<(String, i64, Option<chrono::DateTime<chrono::Utc>>)> = if bucket_ids
                 .is_empty()
             {
@@ -5013,12 +4556,7 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Earliest upcoming pool expiry: `MIN(expires_at)` over the same
-    /// predicate as `compute_available_balance`. The expiry gate
-    /// (`expires_at > now`) drops permanent (NULL) and already-expired rows,
-    /// so the MIN is over live expiring rows only. `None` ⟺ no expiring pool
-    /// balance in scope. `bucket_ids` semantics mirror
-    /// `compute_available_balance` (empty ⟺ all the user's buckets).
+    /// `MIN(expires_at)` over live expiring rows; `None` ⟺ no expiring balance.
     async fn compute_next_pool_expiry(
         &self,
         realm_id: &str,
@@ -5032,12 +4570,6 @@ impl PointsRepository for PostgresPointsRepository {
         Ok(next_expiry)
     }
 
-    /// Explicitly covered bucket ids for a client app in a realm.
-    /// Same coverage set as the in-tx consume path (`find_covered_bucket_ids_in_tx`):
-    /// explicit `credit_bucket_client_apps` rows, no `enabled` filter — balances
-    /// held in a disabled bucket stay visible and spendable (credit-bucket
-    /// PRD §4.2); disabling only hides the bucket from the catalog and blocks
-    /// new grants.
     fn find_covered_bucket_ids(
         &self,
         realm_id: &str,
@@ -5065,14 +4597,9 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Derived available balance broken down by `(bucket_id, credit_type)`.
-    /// Same predicate as `compute_available_balance`, used by
-    /// bucket overview / bucket delete guard / `list_wallets` bulk-derived
-    /// assembly so they no longer read `points_wallets.total_balance` (avoids
-    /// future-effective leakage and bucket mis-judgement).
-    /// NOTE: `bucket_ids` empty ⟺ no bucket filter (aggregate every bucket in
-    /// the realm). Callers that need "current page only" should pass the
-    /// concrete bucket_id list.
+    /// Derived balance by `(bucket_id, credit_type)`; replaces the dropped
+    /// `total_balance` reads (avoids future-effective leakage). `bucket_ids`
+    /// empty ⟺ every bucket in the realm.
     fn compute_bucket_available_balances(
         &self,
         realm_id: &str,
@@ -5135,20 +4662,9 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Pre-grant the next period for a schedule. Writes a
-    /// ledger row carrying `effective_at`/`expires_at` PLUS a
-    /// `points_grant_records(schedule_id, period_number)` row (UNIQUE
-    /// idempotency) linked to the new ledger via `ledger_id` FK. Idempotent:
-    /// a re-call for an already-written `(schedule_id, period_number)` returns
-    /// the existing ledger without re-writing.
-    /// Real transactional pre-grant: `FOR UPDATE schedule`
-    /// (serializes concurrent callers), check
-    /// `points_grant_records(schedule_id, period_number)` existence (HIT →
-    /// return existing ledger via `ledger_id` FK bridge), else create ledger +
-    /// wallet delta + transaction record (mirroring `grant_points_atomic`
-    /// in-tx), INSERT `points_grant_records(... ledger_id = ledger.id ...)`
-    /// (FK bridge), and advance the schedule's `next_grant_time` /
-    /// `granted_periods` to the just-granted period.
+    /// FOR UPDATE on the schedule serializes callers; the UNIQUE
+    /// `(schedule_id, period_number)` grant record makes re-calls return the
+    /// existing ledger (idempotent).
     fn pregrant_next_period_atomic(
         &self,
         realm_id: &str,
@@ -5167,9 +4683,6 @@ impl PointsRepository for PostgresPointsRepository {
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            // 1) Lock the schedule row for the duration of this pre-grant so
-            // concurrent callers serialize on the (schedule_id, period_number)
-            // idempotency check. Re-read current state inside the lock.
             let row =
                 sqlx::query("SELECT active FROM points_grant_schedules WHERE id = $1 FOR UPDATE")
                     .bind(schedule.id)
@@ -5192,9 +4705,6 @@ impl PointsRepository for PostgresPointsRepository {
                 )));
             }
 
-            // 2) Idempotency: if a grant_record already exists for this
-            // (schedule_id, period_number), return its ledger row via the
-            // ledger_id FK bridge.
             let existing_ledger_id: Option<Uuid> = sqlx::query_scalar(
                 "SELECT ledger_id FROM points_grant_records WHERE schedule_id = $1 AND period_number = $2 LIMIT 1",
             )
@@ -5224,10 +4734,6 @@ impl PointsRepository for PostgresPointsRepository {
                 return Self::row_to_points_credit_ledger(row);
             }
 
-            // 3) No prior grant_record — create the ledger row, apply wallet
-            // delta, and write a points_transactions row (mirroring
-            // `grant_points_atomic` in-tx). `source_type` /
-            // `credit_type` come from the schedule's grant semantics.
             let credit_type = match schedule.subscription_id {
                 Some(_) => CreditType::SubscriptionCredit,
                 None => CreditType::FreePeriodicCredit,
@@ -5272,11 +4778,6 @@ impl PointsRepository for PostgresPointsRepository {
             let created_ledger = Self::create_ledger_in_tx(&mut tx, &ledger).await?;
             let delta = WalletDelta::grant(credit_type, amount);
             let _ = Self::apply_wallet_delta_in_tx(&mut tx, wallet.id, delta).await?;
-            // balance_after = real post-pregrant derived SUM for this bucket.
-            // Pre-grant rows carry a future `effective_at`, so the
-            // derived SUM predicate excludes them until the period starts —
-            // `balance_after` reflects the currently-available balance, not the
-            // pre-granted total.
             let derived = Self::compute_available_balance_in_tx(
                 &mut tx,
                 &realm_id,
@@ -5322,12 +4823,6 @@ impl PointsRepository for PostgresPointsRepository {
             )
             .await?;
 
-            // 4) Insert the grant_record linking to the ledger row (FK bridge).
-            // The UNIQUE(schedule_id, period_number) constraint is
-            // the period-level business idempotency guarantee.
-            // 4b) Insert the grant_record via raw SQL (the `&mut` sqlx tx
-            // cannot be shared with sea-orm). Column order matches
-            // `create_revocation_record_in_tx` for consistency.
             let grant_record_id = Uuid::now_v7();
             sqlx::query(
                 r#"
@@ -5349,21 +4844,12 @@ impl PointsRepository for PostgresPointsRepository {
             .execute(&mut *tx)
             .await
             .map_err(|e| {
-                // Surface UNIQUE violations loudly: a duplicate means a
-                // concurrent pre-grant won the race between our existence
-                // check and this INSERT; the caller's retry will hit the
-                // idempotency branch.
                 CoreError::DatabaseError(format!(
                     "pregrant grant_record insert failed (schedule {} period {}): {}",
                     schedule.id, period_number, e
                 ))
             })?;
 
-            // 5) Advance the schedule. `granted_periods` becomes the latest
-            // period granted; `next_grant_time` becomes the start of the
-            // next nominal period. Using the domain's own
-            // `next_grant_time(base, n)` arithmetic keeps a single source
-            // of truth for period cadence.
             let advanced_granted_periods = period_number_i64.max(schedule.granted_periods);
             let next_period_index = advanced_granted_periods
                 .checked_add(1)
@@ -5394,17 +4880,9 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Scan for schedules whose next pre-grant is due. Returns
-    /// **candidates** whose `active=TRUE AND next_grant_time <= $before`; this
-    /// method intentionally does NOT do a SQL-side `NOT EXISTS` against
-    /// `points_grant_records`: `period_number` derivation depends on
-    /// `first_period_start`/`nominal_period_duration` (domain
-    /// `derive_period_number`) and duplicating it inside SQL would drift from
-    /// the domain's single source of truth. The caller (worker
-    /// `PointsPreGrantJob` / domain) re-derives `period_number` per-row and
-    /// checks `points_grant_records` absence before calling
-    /// `pregrant_next_period_atomic`. This is a best-effort warming scan;
-    /// returning extra candidates is harmless.
+    /// Best-effort warming scan; deliberately no SQL-side `NOT EXISTS` against
+    /// grant records — `period_number` derivation lives in the domain
+    /// (`derive_period_number`) and the caller re-checks before pre-granting.
     fn find_schedules_due_for_pregrant(
         &self,
         before: chrono::DateTime<chrono::Utc>,
@@ -5433,10 +4911,6 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Single-user free-periodic due schedule scan for read-path realization.
-    /// `WHERE realm_id AND user_id AND active AND
-    /// subscription_id IS NULL AND next_grant_time <= before` (lead_time=0,
-    /// only already-due periods).
     fn find_due_free_grant_schedules_for_user(
         &self,
         realm_id: &str,
@@ -5471,20 +4945,9 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Row-level reclaim of a pre-granted ledger row. Sets the
-    /// resolved ledger row to `status='revoked'` and
-    /// `revoked_amount += remaining_amount`; derived balance auto-excludes it,
-    /// so no wallet back-adjustment is performed. Returns the number of rows
-    /// affected (0 ⟺ locator did not resolve an active row, caller may treat
-    /// as idempotent no-op). For partially-consumed rows (`used_amount > 0`),
-    /// a `PointsRevocationRecord(reason='subscription_pre_grant_reclaim',
-    /// revocation_type=CancelRevoke)` is written so the shortfall is auditable.
-    /// `ReclaimLocator::BySourceId(src)` filters
-    /// `points_credit_ledger.source_id` directly;
-    /// `ReclaimLocator::BySchedulePeriod{..}` is resolved to the unique ledger
-    /// row via the `points_grant_records.ledger_id` FK subquery
-    /// (FK bridge — `points_credit_ledger` has no `schedule_id` /
-    /// `period_number` columns).
+    /// Marks the ledger row revoked; derived balance auto-excludes it (no wallet
+    /// back-adjustment). Partially-consumed rows get an audit shortfall record.
+    /// Returns affected rows (0 ⟺ idempotent no-op).
     fn revoke_pregrant_ledger_row_atomic(
         &self,
         realm_id: &str,
@@ -5500,19 +4963,10 @@ impl PointsRepository for PostgresPointsRepository {
                 .await
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            // resolves via the `points_grant_records.ledger_id` FK subquery
-            // (UNIQUE(schedule_id, period_number) guarantees at most one row).
-            // `points_credit_ledger.remaining_amount` is a GENERATED column
-            // (`granted_amount - used_amount - revoked_amount`), so it
-            // regenerates to 0 the moment `revoked_amount` increases. A plain
-            // `UPDATE ... RETURNING *` would therefore hand back
-            // `remaining_amount = 0`, and the shortfall record below would be
-            // written with `revoked_amount = 0` (violating
-            // `points_revocation_records.revoked_amount > 0`). The CTE locks +
-            // captures the pre-update `remaining_amount` as `yanked` so the
-            // debt record carries the real unused portion this reclaim removed.
-            // `BySchedulePeriod` resolves via the `points_grant_records.ledger_id`
-            // FK subquery (UNIQUE(schedule_id, period_number) ⟹ ≤1 row).
+            // `remaining_amount` is GENERATED — it regenerates to 0 the moment
+            // `revoked_amount` rises, so the CTE captures the pre-update value as
+            // `yanked` (a plain RETURNING would write a `revoked_amount = 0` debt
+            // record, violating the `> 0` CHECK).
             let rows: Vec<ReclaimTargetRow> = match locator {
                 ReclaimLocator::BySourceId(src) => sqlx::query_as::<_, ReclaimTargetRow>(
                     r#"
@@ -5577,11 +5031,6 @@ impl PointsRepository for PostgresPointsRepository {
                 .map_err(|e| CoreError::DatabaseError(e.to_string()))?,
             };
 
-            // Record shortfall for any partially-consumed row.
-            // `used_amount > 0` means the pre-granted period was already spent
-            // before reclaim; the revocation record makes that debt visible to
-            // audit / billing. Fully-unused rows (used_amount == 0) need no
-            // debt record — the ledger row itself is sufficient.
             let now = chrono::Utc::now();
             for row in &rows {
                 if row.used_amount > 0 {
@@ -5591,10 +5040,6 @@ impl PointsRepository for PostgresPointsRepository {
                         user_id: row.user_id,
                         realm_id: row.realm_id.clone(),
                         revocation_type: RevocationType::CancelRevoke,
-                        // `yanked` is the pre-update remaining_amount (the
-                        // unused portion this reclaim just moved into
-                        // revoked_amount); `used_amount` is preserved on the
-                        // ledger row itself for audit.
                         revoked_amount: row.yanked,
                         reason: reason.clone(),
                         reference_id: Some(format!(
@@ -5615,11 +5060,6 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Locate active quota entitlements for the consume / balance read path
-    /// Window availability is computed by the
-    /// caller from the returned snapshots + `sum_consume_in_window`.
-    /// `bucket_id = None` omits the bucket filter, returning active
-    /// entitlements across all the user's buckets.
     fn find_active_quota_entitlements(
         &self,
         realm_id: &str,
@@ -5680,9 +5120,6 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Sliding-window consume aggregation. Backed by
-    /// `idx_points_transactions_window_agg`. `window_start` is
-    /// `now - window_seconds`; the caller computes it per window.
     fn sum_consume_in_window(
         &self,
         realm_id: &str,
@@ -5718,11 +5155,6 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Grant a quota entitlement atomically. Idempotent via
-    /// `UNIQUE(realm_id, user_id, bucket_id, credit_type, idempotency_key)`.
-    /// `ON CONFLICT DO NOTHING RETURNING *` returns the freshly inserted row;
-    /// if it returns nothing (replay), a follow-up SELECT returns the existing
-    /// row so the caller observes the persisted snapshot either way.
     fn grant_quota_entitlement_atomic(
         &self,
         entitlement: PointsQuotaEntitlement,
@@ -5780,9 +5212,6 @@ impl PointsRepository for PostgresPointsRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
 
-            // Idempotent replay path: conflict suppressed the INSERT — read the
-            // pre-existing row and return it so the caller sees the persisted
-            // snapshot.
             let row = match inserted {
                 Some(row) => row,
                 None => sqlx::query_as::<_, PointsQuotaEntitlementRow>(
@@ -5812,11 +5241,6 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Revoke the active quota entitlement for
-    /// `(realm_id, user_id, bucket_id, credit_type, source_id)`.
-    /// Sets `status='revoked'` + `effective_until=revoke_at`; already-consumed
-    /// usage is NOT reverse-adjusted (ages out via window slide). No-op
-    /// (`Ok()`) if no active entitlement matches — replay-safe.
     fn revoke_quota_entitlement_atomic(
         &self,
         realm_id: &str,
@@ -5857,11 +5281,8 @@ impl PointsRepository for PostgresPointsRepository {
         }
     }
 
-    /// Sweep-expire quota entitlements whose `effective_until` has passed
-    /// Sets matched rows to `status='expired'` in
-    /// batches of `batch_size`. Postgres has no `UPDATE ... LIMIT`, so a
-    /// CTE+ctid sub-select bounds the update (the standard Postgres idiom).
-    /// NOT a correctness backstop — window availability is a pure function of
+    /// CTE+ctid bounds the batched update (no `UPDATE ... LIMIT` in Postgres).
+    /// Not a correctness backstop — window availability is a pure function of
     /// the consume stream + effective interval.
     fn expire_quota_entitlements_batch(
         &self,
@@ -5913,15 +5334,9 @@ impl PointsRepository for PostgresPointsRepository {
 
                 match Self::insert_or_load_event_in_tx(&mut tx, &event).await? {
                     EventInsertOutcome::Existing { id, status } if status == "completed" => {
-                        // Replay branch: lock + read the completed event and
-                        // reconstruct the FIRST-run result set WITHOUT reading
-                        // current rule / bucket config.
                         let result_count =
                             match Self::lock_completed_event_for_replay_in_tx(&mut tx, id).await? {
                                 Some(count) => count,
-                                // Raced: the row is no longer completed between
-                                // the load and the lock. Restart the loop so the
-                                // insert path re-evaluates.
                                 None => {
                                     drop(tx);
                                     continue;
@@ -5933,16 +5348,12 @@ impl PointsRepository for PostgresPointsRepository {
                             schedule_rows: Self::replay_schedule_rows_in_tx(&mut tx, id).await?,
                         };
                         let results = fold_replay_results(rows, result_count, id)?;
-                        // Commit releases the row locks; nothing was written.
                         tx.commit()
                             .await
                             .map_err(|e| CoreError::DatabaseError(e.to_string()))?;
                         return Ok(results);
                     }
                     EventInsertOutcome::Existing { status: ref s, .. } if s == "processing" => {
-                        // Another in-flight caller holds the processing row.
-                        // Drop this transaction and retry; the holder will
-                        // either commit (→ replay) or roll back (→ first run).
                         drop(tx);
                         continue;
                     }
@@ -5953,13 +5364,9 @@ impl PointsRepository for PostgresPointsRepository {
                         )));
                     }
                     EventInsertOutcome::InsertedProcessing(event_id) => {
-                        // Free → paid transition (PRD points.md: the free
-                        // window stops immediately when a user buys/renews a
-                        // paid plan; registration credits stay). The first
-                        // run of any subscription_* grant event deactivates
-                        // the user's free-periodic window in the same
-                        // transaction; replays of a completed event skip
-                        // this branch, keeping the deactivation idempotent.
+                        // Free → paid: the free window stops immediately when a
+                        // paid plan is bought/renewed (registration credits stay);
+                        // first run of a subscription_* event deactivates it in-tx.
                         if matches!(
                             event.trigger,
                             DistributionTrigger::SubscriptionInitial
@@ -5973,8 +5380,6 @@ impl PointsRepository for PostgresPointsRepository {
                             )
                             .await?;
                         }
-                        // First-run branch: resolve rules, validate buckets,
-                        // write all results + complete the event in one commit.
                         let results =
                             Self::execute_first_run_in_tx(&mut tx, event_id, &event, &selection)
                                 .await?;

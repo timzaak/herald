@@ -1,14 +1,5 @@
-// =============================================================================
-// Invoice User Scenario Tests
-// =============================================================================
-//
-// Tests for user-facing invoice APIs: apply, list my invoices, get my invoice,
-// cross-user isolation, cross-realm isolation, and admin endpoint rejection.
-//
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-IV-011, US-IV-008
-//
-// =============================================================================
+// US-IV-011, US-IV-008 — user-side invoice apply/list/detail, cross-user and
+// cross-realm isolation, admin endpoint rejection for regular users.
 
 #[cfg(test)]
 mod tests {
@@ -33,14 +24,11 @@ mod tests {
 
     use SchemaTestContext as InvoiceTestContext;
 
-    // Helper: parse response body to JSON
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// Helper: create a regular user session (no admin role).
-    /// Returns (token, user_id).
     async fn create_regular_user_session(ctx: &InvoiceTestContext, email: &str) -> (String, Uuid) {
         let (token, user_id_str) =
             crate::tests::helpers::create_admin_session_with_user(ctx, email, 1800).await;
@@ -63,7 +51,6 @@ mod tests {
         })
     }
 
-    /// Helper: set up seller config for a realm via admin API.
     async fn setup_seller_config(app: &axum::Router, admin_token: &str, _realm_id: &str) {
         let put_payload = json!({
             "sellerName": "Test Seller Corp",
@@ -94,8 +81,6 @@ mod tests {
         );
     }
 
-    /// Helper: create a user_application invoice directly in the DB.
-    /// Used for isolation tests where we need invoices belonging to a specific user.
     async fn create_user_invoice_in_db(
         ctx: &InvoiceTestContext,
         realm_id: &str,
@@ -142,7 +127,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Insert history record
         sqlx::query(
             "INSERT INTO invoice_history (id, invoice_id, event_type, actor_user_id, actor_type, changes, created_at)
              VALUES ($1, $2, 'created', $3, 'user', '{\"field\":\"status\",\"from\":null,\"to\":\"draft\"}', NOW())",
@@ -157,7 +141,6 @@ mod tests {
         invoice_id
     }
 
-    /// Helper: create a payment_attempts row for testing ownership validation.
     async fn create_test_payment_attempt(
         ctx: &InvoiceTestContext,
         realm_id: &str,
@@ -178,7 +161,6 @@ mod tests {
         pa_id
     }
 
-    /// Helper: create a subscription row for testing ownership validation.
     async fn create_test_subscription(
         ctx: &InvoiceTestContext,
         realm_id: &str,
@@ -200,18 +182,7 @@ mod tests {
         sub_id
     }
 
-    // =========================================================================
-    // US-IV-011: Apply Invoice Scenarios
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-011 验收标准 1, 2, 3
-
-    // -------------------------------------------------------------------------
     // test_user_apply_invoice_for_payment -- submit application, verify draft
-    // -------------------------------------------------------------------------
-    // Given: A regular user with a payment_attempt_id and seller config
-    // When: POST /my/invoices with ApplyInvoiceRequest
-    // Then: Returns 201 with status "draft", source "user_application"
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -219,7 +190,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin with billing permissions and seller config
         let admin_token =
             setup_billing_admin_session(ctx, "invoice-user-apply-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
@@ -228,7 +198,6 @@ mod tests {
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-user-apply@test.com").await;
 
-        // Create a real payment_attempt row so the handler validates ownership
         let payment_attempt_id = create_test_payment_attempt(ctx, &realm_id, user_id).await;
 
         let payload = json!({
@@ -259,38 +228,29 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CREATED);
         let body = parse_body(response.into_body()).await;
 
-        // Verify draft status and user_application source
         assert_eq!(body["status"], "draft");
         assert_eq!(body["source"], "user_application");
         assert_eq!(body["currency"], "USD");
         assert_eq!(body["billingName"], "John Applicant");
         assert_eq!(body["billingEmail"], "john@applicant.com");
 
-        // Verify invoice number assigned
         assert!(
             body["invoiceNumber"].is_string(),
             "Expected invoiceNumber to be set"
         );
 
-        // Verify empty line items (user drafts start with no line items)
         let items = body["lineItems"].as_array().unwrap();
         assert!(
             items.is_empty(),
             "Expected empty line items for user application draft"
         );
 
-        // Verify history has a "created" event
         let history = body["history"].as_array().unwrap();
         let has_created = history.iter().any(|h| h["eventType"] == "created");
         assert!(has_created, "Expected 'created' event in history");
     }
 
-    // -------------------------------------------------------------------------
     // test_user_apply_invoice_seller_auto_filled -- seller from realm config
-    // -------------------------------------------------------------------------
-    // Given: Seller config is set up for the realm
-    // When: User applies for invoice
-    // Then: Seller info is auto-filled from the realm seller config
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -298,7 +258,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin and seller config
         let admin_token =
             setup_billing_admin_session(ctx, "invoice-user-seller-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
@@ -307,7 +266,6 @@ mod tests {
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-user-seller@test.com").await;
 
-        // Create a real subscription row so the handler validates ownership
         let subscription_id = create_test_subscription(ctx, &realm_id, user_id).await;
 
         let payload = json!({
@@ -336,19 +294,13 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CREATED);
         let body = parse_body(response.into_body()).await;
 
-        // Verify seller info is auto-filled from config
         assert_eq!(body["sellerName"], "Test Seller Corp");
         assert_eq!(body["sellerAddress"], "456 Commerce St");
         assert_eq!(body["sellerEmail"], "seller@testcorp.com");
         assert_eq!(body["sellerPhone"], "+1-555-0200");
     }
 
-    // -------------------------------------------------------------------------
     // test_user_apply_invoice_no_seller_config_rejected -- 400 when no config
-    // -------------------------------------------------------------------------
-    // Given: No seller config for the realm
-    // When: User applies for invoice
-    // Then: Returns 400 with appropriate error message
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -356,12 +308,9 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Create regular user (no admin, no seller config setup)
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-user-no-seller@test.com").await;
 
-        // Create a real payment_attempt row so ownership validation passes,
-        // then the handler will fail on the missing seller config
         let payment_attempt_id = create_test_payment_attempt(ctx, &realm_id, user_id).await;
 
         let payload = json!({
@@ -402,12 +351,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // test_user_apply_invoice_for_other_user_payment_rejected -- 403
-    // -------------------------------------------------------------------------
-    // Given: A regular user
-    // When: The user references a payment attempt outside the session realm
-    // Then: The resource is not visible
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -449,18 +393,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // US-IV-008: My Invoices Scenarios
-    // =========================================================================
-    // User Story: docs/user-stories/13-invoice-user-stories.md
-    // Covers: US-IV-008 验收标准 1, 2, 3
-
-    // -------------------------------------------------------------------------
     // test_user_list_my_invoices -- only own invoices visible
-    // -------------------------------------------------------------------------
-    // Given: User A has 2 invoices, User B has 1 invoice
-    // When: User A calls GET /my/invoices
-    // Then: Only User A's 2 invoices are returned
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -468,7 +401,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Create two regular users
         let (user_a_token, user_a_id) =
             create_regular_user_session(ctx, "invoice-list-a@test.com").await;
         let (_user_b_token, user_b_id) =
@@ -481,7 +413,6 @@ mod tests {
         // Create 1 invoice for user B
         let _inv_b1 = create_user_invoice_in_db(ctx, &realm_id, user_b_id).await;
 
-        // User A lists their invoices
         let response = app
             .clone()
             .oneshot(
@@ -498,7 +429,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = parse_body(response.into_body()).await;
 
-        // User A should see exactly 2 invoices
         assert_eq!(
             body["total"], 2,
             "User A should see exactly 2 of their own invoices, got: {}",
@@ -509,12 +439,7 @@ mod tests {
         assert_eq!(data.len(), 2);
     }
 
-    // -------------------------------------------------------------------------
     // test_user_get_my_invoice_detail -- detail with line items
-    // -------------------------------------------------------------------------
-    // Given: A user with an invoice that has line items
-    // When: GET /my/invoices/{id}
-    // Then: Returns full detail including line items
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -525,10 +450,8 @@ mod tests {
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-detail-user@test.com").await;
 
-        // Create invoice for this user
         let invoice_id = create_user_invoice_in_db(ctx, &realm_id, user_id).await;
 
-        // Add a line item
         sqlx::query(
             "INSERT INTO invoice_line_item (id, invoice_id, sort_order, name, quantity, unit_price, subtotal)
              VALUES ($1, $2, 1, 'Pro Plan Subscription', '1', 5000, 5000)",
@@ -539,14 +462,12 @@ mod tests {
         .await
         .unwrap();
 
-        // Update totals
         sqlx::query("UPDATE invoice SET subtotal = 5000, total = 5000 WHERE id = $1")
             .bind(invoice_id)
             .execute(&ctx.app_state.pool)
             .await
             .unwrap();
 
-        // Get the detail
         let response = app
             .clone()
             .oneshot(
@@ -563,35 +484,26 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let detail = parse_body(response.into_body()).await;
 
-        // Verify basic fields
         assert_eq!(detail["status"], "draft");
         assert_eq!(detail["source"], "user_application");
         assert_eq!(detail["currency"], "USD");
         assert_eq!(detail["billingName"], "Test User Client");
         assert_eq!(detail["sellerName"], "Seller Inc");
 
-        // Verify amounts
         assert_eq!(detail["subtotal"], 5000);
         assert_eq!(detail["total"], 5000);
 
-        // Verify line items
         let items = detail["lineItems"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["name"], "Pro Plan Subscription");
         assert_eq!(items[0]["subtotal"], 5000);
 
-        // Verify history
         let history = detail["history"].as_array().unwrap();
         let has_created = history.iter().any(|h| h["eventType"] == "created");
         assert!(has_created, "Expected 'created' event in history");
     }
 
-    // -------------------------------------------------------------------------
     // test_my_invoice_detail_rejects_non_user_identity -- handler contract
-    // -------------------------------------------------------------------------
-    // Given: A non-user identity in the same realm
-    // When: The my invoice detail handler is called
-    // Then: It rejects before relying on ownership mismatch
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -632,12 +544,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // test_regular_user_cannot_use_admin_endpoints -- admin endpoints return 403
-    // -------------------------------------------------------------------------
-    // Given: A regular user (no billing.manage or billing.view permissions)
-    // When: Accessing admin invoice endpoints
-    // Then: Returns 403
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -645,7 +552,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let _realm_id = ctx._realm_id.clone();
 
-        // Create a regular user
         let (user_token, _user_id) =
             create_regular_user_session(ctx, "invoice-admin-reject@test.com").await;
 
@@ -783,16 +689,9 @@ mod tests {
         }
     }
 
-    // =========================================================================
     // Edge Cases
-    // =========================================================================
 
-    // -------------------------------------------------------------------------
     // test_apply_invoice_with_subscription_reference -- optional subscription link
-    // -------------------------------------------------------------------------
-    // Given: A regular user and seller config
-    // When: POST /my/invoices with subscriptionId
-    // Then: Invoice created with subscriptionId reference
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -800,7 +699,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin and seller config
         let admin_token = setup_billing_admin_session(ctx, "invoice-subs-ref-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
 
@@ -808,7 +706,6 @@ mod tests {
         let (user_token, user_id) =
             create_regular_user_session(ctx, "invoice-subs-ref@test.com").await;
 
-        // Create a real subscription row so the handler validates ownership
         let subscription_id = create_test_subscription(ctx, &realm_id, user_id).await;
 
         let payload = json!({
@@ -837,7 +734,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CREATED);
         let body = parse_body(response.into_body()).await;
 
-        // Verify subscription reference is stored
         assert_eq!(
             body["subscriptionId"],
             subscription_id.to_string(),
@@ -845,12 +741,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // test_apply_invoice_status_tracking -- user sees status changes after admin
-    // -------------------------------------------------------------------------
-    // Given: User creates an invoice application (draft)
-    // When: Admin issues it
-    // Then: User sees status changed to "issued" when listing or getting detail
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -858,7 +749,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin and seller config
         let admin_token = setup_billing_admin_session(ctx, "invoice-tracking-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
 
@@ -897,7 +787,6 @@ mod tests {
         let invoice_id = apply_body["id"].as_str().unwrap();
         assert_eq!(apply_body["status"], "draft");
 
-        // Verify user sees "draft" in their list
         let list_response = app
             .clone()
             .oneshot(
@@ -984,7 +873,6 @@ mod tests {
             "User should see the invoice status changed to 'issued' after admin issues it"
         );
 
-        // Verify history contains both "created" and "issued" events
         let history = detail["history"].as_array().unwrap();
         let has_created = history.iter().any(|h| h["eventType"] == "created");
         let has_issued = history.iter().any(|h| h["eventType"] == "issued");
@@ -995,12 +883,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // test_apply_invoice_requires_payment_or_subscription -- validation
-    // -------------------------------------------------------------------------
-    // Given: A regular user and seller config
-    // When: POST /my/invoices without payment_attempt_id or subscription_id
-    // Then: Returns 400
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1008,7 +891,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin and seller config
         let admin_token =
             setup_billing_admin_session(ctx, "invoice-validation-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
@@ -1047,16 +929,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Ownership Validation Tests (FK replaced by business logic)
-    // =========================================================================
 
-    // -------------------------------------------------------------------------
     // test_user_apply_invoice_other_user_payment_rejected -- 403 for wrong owner
-    // -------------------------------------------------------------------------
-    // Given: User A creates a payment_attempt
-    // When: User B tries to apply for invoice using User A's payment_attempt_id
-    // Then: Returns 403
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1064,11 +939,9 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin and seller config
         let admin_token = setup_billing_admin_session(ctx, "invoice-owner-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
 
-        // Create two regular users
         let (_user_a_token, user_a_id) =
             create_regular_user_session(ctx, "invoice-owner-a@test.com").await;
         let (user_b_token, _user_b_id) =
@@ -1108,12 +981,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // test_user_apply_invoice_nonexistent_payment_rejected -- 400
-    // -------------------------------------------------------------------------
-    // Given: A regular user
-    // When: Applying for invoice with a nonexistent payment_attempt_id
-    // Then: Returns 400
 
     #[test_context(InvoiceTestContext)]
     #[tokio::test]
@@ -1121,7 +989,6 @@ mod tests {
         let app = ctx.create_unified_test_router();
         let realm_id = ctx._realm_id.clone();
 
-        // Set up admin and seller config
         let admin_token = setup_billing_admin_session(ctx, "invoice-nonexist-admin@test.com").await;
         setup_seller_config(&app, &admin_token, &realm_id).await;
 
@@ -1162,9 +1029,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // 回归（审计 run-1：external_sync_invoice_exists:first-key-short-circuit）
-    // -------------------------------------------------------------------------
 
     /// 双 key（paymentAttemptId + subscriptionId）申请发票时，重复守卫必须
     /// 同时检查两个归属键：webhook 写入的外部发票挂在订阅键上（attempt 为

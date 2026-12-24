@@ -40,10 +40,8 @@ export function ProfileSecurity() {
   const [passkeyRegistering, setPasskeyRegistering] = useState(false)
   const [activeTab, setActiveTab] = useState('password')
 
-  // Whether Passkey/TOTP are enabled for this realm. Each feature's tab is
-  // hidden when the realm has it disabled, so users never see setup/management
-  // affordances (or a misleading "X is not enabled for this realm" error after
-  // entering a password) for a feature the realm turned off.
+  // Hide each feature's tab when the realm disabled it — no setup/management
+  // affordances (or misleading errors) for a feature the realm turned off.
   const { data: userFeatureAvailability } = useQuery(userFeatureAvailabilityQueryOptions)
   const passkeyEnabled = userFeatureAvailability?.user.passkeyEnabled ?? false
   const totpEnabled = userFeatureAvailability?.user.totpEnabled ?? false
@@ -59,10 +57,8 @@ export function ProfileSecurity() {
     (userPhoneStatus?.phoneLoginEnabled ?? false) && (userPhoneStatus?.smsConfigured ?? false)
   const phoneTabVisible = phoneCanManage || (userPhoneStatus?.bound ?? false)
 
-  // The password tab is the only always-present one; with TOTP and Passkey both
-  // disabled it would sit alone above the "Change Password" heading — a tab
-  // that switches nothing. Hide the whole tab bar then and show the form
-  // directly.
+  // With TOTP and Passkey both disabled the password tab would switch nothing
+  // — hide the whole tab bar and show the form directly.
   const hasFeatureTabs = totpEnabled || passkeyEnabled || phoneTabVisible
 
   // TOTP force-mode guidance (totp PRD §5.2): when the realm forces TOTP and
@@ -75,11 +71,9 @@ export function ProfileSecurity() {
   const showTotpGuidance =
     totpEnabled && totpForceEnabled && totpStatus !== undefined && !totpStatus.enabled
 
-  // Force-mode guidance (passkey PRD §4.1): when the realm forces Passkey and
-  // this user has none registered, surface a prompt pointing at the passkey
-  // tab. Guidance only — nothing is blocked. The status query is gated on
-  // passkeyEnabled because forceEnabled is only read when that is true, so
-  // realms with Passkey off skip the extra status request.
+  // Passkey force-mode guidance (passkey PRD §4.1): prompt toward the passkey
+  // tab; nothing is blocked. The status query is gated on passkeyEnabled
+  // (forceEnabled is only read then), so disabled realms skip the request.
   const { data: passkeyStatus } = useQuery({
     ...passkeyStatusQueryOptions(realmId),
     enabled: passkeyEnabled,

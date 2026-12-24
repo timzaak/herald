@@ -1,11 +1,5 @@
-/**
- * Billing and Subscription Types
- *
- * Type definitions for billing-related functionality including subscription history.
- */
 import { m } from '@/paraglide/messages'
 
-// Subscription history event types
 export type SubscriptionHistoryEventType =
   | 'created'
   | 'upgraded'
@@ -168,11 +162,6 @@ export function getSubscriptionStatusLabels(): Readonly<Record<SubscriptionStatu
   ) as Readonly<Record<SubscriptionStatus, string>>
 }
 
-/**
- * Returns the badge variant for a subscription status
- * @param status - The subscription status
- * @returns The badge variant ('default', 'secondary', or 'destructive')
- */
 export function getStatusBadgeVariant(
   status: SubscriptionStatus
 ): 'default' | 'secondary' | 'destructive' {

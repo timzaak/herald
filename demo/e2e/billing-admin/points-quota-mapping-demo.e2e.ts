@@ -1,9 +1,4 @@
-/**
- * Mapping distribution-rule editor Demo.
- *
- * Draft user story: US-MWGR-001
- * Source: docs/user-stories/billing/multi-wallet-grant-rules.md
- */
+// US-MWGR-001
 
 import { expect } from '@playwright/test'
 
@@ -56,8 +51,7 @@ test.describe('[Billing Admin] Mapping 多账户分发规则 (US-MWGR-001)', () 
       await page.locator(SELECTORS.pointRule.amountInput(PRIMARY_RULE_ID)).fill('121')
       await page.locator(SELECTORS.pointRule.amountInput(PROMO_RULE_ID)).fill('81')
       await expect(page.locator(SELECTORS.pointRule.trigger('topup'))).toHaveCount(2)
-      // Wait for the batch PUT: the reload in the next step must not abort
-      // the in-flight save.
+      // Await the batch PUT so the next step's reload cannot abort the in-flight save.
       const saveResponse = await mappingsPage.saveChangesAwaitBatchPut()
       expect(saveResponse.ok()).toBe(true)
       await expect(page.locator(SELECTORS.multiPriceMapping.mappingDetailPanel)).toBeVisible()

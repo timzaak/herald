@@ -1,20 +1,4 @@
-// Points System Scenario Test 74: Admin Grant Points
-//
-// **User Story**: US-PO-08 (Admin grants points to user)
-// **Priority**: P0
-//
-// **Covers**:
-// - Normal grant succeeds with correct balances
-// - Grant with validity days sets expires_at
-// - Amount <= 0 rejected (400)
-// - Empty reason rejected (400)
-// - User not found rejected (404)
-// - Permission denied for non-admin (403)
-// - Cross-realm rejected (403)
-// - Wallet auto-created on first grant
-// - Grant record appears in transaction history
-// - Cumulative grants update balance correctly
-//
+// Points Test 74: admin grant (US-PO-08) — balances, validityDays→expires_at, validation rejections, permissions, wallet auto-create, history, cumulative grants.
 
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::helpers::points_grant_helpers::{
@@ -25,20 +9,16 @@ use axum::http::StatusCode;
 use test_context::test_context;
 use uuid::Uuid;
 
-// Test 74.1: Normal grant succeeds
-// User Story: US-PO-08
-// Covers: Admin grants points to a user, balances updated correctly
+// US-PO-08
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_74_1_normal_grant_succeeds(ctx: &mut TestContext) {
-    // Given: Admin user with points.manage permission, target user exists
     let admin_email = "admin_74_1@test.com";
     let (admin_token, admin_user_id) = create_admin_session_with_user(ctx, admin_email, 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let target_user_id = create_target_user(ctx, "target_74_1@test.com").await;
 
-    // When: POST /api/points/grant with valid userId, amount=100, reason="test grant"
     let (status, body) = grant_points_admin_via_api(
         ctx,
         &ctx._realm_id,
@@ -50,7 +30,6 @@ async fn test_74_1_normal_grant_succeeds(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 200 response with transactionId, grantedBalance=100, totalBalance=100, expiresAt=null
     assert_eq!(status, StatusCode::OK, "Expected 200 OK, got {:?}", status);
     let resp = body.expect("Response body should exist");
     assert!(
@@ -66,25 +45,20 @@ async fn test_74_1_normal_grant_succeeds(ctx: &mut TestContext) {
         "expiresAt should be null for permanent grant"
     );
 
-    // Verify DB: granted_balance=100, total_balance=100
     assert_granted_balance(&ctx._app_state.pool, target_user_id, 100).await;
     assert_total_balance(&ctx._app_state.pool, target_user_id, 100).await;
 }
 
-// Test 74.2: Grant with validity days
-// User Story: US-PO-08
-// Covers: Grant with validityDays sets expiresAt approximately now+30 days
+// US-PO-08
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_74_2_grant_with_validity_days(ctx: &mut TestContext) {
-    // Given: Admin user, target user exists
     let admin_email = "admin_74_2@test.com";
     let (admin_token, admin_user_id) = create_admin_session_with_user(ctx, admin_email, 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let target_user_id = create_target_user(ctx, "target_74_2@test.com").await;
 
-    // When: POST with amount=200, reason="temporary bonus", validityDays=30
     let (status, body) = grant_points_admin_via_api(
         ctx,
         &ctx._realm_id,
@@ -96,7 +70,6 @@ async fn test_74_2_grant_with_validity_days(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 200 response, expiresAt is approximately now+30 days
     assert_eq!(status, StatusCode::OK, "Expected 200 OK, got {:?}", status);
     let resp = body.expect("Response body should exist");
     assert_eq!(resp["amount"], 200);
@@ -119,7 +92,6 @@ async fn test_74_2_grant_with_validity_days(ctx: &mut TestContext) {
         expires_at
     );
 
-    // Verify DB: credit ledger entry has expires_at set
     let ledger_expires: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
         "SELECT expires_at FROM points_credit_ledger WHERE user_id = $1 AND credit_type = 'granted_credit' ORDER BY created_at DESC LIMIT 1",
     )
@@ -134,21 +106,16 @@ async fn test_74_2_grant_with_validity_days(ctx: &mut TestContext) {
     );
 }
 
-// Test 74.6: Permission denied rejected
-// User Story: US-PO-08
-// Covers: Regular user (no admin role) gets 403
+// US-PO-08
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_74_6_permission_denied_rejected(ctx: &mut TestContext) {
-    // Given: Regular user (no admin role)
     let regular_email = "regular_74_6@test.com";
     let (regular_token, _regular_user_id) =
         create_admin_session_with_user(ctx, regular_email, 1800).await;
-    // Intentionally NOT calling grant_realm_admin_role
 
     let target_user_id = create_target_user(ctx, "target_74_6@test.com").await;
 
-    // When: POST grant request as regular user
     let (status, _) = grant_points_admin_via_api(
         ctx,
         &ctx._realm_id,
@@ -160,24 +127,19 @@ async fn test_74_6_permission_denied_rejected(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 403 response
     assert_eq!(status, StatusCode::FORBIDDEN, "regular user should get 403");
 }
 
-// Test 74.8: Wallet auto-created on first grant
-// User Story: US-PO-08
-// Covers: Target user exists but has no points_wallets row, grant auto-creates wallet
+// US-PO-08
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_74_8_wallet_auto_created_on_first_grant(ctx: &mut TestContext) {
-    // Given: Target user exists but has no points_wallets row
     let admin_email = "admin_74_8@test.com";
     let (admin_token, admin_user_id) = create_admin_session_with_user(ctx, admin_email, 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let target_user_id = create_target_user(ctx, "target_74_8@test.com").await;
 
-    // Verify no wallet exists
     let wallet_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM points_wallets WHERE user_id = $1)")
             .bind(target_user_id)
@@ -186,7 +148,6 @@ async fn test_74_8_wallet_auto_created_on_first_grant(ctx: &mut TestContext) {
             .unwrap();
     assert!(!wallet_exists, "User should have no wallet before grant");
 
-    // When: POST grant with amount=50
     let (status, body) = grant_points_admin_via_api(
         ctx,
         &ctx._realm_id,
@@ -198,15 +159,12 @@ async fn test_74_8_wallet_auto_created_on_first_grant(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: 200 response
     assert_eq!(status, StatusCode::OK, "Expected 200 OK, got {:?}", status);
     let resp = body.expect("Response body should exist");
     assert_eq!(resp["amount"], 50);
     assert_eq!(resp["grantedBalance"], 50);
     assert_eq!(resp["totalBalance"], 50);
 
-    // Verify DB: wallet created with granted_balance=50, topup_balance=0,
-    // subscription_balance=0, total_balance=50
     let wallet: (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
                     WHERE l.status = 'active' AND l.remaining_amount > 0
@@ -248,21 +206,16 @@ async fn test_74_8_wallet_auto_created_on_first_grant(ctx: &mut TestContext) {
     assert_eq!(wallet.3, 50, "total_balance should be 50");
 }
 
-// Test 74.10: Cumulative grants update balance correctly
-// User Story: US-PO-08
-// Covers: User has granted_balance=100 from prior grant, new grant of 50
-//         results in grantedBalance=150, totalBalance=150
+// US-PO-08
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_74_10_cumulative_grants_update_balance(ctx: &mut TestContext) {
-    // Given: Admin user and target user with prior grant of 100
     let admin_email = "admin_74_10@test.com";
     let (admin_token, admin_user_id) = create_admin_session_with_user(ctx, admin_email, 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
 
     let target_user_id = create_target_user(ctx, "target_74_10@test.com").await;
 
-    // First grant: amount=100
     let (status_first, _) = grant_points_admin_via_api(
         ctx,
         &ctx._realm_id,
@@ -275,11 +228,9 @@ async fn test_74_10_cumulative_grants_update_balance(ctx: &mut TestContext) {
     .await;
     assert_eq!(status_first, StatusCode::OK);
 
-    // Verify first grant state
     assert_granted_balance(&ctx._app_state.pool, target_user_id, 100).await;
     assert_total_balance(&ctx._app_state.pool, target_user_id, 100).await;
 
-    // When: POST grant with amount=50
     let (status_second, body) = grant_points_admin_via_api(
         ctx,
         &ctx._realm_id,
@@ -291,7 +242,6 @@ async fn test_74_10_cumulative_grants_update_balance(ctx: &mut TestContext) {
     )
     .await;
 
-    // Then: grantedBalance=150, totalBalance=150
     assert_eq!(
         status_second,
         StatusCode::OK,
@@ -301,12 +251,10 @@ async fn test_74_10_cumulative_grants_update_balance(ctx: &mut TestContext) {
     assert_eq!(resp["grantedBalance"], 150);
     assert_eq!(resp["totalBalance"], 150);
 
-    // Verify DB: granted_balance=150
     assert_granted_balance(&ctx._app_state.pool, target_user_id, 150).await;
     assert_total_balance(&ctx._app_state.pool, target_user_id, 150).await;
 }
 
-// Helper: Create a target user without any roles
 async fn create_target_user(ctx: &TestContext, email: &str) -> Uuid {
     let user_uuid = Uuid::now_v7();
     let password_hash =

@@ -1,18 +1,6 @@
-// OIDC attribute-claim scenario tests (US-UA-004): third-party-visible
-// attributes with values enter BOTH the id_token and userinfo as flat
-// claims (single value → string, multi value → array, same values in both
-// surfaces); not-third-party-visible attributes never appear in either;
-// realms without visible values keep token/userinfo output identical to
-// the pre-attribute state.
-//
-// User Story: US-UA-004 (third-party apps read visible attributes from the
-// login credential).
-//
-// WHY these tests exist: the passive-exposure face is the ONLY thing the
-// thirdPartyVisible switch gates (DEC-user-attributes-006) — a leak of a
-// non-visible attribute into a token is a security-boundary defect (PRD
-// §4.2), and a drift between id_token and userinfo breaks the
-// same-source-same-value promise of the OIDC PRD.
+// OIDC attribute-claim scenarios (US-UA-004): third-party-visible attributes with values enter BOTH id_token and userinfo as flat claims (single→string, multi→array, same values);
+// not-visible attributes never appear; realms without visible values keep output identical to the pre-attribute state.
+// WHY: the passive-exposure face is the ONLY thing thirdPartyVisible gates (DEC-006) — a leak is a security-boundary defect (PRD §4.2); id_token/userinfo drift breaks same-source-same-value.
 
 use crate::tests::helpers::auth_helpers::create_admin_session_with_role;
 use crate::tests::helpers::oauth_pkce_helpers::{
@@ -41,8 +29,7 @@ async fn ensure_signing_key(ctx: &TestContext) {
         .expect("Failed to bootstrap OIDC signing key for test schema");
 }
 
-/// Full login → authorization code exchange for an openid flow; returns
-/// (id_token, access_token).
+/// Full login → code exchange for an openid flow; returns (id_token, access_token).
 async fn oidc_login_exchange(
     ctx: &mut TestContext,
     realm_id: &str,
@@ -104,8 +91,6 @@ async fn oidc_login_exchange(
     )
 }
 
-/// Decode a JWT's payload without verifying (the signature is verified by
-/// the oidc_scenarios suite; here we assert claim presence/values).
 fn jwt_payload(id_token: &str) -> Value {
     use base64::Engine;
     let payload_b64 = id_token.split('.').nth(1).expect("payload segment");
@@ -151,14 +136,8 @@ async fn userinfo_post(ctx: &TestContext, realm_id: &str, access_token: &str) ->
     response_json(response).await
 }
 
-// User Story: US-UA-004 场景 1 + 场景 2
-// Covers: visible attributes (single AND multi values) appear in id_token
-// AND userinfo with the same values; NOT-visible attributes appear in
-// neither (GET and POST userinfo both asserted).
-//
-// WHY: the negative case is the security boundary (visibility leak =
-// defect per PRD §4.2); the positive case with the same values in both
-// surfaces pins the shared-read (no drift) design.
+// US-UA-004 场景1+2
+// The negative case is the security boundary (visibility leak = defect per PRD §4.2); the positive case with identical values pins the shared-read (no drift) design.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestContext) {
@@ -181,7 +160,6 @@ async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestCon
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
 
-    // One visible single-value, one visible multi-value, one NOT visible.
     declare_user_attribute(
         ctx,
         "plan",
@@ -221,7 +199,6 @@ async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestCon
     let (id_token, access_token) =
         oidc_login_exchange(ctx, &realm_id, "ua-oidc-app", redirect_uri, email, password).await;
 
-    // id_token: visible claims present with the exact shapes.
     let claims = jwt_payload(&id_token);
     assert_eq!(claims["plan"].as_str(), Some("pro"), "claims: {claims}");
     let tags = claims["tags"]
@@ -231,7 +208,6 @@ async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestCon
     assert_eq!(tags[0], "vip");
     assert_eq!(tags[1], "beta");
 
-    // userinfo (GET and POST): same claims, same values.
     for label in ["GET", "POST"] {
         let userinfo = if label == "GET" {
             userinfo_get(ctx, &realm_id, &access_token).await
@@ -250,7 +226,6 @@ async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestCon
         );
     }
 
-    // Negative: the NOT-visible attribute never appears anywhere.
     assert!(claims.get("internal_note").is_none(), "claims: {claims}");
     let userinfo = userinfo_get(ctx, &realm_id, &access_token).await;
     assert!(
@@ -258,7 +233,6 @@ async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestCon
         "userinfo: {userinfo}"
     );
 
-    // A visible attribute with NO value contributes no claim.
     declare_user_attribute(
         ctx,
         "visible_unset",
@@ -280,14 +254,8 @@ async fn test_scenario_oidc_claims_opt_in_visible_and_negative(ctx: &mut TestCon
     assert_eq!(claims2["plan"].as_str(), Some("pro"));
 }
 
-// User Story: US-UA-004 (回归：无声明 Realm 与现状一致)
-// Covers: a realm without any visible attribute values issues an id_token
-// whose claim set is exactly the fixed pre-attribute set — no attribute
-// keys, no structural change.
-//
-// WHY: the compatibility promise is byte-level for empty mappings — a
-// stray attribute-shaped key or a changed serialization would break
-// existing OIDC clients for every realm that has not adopted attributes.
+// US-UA-004（回归：无声明 Realm 与现状一致）
+// Byte-level compatibility for empty mappings: a stray attribute-shaped key would break existing OIDC clients for every realm that has not adopted attributes.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_oidc_no_visible_attributes_unchanged_claims(ctx: &mut TestContext) {
@@ -310,7 +278,6 @@ async fn test_scenario_oidc_no_visible_attributes_unchanged_claims(ctx: &mut Tes
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // Declarations exist but none is third-party-visible with a value.
     declare_user_attribute(
         ctx, "hidden", "Hidden", "string", false, None, None, None, false, false, false,
     )

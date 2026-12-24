@@ -1,13 +1,3 @@
-// =============================================================================
-// Email Config Test Helpers
-// =============================================================================
-//
-// Shared helpers for email configuration scenario tests.
-// Provides functions for inserting, deleting, and querying email config
-// via direct SQL and the email status API.
-//
-// =============================================================================
-
 #![allow(dead_code)]
 
 use axum::{
@@ -17,9 +7,6 @@ use axum::{
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-/// Insert a complete Resend email configuration for a realm via direct SQL.
-///
-/// Inserts: provider="resend", from_address, resend_api_key (secret).
 pub async fn insert_resend_email_config_direct(pool: &PgPool, realm_id: &str) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, is_secret, enabled, metadata, created_at, updated_at)
@@ -64,10 +51,6 @@ pub async fn insert_resend_email_config_direct(pool: &PgPool, realm_id: &str) {
     .expect("Failed to insert email resend_api_key config");
 }
 
-/// Insert a complete SMTP email configuration for a realm via direct SQL.
-///
-/// Inserts: provider="smtp", from_address, smtp_host, smtp_port, smtp_username,
-/// smtp_password (secret), smtp_encryption.
 pub async fn insert_smtp_email_config_direct(pool: &PgPool, realm_id: &str) {
     let smtp_keys: &[(&str, &str, bool)] = &[
         ("provider", "smtp", false),
@@ -96,10 +79,8 @@ pub async fn insert_smtp_email_config_direct(pool: &PgPool, realm_id: &str) {
     }
 }
 
-/// Insert a complete SMTP email config whose relay is guaranteed unreachable
-/// (loopback discard port), so a real provider is built and the send fails
-/// fast and offline with a refused connection — for tests asserting the
-/// honest send-failure path without touching the network.
+/// Relay is a loopback discard port: a real provider gets built and the send
+/// fails fast offline with a refused connection.
 pub async fn insert_unreachable_smtp_email_config_direct(pool: &PgPool, realm_id: &str) {
     let smtp_keys: &[(&str, &str, bool)] = &[
         ("provider", "smtp", false),
@@ -128,7 +109,6 @@ pub async fn insert_unreachable_smtp_email_config_direct(pool: &PgPool, realm_id
     }
 }
 
-/// Delete all email configuration rows for a realm via direct SQL.
 pub async fn delete_email_config_direct(pool: &PgPool, realm_id: &str) {
     sqlx::query("DELETE FROM realm_config WHERE realm_id = $1 AND config_type = 'email'")
         .bind(realm_id)
@@ -137,9 +117,6 @@ pub async fn delete_email_config_direct(pool: &PgPool, realm_id: &str) {
         .expect("Failed to delete email config");
 }
 
-/// GET /api/configs/email/status via the test router.
-///
-/// Returns the parsed JSON response body.
 pub async fn get_email_status(
     app: &axum::Router,
     _realm_id: &str,
@@ -161,9 +138,6 @@ pub async fn get_email_status(
     crate::tests::response_json(resp).await
 }
 
-/// POST /api/configs/email/test with a recipient address.
-///
-/// Returns the raw response for the caller to assert status and body.
 pub async fn send_test_email(
     app: &axum::Router,
     _realm_id: &str,
@@ -182,15 +156,12 @@ pub async fn send_test_email(
     app.clone().oneshot(req).await.unwrap()
 }
 
-/// Insert a partial SMTP email config (missing username and password)
-/// to test missing-fields detection.
 pub async fn insert_partial_smtp_email_config_direct(pool: &PgPool, realm_id: &str) {
     let partial_keys: &[(&str, &str, bool)] = &[
         ("provider", "smtp", false),
         ("from_address", "partial@company.com", false),
         ("smtp_host", "smtp.partial.com", false),
         ("smtp_port", "587", false),
-        // Deliberately omitted: smtp_username, smtp_password
     ];
 
     for (key, value, is_secret) in partial_keys {

@@ -1,5 +1,3 @@
-// WeChat OAuth provider implementation (website application login)
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::{
     entities::ProviderType,
@@ -29,7 +27,6 @@ struct WeChatTokenResponse {
     pub openid: String,
     pub scope: String,
     pub unionid: Option<String>,
-    // Error fields - only present when API returns error
     #[serde(default)]
     pub errcode: Option<i32>,
     #[serde(default)]
@@ -60,8 +57,7 @@ impl OAuthProviderHandler for WeChatOAuthProvider {
     }
 
     fn get_auth_url(&self, state: &str, config: &OAuthConfig) -> Result<String, CoreError> {
-        // WeChat QRconnect API doesn't follow OAuth2 standard exactly
-        // We construct the URL manually using the url crate
+        // QRconnect deviates from OAuth2 — URL built manually.
         let mut url = Url::parse(Self::AUTH_URL)?;
 
         url.query_pairs_mut()
@@ -85,7 +81,6 @@ impl OAuthProviderHandler for WeChatOAuthProvider {
         H: HttpClient + Send + Sync,
     {
         async move {
-            // Step 1: Exchange code for access_token
             let token_url = format!(
                 "{}?appid={}&secret={}&code={}&grant_type=authorization_code",
                 Self::TOKEN_URL,
@@ -108,7 +103,6 @@ impl OAuthProviderHandler for WeChatOAuthProvider {
                     CoreError::InternalServerError(format!("Failed to parse token response: {}", e))
                 })?;
 
-            // Check for WeChat API errors
             if let Some(errcode) = token_data.errcode {
                 let error_msg = token_data
                     .errmsg
@@ -125,7 +119,6 @@ impl OAuthProviderHandler for WeChatOAuthProvider {
                 });
             }
 
-            // Step 2: Get user info using access_token
             let user_info_url = format!(
                 "{}?access_token={}&openid={}&lang=zh_CN",
                 Self::USER_INFO_URL,
@@ -146,8 +139,7 @@ impl OAuthProviderHandler for WeChatOAuthProvider {
                 CoreError::InternalServerError(format!("Failed to parse user info: {}", e))
             })?;
 
-            // Generate placeholder email (WeChat doesn't provide real email)
-            // Priority: unionid > openid
+            // Placeholder email: unionid > openid.
             let id_for_email = user_data
                 .unionid
                 .as_ref()

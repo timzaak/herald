@@ -35,9 +35,7 @@ type RegisterFormData = {
   consent: boolean
 }
 
-// The consent refinement applies only when the realm collects consent;
-// realms with the gate off must submit with consent=false without
-// tripping validation.
+// Consent refinement only applies when the realm collects consent; gate-off realms submit consent=false.
 const buildRegisterSchema = (consentRequired: boolean) =>
   z
     .object({
@@ -59,7 +57,6 @@ const buildRegisterSchema = (consentRequired: boolean) =>
 
 interface RegisterFormProps {
   realmId: string
-  /** Whether the realm's legal consent gate is active (public-config). */
   legalConsentEnabled: boolean
   onSuccess: (verificationRequired: boolean) => void
   loginPath: string
@@ -77,9 +74,7 @@ export function RegisterForm({
     turnstileStatusQueryOptions(realmId)
   )
 
-  // 409 = the email already has an account. The user most likely forgot they
-  // registered, so show a localized banner with login / password-reset links
-  // instead of the raw backend toast.
+  // 409 = email already registered; show recovery links instead of a raw toast.
   const [emailExists, setEmailExists] = useState(false)
 
   const { isSubmitting, mutate } = useFormMutation({
@@ -117,9 +112,7 @@ export function RegisterForm({
     },
     onSubmit: async ({ value }) => {
       setEmailExists(false)
-      // `useFormMutation` surfaces errors via its `onError`. React Query's
-      // `mutateAsync` also re-throws after `onError`; catch it here so the
-      // form's onSubmit promise doesn't reject unhandled.
+      // mutateAsync re-throws after onError; swallow so the form promise doesn't reject unhandled.
       await mutate(value).catch(() => {})
     },
   })
@@ -215,8 +208,7 @@ export function RegisterForm({
                   siteKey={turnstileStatus.siteKey || ''}
                   onTokenChange={(token) => field.handleChange(token || '')}
                   onError={(error) => {
-                    // TanStack Form FieldApi doesn't have setError, so we don't set error
-                    // The field will remain empty, causing validation to fail
+                    // No FieldApi setError: leaving the field empty makes validation fail.
                     console.error('Turnstile error:', error)
                   }}
                 />

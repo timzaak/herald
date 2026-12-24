@@ -66,7 +66,6 @@ pub enum CoreError {
     PriceInfoMissing { entitlement_key: String },
 }
 
-// From impls for external error types
 impl From<sea_orm::DbErr> for CoreError {
     fn from(err: sea_orm::DbErr) -> Self {
         tracing::debug!("Database error: {:?}", err);
@@ -137,9 +136,8 @@ impl CoreError {
     }
 }
 
-/// Generic-response body for internal-detail variants: the raw message is
-/// logged server-side only, the response always carries the same generic
-/// string so sensitive detail never reaches webhook callers.
+/// Internal-detail variants log the raw message server-side and return a generic string so
+/// sensitive detail never reaches webhook callers
 fn redacted_internal_error(label: &'static str, msg: &str) -> (StatusCode, String) {
     tracing::error!(detail = %msg, "{}", label);
     (
@@ -148,12 +146,8 @@ fn redacted_internal_error(label: &'static str, msg: &str) -> (StatusCode, Strin
     )
 }
 
-// IntoResponse for CoreError (used by webhook handlers)
 impl IntoResponse for CoreError {
     fn into_response(self) -> Response {
-        // Internal-error variants carry raw database/provider text; webhook
-        // callers must not receive it — log the detail server-side and
-        // return a generic message.
         let (status, error_message) = match self {
             CoreError::NotFound => (StatusCode::NOT_FOUND, "Resource not found".to_string()),
             CoreError::InvalidRealm(msg) => (StatusCode::BAD_REQUEST, msg),

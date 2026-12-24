@@ -22,9 +22,7 @@ const purchase: PurchaseHistoryItem = {
   points: 100,
   amount: 999,
   currency: 'USD',
-  // Non-Stripe provider: Stripe invoices are pushed via webhook and the apply
-  // button is hidden for Stripe purchases, so the default fixture uses a
-  // non-Stripe provider to exercise the manual-fallback apply path.
+  // Non-Stripe provider: the apply button is hidden for Stripe purchases (webhook-pushed invoices).
   paymentProvider: 'manual',
   status: 'Succeeded',
   completedAt: '2025-01-01T00:05:00Z',
@@ -61,7 +59,6 @@ describe('PurchaseHistoryList invoice action', () => {
     server.use(eligibilityHandler('manual_fallback'))
   })
 
-  // The per-row button reflects the apply-eligibility route BEFORE submit.
   describe('eligibility gating', () => {
     it('manual_fallback: enabled, clicking invokes onApplyInvoice with attemptId', async () => {
       const user = userEvent.setup()
@@ -122,7 +119,6 @@ describe('PurchaseHistoryList invoice action', () => {
       )
 
       const reason = await screen.findByTestId(`${BUTTON_TESTID}-reason`)
-      // Messaging pattern: "Managed by {provider} — see My Invoices."
       expect(reason).toHaveTextContent(/Managed by Stripe/)
 
       await waitFor(() => {
@@ -139,9 +135,7 @@ describe('PurchaseHistoryList invoice action', () => {
     })
 
     it('does not render invoice button for Stripe purchases (webhook-pushed)', () => {
-      // Stripe invoices arrive via webhook; users never apply manually. The
-      // button must not be rendered for Stripe payment attempts even when
-      // realm-level invoicesVisible is on (realmId + onApplyInvoice provided).
+      // Stripe invoices arrive via webhook; never manually applied, even when realm invoicesVisible is on.
       renderWithProviders(
         <PurchaseHistoryList
           purchases={[stripePurchase]}
@@ -183,7 +177,6 @@ describe('PurchaseHistoryList null handling', () => {
       />
     )
 
-    // Should show localized fallback text instead of UUID fragment
     expect(screen.getByText('Unknown Product')).toBeInTheDocument()
   })
 })

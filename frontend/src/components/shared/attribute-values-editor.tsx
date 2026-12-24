@@ -12,15 +12,8 @@ import { m } from '@/paraglide/messages'
 import type { UserAttributeEntryDto } from '@/lib/api-generated'
 import type { AttributeValuesMap } from '@/lib/schemas/user-attributes'
 
-/**
- * Shared attribute value field renderer:
- * enum attributes render as select controls (invalid options are
- * structurally un-enterable), multi-value attributes as row editors,
- * everything else as text inputs (integer/decimal shapes validated on
- * submit by the schema mirror). One renderer serves the user-edit dialog
- * and the self-service profile form, so control semantics cannot drift.
- */
-
+// Shared renderer: enum=select (invalid options un-enterable), multi-value=row editor,
+// else text. One renderer for the user-edit dialog and self-service form.
 export interface AttributeValuesEditorProps {
   entries: UserAttributeEntryDto[]
   values: AttributeValuesMap

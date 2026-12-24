@@ -103,8 +103,7 @@ pub async fn handle_update_realm_phone_login_config(
 
     let sms_configured = is_sms_configured(&state, &realm_id).await?;
 
-    // Fail-closed: enabling without a configured SMS channel would dead-end
-    // every login at "send code".
+    // Fail-closed: enabling without an SMS channel would dead-end every login at "send code".
     if req.enabled && !sms_configured {
         return Err(ApiError::bad_request(
             "Cannot enable phone login without SMS configuration".to_string(),
@@ -219,8 +218,7 @@ pub async fn handle_get_realm_phone_login_config(
         .await
         .map_err(map_realm_config_error)?;
 
-    // Parse via the shared `PhoneLoginSettings` so admin view and runtime
-    // gates agree; malformed rows read as disabled.
+    // Shared `PhoneLoginSettings` keeps the admin view and runtime gates in contract; malformed rows read as disabled.
     let settings = match config_entry {
         Some(entry) => serde_json::from_str::<PhoneLoginSettings>(&entry.config_value)
             .unwrap_or_else(|e| {

@@ -38,8 +38,7 @@ interface RoleGroup {
   roles: Role[]
 }
 
-// Console roles come first, then third-party client groups in first-appearance
-// order (the list query orders by created_at DESC); unattributed roles last.
+// Console roles first, then client groups in first-appearance order; unattributed last.
 function groupRoles(roles: Role[], clientNames?: Record<string, string>): RoleGroup[] {
   const consoleRoles: Role[] = []
   const byClient = new Map<string, Role[]>()

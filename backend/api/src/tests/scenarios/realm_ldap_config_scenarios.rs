@@ -1,19 +1,5 @@
-// =============================================================================
-// Scenario tests: Realm admin LDAP configuration via the generic configs CRUD
-// =============================================================================
-//
-// LDAP configuration rides the existing /api/configs CRUD surface
-// (DEC-005): two rows — `ldap/settings` (validated JSON, non-secret) and
-// `ldap/bind_password` (server-forced secret, masked on read, empty submit
-// preserves). The public enablement signal is
-//   GET /api/auth/{realmId}/ldap/status
-//
-// Coverage (US-LD-003): save + masked read-back, empty-secret preserve,
-// plaintext `ldap://` rejection, cross-realm rejection, disable/delete
-// degradation (login 400, existing accounts keep other login methods), and
-// the status endpoint's fail-closed behaviour.
-//
-// =============================================================================
+// Realm admin LDAP configuration via the generic configs CRUD (DEC-005): ldap/settings (validated JSON) + ldap/bind_password (server-forced secret, masked on read, empty submit preserves);
+// public signal GET /api/auth/{realmId}/ldap/status. US-LD-003: masked read-back, plaintext ldap:// rejection, cross-realm rejection, disable/delete degradation, fail-closed status.
 
 use crate::tests::helpers::ldap_helpers::{
     current_effective_agreements, delete_ldap_settings, disable_ldap, enable_ldap,
@@ -28,10 +14,6 @@ use axum::{
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
-
-// ---------------------------------------------------------------------------
-// Local request helpers
-// ---------------------------------------------------------------------------
 
 fn batch_upsert_request(_realm_id: &str, token: &str, configs: serde_json::Value) -> Request<Body> {
     Request::builder()
@@ -86,14 +68,7 @@ fn valid_settings_json(url: &str, starttls: bool) -> String {
     .to_string()
 }
 
-// =============================================================================
-// Scenarios
-// =============================================================================
-
-/// User Story: US-LD-003
-/// Covers: Design §4.2.3 / DEC-005 — batch-saving settings + bind_password
-/// succeeds; the read-back masks the password value regardless of the
-/// client-side is_secret flag, while settings echo normally.
+/// US-LD-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_config_save_and_masked_readback(ctx: &mut TestContext) {
@@ -102,8 +77,6 @@ async fn test_scenario_ldap_config_save_and_masked_readback(ctx: &mut TestContex
         create_admin_session_with_user(ctx, "ldap-cfg-admin@test.com", 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
 
-    // bind_password submitted with is_secret=false on purpose: the server
-    // must force the secret classification anyway.
     let resp = app
         .clone()
         .oneshot(batch_upsert_request(
@@ -136,7 +109,6 @@ async fn test_scenario_ldap_config_save_and_masked_readback(ctx: &mut TestContex
         .iter()
         .find(|c| c["configKey"] == "settings")
         .expect("settings row must exist");
-    // configValue is the raw settings JSON string; parse it for assertions.
     let settings_value: serde_json::Value = serde_json::from_str(
         settings["configValue"]
             .as_str()
@@ -155,13 +127,10 @@ async fn test_scenario_ldap_config_save_and_masked_readback(ctx: &mut TestContex
     );
     assert_eq!(bind_pw["isSecret"], true, "is_secret must be forced true");
 
-    // Enabled row → public status flips to true.
     assert_eq!(ldap_status(ctx).await["enabled"], true);
 }
 
-/// User Story: US-LD-003
-/// Covers: Design §4.2.3 — submitting an EMPTY bind_password preserves the
-/// stored secret (admin edit without re-entering the password).
+/// US-LD-003
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_config_empty_password_preserves_stored_secret(ctx: &mut TestContext) {
@@ -171,7 +140,6 @@ async fn test_scenario_ldap_config_empty_password_preserves_stored_secret(ctx: &
     grant_realm_admin_role(ctx, &user_id).await;
     enable_ldap(ctx).await; // seeds settings + bind_password rows
 
-    // Re-save settings with an empty bind_password row.
     let resp = app
         .clone()
         .oneshot(batch_upsert_request(
@@ -191,7 +159,6 @@ async fn test_scenario_ldap_config_empty_password_preserves_stored_secret(ctx: &
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK, "empty secret must preserve");
 
-    // The stored password row is untouched (still the seeded value).
     let stored: Option<String> = sqlx::query_scalar(
         "SELECT config_value FROM realm_config
          WHERE realm_id = $1 AND config_type = 'ldap' AND config_key = 'bind_password'",
@@ -207,10 +174,8 @@ async fn test_scenario_ldap_config_empty_password_preserves_stored_secret(ctx: &
     );
 }
 
-/// User Story: US-LD-003
-/// Covers: US-LD-003 scenario 5 / PRD §4.1 credential-channel hard rule — a
-/// plaintext `ldap://` URL without StartTLS is rejected at save time with a
-/// field-level 400 (admin surface: explicit error, no generalization).
+/// US-LD-003
+/// Plaintext ldap:// without StartTLS → field-level 400 at save (PRD §4.1 credential-channel hard rule; explicit error, no generalization).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_config_plaintext_url_rejected(ctx: &mut TestContext) {
@@ -246,7 +211,6 @@ async fn test_scenario_ldap_config_plaintext_url_rejected(ctx: &mut TestContext)
         "rejection must name the plaintext-channel rule; got {message:?}"
     );
 
-    // Nothing was persisted.
     let rows: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM realm_config WHERE realm_id = $1 AND config_type = 'ldap'",
     )
@@ -258,11 +222,8 @@ async fn test_scenario_ldap_config_plaintext_url_rejected(ctx: &mut TestContext)
     assert_eq!(ldap_status(ctx).await["enabled"], false);
 }
 
-/// User Story: US-LD-003
-/// Covers: US-LD-003 write-path validation of the optional private-CA trust
-/// field — `caCertPem` must be a PEM certificate bundle. A value that is not
-/// PEM is rejected with a field-level 400 (admin surface: explicit error);
-/// a well-formed PEM is accepted and persisted verbatim.
+/// US-LD-003
+/// caCertPem must be a PEM bundle: non-PEM → field-level 400; well-formed PEM accepted and persisted verbatim (real parsing happens at connect time).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_config_bad_ca_cert_pem_rejected(ctx: &mut TestContext) {
@@ -315,8 +276,6 @@ async fn test_scenario_ldap_config_bad_ca_cert_pem_rejected(ctx: &mut TestContex
     .unwrap();
     assert_eq!(rows, 0, "rejected value must not persist");
 
-    // A well-formed PEM is accepted (marker-only shape; the infra adapter
-    // does the real parsing at connect time).
     let good_settings = json!({
         "enabled": true,
         "url": "ldaps://ldap.example.com:636",
@@ -342,12 +301,8 @@ async fn test_scenario_ldap_config_bad_ca_cert_pem_rejected(ctx: &mut TestContex
     assert_eq!(resp.status(), StatusCode::OK, "valid PEM must be accepted");
 }
 
-/// User Story: US-LD-003
-/// Covers: US-LD-003 scenario 3 — the realm is session-derived, so an
-/// admin of realm A can never even name realm B in a config write (there is
-/// no realm path segment left). The batch write below lands in the caller's
-/// own realm and must succeed; combined with the absent realm parameter this
-/// proves cross-realm writes are structurally impossible.
+/// US-LD-003
+/// Realm is session-derived: cross-realm config writes are structurally impossible; the batch write lands in the caller's own realm and must succeed.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_config_cross_realm_rejected(ctx: &mut TestContext) {
@@ -383,8 +338,6 @@ async fn test_scenario_ldap_config_cross_realm_rejected(ctx: &mut TestContext) {
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap();
-    // Reads are also session-scoped: the same token sees its own realm's
-    // LDAP config (the row written above), never another realm's.
     let resp = app.clone().oneshot(request).await.unwrap();
     assert_eq!(
         resp.status(),
@@ -393,19 +346,14 @@ async fn test_scenario_ldap_config_cross_realm_rejected(ctx: &mut TestContext) {
     );
 }
 
-/// User Story: US-LD-003
-/// Covers: US-LD-003 scenario 2 — disabling (enabled=false) or deleting the
-/// settings row flips the public status to false and login becomes 400,
-/// while an account previously provisioned via LDAP still logs in with its
-/// password (smooth degradation; accounts are never deleted).
+/// US-LD-003
+/// Disabling/deleting settings flips public status false and LDAP login 400, while LDAP-provisioned accounts keep password login (smooth degradation; accounts never deleted).
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_disable_degrades_and_keeps_other_logins(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     enable_ldap(ctx).await;
 
-    // Provision an account via LDAP JIT (gives it a directory link) — the
-    // mock directory user carries a mail we can also set a local password on.
     let email = format!("ld003-degrade-{}@test.com", uuid::Uuid::now_v7());
     let dn = "uid=degrade,dc=example,dc=com";
     let agreements = current_effective_agreements(ctx).await;
@@ -413,7 +361,6 @@ async fn test_scenario_ldap_disable_degrades_and_keeps_other_logins(ctx: &mut Te
     let resp = ldap_login(ctx, &mock, "degrade", "corp-pw", Some(agreements)).await;
     assert_eq!(resp.status(), StatusCode::OK, "JIT provisioning must work");
 
-    // Give the account a real local password so password login is possible.
     let bcrypt_hash =
         bcrypt::hash("local-password-123", bcrypt::DEFAULT_COST).expect("bcrypt hash");
     sqlx::query("UPDATE account SET password = $1 WHERE realm_id = $2 AND email = $3")
@@ -424,7 +371,6 @@ async fn test_scenario_ldap_disable_degrades_and_keeps_other_logins(ctx: &mut Te
         .await
         .unwrap();
 
-    // Disable LDAP → status false, LDAP login 400.
     disable_ldap(ctx).await;
     assert_eq!(ldap_status(ctx).await["enabled"], false);
 
@@ -450,7 +396,6 @@ async fn test_scenario_ldap_disable_degrades_and_keeps_other_logins(ctx: &mut Te
         .unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
-    // Password login still works for the same account.
     let resp = app
         .clone()
         .oneshot(
@@ -477,22 +422,17 @@ async fn test_scenario_ldap_disable_degrades_and_keeps_other_logins(ctx: &mut Te
         "disabled LDAP must not break other login methods for provisioned accounts"
     );
 
-    // Deleting the settings row entirely behaves the same (fail-closed).
     delete_ldap_settings(ctx).await;
     assert_eq!(ldap_status(ctx).await["enabled"], false);
 }
 
-/// User Story: US-LD-003
-/// Covers: Design §4.2.2 / D2-1 — the public status endpoint is fail-closed:
-/// unconfigured → false; enabled config → true; a malformed settings row →
-/// false (no 500).
+/// US-LD-003
+/// Status endpoint fail-closed: unconfigured / malformed settings row / legacy plaintext row → false, never an error.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_ldap_status_fail_closed(ctx: &mut TestContext) {
-    // Unconfigured realm.
     assert_eq!(ldap_status(ctx).await["enabled"], false);
 
-    // Malformed settings row → still false, not an error.
     insert_ldap_settings(ctx, &json!({ "enabled": true, "oops": true })).await;
     assert_eq!(
         ldap_status(ctx).await["enabled"],
@@ -500,7 +440,6 @@ async fn test_scenario_ldap_status_fail_closed(ctx: &mut TestContext) {
         "malformed settings must degrade to disabled (fail-closed)"
     );
 
-    // Legacy plaintext row (written before validation existed) → false.
     insert_ldap_settings(
         ctx,
         &json!({
@@ -518,7 +457,6 @@ async fn test_scenario_ldap_status_fail_closed(ctx: &mut TestContext) {
         "plaintext legacy row must be treated as not enabled at read time"
     );
 
-    // Well-formed enabled row → true.
     enable_ldap(ctx).await;
     assert_eq!(ldap_status(ctx).await["enabled"], true);
 }

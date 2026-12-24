@@ -1,10 +1,6 @@
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
 use axum::extract::{Extension, Json, State};
@@ -33,7 +29,6 @@ use herald_core::infrastructure::user_totp::{
     PostgresRealmTotpConfigRepository, PostgresUserTotpRepository,
 };
 
-/// Router for user TOTP endpoints
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/totp", axum::routing::post(handle_enable_totp))
@@ -93,7 +88,6 @@ pub async fn handle_enable_totp(
     let self_identity = SelfIdentity::require(identity.clone())?;
     let user_id = self_identity.user_id();
 
-    // 1. Verify current password
     let user_repo = PostgresUserRepository::new(state.db.clone());
     let user = user_repo.get_user_by_id(user_id).await?;
 
@@ -105,19 +99,16 @@ pub async fn handle_enable_totp(
         ));
     }
 
-    // 2. Check if user already has TOTP enabled
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let existing_config = totp_repo.get_config_by_user_id(user_id).await?;
 
-    // If config exists and is enabled, don't allow restart
     if let Some(ref config) = existing_config
         && config.enabled
     {
         return Err(ApiError::conflict("TOTP already enabled".to_string()));
     }
 
-    // Consume the single-use reauth ticket only after all prerequisites have
-    // been validated and just before the state-mutating operation.
+    // Consume the single-use reauth ticket only after prerequisites validate, just before the state mutation.
     consume_reauth(
         &state,
         &identity,
@@ -127,17 +118,14 @@ pub async fn handle_enable_totp(
     )
     .await?;
 
-    // If config exists but is not enabled, delete and recreate
     if existing_config.is_some() {
         totp_repo.delete_config(user_id).await?;
-        // Note: delete_config will cascade delete backup codes via ON DELETE CASCADE
+        // delete_config cascades backup codes via ON DELETE CASCADE
     }
 
-    // 3. Generate TOTP secret and backup codes
     let secret = UserTotpService::generate_secret();
     let backup_codes = UserTotpService::generate_backup_codes();
 
-    // 4. Encrypt secret and hash backup codes
     let secret_hash = UserTotpService::encrypt_secret(&secret)?;
     let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
         .iter()
@@ -145,19 +133,16 @@ pub async fn handle_enable_totp(
         .collect();
     let backup_codes_hashes = backup_codes_hashes?;
 
-    // 5. Create TOTP config (disabled until verified)
-    // Note: key_version is fixed at 1, reserved for future key rotation
+    // Created disabled until verified; key_version fixed at 1, reserved for future rotation.
     let totp_config = UserTotpConfig::new(user_id, user.realm_id.clone(), secret_hash, 1);
     let totp_config = totp_repo.create_config(totp_config).await?;
 
-    // 6. Create backup codes
     let backup_code_entities: Vec<UserTotpBackupCode> = backup_codes_hashes
         .iter()
         .map(|hash| UserTotpBackupCode::new(totp_config.id, hash.clone()))
         .collect();
     totp_repo.create_backup_codes(backup_code_entities).await?;
 
-    // 7. Generate temp token for verification step
     let temp_token = format!("totp_setup_{}", Uuid::now_v7());
     let temp_key = format!("totp:setup:temp:{}", temp_token);
     let temp_data = serde_json::json!({
@@ -174,7 +159,6 @@ pub async fn handle_enable_totp(
             ApiError::internal("Internal server error".to_string())
         })?;
 
-    // 8. Generate QR code URL
     let qr_code_url = UserTotpService::generate_qr_code_url(&secret, &user.email, &user.realm_id);
 
     Ok(ApiResult::ok(EnableTotpResponse {
@@ -199,9 +183,8 @@ pub struct VerifyTotpSetupResponse {
     pub enabled_at: String,
 }
 
-/// Redis-staged regeneration payload written by `handle_regenerate_totp`
-/// and swapped into the TOTP config after a successful code verification
-/// (the old secret stays active until then, totp.md §5.1).
+/// Redis-staged regeneration payload swapped into the config after code verification;
+/// the old secret stays active until then (totp.md §5.1).
 #[derive(Deserialize)]
 struct StagedTotpRegen {
     secret_hash: String,
@@ -234,7 +217,6 @@ pub async fn handle_verify_totp_setup(
     let self_identity = SelfIdentity::require(identity.clone())?;
     let user_id = self_identity.user_id();
 
-    // 1. Retrieve and validate temp token
     let temp_key = format!("totp:setup:temp:{}", req.temp_token);
 
     let temp_data_json: Option<String> = state.cache.get(&temp_key).await.map_err(|e| {
@@ -258,12 +240,10 @@ pub async fn handle_verify_totp_setup(
         .as_str()
         .ok_or(ApiError::internal("Internal server error".to_string()))?;
 
-    // 2. Verify user_id matches
     if temp_user_id != user_id.to_string() {
         return Err(ApiError::unauthorized("User ID mismatch".to_string()));
     }
 
-    // 3. Get TOTP config
     let totp_config_id = Uuid::parse_str(totp_config_id_str).map_err(|_| {
         tracing::error!("Invalid totp_config_id format: {}", totp_config_id_str);
         ApiError::internal("Invalid totp_config_id format".to_string())
@@ -272,10 +252,8 @@ pub async fn handle_verify_totp_setup(
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let mut totp_config = totp_repo.get_config_by_id(totp_config_id).await?;
 
-    // Regeneration mode: the new secret/backup codes were staged in Redis by
-    // `handle_regenerate_totp` instead of being written to the config. Verify
-    // against the STAGED secret; on success atomically swap it in below. The
-    // old secret stays active until then (totp.md §5.1: 验证失败时保留旧密钥).
+    // Regeneration mode: verify against the STAGED secret (not the stored one); on success the
+    // staged secret is swapped in below. The old secret stays active until then (totp.md §5.1).
     let mode = temp_data["mode"].as_str().unwrap_or("enable");
     let staged_key = format!("totp:regen:staged:{}", req.temp_token);
     let staged: Option<(String, Vec<String>)> = if mode == "regenerate" {
@@ -290,7 +268,6 @@ pub async fn handle_verify_totp_setup(
             tracing::error!("Failed to parse staged TOTP regeneration JSON: {}", e);
             ApiError::internal("Failed to parse staged TOTP regeneration JSON".to_string())
         })?;
-        // Same shape `handle_regenerate_totp` writes via `serde_json::json!`.
         let payload: StagedTotpRegen = serde_json::from_value(staged_data).map_err(|e| {
             tracing::error!("Failed to read staged TOTP regeneration fields: {}", e);
             ApiError::internal("Internal server error".to_string())
@@ -300,8 +277,6 @@ pub async fn handle_verify_totp_setup(
         None
     };
 
-    // 4. Verify TOTP code — against the staged secret when regenerating,
-    //    against the stored secret for a fresh setup.
     let effective_secret_hash = staged
         .as_ref()
         .map(|(hash, _)| hash.clone())
@@ -310,10 +285,9 @@ pub async fn handle_verify_totp_setup(
     let verified = UserTotpService::verify_totp(&secret, &req.code)?;
 
     if !verified {
-        // Attempt cap: the temp token is a random UUID handed only to the
-        // enrolling user, but within its TTL the 6-digit code must not be
-        // guessable without limit. Atomic INCR on a companion key; on
-        // exhaustion both keys are deleted so a fresh enrollment must restart.
+        // Attempt cap: within the temp token's TTL the 6-digit code must not be guessable
+        // without limit. Atomic INCR companion key; on exhaustion both keys are deleted so a
+        // fresh enrollment must restart.
         const TOTP_SETUP_MAX_ATTEMPTS: i64 = 5;
         let attempts_key = format!("totp:setup:attempts:{}", req.temp_token);
         let attempts: i64 = state.cache.incr(&attempts_key, 1).await.map_err(|e| {
@@ -349,10 +323,6 @@ pub async fn handle_verify_totp_setup(
         return Err(ApiError::unauthorized("Invalid TOTP code".to_string()));
     }
 
-    // 5. Apply the outcome: fresh setups enable the stored secret;
-    //    regenerations atomically swap in the staged secret (which also
-    //    re-enables, since the user already had TOTP on) and replace the
-    //    backup codes.
     if let Some((staged_secret_hash, staged_hashes)) = staged {
         totp_config.regenerate_secret(staged_secret_hash);
         totp_config.enable();
@@ -372,7 +342,6 @@ pub async fn handle_verify_totp_setup(
         totp_config = totp_repo.update_config(totp_config).await?;
     }
 
-    // 6. Delete temp token + attempt counter
     state.cache.del(&temp_key).await.map_err(|e| {
         tracing::error!("Failed to delete temp token: {}", e);
         ApiError::internal("Failed to delete temp token".to_string())
@@ -438,11 +407,9 @@ pub async fn handle_disable_totp(
     let self_identity = SelfIdentity::require(identity.clone())?;
     let user_id = self_identity.user_id();
 
-    // 1. Verify current password
     let user_repo = PostgresUserRepository::new(state.db.clone());
     let user = user_repo.get_user_by_id(user_id).await?;
 
-    // 2. Check Realm TOTP force_enabled setting
     let realm_repo = PostgresRealmTotpConfigRepository::new(state.db.clone());
     let realm_config = realm_repo.get_realm_totp_config(&user.realm_id).await?;
 
@@ -452,15 +419,13 @@ pub async fn handle_disable_totp(
         return Err(ApiError::forbidden("TOTP is enforced by realm".to_string()));
     }
 
-    // 3. Get config and delete it with associated backup codes
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let config = totp_repo.get_config_by_user_id(user_id).await?;
     if config.is_none() {
         return Err(ApiError::bad_request("TOTP is not enabled".to_string()));
     }
 
-    // Consume the single-use reauth ticket only after validating the user and
-    // realm settings, and just before the state-mutating delete.
+    // Consume the single-use reauth ticket only after user/realm checks, just before the delete.
     consume_reauth(
         &state,
         &identity,
@@ -472,7 +437,7 @@ pub async fn handle_disable_totp(
 
     if let Some(_config) = config {
         totp_repo.delete_config(user_id).await?;
-        // Note: delete_config will cascade delete backup codes via ON DELETE CASCADE
+        // delete_config cascades backup codes via ON DELETE CASCADE
     }
 
     Ok(ApiResult::ok(DisableTotpResponse {
@@ -534,26 +499,20 @@ pub async fn handle_regenerate_totp(
     let self_identity = SelfIdentity::require(identity.clone())?;
     let user_id = self_identity.user_id();
 
-    // 1. Verify current password
     let user_repo = PostgresUserRepository::new(state.db.clone());
     let user = user_repo.get_user_by_id(user_id).await?;
 
-    // 2. Get existing TOTP config
     let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
     let existing_config = totp_repo
         .get_config_by_user_id(user_id)
         .await?
         .ok_or_else(|| ApiError::not_found("TOTP not configured".to_string()))?;
 
-    // 3. Generate new TOTP secret and backup codes
     let secret = UserTotpService::generate_secret();
     let backup_codes = UserTotpService::generate_backup_codes();
 
-    // 4. Encrypt new secret and hash backup codes — staged ONLY. The DB
-    //    config keeps the old secret and stays enabled until the user
-    //    verifies a code from the new secret; abandoning the flow (or a
-    //    failed verification) leaves the old secret intact (totp.md §5.1:
-    //    验证失败时保留旧密钥), so 2FA is never silently disabled.
+    // Staged ONLY: the DB config keeps the old secret and stays enabled until verification
+    // (totp.md §5.1), so 2FA is never silently disabled.
     let secret_hash = UserTotpService::encrypt_secret(&secret)?;
     let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
         .iter()
@@ -561,8 +520,6 @@ pub async fn handle_regenerate_totp(
         .collect();
     let backup_codes_hashes = backup_codes_hashes?;
 
-    // 5. Generate temp token for verification step and stage the swap
-    //    payload in Redis with the same 5-minute TTL.
     let temp_token = format!("totp_regen_{}", Uuid::now_v7());
     let temp_key = format!("totp:setup:temp:{}", temp_token);
     let staged_key = format!("totp:regen:staged:{}", temp_token);
@@ -593,7 +550,6 @@ pub async fn handle_regenerate_totp(
             ApiError::internal("Internal server error".to_string())
         })?;
 
-    // 8. Generate QR code URL
     let qr_code_url = UserTotpService::generate_qr_code_url(&secret, &user.email, &user.realm_id);
 
     Ok(ApiResult::ok(RegenerateTotpResponse {

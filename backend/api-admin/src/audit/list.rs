@@ -56,9 +56,8 @@ pub async fn list_audit_events(
         .transpose()
         .map_err(|_| ApiError::bad_request("Invalid audit action"))?;
 
-    // An unparseable startTime/endTime silently degrades to "no filter",
-    // returning the full unfiltered history the caller narrowed on purpose —
-    // reject it instead, matching the category/action handling above.
+    // Reject unparseable times instead of silently degrading to "no filter"
+    // (which would return the full unfiltered history), matching category/action.
     let parse_query_time =
         |value: Option<&str>| -> Result<Option<DateTime<chrono::Utc>>, ApiError> {
             match value {

@@ -1,5 +1,3 @@
-// WeChat OAuth handlers (website application login)
-
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -69,8 +67,7 @@ pub async fn wechat_login(
         "WeChat authorization URL requested"
     );
 
-    // Per-IP cap: each request costs a provider-config DB read plus a Redis
-    // state write, so an unauthenticated flood can fill Redis.
+    // Per-IP cap: each request costs a provider-config DB read plus a Redis state write.
     rate_limit_hit(
         &state,
         format!("rl:oauth-wechat-login:ip:{ip}"),
@@ -79,7 +76,6 @@ pub async fn wechat_login(
     )
     .await?;
 
-    // Generate OAuth authorization URL and state token using the helper function
     let realm_id_clone = realm_id.clone();
     let (auth_url, state_token) = generate_oauth_auth_url(
         &state,
@@ -98,7 +94,7 @@ pub async fn wechat_login(
         "WeChat authorization URL generated successfully"
     );
 
-    // Return JSON response directly (B-class exception: OAuth protocol)
+    // JSON response (B-class exception: OAuth protocol).
     Ok(Json(WeChatAuthUrlResponse {
         auth_url,
         state: state_token,
@@ -131,10 +127,8 @@ pub async fn wechat_callback(
 ) -> Result<Response, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // Provider redirected back with an error (wechat-oauth.md §6 错误可恢复
-    // 性): same handling as the generic callback (oauth.md §4.1 异常处理) —
-    // consume the pending downstream transaction and surface a friendly
-    // result instead of a bare "Missing code parameter" 400.
+    // Same handling as the generic callback (oauth.md §4.1): consume the pending downstream
+    // transaction and surface a friendly result instead of a bare 400.
     if let Some(error) = query.get("error") {
         return provider_error_response(
             &state,
@@ -161,7 +155,6 @@ pub async fn wechat_callback(
         "WeChat callback received"
     );
 
-    // Handle OAuth callback using the helper function
     let realm_id_clone = realm_id.clone();
     let callback = handle_oauth_callback(
         &state,

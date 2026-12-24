@@ -1,39 +1,9 @@
-/**
- * WeChat Pay v3 Webhook Simulation Helper
- *
- * Sends signed synthetic WeChat payment-result notifications to
- * `POST /api/third/pay/{realmId}/wechat/webhooks`, driving the real
- * verify → decrypt → idempotency → amount-check → fulfil pipeline without a
- * real WeChat merchant account.
- *
- * SOURCE OF TRUTH — backend verification:
- *
- * - Signature: `backend/infra-wechatpay/src/client.rs::verify_callback`
- *   builds `{timestamp}\n{nonce}\n{body}\n` (note the TRAILING newline) and
- *   delegates to `signing.rs::verify_callback_signature`
- *   (RSA-SHA256/PKCS1v15 over that UTF-8 message, base64 signature).
- *   Headers: `Wechatpay-Timestamp` / `Wechatpay-Nonce` / `Wechatpay-Signature`
- *   / `Wechatpay-Serial`.
- * - Platform key: the `platform_public_key` realm_config override is preferred
- *   over the auto-downloaded certificate cache
- *   (`client.rs::get_platform_public_key`), so seeding the override with a
- *   locally generated RSA keypair makes verification work with zero network —
- *   mirrors `backend/api/src/tests/helpers/wechat_mocks.rs`.
- * - Resource decryption: `client.rs::decrypt_resource` → AES-256-GCM
- *   (key = APIv3 Key, 12-byte nonce, AAD = `associated_data`) and the
- *   `EncryptedResource` shape is `{ ciphertext, associated_data, nonce }`.
- * - Rejections: signature/decrypt/amount/lookup failures reply
- *   422 `{"code":"FAIL"}` and MUST NOT mutate attempt state
- *   (`wechat_webhook_handlers.rs::handle_wechat_webhook`).
- *
- * BYTE-CONSISTENCY CAVEAT (load-bearing, mirrors webhook-renewal-simulation):
- * The signature is computed over the RAW body bytes that hit the wire. The
- * forge helper serializes the payload ONCE with `JSON.stringify` and the
- * deliver helper passes the resulting UTF-8 Buffer as Playwright's
- * `request.post(..., { data: Buffer })`. Passing a Buffer (not an object)
- * prevents Playwright from re-serializing the body and invalidating the
- * signature. Callers MUST NOT swap `data: rawBody` for `data: payload`.
- */
+// Forges signed WeChat payment notifications driving the real verify -> decrypt -> idempotency -> amount-check ->
+// fulfil pipeline. Signature = RSA-SHA256 over "{timestamp}\n{nonce}\n{body}\n" (trailing newline); the
+// platform_public_key realm_config override lets a locally generated keypair verify with zero network; rejections
+// reply 422 {"code":"FAIL"} and MUST NOT mutate attempt state.
+// BYTE-CONSISTENCY (load-bearing): sign the exact raw body Buffer; never pass a serializable object instead of
+// `data: rawBody` — Playwright would re-serialize and invalidate the signature.
 
 import { createCipheriv, createSign, generateKeyPairSync, randomBytes } from 'crypto'
 import { type APIRequestContext, type APIResponse } from '@playwright/test'
@@ -41,11 +11,9 @@ import { type APIRequestContext, type APIResponse } from '@playwright/test'
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 const API_TIMEOUT = 10_000
 
-/** Webhook endpoint path (backend/api-billing/src/routes.rs). */
 export const WECHAT_WEBHOOK_ROUTE = (realmId: string): string =>
   `/api/third/pay/${realmId}/wechat/webhooks`
 
-/** RSA keypair used for WeChat-side crypto in the demo (PKCS#8 / SPKI PEM). */
 export interface WechatRsaKeyPair {
   privateKeyPem: string
   publicKeyPem: string
@@ -60,12 +28,8 @@ export function generateWechatRsaKeyPair(): WechatRsaKeyPair {
   return { privateKeyPem: privateKey, publicKeyPem: publicKey }
 }
 
-/** All key material a wechat demo realm needs, generated in one call. */
 export interface WechatDemoKeyMaterial {
-  /** Merchant private key (order signing; only key validity matters for demo). */
   merchantPrivateKeyPem: string
-  /** Platform keypair: public half is seeded as the `platform_public_key`
-   * override, private half signs the forged callbacks. */
   platform: WechatRsaKeyPair
   /** Exactly 32 bytes — enforced by `WechatPayClient` construction. */
   apiV3Key: string
@@ -79,8 +43,6 @@ export function generateWechatDemoKeyMaterial(): WechatDemoKeyMaterial {
   }
 }
 
-/** Plaintext transaction the backend parses after decryption
- * (`models.rs::DecryptedResource`, snake_case). */
 export interface WechatCallbackInput {
   /** WeChat notification id — the `payment_event` idempotency key. */
   eventId: string
@@ -112,10 +74,8 @@ function encryptResource(plaintextJson: string, apiV3Key: string): {
   nonce: string
 } {
   const associatedData = 'transaction'
-  // The WeChat protocol transmits the resource nonce as a PLAIN 12-character
-  // string — the backend consumes it as raw UTF-8 bytes (`nonce.as_bytes()`
-  // in signing.rs::decrypt_aes_gcm), NOT base64. 6 random bytes hex-encoded
-  // yield exactly 12 ASCII characters.
+  // The resource nonce is transmitted as a PLAIN 12-char string (backend consumes raw UTF-8 bytes, not base64);
+    // 6 random bytes hex-encoded yield exactly 12 ASCII characters.
   const nonce = randomBytes(6).toString('hex')
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(apiV3Key, 'utf8'), Buffer.from(nonce, 'utf8'))
   cipher.setAAD(Buffer.from(associatedData, 'utf8'))
@@ -128,10 +88,6 @@ function encryptResource(plaintextJson: string, apiV3Key: string): {
   }
 }
 
-/**
- * Build a fully signed + encrypted WeChat payment notification. The returned
- * `rawBody` Buffer must be delivered verbatim (see byte-consistency caveat).
- */
 export function forgeWechatCallback(input: WechatCallbackInput): ForgedWechatCallback {
   const resource = {
     out_trade_no: input.outTradeNo,

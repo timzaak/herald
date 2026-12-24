@@ -113,13 +113,11 @@ impl UserTotpRepository for PostgresUserTotpRepository {
             .await?
             .ok_or(CoreError::NotFound)?;
 
-        // Explicitly delete backup codes first
         user_totp_backup_codes::Entity::delete_many()
             .filter(user_totp_backup_codes::Column::UserTotpConfigId.eq(config.id))
             .exec(&*self.db)
             .await?;
 
-        // Then delete the config
         user_totp_config::Entity::delete_by_id(config.id)
             .exec(&*self.db)
             .await?;
@@ -134,7 +132,6 @@ impl UserTotpRepository for PostgresUserTotpRepository {
         let mut result_codes = Vec::new();
 
         for code in codes {
-            // Let the database auto-generate the ID via bigserial
             let active_model = user_totp_backup_codes::ActiveModel {
                 id: NotSet,
                 user_totp_config_id: Set(code.user_totp_config_id),
@@ -182,10 +179,7 @@ impl UserTotpRepository for PostgresUserTotpRepository {
     }
 
     async fn mark_backup_code_used(&self, code_id: i64) -> Result<UserTotpBackupCode, CoreError> {
-        // Conditional claim: the `used = false` predicate makes the row
-        // transition itself the one-time gate, so two concurrent submissions
-        // of one backup code cannot both flip it — the loser affects zero
-        // rows and surfaces Conflict.
+        // The `used = false` predicate is the one-time gate: of two concurrent submissions, the loser affects zero rows and surfaces Conflict.
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
         let result = user_totp_backup_codes::Entity::update_many()
             .col_expr(
@@ -251,7 +245,6 @@ impl PostgresRealmTotpConfigRepository {
             return None;
         }
 
-        // Parse config_value as JSON object containing enabled and force_enabled
         let parsed: serde_json::Value = serde_json::from_str(&config.config_value).ok()?;
 
         let (enabled, force_enabled) = match &parsed {
@@ -299,7 +292,6 @@ impl RealmTotpConfigRepository for PostgresRealmTotpConfigRepository {
         })
         .to_string();
 
-        // Check if config exists
         let existing = realm_config::Entity::find()
             .filter(realm_config::Column::RealmId.eq(realm_id))
             .filter(realm_config::Column::ConfigType.eq("totp"))
@@ -308,7 +300,6 @@ impl RealmTotpConfigRepository for PostgresRealmTotpConfigRepository {
             .await?;
 
         if let Some(existing_config) = existing {
-            // Update existing
             let mut active_model: realm_config::ActiveModel = existing_config.into();
             active_model.enabled = Set(config.enabled);
             active_model.config_value = Set(config_value);
@@ -320,7 +311,6 @@ impl RealmTotpConfigRepository for PostgresRealmTotpConfigRepository {
                 CoreError::InternalServerError("Failed to parse realm config".to_string())
             })
         } else {
-            // Create new
             let now = chrono::Utc::now();
             let active_model = realm_config::ActiveModel {
                 id: Set(herald_domain::common::generate_uuid_v7()),
@@ -347,13 +337,11 @@ impl RealmTotpConfigRepository for PostgresRealmTotpConfigRepository {
         &self,
         realm_id: &str,
     ) -> Result<RealmTotpStatistics, CoreError> {
-        // Get total users in realm
         let total_users = account::Entity::find()
             .filter(account::Column::RealmId.eq(realm_id))
             .count(&*self.db)
             .await? as i64;
 
-        // Get users with TOTP enabled
         let totp_enabled_users = user_totp_config::Entity::find()
             .filter(user_totp_config::Column::RealmId.eq(realm_id))
             .filter(user_totp_config::Column::Enabled.eq(true))

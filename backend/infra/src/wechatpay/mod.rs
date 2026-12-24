@@ -1,15 +1,7 @@
-//! WeChat Pay client construction from per-realm `realm_config` credentials.
-//!
-//! Mirrors `get_creem_client_for_realm` / `get_stripe_client_for_realm` in
-//! `purchase_service`, but lives here as a free function because both the
-//! purchase flow (create order) and the webhook handler (verify callback) need
-//! a client.
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_infra_wechatpay::{WechatPayClient, WechatPayConfig};
 use sqlx::PgPool;
 
-/// Required (non-optional) WeChat credential keys in `realm_config`.
 const REQUIRED_KEYS: &[&str] = &[
     "app_id",
     "mch_id",
@@ -19,9 +11,6 @@ const REQUIRED_KEYS: &[&str] = &[
     "notify_url",
 ];
 
-/// Build a `WechatPayClient` for `realm_id` from its `realm_config`
-/// (`config_type='wechat'`) rows. Returns an internal-server error when a
-/// required key is missing or the private key / APIv3 key is malformed.
 pub async fn get_wechat_client_for_realm(
     pool: &PgPool,
     realm_id: &str,
@@ -49,10 +38,7 @@ pub async fn get_wechat_client_for_realm(
         }
     }
 
-    // Label-independent client-side guard (review 20260920): every outbound
-    // WeChat request is merchant-key-signed and posted to the configured
-    // base — a plaintext non-loopback base must not receive the realm's
-    // credentials. Mirrors the Stripe/Creem client-side base_url guard.
+    // A plaintext non-loopback base must never receive merchant-signed credentials (review 20260920).
     if let Some(base) = map
         .get("base_url")
         .map(String::as_str)
@@ -65,14 +51,10 @@ pub async fn get_wechat_client_for_realm(
         )));
     }
 
-    // REQUIRED_KEYS loop above rejects incomplete configs, so these are
-    // infallible lookups.
     let config = WechatPayConfig {
         app_id: map.remove("app_id").expect("checked in REQUIRED_KEYS"),
         mch_id: map.remove("mch_id").expect("checked in REQUIRED_KEYS"),
-        // The merchant private key and APIv3 key rows are sealed
-        // at rest — unseal on the way out; legacy plaintext rows pass through
-        // unchanged.
+        // Sealed at rest — unseal; legacy plaintext passes through.
         private_key_pem: crate::secret_sealing::unseal_secret_or_passthrough(
             &map.remove("private_key").expect("checked in REQUIRED_KEYS"),
         ),
@@ -86,10 +68,7 @@ pub async fn get_wechat_client_for_realm(
     };
 
     WechatPayClient::new(config).map_err(|e| {
-        // Config missing/invalid is a deterministic realm misconfiguration, not
-        // a retryable fault — map it the same way `wechat_err_to_core` does in
-        // the webhook handler so callers (webhook retry / compensation) do not
-        // treat it as transient.
+        // Deterministic misconfiguration, not retryable — same mapping as `wechat_err_to_core`.
         if e.is_security_rejection() {
             CoreError::BadRequest(format!("Invalid WeChat configuration: {e}"))
         } else {

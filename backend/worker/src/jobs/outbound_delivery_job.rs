@@ -11,7 +11,6 @@ use herald_core::domain::webhook_outbound::{
 };
 use herald_core::third::email::EmailService;
 
-/// Result of one outbound-delivery sweep.
 #[derive(Debug, Default)]
 pub struct DeliveryStats {
     pub claimed: usize,
@@ -39,9 +38,8 @@ struct LoadedContext {
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Failure summary for `last_error`: status code or error category only —
-/// never response-body content (it is attacker-controlled text that would
-/// be echoed into the admin console).
+/// Status code or error category only — never response-body content (attacker-controlled text
+/// echoed into the admin console).
 fn failure_summary(status: Option<reqwest::StatusCode>, err: Option<&reqwest::Error>) -> String {
     if let Some(status) = status {
         return format!("HTTP {}", status.as_u16());
@@ -65,15 +63,10 @@ fn truncate_500(s: &str) -> String {
     s.chars().take(500).collect()
 }
 
-/// Sweeps `outbound_delivery WHERE status = 'pending'`, delivers each
-/// claimed row over HTTP with per-subscription HMAC signing, and runs the
-/// auto-pause state machine on sustained failure. The sweep is the only
-/// delivery path — the API layer never sends inline.
-///
-/// Concurrency safety: claims use `FOR UPDATE SKIP LOCKED` plus a 5-minute
-/// lease, so multiple workers (or a crashed worker's stale lease) cannot
-/// double-send except within the lease-expiry window — an at-least-once
-/// contract behavior consumers deduplicate by eventId.
+/// The only delivery path (the API layer never sends inline): sweep pending rows, HMAC-sign each
+/// delivery, auto-pause on sustained failure. Claims use `FOR UPDATE SKIP LOCKED` plus a 5-minute
+/// lease, so double-send is only possible within the lease-expiry window — an at-least-once
+/// contract consumers deduplicate by eventId.
 pub struct OutboundDeliveryJob {
     pool: PgPool,
     http: reqwest::Client,
@@ -82,9 +75,8 @@ pub struct OutboundDeliveryJob {
 
 impl OutboundDeliveryJob {
     pub fn new(pool: PgPool, cfg: WebhookDeliveryConfig) -> Self {
-        // Dedicated client: no redirects, short timeout, and the SafeDnsResolver
-        // re-checks every resolved IP at connect time (registration-time
-        // validation alone is TOCTOU-vulnerable to DNS rebinding).
+        // SafeDnsResolver re-checks every resolved IP at connect time (registration-time validation
+        // alone is TOCTOU-vulnerable to DNS rebinding).
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(cfg.http_timeout_secs))
             .redirect(reqwest::redirect::Policy::none())
@@ -94,12 +86,9 @@ impl OutboundDeliveryJob {
         Self { pool, http, cfg }
     }
 
-    /// Test seam: deliver through an externally built client. Scenario
-    /// tests point it at a loopback wiremock receiver, which the
-    /// production-only SafeDnsResolver would (correctly) refuse to dial.
-    /// The delivery state machine (claim, sign, backoff, pause) is what
-    /// those tests exercise — DNS filtering has its own unit + registration
-    /// coverage. Production always constructs via `new`.
+    /// Test seam: scenario tests dial a loopback wiremock the production SafeDnsResolver would
+    /// (correctly) refuse; DNS filtering has its own unit + registration coverage. Production
+    /// always constructs via `new`.
     pub fn with_client(pool: PgPool, cfg: WebhookDeliveryConfig, http: reqwest::Client) -> Self {
         Self { pool, http, cfg }
     }
@@ -124,9 +113,7 @@ impl OutboundDeliveryJob {
 
         let mut claims: Vec<ClaimedDelivery> = Vec::new();
         for realm_id in realms {
-            // A single realm's claim error must not abort the sweep: rows
-            // claimed by earlier iterations are already leased (5-minute
-            // reclaim guard) and would sit frozen until the lease expires.
+            // A single realm's claim error must not abort the sweep; earlier claims are already leased.
             let claimed = match self.claim_realm(&realm_id).await {
                 Ok(claimed) => claimed,
                 Err(error) => {
@@ -154,9 +141,7 @@ impl OutboundDeliveryJob {
                 permit,
             ));
         }
-        // Keep the permit alive until its task completes; the guard must
-        // outlive the request (this no-op bind documents the intent).
-        drop(semaphore);
+        drop(semaphore); // permits move into the spawned tasks
 
         while let Some(joined) = join_set.join_next().await {
             match joined {
@@ -194,7 +179,6 @@ impl OutboundDeliveryJob {
         Ok(stats)
     }
 
-    /// Lease-claim up to `batch_per_realm` due pending rows for one realm.
     async fn claim_realm(&self, realm_id: &str) -> anyhow::Result<Vec<ClaimedDelivery>> {
         let rows: Vec<(Uuid, Uuid, Uuid, i32)> = sqlx::query_as(
             r#"
@@ -242,7 +226,7 @@ enum DeliveryOutcome {
 fn backoff_secs(cfg: &WebhookDeliveryConfig, attempt_count: i32) -> i64 {
     let base = cfg.backoff_base_secs;
     let max = cfg.backoff_max_secs;
-    // attempt_count == 0 on the first delivery attempt; saturating pins exp at 0.
+    // attempt_count == 0 on the first delivery attempt.
     let exp = (attempt_count as u32).saturating_sub(1).min(30);
     base.saturating_mul(1i64 << exp).min(max)
 }
@@ -256,15 +240,12 @@ async fn deliver_claimed(
 ) -> anyhow::Result<DeliveryOutcome> {
     let _permit = permit;
     let Some(ctx) = load_context(&pool, &claim).await? else {
-        // Subscription disappeared between claim and load (delete cascades
-        // usually remove the delivery first; a raced row is dropped).
+        // Subscription disappeared between claim and load; the raced row is dropped.
         mark_dropped(&pool, claim.delivery_id).await?;
         return Ok(DeliveryOutcome::Dropped);
     };
 
-    // A paused/disabled subscription delivers nothing; the pause
-    // transaction already dropped the bulk of its pending rows — this
-    // covers rows claimed in the race window just before the flip.
+    // Covers rows claimed in the race window just before a pause flip.
     if ctx.subscription_status != "active" {
         mark_dropped(&pool, claim.delivery_id).await?;
         return Ok(DeliveryOutcome::Dropped);
@@ -299,13 +280,11 @@ async fn deliver_claimed(
         .header("X-Herald-Signature", signature)
         .body(body)
         .send()
-        // `Entered` guards are !Send and this future is spawned; instrument
-        // instead so the span still covers the round-trip.
+        // `Entered` guards are !Send and this future is spawned; instrument instead.
         .instrument(timing.span().clone())
         .await;
 
-    // Success is judged on the status line alone — the response body is
-    // never read (bounded memory, no attacker-controlled echo).
+    // Judged on the status line alone; the response body is never read.
     let outcome = match response {
         Ok(resp) if resp.status().is_success() => {
             record_success(&pool, claim.delivery_id, claim.subscription_id).await?;
@@ -323,8 +302,7 @@ async fn deliver_claimed(
     Ok(outcome)
 }
 
-/// Loads the event payload and the subscription row for a claim. `None`
-/// when the subscription row is gone.
+/// `None` when the subscription row is gone.
 async fn load_context(
     pool: &PgPool,
     claim: &ClaimedDelivery,
@@ -394,10 +372,8 @@ async fn record_success(
     subscription_id: Uuid,
 ) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
-    // Status guards keep a concurrent in-flight outcome from rewriting a
-    // pause result: a dropped row must not resurrect as delivered, and a
-    // paused subscription keeps its failure counter (the pause reason
-    // surface).
+    // Status guards keep a concurrent outcome from rewriting a pause result: a dropped row must not
+    // resurrect as delivered, and a paused subscription keeps its failure counter.
     sqlx::query(
         r#"
         UPDATE outbound_delivery
@@ -408,8 +384,7 @@ async fn record_success(
     .bind(delivery_id)
     .execute(&mut *tx)
     .await?;
-    // Any success resets the auto-pause progress — a recovered endpoint
-    // starts from a clean slate.
+    // Any success resets the auto-pause progress.
     sqlx::query(
         r#"
         UPDATE webhook_subscription SET consecutive_failures = 0, updated_at = NOW()
@@ -423,12 +398,8 @@ async fn record_success(
     Ok(())
 }
 
-/// Failure accounting plus the conditional auto-pause flip. The flip's
-/// `WHERE status = 'active' AND consecutive_failures >= threshold` guard
-/// makes it effective exactly once under concurrency; when it wins, every
-/// remaining pending delivery of the subscription is dropped in the same
-/// transaction (the persisted "no delivery, no replay after resume"
-/// semantics).
+/// Failure accounting plus the conditional auto-pause flip (guarded to fire exactly once under
+/// concurrency; when it wins, every remaining pending delivery is dropped in the same transaction).
 async fn record_failure(
     pool: &PgPool,
     claim: &ClaimedDelivery,
@@ -487,8 +458,7 @@ async fn record_failure(
 
     let mut outcome = DeliveryOutcome::Failed;
     if paused {
-        // Drop every still-pending delivery of this subscription —
-        // including this one's retry.
+        // Drop every still-pending delivery, including this one's retry.
         sqlx::query(
             r#"
             UPDATE outbound_delivery
@@ -509,10 +479,8 @@ async fn record_failure(
     Ok(outcome)
 }
 
-/// Best-effort post-commit pause notification: system audit row + email to
-/// the realm's builtin realm-admin holders when the realm has a configured
-/// email channel (unconfigured realms skip silently — the admin console
-/// status surface is the always-on channel).
+/// Best-effort post-commit pause notification: audit row + email to builtin realm-admins;
+/// realms without an email channel skip silently (the admin console is the always-on surface).
 async fn notify_auto_paused(pool: &PgPool, claim: &ClaimedDelivery, error: &str, failures: i32) {
     let (realm_id, endpoint_url) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         "SELECT realm_id, endpoint_url FROM webhook_subscription WHERE id = $1",
@@ -580,7 +548,6 @@ async fn notify_auto_paused(pool: &PgPool, claim: &ClaimedDelivery, error: &str,
              are not replayed after you resume it. Resume or edit it in the admin console under \
              Webhooks.</p>"
         );
-        // Silently no-ops when the realm has no email channel configured.
         if let Err(e) = EmailService::send_email(pool, &realm_id, &to, subject, &text, &html).await
         {
             tracing::warn!(error = %e, "failed to send webhook auto-pause notification email");
@@ -592,52 +559,27 @@ async fn notify_auto_paused(pool: &PgPool, claim: &ClaimedDelivery, error: &str,
 mod tests {
     use super::*;
 
-    /// User Story: US-WEP-003 (retry semantics — exponential backoff).
-    /// Covers: 60s base, doubling per attempt, 8h cap.
-    ///
-    /// WHY: the backoff curve is the retry-storm brake and a documented
-    /// consumer-facing behavior ("retries for up to ~2.5 days before the
-    /// subscription pauses"); an accidental base change or an off-by-one in
-    /// the exponent silently shifts the whole schedule (e.g. attempt 1
-    /// already waiting 2 minutes, or the cap never applying).
+    /// US-WEP-003 retry semantics: the backoff curve is the retry-storm brake; an accidental base
+    /// change or off-by-one exponent silently shifts the whole schedule.
     #[test]
     fn backoff_sequence_is_pinned() {
         let cfg = WebhookDeliveryConfig::default();
-        // 60 × 2^(n-1) seconds, capped at 28800 (8h). The 10th attempt's raw
-        // value (30720) already exceeds the cap, so the tail flattens.
+        // 60 x 2^(n-1) seconds capped at 28800 (8h); the 10th attempt's raw value already exceeds it.
         let expected = [
-            60,     // 1st failure
-            120,    // 2nd
-            240,    // 3rd
-            480,    // 4th
-            960,    // 5th
-            1_920,  // 6th
-            3_840,  // 7th
-            7_680,  // 8th
-            15_360, // 9th — cumulative ≈ 8.5h
-            28_800, // 10th onwards: cap
-            28_800, 28_800, 28_800, 28_800, 28_800,
-            28_800, // 16th (the pause threshold attempt)
-            28_800, // 17th — would only run for non-paused retry loops
+            60, 120, 240, 480, 960, 1_920, 3_840, 7_680, 15_360, 28_800, 28_800, 28_800, 28_800,
+            28_800, 28_800, 28_800, 28_800,
         ];
         for (idx, want) in expected.iter().enumerate() {
             let attempt = (idx + 1) as i32;
             assert_eq!(backoff_secs(&cfg, attempt), *want, "attempt {attempt}");
         }
-        // The cap holds at large attempts and never overflows.
         assert_eq!(backoff_secs(&cfg, 30), 28_800);
         assert_eq!(backoff_secs(&cfg, 1000), 28_800);
     }
 
-    /// User Story: US-WEP-003 (runtime parameters are the configured
-    /// defaults).
-    /// Covers: DEC-006 numeric set (sweep 10s, 25×4/tick, 16 concurrency,
-    /// 10s timeout, 60s/8h backoff, threshold 16).
-    ///
-    /// WHY: these numbers were chosen as a coherent anti-storm bundle (a
-    /// single endpoint's worst-case throughput ≤ 0.4 deliveries/sec, pause
-    /// after ≈2.5 days of sustained failure); changing one value without
-    /// revisiting the bundle breaks that reasoning silently.
+    /// US-WEP-003 / DEC-006: these defaults form a coherent anti-storm bundle (worst-case
+    /// throughput <= 0.4 deliveries/sec, pause after ~2.5 days); changing one without the rest
+    /// breaks that reasoning silently.
     #[test]
     fn delivery_runtime_defaults_are_pinned() {
         let cfg = WebhookDeliveryConfig::default();
@@ -651,13 +593,8 @@ mod tests {
         assert_eq!(cfg.pause_threshold, 16);
     }
 
-    /// User Story: US-WEP-003 (failure summaries must not echo response
-    /// bodies).
-    /// Covers: HTTP status → "HTTP xxx"; error kinds → category words.
-    ///
-    /// WHY: `last_error` is rendered in the admin console; a leaked
-    /// attacker-controlled body would make every subscriber endpoint an XSS
-    /// / content-injection vector into the console.
+    /// US-WEP-003: `last_error` is rendered in the admin console; echoing attacker-controlled
+    /// bodies would turn every subscriber endpoint into an injection vector.
     #[test]
     fn failure_summary_is_category_only() {
         let status = reqwest::StatusCode::INTERNAL_SERVER_ERROR;

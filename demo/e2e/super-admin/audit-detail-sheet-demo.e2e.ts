@@ -1,16 +1,4 @@
-/**
- * Audit Detail Sheet Demo Test
- *
- * Test Coverage:
- * - US-AU-003: View Audit Log Detail
- *   - Scenario 1: Click a table row to open detail sheet, verify all fields present
- *   - Scenario 2: Details JSON section displays formatted content
- *   - Close behavior: Close button dismisses the sheet
- *
- * Uses auditPage fixture from demo-page.fixtures for auto-login and navigation.
- *
- * @note Uses single browser session pattern (one test with multiple steps)
- */
+// US-AU-003 - audit detail sheet fields + formatted details JSON.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 
@@ -63,13 +51,11 @@ test.describe('US-AU-003: View Audit Log Detail', () => {
 
     await test.step('Verify JSON details section is present when available', async () => {
       // The JSON details section is only rendered when the event has a details object.
-      // Seed events (like login) typically include details, so we check visibility.
       const jsonVisible = await auditPage.isVisible(auditPage.detailJson)
       if (jsonVisible) {
         const jsonText = await auditPage.getDetailJson()
         // JSON content should be non-empty and parseable
         expect(jsonText.length).toBeGreaterThan(0)
-        // Verify it is valid JSON
         const parsed = JSON.parse(jsonText)
         expect(typeof parsed).toBe('object')
       }

@@ -1,26 +1,6 @@
-// =============================================================================
-// Provider Product Sync Scenario Tests (sync-payment feature)
-// =============================================================================
-//
-// Deterministic, in-process tests for `ProviderProductSyncService` covering the
-// Stripe product/price `metadata` propagation branch (design §6.1) and the
-// "重复同步以最新 metadata 为准" contract.
-//
-// These tests do NOT touch the network: a test-only fake `ProviderApiPort`
-// (`FakeProviderApi`) returns canned `ProviderProduct`s, so the sync loop is
-// exercised end-to-end against the real DB-backed repository + policy, with
-// assertions on the resulting `provider_product_info` JSONB shape and row count.
-//
-// BE-T01 owns this file: the `#[cfg(test)] mod tests` scaffolding, the
-// `FakeProviderApi` seam, and the `build_sync_service` helper. BE-T02 / BE-T03
-// only APPEND additional `#[test_context]` test functions here and reuse these
-// definitions — they must NOT redefine them or re-register the module.
-//
-// User Story: US-BL-SYNC-001
-// Covers: Stripe product/price metadata propagation into provider_product_info
-//         JSONB; re-sync takes the latest metadata.
-//
-// =============================================================================
+// US-BL-SYNC-001 — Stripe metadata propagation into provider_product_info;
+// re-sync takes the latest metadata. No network: a FakeProviderApi seam drives
+// the real sync loop against the DB-backed repository.
 
 #![allow(dead_code)]
 
@@ -41,15 +21,6 @@ mod tests {
 
     use SchemaTestContext as SyncTestContext;
 
-    // =========================================================================
-    // Test-only fake ProviderApiPort — the deterministic sync seam (no network)
-    // =========================================================================
-
-    /// In-process fake provider API. Returns the canned `products` vec for any
-    /// `(realm_id, payment_provider)` pair, so the sync loop can be exercised
-    /// without a real Stripe/Creem HTTP call.
-    ///
-    /// BE-T02 / BE-T03 reuse this directly; do NOT redefine.
     #[derive(Debug, Clone)]
     pub(super) struct FakeProviderApi {
         pub products: Vec<ProviderProduct>,
@@ -67,23 +38,11 @@ mod tests {
                     + '_,
             >,
         > {
-            // Owned clone keeps the future `'static`-ish over the borrow;
-            // the canned vec is cheap to clone.
             let products = self.products.clone();
             Box::pin(async move { Ok(products) })
         }
     }
 
-    // =========================================================================
-    // Service-construction helper — mirrors schema_test_context.rs:193-207
-    // =========================================================================
-
-    /// Build a `ProviderProductSyncService` wired to the test context but with a
-    /// `FakeProviderApi` (canned `products`) in place of the real
-    /// `ConfiguredProviderProductApi`. The repository and policy are the same
-    /// real, DB-backed instances the app uses.
-    ///
-    /// BE-T02 / BE-T03 reuse this directly; do NOT redefine.
     pub(super) async fn build_sync_service(
         ctx: &SyncTestContext,
         products: Vec<ProviderProduct>,
@@ -106,9 +65,6 @@ mod tests {
         ))
     }
 
-    /// Fetch the single `provider_product_info` JSONB for a given
-    /// `(external_product_id, external_price_id)` mapping row, asserting exactly
-    /// one row exists. Returns the parsed JSON for downstream shape assertions.
     async fn fetch_single_product_info(
         ctx: &SyncTestContext,
         realm_id: &str,
@@ -146,7 +102,6 @@ mod tests {
         row.0
     }
 
-    /// Count mapping rows matching a given `external_product_id` in the realm.
     async fn count_mappings_for_product(
         ctx: &SyncTestContext,
         realm_id: &str,
@@ -164,28 +119,16 @@ mod tests {
         count
     }
 
-    // =========================================================================
-    // Tests
-    // =========================================================================
-
-    /// User Story: US-BL-SYNC-001
-    /// Covers: Stripe product/price metadata propagation into provider_product_info JSONB
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_stripe_product_metadata_propagates_into_jsonb(ctx: &mut SyncTestContext) {
         let realm_id = ctx._realm_id.clone();
-        // The sync service requires a registration-pool credit bucket to bind
-        // newly-created draft mappings (bucket_id is NOT NULL). Seed one for the
-        // realm before sync — idempotent (ON CONFLICT DO NOTHING).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
         )
         .await;
 
-        // Realm-admin role carries points.manage, which satisfies
-        // PermissionBasedBillingPolicy (can_manage_billing). We need the
-        // user_id to build the Identity the sync service consumes.
         let (_token, user_id) =
             crate::tests::helpers::billing_helpers::setup_billing_admin_session_with_user(
                 ctx,
@@ -250,14 +193,10 @@ mod tests {
         assert_eq!(info["currency"], "usd");
     }
 
-    /// User Story: US-BL-SYNC-001
-    /// Covers: Stripe metadata null when provider returns None
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_stripe_metadata_null_when_provider_returns_none(ctx: &mut SyncTestContext) {
         let realm_id = ctx._realm_id.clone();
-        // Seed the realm's registration-pool credit bucket so the sync service
-        // can bind newly-created draft mappings (idempotent).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -299,7 +238,6 @@ mod tests {
             fetch_single_product_info(ctx, &realm_id, "prod_nometa_1", Some("price_nometa_1"))
                 .await;
 
-        // None serializes to JSON null (key emitted, value null — not omitted).
         assert!(
             info["product_metadata"].is_null(),
             "product_metadata must be null when provider returns None"
@@ -310,14 +248,10 @@ mod tests {
         );
     }
 
-    /// User Story: US-BL-SYNC-001
-    /// Covers: Re-sync updates metadata to latest (重复同步以最新 metadata 为准)
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_stripe_resync_updates_metadata_to_latest(ctx: &mut SyncTestContext) {
         let realm_id = ctx._realm_id.clone();
-        // Seed the realm's registration-pool credit bucket so the sync service
-        // can bind newly-created draft mappings (idempotent).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -331,7 +265,6 @@ mod tests {
             )
             .await;
 
-        // First sync: product_metadata = {"v": "1"}.
         let first_product = ProviderProduct {
             external_product_id: "prod_resync_1".to_string(),
             name: "Resync Plan".to_string(),
@@ -358,7 +291,6 @@ mod tests {
                 .await;
         assert_eq!(info_after_first["product_metadata"], json!({"v": "1"}));
 
-        // Second sync: same external ids, updated product_metadata = {"v": "2"}.
         let second_product = ProviderProduct {
             external_product_id: "prod_resync_1".to_string(),
             name: "Resync Plan".to_string(),
@@ -397,29 +329,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Creem price-field scenarios (BE-T02 / US-BL-SYNC-003)
-    // =========================================================================
-    //
-    // Creem's product fetch surfaces price info at the product level rather than
-    // as a Stripe-style price object: it has no `external_price_id`. Backend/dev
-    // BE-D02 made the Creem fetch return a real `ProviderPrice`
-    // (`external_price_id = None`) when price fields are present, and an empty
-    // prices vec only when ALL four price fields are absent (→ the sync loop's
-    // NULL_PRICE fallback writes a single NULL-price row). These tests pin that
-    // contract via the fake provider seam — no real Creem HTTP call.
-    //
-    // User Story: US-BL-SYNC-003
-    // Covers: Creem real price fields propagation; empty-prices NULL fallback.
+    // US-BL-SYNC-003 — Creem surfaces price at product level (no external_price_id): a real
+    // ProviderPrice lands one row; all-four-fields-absent falls back to one NULL-price row.
 
-    /// Fetch the concrete column values (`external_price_id`, `billing_type`,
-    /// `billing_period`) for the single mapping row matching a given
-    /// `(external_product_id, external_price_id)` — the NULL-safe variant is
-    /// used when `external_price_id` is `None` (Creem rows). Asserts exactly one
-    /// row exists. The columns are stored as nullable text: `billing_type` is
-    /// written via `BillingType::as_str()` (e.g. `"recurring"`), so the
-    /// assertion compares against the parsed/stored text, not the source
-    /// `ProviderPrice.billing_type` string verbatim.
     async fn fetch_mapping_columns(
         ctx: &SyncTestContext,
         realm_id: &str,
@@ -458,20 +370,12 @@ mod tests {
         row
     }
 
-    /// User Story: US-BL-SYNC-003
-    /// Covers: Creem real price fields propagation; empty-prices NULL fallback
-    ///
-    /// A Creem product WITH price/currency/billing_type/billing_period present
-    /// (but no `external_price_id`) lands exactly ONE mapping row carrying those
-    /// fields, with `external_price_id IS NULL`.
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_creem_product_with_price_fields_lands_single_real_price_row(
         ctx: &mut SyncTestContext,
     ) {
         let realm_id = ctx._realm_id.clone();
-        // Seed the realm's registration-pool credit bucket so the sync service
-        // can bind newly-created draft mappings (idempotent).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -486,8 +390,6 @@ mod tests {
             .await;
         let identity: Identity = create_test_identity(user_id, &realm_id);
 
-        // Creem product with all four price fields present, no external_price_id
-        // (Creem is product-level only). The fake returns ONE real ProviderPrice.
         let product = ProviderProduct {
             external_product_id: "creem_prod_full".to_string(),
             name: "Creem Pro".to_string(),
@@ -519,8 +421,6 @@ mod tests {
             "expected exactly one mapping row for the Creem product"
         );
 
-        // Columns: external_price_id IS NULL, billing fields propagated.
-        // billing_type is stored via BillingType::as_str() → "recurring".
         let (ext_price_id, billing_type, billing_period) =
             fetch_mapping_columns(ctx, &realm_id, "creem_prod_full", None).await;
         assert!(
@@ -545,19 +445,12 @@ mod tests {
         assert_eq!(info["billing_period"], "every-month");
     }
 
-    /// User Story: US-BL-SYNC-003
-    /// Covers: Creem real price fields propagation; empty-prices NULL fallback
-    ///
-    /// A Creem product with NONE of the four price fields present falls back to
-    /// a single NULL-price row (the sync loop's empty-prices → NULL_PRICE path).
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_creem_product_without_price_fields_falls_back_to_null_price_row(
         ctx: &mut SyncTestContext,
     ) {
         let realm_id = ctx._realm_id.clone();
-        // Seed the realm's registration-pool credit bucket so the sync service
-        // can bind newly-created draft mappings (idempotent).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -572,8 +465,6 @@ mod tests {
             .await;
         let identity: Identity = create_test_identity(user_id, &realm_id);
 
-        // Empty prices vec simulates the Creem fetch's all-four-fields-absent
-        // case (infra returns no ProviderPrice → sync loop uses NULL_PRICE).
         let product = ProviderProduct {
             external_product_id: "creem_prod_empty".to_string(),
             name: "Creem Legacy".to_string(),
@@ -590,7 +481,6 @@ mod tests {
 
         assert_eq!(result.sync_status, SyncStatus::Completed);
         assert_eq!(result.products_synced, 1);
-        // NULL_PRICE fallback still counts as one price-level upsert row.
         assert_eq!(result.prices_synced, 1);
 
         assert_eq!(
@@ -613,19 +503,10 @@ mod tests {
         );
     }
 
-    /// User Story: US-BL-SYNC-003
-    /// Covers: Creem real price fields propagation; empty-prices NULL fallback
-    ///
-    /// Re-syncing the same Creem product (same external_product_id, NULL
-    /// external_price_id) must NOT create a duplicate row — dedup is by
-    /// `(realm, provider, external_product_id, external_price_id=NULL)` via the
-    /// NULLS NOT DISTINCT unique constraint.
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_creem_does_not_create_duplicate_rows_on_resync(ctx: &mut SyncTestContext) {
         let realm_id = ctx._realm_id.clone();
-        // Seed the realm's registration-pool credit bucket so the sync service
-        // can bind newly-created draft mappings (idempotent).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -666,7 +547,6 @@ mod tests {
             "first sync must land exactly one row"
         );
 
-        // Second sync — same external_product_id, NULL external_price_id.
         let service_v2 = build_sync_service(ctx, vec![make_product()]).await;
         let identity2: Identity = create_test_identity(user_id, &realm_id);
         let result = service_v2
@@ -675,7 +555,6 @@ mod tests {
             .expect("second sync must complete");
         assert_eq!(result.sync_status, SyncStatus::Completed);
 
-        // Still exactly one row — NULLS NOT DISTINCT dedup updated in place.
         assert_eq!(
             count_mappings_for_product(ctx, &realm_id, "creem_prod_full").await,
             1,
@@ -683,23 +562,12 @@ mod tests {
         );
     }
 
-    /// User Story: US-BL-SYNC-003
-    /// Covers: re-sync preserves the mapping's billing_type when the provider
-    /// reports no recognizable one
-    ///
-    /// PRD subscription §4.1 pins mapping config as Herald-managed ("sync must
-    /// not override Herald-managed entitlement/points/quota policy"), so a
-    /// full re-sync must not clobber a stored `billing_type` to NULL — a
-    /// NULLed billing_type makes every later purchase fail with "has no
-    /// billing_type set". Two preserve paths are pinned: (a) the product stops
-    /// reporting price fields entirely (→ the NULL_PRICE fallback row), and
-    /// (b) the provider reports a word form the domain cannot parse.
+    // PRD §4.1: sync must not clobber Herald-managed billing_type to NULL — a NULLed
+    // value makes every later purchase fail with "has no billing_type set".
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_sync_creem_resync_preserves_configured_billing_type(ctx: &mut SyncTestContext) {
         let realm_id = ctx._realm_id.clone();
-        // Seed the realm's registration-pool credit bucket so the sync service
-        // can bind newly-created draft mappings (idempotent).
         crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
             &ctx.app_state.pool,
             &realm_id,
@@ -713,8 +581,6 @@ mod tests {
             )
             .await;
 
-        // First sync: both products carry parseable price fields, so each
-        // mapping lands with billing_type = "recurring".
         let make_product = |id: &str| ProviderProduct {
             external_product_id: id.to_string(),
             name: format!("Creem {id}"),
@@ -751,9 +617,6 @@ mod tests {
             );
         }
 
-        // Re-sync: (a) stops reporting price fields entirely (→ NULL_PRICE
-        // fallback row); (b) reports an unparseable word form. Both must
-        // PRESERVE the stored billing_type instead of writing NULL.
         let mut null_price = make_product("creem_prod_bt_nullprice");
         null_price.prices.clear();
         let mut unknown_form = make_product("creem_prod_bt_unknown");
@@ -783,19 +646,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Batch-update preserves synced billing_period (BE-T03 / US-BL-SYNC-004)
-    // =========================================================================
-    //
-    // These are DB-backed integration tests through the REAL HTTP batch PUT
-    // endpoint (PUT /api/bill/entitlement-mappings/batch) — they do
-    // NOT use the FakeProviderApi seam above. They assert that a batch update
-    // no longer writes `billing_period`: a previously-synced value survives a
-    // batch update that does not target it (concern #3 / design §6.1 + §6.3
-    // regression for the checkout reader at api-billing/src/handlers.rs:540).
+    // US-BL-SYNC-004 — real HTTP batch PUT: batch updates must not write billing_period
+    // (provider-sync-owned; regression guard for the checkout reader).
 
-    /// Build an authenticated request with the admin auth cookie — mirrors the
-    /// `auth_request` pattern in `entitlement_mapping_crud_scenarios.rs`.
     fn batch_auth_request(
         method: &str,
         uri: String,
@@ -815,12 +668,6 @@ mod tests {
         }
     }
 
-    /// User Story: US-BL-SYNC-004
-    /// Covers: batch update no longer writes billing_period; synced value preserved (regression for checkout reader handlers.rs:540)
-    ///
-    /// Seed a mapping with `billing_period = 'every-month'`, send a batch PUT
-    /// that updates ONLY non-`billing_period` fields, and assert the DB
-    /// `billing_period` is UNCHANGED.
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_batch_update_preserves_synced_billing_period(ctx: &mut SyncTestContext) {
@@ -833,7 +680,6 @@ mod tests {
         )
         .await;
 
-        // Seed a mapping with a known synced billing_period.
         let mapping_id =
             crate::tests::helpers::billing_helpers::setup_test_entitlement_mapping_full(
                 ctx,
@@ -885,7 +731,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The handler returns StatusCode::CREATED (201) on success.
         assert_eq!(
             response.status(),
             axum::http::StatusCode::CREATED,
@@ -901,14 +746,6 @@ mod tests {
         );
     }
 
-    /// User Story: US-BL-SYNC-004
-    /// Covers: batch update no longer writes billing_period; synced value preserved (regression for checkout reader handlers.rs:540)
-    ///
-    /// Regression guard: `billing_period` is NOT part of the batch update
-    /// contract (it is provider-sync-owned), so it is absent from
-    /// `PriceMappingUpdate`. A client that nonetheless sends `billingPeriod`
-    /// cannot override the synced value: the key is dropped as an unknown field
-    /// and the batch SQL never writes `billing_period`.
     #[test_context(SyncTestContext)]
     #[tokio::test]
     async fn test_batch_update_with_billing_period_in_payload_still_preserves_synced_value(
@@ -943,8 +780,6 @@ mod tests {
             )
             .await;
 
-        // billing_period is not on PriceMappingUpdate, so the JSON key is
-        // dropped as an unknown field and the batch SQL never writes it.
         let payload = serde_json::json!({
             "paymentProvider": "stripe",
             "externalProductId": "prod_bp_2",

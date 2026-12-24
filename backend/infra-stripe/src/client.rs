@@ -1,9 +1,5 @@
-// serde_json::Value indexing (`stripe_response["id"]`) is panic-free by
-// serde_json's design: a missing key or wrong type yields `Value::Null`,
-// which the `as_str`/`as_i64`/`unwrap_or` chains below map to their absence
-// paths. clippy's indexing_slicing cannot see that contract, so it is
-// silenced file-wide; slice/array/str indexing must still use
-// `.get()`/`.first()`.
+// serde_json Value indexing (`stripe_response["id"]`) is panic-free (missing key
+// -> Null -> absence paths below); clippy cannot see that, hence the file-wide allow.
 #![allow(clippy::indexing_slicing)]
 
 use crate::models::{
@@ -18,10 +14,9 @@ use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Map an app locale tag to Stripe's checkout `locale` value. Only locales we
-/// know a Stripe equivalent for are forwarded; everything else returns `None`
-/// so the parameter is omitted and Stripe auto-detects from the buyer's
-/// browser (Stripe has no `zh-CN` — simplified Chinese is plain `zh`).
+/// Maps an app locale to Stripe's checkout `locale` value; unknown locales yield
+/// `None` so the param is omitted and Stripe auto-detects from the browser
+/// (Stripe has no `zh-CN` — simplified Chinese is plain `zh`).
 fn stripe_checkout_locale(app_locale: Option<&str>) -> Option<&'static str> {
     match app_locale? {
         "en" => Some("en"),
@@ -38,16 +33,6 @@ pub struct StripeClient {
 }
 
 impl StripeClient {
-    /// Create a new Stripe API client
-    ///
-    /// # Arguments
-    ///
-    /// * `api_key` - Stripe API key (sk_test_... or sk_live_...)
-    /// * `timeout_seconds` - HTTP request timeout in seconds
-    ///
-    /// # Note
-    ///
-    /// Uses Stripe API endpoint: https://api.stripe.com
     pub fn new(api_key: String, timeout_seconds: u64) -> Result<Self, CoreError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(timeout_seconds))
@@ -64,15 +49,7 @@ impl StripeClient {
         })
     }
 
-    /// Create a new Stripe API client with a custom base URL
-    ///
-    /// This is primarily useful for testing with mock servers.
-    ///
-    /// # Arguments
-    ///
-    /// * `api_key` - Stripe API key
-    /// * `base_url` - Custom base URL for the API
-    /// * `timeout_seconds` - HTTP request timeout in seconds
+    /// Custom base URL — primarily for tests with mock servers.
     pub fn with_base_url(
         api_key: String,
         base_url: String,
@@ -87,12 +64,9 @@ impl StripeClient {
                 CoreError::InternalServerError(format!("Failed to create HTTP client: {e}"))
             })?;
 
-        // Label-independent client-side backstop (audit run-2:
-        // unvalidated-provider-base-url-credential-transmission): the raw
-        // bearer key this client transmits on every request must never be
-        // sent to a non-HTTPS destination (loopback HTTP is local-test
-        // only). The write-time/boot-time guards are production-gated;
-        // this is not.
+        // Client-side backstop (audit: unvalidated-provider-base-url-credential-transmission):
+        // the bearer key must never be sent to a non-HTTPS destination; this guard
+        // is not production-gated (the write-time/boot-time guards are).
         herald_domain::common::entities::provider_url::validate_provider_base_url(&base_url)?;
 
         Ok(Self {
@@ -102,11 +76,8 @@ impl StripeClient {
         })
     }
 
-    /// Create a Stripe API client reusing an existing `reqwest::Client`.
-    ///
-    /// Avoids per-realm `reqwest::Client` reconstruction in batch jobs that
-    /// iterate over many realms with different API keys but can share the
-    /// underlying connection pool.
+    /// Reuses an existing `reqwest::Client` so batch jobs over many realms share
+    /// one connection pool.
     pub fn with_http_client(
         http: reqwest::Client,
         api_key: String,
@@ -120,19 +91,6 @@ impl StripeClient {
         })
     }
 
-    /// Create a checkout session for a product
-    ///
-    /// # Arguments
-    ///
-    /// * `request` - Checkout session creation request
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - The API request fails
-    /// - Invalid API key
-    /// - Network connectivity issues
-    /// - Stripe returns an error response
     pub async fn create_checkout_session(
         &self,
         request: &CreateCheckoutRequest,
@@ -147,12 +105,11 @@ impl StripeClient {
             "subscription"
         };
 
-        // Build form-encoded fields (Stripe requires application/x-www-form-urlencoded)
+        // Stripe requires application/x-www-form-urlencoded.
         let mut form_fields: Vec<(String, String)> = vec![
             ("success_url".to_string(), request.success_url.clone()),
             ("cancel_url".to_string(), request.cancel_url.clone()),
             ("mode".to_string(), mode_value.to_owned()),
-            // Metadata fields
             (
                 "metadata[herald_realm_id]".to_string(),
                 request.realm_id.clone(),
@@ -189,16 +146,13 @@ impl StripeClient {
             form_fields.push(("locale".to_string(), locale.to_string()));
         }
 
-        // Line items[0] — reference the REAL Stripe Price when available
-        // (real-price semantics); otherwise fall back to rebuilding
-        // an ad-hoc Price via price_data (price-less providers / no external
-        // price). The price-less branch is explicit price-less-provider
-        // semantics, NOT a compatibility layer.
+        // Real-price semantics: reference the configured Stripe Price when available;
+        // otherwise rebuild an ad-hoc Price via price_data (price-less providers —
+        // explicit semantics, not a compatibility layer).
         if let Some(pid) = request.price_id.as_deref().filter(|s| !s.is_empty()) {
             form_fields.push(("line_items[0][price]".to_string(), pid.to_string()));
             form_fields.push(("line_items[0][quantity]".to_string(), "1".to_string()));
         } else {
-            // price-less fallback: rebuild an ad-hoc Price via price_data
             form_fields.push((
                 "line_items[0][price_data][currency]".to_string(),
                 request.currency.clone(),
@@ -233,8 +187,7 @@ impl StripeClient {
         }
 
         if is_payment_mode {
-            // For one-time payments, propagate metadata to payment_intent_data
-            // so the metadata is available on the PaymentIntent object
+            // Propagate metadata to payment_intent_data so the PaymentIntent carries it.
             form_fields.push((
                 "payment_intent_data[metadata][herald_realm_id]".to_string(),
                 request.realm_id.clone(),
@@ -258,13 +211,9 @@ impl StripeClient {
                 }
             }
 
-            // Enable Stripe invoice creation for payment-mode checkout so that
-            // one-time payments produce an `in_*` invoice (and `invoice.*` webhook
-            // events) instead of just a Charge. Without this, the invoices table
-            // never records provider=stripe one-time payments.
-            //
-            // Reference: https://docs.stripe.com/api/checkout/sessions/create
-            // (invoice_creation.enabled + invoice_creation.invoice_data.metadata)
+            // Invoice creation so one-time payments produce an `in_*` invoice (and
+            // `invoice.*` webhooks) instead of just a Charge — without it the invoices
+            // table never records stripe one-time payments. Ref: docs.stripe.com/api/checkout/sessions/create
             form_fields.push(("invoice_creation[enabled]".to_string(), "true".to_string()));
             form_fields.push((
                 "invoice_creation[invoice_data][metadata][herald_realm_id]".to_string(),
@@ -274,9 +223,7 @@ impl StripeClient {
                 "invoice_creation[invoice_data][metadata][herald_mapping_id]".to_string(),
                 request.mapping_id.to_string(),
             ));
-            // Stripe webhook handler (`handle_stripe_invoice_event`) reads
-            // `metadata.userId` to resolve account_id; include it so the
-            // resulting invoice can be linked to the purchasing user.
+            // The webhook handler reads `metadata.userId` to resolve account_id.
             if let Some(user_id) = request.user_id {
                 form_fields.push((
                     "invoice_creation[invoice_data][metadata][herald_user_id]".to_string(),
@@ -296,10 +243,8 @@ impl StripeClient {
                 }
             }
         } else {
-            // Propagate all metadata keys to subscription_data[metadata] so that
-            // when Stripe creates the subscription from the checkout session, the
-            // subscription object carries the same herald_ metadata.  Without this,
-            // customer.subscription.created events have empty metadata and the
+            // Propagate metadata to subscription_data[metadata]; without it
+            // customer.subscription.created events carry empty metadata and the
             // webhook handler cannot resolve userId.
             form_fields.push((
                 "subscription_data[metadata][herald_realm_id]".to_string(),
@@ -322,7 +267,6 @@ impl StripeClient {
                 }
             }
 
-            // Add trial period if specified
             if let Some(trial_days) = request.trial_days
                 && trial_days > 0
             {
@@ -338,8 +282,7 @@ impl StripeClient {
             request.mapping_id
         );
 
-        // external.http span + duration histogram. Host-only attribute
-        // (no path/query, no api key, no body) per governance.
+        // Host-only span attribute (no path/query, no api key, no body) per governance.
         let timing = timed_external_http_span(&self.base_url, "POST");
         let _span_enter = timing.span().enter();
 
@@ -434,7 +377,6 @@ impl StripeClient {
                 .map(|(key, value)| (format!("metadata[{key}]"), value.clone())),
         );
 
-        // external.http span + duration histogram.
         let timing = timed_external_http_span(&self.base_url, "POST");
         let _span_enter = timing.span().enter();
 
@@ -481,14 +423,9 @@ impl StripeClient {
         })
     }
 
-    /// Cancel a Stripe subscription.
-    ///
-    /// - `cancel_at_period_end = false` → `DELETE /v1/subscriptions/{id}` (immediate cancel).
-    /// - `cancel_at_period_end = true`  → `POST /v1/subscriptions/{id}` with form
-    ///   `cancel_at_period_end=true` (stays active until period end).
-    ///
-    /// Only the provider side is touched; local subscription state is expected to be
-    /// updated by the subsequent Stripe webhook (`customer.subscription.deleted`).
+    /// `cancel_at_period_end = false` → immediate `DELETE`; `true` → `POST` with
+    /// `cancel_at_period_end=true` (active until period end). Only the provider side
+    /// is touched; local state is updated by the `customer.subscription.deleted` webhook.
     pub async fn cancel_subscription(
         &self,
         request: &CancelSubscriptionRequest,
@@ -504,8 +441,7 @@ impl StripeClient {
             self.base_url, request.subscription_id
         );
 
-        // external.http span + duration histogram. Verb differs by mode but the
-        // span label only carries the host; both branches share one timing site.
+        // Verb differs by mode but the span label only carries the host; both branches share one timing site.
         let timing = timed_external_http_span(&self.base_url, "POST");
         let _span_enter = timing.span().enter();
 
@@ -555,35 +491,16 @@ impl StripeClient {
         })
     }
 
-    /// List Stripe events via GET /v1/events
-    ///
-    /// Used for webhook compensation — polling Stripe for events that may have been
-    /// missed by webhook delivery.
-    ///
-    /// # Arguments
-    ///
-    /// * `params` - Query parameters (time range, event types, pagination)
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the API request fails or returns a non-success status.
+    /// Webhook compensation — polls Stripe for events possibly missed by webhook delivery.
     pub async fn list_events(
         &self,
         params: &ListEventsParams,
     ) -> Result<StripeEventList, CoreError> {
         let url = format!("{}/v1/events", self.base_url);
 
-        // Stripe's /v1/events endpoint accepts an array of event-type filters
-        // under the `types` query parameter (repeated `types[]=...` keys),
-        // capped at 20 values per request. The previous code used `type[]`,
-        // which Stripe parses as the scalar `type` parameter; when multiple
-        // repeated `type[]` keys arrived, Stripe aggregated them into a single
-        // JSON-array value and rejected the request with
-        // `400 Invalid string: [...] param=type`, causing the webhook
-        // compensation job to fetch zero events.
-        //
-        // Use the documented `types[]` array parameter, and cap at 20 to stay
-        // within the API limit when callers (e.g. the worker) supply more.
+        // /v1/events takes repeated `types[]=...` keys, max 20 per request. The old
+        // `type[]` key parsed as scalar `type` and was rejected with 400 when multiple
+        // values arrived (zero events fetched by the compensation job).
         const STRIPE_TYPES_MAX: usize = 20;
         let types_to_send: Vec<&String> =
             params.event_types.iter().take(STRIPE_TYPES_MAX).collect();
@@ -617,7 +534,6 @@ impl StripeClient {
             params.created_lte
         );
 
-        // external.http span + duration histogram.
         let timing = timed_external_http_span(&self.base_url, "GET");
         let _span_enter = timing.span().enter();
 
@@ -648,37 +564,13 @@ impl StripeClient {
         Ok(event_list)
     }
 
-    /// Verify a Stripe webhook signature
-    ///
-    /// # Arguments
-    ///
-    /// * `payload` - Raw webhook payload bytes
-    /// * `signature` - Stripe-Signature header value
-    /// * `secret` - Webhook signing secret
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - Signature is invalid
-    /// - Timestamp is too old (replay attack protection)
-    /// - Secret is invalid
-    ///
-    /// # Implementation Details
-    ///
-    /// Stripe uses HMAC-SHA256 to sign webhook payloads.
-    /// The signature is sent in the `stripe-signature` header with format: "t=...,v1=..."
-    ///
-    /// # Note
-    ///
-    /// This is a static method (doesn't require &self) because webhook signature verification
-    /// doesn't need any client state (api_key, http, etc.). This allows per-realm webhook
-    /// verification without creating a StripeClient instance.
+    /// Static (no client state) so per-realm webhook verification needs no client
+    /// instance. Stripe signs with HMAC-SHA256; header format `t=...,v1=...`.
     pub fn verify_webhook_signature(
         payload: &[u8],
         signature: &str,
         secret: &str,
     ) -> Result<(), CoreError> {
-        // Parse signature header
         let signature_elements: Vec<&str> = signature.split(',').collect();
         let mut timestamp = None;
         let mut expected_signature = None;
@@ -704,7 +596,7 @@ impl StripeClient {
             CoreError::BadRequest("Missing signature in webhook signature".to_string())
         })?;
 
-        // Check timestamp age (replay attack protection - 15 minutes)
+        // Replay protection: ±15-minute window.
         let timestamp_i64: i64 = timestamp.parse().map_err(|_| {
             CoreError::BadRequest("Invalid timestamp in webhook signature".to_string())
         })?;
@@ -714,7 +606,6 @@ impl StripeClient {
         let age_seconds = now.saturating_sub(timestamp_i64);
 
         if age_seconds > 900 {
-            // 15 minutes = 900 seconds
             return Err(CoreError::BadRequest(format!(
                 "Webhook timestamp is too old: {} seconds",
                 age_seconds
@@ -727,18 +618,15 @@ impl StripeClient {
             ));
         }
 
-        // Build signed payload
         let signed_payload = format!("{}.{}", timestamp, String::from_utf8_lossy(payload));
 
-        // Compute HMAC-SHA256
         let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
             .map_err(|_| CoreError::InternalServerError("Invalid webhook secret".to_string()))?;
 
         mac.update(signed_payload.as_bytes());
         let computed_signature = hex::encode(mac.finalize().into_bytes());
 
-        // Compare signatures in constant time — a byte-wise `==` on the hex
-        // strings would short-circuit and leak the matching prefix length.
+        // Constant-time compare — byte-wise `==` would leak the matching prefix length.
         if constant_time_eq(computed_signature.as_bytes(), expected_signature.as_bytes()) {
             Ok(())
         } else {
@@ -749,9 +637,8 @@ impl StripeClient {
     }
 }
 
-/// Constant-time byte-slice comparison: XOR-accumulates instead of
-/// short-circuiting, so timing does not leak the first mismatch position.
-/// Only the length mismatch returns early, which reveals no secret material.
+/// XOR-accumulates instead of short-circuiting so timing does not leak the first
+/// mismatch position; only the length check returns early (no secret material).
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -774,7 +661,6 @@ mod tests {
         let payload = b"test_payload";
         let secret = "whsec_test_secret";
 
-        // Create a valid signature
         let timestamp = chrono::Utc::now().timestamp().to_string();
         let signed_payload = format!("{}.{}", timestamp, String::from_utf8_lossy(payload));
 
@@ -805,7 +691,6 @@ mod tests {
         let payload = b"test_payload";
         let secret = "whsec_test_secret";
 
-        // Use a timestamp from 20 minutes ago
         let old_timestamp = (chrono::Utc::now().timestamp() - 1200).to_string();
         let signature_header = format!("t={},v1=some_signature", old_timestamp);
 
@@ -950,7 +835,6 @@ mod tests {
         assert_eq!(requests[0].method.as_str(), "POST");
         assert_eq!(requests[0].url.path(), "/v1/checkout/sessions");
 
-        // Parse form body to verify form-encoding (not JSON)
         let form: std::collections::HashMap<_, _> = url::form_urlencoded::parse(&requests[0].body)
             .into_owned()
             .collect();
@@ -962,7 +846,6 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some("Bearer sk_test_123")
         );
-        // Verify key fields are form-encoded
         assert_eq!(form.get("mode"), Some(&"subscription".to_string()));
         assert_eq!(
             form.get("success_url"),
@@ -976,7 +859,6 @@ mod tests {
             form.get("customer_email"),
             Some(&"buyer@example.com".to_string())
         );
-        // Metadata fields
         assert_eq!(
             form.get("metadata[herald_realm_id]"),
             Some(&"realm-1".to_string())
@@ -994,7 +876,6 @@ mod tests {
             form.get("line_items[0][price_data][product_data][metadata][herald_mapping_id]"),
             Some(&mapping_id.to_string())
         );
-        // Line items
         assert_eq!(
             form.get("line_items[0][price_data][currency]"),
             Some(&"usd".to_string())
@@ -1008,7 +889,6 @@ mod tests {
             Some(&"month".to_string())
         );
         assert_eq!(form.get("line_items[0][quantity]"), Some(&"1".to_string()));
-        // Trial period
         assert_eq!(
             form.get("subscription_data[trial_period_days]"),
             Some(&"14".to_string())
@@ -1285,22 +1165,18 @@ mod tests {
             .into_owned()
             .collect();
 
-        // Mode should be "payment" (not "subscription")
         assert_eq!(form.get("mode"), Some(&"payment".to_string()));
 
-        // Should NOT have recurring interval
         assert!(
             !form.contains_key("line_items[0][price_data][recurring][interval]"),
             "payment mode should not include recurring interval"
         );
 
-        // Should NOT have subscription_data
         assert!(
             form.keys().all(|k| !k.starts_with("subscription_data[")),
             "payment mode should not include subscription_data fields"
         );
 
-        // Should have payment_intent_data[metadata] with herald_ keys
         assert_eq!(
             form.get("payment_intent_data[metadata][herald_realm_id]"),
             Some(&"realm-2".to_string())
@@ -1318,7 +1194,6 @@ mod tests {
             Some(&"one-time".to_string())
         );
 
-        // Should still have line item price data (without recurring)
         assert_eq!(
             form.get("line_items[0][price_data][currency]"),
             Some(&"usd".to_string())
@@ -1328,7 +1203,6 @@ mod tests {
             Some(&"500".to_string())
         );
 
-        // Should enable invoice creation for one-time payments
         assert_eq!(
             form.get("invoice_creation[enabled]"),
             Some(&"true".to_string()),
@@ -1418,16 +1292,13 @@ mod tests {
             .into_owned()
             .collect();
 
-        // Mode should be "subscription"
         assert_eq!(form.get("mode"), Some(&"subscription".to_string()));
 
-        // Should have recurring interval
         assert_eq!(
             form.get("line_items[0][price_data][recurring][interval]"),
             Some(&"year".to_string())
         );
 
-        // Should have subscription_data[metadata]
         assert_eq!(
             form.get("subscription_data[metadata][herald_realm_id]"),
             Some(&"realm-3".to_string())
@@ -1441,39 +1312,23 @@ mod tests {
             Some(&user_id.to_string())
         );
 
-        // Should NOT have payment_intent_data
         assert!(
             form.keys().all(|k| !k.starts_with("payment_intent_data[")),
             "subscription mode should not include payment_intent_data fields"
         );
 
-        // Should NOT have invoice_creation (only for payment mode)
         assert!(
             !form.contains_key("invoice_creation[enabled]"),
             "subscription mode should not include invoice_creation fields"
         );
     }
 
-    // Real-price semantics: `CreateCheckoutRequest.price_id` selects
-    // between two mutually exclusive line-item shapes:
-    //   - Some(non-empty) -> reference the real Stripe Price
-    //     (`line_items[0][price]` + `quantity`); MUST NOT emit `price_data`.
-    //   - None            -> price-less fallback, rebuild an ad-hoc Price via
-    //     `line_items[0][price_data]`; this is explicit price-less-provider
-    //     semantics (NOT a compatibility layer); MUST NOT emit `line_items[0][price]`.
-    // These two tests encode WHY the distinction matters: referencing the real
-    // Price keeps Stripe-side analytics, coupons, and webhook `price` fields
-    // consistent with the catalog, while the None branch preserves price-less
-    // provider support. Each test fails if the branch is removed or inverted.
+    // Real-price vs price-less semantics: price_id=Some references the real Stripe
+    // Price and must not emit price_data; None rebuilds an ad-hoc Price via
+    // price_data (explicit price-less-provider semantics, not a compat layer).
+    // Each test fails if a branch is removed or inverted.
 
-    /// User Story: US-EM-009 — as a billing operator I need checkout to
-    /// reference the real Stripe Price (configured per entitlement mapping)
-    /// when one exists, so that Stripe-side analytics, coupons, and webhook
-    /// `price` fields stay consistent with the catalog.
-    /// Covers: price_id=Some -> `line_items[0][price]` + `quantity`; no
-    /// `price_data` fields leak onto the wire (mutual exclusivity of the two
-    /// branches). Fails if the Some-branch is removed or if price_data is
-    /// accidentally emitted alongside a real Price reference.
+    // US-EM-009
     #[tokio::test]
     async fn create_checkout_session_with_price_id_references_real_price() {
         let mock_server = MockServer::start().await;
@@ -1527,7 +1382,8 @@ mod tests {
             .into_owned()
             .collect();
 
-        // Real Price is referenced verbatim...
+        // Mutual exclusivity is load-bearing: price_data alongside a real Price
+        // would let Stripe silently override the catalog Price.
         assert_eq!(
             form.get("line_items[0][price]"),
             Some(&"price_real_abc".to_string()),
@@ -1538,10 +1394,6 @@ mod tests {
             Some(&"1".to_string()),
             "Some(price_id) must set line_items[0][quantity]=1"
         );
-        // ...and NO price_data fields may leak onto the wire. Mutual
-        // exclusivity is the load-bearing assertion: emitting price_data
-        // alongside a real Price reference would let Stripe silently override
-        // the catalog Price, breaking analytics/webhook consistency.
         assert!(
             !form
                 .keys()
@@ -1553,15 +1405,7 @@ mod tests {
         );
     }
 
-    /// User Story: A2 price-less provider — as a billing operator I need
-    /// checkout to keep working for price-less providers (no external Stripe
-    /// Price) by rebuilding an ad-hoc Price via `price_data`, so that
-    /// amount-based checkout remains a first-class path (NOT a compatibility
-    /// layer that could be deleted).
-    /// Covers: price_id=None -> `line_items[0][price_data]` (currency /
-    /// product_data.name / unit_amount) is present and `line_items[0][price]`
-    /// is absent. Fails if the None-branch price_data fallback is removed or
-    /// if a stray `line_items[0][price]` is emitted.
+    // A2 price-less provider
     #[tokio::test]
     async fn create_checkout_session_without_price_id_falls_back_to_price_data() {
         let mock_server = MockServer::start().await;
@@ -1631,9 +1475,8 @@ mod tests {
             Some(&"1999".to_string()),
             "None price_id must fall back to price_data[unit_amount]"
         );
-        // ...and line_items[0][price] must NOT be set. Emitting a real-Price
-        // reference when none was configured would point checkout at an
-        // undefined Stripe object and break price-less providers.
+        // A real-Price reference when none was configured would point checkout at
+        // an undefined Stripe object and break price-less providers.
         assert!(
             !form.contains_key("line_items[0][price]"),
             "None price_id must NOT emit line_items[0][price]; got: {:?}",
@@ -1641,22 +1484,9 @@ mod tests {
         );
     }
 
-    // User Story: As a billing operator I need StripeClient to faithfully query
-    // the Stripe Events API so that webhook compensation can recover missed events.
-    // Covers: query parameter encoding, Bearer auth, single-page parsing,
-    // has_more passthrough, and empty-response handling.
-
-    /// Verifies that `list_events` sends the correct GET request with query
-    /// parameters (`created[gte]`, `created[lte]`, `types[]`, `limit`) and
-    /// `Bearer` auth to `/v1/events`.
-    ///
-    /// Regression guard: an earlier version sent each event type under the
-    /// unsupported `type[]` key, which Stripe parses as the scalar `type`
-    /// parameter and rejects with `400 Invalid string: [...] param=type` when
-    /// more than one value is supplied. This test asserts the documented
-    /// `types[]` array parameter is used, that each event type becomes its own
-    /// repeated query key (never a single JSON-array-encoded value), and that
-    /// no scalar `type` key leaks onto the wire.
+    /// Regression guard: the legacy `type[]` key was parsed by Stripe as the scalar
+    /// `type` parameter and rejected with 400 when multiple values arrived; each
+    /// event type must be its own repeated `types[]=` key, never a JSON-array literal.
     #[tokio::test]
     async fn test_list_events_sends_correct_query_params() {
         let mock_server = MockServer::start().await;
@@ -1698,7 +1528,6 @@ mod tests {
         assert_eq!(requests[0].method.as_str(), "GET");
         assert_eq!(requests[0].url.path(), "/v1/events");
 
-        // Verify Bearer auth
         assert_eq!(
             requests[0]
                 .headers
@@ -1707,12 +1536,9 @@ mod tests {
             Some("Bearer sk_test_123")
         );
 
-        // The raw query string must contain one `types[]=<value>` occurrence
-        // per event type as genuinely separate keys. If reqwest ever
-        // regressed to collapsing repeated keys into a single JSON-array
-        // literal (the failure mode observed in production), this raw-string
-        // assertion would catch it — `query_pairs()` would otherwise paper
-        // over the difference.
+        // Raw-string assertion: if reqwest collapsed repeated keys into a single
+        // JSON-array literal (the observed production failure mode), query_pairs()
+        // would paper over the difference.
         let raw_query = requests[0].url.query().unwrap_or("");
         assert!(
             !raw_query.contains("%5B%22") && !raw_query.contains("%5D%22"),
@@ -1720,10 +1546,8 @@ mod tests {
             raw_query
         );
         for et in &event_types {
-            // Each event type must appear as its own `types[]=<value>` key.
-            // For plain alphanumeric+dot event-type strings reqwest emits them
-            // verbatim (no percent-encoding), so we look for the literal
-            // `types%5B%5D=<value>` segment in the raw query.
+            // Plain alphanumeric event types are emitted verbatim by reqwest, so
+            // look for the literal `types%5B%5D=<value>` segment in the raw query.
             let expected = format!("types%5B%5D={et}");
             assert!(
                 raw_query.contains(&expected),
@@ -1740,7 +1564,6 @@ mod tests {
             raw_query
         );
 
-        // Parse query string from the URL
         let query_pairs: std::collections::HashMap<String, String> = requests[0]
             .url
             .query_pairs()
@@ -1763,7 +1586,6 @@ mod tests {
             "limit query param"
         );
 
-        // types[] is repeated — collect all values
         let type_values: Vec<String> = requests[0]
             .url
             .query_pairs()
@@ -1783,18 +1605,14 @@ mod tests {
             "scalar `type` / unsupported `type[]` keys must not be present"
         );
 
-        // No starting_after since starting_after was None
         assert!(
             !query_pairs.contains_key("starting_after"),
             "starting_after should not be present when None"
         );
     }
 
-    /// Regression guard: Stripe's /v1/events endpoint documents a maximum of
-    /// 20 `types[]` values per request. The production webhook-compensation
-    /// worker currently supplies 23 event types; the client must cap the
-    /// outgoing array at 20 so the request is accepted instead of rejected
-    /// with 400. Callers are responsible for chunking to cover the remainder.
+    /// Stripe documents max 20 `types[]` values per request; production supplies 23,
+    /// so the client must cap at 20 (callers chunk the remainder).
     #[tokio::test]
     async fn test_list_events_caps_types_at_stripe_maximum() {
         let mock_server = MockServer::start().await;
@@ -1840,7 +1658,6 @@ mod tests {
             20,
             "Stripe /v1/events accepts at most 20 types[] values; client must cap the array"
         );
-        // The first 20 requested types are sent in order.
         for i in 0..20 {
             assert!(
                 type_values.contains(&format!("event.type.{i}")),

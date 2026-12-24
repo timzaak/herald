@@ -1,5 +1,3 @@
-//! `SeaORM` Entity for points_distribution_rules table
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -11,15 +9,11 @@ pub struct Model {
     pub realm_id: String,
     /// `entitlement_mapping` or `realm_registration`
     pub owner_type: String,
-    /// Required when `owner_type = entitlement_mapping`, NULL for
-    /// `realm_registration`. Owner/mapping pairing is enforced by
-    /// `chk_pdr_owner_mapping`.
+    /// Required when `owner_type = entitlement_mapping`, NULL for `realm_registration`; pairing enforced by `chk_pdr_owner_mapping`
     #[sea_orm(nullable)]
     pub entitlement_mapping_id: Option<Uuid>,
     pub bucket_id: Uuid,
-    /// Non-empty subset of the six automatic triggers. DB CHECK enforces
-    /// non-empty / no-null / subset of the allowed set; the domain layer
-    /// further constrains the subset by owner and billing type.
+    /// Non-empty subset of the six automatic triggers (DB CHECK enforces; domain further constrains by owner/billing type)
     pub trigger_sources: Vec<String>,
     /// `fixed` or `quota`
     pub grant_mode: String,

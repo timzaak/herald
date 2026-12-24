@@ -1,24 +1,3 @@
-// Feature-Availability Points Visibility (wallet-existence rule) Scenarios
-//
-// User-side points visibility follows the CALLER'S wallet existence, not the
-// realm's entitlement-mapping capability: a backend-created wallet row is the
-// proof the realm's points flow has reached this user (registration rule,
-// purchase fulfillment, subscription or manual grant — every path creates the
-// wallet lazily inside the same transaction, so absence means "points never
-// reached this user").
-//
-// Covers:
-//   - Same realm, two users: the wallet holder reports pointsVisible=true;
-//     the wallet-less user reports pointsVisible=false. (The old
-//     `has_enabled_mappings` rule answered identically for both — this test
-//     pins the per-user split.)
-//   - After an admin grant lands (creating the wallet row), the wallet-less
-//     user's flag flips to true — visibility tracks the wallet lifecycle.
-//   - purchaseVisible is independent of wallet existence (cold start: the
-//     purchase entry must stay reachable so the first purchase can create
-//     the wallet); in a realm without one-time mappings it is false.
-//
-
 #[cfg(test)]
 mod tests {
     use crate::tests::helpers::auth_helpers::create_admin_session_with_user;
@@ -35,7 +14,6 @@ mod tests {
 
     use SchemaTestContext as PointsVisibilityTestContext;
 
-    /// GET /api/user/feature-availability as the given token.
     async fn fetch_user_feature_availability(app: &axum::Router, token: &str) -> serde_json::Value {
         let response = app
             .clone()
@@ -60,12 +38,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // Test: pointsVisible follows the caller's wallet existence (per-user)
-    // Given: user A holds a wallet; user B (same realm) does not
-    // When: each calls GET /api/user/feature-availability
-    // Then: A: pointsVisible=true, hasWallet=true
-    //  And: B: pointsVisible=false, hasWallet=false
-    //  And: both report purchaseVisible=false (realm has no one-time packs)
+    // pointsVisible follows the caller's wallet existence per-user, not realm-wide (US-CB-008).
     #[test_context(PointsVisibilityTestContext)]
     #[tokio::test]
     async fn test_points_visibility_follows_wallet_existence_per_user(
@@ -82,7 +55,6 @@ mod tests {
             create_admin_session_with_user(ctx, "fa-points-less@test.com", 1800).await;
         let _ = realm_id;
 
-        // User A gets a wallet (helper ensures a bucket + ledger row).
         crate::tests::scenarios::points::fixtures::create_test_points_wallet(&pool, user_a, 500)
             .await;
 
@@ -105,11 +77,6 @@ mod tests {
         );
     }
 
-    // Test: an admin grant creates the wallet and flips the visibility flag
-    // Given: user B has no wallet (pointsVisible=false)
-    // When: an admin grants points into a bucket for B (wallet row created)
-    // Then: B's feature-availability flips to pointsVisible=true — visibility
-    //       tracks the wallet lifecycle ("backend created it ⇒ visible").
     #[test_context(PointsVisibilityTestContext)]
     #[tokio::test]
     async fn test_grant_creates_wallet_and_flips_visibility(ctx: &mut PointsVisibilityTestContext) {
@@ -144,14 +111,7 @@ mod tests {
         assert_eq!(after["user"]["hasWallet"], true);
     }
 
-    // Test: cold start — the purchase entry stays reachable without a wallet
-    // Given: the realm has an enabled one-time mapping; the caller holds no
-    //        wallet
-    // When:  the caller calls GET /api/user/feature-availability
-    // Then:  purchaseVisible=true — the first purchase creates the wallet, so
-    //        gating the purchase entry on hasWallet would deadlock the cold
-    //        start (US-CB-008)
-    //  And:  hasWallet=false / pointsVisible=false (the area itself stays hidden)
+    // Cold start: purchaseVisible must not gate on hasWallet — that would deadlock the first purchase that creates the wallet (US-CB-008).
     #[test_context(PointsVisibilityTestContext)]
     #[tokio::test]
     async fn test_cold_start_purchase_entry_reachable_without_wallet(

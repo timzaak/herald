@@ -1,28 +1,11 @@
-/**
- * WeChat Pay v3 Local Mock Server
- *
- * Simulates the two WeChat Pay v3 order endpoints the backend calls during a
- * demo purchase, so the unified-order flow can run without the real
- * api.mch.weixin.qq.com (no merchant qualification required).
- *
- * Reachability: the demo backend runs on the host (scripts/lib/demo_env.py
- * starts it via cargo; only Postgres/Redis are dockerized), so a mock bound to
- * 127.0.0.1 is directly reachable from the backend. The seeded realm_config
- * `base_url` key (`seedWechatConfig`) points the backend at this mock.
- *
- * Endpoints:
- * - POST /v3/pay/transactions/native → { code_url } (records the order)
- * - POST /v3/pay/transactions/jsapi  → { prepay_id } (records payer openid)
- *
- * Request signatures are accepted without verification — the demo asserts the
- * backend's OUTBOUND behavior (order body) and drives the INBOUND webhook via
- * `wechat-webhook-simulation.ts`, where signature crypto IS exercised for real.
- */
+// Local WeChat Pay v3 mock so the unified-order flow runs without api.mch.weixin.qq.com (no merchant qualification).
+// Reachable because the demo backend runs on the host; the seeded realm_config base_url points here.
+// Signatures are accepted WITHOUT verification — demos assert outbound order bodies; inbound webhook crypto is real
+// (wechat-webhook-simulation.ts).
 
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { randomUUID } from 'crypto'
 
-/** One recorded Native (QR) unified order. */
 export interface RecordedNativeOrder {
   outTradeNo: string
   appid: string
@@ -34,20 +17,15 @@ export interface RecordedNativeOrder {
   notifyUrl: string
 }
 
-/** One recorded JSAPI unified order (carries the payer openid). */
 export interface RecordedJsapiOrder extends RecordedNativeOrder {
   payerOpenid: string
 }
 
 export interface WechatPayMock {
-  /** Base URL to seed into realm_config `base_url` (http://127.0.0.1:<port>). */
   url: string
   port: number
-  /** Native orders in arrival order. */
   nativeOrders: RecordedNativeOrder[]
-  /** JSAPI orders in arrival order. */
   jsapiOrders: RecordedJsapiOrder[]
-  /** Resolves when the mock server has stopped. */
   close(): Promise<void>
 }
 
@@ -87,9 +65,6 @@ function toNativeOrder(body: OrderRequestBody): RecordedNativeOrder {
   }
 }
 
-/**
- * Start the mock on an ephemeral port. Call `close()` in afterAll/afterEach.
- */
 export async function startWechatPayMock(): Promise<WechatPayMock> {
   const nativeOrders: RecordedNativeOrder[] = []
   const jsapiOrders: RecordedJsapiOrder[] = []

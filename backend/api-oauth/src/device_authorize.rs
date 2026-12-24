@@ -39,9 +39,8 @@ pub struct DeviceAuthorizationErrorResponse {
 fn generate_user_code() -> String {
     let alphabet = DEVICE_CODE_USER_CODE_ALPHABET.as_bytes();
     let len = DEVICE_CODE_USER_CODE_LENGTH;
-    // The user_code is a bearer secret for the device grant: it must come from
-    // the OS RNG (UUIDv4), never from UUIDv7 whose leading bytes are the
-    // millisecond timestamp and therefore predictable.
+    // The user_code is a bearer secret: OS RNG (UUIDv4), never UUIDv7 whose leading
+    // timestamp bytes are predictable.
     let uuid_bytes = uuid::Uuid::new_v4();
     let bytes = uuid_bytes.as_bytes();
     let mut chars = String::with_capacity(len + 1);
@@ -92,8 +91,7 @@ pub async fn device_authorize(
         ));
     }
 
-    // Per-IP cap: each request writes device_code/user_code state to Redis,
-    // so an unauthenticated flood can fill Redis.
+    // Per-IP cap: each request writes device_code/user_code state to Redis.
     rate_limit_hit(
         &state,
         format!("rl:device-authorize:ip:{ip}"),
@@ -152,8 +150,7 @@ pub async fn device_authorize(
         ));
     }
 
-    // device_code is the secret the device polls with — use the fully random
-    // UUIDv4 rather than the time-ordered v7.
+    // device_code is the polled secret — fully random UUIDv4, not time-ordered v7.
     let device_code = uuid::Uuid::new_v4().to_string();
     let mut user_code = generate_user_code();
     for _ in 0..5 {
@@ -236,7 +233,6 @@ mod tests {
     #[test]
     fn test_generate_user_code_format() {
         let code = generate_user_code();
-        // Format: XXXX-XXXX (8 chars + 1 dash)
         assert_eq!(code.len(), DEVICE_CODE_USER_CODE_LENGTH + 1);
         assert_eq!(code.chars().filter(|c| *c == '-').count(), 1);
         assert!(code.contains('-'));
@@ -261,17 +257,13 @@ mod tests {
     #[test]
     fn test_generate_user_code_dash_position() {
         let code = generate_user_code();
-        // Dash should be at position 4 (between the two groups of 4)
         assert_eq!(code.chars().nth(4), Some('-'));
     }
 
     #[test]
     fn test_generate_user_code_is_random_not_timestamp_derived() {
-        // WHY: the user_code is a bearer secret for the device grant. When it
-        // was derived from UUIDv7 bytes, the leading (timestamp) bytes made
-        // most of the code predictable. OS-random UUIDv4 codes generated in a
-        // tight loop (same millisecond) must still be unique — timestamp-
-        // derived codes collapse to identical values here.
+        // Timestamp-derived codes (UUIDv7) collapse to identical values in a same-millisecond
+        // loop; the bearer-secret user_code must stay unique under OS randomness.
         let mut seen = std::collections::HashSet::new();
         for _ in 0..1000 {
             assert!(seen.insert(generate_user_code()));

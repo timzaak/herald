@@ -63,9 +63,7 @@ interface RecentAuditEventsTableProps {
   realmId: string
 }
 
-/** Latest platform activity on the manage dashboard — the first 5 audit
- * events (backend orders by created_at desc). Hidden when the admin
- * lacks audit.view. */
+/** First 5 audit events; hidden without audit.view. */
 export function RecentAuditEventsTable({ realmId }: RecentAuditEventsTableProps) {
   const { hasPermission } = usePermission()
   const canView = hasPermission(PERMISSION.AUDIT_VIEW)

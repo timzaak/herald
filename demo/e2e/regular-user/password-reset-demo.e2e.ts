@@ -1,24 +1,5 @@
-/**
- * Password Reset (Forgot Password) Demo Tests
- *
- * Covers the self-service "forgot password" → "reset password" flow that lets a
- * user regain access without an admin's help.
- *
- * Backend endpoints (already implemented in backend/api-auth/src/reset_password.rs):
- *   POST /api/auth/{realmId}/reset_password/request          — send reset email
- *   POST /api/auth/{realmId}/reset_password/confirm/{code}    — set new password
- *
- * Frontend routes (added by the forgot-password feature):
- *   /$realmId/auth/forgot-password   — email entry form
- *   /$realmId/auth/reset-password    — new password form (reads ?code= from query)
- *
- * The demo environment has no readable mailbox, so the raw reset code the
- * backend issued is read from the non-production Redis debug echo via
- * helpers/login-methods/verification-code-db-helper.ts (the digest row it
- * mirrors stores only the sha256 hash).
- *
- * database helper only reads the code that the email link would carry.
- */
+// Forgot/reset password flow. No readable mailbox: the reset code is read from the non-production Redis
+// debug echo via verification-code-db-helper (the DB row stores only the sha256 hash).
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -46,12 +27,11 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
   })
 
   test.afterEach(async ({ page }) => {
-    // Ensure the seed admin password is restored to ORIGINAL_PASSWORD so other
+    // Best-effort: the admin password is restored to ORIGINAL_PASSWORD so other
     // demos in the suite are not affected. If a previous test changed it, walk
     // the forgot/reset flow again using the DB-read code to set it back.
     await restoreOriginalPassword(page, REALM_ID, ADMIN_EMAIL, ORIGINAL_PASSWORD)
 
-    // Clear any leftover reset codes for the admin email.
     await clearVerificationCodes(REALM_ID, ADMIN_EMAIL, RESET_CODE_TYPE)
 
     await cleanupTestData(page, REALM_ID, {
@@ -203,7 +183,6 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
   test('Scenario 4: Mismatched passwords are rejected on the reset page', async ({
     page,
   }) => {
-    // Seed a reset code so the page is in the valid state.
     await seedResetCodeViaUi(page, ADMIN_EMAIL)
     const resetCode = await getLatestVerificationCode(REALM_ID, ADMIN_EMAIL, RESET_CODE_TYPE)
     expect(resetCode).not.toBeNull()
@@ -221,13 +200,11 @@ test.describe('[Regular User] Password Reset Demo Tests', () => {
         page.locator('p.text-destructive').filter({ hasText: /Passwords do not match/i })
       ).toBeVisible({ timeout: 3000 })
 
-      // Submit button must remain disabled while passwords mismatch.
       await expect(page.getByTestId('reset-password-submit-button')).toBeDisabled()
     })
   })
 })
 
-/** Navigate to the forgot-password form and submit the email to seed a code. */
 async function seedResetCodeViaUi(page: import('@playwright/test').Page, email: string) {
   await page.goto(`/${REALM_ID}/auth/forgot-password`)
   await expect(page.getByTestId('forgot-password-card')).toBeVisible()
@@ -240,23 +217,6 @@ async function seedResetCodeViaUi(page: import('@playwright/test').Page, email: 
   await responsePromise
 }
 
-/**
- * Ensure the seed admin password equals `originalPassword`.
- *
- * Tests in this file may change it; this helper restores it by walking the
- * forgot/reset flow once more (no bcrypt dependency) so the rest of the demo
- * suite sees the documented seed credentials.
- *
- * The reset flow is run unconditionally. Scenario 3 leaves the page on the
- * authenticated admin dashboard, which has two gotchas for cleanup:
- *   1. The SPA's root route guard redirects authenticated users away from
- *      `/auth/*` pages back to `/manage`, so the forgot-password form would
- *      never render — we tear down the session (cookies + web storage) first.
- *   2. The dashboard long-polls; clearing web storage while it is mounted can
- *      stall the page's main thread, and `page.goto` with the default `load`
- *      wait hangs. We navigate with `waitUntil: 'commit'` to drop the old
- *      document before clearing storage, then `domcontentloaded` for the form.
- */
 async function restoreOriginalPassword(
   page: import('@playwright/test').Page,
   realmId: string,
@@ -305,7 +265,7 @@ async function restoreOriginalPassword(
     return
   }
 
-  // Reset back to the original password. Match the POST to the confirm path
+  // Match the POST to the confirm path
   // specifically: the backend returns 302 and the SPA's API client follows the
   // redirect, so a loose glob could match the auto-followed GET instead.
   await page.goto(`/${realmId}/auth/reset-password?code=${code}`, {

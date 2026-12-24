@@ -1,43 +1,7 @@
-// =============================================================================
-// Apple SSV V2 Webhook Scenario Tests
-// =============================================================================
-//
-// Exercises `POST /api/third/pay/{realmId}/apple/webhooks`
-// (`api-billing/src/iap_handlers.rs::handle_apple_webhook`) end-to-end.
-//
-// User Story: US-IAP-004 (Apple server notifications drive lifecycle + catch-up)
-//         §5.5 (process_apple_notification), §6.1 (backend integration),
-//         §6.3 (OCSP disabled, tampered leaf cert still rejected).
-//
-// # Apple webhook trust posture
-//
-// The webhook has no HTTP auth; the JWS signature is the trust root. The
-// handler always returns 200 (Apple does not consume 4xx), recording
-// verification / processing failures as diagnostics only.
-//
-// As with the receipt suite, a fabricated JWS cannot satisfy the bundled
-// Apple Root CA - G3 anchor under `sandbox` / `production`, so the
-// HTTP-layer tests here cover:
-//
-//   * invalid / tampered payload → 200 OK, no payment_event written
-//     (the verification failure is swallowed but no side effects occur);
-//   * unmapped product (after a would-be-valid verification) — covered at
-//     the resolve-mapping layer by exercising a no-mapping realm, where the
-//     verifier still rejects the fabricated JWS first; we assert the
-//     fail-loud invariant at the DB level (no payment_event recorded);
-//   * the §6.3 tampered-leaf regression: a well-formed JWS without a real
-//     Apple x5c chain is rejected → 200 OK with no side effects.
-//
-// The cryptographic happy-path is covered in two layers: the JWS
-// verification itself by the `infra-iap` verifier unit tests under
-// `LocalTesting`, and the post-verification lifecycle core (mapping
-// resolution, subscription projection, grants, idempotency) by the
-// `process_apple_notification_decoded` scenario tests below — that function
-// is the seam extracted after the JWS chain check, so a real database path
-// is exercised without forging an Apple-trusted chain. The raw HTTP handler
-// still has no `LocalTesting` injection for the verifier itself.
-//
-// =============================================================================
+// US-IAP-004 — Apple SSV V2 webhook: always-200 receiver, JWS signature is
+// the trust root. Fabricated JWS cannot satisfy the Root CA anchor, so the
+// HTTP layer pins rejection/no-side-effect boundaries; the post-verification
+// lifecycle core runs through the process_apple_notification_decoded seam.
 
 #[cfg(test)]
 mod tests {
@@ -65,11 +29,6 @@ mod tests {
 
     use SchemaTestContext as AppleWebhookContext;
 
-    // =========================================================================
-    // Shared helpers
-    // =========================================================================
-
-    /// Build a webhook POST request carrying `body` as the raw payload.
     fn apple_webhook_request(realm_id: &str, body: String) -> Request<Body> {
         Request::builder()
             .method("POST")
@@ -90,10 +49,6 @@ mod tests {
         service_duration_days: Option<i64>,
     ) -> Uuid {
         let mapping_id = Uuid::now_v7();
-        // `provider_entitlement_mappings.bucket_id` was removed by the
-        // distribution-rules refactor. These tests assert webhook verification
-        // + role revocation, not points grants, so no distribution rule is
-        // seeded here.
         sqlx::query(
             "INSERT INTO provider_entitlement_mappings
                 (id, realm_id, payment_provider, external_product_id, entitlement_key,
@@ -111,7 +66,6 @@ mod tests {
         mapping_id
     }
 
-    /// Count Apple payment_event rows for a realm.
     async fn count_apple_events(ctx: &AppleWebhookContext, realm_id: &str) -> i64 {
         sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
@@ -123,15 +77,7 @@ mod tests {
         .unwrap()
     }
 
-    // =========================================================================
-    // Tests
-    // =========================================================================
-
-    /// User Story: US-IAP-004 (scenario 3 — verification failure is swallowed)
-    ///
-    /// A malformed notification body (not a valid JWS) must still return 200
-    /// (Apple does not consume 4xx) and must produce NO side effects — no
-    /// payment_event, no attempt.
+    // US-IAP-004 — malformed body → 200, no payment_event, no attempt.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_iap_apple_webhook_invalid_signature_returns_200_skipped(
@@ -160,9 +106,7 @@ mod tests {
             .await
             .unwrap();
 
-        // Always 200 — the handler swallows verification failure.
         assert_eq!(response.status(), StatusCode::OK);
-        // Empty body (handler returns StatusCode::OK with no body).
         let _ = to_bytes(response.into_body(), usize::MAX).await.unwrap();
 
         let after = count_apple_events(ctx, &realm_id).await;
@@ -202,10 +146,6 @@ mod tests {
         )
         .await;
 
-        // A notification body whose inner signedTransactionInfo is a fabricated
-        // 3-segment JWS — equivalent to a tampered leaf certificate from the
-        // verifier's perspective (the chain check fails because the signature
-        // is not backed by a real Apple signing key).
         let fake_signed_txn = make_apple_jws(&json!({
             "bundleId": "com.herald.test",
             "environment": "Sandbox",
@@ -228,8 +168,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Always 200 per the Apple contract — but the verification failure
-        // (notification-level or transaction-level) must produce no side effects.
         assert_eq!(response.status(), StatusCode::OK);
 
         let after = count_apple_events(ctx, &realm_id).await;
@@ -239,21 +177,12 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-004 (scenario 4 — fail loud on unmapped product)
-    ///
-    /// When verification cannot establish a real Apple chain (fabricated
-    /// JWS), the handler rejects before reaching the mapping resolver; but
-    /// the invariant we assert here is the **fail-loud** contract at the DB
-    /// level: no payment_event is ever written for a notification whose
-    /// product has no local mapping. We contrast a realm with no mapping vs
-    /// the same fabricated JWS — both must record zero events, proving the
-    /// no-mapping branch never silently fulfils even if verification were
-    /// to pass.
+    // US-IAP-004 — fail-loud at the DB level: no payment_event for an unmapped
+    // product even if verification were to pass.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_iap_apple_webhook_unmapped_product_fails_loud(ctx: &mut AppleWebhookContext) {
         let realm_id = ctx._realm_id.clone();
-        // NO mapping inserted for this product → fail-loud territory.
         insert_apple_realm_config(
             &ctx.app_state.pool,
             &realm_id,
@@ -295,7 +224,6 @@ mod tests {
             "unmapped product must NEVER silently fulfil (fail-loud invariant)"
         );
 
-        // And no subscription row was created for the unmapped product.
         let sub_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM subscription
              WHERE payment_provider = 'apple'
@@ -310,17 +238,8 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-004 (scenario 1 — signed notification drives state
-    /// machine, structural contract)
-    ///
-    /// A signed SSV V2 notification carrying a known notificationType (here
-    /// DID_RENEW) is delivered. Under the sandbox verifier the fabricated
-    /// JWS is rejected (no real chain), so the handler returns 200 with no
-    /// side effects — but this test pins the **structural** contract: the
-    /// handler accepts the notification, returns 200, and does not crash on
-    /// (SUBSCRIBED / DID_RENEW / REFUND / DID_CHANGE_RENEWAL_STATUS). The
-    /// cryptographic happy-path is covered by the `infra-iap` verifier unit
-    /// tests.
+    // US-IAP-004 — structural contract: the handler accepts lifecycle types
+    // (SUBSCRIBED/DID_RENEW/REFUND/DID_CHANGE_RENEWAL_STATUS) without crashing.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_iap_apple_webhook_signed_notification_drives_state_machine(
@@ -346,7 +265,6 @@ mod tests {
         )
         .await;
 
-        // Exercise all four lifecycle notificationTypes — each must return
         // 200 without crashing. The fabricated JWS fails verification, so no
         // side effects are expected; this is the structural / non-crash
         // contract for the state-machine dispatch.
@@ -382,36 +300,12 @@ mod tests {
             );
         }
 
-        // No side effects because the fabricated chain failed verification.
         let after = count_apple_events(ctx, &realm_id).await;
         assert_eq!(after, 0, "fabricated-chain notifications must not fulfil");
     }
 
-    // =========================================================================
-    // =========================================================================
-
-    /// User Story: US-PM-008 (scenario 1 — Apple REFUND revokes the buyout's
-    ///             permanent role; manual grants untouched).
-    ///
-    /// # HTTP-layer posture (same as the sibling suites)
-    ///
-    /// A fabricated Apple signedTransactionInfo cannot satisfy the bundled
-    /// Apple Root CA - G3 anchor under the realm's `sandbox` environment, so
-    /// the webhook verifier rejects the notification BEFORE the
-    /// REFUND/REVOKE revocation branch runs. This test therefore pins the
-    /// **verification-gate invariant**: a REFUND notification that does NOT
-    /// pass verification must produce NO side effects on existing role grants
-    /// (the revocation path is never reached). The positive revocation
-    /// happy-path (fabricated chain accepted under LocalTesting) is covered by
-    /// the `infra-iap` / `api-billing` unit tests; the HTTP path has no
-    /// LocalTesting-injection seam for the verifier.
-    ///
-    /// Concretely: a user holds both a payment-source buyout role and a manual
-    /// role. A fabricated REFUND JWS is delivered → the webhook returns 200
-    /// (Apple contract) and BOTH role grants are unchanged (verification
-    /// failure short-circuited the revoke). This is the fail-safe boundary for
-    /// the new REFUND/REVOKE dispatch: it can only revoke after a verified
-    /// notification.
+    // US-PM-008 — verification-gate invariant: an unverified REFUND must never reach
+    // the revocation branch (both role grants unchanged). Happy path lives in unit tests.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_pay_model_apple_refund_revokes_one_time_role_manual_preserved(
@@ -444,9 +338,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Seed a payment-source buyout role (source_id = a fake attempt id) and
-        // a manual role. Under a VERIFIED REFUND the payment role would be
-        // revoked (source='payment' filter) and the manual role preserved.
         let role_id = uuid::Uuid::now_v7();
         sqlx::query(
             "INSERT INTO roles (id, name, realm_id, client_id, is_builtin)
@@ -514,10 +405,8 @@ mod tests {
             .oneshot(apple_webhook_request(&realm_id, body))
             .await
             .unwrap();
-        // Always 200 per the Apple contract.
         assert_eq!(response.status(), StatusCode::OK);
 
-        // Verification failed → no revocation branch ran → both grants intact.
         let payment_after: i64 = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM user_roles
              WHERE user_id = $1 AND source = 'payment'",
@@ -543,20 +432,11 @@ mod tests {
             "manual grants are always preserved by the REFUND/REVOKE path (source='payment' filter)"
         );
 
-        // And no REFUND payment_event side effect was recorded.
         let events = count_apple_events(ctx, &realm_id).await;
         assert_eq!(events, 0, "unverified REFUND must write no payment_event");
     }
 
-    /// User Story: US-PM-008 (Apple REVOKE — symmetric to REFUND; structural).
-    ///
-    /// REVOKE dispatches through the same revocation path as REFUND; under the
-    /// sandbox verifier the fabricated JWS is rejected, so the webhook returns
-    /// 200 with no side effects. This pins the structural contract that the
-    /// REVOKE notification type is accepted and does not crash the handler
-    /// (mirrors `test_iap_apple_webhook_signed_notification_drives_state_machine`
-    /// for the lifecycle types). The positive revoke happy-path lives in the
-    /// `infra-iap` / `api-billing` unit tests.
+    // US-PM-008 — REVOKE: structural no-crash contract; positive path in unit tests.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_pay_model_apple_revoke_revokes_one_time_role(ctx: &mut AppleWebhookContext) {
@@ -603,22 +483,14 @@ mod tests {
         );
     }
 
-    /// User Story: US-PM-009 (scenario 2 — Apple non-renewing refund →
-    ///             subscription Expired + role revocation; structural).
-    ///
-    /// Under the sandbox verifier the fabricated JWS is rejected, so the
-    /// webhook returns 200 with no subscription state change. This pins the
-    /// structural contract that a non_renewing mapping's REFUND notification
-    /// is accepted and does not crash the handler, and that an unverified
-    /// notification never transitions a subscription to Expired. The positive
-    /// happy-path (verified REFUND → Expired) is covered by the unit tests.
+    // US-PM-009 — non_renewing REFUND: structural contract; an unverified notification
+    // never transitions a subscription to Expired.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_pay_model_apple_refund_expires_non_renewing_subscription(
         ctx: &mut AppleWebhookContext,
     ) {
         let realm_id = ctx._realm_id.clone();
-        // non_renewing mapping so the REFUND dispatch selects the Expired path.
         insert_apple_mapping(
             ctx,
             &realm_id,
@@ -668,10 +540,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Post-verification lifecycle core (decoded-notification seam)
-    // =========================================================================
-    //
     // `process_apple_notification_decoded` is the everything-after-JWS core
     // of the webhook. Driving it with decoded payloads exercises the real
     // database path (mapping resolution, subscription projection,
@@ -692,17 +561,12 @@ mod tests {
     }
 
     fn local_verifier() -> AppleVerifier {
-        // Only consulted by branches that verify an embedded
-        // signedRenewalInfo; LocalTesting keeps construction inert.
         AppleVerifier::new(
             "com.herald.test".to_string(),
             AppleEnvironment::LocalTesting,
         )
     }
 
-    /// Seed a real account owning an active Apple subscription keyed by
-    /// `original_transaction_id` — the lifecycle processors resolve the
-    /// subscription by that external id and project onto it.
     async fn seed_apple_owner_and_subscription(
         ctx: &AppleWebhookContext,
         realm_id: &str,
@@ -760,12 +624,7 @@ mod tests {
         .expect("subscription row must exist")
     }
 
-    /// User Story: US-IAP-004 (DID_RENEW advances the period exactly once)
-    ///
-    /// A verified DID_RENEW must reactivate the subscription, advance
-    /// current_period_end to the transaction's expiresDate, and record the
-    /// renewal payment_event under `apple:{orig}:renew:{txn}` — a replay of
-    /// the same notification must be a no-op (Apple redelivers).
+    // US-IAP-004 — DID_RENEW advances the period exactly once; replays dedupe to no-op.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_did_renew_advances_period_and_dedupes(ctx: &mut AppleWebhookContext) {
@@ -777,7 +636,6 @@ mod tests {
             r#"{"notificationType":"DID_RENEW","notificationUUID":"uuid-renew-1",
                 "data":{"bundleId":"com.herald.test"}}"#,
         );
-        // purchaseDate/expiresDate are epoch milliseconds.
         let txn = decoded_transaction(
             r#"{"originalTransactionId":"orig-renew-1","transactionId":"txn-renew-1",
                 "productId":"prod.renew","purchaseDate":1740000000000,"expiresDate":1750000000000}"#,
@@ -812,7 +670,6 @@ mod tests {
         .unwrap();
         assert_eq!(event_count, 1, "renewal event keyed by orig+renewal txn");
 
-        // Apple redelivers: the same notification must dedupe to a no-op.
         process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -834,10 +691,7 @@ mod tests {
         assert_eq!(replay_count, 1, "replayed DID_RENEW must not double-record");
     }
 
-    /// User Story: US-IAP-004 (EXPIRED ends the subscription)
-    ///
-    /// A verified EXPIRED notification must move the locally-active
-    /// subscription to `expired` and record its own idempotency event.
+    // US-IAP-004 — EXPIRED ends the subscription with its own idempotency event.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_expired_marks_subscription_expired(ctx: &mut AppleWebhookContext) {
@@ -866,10 +720,6 @@ mod tests {
         let (status, _) = subscription_row(ctx, &realm_id, "orig-exp-1").await;
         assert_eq!(status, "expired", "EXPIRED must flip active → expired");
 
-        // The synthetic id embeds `apple_notification_type_str`'s output,
-        // which is a JSON-serialized enum variant — quotes included
-        // (`"EXPIRED"`). Writer and reader share the helper so dedup works;
-        // this test pins the actual on-disk format.
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE realm_id = $1 AND payment_provider = 'apple'
@@ -882,11 +732,7 @@ mod tests {
         assert_eq!(event_count, 1, "expiration records its own event");
     }
 
-    /// User Story: US-IAP-004 (DID_FAIL_TO_RENEW billing retry → past_due)
-    ///
-    /// Without the GRACE_PERIOD subtype the failure is a billing retry: the
-    /// subscription stays recorded but moves to `past_due`, keyed on the
-    /// outcome so repeated retry notifications dedupe.
+    // US-IAP-004 — DID_FAIL_TO_RENEW (no GRACE_PERIOD) → past_due, keyed on the outcome.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_did_fail_to_renew_billing_retry_marks_past_due(ctx: &mut AppleWebhookContext) {
@@ -915,8 +761,6 @@ mod tests {
         let (status, _) = subscription_row(ctx, &realm_id, "orig-fail-1").await;
         assert_eq!(status, "past_due", "billing retry moves active → past_due");
 
-        // Same quoted-variant key format as the EXPIRED test above
-        // (`"DID_FAIL_TO_RENEW"` from the JSON-serialized enum).
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE realm_id = $1 AND payment_provider = 'apple'
@@ -929,19 +773,8 @@ mod tests {
         assert_eq!(event_count, 1, "retry keyed on the billing_retry outcome");
     }
 
-    /// User Story: US-IAP-004 / PRD support-iap §4.1 (recurring REFUND must
-    /// update the subscription state and claw back subscription-sourced
-    /// entitlements).
-    ///
-    /// A verified REFUND for a `recurring` mapping must move the active
-    /// subscription to `canceled`, revoke the subscription's payment-source
-    /// role (source_id = subscription.id, the source `handle_subscription_paid`
-    /// grants under) while preserving manual grants, and record its own
-    /// idempotency event — a replay of the same notification must dedupe to a
-    /// no-op. This pins the symmetry with the EXPIRED path (and with Google
-    /// voided / Stripe charge.refunded); the pre-fix behavior logged the
-    /// notification and recorded the event without any revoke, permanently
-    /// deduping the reconciliation replay.
+    // US-IAP-004 §4.1 — recurring REFUND → canceled + payment-source role revoked
+    // (manual preserved); pre-fix behavior permanently deduped the replay without revoke.
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_refund_cancels_recurring_subscription_and_revokes_source_roles(
@@ -962,8 +795,6 @@ mod tests {
         .await
         .expect("seeded subscription must resolve");
 
-        // The recurring refund path first resolves the originating
-        // payment_attempt by provider_reference = originalTransactionId.
         sqlx::query(
             "INSERT INTO payment_attempts
                 (id, realm_id, user_id, payment_provider, target_type, target_id,
@@ -981,8 +812,6 @@ mod tests {
         .await
         .expect("seed recurring purchase attempt");
 
-        // Payment-source role granted under the subscription (as
-        // handle_subscription_paid grants it) + a manual role for contrast.
         let role_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO roles (id, name, realm_id, client_id, is_builtin)
@@ -1065,7 +894,6 @@ mod tests {
         .unwrap();
         assert_eq!(manual_roles, 1, "manual grants survive the refund revoke");
 
-        // Same quoted-variant key format as the EXPIRED test.
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event
              WHERE realm_id = $1 AND payment_provider = 'apple'
@@ -1077,7 +905,6 @@ mod tests {
         .unwrap();
         assert_eq!(event_count, 1, "refund records its own idempotency event");
 
-        // Apple redelivers: the replay must dedupe (single event row, no error).
         process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1094,9 +921,7 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // 回归（审计 run-1：infra-iap/apple-transaction-revocation-unchecked）
-    // =========================================================================
 
     /// 带 revocation_date 的交易是已被 Apple 退款/撤销的死交易：签名在退款后
     /// 依然有效，但钱已退回 —— 首购路径绝不能据此发货。旧代码从不读取该
@@ -1130,7 +955,6 @@ mod tests {
             "a revoked transaction must never fulfill (revocation_date present)"
         );
 
-        // No fulfillment side effects: no purchase event, no attempt.
         let event_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_event \
              WHERE realm_id = $1 AND external_event_id = 'orig-revoked-1'",
@@ -1180,7 +1004,6 @@ mod tests {
             r#"{"originalTransactionId":"orig-pending-refund-1","productId":"prod.pending-refund"}"#,
         );
 
-        // First delivery: no attempt → pending event + Err (old: processed + Ok).
         let outcome = process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1206,7 +1029,6 @@ mod tests {
             "the no-attempt REFUND event must stay unprocessed for the retry sweep"
         );
 
-        // The attempt appears (receipt submission / reconciliation).
         sqlx::query(
             "INSERT INTO payment_attempts
                 (id, realm_id, user_id, payment_provider, target_type, target_id,
@@ -1224,8 +1046,6 @@ mod tests {
         .await
         .expect("seed purchase attempt");
 
-        // The retry sweep replays the same notification → revoke runs and the
-        // pending event flips processed.
         process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1308,10 +1128,6 @@ mod tests {
         )
         .await;
 
-        // Production `create_payment_attempt` writes the captured rule-ref
-        // snapshot that `captured_bucket_ids` routes the clawback through;
-        // direct-SQL attempt seeding must materialize it too (mirrors
-        // create_payment_attempt_snapshot, which is provider-creem only).
         let (rule_id, bucket_id): (Uuid, Uuid) = sqlx::query_as(
             "SELECT distribution_rule_id, bucket_id FROM points_credit_ledger WHERE id = $1",
         )
@@ -1331,8 +1147,6 @@ mod tests {
         .await
         .expect("snapshot the captured rule ref for the attempt");
 
-        // Payment-source role granted under the attempt (as one-time
-        // fulfillment grants it) — the compensation must revoke it too.
         let role_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO roles (id, name, realm_id, client_id, is_builtin)
@@ -1347,9 +1161,6 @@ mod tests {
         .expect("create role");
         seed_payment_role_grant(ctx, &realm_id, user_id, role_id, attempt_id).await;
 
-        // Fault injection: the clawback's ledger UPDATE for this attempt's
-        // source raises at the DB level, so the points revoke inside the
-        // refund handler fails before the role revoke runs.
         sqlx::query(
             r#"CREATE OR REPLACE FUNCTION ap_otf_block_points_revoke() RETURNS trigger AS $$
                BEGIN
@@ -1360,8 +1171,6 @@ mod tests {
         .execute(&ctx.app_state.pool)
         .await
         .unwrap();
-        // (the attempt_id is inlined — CREATE TRIGGER's WHEN clause takes no
-        // bind params)
         sqlx::query(&format!(
             r#"CREATE TRIGGER ap_otf_block_points_revoke BEFORE UPDATE ON points_credit_ledger
                FOR EACH ROW
@@ -1380,8 +1189,6 @@ mod tests {
             r#"{"originalTransactionId":"orig-ot-fault-1","productId":"prod.ot-points-fault"}"#,
         );
 
-        // Faulted delivery: must fail (not swallow), leave the ledger and the
-        // role untouched, and keep the pending event retryable.
         let outcome = process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1419,7 +1226,6 @@ mod tests {
             "a points-revoke failure must NOT mark the event processed — the retry-sweep channel stays open"
         );
 
-        // The transient fault clears; the retry sweep replays the notification.
         sqlx::query("DROP TRIGGER ap_otf_block_points_revoke ON points_credit_ledger")
             .execute(&ctx.app_state.pool)
             .await
@@ -1488,7 +1294,6 @@ mod tests {
         seed_apple_owner_and_subscription(ctx, &realm_id, "orig-race-gate-1", "prod.race-gate")
             .await;
 
-        // REFUND arrives first (no attempt yet) → pending synthetic row.
         let refund = process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1507,7 +1312,6 @@ mod tests {
             "a REFUND with no attempt must surface as a retryable failure, not Ok"
         );
 
-        // The purchase notification retries — its JWS predates the refund.
         let purchase = process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1526,7 +1330,6 @@ mod tests {
             "first purchase behind a recorded refund must refuse to fulfill"
         );
 
-        // And nothing was fulfilled: no purchase attempt was created.
         let attempts: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM payment_attempts
              WHERE realm_id = $1 AND provider_reference = 'orig-race-gate-1'",
@@ -1563,8 +1366,6 @@ mod tests {
         )
         .await;
 
-        // REFUND arrives with no attempt → pending synthetic row carrying the
-        // decoded notification identity for the sweep.
         let outcome = process_apple_notification_decoded(
             &ctx.app_state,
             &realm_id,
@@ -1592,8 +1393,6 @@ mod tests {
         .await
         .expect("the pending REFUND row must exist");
 
-        // Sweep while no attempt exists: still a retryable failure, row stays
-        // unprocessed (NOT a BadRequest dead loop — the payload is understood).
         let still_pending = herald_api_billing::iap_handlers::reprocess_apple_event(
             (*ctx.app_state).clone(),
             realm_id.clone(),
@@ -1618,7 +1417,6 @@ mod tests {
             "the row must stay pending while no attempt exists"
         );
 
-        // The attempt appears (receipt submission / reconciliation).
         sqlx::query(
             "INSERT INTO payment_attempts
                 (id, realm_id, user_id, payment_provider, target_type, target_id,
@@ -1636,8 +1434,6 @@ mod tests {
         .await
         .expect("seed purchase attempt");
 
-        // Sweep again: the revoke runs from the stored payload alone and the
-        // row flips processed.
         herald_api_billing::iap_handlers::reprocess_apple_event(
             (*ctx.app_state).clone(),
             realm_id.clone(),
@@ -1671,12 +1467,6 @@ mod tests {
         assert!(processed, "the swept refund event must be marked processed");
     }
 
-    /// 回归（审计 run-2：iap-notification-first-purchase-dedup-after-fulfillment）：
-    /// 通知首购分支的旧去重是"探针式 + 履约后写入"—— 两个并发的重复投递都能
-    /// 通过 find_payment_event 探针、各自创建并完成自己的 payment_attempt，
-    /// 双份发放积分包（收据入口在 run-1 已改为 insert-first 收件箱模式）。
-    /// 修复后：通知分支同样先插 payment_event（租约内、唯一约束裁决单次执行），
-    /// 并发重复投递恰好一次履约。
     #[test_context(AppleWebhookContext)]
     #[tokio::test]
     async fn test_iap_notification_concurrent_duplicate_fulfills_once(

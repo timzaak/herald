@@ -1,19 +1,5 @@
-/**
- * Realm Admin Legal Consent Switch (Internal Deployment) Demo Tests
- *
- * User story: US-RA-022
- *
- * WHY: the switch is the compliance kill-switch — the UI must never drift from
- * the backend's stored value, and disabling must not invent consent records
- * for users who never expressed any.
- *
- * Compliance rules:
- * - All operations go through the UI (no direct API calls).
- * - Shared selectors are used for all DOM assertions.
- * - The switch is ALWAYS restored to enabled afterwards so the remaining legal
- *   e2e suite (which assumes consent is on) keeps passing.
- * - Test users are cleaned up after each test while preserving the realm admin.
- */
+// US-RA-022 - consent kill-switch: UI must never drift from the stored value; disabling invents no consent records.
+// The switch is ALWAYS restored to enabled in cleanup - the rest of the legal e2e suite assumes consent on.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { clearSessionData } from '../helpers/auth'
@@ -51,11 +37,6 @@ test.describe('[Realm Admin] Legal Consent Switch (Internal Deployment) Demo Tes
     })
   })
 
-  /**
-   * Open Settings > Legal as the realm admin and toggle the consent switch.
-   * Returns after the switch's data-state settles on the requested value
-   * (locale-independent, unlike the state label text).
-   */
   async function setConsentSwitch(
     page: import('@playwright/test').Page,
     enable: boolean
@@ -185,9 +166,8 @@ test.describe('[Realm Admin] Legal Consent Switch (Internal Deployment) Demo Tes
       // re-enabled gate must collect it now (no silent grandfathering).
       //
       // Hard reset before the actor switch: the admin console session can
-      // rehydrate asynchronously after storage.clear() (see
-      // LoginPage.forceFreshLoginPage) and would otherwise redirect the
-      // login page back to /manage under the admin identity. Verify we are
+      // rehydrate asynchronously after storage.clear() (helpers/realm-session.ts)
+      // and redirect the login page back to /manage under the admin identity. Verify we are
       // really on the login card, retrying the reset once, then fill the
       // form directly instead of loginAsUser's redirect shortcuts.
       await clearSessionData(page)

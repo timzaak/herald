@@ -14,16 +14,9 @@ pub struct RetryStats {
     pub failed: usize,
 }
 
-/// Sweeps `payment_event WHERE processed = false` and re-runs each missed
-/// event through the same `WebhookEventProcessor` used by
-/// `WebhookCompensationJob` (design §5.5.1 / tech-research §3.2).
-///
-/// This is the reliability backstop for the subscription ImmediateCancel role
-/// revoke (BE-D05): it guarantees a webhook the API layer failed to process is
-/// eventually re-run, so a cancel/expire/refund can never permanently miss its
-/// role revoke. Safe to run alongside `WebhookCompensationJob` — both call
-/// `reprocess_event`, which is idempotent at the webhook + business layers
-/// (design §5.5 three-layer guarantee).
+/// Reliability backstop for the ImmediateCancel role revoke (BE-D05): a webhook the API failed to
+/// process is eventually re-run, so a cancel/expire/refund can never permanently miss its revoke.
+/// Safe to run alongside `WebhookCompensationJob` — `reprocess_event` is idempotent.
 pub struct PaymentEventRetryJob {
     pg_pool: PgPool,
     processor: Arc<dyn WebhookEventProcessor>,
@@ -47,27 +40,17 @@ impl PaymentEventRetryJob {
     }
 
     #[tracing::instrument(
-        // Governance: root span — no inbound request context.
-        // `self` carries the DB pool and the WebhookEventProcessor trait object
-        // (which holds AppState handles), so it is skipped. Only the low
-        // cardinality job name is recorded.
+        // Governance: root span (no inbound context); only the low-cardinality job name is recorded.
         skip(self),
         fields(job.name = "payment_event_retry")
     )]
     pub async fn run(&self) -> anyhow::Result<RetryStats> {
         let mut stats = RetryStats::default();
 
-        // NULL next_retry_at = eligible for immediate retry (design §7 risk note
-        // for the nullable BE-D01 column). A row with a future next_retry_at is
-        // still cooling down after a prior failure.
-        //
-        // `iap_%` rows are the client receipt-submission dedup rows (event_type
-        // `iap_one_time` / `iap_recurring` / `iap_non_renewing`): their payload
-        // carries no provider-replayable data (no signedPayload / purchaseToken),
-        // so reprocessing them is impossible by construction. Their recovery is
-        // user-resubmission-driven — the submit handler's conflict branch re-runs
-        // failed/dead rows — and sweeping them would only produce an eternal
-        // BadRequest backoff loop.
+        // NULL next_retry_at = eligible for immediate retry; a future value is still cooling down.
+        // `iap_%` rows are client receipt-submission dedup rows with no provider-replayable payload:
+        // sweeping them would only produce an eternal BadRequest backoff loop (recovery is
+        // user-resubmission-driven via the submit handler's conflict branch).
         let rows: Vec<(Uuid, String, String, String, serde_json::Value)> = sqlx::query_as(
             r#"
             SELECT id, realm_id, payment_provider, event_type, payload
@@ -92,9 +75,7 @@ impl PaymentEventRetryJob {
                 .await
             {
                 Ok(()) => {
-                    // Reuse mark_payment_event_processed semantics: flip
-                    // processed=true and clear the processing lease so the row
-                    // is no longer picked up by the webhook in-flight path.
+                    // Flip processed=true and clear the processing lease so the webhook in-flight path skips it.
                     if let Err(e) = sqlx::query(
                         "UPDATE payment_event \
                          SET processed = true, processing_started_at = NULL \
@@ -115,8 +96,7 @@ impl PaymentEventRetryJob {
                     stats.reprocessed = stats.reprocessed.saturating_add(1);
                 }
                 Err(e) => {
-                    // Back off: do NOT mark processed. The row stays eligible
-                    // for a future sweep once next_retry_at elapses.
+                    // Back off without marking processed; the row stays eligible once next_retry_at elapses.
                     warn!(
                         payment_event_id = %id,
                         realm_id = %realm_id,

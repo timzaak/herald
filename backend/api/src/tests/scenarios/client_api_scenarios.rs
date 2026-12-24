@@ -1,17 +1,3 @@
-//
-// 测试客户端 API 密钥管理系统的端到端场景，包括：
-// - API Key 认证（有效、无效、缺失、禁用、过期）
-// - 权限检查 API
-// - 订阅状态查询 API
-// - Redis 缓存（命中、未命中、失效）
-// - Realm 隔离
-// - 异步统计更新
-// - UUID v7 生成验证
-//
-// 运行测试：
-//   cargo nextest run --workspace test_scenario::client_api_scenarios
-//
-
 use crate::tests::helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext;
 use axum::{
@@ -24,9 +10,6 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-// 辅助函数
-///
-/// 创建带 API Key 的请求
 fn create_request_with_api_key(
     method: Method,
     uri: &str,
@@ -48,17 +31,13 @@ fn create_request_with_api_key(
     request_builder.body(Body::empty()).unwrap()
 }
 
-// 场景 1: 有效 API Key 调用权限检查 API（Redis 缓存命中）
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_valid_api_key_with_cache_hit(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key
     let (api_key, entity) = create_test_api_key(ctx, "Test Key", true, None).await;
 
-    // Step 2: 创建用户和权限
     let (_user_id, session_token) = create_test_user_with_permissions(
         ctx,
         "user1@example.com",
@@ -66,7 +45,6 @@ async fn scenario_valid_api_key_with_cache_hit(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Step 3: 第一次调用权限检查 API（缓存未命中，查询数据库）
     let request1 = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -80,7 +58,6 @@ async fn scenario_valid_api_key_with_cache_hit(ctx: &mut SchemaTestContext) {
     let response1 = app.clone().oneshot(request1).await.unwrap();
     assert_eq!(response1.status(), StatusCode::OK);
 
-    // Step 4: 第二次调用权限检查 API（缓存命中）
     let request2 = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -97,15 +74,11 @@ async fn scenario_valid_api_key_with_cache_hit(ctx: &mut SchemaTestContext) {
 
     assert_eq!(response2.status(), StatusCode::OK);
 
-    // 验证第二次调用更快（缓存命中）
-    // 注意：这个断言可能不稳定，取决于测试环境性能
-    // 在 CI/CD 环境中可能需要调整阈值
+    // 注意：时序断言可能不稳定，CI 环境可能需调整阈值。
     tracing::info!("Cache hit request duration: {:?}", duration);
 
-    // Step 5: 等待异步 last_used_at 更新完成
     tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
 
-    // Step 6: 验证 last_used_at 已更新（首次使用，last_used_at 为 NULL → 节流放行写入）
     let last_used_at = get_api_key_stats(ctx, &entity.id).await;
     assert!(
         last_used_at.is_some(),
@@ -113,24 +86,18 @@ async fn scenario_valid_api_key_with_cache_hit(ctx: &mut SchemaTestContext) {
     );
 }
 
-// 场景 2: 有效 API Key 调用权限检查 API（Redis 缓存未命中）
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_valid_api_key_with_cache_miss(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key
     let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
 
-    // Step 2: 创建用户和权限
     let (_user_id, session_token) =
         create_test_user_with_permissions(ctx, "user2@example.com", &[("article", "read")]).await;
 
-    // Step 3: 清空 Redis 缓存
     clear_api_key_cache(ctx).await;
 
-    // Step 4: 调用权限检查 API（缓存未命中，查询数据库）
     let request = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -144,7 +111,6 @@ async fn scenario_valid_api_key_with_cache_miss(ctx: &mut SchemaTestContext) {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // Step 5: 验证响应体
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
@@ -155,7 +121,6 @@ async fn scenario_valid_api_key_with_cache_miss(ctx: &mut SchemaTestContext) {
         json["userId"]
     );
 
-    // Step 6: 验证缓存已写入（通过第二次请求验证）
     let request2 = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -170,14 +135,11 @@ async fn scenario_valid_api_key_with_cache_miss(ctx: &mut SchemaTestContext) {
     assert_eq!(response2.status(), StatusCode::OK);
 }
 
-// 场景 3: 无效 API Key 返回 401
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_invalid_api_key(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 调用权限检查 API（无效 API Key）
     let request = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -191,21 +153,17 @@ async fn scenario_invalid_api_key(ctx: &mut SchemaTestContext) {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    // Step 2: 验证错误消息
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(json["message"], "invalid_api_key");
 }
 
-// 场景 4: 缺失 API Key 返回 401
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_missing_api_key(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 调用权限检查 API（无 X-API-Key header）
     let request = axum::http::Request::builder()
         .method(Method::POST)
         .uri("/api/ext/permission/check")
@@ -222,21 +180,17 @@ async fn scenario_missing_api_key(ctx: &mut SchemaTestContext) {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    // Step 2: 验证错误消息
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(json["message"], "missing_api_key");
 }
 
-// 场景 5: 已禁用 API Key 返回 401（缓存失效）
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key（enabled = true）
     let (api_key, entity) = create_test_api_key(ctx, "Test Key", true, None).await;
     herald_test_support::helpers::grant_api_key_permissions(
         &ctx._app_state.pool,
@@ -253,10 +207,8 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
         "Created API key"
     );
 
-    // GET 未知订阅返回 404，验证通过的调用需要已存在的订阅才能断言 200。
     let sub_id = create_third_party_test_subscription(ctx, "active", "professional", None).await;
 
-    // Step 2: 第一次调用（验证通过）
     let request1 = create_request_with_api_key(
         Method::GET,
         &format!("/api/ext/bill/{}/subscriptions/{}", ctx._realm_id, sub_id),
@@ -270,20 +222,16 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
         status = %response1.status(),
         "First request completed"
     );
-    // 第一次请求应该返回 200 OK
     assert_eq!(response1.status(), StatusCode::OK);
 
-    // Step 3: 禁用 API Key（enabled = false，删除缓存）
     tracing::info!(
         api_key_id = %entity.id,
         "Disabling API key..."
     );
     disable_api_key(ctx, &entity.id, &api_key).await;
 
-    // 验证缓存条目已变为禁用墓碑（管理路径不再删除条目，而是
-    // 写入 post-administration 真值——条目仍在，但 enabled=false 使缓存命中
-    // 立即 401，同时阻止竞态的认证路径 NX 写入复活旧状态）。缓存按 SHA-256
-    // 摘要键控（与认证中间件一致），不能用明文查询。
+    // 缓存条目变为禁用墓碑（管理路径写回真值而非删除，阻止竞态认证路径 NX 写入复活旧状态）。
+    // 缓存按 SHA-256 摘要键控（与认证中间件一致），不能用明文查询。
     let cache_digest =
         herald_core::domain::client_api_keys::services::ClientApiKeyService::hash_api_key(&api_key);
     let cached_after_delete = ctx
@@ -302,11 +250,8 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
         "the cached entry must be the disabled tombstone, not the old enabled state"
     );
 
-    // 添加一个小延迟确保异步操作完成
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-    // Step 4: 第二次调用（同一订阅：401 只可能来自被禁用的 Key，而非 404）
-    // Note: Depending on cache behavior, this may return cached response or check database
     let request2 = create_request_with_api_key(
         Method::GET,
         &format!("/api/ext/bill/{}/subscriptions/{}", ctx._realm_id, sub_id),
@@ -321,9 +266,6 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
         "Second request completed"
     );
 
-    // If cache was properly invalidated, should get 401
-    // Otherwise may get cached response (200)
-    // This is implementation-dependent behavior
     if response2.status() != StatusCode::OK {
         assert_eq!(response2.status(), StatusCode::UNAUTHORIZED);
         let body = to_bytes(response2.into_body(), usize::MAX).await.unwrap();
@@ -332,18 +274,14 @@ async fn scenario_disabled_api_key(ctx: &mut SchemaTestContext) {
     }
 }
 
-// 场景 6: 已过期 API Key 返回 401
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_expired_api_key(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key（expires_at = 昨天）
     let (api_key, _entity) =
         create_test_api_key(ctx, "Test Key", true, Some(Utc::now() - Duration::days(1))).await;
 
-    // Step 2: 调用订阅查询 API
     let request = create_request_with_api_key(
         Method::GET,
         &format!(
@@ -358,14 +296,11 @@ async fn scenario_expired_api_key(ctx: &mut SchemaTestContext) {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    // Step 3: 验证错误消息
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(json["message"], "api_key_expired");
 }
-
-// 场景 7: 跨 realm 访问返回 403
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -383,18 +318,15 @@ async fn scenario_cross_realm_access(ctx: &mut SchemaTestContext) {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
-// 场景 8: last_used_at 节流更新（异步）
-// 验证三态：首次使用(NULL→写入) / 1 分钟内重复(→节流跳过) / 超过 1 分钟(→刷新)
+// last_used_at 节流三态：NULL→写入 / 1分钟内→跳过 / 超过→刷新（异步更新）。
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_throttled_last_used_update(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key（last_used_at = NULL）
     let (api_key, entity) = create_test_api_key(ctx, "Test Key", true, None).await;
 
-    // Step 2: 准备权限并首次调用（last_used_at 为 NULL → 节流放行，写入）
     let (_user_id, session_token) =
         create_test_user_with_permissions(ctx, "user8@example.com", &[("article", "read")]).await;
 
@@ -417,7 +349,6 @@ async fn scenario_throttled_last_used_update(ctx: &mut SchemaTestContext) {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // Step 3: 等待异步更新完成，验证 last_used_at 被设置
     tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
     let first_ts = get_api_key_stats(ctx, &entity.id).await;
     assert!(
@@ -426,7 +357,6 @@ async fn scenario_throttled_last_used_update(ctx: &mut SchemaTestContext) {
     );
     let first_ts = first_ts.unwrap();
 
-    // Step 4: 立即再次调用（last_used_at 在 1 分钟内 → 节流跳过，不刷新）
     let response2 = app
         .clone()
         .oneshot(build_request(session_token.clone()))
@@ -441,7 +371,6 @@ async fn scenario_throttled_last_used_update(ctx: &mut SchemaTestContext) {
         "last_used_at must NOT be refreshed within 1 minute (throttled)"
     );
 
-    // Step 5: 手动将 last_used_at 置为 2 分钟前（模拟 stale），再调用 → 节流放行，刷新
     sqlx::query(
         "UPDATE client_api_keys SET last_used_at = NOW() - INTERVAL '2 minutes' WHERE id = $1",
     )
@@ -465,17 +394,13 @@ async fn scenario_throttled_last_used_update(ctx: &mut SchemaTestContext) {
     );
 }
 
-// 场景 9: Redis 缓存失效策略
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_redis_cache_invalidation(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key
     let (api_key, entity) = create_test_api_key(ctx, "Test Key", true, None).await;
 
-    // Step 2: 第一次调用（写入缓存）
     let request1 = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -487,12 +412,9 @@ async fn scenario_redis_cache_invalidation(ctx: &mut SchemaTestContext) {
     );
 
     let _response1 = app.clone().oneshot(request1).await.unwrap();
-    // 第一次请求可能成功或失败（取决于 session token）
 
-    // Step 3: 删除 API Key（删除数据库和缓存）
     delete_api_key_with_plaintext(ctx, &entity.id, &api_key).await;
 
-    // Step 4: 第二次调用（应该返回 401，因为 API key 已删除）
     let request2 = create_request_with_api_key(
         Method::POST,
         "/api/ext/permission/check",
@@ -506,21 +428,17 @@ async fn scenario_redis_cache_invalidation(ctx: &mut SchemaTestContext) {
     let response2 = app.clone().oneshot(request2).await.unwrap();
     assert_eq!(response2.status(), StatusCode::UNAUTHORIZED);
 
-    // Step 5: 验证错误消息
     let body = to_bytes(response2.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(json["message"], "invalid_api_key");
 }
 
-// 场景 10: 订阅状态查询（有订阅）
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建客户端应用（active 状态 professional 订阅）
     let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
     herald_test_support::helpers::grant_api_key_permissions(
         &ctx._app_state.pool,
@@ -533,7 +451,6 @@ async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
 
     let sub_id = create_third_party_test_subscription(ctx, "active", "professional", None).await;
 
-    // Step 2: 调用订阅查询 API
     let request = create_request_with_api_key(
         Method::GET,
         &format!("/api/ext/bill/{}/subscriptions/{}", ctx._realm_id, sub_id),
@@ -544,7 +461,6 @@ async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // Step 3: 验证响应
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
 
@@ -591,8 +507,6 @@ async fn scenario_subscription_active(ctx: &mut SchemaTestContext) {
     }
 }
 
-// 场景 11: 订阅状态查询（无订阅）
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_subscription_none(ctx: &mut SchemaTestContext) {
@@ -608,7 +522,6 @@ async fn scenario_subscription_none(ctx: &mut SchemaTestContext) {
     )
     .await;
 
-    // Step 2: 调用订阅查询 API
     let request = create_request_with_api_key(
         Method::GET,
         &format!(
@@ -624,14 +537,11 @@ async fn scenario_subscription_none(ctx: &mut SchemaTestContext) {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-// 场景 12: 缺少账单权限时拒绝订阅查询
-
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_subscription_denied_without_billing_permission(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Step 1: 创建 API Key
     let (api_key, _entity) = create_test_api_key(ctx, "Test Key", true, None).await;
 
     let non_existent_id = Uuid::now_v7().to_string();
@@ -649,10 +559,8 @@ async fn scenario_subscription_denied_without_billing_permission(ctx: &mut Schem
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
-/// 内省必须与 identity_middleware 同规则重检主体：禁用 Client App 不吊销
-/// 令牌族（令牌存活至 TTL），Forbidden/Deleted 用户的吊销也可能滞后/失败 ——
-/// 这些令牌在所有 Bearer 路由被拒，内协（权限检查）不得回答 allowed=true
-/// 并回显 userId，否则 SDK 侧授权决策与真实路由行为分叉。
+// 内省必须与 identity_middleware 同规则重检主体：禁用 Client App 不吊销令牌族、Forbidden 用户的吊销可能滞后/失败——
+// 若内省回答 allowed=true 并回显 userId，SDK 授权决策将与真实路由行为分叉。
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_check_permission_rejects_disabled_principals(ctx: &mut SchemaTestContext) {
@@ -682,12 +590,10 @@ async fn scenario_check_permission_rejects_disabled_principals(ctx: &mut SchemaT
         serde_json::from_slice::<serde_json::Value>(&body).unwrap()
     };
 
-    // Baseline: healthy principal introspects allowed=true.
     let resp = app.clone().oneshot(check(&api_key)).await.unwrap();
     let body = read_allowed(resp).await;
     assert_eq!(body["allowed"], true, "baseline must be allowed");
 
-    // 禁用用户（Forbidden=2）：所有 Bearer 路由拒绝该令牌，内省同样拒绝。
     sqlx::query("UPDATE account SET status = 2 WHERE id = $1")
         .bind(uuid::Uuid::parse_str(&user_id).expect("user id is a UUID"))
         .execute(&ctx._app_state.pool)
@@ -724,8 +630,7 @@ async fn scenario_check_permission_rejects_disabled_principals(ctx: &mut SchemaT
     );
     assert_eq!(body["error"], "invalid_token");
 
-    // Control: re-enabling restores allowed=true (the recheck is state-driven,
-    // not a blanket denial).
+    // Control: re-enabling restores allowed=true (the recheck is state-driven, not a blanket denial).
     sqlx::query("UPDATE client_app SET enabled = true WHERE id = $1")
         .bind(uuid::Uuid::parse_str(&ctx._client_app_id).expect("client app id is a UUID"))
         .execute(&ctx._app_state.pool)
@@ -739,19 +644,14 @@ async fn scenario_check_permission_rejects_disabled_principals(ctx: &mut SchemaT
     );
 }
 
-/// 回归（审计 run-2：probed-token-introspection-skips-client-app-live-recheck）：
-/// /api/permission/check 曾对被探测令牌只做 Redis 存在性检查 —— 禁用/删除
-/// Client App 不吊销其令牌族，drift 状态下（禁用后吊销失败的窗口 / 直接
-/// DB 改库）该令牌在每个 Bearer 路由 401、在 ext 内省 invalid_token，却在
-/// 这个面回答 allowed=true。修复后：探测令牌走与 identity_middleware 相同
-/// 的 lookup_token_client_app 复查。
+/// 回归：/api/permission/check 曾对被探测令牌只查 Redis 存在性——drift 状态（禁用后吊销失败/直接改库）下令牌在所有 Bearer 路由 401、
+/// ext 内省 invalid_token，却在此面回答 allowed=true。修复后走与 identity_middleware 相同的 lookup_token_client_app 复查。
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_admin_permission_check_rejects_drifted_client_app_token(
     ctx: &mut SchemaTestContext,
 ) {
-    // 用户的两条凭证：first-party 管理台会话（调用方）+ 自建 Client App 的
-    // CustomUserUi 会话（被探测方）。
+    // 两条凭证：first-party 管理台会话（调用方）+ 自建 Client App 的 CustomUserUi 会话（被探测方）。
     let (caller_token, user_id_str) =
         auth_helpers::create_admin_session_with_user(ctx, "introspect-drift@test.com", 1800).await;
     auth_helpers::grant_realm_admin_role(ctx, &user_id_str).await;
@@ -777,7 +677,7 @@ async fn scenario_admin_permission_check_rejects_drifted_client_app_token(
     .execute(&ctx._app_state.pool)
     .await
     .unwrap();
-    // 通过 service 层取完整 ClientApp（create_token_family 需要领域实体）。
+    // 通过 service 层取完整 ClientApp（create_token_family 需要领域实体而非 DB 行）。
     let custom_client_row: (String,) =
         sqlx::query_as("SELECT client_id FROM client_app WHERE id = $1")
             .bind(custom_app_id)
@@ -824,15 +724,13 @@ async fn scenario_admin_permission_check_rejects_drifted_client_app_token(
     };
     let unwrap_result = |body: serde_json::Value| body.get("data").cloned().unwrap_or(body);
 
-    // 基线：启用中的 Client App 令牌内省 allowed=true。
     let body = unwrap_result(probe(&drifted_token).await);
     assert_eq!(
         body["allowed"], true,
         "baseline must be allowed, got: {body}"
     );
 
-    // Drift：直接 DB 置 enabled=false（吊销窗口失败/改库等价状态），
-    // Redis 令牌族不受影响地存活。
+    // Drift：直接 DB 置 enabled=false（等价于吊销窗口失败/改库），Redis 令牌族不受影响地存活。
     sqlx::query("UPDATE client_app SET enabled = false WHERE id = $1")
         .bind(custom_app_id)
         .execute(&ctx._app_state.pool)
@@ -848,7 +746,6 @@ async fn scenario_admin_permission_check_rejects_drifted_client_app_token(
         "denied introspection must not echo the userId"
     );
 
-    // 对照：恢复启用后回到 allowed=true（复查是状态驱动的）。
     sqlx::query("UPDATE client_app SET enabled = true WHERE id = $1")
         .bind(custom_app_id)
         .execute(&ctx._app_state.pool)
@@ -858,17 +755,13 @@ async fn scenario_admin_permission_check_rejects_drifted_client_app_token(
     assert_eq!(body["allowed"], true, "re-enabled app restores allowed");
 }
 
-/// 回归（审计 run-2：api-ext/client_app.rs:get_client_app:
-/// cross-realm-existence-oracle-fetch-then-realm-check）：
-/// ext client-app 详情路由曾对跨 realm 行返回 403 "client belongs to a
-/// different realm"、对未知 id 返回 404 —— 403/404 的区分泄露跨租户
-/// Client App 存在性。修复后：两种探测得到字节等价的 404。
+/// 回归：ext client-app 详情曾对跨 realm 行返回 403、对未知 id 返回 404——403/404 的区分泄露跨租户 Client App 存在性。
+/// 修复后两种探测得到字节等价的 404。
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn scenario_ext_client_app_detail_cross_realm_is_uniform_404(ctx: &mut SchemaTestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Realm B 的 Client App；Realm A 的（非绑定）API Key 持 clients:view。
     let realm_b = format!("realm-oracle-{}", uuid::Uuid::now_v7().simple());
     sqlx::query("INSERT INTO realm (id, name) VALUES ($1, 'Oracle Realm')")
         .bind(&realm_b)
@@ -890,8 +783,7 @@ async fn scenario_ext_client_app_detail_cross_realm_is_uniform_404(ctx: &mut Sch
 
     let (api_key, entity) = create_test_api_key(ctx, "oracle-probe", true, None).await;
 
-    // 授予 API key 主体 clients:view（无角色绑定的 key 会在 handler 之前的
-    // 权限闸门 403，两个探测都会被挡住而不是到达 handler 的 404 折叠）。
+    // 授予 API key 主体 clients:view：无角色绑定的 key 会在 handler 之前的权限闸门 403，两个探测都被挡住而非到达 handler 的 404 折叠。
     {
         use herald_core::domain::authorization::principal_types;
         let role_id = uuid::Uuid::now_v7();

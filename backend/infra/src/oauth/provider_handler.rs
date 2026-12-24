@@ -10,13 +10,9 @@ use herald_domain::oauth::{
     value_objects::{OAuthConfig, OAuthUserInfo},
 };
 
-/// Enum to represent different OAuth providers (avoids dyn compatibility issues)
-///
-/// NOTE: Uses concrete infrastructure provider types instead of domain trait abstractions.
-/// This is a technical compromise because:
-/// 1. Provider implementations contain external client dependencies (reqwest, oauth2)
-/// 2. Moving provider logic to domain layer would violate dependency rules
-/// 3. Using dyn traits would complicate the async handling
+/// Concrete infra provider types instead of domain trait objects: providers carry
+/// external clients (reqwest/oauth2) that would violate domain dependency rules,
+/// and dyn traits complicate async handling.
 pub enum ProviderHandler {
     Google(GoogleOAuthProvider),
     GitHub(GitHubOAuthProvider),
@@ -27,7 +23,6 @@ pub enum ProviderHandler {
     WeChatMiniProgram(WeChatMiniProgramProvider),
 }
 
-// Implement OAuthProviderHandler for the enum by delegating to each variant
 impl OAuthProviderHandler for ProviderHandler {
     fn provider_type(&self) -> &'static str {
         match self {
@@ -119,7 +114,6 @@ impl OAuthProviderHandler for ProviderHandler {
     }
 }
 
-/// Create a provider handler by type string
 pub fn create_provider_handler(provider_type: &str) -> Result<ProviderHandler, CoreError> {
     match provider_type {
         "google" => Ok(ProviderHandler::Google(GoogleOAuthProvider)),

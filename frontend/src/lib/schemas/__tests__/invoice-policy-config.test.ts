@@ -5,8 +5,6 @@ import {
   parseInvoicePolicyConfig,
 } from '../invoice-forms'
 
-// ==================== invoicePolicyConfigSchema ====================
-
 describe('invoicePolicyConfigSchema', () => {
   it('accepts valid { policy: "provider_first" } — minimal input, providerCapabilities defaults to {}', () => {
     const result = invoicePolicyConfigSchema.safeParse({ policy: 'provider_first' })
@@ -76,8 +74,6 @@ describe('invoicePolicyConfigSchema', () => {
     expect(result.success).toBe(false)
   })
 })
-
-// ==================== getInvoicePolicyDefaults ====================
 
 describe('getInvoicePolicyDefaults', () => {
   it('returned object passes schema validation', () => {

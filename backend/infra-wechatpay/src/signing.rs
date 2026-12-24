@@ -1,13 +1,6 @@
-//! WeChat Pay v3 request signing, callback signature verification, and
-//! callback / certificate decryption.
-//!
-//! - Request signing & JSAPI `paySign`: RSA-SHA256 with the **merchant
-//!   private key** (self-built here; the historical implementation relied on
-//!   the now-forbidden SDK for this — DEC-wechat-support-004).
-//! - Callback verification: RSA-SHA256 with the **platform public key** (port
-//!   of the historical verified `verify_signature`).
-//! - Resource / certificate decryption: AES-256-GCM with the **APIv3 Key**
-//!   (port of the historical verified `decrypt_resource_data`).
+//! v3 request signing (RSA-SHA256, merchant private key), callback signature
+//! verification (platform public key), and AES-256-GCM decryption (APIv3 Key).
+//! Self-built — no third-party SDK (DEC-wechat-support-004).
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -19,16 +12,10 @@ use sha2::{Digest, Sha256};
 
 use crate::error::WechatPayError;
 
-/// Authorization scheme prefix used by WeChat Pay v3.
 pub const AUTH_SCHEME: &str = "WECHATPAY2-SHA256-RSA2048";
 
-/// Sign a v3 request and return the full `Authorization` header value.
-///
-/// Per the WeChat Pay v3 spec, the message to sign is:
-/// `{method}\n{url_with_query}\n{timestamp}\n{nonce}\n{body}\n`
-/// where `url_with_query` is the path + query (no host), `body` is the JSON
-/// body for POST or the empty string for GET, and the signature is RSA-SHA256
-/// with the merchant private key, base64-encoded.
+/// Message to sign per the v3 spec: `{method}\n{url_with_query}\n{timestamp}\n{nonce}\n{body}\n`
+/// (path + query, no host; empty body for GET), RSA-SHA256 with the merchant key.
 #[allow(clippy::too_many_arguments)]
 pub fn build_authorization_header(
     private_key: &RsaPrivateKey,
@@ -46,7 +33,6 @@ pub fn build_authorization_header(
     ))
 }
 
-/// Sign the canonical request message with the merchant private key.
 fn sign_message(
     key: &RsaPrivateKey,
     method: &str,
@@ -61,10 +47,7 @@ fn sign_message(
     Ok(STANDARD.encode(sig))
 }
 
-/// Build the JSAPI `paySign` for the `WeixinJSBridge` invocation params.
-///
-/// Message: `{appId}\n{timeStamp}\n{nonceStr}\n{package}\n` signed with the
-/// merchant private key (RSA-SHA256), base64-encoded.
+/// JSAPI `paySign`; message is `{appId}\n{timeStamp}\n{nonceStr}\n{package}\n`.
 pub fn sign_jsapi_params(
     key: &RsaPrivateKey,
     app_id: &str,
@@ -78,19 +61,15 @@ pub fn sign_jsapi_params(
     Ok(STANDARD.encode(sig))
 }
 
-/// Verify a callback (or response) signature using the platform public key.
-///
-/// `message` is `{timestamp}\n{nonce}\n{body}\n` (body is the raw request
-/// body). `signature_b64` is the base64-encoded RSA-SHA256 signature from the
-/// `Wechatpay-Signature` header.
+/// Verification message is `{timestamp}\n{nonce}\n{body}\n` (raw request body);
+/// `signature_b64` is from the `Wechatpay-Signature` header.
 pub fn verify_callback_signature(
     platform_public_key_pem: &str,
     message: &str,
     signature_b64: &str,
 ) -> Result<(), WechatPayError> {
     let decoded_signature = STANDARD.decode(signature_b64)?;
-    // Accept both SPKI (`from_public_key_pem`) and PKCS#1 (`from_pkcs1_pem`)
-    // encodings — WeChat platform certs are X.509 SPKI, but the manual
+    // Accepts SPKI and PKCS#1 PEMs — platform certs are X.509 SPKI, the manual
     // override may be either form.
     let public_key = RsaPublicKey::from_public_key_pem(platform_public_key_pem)
         .or_else(|_| RsaPublicKey::from_pkcs1_pem(platform_public_key_pem))
@@ -101,8 +80,7 @@ pub fn verify_callback_signature(
         .map_err(|_| WechatPayError::SignatureInvalid)
 }
 
-/// Decrypt a callback resource or platform certificate: AES-256-GCM with the
-/// APIv3 Key, a 12-byte nonce, and `associated_data` as AAD.
+/// AES-256-GCM with the APIv3 Key, 12-byte nonce, `associated_data` as AAD.
 pub fn decrypt_aes_gcm(
     ciphertext_b64: &str,
     associated_data: &str,
@@ -134,9 +112,7 @@ pub fn decrypt_aes_gcm(
     Ok(String::from_utf8(plaintext)?)
 }
 
-/// Parse the merchant private key from a PKCS#8 or PKCS#1 PEM. Callers cache
-/// the result (`WechatPayClient::signing_key`) instead of re-parsing per
-/// signature.
+/// PKCS#8 or PKCS#1; callers cache the result instead of re-parsing per signature.
 pub fn parse_private_key(private_key_pem: &str) -> Result<RsaPrivateKey, WechatPayError> {
     RsaPrivateKey::from_pkcs8_pem(private_key_pem)
         .or_else(|_| RsaPrivateKey::from_pkcs1_pem(private_key_pem))
@@ -177,7 +153,6 @@ mod tests {
         )
         .unwrap();
         assert!(auth.starts_with("WECHATPAY2-SHA256-RSA2048 mchid=\"1900000109\""));
-        // Extract the base64 signature from the header.
         let sig = auth
             .split("signature=\"")
             .nth(1)
@@ -258,7 +233,6 @@ mod tests {
             "prepay_id=wx2026abc",
         )
         .unwrap();
-        // Verify the JSAPI signing message format.
         let message = "wx123\n1700000000\nnonce-str\nprepay_id=wx2026abc\n";
         verify_callback_signature(&pub_pem, message, &pay_sign).expect("jsapi paySign verifies");
     }

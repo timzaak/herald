@@ -10,11 +10,8 @@ import { RecentPointsTransactionsTable } from '../recent-points-transactions-tab
 import { PERMISSION } from '@/lib/constants/auth-constants'
 import { renderWithProviders } from '@/test/utils/render'
 
-// The dashboard's recent tables exist so an admin lands on actionable data.
-// Why these tests matter: every card is a window into a permission-scoped
-// list, so a card shown without its permission (or with points disabled)
-// either 403s or — worse, for points — silently shows the caller's own
-// personal transactions masquerading as realm-wide activity.
+// Every card is a window into a permission-scoped list: shown without its permission
+// it 403s or leaks the caller's personal data as realm-wide activity.
 
 const { permissions, featureFlags, usersFailure } = vi.hoisted(() => ({
   permissions: { current: [] as string[] },
@@ -164,8 +161,7 @@ describe('RecentAuditEventsTable', () => {
     renderWithProviders(<RecentAuditEventsTable realmId="admin" />)
 
     expect(await screen.findByText('admin@example.com')).toBeInTheDocument()
-    // Unmapped actions fall back to the raw string — 'user_created' is not in
-    // AUDIT_ACTION_LABELS, so it must render verbatim.
+    // Unmapped audit actions render verbatim.
     expect(screen.getByText('user_created')).toBeInTheDocument()
   })
 
@@ -180,8 +176,7 @@ describe('RecentAuditEventsTable', () => {
 
 describe('RecentPointsTransactionsTable', () => {
   it('renders realm-wide transactions for points readers (points.view) when points is enabled', async () => {
-    // `points.view` is the read authority (manage⇒view keeps managers covered);
-    // a view-only admin sees the same realm-wide rows.
+    // points.view is the read authority; view-only admins see the same realm-wide rows.
     permissions.current = [PERMISSION.POINTS_VIEW]
 
     renderWithProviders(<RecentPointsTransactionsTable realmId="admin" />)
@@ -196,7 +191,6 @@ describe('RecentPointsTransactionsTable', () => {
 
     renderWithProviders(<RecentPointsTransactionsTable realmId="admin" />)
 
-    // Give the feature-availability query a beat to resolve before asserting absence.
     await waitFor(() =>
       expect(screen.queryByTestId('dashboard-recent-points-card')).not.toBeInTheDocument()
     )

@@ -1,18 +1,3 @@
-//
-// Scenario tests for the OAuth 2.1 Authorization Code + PKCE flow covering
-// third-party SPA integration. Tests exercise authorize -> login -> token
-// exchange, TOTP integration, normal login regression, and exception scenarios.
-//
-// User Stories covered:
-// - US-TP-001: Authorization Code + PKCE
-// - US-TP-006: Exception handling
-// - US-TP-008: Redirect URI whitelist
-// - US-TP-015: SPA SSO initiation
-// - US-TP-016: Token exchange
-// - US-RU-008: Access third-party app
-// - US-RU-010: Jump from third-party app to login (incl. TOTP)
-//
-
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_user, enable_totp_for_session, generate_totp_code,
     grant_realm_admin_role,
@@ -34,14 +19,12 @@ use serde_json::{Value, json};
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// Helper: set up admin session and return the token.
 async fn setup_admin_session(ctx: &mut SchemaTestContext, email: &str) -> String {
     let (admin_token, user_id) = create_admin_session_with_user(ctx, email, 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
     admin_token
 }
 
-/// Helper: set up realm TOTP configuration.
 async fn setup_realm_totp_config(ctx: &SchemaTestContext, enabled: bool, force_enabled: bool) {
     let config_uuid = uuid::Uuid::now_v7();
     let config_value = serde_json::json!({ "enabled": enabled, "force_enabled": force_enabled });
@@ -84,9 +67,7 @@ async fn setup_realm_totp_config(ctx: &SchemaTestContext, enabled: bool, force_e
     }
 }
 
-/// Enable TOTP for a user who has already logged in.
-///
-/// Returns the TOTP secret (base32).
+/// Enables TOTP for a logged-in user; returns the base32 secret.
 async fn enable_totp_for_user(
     ctx: &SchemaTestContext,
     session_token: &str,
@@ -97,8 +78,7 @@ async fn enable_totp_for_user(
         .0
 }
 
-// User Story: US-TP-001 (Authorization Code + PKCE), US-TP-015 (SPA SSO), US-TP-016 (Token exchange), US-RU-008 (Access third-party app)
-// Covers: US-TP-001 acceptance criteria scenarios 1-3, US-TP-015 scenarios 1-3, US-TP-016 scenario 1, US-RU-008 scenario 1
+// US-TP-001, US-TP-015, US-TP-016, US-RU-008
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -106,7 +86,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-full-flow@test.com").await;
 
-    // Given: Admin creates a Client App with redirect_uri
     let redirect_uri = "https://myapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -123,12 +102,10 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
         "Client app creation should succeed"
     );
 
-    // Given: Generate PKCE parameters
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
 
-    // When: Call authorize endpoint with valid PKCE parameters
     let authorize_response = oauth_authorize(
         ctx,
         &realm_id,
@@ -140,9 +117,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     )
     .await;
 
-    // Then: Authorize succeeds (302 redirect to the OAuth consent page —
-    // the SPA route that forwards anonymous users to login and completes
-    // silently for already-authenticated users with a remembered grant)
     assert_eq!(
         authorize_response.status(),
         StatusCode::FOUND,
@@ -160,12 +134,10 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
         location
     );
 
-    // Given: Create a test user
     let email = "pkce-user@test.com";
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // When: Call login with OAuth context
     let login_response = login_with_oauth(
         ctx,
         &realm_id,
@@ -177,7 +149,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     )
     .await;
 
-    // Then: Login succeeds with redirectTo containing authorization code
     assert_eq!(
         login_response.status(),
         StatusCode::OK,
@@ -192,7 +163,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
         .as_str()
         .expect("redirectTo should be present for OAuth flow");
 
-    // Verify redirectTo format: {redirect_uri}?code={auth_code}&state={state}
     assert!(
         redirect_to.starts_with(redirect_uri),
         "redirectTo should start with redirect_uri, got: {}",
@@ -208,7 +178,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
         auth_code
     );
 
-    // When: Call token endpoint with authorization code and code_verifier
     let token_response = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -220,7 +189,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     )
     .await;
 
-    // Then: Token exchange succeeds
     assert_eq!(
         token_response.status(),
         StatusCode::OK,
@@ -250,7 +218,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
         "expires_in should be positive"
     );
 
-    // Then: access_token is a valid Bearer token
     let access_token = token_json["access_token"].as_str().unwrap();
     let app = ctx.create_unified_test_router();
     let status_request = axum::http::Request::builder()
@@ -268,8 +235,7 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     );
 }
 
-// User Story: US-RU-010 (Jump from third-party app to login including TOTP), US-TP-001
-// Covers: US-RU-010 scenario 2, US-TP-001 scenario 2 (with TOTP)
+// US-RU-010, US-TP-001
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -277,15 +243,12 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-totp-flow@test.com").await;
 
-    // Set TOTP_SECRET_KEY for TOTP encryption
     unsafe {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // Given: Enable realm TOTP
     setup_realm_totp_config(ctx, true, false).await;
 
-    // Given: Create Client App
     let redirect_uri = "https://totpapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -298,16 +261,13 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // Given: Create user and enable TOTP
     let email = "pkce-totp-user@test.com";
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // Login normally first to enable TOTP
     let session_token = login_user(ctx, email, password).await;
     let _totp_secret = enable_totp_for_user(ctx, &session_token, password).await;
 
-    // Given: Generate PKCE parameters and call authorize
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -324,7 +284,6 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     .await;
     assert_eq!(authorize_response.status(), StatusCode::FOUND);
 
-    // When: Call login with OAuth context for TOTP-enabled user
     let login_response = login_with_oauth(
         ctx,
         &realm_id,
@@ -336,7 +295,6 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     )
     .await;
 
-    // Then: Login returns TOTP required response
     assert_eq!(login_response.status(), StatusCode::OK);
 
     let login_json: Value = response_json(login_response).await;
@@ -352,13 +310,11 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
 
     let _temp_token = login_json["tempToken"].as_str().unwrap().to_string();
 
-    // Create a second user to capture the TOTP secret for code generation
     let email2 = "pkce-totp-user2@test.com";
     let _user_id2 = create_test_user(ctx, email2, password).await;
     let session_token2 = login_user(ctx, email2, password).await;
     let totp_secret = enable_totp_for_user(ctx, &session_token2, password).await;
 
-    // Generate new PKCE params for the second user's flow
     let code_verifier2 = generate_code_verifier();
     let code_challenge2 = compute_code_challenge(&code_verifier2);
     let state2 = generate_state();
@@ -391,11 +347,9 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     assert_eq!(login_json2["requiresTotp"].as_bool(), Some(true));
     let temp_token2 = login_json2["tempToken"].as_str().unwrap().to_string();
 
-    // When: Generate valid TOTP code and verify
     let totp_code = generate_totp_code(&totp_secret);
     let verify_response = verify_totp_with_oauth(ctx, &realm_id, &temp_token2, &totp_code).await;
 
-    // Then: verify_totp succeeds with redirectTo
     assert_eq!(
         verify_response.status(),
         StatusCode::OK,
@@ -410,7 +364,6 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     let auth_code = extract_auth_code_from_redirect(redirect_to)
         .expect("Should extract auth code from redirectTo");
 
-    // When: Call token endpoint with authorization code and code_verifier
     let token_response = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -422,7 +375,6 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     )
     .await;
 
-    // Then: Token exchange succeeds
     assert_eq!(
         token_response.status(),
         StatusCode::OK,
@@ -437,20 +389,17 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
     assert_eq!(token_json["token_type"].as_str(), Some("Bearer"));
 }
 
-// User Story: Regression test -- normal login flow completely unaffected by OAuth changes
-// Covers: Dev slot handoff constraint: "normal login flow completely unaffected"
+// Regression: normal login flow completely unaffected by OAuth changes.
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_pkce_normal_login_regression(ctx: &mut SchemaTestContext) {
     let realm_id = ctx._realm_id.clone();
 
-    // Given: Create a test user (no TOTP, no OAuth)
     let email = "normal-login@test.com";
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
 
-    // When: Call login WITHOUT any OAuth parameters
     let app = ctx.create_unified_test_router();
     let login_payload = serde_json::json!({
         "clientId": ctx._client_id,
@@ -469,7 +418,6 @@ async fn test_scenario_oauth_pkce_normal_login_regression(ctx: &mut SchemaTestCo
 
     let login_response = app.clone().oneshot(login_request).await.unwrap();
 
-    // Then: Login succeeds with a browser Bearer token and no cookie.
     assert_eq!(
         login_response.status(),
         StatusCode::OK,
@@ -484,7 +432,6 @@ async fn test_scenario_oauth_pkce_normal_login_regression(ctx: &mut SchemaTestCo
     let (_login_response, token) = crate::tests::extract_bearer_token(login_response).await;
     let token = token.expect("Normal login should return accessToken");
 
-    // Then: Bearer token is valid (status endpoint returns authenticated)
     let status_request = axum::http::Request::builder()
         .uri("/api/auth/status")
         .header("authorization", format!("Bearer {}", token))
@@ -507,8 +454,7 @@ async fn test_scenario_oauth_pkce_normal_login_regression(ctx: &mut SchemaTestCo
     );
 }
 
-// User Story: US-TP-001 (scenario 4), US-TP-006 (scenario 4), US-TP-016 (scenario 5)
-// Covers: US-TP-001 acceptance criteria scenario 4, US-TP-006 scenario 4, US-TP-016 scenario 5
+// US-TP-001, US-TP-006, US-TP-016
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -516,7 +462,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-replay@test.com").await;
 
-    // Given: Create Client App
     let redirect_uri = "https://replayapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -529,7 +474,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // Given: Complete full OAuth PKCE flow to get authorization code
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -567,7 +511,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
         .expect("Should have redirectTo");
     let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
-    // When: Exchange code for token (first time) -- succeeds
     let first_exchange = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -584,7 +527,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
         "First exchange should succeed"
     );
 
-    // When: Exchange same code for token again (second time)
     let second_exchange = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -596,7 +538,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
     )
     .await;
 
-    // Then: Second exchange returns 400 error, authorization code already consumed
     assert_eq!(
         second_exchange.status(),
         StatusCode::BAD_REQUEST,
@@ -610,8 +551,7 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
     );
 }
 
-// User Story: US-TP-001 (scenario 6), US-TP-016 (scenario 2)
-// Covers: US-TP-001 acceptance criteria scenario 6, US-TP-016 scenario 2
+// US-TP-001, US-TP-016
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -619,7 +559,6 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-verifier-mismatch@test.com").await;
 
-    // Given: Create Client App
     let redirect_uri = "https://verifierapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -632,7 +571,6 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // Given: Authorize with code_verifier_A's challenge
     let code_verifier_a = generate_code_verifier();
     let code_challenge_a = compute_code_challenge(&code_verifier_a);
     let state = generate_state();
@@ -670,7 +608,6 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
         .expect("Should have redirectTo");
     let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
-    // When: Call token endpoint with code_verifier_B (different from A)
     let code_verifier_b = generate_code_verifier();
     assert_ne!(
         code_verifier_a, code_verifier_b,
@@ -688,7 +625,6 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
     )
     .await;
 
-    // Then: Token exchange returns 400 error, PKCE verification failed
     assert_eq!(
         token_response.status(),
         StatusCode::BAD_REQUEST,
@@ -708,8 +644,7 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
     );
 }
 
-// User Story: US-TP-001 (scenario 7)
-// Covers: US-TP-001 acceptance criteria scenario 7
+// US-TP-001
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -717,7 +652,6 @@ async fn test_scenario_oauth_pkce_state_mismatch_rejected(ctx: &mut SchemaTestCo
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-state-mismatch@test.com").await;
 
-    // Given: Create Client App
     let redirect_uri = "https://stateapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -730,7 +664,6 @@ async fn test_scenario_oauth_pkce_state_mismatch_rejected(ctx: &mut SchemaTestCo
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // Given: Call authorize with one state value
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state_original = generate_state();
@@ -750,7 +683,6 @@ async fn test_scenario_oauth_pkce_state_mismatch_rejected(ctx: &mut SchemaTestCo
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // When: Call login with a DIFFERENT state value
     let state_different = generate_state();
     assert_ne!(
         state_original, state_different,
@@ -768,7 +700,6 @@ async fn test_scenario_oauth_pkce_state_mismatch_rejected(ctx: &mut SchemaTestCo
     )
     .await;
 
-    // Then: Login returns 400 error, state validation fails
     assert_eq!(
         login_response.status(),
         StatusCode::BAD_REQUEST,
@@ -782,8 +713,7 @@ async fn test_scenario_oauth_pkce_state_mismatch_rejected(ctx: &mut SchemaTestCo
     );
 }
 
-// User Story: US-TP-001 (scenario 8), US-TP-008 (scenario 6)
-// Covers: US-TP-001 acceptance criteria scenario 8, US-TP-008 scenario 6
+// US-TP-001, US-TP-008
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -793,7 +723,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_not_whitelisted_rejected(
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-redirect-whitelist@test.com").await;
 
-    // Given: Client App with redirect_uri whitelist ["https://myapp.com/callback"]
     let create_response = create_client_app_with_redirect_uris(
         ctx,
         &realm_id,
@@ -805,7 +734,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_not_whitelisted_rejected(
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // When: Call authorize with redirect_uri=https://evil.com/callback
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -821,7 +749,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_not_whitelisted_rejected(
     )
     .await;
 
-    // Then: Authorize returns 400 error, redirect URI not in whitelist
     assert_eq!(
         authorize_response.status(),
         StatusCode::BAD_REQUEST,
@@ -841,8 +768,7 @@ async fn test_scenario_oauth_pkce_redirect_uri_not_whitelisted_rejected(
     );
 }
 
-// User Story: US-TP-001 (scenario 9)
-// Covers: US-TP-001 acceptance criteria scenario 9 (exact match, no prefix matching)
+// US-TP-001
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -850,7 +776,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_prefix_bypass_rejected(ctx: &mut 
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-prefix-bypass@test.com").await;
 
-    // Given: Client App with whitelist ["https://myapp.com/callback"]
     let create_response = create_client_app_with_redirect_uris(
         ctx,
         &realm_id,
@@ -866,7 +791,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_prefix_bypass_rejected(ctx: &mut 
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
 
-    // When: Call authorize with redirect_uri that has extra path (prefix of whitelisted URI)
     let authorize_response_subpath = oauth_authorize(
         ctx,
         &realm_id,
@@ -878,14 +802,12 @@ async fn test_scenario_oauth_pkce_redirect_uri_prefix_bypass_rejected(ctx: &mut 
     )
     .await;
 
-    // Then: Authorize returns 400 error
     assert_eq!(
         authorize_response_subpath.status(),
         StatusCode::BAD_REQUEST,
         "Subpath redirect URI should be rejected (exact match required)"
     );
 
-    // When: Call authorize with redirect_uri that has domain-like bypass
     let state2 = generate_state();
     let authorize_response_domain = oauth_authorize(
         ctx,
@@ -898,7 +820,6 @@ async fn test_scenario_oauth_pkce_redirect_uri_prefix_bypass_rejected(ctx: &mut 
     )
     .await;
 
-    // Then: Authorize returns 400 error
     assert_eq!(
         authorize_response_domain.status(),
         StatusCode::BAD_REQUEST,
@@ -906,8 +827,7 @@ async fn test_scenario_oauth_pkce_redirect_uri_prefix_bypass_rejected(ctx: &mut 
     );
 }
 
-// User Story: US-TP-001 (scenario 1 -- only S256 supported)
-// Covers: US-TP-001 acceptance criteria scenario 1 (only S256 code_challenge_method supported)
+// US-TP-001
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -917,7 +837,6 @@ async fn test_scenario_oauth_pkce_unsupported_challenge_method_rejected(
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-challenge-method@test.com").await;
 
-    // Given: Create Client App
     let redirect_uri = "https://methodapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -930,7 +849,6 @@ async fn test_scenario_oauth_pkce_unsupported_challenge_method_rejected(
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // When: Call authorize with code_challenge_method="plain" (not S256)
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -946,7 +864,6 @@ async fn test_scenario_oauth_pkce_unsupported_challenge_method_rejected(
     )
     .await;
 
-    // Then: Authorize returns 400 error, unsupported code_challenge_method
     assert_eq!(
         authorize_response.status(),
         StatusCode::BAD_REQUEST,
@@ -966,8 +883,7 @@ async fn test_scenario_oauth_pkce_unsupported_challenge_method_rejected(
     );
 }
 
-// User Story: US-TP-001 (Implicit Flow replaced by Authorization Code + PKCE)
-// Covers: Design constraint -- response_type=token must be rejected as Implicit Flow is removed
+// Implicit Flow removed: response_type=token must be rejected.
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -975,7 +891,6 @@ async fn test_scenario_oauth_pkce_response_type_token_rejected(ctx: &mut SchemaT
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-response-type@test.com").await;
 
-    // Given: Create Client App
     let redirect_uri = "https://responsetypeapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -988,7 +903,6 @@ async fn test_scenario_oauth_pkce_response_type_token_rejected(ctx: &mut SchemaT
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // When: Call authorize with response_type=token
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -1011,7 +925,6 @@ async fn test_scenario_oauth_pkce_response_type_token_rejected(ctx: &mut SchemaT
 
     let authorize_response = app.oneshot(request).await.unwrap();
 
-    // Then: Authorize returns 400 error, only `code` is accepted
     assert_eq!(
         authorize_response.status(),
         StatusCode::BAD_REQUEST,
@@ -1030,8 +943,7 @@ async fn test_scenario_oauth_pkce_response_type_token_rejected(ctx: &mut SchemaT
     );
 }
 
-// User Story: US-TP-016 (scenarios 3-4)
-// Covers: US-TP-016 acceptance criteria scenarios 3, 4
+// US-TP-016
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -1039,7 +951,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-client-mismatch@test.com").await;
 
-    // Given: Create Client App A
     let redirect_uri_a = "https://clienta.com/callback";
     let create_response_a = create_client_app_with_redirect_uris(
         ctx,
@@ -1052,7 +963,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     .await;
     assert_eq!(create_response_a.status(), 201);
 
-    // Given: Create Client App B
     let redirect_uri_b = "https://clientb.com/callback";
     let create_response_b = create_client_app_with_redirect_uris(
         ctx,
@@ -1065,7 +975,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     .await;
     assert_eq!(create_response_b.status(), 201);
 
-    // Given: Complete authorize + login to get authorization code for client_id=A, redirect_uri=X
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -1103,7 +1012,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
         .expect("Should have redirectTo");
     let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
-    // When: Call token endpoint with client_id=B (different from A)
     let token_response_wrong_client = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -1115,7 +1023,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     )
     .await;
 
-    // Then: Token exchange returns 400 error, client_id mismatch
     assert_eq!(
         token_response_wrong_client.status(),
         StatusCode::BAD_REQUEST,
@@ -1134,8 +1041,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
         error_msg
     );
 
-    // The code was consumed by the GETDEL above, so we need a new flow for redirect_uri test.
-    // Create new authorization code for redirect_uri mismatch test.
     let code_verifier2 = generate_code_verifier();
     let code_challenge2 = compute_code_challenge(&code_verifier2);
     let state2 = generate_state();
@@ -1169,7 +1074,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
         .expect("Should have redirectTo");
     let auth_code2 = extract_auth_code_from_redirect(redirect_to2).expect("Should extract code");
 
-    // When: Call token endpoint with redirect_uri=Y (different from X)
     let token_response_wrong_uri = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -1181,7 +1085,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     )
     .await;
 
-    // Then: Token exchange returns 400 error, redirect_uri mismatch
     assert_eq!(
         token_response_wrong_uri.status(),
         StatusCode::BAD_REQUEST,
@@ -1201,8 +1104,7 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     );
 }
 
-// User Story: US-TP-001 (scenario 5)
-// Covers: US-TP-001 acceptance criteria scenario 5
+// US-TP-001
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -1210,7 +1112,6 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
     let realm_id = ctx._realm_id.clone();
     let admin_token = setup_admin_session(ctx, "pkce-code-expired@test.com").await;
 
-    // Given: Create Client App
     let redirect_uri = "https://expiredapp.com/callback";
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -1223,7 +1124,6 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
     .await;
     assert_eq!(create_response.status(), 201);
 
-    // Given: Complete authorize + login to get authorization code
     let code_verifier = generate_code_verifier();
     let code_challenge = compute_code_challenge(&code_verifier);
     let state = generate_state();
@@ -1261,10 +1161,8 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
         .expect("Should have redirectTo");
     let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
-    // Given: Delete oauth:code:{code} from Redis to simulate expiry
     delete_oauth_code_redis(ctx, &auth_code).await;
 
-    // When: Call token endpoint with the expired code and valid code_verifier
     let token_response = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -1276,7 +1174,6 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
     )
     .await;
 
-    // Then: Token exchange returns 400 error, authorization code expired or invalid
     assert_eq!(
         token_response.status(),
         StatusCode::BAD_REQUEST,
@@ -1297,11 +1194,8 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
     );
 }
 
-/// 回归（审计 run-2：oauth-state-seeding-unbounded-state-and-code-challenge）：
-/// authorize 曾只对 scope/nonce 设 4096 字节上限 —— state 直接成为 Redis
-/// 键名、code_challenge 原样进入存储值，未认证调用者可将攻击者体量的
-/// 字节写入共享 Redis（300s TTL）。修复后：state 与 code_challenge 同样
-/// 受 OAUTH_AUTHORIZE_EXTRA_PARAM_MAX_BYTES 限制，超限 400。
+/// 回归：authorize 曾只对 scope/nonce 设 4096 上限——state 直接成为 Redis 键名、code_challenge 原样进入存储值，未认证调用者可写入攻击者体量字节（300s TTL）。
+/// 修复后 state 与 code_challenge 同受 OAUTH_AUTHORIZE_EXTRA_PARAM_MAX_BYTES 限制，超限 400。
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oauth_pkce_oversized_state_and_challenge_rejected(
@@ -1337,7 +1231,6 @@ async fn test_scenario_oauth_pkce_oversized_state_and_challenge_rejected(
         )
     };
 
-    // 8KB state（超过 4096 上限）：必须 400，而不是成为 300s 的 Redis 键。
     let oversized_state = "s".repeat(8192);
     let response = app
         .clone()
@@ -1357,7 +1250,6 @@ async fn test_scenario_oauth_pkce_oversized_state_and_challenge_rejected(
         "an oversized state must be rejected, not seeded into Redis"
     );
 
-    // 6KB code_challenge（超过 4096 上限）：同样 400。
     let oversized_challenge = "c".repeat(6000);
     let response = app
         .clone()
@@ -1377,7 +1269,6 @@ async fn test_scenario_oauth_pkce_oversized_state_and_challenge_rejected(
         "an oversized code_challenge must be rejected"
     );
 
-    // 对照：正常大小参数仍然 302 进入登录页。
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -1392,12 +1283,7 @@ async fn test_scenario_oauth_pkce_oversized_state_and_challenge_rejected(
     assert_eq!(response.status(), axum::http::StatusCode::FOUND);
 }
 
-//
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// (agent 客户端经浏览器授权接入 Herald：PRM/AS 发现 → 受控注册取得
-// client_id → authorize(resource/scope/PKCE) → 登录 → code → token)。
-// 每个 WHY 注释说明被防住的回归；断言面向状态码/错误码/头/集合，不做
-// 仅 200 的弱断言。
+// MCP agent client via browser authorization (US-MCP-001): PRM/AS discovery → controlled registration → authorize(resource/scope/PKCE) → login → code → token.
 
 /// The MCP client's canonical loopback callback used by the V2 chains: an
 /// arbitrary port on the registered 127.0.0.1 template (RFC 8252 §7.3
@@ -1413,14 +1299,8 @@ fn sorted_scope_tokens(scope: &str) -> Vec<String> {
     tokens
 }
 
-/// Extract the `ac_*` code from an entrance's redirectTo, exchange it at
-/// /token repeating the canonical MCP resource, and assert the MCP token
-/// contract: 200, Bearer tokens, the exact stable-sorted scope wire, the
-/// RFC 6749 §5.1 no-store headers, and no id_token. Returns the token body.
-///
-/// WHY this helper exists: every V2 entrance must prove the resource/scope
-/// survived state → code → token; a shared exchange-and-assert keeps the
-/// five entrances from drifting into five different (weaker) assertion sets.
+/// Extracts the ac_* code from an entrance redirectTo, exchanges it repeating the canonical resource, and asserts the MCP token contract (200, Bearer, stable-sorted scope, RFC 6749 §5.1 no-store headers, no id_token).
+/// WHY: every V2 entrance must prove resource/scope survived state → code → token; one shared assert keeps the entrances from drifting into weaker assertion sets.
 async fn exchange_mcp_code_and_assert(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -1451,8 +1331,6 @@ async fn exchange_mcp_code_and_assert(
         StatusCode::OK,
         "MCP token exchange repeating the code's resource must succeed"
     );
-    // RFC 6749 §5.1: token responses must not be stored — losing these
-    // headers would let intermediaries cache credentials.
     assert_eq!(
         response
             .headers()
@@ -1498,12 +1376,7 @@ async fn exchange_mcp_code_and_assert(
     body
 }
 
-/// Drive the password entrance's MCP chain (authorize → login → code) and
-/// return `(auth_code, code_verifier)` for the caller's exchange assertions.
-///
-/// WHY a named helper: the token-contract scenario needs several codes from
-/// the same entrance; a helper keeps every negative branch on the identical
-/// happy-path prefix so failures isolate to the branch under test.
+/// Drives the password entrance's MCP chain and returns (auth_code, code_verifier); keeps every negative branch on the identical happy-path prefix.
 async fn mcp_password_login_to_code(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -1551,12 +1424,8 @@ async fn mcp_password_login_to_code(
     (code, code_verifier)
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the discovery entry points an MCP client hits first. WHY pin every
-// field: PRM/AS metadata is the machine-read bootstrap contract — a client
-// derives the canonical resource, the issuer, and the registration endpoint
-// from it, so a drifted field value breaks URL-only clients silently rather
-// than loudly.
+// US-MCP-001
+// Discovery pinning: PRM/AS metadata is the machine-read bootstrap contract — clients derive canonical resource/issuer/registration endpoint from it; a drifted field breaks URL-only clients silently.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestContext) {
@@ -1603,7 +1472,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
         "PRM resource_name is the human-readable label MCP clients display"
     );
 
-    // PRM for an unknown realm: 404, not a document for some other realm.
     let unknown = fetch_mcp_protected_resource_metadata(ctx, "no-such-realm").await;
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 
@@ -1623,8 +1491,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
         as_metadata["token_endpoint"].as_str(),
         Some(format!("{issuer}/token").as_str())
     );
-    // DEC-007: mainstream clients refuse to connect without a registration
-    // endpoint, and it must resolve to the gated pass-through registrar.
     assert_eq!(
         as_metadata["registration_endpoint"].as_str(),
         Some(format!("{issuer}/mcp/register").as_str()),
@@ -1674,7 +1540,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
         "PKCE S256 is mandatory"
     );
 
-    // AS metadata for an unknown realm: 404.
     let unknown_as = fetch_mcp_as_metadata(ctx, "no-such-realm").await;
     assert_eq!(unknown_as.status(), StatusCode::NOT_FOUND);
 
@@ -1686,7 +1551,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     );
     let oidc: Value = response_json(oidc_response).await;
     assert_eq!(oidc["issuer"].as_str(), Some(issuer.as_str()));
-    // The MCP-era capabilities must be shared into the OIDC document...
     let oidc_scopes: Vec<&str> = oidc["scopes_supported"]
         .as_array()
         .unwrap()
@@ -1719,7 +1583,6 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
         json!(["none"]),
         "OIDC discovery must declare the public-client auth method"
     );
-    // ...while the OIDC-only fields stay (no capability regression).
     for field in [
         "userinfo_endpoint",
         "jwks_uri",
@@ -1734,11 +1597,8 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     }
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the pass-through DCR gate. WHY the gate matters: the endpoint hands
-// out a client identity, so only requests shaped like a genuine MCP desktop
-// client (loopback /callback) may receive it, and the response must be the
-// preset public client — never a secret, never per-registration state.
+// US-MCP-001
+// Pass-through DCR gate: only requests shaped like a genuine MCP desktop client (loopback /callback) get the preset public client identity — never a secret, never per-registration state.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTestContext) {
@@ -1752,7 +1612,6 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         ],
     });
 
-    // 201 full shape (set assertions: order is not the contract).
     let first = mcp_register_client(ctx, &realm_id, &valid, "application/json").await;
     assert_eq!(
         first.status(),
@@ -1806,8 +1665,6 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         ],
         "registration scope must be the four MCP scopes"
     );
-    // No secret, no RFC 7592 management handles, no expiry — the endpoint is
-    // a stateless read equivalent and must not pretend otherwise.
     for absent in [
         "client_secret",
         "registration_client_uri",
@@ -1819,7 +1676,6 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         );
     }
 
-    // Idempotent: a second gated-in registration receives the same client.
     let second = mcp_register_client(ctx, &realm_id, &valid, "application/json").await;
     assert_eq!(second.status(), StatusCode::CREATED);
     let second_body: Value = response_json(second).await;
@@ -1828,8 +1684,6 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         "every valid registration returns the same preset client"
     );
 
-    // Unknown/extra RFC 7591 fields are accepted and ignored — real clients
-    // send heterogeneous metadata sets.
     let with_extras = json!({
         "client_name": "VS Code",
         "redirect_uris": ["http://[::1]:65535/callback"],
@@ -1845,7 +1699,6 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         "unknown RFC 7591 fields must not be rejected"
     );
 
-    // Gate: missing client_name.
     let missing_name = json!({ "redirect_uris": ["http://127.0.0.1/callback"] });
     let resp = mcp_register_client(ctx, &realm_id, &missing_name, "application/json").await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
@@ -1862,15 +1715,12 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         "the error must carry a non-empty description"
     );
 
-    // Gate: empty redirect_uris.
     let empty_redirects = json!({ "client_name": "x", "redirect_uris": [] });
     let resp = mcp_register_client(ctx, &realm_id, &empty_redirects, "application/json").await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let error: Value = response_json(resp).await;
     assert_eq!(error["error"].as_str(), Some("invalid_client_metadata"));
 
-    // Gate: every redirect entry must be a loopback /callback — an https
-    // callback pointed at an attacker server must never obtain the identity.
     for bad_redirect in [
         "https://evil.example/cb",
         "http://127.0.0.1:43119/callback?x=1",
@@ -1892,15 +1742,12 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         );
     }
 
-    // Gate: JSON only per RFC 7591 §1.2 — a form body must not parse as one.
     let resp =
         mcp_register_client(ctx, &realm_id, &valid, "application/x-www-form-urlencoded").await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let error: Value = response_json(resp).await;
     assert_eq!(error["error"].as_str(), Some("invalid_client_metadata"));
 
-    // Gate: the 4 KiB body ceiling is a transport limit (413), not invalid
-    // metadata — an oversized payload never reaches the metadata parser.
     let oversize = json!({
         "client_name": "oversize",
         "redirect_uris": ["http://localhost:1/callback"],
@@ -1913,17 +1760,12 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
         "a body over the 4 KiB ceiling must be refused as 413"
     );
 
-    // Unknown realm: 404 before any client information is handed out.
     let resp = mcp_register_client(ctx, "no-such-realm", &valid, "application/json").await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the authorize gate for the MCP client. WHY each branch: the resource
-// is the audience binding (a wrong target must reach the agent client as a
-// standard OAuth error redirect, not a browser page), the loopback whitelist
-// plus dynamic-port rule is the callback contract real desktop clients rely
-// on, and the state NX rule is the anti-fixation boundary.
+// US-MCP-001
+// Authorize gate: resource is the audience binding (wrong target → standard OAuth error redirect), loopback whitelist + dynamic-port is the desktop-client callback contract, state NX is the anti-fixation boundary.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
@@ -1933,7 +1775,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
 
     let code_challenge = compute_code_challenge(&generate_code_verifier());
 
-    // Happy path: 302 into the realm OAuth consent page, state NX seeded.
     let state = generate_state();
     let response = oauth_authorize_with_mcp(
         ctx,
@@ -1962,7 +1803,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         "the consent redirect must carry the MCP oauth client id, got {location}"
     );
 
-    // Missing resource → 302 error redirect back to the (validated) callback.
     let state = generate_state();
     let response = oauth_authorize_with_mcp(
         ctx,
@@ -2001,8 +1841,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         "the error redirect must echo the state so the client can correlate"
     );
 
-    // Wrong resource (another realm's canonical / an arbitrary URI) → same
-    // invalid_target redirect shape.
     for wrong in [
         mcp_canonical_resource(ctx, "other-realm"),
         "https://attacker.example/resource".to_string(),
@@ -2037,7 +1875,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         );
     }
 
-    // Unknown scope token (incl. openid) → 302 invalid_scope redirect.
     for bad_scope in ["openid", "mcp:profile:read mcp:admin:write"] {
         let state = generate_state();
         let response = oauth_authorize_with_mcp(
@@ -2069,9 +1906,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         );
     }
 
-    // Redirect whitelist: userinfo/query/non-loopback shapes are 400 (ApiError
-    // shape, no redirect) — the callback is NOT validated, so redirecting an
-    // error there would itself be an open redirect.
     for bad_redirect in [
         "http://user@127.0.0.1:43119/callback",
         "http://127.0.0.1:43119/callback?next=/evil",
@@ -2104,8 +1938,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         );
     }
 
-    // RFC 8252 §7.3: all three registered loopback host forms match with ANY
-    // port — the dynamic-port rule real desktop clients depend on.
     for redirect in [
         "http://127.0.0.1:1/callback",
         "http://localhost:9999/callback",
@@ -2130,8 +1962,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         );
     }
 
-    // State replay (SET NX conflict): a reused pending state is rejected, so a
-    // state-fixation attacker cannot re-seed a victim's flow.
     let replay_state = generate_state();
     let first = oauth_authorize_with_mcp(
         ctx,
@@ -2171,8 +2001,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         "replay rejection must mention the state, got {error}"
     );
 
-    // A non-MCP client must not gain an audience by carrying `resource` —
-    // browser credentials never carry one this round.
     let admin_token = setup_admin_session(ctx, "mcp-authorize-nonmcp@test.com").await;
     let create_response = create_client_app_with_redirect_uris(
         ctx,
@@ -2196,8 +2024,6 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
         Some(&canonical),
     )
     .await;
-    // Unified eligibility: any valid client class may enter the resource
-    // flow — a manual (non-preset) client carrying a resource authorizes.
     assert_eq!(
         response.status(),
         StatusCode::FOUND,
@@ -2215,11 +2041,8 @@ async fn test_scenario_mcp_authorize_contract(ctx: &mut SchemaTestContext) {
     );
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the token-side MCP binding checks. WHY: the code's resource binding
-// must be repeated (audience smuggling via a different resource is
-// invalid_target), PKCE/binding failures are invalid_grant, and the granted
-// scope set must be echoed in a stable-sorted wire form.
+// US-MCP-001
+// Token-side binding: the code's resource binding must be repeated (audience smuggling → invalid_target); PKCE/binding failures are invalid_grant; granted scope echoed stable-sorted.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) {
@@ -2234,7 +2057,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
     let (code, code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, Some("mcp:profile:read")).await;
 
-    // Missing resource at the exchange → invalid_target (OAuth error shape).
     let response = oauth_token_exchange_with_resource(
         ctx,
         &realm_id,
@@ -2253,9 +2075,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "omitting the resource at exchange must be invalid_target"
     );
 
-    // GETDEL runs before the resource check, so the rejected exchange above
-    // already consumed its code — obtain a fresh one for the wrong-resource
-    // branch.
     let (code, code_verifier) =
         mcp_password_login_to_code(ctx, &realm_id, email, password, Some("mcp:profile:read")).await;
     let response = oauth_token_exchange_with_resource(
@@ -2317,7 +2136,6 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
         "the code stays bound to its exact redirect URI (port included)"
     );
 
-    // Deliberately unsorted request; the response must come back sorted.
     let (code, code_verifier) = mcp_password_login_to_code(
         ctx,
         &realm_id,
@@ -2442,11 +2260,8 @@ async fn test_scenario_mcp_token_exchange_contract(ctx: &mut SchemaTestContext) 
     assert_eq!(cache_control.as_deref(), Some("no-store"));
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the main V2 chain (password login) must carry the authorize-time
-// resource/scope through state → code → token. WHY: resource/scope are only
-// ever copied from the server-side pending state; if any hop dropped them the
-// token would be audience-less or over/under-scoped.
+// US-MCP-001
+// Main V2 chain: authorize-time resource/scope must survive state → code → token (only copied from server-side pending state; any dropped hop = audience-less/over-scoped token).
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_v2_password_login_preserves_resource_and_scope(
@@ -2491,10 +2306,8 @@ async fn test_scenario_mcp_v2_password_login_preserves_resource_and_scope(
     );
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the TOTP second-factor handoff must not lose the pending MCP
-// transaction — the temp session carries the OAuth context, and the code
-// issued after verification still binds resource/scope.
+// US-MCP-001
+// TOTP handoff must not lose the pending MCP transaction — the temp session carries the OAuth context; the post-verify code still binds resource/scope.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_v2_totp_login_preserves_resource_and_scope(ctx: &mut SchemaTestContext) {
@@ -2569,10 +2382,7 @@ async fn test_scenario_mcp_v2_totp_login_preserves_resource_and_scope(ctx: &mut 
     .await;
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the enterprise-directory entrance shares the downstream-OAuth code
-// builder; its state copy must include the MCP resource/scope exactly like
-// the password entrance.
+// US-MCP-001
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_v2_ldap_login_preserves_resource_and_scope(ctx: &mut SchemaTestContext) {
@@ -2643,16 +2453,12 @@ async fn test_scenario_mcp_v2_ldap_login_preserves_resource_and_scope(ctx: &mut 
     .await;
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the WebAuthn first-factor entrance shares the same code builder;
-// the MCP transaction must survive the begin/verify ceremony.
+// US-MCP-001
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_v2_passkey_login_preserves_resource_and_scope(
     ctx: &mut SchemaTestContext,
 ) {
-    // The passkey RP is resolved from env vars; nextest runs each test in its
-    // own process, so setting them here cannot race other scenarios.
     unsafe {
         std::env::set_var("RP_ID", "localhost");
         std::env::set_var("RP_ORIGIN", RP_ORIGIN);
@@ -2693,7 +2499,6 @@ async fn test_scenario_mcp_v2_passkey_login_preserves_resource_and_scope(
     .await;
     assert_eq!(authorize.status(), StatusCode::FOUND);
 
-    // First factor with the MCP downstream context.
     let options_request = axum::http::Request::builder()
         .method("POST")
         .uri(format!("/api/auth/{realm_id}/login/passkey/options"))
@@ -2756,18 +2561,13 @@ async fn test_scenario_mcp_v2_passkey_login_preserves_resource_and_scope(
     .await;
 }
 
-// User Story: docs/user-stories/integration/mcp-server.md US-MCP-001
-// Covers: the social entrance consumes the same pending state through the
-// typed DownstreamAuthorizationState; its issued code must carry the MCP
-// resource/scope. The Google identity is simulated with the shared wiremock
-// JWKS fixture and an email-matched pre-existing account (no JIT needed).
+// US-MCP-001
+// Social entrance consumes the same pending state through typed DownstreamAuthorizationState; the issued code carries the MCP resource/scope (Google identity simulated via shared wiremock JWKS; email-matched pre-existing account).
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_v2_google_one_tap_preserves_resource_and_scope(
     ctx: &mut SchemaTestContext,
 ) {
-    // Enabled Google provider for the realm (mirrors google_one_tap_scenarios'
-    // direct-SQL seeding: the minted ID token's aud matches this client_id).
     sqlx::query(
         "INSERT INTO oauth_provider_config (id, realm_id, provider_type, client_id, client_secret, scopes, enabled)
          VALUES ($1, $2, 'google', 'google-test-client-id', 'google-test-client-secret',
@@ -2784,8 +2584,6 @@ async fn test_scenario_mcp_v2_google_one_tap_preserves_resource_and_scope(
     let realm_id = ctx._realm_id.clone();
     ensure_mcp_client_enabled(ctx).await;
 
-    // Pre-create the account with the Google token's email (consent recorded
-    // by the shared helper) so find_or_create matches by email.
     let email = format!("mcp-v2-social-{}@test.com", uuid::Uuid::now_v7());
     let _user_id = create_test_user(ctx, &email, "password123").await;
 

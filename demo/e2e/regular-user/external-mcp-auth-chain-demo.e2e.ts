@@ -1,10 +1,5 @@
-/**
- * External MCP Authorization Chain Demo.
- * @see docs/user-stories/integration/mcp-server-auth.md (US-MSA-003/004)
- * Controlled counterpart to the live real-client test: "zero-registration"
- * below = no manual registration by the *user* (client is seeded); the CIMD
- * self-asserted clause of US-MSA-003 S1 is carried by that live test only.
- */
+// US-MSA-003/004 - controlled counterpart to the live real-client test; "zero-registration" means the
+// client is seeded (no manual user registration); the CIMD self-asserted clause lives in the live test only.
 
 import { test, expect } from '../fixtures/demo-auth.fixtures'
 import type { APIRequestContext } from '@playwright/test'

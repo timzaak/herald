@@ -4,21 +4,14 @@ import type { UserAttributeEntryDto } from '@/lib/api-generated'
 import { AttributeValuesEditor } from '@/components/shared/attribute-values-editor'
 import type { AttributeValuesMap } from '@/lib/schemas/user-attributes'
 
-/**
- * "Custom attributes" region of the user edit dialog (user-attributes,
- * US-UA-002). Controlled presentational block: the dialog owns the query,
- * the save order, and the error mapping; this component only renders the
- * region skeleton. canManage=false renders a read-only view — holders of
- * users.view alone still see the values (the "user detail" surface).
- */
+// "Custom attributes" region (US-UA-002): presentational block; canManage=false renders read-only.
 export interface UserAttributesSectionProps {
   entries: UserAttributeEntryDto[]
   values: AttributeValuesMap
   onChange: (name: string, values: string[]) => void
   errors: Record<string, string>
   disabled?: boolean
-  /** testid prefix for the field elements — 'user-attribute-' on the edit
-   * dialog, 'my-attribute-' on the profile form. */
+  // 'user-attribute-' on the edit dialog, 'my-attribute-' on the profile form.
   testidPrefix?: string
 }
 

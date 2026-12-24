@@ -1,9 +1,3 @@
-// Device verify endpoint (user enters user_code on verification page)
-//
-// The user visits the verification page, enters their user_code, and this
-// endpoint validates the code, marks the device state as "verified", and
-// returns the client app name/icon for the confirmation page.
-
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -36,7 +30,6 @@ pub struct DeviceVerifyResponse {
 
 /// Validate user_code format: XXXX-XXXX using BCDFGHJKMNPQRSTVWXYZ alphabet.
 fn validate_user_code(code: &str) -> Result<(), ApiError> {
-    // Format: 4 chars, dash, 4 chars = 9 total
     if code.len() != 9 {
         return Err(ApiError::bad_request_json(DeviceVerifyErrorResponse {
             error: "invalid_request".to_string(),
@@ -100,9 +93,7 @@ pub async fn device_verify(
         ));
     }
 
-    // Brute-force protection: guessing a live user_code binds the guesser to
-    // the device grant (the code becomes verified as this user), so attempts
-    // must be throttled per authenticated user.
+    // Guessing a live user_code binds the guesser to the device grant, so throttle per authenticated user.
     rate_limit_hit(
         &state,
         format!("rl:device-verify:user:{}", identity.user_id()),
@@ -113,11 +104,9 @@ pub async fn device_verify(
 
     let user_code = payload.user_code.to_uppercase();
 
-    // Validate user_code format
     validate_user_code(&user_code)?;
 
-    // Lookup device_code from user_code index (immutable for the code's
-    // lifetime, so reading it outside the function cannot race).
+    // The user_code index is immutable for the code's lifetime, so reading outside the function cannot race.
     let user_code_key = format!("deviceUserCode:{}", user_code);
     let device_code: Option<String> = state.cache.get(&user_code_key).await.map_err(|e| {
         tracing::error!(error = %e, "GET failed: user code lookup");
@@ -134,10 +123,8 @@ pub async fn device_verify(
         ));
     };
 
-    // Atomic pending -> verified transition (device-code PRD: state
-    // transitions are irreversible; a different user verifying an already
-    // verified code gets already_used). One FCALL closes the GET -> decide
-    // -> SET race between concurrent verifies of the same pending code.
+    // Atomic pending -> verified (transitions irreversible; a different user on a verified code
+    // gets already_used). One FCALL closes the GET→decide→SET race between concurrent verifies.
     let device_key = format!("device:{}", device_code);
     let parsed = crate::device_functions::device_verify_transition(
         &state.cache,
@@ -181,7 +168,6 @@ pub async fn device_verify(
         });
     };
 
-    // Query client app for name and icon_url
     let client_row = sqlx::query_as::<_, (String, Option<String>)>(
         "SELECT name, icon_url FROM client_app WHERE realm_id = $1 AND client_id = $2",
     )
@@ -256,7 +242,6 @@ mod tests {
 
     #[test]
     fn test_validate_user_code_all_valid_chars() {
-        // Every character from the alphabet should work
         for c in DEVICE_CODE_USER_CODE_ALPHABET.chars() {
             let code = format!(
                 "{cccc}-{cccc}",

@@ -1,7 +1,4 @@
-// Scenario tests: Realm phone-login switch configuration endpoints.
-// Coverage: US-PL-004 — fail-closed enable gate, unrestricted disable
-// (smooth degradation), country-code validation, audit trail, deletion
-// guard, cross-realm rejection, permission enforcement.
+// Realm phone-login switch config (US-PL-004): fail-closed enable gate, unrestricted disable, country-code validation, audit trail, deletion guard, cross-realm rejection, permission enforcement.
 
 use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::helpers::otp_helpers::{seed_phone_login_config, seed_sms_channel_aliyun};
@@ -94,7 +91,6 @@ async fn test_scenario_phone_login_enable_after_channel_then_disable_round_trip(
         create_admin_session_with_user(ctx, "pl004-roundtrip@test.com", 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
 
-    // The channel only needs to parse — a dummy address is fine.
     seed_sms_channel_aliyun(&ctx._app_state.pool, &ctx._realm_id, "http://127.0.0.1:9").await;
 
     let resp = app
@@ -126,8 +122,7 @@ async fn test_scenario_phone_login_enable_after_channel_then_disable_round_trip(
     let body: serde_json::Value = crate::tests::response_json(resp).await;
     assert_eq!(body["enabled"], false);
 
-    // Auth-policy changes are critical-config changes: both directions must
-    // be audited.
+    // Auth-policy changes are critical-config changes: both directions must be audited.
     let enabled_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM audit_events
          WHERE realm_id = $1 AND action = 'phone_login_config.update'

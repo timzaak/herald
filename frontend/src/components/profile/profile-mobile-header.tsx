@@ -4,23 +4,12 @@ import { m } from '@/paraglide/messages'
 import { realmPath } from '@/lib/realm-routing'
 import { useProfileMenu } from '@/components/profile/profile-nav'
 
-/**
- * Mobile-only header for the six account-center section pages: back-to-hub
- * arrow plus the section title. Placed above the scrolling <main> in
- * ProfileLayout, so it stays pinned without sticky positioning.
- *
- * Sub-flows (TOTP setup, purchase, invoice apply, subscription history
- * detail) are intentionally not matched — they ship their own in-page back
- * affordances and a second header would stack two back buttons.
- */
 export function ProfileMobileHeader() {
   const location = useLocation()
   const { realmContext, realmId, menuItems } = useProfileMenu()
 
-  // Matched by path only: this header is a section page's only mobile chrome,
-  // so it must not depend on feature-gate visibility — a loading/failed
-  // feature query or a later entitlement flip would otherwise strip the
-  // page's only navigation.
+  // Matched by path only: this header is the section page's only mobile chrome and must not
+  // depend on feature-gate visibility (a failed query would strip the only navigation).
   const current = menuItems.find((item) => location.pathname === item.path)
 
   if (!current) return null

@@ -1,13 +1,4 @@
-// =============================================================================
-// PostgresInvoiceRepository Integration Tests
-// =============================================================================
-//
-// Integration tests for PostgreSQL invoice repository operations running against
-// a real database. Tests verify CRUD operations, status transitions, invoice
-// number generation, seller config, and overdue candidate queries.
-//
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: Invoice CRUD, status transitions, number generation, seller config, overdue detection
+// Invoice integration tests. US-01, US-02, US-05, US-06, INV-01.
 
 use super::*;
 use chrono::{Datelike, Duration, Utc};
@@ -21,10 +12,6 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use uuid::Uuid;
-
-// =============================================================================
-// Test Database Setup
-// =============================================================================
 
 struct InvoiceTestDb {
     db: DatabaseConnection,
@@ -137,10 +124,6 @@ where
     }
 }
 
-// =============================================================================
-// Test helper constructors
-// =============================================================================
-
 fn new_invoice(realm_id: &str, line_items: Vec<NewLineItem>) -> NewInvoice {
     let account_id = test_account_id(realm_id);
     NewInvoice {
@@ -184,10 +167,6 @@ fn line_item(name: &str, quantity: &str, unit_price: i64) -> NewLineItem {
     }
 }
 
-// =============================================================================
-// Macro for test declarations
-// =============================================================================
-
 macro_rules! invoice_repo_test {
     ($name:ident, |$repo:ident| $body:block) => {
         #[tokio::test]
@@ -197,15 +176,9 @@ macro_rules! invoice_repo_test {
     };
 }
 
-// =============================================================================
-// 1. CRUD Tests
-// =============================================================================
+// US-01 Create Invoice, US-02 View Invoice
 
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-01 Create Invoice, US-02 View Invoice
-
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-02 View Invoice Detail (with line items and history)
+// US-02 View Invoice Detail (with line items and history)
 
 invoice_repo_test!(test_find_with_items, |repo| {
     let input = new_invoice("inv_find", vec![line_item("Item X", "3", 500)]);
@@ -218,20 +191,16 @@ invoice_repo_test!(test_find_with_items, |repo| {
     assert!(detail.is_some());
     let detail = detail.unwrap();
 
-    // Verify invoice fields
     assert_eq!(detail.invoice.id, created.id);
     assert_eq!(detail.invoice.invoice_number, created.invoice_number);
     assert_eq!(detail.invoice.realm_id, "inv_find");
 
-    // Verify line items
     assert_eq!(detail.line_items.len(), 1);
     assert_eq!(detail.line_items[0].name, "Item X");
     assert_eq!(detail.line_items[0].quantity, "3.000");
     assert_eq!(detail.line_items[0].unit_price, 500);
-    // subtotal = 3 * 500 = 1500
     assert_eq!(detail.line_items[0].subtotal, 1500);
 
-    // Verify history
     assert!(
         !detail.history.is_empty(),
         "History should contain created event"
@@ -250,13 +219,11 @@ invoice_repo_test!(test_find_with_items_not_found, |repo| {
 invoice_repo_test!(test_pagination, |repo| {
     let realm = "inv_pagination";
 
-    // Create 5 invoices
     for i in 0..5 {
         let input = new_invoice(realm, vec![line_item(&format!("Item {}", i), "1", 1000)]);
         repo.create_invoice(input).await.unwrap();
     }
 
-    // Page 1 with page_size=2
     let filters = InvoiceListFilters {
         page: Some(1),
         page_size: Some(2),
@@ -268,7 +235,6 @@ invoice_repo_test!(test_pagination, |repo| {
     assert_eq!(result.page_size, 2);
     assert_eq!(result.data.len(), 2, "Page 1 should have 2 items");
 
-    // Page 2
     let filters = InvoiceListFilters {
         page: Some(2),
         page_size: Some(2),
@@ -277,7 +243,6 @@ invoice_repo_test!(test_pagination, |repo| {
     let result = repo.list_admin(realm, filters).await.unwrap();
     assert_eq!(result.data.len(), 2, "Page 2 should have 2 items");
 
-    // Page 3 (last page, only 1 item)
     let filters = InvoiceListFilters {
         page: Some(3),
         page_size: Some(2),
@@ -287,12 +252,7 @@ invoice_repo_test!(test_pagination, |repo| {
     assert_eq!(result.data.len(), 1, "Page 3 should have 1 item");
 });
 
-// =============================================================================
-// 2. Invoice Number Counter Tests
-// =============================================================================
-
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: INV-01 Sequential number generation
+// INV-01 Sequential number generation
 
 invoice_repo_test!(test_sequential_number_generation, |repo| {
     let realm = "inv_seq_realm_a";
@@ -310,17 +270,14 @@ invoice_repo_test!(test_sequential_number_generation, |repo| {
         .await
         .unwrap();
 
-    // All should have different invoice numbers within the same year
     assert_ne!(inv1.invoice_number, inv2.invoice_number);
     assert_ne!(inv2.invoice_number, inv3.invoice_number);
 
-    // Numbers should follow INV-{YEAR}-{SEQ:04} pattern
     let year = Utc::now().year();
     assert!(inv1.invoice_number.starts_with(&format!("INV-{}-", year)));
     assert!(inv2.invoice_number.starts_with(&format!("INV-{}-", year)));
     assert!(inv3.invoice_number.starts_with(&format!("INV-{}-", year)));
 
-    // Extract sequence numbers and verify they increment
     let seq1: i64 = inv1
         .invoice_number
         .rsplit('-')
@@ -346,14 +303,12 @@ invoice_repo_test!(test_sequential_number_generation, |repo| {
     assert!(seq2 < seq3, "seq2 ({}) should be < seq3 ({})", seq2, seq3);
 });
 
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: INV-01 Number independent across realms
+// INV-01 Number independent across realms
 
 invoice_repo_test!(test_number_independent_across_realms, |repo| {
     let realm_a = "inv_seq_realm_a";
     let realm_b = "inv_seq_realm_b";
 
-    // Create one invoice in each realm
     let inv_a = repo
         .create_invoice(new_invoice(realm_a, vec![line_item("RA", "1", 100)]))
         .await
@@ -363,8 +318,6 @@ invoice_repo_test!(test_number_independent_across_realms, |repo| {
         .await
         .unwrap();
 
-    // Both should have invoice number starting with seq 0001 since each realm
-    // has its own counter
     let year = Utc::now().year();
     let expected_a = format!("INV-{}-0001", year);
     let expected_b = format!("INV-{}-0001", year);
@@ -378,10 +331,6 @@ invoice_repo_test!(test_number_independent_across_realms, |repo| {
     );
 });
 
-// =============================================================================
-// 3. Seller Config Tests
-// =============================================================================
-
 invoice_repo_test!(test_find_seller_config_not_found, |repo| {
     let result = repo.find_seller_config("inv_seller_notfound").await;
     assert!(result.is_ok());
@@ -391,18 +340,12 @@ invoice_repo_test!(test_find_seller_config_not_found, |repo| {
     );
 });
 
-// =============================================================================
-// 4. Overdue Candidate Tests
-// =============================================================================
-
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-06 Overdue detection
+// US-06 Overdue detection
 
 invoice_repo_test!(test_list_overdue_candidates, |repo| {
     let realm = "inv_overdue";
     let past_date = (Utc::now() - Duration::days(5)).date_naive();
 
-    // Create and issue an invoice with a past due_date
     let mut input = new_invoice(realm, vec![line_item("Overdue Item", "1", 1000)]);
     input.due_date = past_date;
     let created = repo.create_invoice(input).await.unwrap();
@@ -436,12 +379,10 @@ invoice_repo_test!(test_excludes_non_issued_status, |repo| {
     let realm = "inv_overdue_excl";
     let past_date = (Utc::now() - Duration::days(5)).date_naive();
 
-    // Create a draft invoice with past due_date -- should NOT be in overdue candidates
     let mut input = new_invoice(realm, vec![line_item("Draft Item", "1", 1000)]);
     input.due_date = past_date;
     let draft_inv = repo.create_invoice(input).await.unwrap();
 
-    // Create and issue, then pay an invoice with past due_date -- should NOT be in overdue candidates
     let mut input2 = new_invoice(realm, vec![line_item("Paid Item", "1", 2000)]);
     input2.due_date = past_date;
     let paid_inv = repo.create_invoice(input2).await.unwrap();
@@ -483,19 +424,13 @@ invoice_repo_test!(test_excludes_non_issued_status, |repo| {
     );
 });
 
-// =============================================================================
-// 5. Transition Status Tests
-// =============================================================================
-
-// User Story: docs/user-stories/13-invoice-user-stories.md
-// Covers: US-05 Status transitions with history
+// US-05 Status transitions with history
 
 invoice_repo_test!(test_transition_records_history, |repo| {
     let realm = "inv_transition_hist";
     let input = new_invoice(realm, vec![line_item("Hist Item", "1", 1000)]);
     let created = repo.create_invoice(input).await.unwrap();
 
-    // Transition draft -> issued
     let actor_user_id = Uuid::now_v7();
     let issued = repo
         .transition_status(InvoiceStatusTransition {
@@ -514,7 +449,6 @@ invoice_repo_test!(test_transition_records_history, |repo| {
 
     assert_eq!(issued.status, InvoiceStatus::Issued);
 
-    // Verify history records
     let detail = repo
         .find_with_items(realm, created.id)
         .await
@@ -530,7 +464,6 @@ invoice_repo_test!(test_transition_records_history, |repo| {
         "Should have 'issued' event"
     );
 
-    // Verify the issued event has correct actor info
     let issued_event = detail
         .history
         .iter()
@@ -539,7 +472,6 @@ invoice_repo_test!(test_transition_records_history, |repo| {
     assert_eq!(issued_event.actor_user_id, Some(actor_user_id));
     assert_eq!(issued_event.actor_type, ActorType::User);
 
-    // Verify changes field contains status transition info
     let changes = &issued_event.changes;
     assert_eq!(changes["from"], "draft");
     assert_eq!(changes["to"], "issued");
@@ -550,11 +482,9 @@ invoice_repo_test!(test_transition_updates_timestamps, |repo| {
     let input = new_invoice(realm, vec![line_item("TS Item", "1", 1000)]);
     let created = repo.create_invoice(input).await.unwrap();
 
-    // Before issuing: issued_at should be None
     assert!(created.issued_at.is_none());
     assert!(created.issue_date.is_none());
 
-    // Transition draft -> issued
     let issued = repo
         .transition_status(InvoiceStatusTransition {
             realm_id: realm.to_string(),
@@ -570,7 +500,6 @@ invoice_repo_test!(test_transition_updates_timestamps, |repo| {
         .await
         .unwrap();
 
-    // After issuing: issued_at and issue_date should be set
     assert!(
         issued.issued_at.is_some(),
         "issued_at should be set after issuing"
@@ -582,7 +511,6 @@ invoice_repo_test!(test_transition_updates_timestamps, |repo| {
     assert!(issued.paid_at.is_none(), "paid_at should still be None");
     assert!(issued.voided_at.is_none(), "voided_at should still be None");
 
-    // Transition issued -> paid
     let paid = repo
         .transition_status(InvoiceStatusTransition {
             realm_id: realm.to_string(),
@@ -603,7 +531,6 @@ invoice_repo_test!(test_transition_updates_timestamps, |repo| {
         paid.paid_at.is_some(),
         "paid_at should be set after payment"
     );
-    // issued_at should remain
     assert!(
         paid.issued_at.is_some(),
         "issued_at should persist after payment"
@@ -615,7 +542,6 @@ invoice_repo_test!(test_transition_void_sets_reason, |repo| {
     let input = new_invoice(realm, vec![line_item("Void Item", "1", 1000)]);
     let created = repo.create_invoice(input).await.unwrap();
 
-    // Transition draft -> void
     let voided = repo
         .transition_status(InvoiceStatusTransition {
             realm_id: realm.to_string(),

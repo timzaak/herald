@@ -45,7 +45,6 @@ pub async fn create_client_app(
         "Creating client app"
     );
 
-    // Create service request
     let service_request = CreateClientAppRequest {
         realm_id: realm_id.clone(),
         client_id: payload.client_id.clone(),
@@ -64,7 +63,6 @@ pub async fn create_client_app(
         turnstile_secret_key: payload.turnstile_secret_key.clone(),
     };
 
-    // Call service layer
     let client_service = state.service.client_service();
     let client_app = client_service
         .create_client_app(admin.identity().clone(), service_request)
@@ -87,8 +85,7 @@ pub async fn create_client_app(
             }
         })?;
 
-    // Convert domain model to API response model. Create is the one path that
-    // echoes the client_secret back to the caller.
+    // Create is the one path that echoes the client_secret back.
     let client_secret = client_app.client_secret.clone();
     let mut response: ClientAppItem = client_app.into();
     response.client_secret = client_secret;

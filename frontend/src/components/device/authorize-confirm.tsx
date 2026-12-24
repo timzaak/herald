@@ -5,11 +5,7 @@ import { m } from '@/paraglide/messages'
 interface AuthorizeConfirmProps {
   clientAppName: string
   clientAppIconUrl?: string | null
-  /**
-   * How the client asserted its identity, passed through from the probe's
-   * SDK string: `'cimd'` = self-asserted https metadata document (no local
-   * profile page); anything else or absent = registered client.
-   */
+  /** `'cimd'` = self-asserted https metadata document (no local profile page); else registered client. */
   clientKind?: string
   clientIdentifier?: string | null
   /** RFC 8707 resource target; null/absent = browser flow (renders nothing). */
@@ -20,11 +16,6 @@ interface AuthorizeConfirmProps {
   isLoading: boolean
 }
 
-/**
- * Shared authorize/deny card for the consent page and the device flow. The
- * external-resource props are optional and render nothing when absent, so
- * the device flow (which passes none of them) stays unchanged.
- */
 export function AuthorizeConfirm({
   clientAppName,
   clientAppIconUrl,
@@ -55,9 +46,7 @@ export function AuthorizeConfirm({
           )}
           <span className="text-lg font-medium">{clientAppName}</span>
         </div>
-        {/* A CIMD client has no local profile: the https identifier IS the
-            client identity, and the probe already validated the metadata
-            document server-side. */}
+        {/* CIMD: the https identifier IS the client identity (probe validated the metadata server-side). */}
         {isCimd && clientIdentifier && (
           <p
             className="text-xs text-muted-foreground text-center break-all"
@@ -73,8 +62,7 @@ export function AuthorizeConfirm({
       <p className="text-sm text-muted-foreground text-center">
         {m['device.app_requesting_access']()}
       </p>
-      {/* Shown for every whitelist hit, including the implicit own
-          /mcp/{realmId} entry. */}
+      {/* Shown for every whitelist hit, including the implicit /mcp/{realmId} entry. */}
       {resourceUri && (
         <div className="space-y-1" data-testid="oauth-consent-resource-row">
           <p className="text-sm text-center">{m['oauth_consent.resource_label']()}</p>

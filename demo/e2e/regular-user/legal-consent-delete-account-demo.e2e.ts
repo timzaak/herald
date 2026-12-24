@@ -1,22 +1,4 @@
-/**
- * Self-delete Account Demo Tests
- *
- * User story: US-RU-014
- *
- * Scenarios:
- * - Scenario 1: A regular user can self-delete their account from the
- *   Security page after password confirmation, and is then redirected to the
- *   login page.
- * - Scenario 3: After deletion, the original credentials can no longer
- *   log in; the UI shows a generic login error.
- * - Audit visibility: The self-delete action produces a `user.delete` audit event
- *   with `details.method = "self_service"` visible to the Realm Admin.
- *
- * Compliance rules:
- * - All operations go through the UI (no direct API calls).
- * - Shared selectors are used for all DOM assertions.
- * - Test users are cleaned up after each test while preserving the realm admin.
- */
+// US-RU-014 - self-delete with password confirmation; old credentials fail generically; user.delete audit event.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -53,9 +35,6 @@ test.describe('[Regular User] Legal Consent Self-delete Account Demo Tests', () 
     })
   })
 
-  /**
-   * Register a fresh regular user through the UI.
-   */
   async function registerTestUser(page: Page): Promise<{ email: string; password: string }> {
     const suffix = `${testStartTime}-${registrationCounter++}`
     const email = `lc-delete-${suffix}@example.com`
@@ -92,9 +71,6 @@ test.describe('[Regular User] Legal Consent Self-delete Account Demo Tests', () 
     return { email, password }
   }
 
-  /**
-   * Clear session state so the next login starts from an anonymous context.
-   */
   async function clearSession(page: Page): Promise<void> {
     await page.context().clearCookies()
     await page.evaluate(() => {
@@ -103,9 +79,6 @@ test.describe('[Regular User] Legal Consent Self-delete Account Demo Tests', () 
     })
   }
 
-  /**
-   * Log in a regular user and capture the user id from the login response.
-   */
   async function loginAndCaptureUserId(
     page: Page,
     loginPage: LoginPage,
@@ -143,9 +116,6 @@ test.describe('[Regular User] Legal Consent Self-delete Account Demo Tests', () 
     return userId!
   }
 
-  /**
-   * Register a test user, then log them in and return credentials plus user id.
-   */
   async function registerAndLoginTestUser(
     page: Page,
     loginPage: LoginPage

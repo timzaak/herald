@@ -1,13 +1,3 @@
-// =============================================================================
-// Points Grant Test Helpers
-// =============================================================================
-//
-// Helpers for admin grant points API tests.
-// Provides functions for building requests, calling the grant endpoint,
-// and asserting balance state in the database.
-//
-// =============================================================================
-
 #![allow(dead_code)]
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -19,9 +9,6 @@ use serde_json::json;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// Build a grant points admin HTTP request with session auth.
-///
-/// Returns a Request<Body> ready to send via oneshot.
 pub fn grant_points_admin_request(
     _realm_id: &str,
     user_id: Uuid,
@@ -50,8 +37,6 @@ pub fn grant_points_admin_request(
         .unwrap()
 }
 
-/// Call the admin grant endpoint via the unified test router and return
-/// the parsed GrantPointsResponse on success, or the status code on failure.
 pub async fn grant_points_admin_via_api(
     ctx: &TestContext,
     realm_id: &str,
@@ -61,8 +46,7 @@ pub async fn grant_points_admin_via_api(
     validity_days: Option<i64>,
     session_token: &str,
 ) -> (StatusCode, Option<serde_json::Value>) {
-    // Credit Buckets model: every grant targets an explicit bucket.
-    // Bind the realm's legacy test bucket so the grant succeeds.
+    // Every grant targets an explicit bucket; bind the realm's test bucket.
     let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
         &ctx._app_state.pool,
         realm_id,
@@ -92,10 +76,9 @@ pub async fn grant_points_admin_via_api(
     (status, body)
 }
 
-/// Assert granted_balance for a user matches the expected value.
+/// `points_wallets.granted_balance` was dropped; granted credit is derived
+/// from `points_credit_ledger`.
 pub async fn assert_granted_balance(pool: &sqlx::PgPool, user_id: Uuid, expected: i64) {
-    // `points_wallets.granted_balance` was dropped; derive available
-    // granted credit from `points_credit_ledger` (credit_type = 'granted_credit').
     let row: Option<i64> = sqlx::query_scalar(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
                         WHERE l.status = 'active' AND l.remaining_amount > 0
@@ -122,10 +105,8 @@ pub async fn assert_granted_balance(pool: &sqlx::PgPool, user_id: Uuid, expected
     );
 }
 
-/// Assert total_balance for a user matches the expected value.
-///
-/// `points_wallets.total_balance` was dropped; derive the total
-/// available balance from `points_credit_ledger`.
+/// `points_wallets.total_balance` was dropped; the total is derived from
+/// `points_credit_ledger`.
 pub async fn assert_total_balance(pool: &sqlx::PgPool, user_id: Uuid, expected: i64) {
     let row: Option<i64> = sqlx::query_scalar(
         "SELECT COALESCE(SUM(l.remaining_amount) FILTER (
@@ -152,18 +133,6 @@ pub async fn assert_total_balance(pool: &sqlx::PgPool, user_id: Uuid, expected: 
     );
 }
 
-// =============================================================================
-// Ext/SDK Grant Points Helpers
-// =============================================================================
-//
-// Helpers for ext/SDK grant points API tests.
-// Uses X-API-Key header for authentication (same pattern as test_14).
-//
-// =============================================================================
-
-/// Build an ext grant points HTTP request with API Key auth.
-///
-/// Returns a Request<Body> ready to send via oneshot.
 pub fn grant_points_ext_request(
     realm_id: &str,
     user_id: Uuid,
@@ -192,8 +161,6 @@ pub fn grant_points_ext_request(
         .unwrap()
 }
 
-/// Call the ext grant endpoint via the unified test router and return
-/// the status code and optional parsed response body.
 pub async fn grant_points_ext_via_api(
     ctx: &TestContext,
     realm_id: &str,
@@ -203,8 +170,7 @@ pub async fn grant_points_ext_via_api(
     validity_days: Option<i64>,
     api_key: &str,
 ) -> (StatusCode, Option<serde_json::Value>) {
-    // Credit Buckets model: every grant targets an explicit bucket.
-    // Bind the realm's legacy test bucket so the grant succeeds.
+    // Every grant targets an explicit bucket; bind the realm's test bucket.
     let bucket_id = crate::tests::helpers::points_helpers::ensure_test_bucket_for_realm(
         &ctx._app_state.pool,
         realm_id,

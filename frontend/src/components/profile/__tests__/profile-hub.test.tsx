@@ -73,8 +73,6 @@ describe('ProfileHub', () => {
   })
 
   it('identifies the signed-in user on the identity card and links to the profile section', () => {
-    // The hub is the mobile landing page: without the identity card a user
-    // cannot tell which account (and realm) they are acting in.
     renderHub()
 
     const identity = screen.getByTestId('profile-hub-identity')
@@ -84,8 +82,6 @@ describe('ProfileHub', () => {
   })
 
   it('always exposes the account group even when every billing feature is off', () => {
-    // Profile/Security are core account management and must never depend on
-    // the realm's billing capabilities.
     renderHub()
 
     expect(screen.getByTestId('profile-hub-group-account')).toBeInTheDocument()
@@ -95,9 +91,7 @@ describe('ProfileHub', () => {
   })
 
   it('gates Points and Purchase Records together on the points-area visibility', () => {
-    // Same merged gate as the desktop sidebar: the two entries belong to one
-    // points area and must not drift apart between the two navigation surfaces.
-    // Wallet existence (not realm capability) is the user-side visibility rule.
+    // Same merged gate as the desktop sidebar; the two surfaces must not drift apart.
     featureData = {
       user: {
         pointsVisible: true,
@@ -117,8 +111,7 @@ describe('ProfileHub', () => {
   })
 
   it('shows subscription and invoices entries only when their capabilities exist', () => {
-    // US-BI-009 scenario 0: without the entitlement-mapping gate the entry
-    // would advertise a page that only errors for this realm's users.
+    // US-BI-009: without the entitlement-mapping gate the entry only errors for this realm's users.
     featureData = {
       user: {
         pointsVisible: false,
@@ -138,8 +131,6 @@ describe('ProfileHub', () => {
   })
 
   it('shows a load-failure notice instead of an empty name when the profile query fails', () => {
-    // The identity line must not degrade to an empty string on failure —
-    // the user would lose the only account identification the hub gives.
     profileData = undefined
 
     renderHub()
@@ -151,8 +142,6 @@ describe('ProfileHub', () => {
   })
 
   it('keeps logout isolated in the footer, away from the menu rows', () => {
-    // Logout is destructive: it must live in its own footer card so a user
-    // browsing menu rows cannot hit it by accident.
     renderHub()
 
     const logout = screen.getByTestId('profile-hub-logout')

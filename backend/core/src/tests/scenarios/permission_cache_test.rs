@@ -24,7 +24,6 @@ use serde_json;
 ///   - Batch delete successful, cache cleared
 #[tokio::test]
 async fn scenario_permission_cache_operations() {
-    // Given: Redis connection manager created
     let config = ManagerConfig {
         url: "redis://127.0.0.1:6379/0".to_string(),
         default_db: 0,
@@ -32,8 +31,6 @@ async fn scenario_permission_cache_operations() {
         test_db: 1,
     };
     let manager = RedisConnectionManager::new(config).await;
-
-    // Skip test if Redis is not available
     if manager.is_err() {
         println!("Redis not available, skipping test");
         return;
@@ -45,35 +42,25 @@ async fn scenario_permission_cache_operations() {
     let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
-
-    // Given: Test permission data
     let realm_id = "test_realm";
     let user_id = "test_user";
     let resource = "test_resource";
     let action = "read";
     let key = format!("perm:{}:{}:{}:{}", realm_id, user_id, resource, action);
-
-    // When: Cache permission check result
     let permission_data = serde_json::json!({
         "allowed": true,
         "cached_at": 1234567890,
         "ttl": 300,
     });
     cache.set(&key, &permission_data, 300).await.unwrap();
-
-    // Then: Cache write successful
     let loaded: Option<serde_json::Value> = cache.get(&key).await.unwrap();
     assert!(loaded.is_some());
     let loaded_data = loaded.unwrap();
     assert_eq!(loaded_data["allowed"], true);
     assert_eq!(loaded_data["cached_at"], 1234567890);
     assert_eq!(loaded_data["ttl"], 300);
-
-    // When: Batch delete permission cache
     let pattern = format!("perm:{}:{}:*", realm_id, user_id);
     cache.delete_pattern(&pattern).await.unwrap();
-
-    // Then: Cache cleared
     let deleted: Option<serde_json::Value> = cache.get(&key).await.unwrap();
     assert!(deleted.is_none());
 }
@@ -93,7 +80,6 @@ async fn scenario_permission_cache_operations() {
 ///   - All nested fields preserved
 #[tokio::test]
 async fn scenario_permission_cache_complex_data() {
-    // Given: Redis connection manager created
     let config = ManagerConfig {
         url: "redis://127.0.0.1:6379/0".to_string(),
         default_db: 0,
@@ -101,8 +87,6 @@ async fn scenario_permission_cache_complex_data() {
         test_db: 1,
     };
     let manager = RedisConnectionManager::new(config).await;
-
-    // Skip test if Redis is not available
     if manager.is_err() {
         println!("Redis not available, skipping test");
         return;
@@ -112,8 +96,6 @@ async fn scenario_permission_cache_complex_data() {
     let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
-
-    // Given: Complex permission data
     let key = "perm:complex:user123:resource1:action1";
     let complex_data = serde_json::json!({
         "allowed": true,
@@ -141,23 +123,15 @@ async fn scenario_permission_cache_complex_data() {
             "cache_version": 1
         }
     });
-
-    // When: Cache complex data
     cache.set(key, &complex_data, 300).await.unwrap();
-
-    // Then: Load and verify structure
     let loaded: Option<serde_json::Value> = cache.get(key).await.unwrap();
     assert!(loaded.is_some());
 
     let loaded_data = loaded.unwrap();
     assert_eq!(loaded_data, complex_data);
-
-    // Verify nested fields
     assert_eq!(loaded_data["roles"].as_array().unwrap().len(), 3);
     assert_eq!(loaded_data["policies"].as_array().unwrap().len(), 2);
     assert_eq!(loaded_data["metadata"]["cache_version"], 1);
-
-    // Cleanup
     cache.delete(key).await.unwrap();
 }
 
@@ -185,8 +159,6 @@ async fn scenario_permission_cache_ttl_expiration() {
         test_db: 1,
     };
     let manager = RedisConnectionManager::new(config).await;
-
-    // Skip test if Redis is not available
     if manager.is_err() {
         println!("Redis not available, skipping test");
         return;
@@ -196,25 +168,15 @@ async fn scenario_permission_cache_ttl_expiration() {
     let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
-
-    // Given: Permission data with 2 second TTL
     let key = "perm:ttl:user123:resource1:action1";
     let data = serde_json::json!({
         "allowed": true,
         "cached_at": 1234567890,
     });
-
-    // When: Cache with 2 second TTL
     cache.set(key, &data, 2).await.unwrap();
-
-    // Then: Data accessible immediately
     let loaded: Option<serde_json::Value> = cache.get(key).await.unwrap();
     assert!(loaded.is_some());
-
-    // Wait for expiration
     tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
-
-    // Then: Data expired (returns None)
     let expired: Option<serde_json::Value> = cache.get(key).await.unwrap();
     assert!(expired.is_none());
 }
@@ -244,8 +206,6 @@ async fn scenario_batch_permission_cache_operations() {
         test_db: 1,
     };
     let manager = RedisConnectionManager::new(config).await;
-
-    // Skip test if Redis is not available
     if manager.is_err() {
         println!("Redis not available, skipping test");
         return;
@@ -255,13 +215,9 @@ async fn scenario_batch_permission_cache_operations() {
     let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
-
-    // Given: Multiple permission entries for same user
     let user_id = "user_batch";
     let resources = vec!["resource1", "resource2", "resource3"];
     let actions = vec!["read", "write", "delete"];
-
-    // Cache multiple permissions
     for resource in &resources {
         for action in &actions {
             let key = format!("perm:batch:{}:{}:{}", user_id, resource, action);
@@ -273,11 +229,7 @@ async fn scenario_batch_permission_cache_operations() {
             cache.set(&key, &data, 300).await.unwrap();
         }
     }
-
-    // Verify all cached
     let pattern = format!("perm:batch:{}:*", user_id);
-
-    // Get a connection to check keys
     let mut conn = manager.get().await.unwrap();
     let keys: Vec<String> = redis::cmd("KEYS")
         .arg(&pattern)
@@ -286,11 +238,7 @@ async fn scenario_batch_permission_cache_operations() {
         .unwrap();
 
     assert_eq!(keys.len(), 9); // 3 resources × 3 actions
-
-    // When: Batch delete using pattern
     cache.delete_pattern(&pattern).await.unwrap();
-
-    // Then: Verify all entries deleted
     let keys_after: Vec<String> = redis::cmd("KEYS")
         .arg(&pattern)
         .query_async(&mut conn)
@@ -324,8 +272,6 @@ async fn scenario_cache_update_and_overwrite() {
         test_db: 1,
     };
     let manager = RedisConnectionManager::new(config).await;
-
-    // Skip test if Redis is not available
     if manager.is_err() {
         println!("Redis not available, skipping test");
         return;
@@ -335,27 +281,19 @@ async fn scenario_cache_update_and_overwrite() {
     let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
-
-    // Given: Existing cached permission
     let key = "perm:update:user123:resource1:action1";
     let initial_data = serde_json::json!({
         "allowed": true,
         "reason": "initial grant",
         "version": 1,
     });
-
-    // Cache initial permission
     cache.set(key, &initial_data, 300).await.unwrap();
-
-    // When: Update with different permission
     let updated_data = serde_json::json!({
         "allowed": false,
         "reason": "permission revoked",
         "version": 2,
     });
     cache.set(key, &updated_data, 300).await.unwrap();
-
-    // Then: Load and verify updated value
     let loaded: Option<serde_json::Value> = cache.get(key).await.unwrap();
     assert!(loaded.is_some());
 
@@ -363,8 +301,6 @@ async fn scenario_cache_update_and_overwrite() {
     assert_eq!(loaded_data["allowed"], false);
     assert_eq!(loaded_data["reason"], "permission revoked");
     assert_eq!(loaded_data["version"], 2);
-
-    // Cleanup
     cache.delete(key).await.unwrap();
 }
 
@@ -390,8 +326,6 @@ async fn scenario_cache_miss_handling() {
         test_db: 1,
     };
     let manager = RedisConnectionManager::new(config).await;
-
-    // Skip test if Redis is not available
     if manager.is_err() {
         println!("Redis not available, skipping test");
         return;
@@ -401,11 +335,7 @@ async fn scenario_cache_miss_handling() {
     let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
-
-    // When: Try to load non-existent cache key
     let result = cache.get::<serde_json::Value>("perm:nonexistent:key").await;
-
-    // Then: Returns Ok(None)
     assert!(result.is_ok());
     assert!(result.unwrap().is_none());
 }

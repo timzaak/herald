@@ -84,8 +84,7 @@ fn white_label_config_value(overrides: &[(&str, Value)]) -> Value {
     value
 }
 
-/// User Story: US-WL-001 — Realm Admin white-label settings must not be routed to another config type.
-/// Covers: design §5.2 (`ConfigType::WhiteLabel` string mappings)
+/// US-WL-001
 #[test]
 fn white_label_config_type_string_mappings_are_registered() {
     assert_eq!(
@@ -96,8 +95,7 @@ fn white_label_config_type_string_mappings_are_registered() {
     assert_eq!(ConfigType::WhiteLabel.as_ref(), "white_label");
 }
 
-/// User Story: US-WL-001 — Realm Admin opens branding settings before any configuration exists.
-/// Covers: design §4.2.2 (GET management state defaults)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_get_returns_empty_state_when_unconfigured(ctx: &mut TestContext) {
@@ -119,8 +117,7 @@ async fn white_label_get_returns_empty_state_when_unconfigured(ctx: &mut TestCon
     assert!(body["draftUpdatedAt"].is_null());
 }
 
-/// User Story: US-WL-001 — Realm Admin saves an unpublished branding draft.
-/// Covers: design §4.2.2 (PUT draft), §4.5 (`settings.manage`)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_draft_requires_manage_and_does_not_publish(ctx: &mut TestContext) {
@@ -172,8 +169,7 @@ async fn white_label_draft_requires_manage_and_does_not_publish(ctx: &mut TestCo
     );
 }
 
-/// User Story: US-WL-001 — Regular users cannot view Realm Admin white-label state.
-/// Covers: design §4.2.2 (GET management state), §4.5 (`settings.view`)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_get_requires_view_and_forbids_plain_user(ctx: &mut TestContext) {
@@ -187,8 +183,7 @@ async fn white_label_get_requires_view_and_forbids_plain_user(ctx: &mut TestCont
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
 
-/// User Story: US-WL-001 — White-label settings are isolated to the user's own Realm.
-/// Covers: design §4.5 (cross-Realm access forbidden)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_cross_realm_access_is_forbidden(ctx: &mut TestContext) {
@@ -212,8 +207,7 @@ async fn white_label_cross_realm_access_is_forbidden(ctx: &mut TestContext) {
     assert_eq!(put_resp.status(), StatusCode::FORBIDDEN);
 }
 
-/// User Story: US-WL-001 — Realm Admin discards drafts without changing published branding.
-/// Covers: design §4.2.2 (DELETE draft idempotence)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_delete_draft_is_idempotent_and_preserves_published(ctx: &mut TestContext) {
@@ -253,8 +247,7 @@ async fn white_label_delete_draft_is_idempotent_and_preserves_published(ctx: &mu
     assert!(fetch_white_label_config(ctx, "draft").await.is_none());
 }
 
-/// User Story: US-WL-001 — Realm Admin publishes a draft while keeping one-step rollback available.
-/// Covers: design §4.2.2 (POST publish), §5.1 (`settings`/`draft`/`previous_settings`)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_publish_draft_clears_draft_and_preserves_previous(ctx: &mut TestContext) {
@@ -300,8 +293,7 @@ async fn white_label_publish_draft_clears_draft_and_preserves_previous(ctx: &mut
     assert!(fetch_white_label_config(ctx, "draft").await.is_none());
 }
 
-/// User Story: US-WL-001 — Publishing requires an explicit body or an existing draft.
-/// Covers: design §4.2.2 (POST publish bad request)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_publish_without_body_or_draft_returns_bad_request(ctx: &mut TestContext) {
@@ -320,8 +312,7 @@ async fn white_label_publish_without_body_or_draft_returns_bad_request(ctx: &mut
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-/// User Story: US-WL-001 — Realm Admin can restore the previous published white-label settings.
-/// Covers: design §4.2.2 (POST restore), §5.1 (`previous_settings`)
+/// US-WL-001
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_restore_previous_settings_or_returns_bad_request(ctx: &mut TestContext) {
@@ -372,8 +363,7 @@ async fn white_label_restore_previous_settings_or_returns_bad_request(ctx: &mut 
     );
 }
 
-/// User Story: US-WL-004 — Realm Admin cannot save unsafe asset URLs or unsupported background CSS.
-/// Covers: design §4.5 (URL scheme and gradient validation)
+/// US-WL-004
 #[test_context(TestContext)]
 #[tokio::test]
 async fn white_label_rejects_invalid_asset_url_and_gradient(ctx: &mut TestContext) {
@@ -415,16 +405,8 @@ async fn white_label_rejects_invalid_asset_url_and_gradient(ctx: &mut TestContex
     assert_eq!(invalid_gradient_resp.status(), StatusCode::BAD_REQUEST);
 }
 
-/// User Story: US-WL-001 — white-label rows must only flow through the dedicated
-/// draft/publish/restore lifecycle, never the generic configs API.
-/// Covers: ui-custom PRD §6 capability list (no generic delete) and the
-/// reject chain shared by upsert/batch/delete in the configs handler.
-///
-/// WHY: a `settings.manage` caller deleting `settings` (or the
-/// `previous_settings` recovery snapshot) through
-/// `DELETE /api/configs/white_label/{key}` would clear published
-/// branding and break restore without ever passing the dedicated surface's
-/// validation — the same bypass the upsert rejection exists to prevent, so
+/// US-WL-001
+/// white-label rows must only flow through the dedicated draft/publish/restore lifecycle: a settings.manage caller deleting settings/previous_settings via the generic configs API would clear published branding and break restore —
 /// every generic write path (PUT and DELETE alike) must refuse the type.
 #[test_context(TestContext)]
 #[tokio::test]
@@ -467,7 +449,6 @@ async fn white_label_rows_cannot_be_written_or_deleted_via_generic_configs_api(
         );
     }
 
-    // The bypass must not have touched the lifecycle rows.
     assert_eq!(
         serde_json::from_str::<Value>(&fetch_white_label_config(ctx, "settings").await.unwrap())
             .unwrap(),

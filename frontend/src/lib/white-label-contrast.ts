@@ -37,7 +37,6 @@ function parseHexChannels(hexColor: string): { r: number; g: number; b: number }
   let b: number
 
   if (body.length <= 4) {
-    // Expand shorthand by doubling each hex digit (#rgb -> #rrggbb, #rgba -> #rrggbbaa)
     r = parseInt(body[0] + body[0], 16)
     g = parseInt(body[1] + body[1], 16)
     b = parseInt(body[2] + body[2], 16)

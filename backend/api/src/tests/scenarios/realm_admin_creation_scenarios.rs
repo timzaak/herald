@@ -1,18 +1,3 @@
-// =============================================================================
-// Realm Admin Creation - Scenario Tests
-// =============================================================================
-//
-// 测试创建 Realm 时自动创建管理员的端到端场景
-//
-// 测试覆盖:
-// - 完整流程: 创建 Realm 并指定管理员
-// - 错误处理: 密码太短
-//
-// 运行方式:
-// cargo nextest run --package herald-api realm_admin_creation
-//
-// =============================================================================
-
 use crate::tests::helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
@@ -23,50 +8,18 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// ============================================================================
-/// Scenario 1: Create Realm with Admin User (Complete Flow)
-///
-/// **User Story**: Super Admin creates a new Realm with initial admin user
-///
-/// **Given**: Super Admin is logged in
-/// **When**: POST /api/realms with valid realm data and admin_user
-/// **Then**:
-///   - Returns 200 OK
-///   - Realm is created successfully
-///   - Admin user is created
-///   - Admin user is assigned realm-admin role
-///   - Admin can login with provided credentials
-///
-/// **验收标准**:
-/// - Realm 创建成功
-/// - 管理员账号创建成功
-/// - 管理员自动分配 realm-admin 角色
-/// - 管理员可以使用指定邮箱和密码登录
-///
-/// **运行方式**:
-/// ```bash
-/// cargo nextest run test_scenario_create_realm_with_admin_success
-/// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_create_realm_with_admin_success(ctx: &mut TestContext) {
-    // ============================================================================
-    // Setup: Create Super Admin session with Realm Admin role
-    // ============================================================================
     println!("[Setup] 创建 Super Admin 会话");
     let (super_admin_token, super_admin_user_id) =
         create_admin_session_with_user(ctx, "super-admin@test.com", 1800).await;
 
-    // 授予 Realm Admin 角色 (包括 realms.create 权限)
     grant_realm_admin_role(ctx, &super_admin_user_id).await;
     println!("[Setup] ✓ Super Admin 会话创建成功");
 
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
-    // Step 1: Create Realm with Admin User
-    // ============================================================================
     println!("[Step 1] 创建 Realm 并指定管理员");
     let timestamp = chrono::Utc::now().timestamp_millis();
     let new_realm_id = format!("testrealm{}", timestamp % 1000000000);
@@ -103,12 +56,8 @@ async fn test_scenario_create_realm_with_admin_success(ctx: &mut TestContext) {
         new_realm_name, new_realm_id
     );
 
-    // ============================================================================
-    // Step 2: Verify Admin User Created
-    // ============================================================================
     println!("[Step 2] 验证管理员用户已创建");
 
-    // Check admin user exists in database
     let admin_user_id: uuid::Uuid =
         sqlx::query_scalar("SELECT id FROM account WHERE realm_id = $1 AND email = $2")
             .bind(&new_realm_id)
@@ -123,12 +72,8 @@ async fn test_scenario_create_realm_with_admin_success(ctx: &mut TestContext) {
         admin_email, admin_user_id
     );
 
-    // ============================================================================
-    // Step 3: Verify Admin User Assigned realm-admin Role
-    // ============================================================================
     println!("[Step 3] 验证管理员已分配 realm-admin 角色");
 
-    // Get realm-admin role
     let realm_admin_role_id: uuid::Uuid =
         sqlx::query_scalar("SELECT id FROM roles WHERE realm_id = $1 AND name = 'realm-admin'")
             .bind(&new_realm_id)
@@ -136,7 +81,6 @@ async fn test_scenario_create_realm_with_admin_success(ctx: &mut TestContext) {
             .await
             .unwrap();
 
-    // Check user has realm-admin role
     let user_role: Option<uuid::Uuid> = sqlx::query_scalar(
         "SELECT id FROM user_roles
          WHERE user_id = $1 AND role_id = $2 AND realm_id = $3",
@@ -157,9 +101,6 @@ async fn test_scenario_create_realm_with_admin_success(ctx: &mut TestContext) {
         realm_admin_role_id
     );
 
-    // ============================================================================
-    // Step 4: Verify Admin Can Login
-    // ============================================================================
     println!("[Step 4] 验证管理员可以登录");
 
     let login_payload = json!({
@@ -183,9 +124,6 @@ async fn test_scenario_create_realm_with_admin_success(ctx: &mut TestContext) {
 
     println!("[Step 4] ✓ 管理员登录成功");
 
-    // ============================================================================
-    // Cleanup: Delete test realm
-    // ============================================================================
     println!("[Cleanup] 删除测试 Realm");
     sqlx::query("DELETE FROM realm WHERE id = $1")
         .bind(&new_realm_id)

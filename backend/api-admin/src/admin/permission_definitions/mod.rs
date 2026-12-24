@@ -50,8 +50,7 @@ pub(super) struct PermissionDefinitionRow {
     pub(super) action: String,
 }
 
-/// Load a permission definition scoped to the realm; `None` means the id is
-/// unknown in this realm (callers map it to 404).
+/// Load a permission definition scoped to the realm; `None` = unknown here (callers map to 404).
 async fn fetch_permission_definition(
     state: &AppState,
     id: uuid::Uuid,
@@ -70,10 +69,9 @@ async fn fetch_permission_definition(
     })
 }
 
-/// Whether any role still references this permission: via a role_permissions
-/// assignment (admin display) or a role_policies mirror (runtime
-/// authorization — role_policies snapshots resource/action, so both update
-/// renames and deletes must refuse while a mirror exists).
+/// Whether any role still references this permission, via role_permissions or a
+/// role_policies mirror (role_policies snapshots resource/action, so renames and
+/// deletes must refuse while a mirror exists).
 async fn permission_in_use(
     state: &AppState,
     id: uuid::Uuid,
@@ -103,10 +101,8 @@ async fn permission_in_use(
     })
 }
 
-/// Record the permission-definition audit event shared by create / update /
-/// delete (permissions.md [US-AU-005] requires permission-definition changes
-/// to be audited; the shape mirrors role-definitions). Best-effort: an audit
-/// write failure never fails the CRUD operation.
+/// Shared audit event for create/update/delete (permissions.md [US-AU-005]);
+/// best-effort: an audit write failure never fails the CRUD operation.
 async fn record_permission_audit(
     state: &AppState,
     admin: &AdminIdentity,
@@ -141,9 +137,7 @@ async fn record_permission_audit(
     }
 }
 
-/// Record a failed permission-definition write (audit.md requires failed
-/// writes to be audited alongside successes). Best-effort, like the success
-/// paths above.
+/// Failed writes are audited alongside successes (audit.md); best-effort like the success paths.
 async fn record_permission_failure(
     state: &AppState,
     admin: &AdminIdentity,

@@ -1,26 +1,3 @@
-// =============================================================================
-// Login Flow Scenarios Tests
-// =============================================================================
-//
-// 测试完整的登录流程，包括：
-// 1. GET /api/auth/{realmId}/status - 获取当前认证状态
-// 2. GET /api/{realmId}/public-config - 获取公共配置
-// 3. POST /api/auth/{realmId}/login - 执行登录
-//
-// **测试目标**：
-// 1. 验证完整的登录流程
-// 2. 验证 status 端点正确返回认证状态
-// 3. 验证 public-config 端点无需认证即可访问
-// 4. 验证登录成功后 status 端点返回已认证状态
-// 5. 验证用户状态为 Normal（status=1）
-//
-// **运行方式**：
-// ```bash
-// cargo nextest run --workspace login_flow
-// ```
-//
-// =============================================================================
-
 use crate::application::http::public_config::PublicConfigResponse;
 use crate::tests::helpers::test_setup_helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -32,41 +9,12 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-/// ============================================================================
-/// User Story: 完整登录流程
-///
-/// **场景描述**：
-/// 模拟真实的前端登录流程，依次调用 status、public-config 和 login 端点，
-/// 验证完整的登录流程正确工作。
-///
-/// **测试步骤**：
-/// 1. 在 realm1 中创建测试用户（status=1，已激活状态）
-/// 2. 调用 GET /api/auth/{realmId}/status 验证未认证状态
-/// 3. 调用 GET /api/{realmId}/public-config 获取公共配置
-/// 4. 执行登录 POST /api/auth/{realmId}/login
-/// 5. 再次调用 GET /api/auth/{realmId}/status 验证已认证状态
-/// 6. 验证返回的用户信息和权限
-///
-/// **验收标准**：
-/// - Step 2: status 返回 authenticated: false，其他字段为 None
-/// - Step 3: public-config 返回配置信息（无需认证）
-/// - Step 4: 登录成功，返回 200 OK 和 session cookie
-/// - Step 5: status 返回 authenticated: true，包含正确的 user_id 和 permissions
-///
-/// **运行方式**：
-/// ```bash
-/// cargo nextest run test_scenario_complete_login_flow
-/// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
     let realm_id = ctx._realm_id.clone();
 
-    // ============================================================================
-    // Step 1: 在 realm1 中创建测试用户（status=1，已激活状态）
-    // ============================================================================
     println!("[Step 1] 创建测试用户: newuser@cas.com");
     let email = "newuser@cas.com";
     let password = "password123";
@@ -74,9 +22,6 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
     let (user_id, _token) = create_user_and_login(ctx, email, password).await;
     println!("[Step 1] ✓ 用户创建成功: user_id={}", user_id);
 
-    // ============================================================================
-    // Step 2: 调用 GET /api/auth/{realmId}/status 验证未认证状态
-    // ============================================================================
     println!("[Step 2] 检查未认证状态");
     let status_request = Request::builder()
         .uri("/api/auth/status")
@@ -91,9 +36,6 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
         "Bearer-only status must reject a missing Authorization header"
     );
 
-    // ============================================================================
-    // Step 3: 调用 GET /api/public-config/{realmId} 获取公共配置
-    // ============================================================================
     println!("[Step 3] 获取公共配置（无需认证）");
     let app = ctx.create_unified_test_router();
     let public_config_request = Request::builder()
@@ -116,9 +58,6 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
         public_config_json.oauth_providers.len()
     );
 
-    // ============================================================================
-    // Step 4: 执行登录 POST /api/auth/{realmId}/login
-    // ============================================================================
     println!("[Step 4] 执行登录");
     let login_payload = json!({
         "clientId": ctx._client_id,
@@ -148,7 +87,6 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
         "Browser-token login must not set a cookie"
     );
 
-    // Now consume the body
     let login_body = axum::body::to_bytes(login_response.into_body(), usize::MAX)
         .await
         .expect("Failed to read login response body");
@@ -164,9 +102,6 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
 
     println!("[Step 4] ✓ 登录成功: user_id={}, token={}", user_id, token);
 
-    // ============================================================================
-    // Step 5: 再次调用 GET /api/auth/{realmId}/status 验证已认证状态
-    // ============================================================================
     println!("[Step 5] 检查已认证状态");
     let authenticated_status_request = Request::builder()
         .uri("/api/auth/status")
@@ -211,7 +146,6 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
         status_data["userId"], status_data["realmId"]
     );
 
-    // 清理测试数据
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -220,35 +154,11 @@ async fn test_scenario_complete_login_flow(ctx: &mut TestContext) {
 
     println!("\n✅ User Story 完成：完整登录流程测试成功");
 }
-/// ============================================================================
-/// User Story: 使用错误密码登录失败
-///
-/// **场景描述**：
-/// 用户使用错误的密码尝试登录，系统应该拒绝访问。
-///
-/// **测试步骤**：
-/// 1. 创建测试用户
-/// 2. 使用错误的密码登录
-/// 3. 验证返回 401 Unauthorized
-///
-/// **验收标准**：
-/// - 返回 401 Unauthorized
-/// - 不返回 session cookie
-/// - 返回错误信息 "invalid credentials"
-///
-/// **运行方式**：
-/// ```bash
-/// cargo nextest run test_scenario_user_login_wrong_password
-/// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_login_wrong_password(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
-    // Step 1: 创建测试用户
-    // ============================================================================
     println!("[Step 1] 创建测试用户");
     let email = "wrongpassword@cas.com";
     let password = "correctpassword";
@@ -256,9 +166,6 @@ async fn test_scenario_user_login_wrong_password(ctx: &mut TestContext) {
     let _user_id = create_test_user(ctx, email, password).await;
     println!("[Step 1] ✓ 用户创建成功");
 
-    // ============================================================================
-    // Step 2: 使用错误的密码登录
-    // ============================================================================
     println!("[Step 2] 使用错误密码登录");
     let payload = json!({
         "clientId": ctx._client_id,
@@ -277,9 +184,6 @@ async fn test_scenario_user_login_wrong_password(ctx: &mut TestContext) {
 
     let response = app.clone().oneshot(request).await.unwrap();
 
-    // ============================================================================
-    // Step 3: 验证返回 401 Unauthorized
-    // ============================================================================
     println!("[Step 3] 验证返回 401 Unauthorized");
     assert_eq!(
         response.status(),
@@ -292,7 +196,6 @@ async fn test_scenario_user_login_wrong_password(ctx: &mut TestContext) {
         "Failed Bearer login must not set a cookie"
     );
 
-    // 验证错误信息
     let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("Failed to read response body");
@@ -313,7 +216,6 @@ async fn test_scenario_user_login_wrong_password(ctx: &mut TestContext) {
 
     println!("[Step 3] ✓ 返回 401 Unauthorized，错误信息正确");
 
-    // 清理测试数据
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -323,34 +225,11 @@ async fn test_scenario_user_login_wrong_password(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：错误密码登录被正确拒绝");
 }
 
-/// ============================================================================
-/// User Story: 未激活用户登录失败
-///
-/// **场景描述**：
-/// 用户状态为未激活（status != 1）时，登录应该失败。
-///
-/// **测试步骤**：
-/// 1. 创建测试用户（status=0，未激活）
-/// 2. 使用正确的邮箱和密码登录
-/// 3. 验证返回 403 Forbidden
-///
-/// **验收标准**：
-/// - 返回 403 Forbidden
-/// - 返回错误信息 "email not verified or account not active"
-///
-/// **运行方式**：
-/// ```bash
-/// cargo nextest run test_scenario_user_login_inactive_user
-/// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_user_login_inactive_user(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
-    // Step 1: 创建未激活的测试用户（status=0）
-    // ============================================================================
     println!("[Step 1] 创建未激活的测试用户");
     let email = "inactive@cas.com";
     let password = "password123";
@@ -371,7 +250,6 @@ async fn test_scenario_user_login_inactive_user(ctx: &mut TestContext) {
     .await
     .expect("Failed to create test user");
 
-    // 验证用户状态为 0（未激活）
     let status: i16 = sqlx::query_scalar("SELECT status FROM account WHERE email = $1")
         .bind(email)
         .fetch_one(&ctx._app_state.pool)
@@ -381,9 +259,6 @@ async fn test_scenario_user_login_inactive_user(ctx: &mut TestContext) {
     assert_eq!(status, 0, "User status should be 0 (inactive)");
     println!("[Step 1] ✓ 未激活用户创建成功: status={}", status);
 
-    // ============================================================================
-    // Step 2: 使用正确的邮箱和密码登录
-    // ============================================================================
     println!("[Step 2] 使用正确的邮箱和密码登录");
     let payload = json!({
         "clientId": ctx._client_id,
@@ -402,9 +277,6 @@ async fn test_scenario_user_login_inactive_user(ctx: &mut TestContext) {
 
     let response = app.clone().oneshot(request).await.unwrap();
 
-    // ============================================================================
-    // Step 3: 验证返回 403 Forbidden
-    // ============================================================================
     println!("[Step 3] 验证返回 403 Forbidden");
     assert_eq!(
         response.status(),
@@ -412,7 +284,6 @@ async fn test_scenario_user_login_inactive_user(ctx: &mut TestContext) {
         "Should return 403 Forbidden for inactive user"
     );
 
-    // 验证错误信息
     let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("Failed to read response body");
@@ -433,7 +304,6 @@ async fn test_scenario_user_login_inactive_user(ctx: &mut TestContext) {
 
     println!("[Step 3] ✓ 返回 403 Forbidden，错误信息正确");
 
-    // 清理测试数据
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)

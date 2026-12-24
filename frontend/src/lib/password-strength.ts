@@ -27,11 +27,9 @@ export interface PasswordConfig {
 }
 
 /**
- * Default password rules the strength meter advertises. Shared by the signup
- * and register forms so they stay in sync. The backend does not yet expose a
- * per-realm password policy (its public-config endpoint returns only
- * registration-enabled / email-verification flags), so this is the single
- * source of truth for now.
+ * Default rules the strength meter advertises; shared by signup + register
+ * forms so they stay in sync. The backend has no per-realm password policy
+ * yet, so this is the single source of truth for now.
  */
 export const DEFAULT_PASSWORD_CONFIG: PasswordConfig = {
   minLength: 8,

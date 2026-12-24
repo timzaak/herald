@@ -1,8 +1,4 @@
-//! Webhook Service
-//!
-//! Provides high-level webhook processing logic with idempotency handling
-//! and transaction management. This service encapsulates the common pattern
-//! of processing webhooks with automatic duplicate detection and error handling.
+//! High-level webhook processing: duplicate detection, processing lease, transaction management.
 
 use serde_json::Value;
 use std::sync::Arc;
@@ -11,38 +7,22 @@ use uuid::Uuid;
 use crate::domain::common::entities::app_errors::CoreError;
 use crate::infrastructure::webhook::{IdempotencyResult, WebhookEventRepository};
 
-/// Webhook processing context
-///
-/// Contains all information needed to process a webhook event.
 #[derive(Debug, Clone)]
 pub struct WebhookContext {
-    /// Realm ID for the webhook
     pub realm_id: String,
-    /// External event ID from payment provider
     pub external_event_id: String,
-    /// Payment provider (e.g., "stripe", "creem")
     pub payment_provider: String,
-    /// Event type (e.g., "subscription_contracts/create")
     pub event_type: String,
-    /// Event payload as JSON
     pub payload: Value,
 }
 
-/// Result of webhook processing
 #[derive(Debug)]
 pub enum WebhookProcessResult {
-    /// Event was processed successfully
     Processed { event_id: Uuid },
-    /// Event was already processed, skipped (idempotent)
     Skipped { event_id: Uuid },
-    /// Event is currently being processed by another request
     InProgress { event_id: Uuid },
 }
 
-/// Webhook Service
-///
-/// High-level service for processing webhooks with built-in idempotency
-/// and transaction management.
 pub struct WebhookService {
     event_repository: Arc<WebhookEventRepository>,
 }
@@ -52,26 +32,8 @@ impl WebhookService {
         Self { event_repository }
     }
 
-    /// Process a webhook event with idempotency handling
-    ///
-    /// This method:
-    /// 1. Creates a payment event record (or finds existing one)
-    /// 2. Checks if the event has already been processed
-    /// 3. If claimable, acquires a short processing lease
-    /// 4. Executes the provided handler function outside the transaction
-    /// 5. Marks the event as processed or releases the lease on failure
-    ///
-    /// # Arguments
-    /// * `context` - The webhook context containing event information
-    /// * `handler` - The business logic to execute for new events
-    ///
-    /// # Returns
-    /// * `WebhookProcessResult::Processed` if the event was claimed and processed
-    /// * `WebhookProcessResult::Skipped` if the event was already processed
-    /// * `WebhookProcessResult::InProgress` if another request already claimed the event
-    ///
-    /// # Errors
-    /// Returns an error if database operations fail or the handler fails.
+    /// Creates or claims the event atomically; the handler runs OUTSIDE the transaction after the
+    /// claim commits, then the event is marked processed (or the claim released on failure).
     pub async fn process_webhook_with_idempotency<F, Fut>(
         &self,
         context: WebhookContext,
@@ -81,10 +43,8 @@ impl WebhookService {
         F: Fn(&WebhookContext) -> Fut + Send + Sync,
         Fut: std::future::Future<Output = Result<(), CoreError>> + Send,
     {
-        // Begin transaction
         let mut tx = self.event_repository.begin_transaction().await?;
 
-        // Create event and check idempotency
         let idempotency_result = self
             .event_repository
             .create_event_with_idempotency_check(
@@ -133,18 +93,7 @@ impl WebhookService {
         }
     }
 
-    /// Check if an event has been processed
-    ///
-    /// This is a convenience method for checking event processing status
-    /// without starting a transaction.
-    ///
-    /// # Arguments
-    /// * `external_event_id` - The external event ID from payment provider
-    /// * `payment_provider` - The payment provider (e.g., "stripe", "creem")
-    ///
-    /// # Returns
-    /// * `true` if the event has been processed
-    /// * `false` if the event has not been processed or does not exist
+    /// False when the event has not been processed or does not exist.
     pub async fn is_event_processed(
         &self,
         external_event_id: &str,

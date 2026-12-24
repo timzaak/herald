@@ -1,10 +1,3 @@
-// API Key Authentication Middleware for Client API
-//
-// This middleware extracts the X-API-Key header and delegates validation
-// (cache → DB → status → Client App cascade → usage stats) to the shared
-// `validate_api_key` orchestration in api-base; on success it injects
-// `Identity::ThirdParty` into the request.
-
 use axum::{
     extract::{Request, State},
     http::StatusCode,

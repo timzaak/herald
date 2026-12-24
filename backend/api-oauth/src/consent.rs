@@ -1,31 +1,12 @@
-//! OAuth consent endpoints for third-party Authorization Code + PKCE flows.
-//!
-//! `/authorize` redirects authenticated and anonymous browsers alike to the
-//! SPA consent route — the navigation itself carries no Herald credential
-//! (sessions are Bearer tokens held by the SPA, not cookies), so the SPA is
-//! the only place that can see whether a session exists. These two endpoints
-//! are the SPA's backend half:
-//!
-//! * `GET /consent` probes a pending authorize transaction without consuming
-//!   it: does this user still need to consent, and which client is asking?
-//! * `POST /consent` is the user's decision. Approve mints the authorization
-//!   code (same state-validation and code-record semantics as the login
-//!   entrances); deny redirects back with the RFC 6749 §4.1.2.1
-//!   `error=access_denied` propagation. The decision consumes the one-time
-//!   state either way.
-//!
-//! Grants are remembered at the `/token` exchange (see `token.rs`), the single
-//! choke point every entrance's codes pass through, so a completed
-//! authorization — via password login, a second factor, a social entrance, or
-//! this consent page — makes the next authorize silent.
+//! SPA consent backend half: the /authorize redirect carries no Herald credential (Bearer sessions
+//! live in the SPA). `GET /consent` probes a pending transaction without consuming it; `POST /consent`
+//! records the decision (approve mints the code, deny propagates `error=access_denied`), consuming
+//! the one-time state either way. Grants are remembered at /token, so a completed authorization
+//! makes the next authorize silent.
 
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
 use axum::{
@@ -60,16 +41,12 @@ pub struct ConsentProbeQueryParams {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConsentProbeResponse {
-    /// True when the user must see the consent UI before a code is minted:
-    /// no remembered grant for this client (and not a first-party client,
-    /// which the login itself authorizes). External-resource flows compare
-    /// the requested scope set against the remembered per-(client, resource)
-    /// grant; a larger ask re-asks.
+    /// True when the user must see the consent UI: no remembered grant (and not first-party).
+    /// External-resource flows compare the requested scope set against the remembered grant — a larger ask re-asks.
     pub consent_required: bool,
     pub client_app_name: String,
     pub client_app_icon_url: Option<String>,
-    /// How the client asserted its identity: `registered` (a client_app
-    /// row) or `cimd` (self-asserted https metadata document).
+    /// How the client asserted its identity: `registered` (a client_app row) or `cimd` (self-asserted https metadata document).
     #[serde(rename = "clientKind")]
     pub client_kind: String,
     /// RFC 8707 target of the pending flow; `null` for browser flows.
@@ -78,9 +55,7 @@ pub struct ConsentProbeResponse {
     /// Normalized scope set the flow asks for; `null` for browser flows.
     #[serde(rename = "requestedScopes")]
     pub requested_scopes: Option<Vec<String>>,
-    /// Remembered grant scopes for this (client, resource); `null` when
-    /// nothing is remembered yet (or for flows whose memory is the
-    /// registered-client boolean).
+    /// Remembered grant scopes; `null` when nothing is remembered yet (or for boolean-memory flows).
     #[serde(rename = "grantedScopes")]
     pub granted_scopes: Option<Vec<String>>,
 }
@@ -95,18 +70,15 @@ pub struct ConsentDecisionRequest {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConsentDecisionResponse {
-    /// "authorized" (code issued, `redirect_to` carries it), "denied"
-    /// (`redirect_to` carries `error=access_denied`), or "consent_required"
-    /// (the legal consent gate blocked the approval; record consent for the
-    /// listed agreements and re-submit — the state was NOT consumed).
+    /// "authorized" (code issued), "denied" (`error=access_denied`), or "consent_required"
+    /// (legal gate blocked; the state was NOT consumed — record consent and re-submit).
     pub status: String,
     pub redirect_to: Option<String>,
     pub agreements: Option<Vec<LegalAgreementSummary>>,
 }
 
-/// Remember that `user_id` authorized `client_app_id`, best-effort: the grant
-/// only decides whether the NEXT authorize shows the consent page, so a failed
-/// write degrades to one extra confirmation, never to a skipped one.
+/// Best-effort: the grant only decides whether the NEXT authorize shows the consent page, so a
+/// failed write degrades to one extra confirmation, never to a skipped one.
 pub async fn record_user_client_grant(
     state: &AppState,
     realm_id: &str,
@@ -158,9 +130,8 @@ fn parse_identity_user(identity: &Identity) -> Result<Uuid, ApiError> {
         .map_err(|_| ApiError::unauthorized("Invalid session identity".to_string()))
 }
 
-/// Realm guard + per-user rate limit + identity parse shared by the probe
-/// and decision handlers; both draw on the same `rl:oauth-consent:user:{}`
-/// bucket, so the two entrances share one 20-per-5-min budget per user.
+/// Realm guard + per-user rate limit + identity parse; both entrances share one
+/// 20-per-5-min `rl:oauth-consent:user:{}` bucket.
 async fn consent_prelude(
     state: &AppState,
     identity: &Identity,
@@ -212,10 +183,8 @@ pub async fn oauth_consent_probe(
 ) -> Result<Json<ConsentProbeResponse>, ApiError> {
     let user_id = consent_prelude(&state, &identity, &realm_id).await?;
 
-    // The state lookup (Redis) and the client lookup (DB) are independent —
-    // /authorize wrote the state only after validating the client — so fetch
-    // them concurrently instead of paying two serial round-trips on the path
-    // between the authorize redirect and the consent UI.
+    // State (Redis) and client (DB) lookups are independent — /authorize validated the client
+    // before writing the state — so fetch concurrently instead of two serial round-trips.
     let (state_result, client_result) = tokio::join!(
         herald_api_auth::oauth_oidc::load_and_match_state(
             &state.cache,
@@ -226,8 +195,7 @@ pub async fn oauth_consent_probe(
             false,
         ),
         async {
-            // CIMD clients have no client_app row: their identity resolves
-            // through the (usually cache-warm) metadata document instead.
+            // CIMD clients have no client_app row; identity resolves through the (usually cache-warm) metadata document.
             if herald_core::domain::client::is_cimd_client_id(&params.oauth_client_id) {
                 return Ok(None);
             }
@@ -251,9 +219,8 @@ pub async fn oauth_consent_probe(
                 })
         }
     );
-    // join! (not try_join!) so both I/Os overlap yet the error precedence
-    // stays the serial contract's: an unknown or consumed state must always
-    // read as the restartable 400, never race the client lookup's 404.
+    // join! (not try_join!) so both I/Os overlap yet error precedence stays the serial contract's:
+    // an unknown/consumed state must always read as the restartable 400, never race the client 404.
     let state_data = state_result?;
     let client_app = client_result?;
     if let Some(client_app) = &client_app
@@ -262,17 +229,15 @@ pub async fn oauth_consent_probe(
         return Err(ApiError::forbidden("Client app is disabled".to_string()));
     }
 
-    // The flow's resource/scope dimensions (absent for browser flows).
     let stored_resource = state_data["resource"].as_str().map(str::to_string);
     let stored_scope = state_data["scope"].as_str().map(str::to_string);
     let requested_scopes = stored_scope
         .as_ref()
         .map(|scope| crate::mcp_metadata::normalized_scope_tokens(scope));
 
-    // Consent memory and the silence decision. Registered clients keep the
-    // boolean `user_client_grant` for browser and own-canonical flows; every
-    // external-resource dimension — including CIMD's own-canonical grants —
-    // lives in the external grant table.
+    // Consent memory: registered clients keep the boolean `user_client_grant` for browser and
+    // own-canonical flows; every external-resource dimension — including CIMD's own-canonical
+    // grants — lives in the external grant table.
     let is_cimd_client = herald_core::domain::client::is_cimd_client_id(&params.oauth_client_id);
     let (client_kind, client_name, icon_url, has_grant, granted_scopes) = if is_cimd_client {
         let resolved =
@@ -301,8 +266,7 @@ pub async fn oauth_consent_probe(
         )
     } else {
         let client_app = client_app.as_ref().expect("registered client resolved");
-        // The canonical URI matters only for resource-bound flows — browser
-        // flows skip the origin lookup entirely.
+        // The canonical URI matters only for resource-bound flows; browser flows skip the origin lookup.
         let own_canonical = if stored_resource.is_some() {
             Some(own_canonical_uri(&state, &realm_id).await?)
         } else {
@@ -317,27 +281,22 @@ pub async fn oauth_consent_probe(
             own_canonical.as_deref(),
         )
         .await?;
-        // First-party clients are Herald's own browser UIs — logging in IS
-        // the authorization, so they never see the consent UI.
+        // First-party clients are Herald's own browser UIs — logging in IS the authorization.
         let boolean_grant = !client_app.is_first_party
             && user_has_client_grant(&state, user_id, client_app.id).await?;
-        // An external resource's memory is exclusively the per-(client,
-        // resource) grant: a first authorization on a new external resource
-        // must re-confirm even when a boolean browser-flow grant exists —
-        // that approval never transfers across resources (PRD §4.1,
-        // US-MSA-003 scenario 3).
+        // An external resource's memory is exclusively the per-(client, resource) grant: a first
+        // authorization on a new resource must re-confirm even when a boolean grant exists —
+        // approval never transfers across resources (PRD §4.1, US-MSA-003 scenario 3).
         let external_flow_without_memory = stored_resource.is_some()
             && stored_resource.as_deref() != own_canonical.as_deref()
             && remembered.is_none();
         let silent = match (&stored_resource, &remembered, &requested_scopes) {
-            // External-resource flow: the remembered per-(client, resource)
-            // scope set must cover everything the flow asks for.
+            // External-resource flow: the remembered scope set must cover everything asked for.
             (Some(_), Some(granted), Some(requested)) => {
                 requested.iter().all(|token| granted.contains(token))
             }
             _ if external_flow_without_memory => false,
-            // Browser and own-canonical flows: the boolean grant memory
-            // governs.
+            // Browser and own-canonical flows: the boolean grant memory governs.
             _ => boolean_grant,
         };
         (
@@ -360,8 +319,7 @@ pub async fn oauth_consent_probe(
     }))
 }
 
-/// The realm's canonical MCP resource URI (origin-dependent), needed only
-/// to tell own-canonical from external resources.
+/// The realm's canonical MCP resource URI, needed only to tell own-canonical from external resources.
 async fn own_canonical_uri(state: &AppState, realm_id: &str) -> Result<String, ApiError> {
     let origin = crate::oidc_discovery::build_realm_oauth_origin(state, realm_id).await?;
     Ok(crate::mcp_metadata::build_mcp_resource_uri(
@@ -369,9 +327,8 @@ async fn own_canonical_uri(state: &AppState, realm_id: &str) -> Result<String, A
     ))
 }
 
-/// The remembered per-(client, resource) grant, shared by the CIMD and
-/// registered probe arms. `exclude` is the own canonical URI: registered
-/// own-canonical grants keep the boolean memory; CIMD always reads.
+/// The remembered per-(client, resource) grant, shared by the CIMD and registered probe arms.
+/// `exclude` is the own canonical URI: registered own-canonical grants keep the boolean memory.
 async fn external_grant_memory(
     state: &AppState,
     realm_id: &str,
@@ -420,9 +377,8 @@ pub async fn oauth_consent_decision(
 ) -> Result<Json<ConsentDecisionResponse>, ApiError> {
     let user_id = consent_prelude(&state, &identity, &realm_id).await?;
 
-    // The legal consent gate runs BEFORE the state is consumed: a blocked
-    // approval must be retryable after the user records consent, mirroring
-    // device_confirm's "stays verified" contract.
+    // The legal consent gate runs BEFORE the state is consumed: a blocked approval must be
+    // retryable after the user records consent (mirrors device_confirm's "stays verified" contract).
     if payload.approved {
         let user = state
             .user_repository
@@ -456,9 +412,7 @@ pub async fn oauth_consent_decision(
     )
     .await?;
 
-    // The authorize endpoint checked the client when the flow started; the
-    // pending state can outlive a disable, so re-check at completion before
-    // any code is minted (same guard as the login entrances).
+    // Pending state can outlive a client disable; re-check before minting any code (same guard as the login entrances).
     herald_api_auth::oauth_oidc::ensure_mcp_client_still_enabled(
         &state,
         &realm_id,
@@ -466,10 +420,8 @@ pub async fn oauth_consent_decision(
     )
     .await?;
 
-    // Mirror guard for resource flows: the whitelist entry the flow binds
-    // to must still be enabled at completion (US-MSA-002 — disabling an
-    // entry cuts off in-flight authorizations too). The own-canonical
-    // resource has no entry to guard.
+    // Mirror guard: the whitelist entry the flow binds to must still be enabled at completion
+    // (US-MSA-002 — disabling cuts off in-flight authorizations too). Own-canonical has no entry.
     if let Some(resource) = state_data["resource"].as_str() {
         let canonical = own_canonical_uri(&state, &realm_id).await?;
         if resource != canonical {
@@ -513,8 +465,6 @@ pub async fn oauth_consent_decision(
         }));
     }
 
-    // Mint the authorization code with the exact semantics of the login
-    // entrances' completion block.
     let auth_code = format!("ac_{}", Uuid::now_v7());
     let code_challenge = state_data["code_challenge"]
         .as_str()

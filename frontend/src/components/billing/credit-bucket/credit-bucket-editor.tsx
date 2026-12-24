@@ -34,12 +34,7 @@ import { m } from '@/paraglide/messages'
 import { CreditBucketCoverageMultiselect } from './credit-bucket-coverage-multiselect'
 import { CreateClientAppDialog } from './create-client-app-dialog'
 
-/**
- * Realm-infrastructure clients seeded at realm creation. Coverage must only
- * reference self-created apps, so these are excluded from the selectable
- * options (apps already covering a bucket stay listed so existing selections
- * remain visible and removable).
- */
+// Realm-infrastructure clients seeded at realm creation: coverage must only reference self-created apps.
 const BUILT_IN_CLIENT_IDS = new Set([
   ADMIN_WEB_CONSOLE_CLIENT_ID,
   USER_ACCOUNT_CENTER_CLIENT_ID,
@@ -48,24 +43,13 @@ const BUILT_IN_CLIENT_IDS = new Set([
 
 interface CreditBucketEditorProps {
   realmId: string
-  /** Detail payload when editing; null when creating. */
   bucket: BucketDetailResponse | null
-  /** Keyed on the bucket id (or 'new'); change to reset the form. */
+  /** Bucket id (or 'new'); change resets the form. */
   formKey: string
   onSaved: () => void
 }
 
-/**
- * Right-column editor of the Bucket directory Master-Detail.
- *
- * Two modes share this component:
- * - create (`bucket === null`) → `useCreateCreditBucket`, bucketKey editable
- * - update (`bucket !== null`) → `useUpdateCreditBucket(realmId, bucket.id)`,
- *   bucketKey read-only (immutable identity)
- *
- * Registration and subscription grants are configured by distribution rules,
- * so this editor only owns bucket identity, display, and client-app coverage.
- */
+/** Editor owns bucket identity/display/coverage only; grants are configured by distribution rules. */
 export function CreditBucketEditor({ realmId, bucket, formKey, onSaved }: CreditBucketEditorProps) {
   const isCreate = bucket === null
   const bucketId = bucket?.id ?? ''
@@ -73,9 +57,7 @@ export function CreditBucketEditor({ realmId, bucket, formKey, onSaved }: Credit
   const createMutation = useCreateCreditBucket(realmId)
   const updateMutation = useUpdateCreditBucket(realmId, bucketId)
 
-  // Coverage-set option source. Built-in clients are filtered out; ids the
-  // bucket already covers stay selectable so legacy selections (made before
-  // the filter existed) can still be seen and removed.
+  // Covered ids stay selectable so legacy selections remain visible/removable.
   const { data: clientAppsData, isLoading: clientAppsLoading } = useQuery({
     ...clientAppsQueryOptions(realmId, { pageSize: 100 }),
   })
@@ -130,16 +112,8 @@ export function CreditBucketEditor({ realmId, bucket, formKey, onSaved }: Credit
     },
   })
 
-  // Reset update form whenever the selected bucket changes.
-  // `keepDefaultValues: true` is load-bearing: without it, `reset` overwrites
-  // `form.options.defaultValues` with the bucket values, and because
-  // `updateDefaults` below is a fresh object each render, the next render's
-  // `formApi.update(opts)` deep-compares the (empty) incoming `defaultValues`
-  // against the (populated) stored one, sees a mismatch, and — while the form
-  // is still untouched — wipes `state.values` back to the empty defaults,
-  // discarding the bucket data the moment any interaction triggers a re-render.
-  // Keeping the defaultValues slot stable lets the effect be the sole owner of
-  // `state.values`.
+  // keepDefaultValues is load-bearing: without it the fresh-per-render updateDefaults
+  // makes formApi.update wipe state.values back to empty on the next interaction.
   useEffect(() => {
     if (!bucket) return
     updateForm.reset(
@@ -209,7 +183,6 @@ export function CreditBucketEditor({ realmId, bucket, formKey, onSaved }: Credit
           }}
           className="space-y-4"
         >
-          {/* bucketKey is immutable on update — read-only display */}
           <div className="space-y-2">
             <Label htmlFor="bucket-key-readonly">{m['credit_buckets.field_bucket_key']()}</Label>
             <Input
@@ -253,7 +226,6 @@ export function CreditBucketEditor({ realmId, bucket, formKey, onSaved }: Credit
   )
 }
 
-/** Shared body (everything below the bucketKey/name identity row). */
 function BucketFieldsBody({
   form,
   realmId,

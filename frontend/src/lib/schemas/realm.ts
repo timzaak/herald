@@ -44,6 +44,5 @@ export const updateRealmSchema = z.object({
   description: z.string().optional(),
 })
 
-// 类型导出
 export type CreateRealmFormData = z.infer<typeof createRealmSchema>
 export type UpdateRealmFormData = z.infer<typeof updateRealmSchema>

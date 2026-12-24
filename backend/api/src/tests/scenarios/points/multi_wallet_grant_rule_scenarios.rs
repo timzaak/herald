@@ -1,9 +1,5 @@
-//! Multi-wallet distribution-rule scenario tests.
-//!
-//! These scenarios exercise the persisted rule/event model through the real
-//! PostgreSQL repository. HTTP-owned configuration tests live beside their
-//! resource modules; lifecycle entry points reuse the helpers below so every
-//! scenario observes the same event, ledger, entitlement, and replay facts.
+//! Multi-wallet distribution-rule scenario tests: the persisted rule/event model through the real PostgreSQL repository.
+//! HTTP-owned config tests live beside their resource modules; lifecycle entry points reuse the helpers below.
 
 use crate::tests::schema_test_context::SchemaTestContext;
 use chrono::Utc;
@@ -691,12 +687,8 @@ fn test_multi_wallet_grant_rule_openapi_removes_singular_contract_fields() {
     );
 }
 
-// PRD multi-wallet-grant-rules §4.5/§5.2: a disabled rule must not execute for
-// subsequent business events — and every scheduled free-periodic period IS a
-// subsequent event. Disabling the rule through the admin registration-rules
-// upsert must therefore deactivate the rule's bound schedules, or the
-// scheduler (and the read-path realization backstop) keeps granting periods
-// from a rule the admin believes is stopped.
+// PRD §4.5/§5.2: a disabled rule must not execute for subsequent business events — every scheduled free-periodic period IS a subsequent event;
+// disabling via the admin upsert must deactivate bound schedules, else the scheduler/read-path backstop keeps granting from a rule the admin believes is stopped.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_multi_wallet_disabling_rule_deactivates_bound_free_periodic_schedules(
@@ -716,7 +708,6 @@ async fn test_multi_wallet_disabling_rule_deactivates_bound_free_periodic_schedu
     let realm_id = ctx._realm_id.clone();
     let user_id = seed_account(ctx).await;
 
-    // A due monthly free-periodic schedule bound to its (enabled) rule.
     let schedule_id = create_free_grant_schedule(
         ctx,
         user_id,
@@ -739,7 +730,6 @@ async fn test_multi_wallet_disabling_rule_deactivates_bound_free_periodic_schedu
     .await
     .expect("schedule must resolve to its bound rule");
 
-    // Admin disables the rule through the real registration-rules upsert.
     let token = setup_billing_admin_session(ctx, "multi-wallet-disable-rule@example.com").await;
     let app = ctx.create_unified_test_router();
     let body = serde_json::json!({"rules": [{
@@ -772,8 +762,6 @@ async fn test_multi_wallet_disabling_rule_deactivates_bound_free_periodic_schedu
     );
     let _ = to_bytes(response.into_body(), usize::MAX).await.unwrap();
 
-    // The bound schedule is deactivated in the same transaction: the scheduler
-    // never fetches it again and the read-path realization skips it too.
     let schedule_active: bool =
         sqlx::query_scalar("SELECT active FROM points_grant_schedules WHERE id = $1")
             .bind(schedule_id)
@@ -785,8 +773,6 @@ async fn test_multi_wallet_disabling_rule_deactivates_bound_free_periodic_schedu
         "disabling the rule must deactivate its bound free-periodic schedule"
     );
 
-    // End-to-end proof: the due period stays unrealized through the read-path
-    // backstop (get_balance triggers inline realization for active schedules).
     let identity = create_test_third_party_identity(&realm_id);
     let balance = ctx
         .app_state

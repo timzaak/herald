@@ -16,13 +16,7 @@ export function splitPermissionName(name: string): { resource: string; action: s
   }
 }
 
-/**
- * 通过侧边栏导航到 Authorization → Roles & Permissions，并确保给定 tab 激活。
- *
- * 先等待 /api/user/roles 完成（侧边栏子菜单依赖权限加载后才显示），
- * 必要时展开 Authorization 菜单，点击 Roles & Permissions，再在 tab 未选中时
- * 点击激活。页面自身的就绪断言由各页面对象的 waitForReady 处理。
- */
+// 侧边栏子菜单依赖 /api/user/roles 加载后才显示，故先等待该请求完成；页面就绪断言由各页面对象的 waitForReady 处理。
 export async function openAccessControlTab(
   base: BasePage,
   logger: UnifiedLogger | undefined,

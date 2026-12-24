@@ -6,9 +6,6 @@
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
 
-// Herald API Admin Module
-// Admin handlers, role definitions, permission management
-
 pub mod admin;
 pub mod api_keys;
 pub mod audit;

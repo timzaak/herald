@@ -1,16 +1,8 @@
 /**
- * Transport layer (DEC-js-sdk-007): wraps a generated fetch client
- * instance with the Bearer access/refresh token model.
- *
- *   - request interceptor: inject `Authorization: Bearer {accessToken}` from
- *     the in-memory holder (skips the refresh endpoint);
- *   - response interceptor: on a single 401, run a single-flight refresh, swap
- *     the rotated tokens, and replay the original request exactly once
- *     (loop-guarded with `X-Herald-Refresh-Retried`).
- *
- * Each `createHeraldClient` gets its own generated client instance, so multiple
- * clients (and tests) are fully isolated. This is a direct port of the Herald
- * own-frontend wiring (`frontend/src/lib/api-client.ts`), store coupling removed.
+ * Transport layer (DEC-js-sdk-007): wraps a generated fetch client with the
+ * Bearer access/refresh token model — request interceptor injects the Bearer
+ * token; response interceptor runs a single-flight refresh on a single 401 and
+ * replays the request exactly once (loop-guarded with `X-Herald-Refresh-Retried`).
  */
 
 import { createClient } from './generated/client/client.gen'
@@ -37,10 +29,8 @@ export interface Transport {
   /** The per-instance generated client; pass to generated ops as `{ client }`. */
   readonly client: Client
   /**
-   * Single-flight refresh core shared by the 401 interceptor and the public
-   * `auth.refresh()` bridge: resolves the rotated token set, or `null` when no
-   * refresh token is stored or the refresh failed (both emit
-   * `session-expired`).
+   * Single-flight refresh core shared by the 401 interceptor and `auth.refresh()`:
+   * resolves the rotated token set, or `null` when refresh failed (emits `session-expired`).
    */
   readonly refreshTokens: () => Promise<BrowserTokenResponse | null>
 }
@@ -51,19 +41,9 @@ type RefreshSlot = { __heraldRefresh?: Promise<BrowserTokenResponse | null> | nu
 /** Cross-tab lock key prefix: keyed on the shared storage slot. */
 const REFRESH_LOCK_PREFIX = 'herald-refresh:'
 
-/**
- * Run `attempt` under the cross-tab refresh lock for the shared storage slot.
- *
- * Two tabs sharing one storage slot each hold the same rotating
- * refresh token; unsynchronized concurrent refreshes make the second request
- * reuse-detection bait — the backend revokes the whole token family and both
- * tabs are logged out. `navigator.locks` serializes the HTTP refresh across
- * tabs AND the inner re-read: a tab that waited out another tab's rotation
- * refreshes with the *current* stored token (a fresh, unconsumed generation)
- * instead of replaying the one it read before waiting. Environments without
- * `navigator.locks` (old browsers, jsdom) run unlocked — per-instance
- * single-flight still applies.
- */
+// Cross-tab refresh lock: tabs sharing one storage slot hold the same rotating
+// refresh token; unsynchronized refreshes are reuse-detection bait (backend
+// revokes the whole token family).
 async function withCrossTabRefreshLock(
   deps: TransportDeps,
   attempt: () => Promise<BrowserTokenResponse | null>,
@@ -76,21 +56,13 @@ async function withCrossTabRefreshLock(
 }
 
 /**
- * Run the refresh exactly once for a batch of concurrent callers sharing this
- * client instance.
- *
- * - No stored refresh token ⇒ resolves `null` WITHOUT an HTTP call, after
- *   emitting `session-expired`: the caller was never (or no longer) in a
- *   restorable session, so the 401 just propagates.
- * - Refresh attempt fails (reuse / expired / family revoked) ⇒ clears the
- *   session and emits `session-expired`, then resolves `null`.
- * - Success ⇒ stores the rotated access + refresh tokens, resolves the set.
+ * Refresh exactly once for concurrent callers sharing this client instance.
+ * No stored token ⇒ `null` without an HTTP call (emits `session-expired`);
+ * failure ⇒ clears session + emits, then `null`; success ⇒ rotated token set.
  */
 function refreshTokens(client: Client, deps: TransportDeps): Promise<BrowserTokenResponse | null> {
   const rt = deps.storage.getRefreshToken()
   if (!rt) {
-    // No stored refresh token → the session cannot be restored. Signal expiry
-    // and let the 401 propagate.
     deps.session.emit({ type: 'session-expired', reason: 'refresh-failed' })
     return Promise.resolve(null)
   }
@@ -101,10 +73,8 @@ function refreshTokens(client: Client, deps: TransportDeps): Promise<BrowserToke
   const promise = (async () => {
     try {
       return await withCrossTabRefreshLock(deps, async () => {
-        // Re-read inside the lock: a tab that waited out another
-        // tab's refresh must rotate the CURRENT stored token, not the one it
-        // read before waiting — replaying the pre-wait token would be exactly
-        // the reuse the backend revokes families for.
+        // Re-read inside the lock: rotate the CURRENT stored token — replaying
+        // the pre-wait read is exactly the reuse the backend revokes families for.
         const current = deps.storage.getRefreshToken()
         if (!current) {
           deps.session.emit({ type: 'session-expired', reason: 'refresh-failed' })
@@ -133,11 +103,9 @@ function refreshTokens(client: Client, deps: TransportDeps): Promise<BrowserToke
 }
 
 /**
- * Replay the original request after a successful refresh. The generated client
- * rebuilds a fresh `Request` from the options, so we re-issue through the
- * instance client's `request` (which re-applies the now-updated Authorization).
- * We cannot return `result.response` directly: the outer pipeline would read its
- * body a second time, so we reconstruct a fresh `Response` from the parsed payload.
+ * Replay the original request after a successful refresh. We cannot return
+ * `result.response` directly (the outer pipeline would read its body a second
+ * time), so reconstruct a fresh `Response` from the parsed payload.
  */
 async function replayRequest(client: Client, options: Record<string, unknown>): Promise<Response> {
   const result = (await client.request(options as never)) as {
@@ -154,14 +122,10 @@ async function replayRequest(client: Client, options: Record<string, unknown>): 
   return new Response(body, { status: result.response.status, headers })
 }
 
-/**
- * Create a per-instance generated client configured with `baseUrl` and the
- * Bearer + silent-refresh interceptors.
- */
+/** Create a per-instance generated client with the Bearer + silent-refresh interceptors. */
 export function createTransport(deps: TransportDeps): Transport {
   const client = createClient({ baseUrl: deps.baseUrl })
 
-  // Request interceptor: inject Authorization: Bearer
   client.interceptors.request.use((request: Request, options: ResolvedRequestOptions) => {
     // The refresh endpoint authenticates with the refresh token in the body.
     if (options.url === REFRESH_PATH) {
@@ -178,13 +142,11 @@ export function createTransport(deps: TransportDeps): Transport {
     return new Request(request, { headers })
   })
 
-  // Response interceptor: single 401 → refresh → retry once
   client.interceptors.response.use(
     async (response: Response, request: Request, options: ResolvedRequestOptions) => {
       if (response.status !== 401) {
         return response
       }
-      // Never auto-refresh the refresh endpoint, and never retry a request twice.
       if (options.url === REFRESH_PATH) {
         return response
       }
@@ -194,7 +156,6 @@ export function createTransport(deps: TransportDeps): Transport {
 
       const refreshed = (await refreshTokens(client, deps)) !== null
       if (!refreshed) {
-        // No token to refresh with, or refresh failed → let the 401 propagate.
         return response
       }
 
@@ -214,8 +175,7 @@ export function createTransport(deps: TransportDeps): Transport {
 
 /**
  * Resolve a generated op result envelope to its `data`, or throw a `HeraldError`.
- * The generated client never throws with default options — network and HTTP
- * errors arrive as `{ error, response }` with `data === undefined`.
+ * The generated client never throws by default — errors arrive as `{ error, response }`.
  */
 export async function resolveOp<T>(
   promise: Promise<{ data?: T; error?: unknown; response?: Response }>,

@@ -35,8 +35,6 @@ export function TOTPConfigForm({
       try {
         await onSave(value)
       } catch (error) {
-        // Log error for visibility but don't re-throw
-        // The parent component should handle display of error messages
         console.error('Failed to save configuration:', error)
       } finally {
         setIsSubmitting(false)
@@ -59,7 +57,6 @@ export function TOTPConfigForm({
             }}
             className="space-y-4"
           >
-            {/* Enable TOTP */}
             <form.Field
               name="enabled"
               children={(field) => (
@@ -75,7 +72,6 @@ export function TOTPConfigForm({
               )}
             />
 
-            {/* Force TOTP */}
             <form.Field
               name="forceEnabled"
               children={(field) => (

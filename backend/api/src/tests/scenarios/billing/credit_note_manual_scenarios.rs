@@ -1,27 +1,5 @@
-// =============================================================================
-// Manual Credit Note Scenario Tests
-// =============================================================================
-//
-// Tests for the Manual Credit Note creation endpoint
-// (POST /api/bill/invoices/{invoiceId}/credit-notes) covering:
-//   - Normal creation (US-IF-010 scenario 1)
-//   - Amount overflow rejection (US-IF-010 scenario 3)
-//   - Provider mismatch rejection (US-IF-010 scenario 4)
-//   - Non-paid status rejection (US-IF-010 scenario 6)
-//   - Partial refund accumulation (US-IF-010 scenario 2)
-//   - Invoice not found (edge case)
-//
-// Refund visibility (US-IF-008) is verified through the invoice detail
-// response's `amountRefunded` / `amountRemaining` fields.
-//
-// void_invoice guard scenarios (US-IF-010 / design notes.md §5.2):
-//   - active Manual Credit Note blocks voiding (409)
-//   - only-voided Credit Notes do not block voiding (void succeeds)
-//
-// User Story: docs/user-stories/billing/invoice-fallback.md (US-IF-007~011)
-// Covers: US-IF-010, US-IF-008, void guard (active refund credit notes block invoice voiding)
-//
-// =============================================================================
+// US-IF-010, US-IF-008 — manual credit notes + void guard: an active credit
+// note blocks invoice voiding (409); voided ones do not.
 
 #[cfg(test)]
 mod tests {
@@ -39,13 +17,11 @@ mod tests {
 
     use SchemaTestContext as CreditNoteTestContext;
 
-    // Helper: parse response body to JSON
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // Helper: create a test account row (invoice FK target)
     async fn ensure_test_account(ctx: &CreditNoteTestContext, realm_id: &str) -> Uuid {
         let account_id = Uuid::now_v7();
         sqlx::query(
@@ -63,7 +39,6 @@ mod tests {
         account_id
     }
 
-    // Helper: create a draft invoice via API, return the full response JSON.
     async fn create_draft_invoice(
         app: &axum::Router,
         token: &str,
@@ -109,8 +84,6 @@ mod tests {
         parse_body(response.into_body()).await
     }
 
-    // Helper: create a paid manual invoice through the API (draft -> issue -> mark-paid).
-    // Returns the mark-paid response JSON (contains `id`, `status: "paid"`, `total`).
     async fn create_paid_manual_invoice(
         app: &axum::Router,
         token: &str,
@@ -121,7 +94,6 @@ mod tests {
         let draft = create_draft_invoice(app, token, realm_id, account_id, total_amount).await;
         let invoice_id = draft["id"].as_str().unwrap();
 
-        // Issue the invoice
         let issue_response = app
             .clone()
             .oneshot(
@@ -137,7 +109,6 @@ mod tests {
             .unwrap();
         assert_eq!(issue_response.status(), StatusCode::OK);
 
-        // Mark as paid
         let paid_response = app
             .clone()
             .oneshot(
@@ -155,7 +126,6 @@ mod tests {
         parse_body(paid_response.into_body()).await
     }
 
-    // Helper: POST a credit note against the given invoice.
     async fn create_credit_note(
         app: &axum::Router,
         token: &str,
@@ -183,9 +153,6 @@ mod tests {
             .unwrap()
     }
 
-    // Helper: POST a void request against the given invoice.
-    // Sends an empty JSON body (matches VoidInvoiceRequest's single optional
-    // `voidReason` field). A paid manual invoice does not require a void reason.
     async fn void_invoice(
         app: &axum::Router,
         token: &str,
@@ -220,8 +187,7 @@ mod tests {
         row
     }
 
-    // Helper: insert a Stripe-provider paid invoice directly via SQL. Used for the
-    // provider-mismatch scenario where the API-created invoices always have provider=manual.
+    // API-created invoices are always provider=manual; insert Stripe rows directly for mismatch scenarios.
     async fn insert_stripe_paid_invoice_via_sql(
         ctx: &CreditNoteTestContext,
         realm_id: &str,
@@ -276,18 +242,7 @@ mod tests {
         invoice_id
     }
 
-    // =========================================================================
-    // Test: Normal Manual Credit Note Creation (US-IF-010 scenario 1)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-010 scenario 1, US-IF-008 scenario 1
-    //
-    // Given: A paid manual invoice, total = 10000
-    // When: POST credit note with amount = 3000, memo = "Partial refund"
-    // Then: Returns 201 with source=manual, amount=3000, memo, created_by_user_id,
-    //       currency matching the invoice
-    // And: GET invoice detail shows amountRefunded=3000, amountRemaining=7000
-
+    // US-IF-010 s1, US-IF-008 s1 — 201 with source=manual + refund fields updated.
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
     async fn test_manual_credit_note_normal_creation(ctx: &mut CreditNoteTestContext) {
@@ -297,14 +252,12 @@ mod tests {
             setup_billing_admin_session_with_user(ctx, "cn-normal@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create a paid manual invoice with total = 10000
         let paid_invoice =
             create_paid_manual_invoice(&app, &admin_token, &realm_id, account_id, 10000).await;
         assert_eq!(paid_invoice["status"], "paid");
         assert_eq!(paid_invoice["total"], 10000);
         let invoice_id = paid_invoice["id"].as_str().unwrap();
 
-        // Create a credit note for amount = 3000
         let response = create_credit_note(
             &app,
             &admin_token,
@@ -318,7 +271,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CREATED);
         let body = parse_body(response.into_body()).await;
 
-        // Verify credit note fields
         assert_eq!(body["amount"], 3000);
         assert_eq!(body["source"], "manual");
         assert_eq!(body["memo"], "Partial refund");
@@ -329,7 +281,6 @@ mod tests {
             "credit note id should be a string UUID"
         );
 
-        // GET invoice detail and verify refund dimension fields
         let detail_response = app
             .clone()
             .oneshot(
@@ -349,22 +300,11 @@ mod tests {
         assert_eq!(detail["amountRefunded"], 3000);
         assert_eq!(detail["amountRemaining"], 7000);
 
-        // Verify the credit note is attached to the detail response
         let credit_notes = detail["creditNotes"].as_array().unwrap();
         assert_eq!(credit_notes.len(), 1);
         assert_eq!(credit_notes[0]["amount"], 3000);
         assert_eq!(credit_notes[0]["source"], "manual");
     }
-
-    // =========================================================================
-    // Test: Amount Overflow Rejected (US-IF-010 scenario 3)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-010 scenario 3
-    //
-    // Given: A paid manual invoice, total = 10000, with an existing credit note of 8000
-    // When: POST credit note with amount = 3000
-    // Then: Returns 400 because amount (3000) > amount_remaining (2000)
 
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
@@ -378,7 +318,6 @@ mod tests {
             create_paid_manual_invoice(&app, &admin_token, &realm_id, account_id, 10000).await;
         let invoice_id = paid_invoice["id"].as_str().unwrap();
 
-        // First credit note for 8000 (leaves amount_remaining = 2000)
         let first = create_credit_note(
             &app,
             &admin_token,
@@ -390,7 +329,6 @@ mod tests {
         .await;
         assert_eq!(first.status(), StatusCode::CREATED);
 
-        // Second credit note for 3000 should be rejected (3000 > 2000 remaining)
         let response = create_credit_note(
             &app,
             &admin_token,
@@ -407,7 +345,6 @@ mod tests {
             "Expected 400 when refund amount exceeds remaining payable"
         );
 
-        // Verify the message indicates the amount guard
         let body = parse_body(response.into_body()).await;
         let message = body["message"]
             .as_str()
@@ -421,16 +358,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: Provider Mismatch Rejected (US-IF-010 scenario 4)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-010 scenario 4
-    //
-    // Given: A Stripe invoice (provider=stripe, status=paid, external_invoice_id set)
-    // When: POST credit note
-    // Then: Returns 403 indicating refunds are managed externally
-
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
     async fn test_manual_credit_note_provider_mismatch_rejected(ctx: &mut CreditNoteTestContext) {
@@ -439,13 +366,9 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "cn-mismatch@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Insert a Stripe-provider paid invoice directly via SQL.
-        // (The admin create-invoice API always produces provider=manual,
-        //  so we cannot use it to set up this scenario.)
         let stripe_invoice_id =
             insert_stripe_paid_invoice_via_sql(ctx, &realm_id, account_id, 10000).await;
 
-        // Attempt to record a manual credit note on the Stripe invoice
         let response = create_credit_note(
             &app,
             &admin_token,
@@ -473,16 +396,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: Non-Paid Status Rejected (US-IF-010 scenario 6)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-010 scenario 6
-    //
-    // Given: A draft manual invoice
-    // When: POST credit note
-    // Then: Returns 400 indicating only paid invoices support refund recording
-
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
     async fn test_manual_credit_note_non_paid_rejected(ctx: &mut CreditNoteTestContext) {
@@ -491,7 +404,6 @@ mod tests {
         let admin_token = setup_billing_admin_session(ctx, "cn-nonpaid@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Create a draft invoice (no issue / mark-paid)
         let draft_invoice =
             create_draft_invoice(&app, &admin_token, &realm_id, account_id, 10000).await;
         assert_eq!(draft_invoice["status"], "draft");
@@ -524,17 +436,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: Partial Refund Accumulation (US-IF-010 scenario 2)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-010 scenario 2, US-IF-008 scenario 2
-    //
-    // Given: A paid manual invoice, total = 10000
-    // When: Create two credit notes: 3000 then 2000
-    // Then: Both return 201
-    // And: GET invoice detail shows amountRefunded = 5000, amountRemaining = 5000
-
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
     async fn test_manual_credit_note_partial_refund_accumulation(ctx: &mut CreditNoteTestContext) {
@@ -547,7 +448,6 @@ mod tests {
             create_paid_manual_invoice(&app, &admin_token, &realm_id, account_id, 10000).await;
         let invoice_id = paid_invoice["id"].as_str().unwrap();
 
-        // First credit note: 3000
         let first_response = create_credit_note(
             &app,
             &admin_token,
@@ -559,7 +459,6 @@ mod tests {
         .await;
         assert_eq!(first_response.status(), StatusCode::CREATED);
 
-        // Second credit note: 2000
         let second_response = create_credit_note(
             &app,
             &admin_token,
@@ -571,7 +470,6 @@ mod tests {
         .await;
         assert_eq!(second_response.status(), StatusCode::CREATED);
 
-        // GET invoice detail and verify accumulated totals
         let detail_response = app
             .clone()
             .oneshot(
@@ -591,20 +489,9 @@ mod tests {
         assert_eq!(detail["amountRefunded"], 5000);
         assert_eq!(detail["amountRemaining"], 5000);
 
-        // Verify both credit notes are attached
         let credit_notes = detail["creditNotes"].as_array().unwrap();
         assert_eq!(credit_notes.len(), 2);
     }
-
-    // =========================================================================
-    // Test: Invoice Not Found (US-IF-010 edge case)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md
-    // Covers: US-IF-010 edge case -- posting against a nonexistent invoice
-    //
-    // Given: A nonexistent invoice ID
-    // When: POST credit note
-    // Then: Returns 404
 
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
@@ -613,7 +500,6 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let admin_token = setup_billing_admin_session(ctx, "cn-notfound@test.com").await;
 
-        // Use a freshly generated UUID that cannot exist in the database
         let nonexistent_invoice_id = Uuid::now_v7();
 
         let response = create_credit_note(
@@ -633,24 +519,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: Void Blocked When Active Credit Note Exists (design notes.md §5.2)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md (US-IF-007~011)
-    // Covers: void guard -- active refund credit notes block invoice voiding
-    //
-    // Rationale: voiding an invoice that still carries an active refund would
-    // leave the refund recorded against a voided invoice, producing an
-    // inconsistent state (refunded amount against a zero-payable invoice). The
-    // guard rejects the void so the refund must be reconciled first.
-    //
-    // Given: A paid manual invoice, total = 10000, with 1 active Manual Credit
-    //        Note for amount = 3000 (amount_refunded = 3000, amount_remaining = 7000)
-    // When: POST void
-    // Then: Returns 409 Conflict, message contains "active refund credit notes"
-    // And: Invoice status remains "paid", amount_refunded / amount_remaining
-    //      unchanged (no state mutation on rejection)
-
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
     async fn test_void_invoice_blocked_when_active_credit_note_exists(
@@ -662,7 +530,6 @@ mod tests {
             setup_billing_admin_session_with_user(ctx, "cn-void-block@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Given: a paid manual invoice (total = 10000) + an active Manual Credit Note (3000)
         let paid_invoice =
             create_paid_manual_invoice(&app, &admin_token, &realm_id, account_id, 10000).await;
         assert_eq!(paid_invoice["status"], "paid");
@@ -683,17 +550,14 @@ mod tests {
             "credit note creation must succeed for the setup to be valid"
         );
 
-        // Capture the refund state before the void attempt
         let (status_before, refunded_before, remaining_before) =
             get_invoice_status_and_refund_fields(ctx, &invoice_id).await;
         assert_eq!(status_before, "paid");
         assert_eq!(refunded_before, 3000);
         assert_eq!(remaining_before, 7000);
 
-        // When: attempt to void the invoice
         let response = void_invoice(&app, &admin_token, &realm_id, &invoice_id).await;
 
-        // Then: rejected with 409 Conflict
         assert_eq!(
             response.status(),
             StatusCode::CONFLICT,
@@ -710,7 +574,6 @@ mod tests {
             message
         );
 
-        // And: invoice status and refund totals are unchanged (no mutation on rejection)
         let (status_after, refunded_after, remaining_after) =
             get_invoice_status_and_refund_fields(ctx, &invoice_id).await;
         assert_eq!(
@@ -727,23 +590,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // Test: Void Allowed When Only Voided Credit Notes Exist (design notes.md §5.2)
-    // =========================================================================
-    // User Story: docs/user-stories/billing/invoice-fallback.md (US-IF-007~011)
-    // Covers: void guard -- only-voided (historical, reversed) credit notes do
-    //         NOT block invoice voiding
-    //
-    // Rationale: a voided credit note has already been reversed (its amount no
-    // longer counts against the invoice), so it is audit-only and must not
-    // prevent the invoice itself from being voided.
-    //
-    // Given: A paid manual invoice, total = 10000, whose only Credit Note has
-    //        status = voided (amount_refunded rolled back to 0, amount_remaining = 10000)
-    // When: POST void
-    // Then: Returns 200 OK
-    // And: Invoice status transitions to "void"
-
     #[test_context(CreditNoteTestContext)]
     #[tokio::test]
     async fn test_void_invoice_allowed_when_only_voided_credit_notes(
@@ -755,17 +601,11 @@ mod tests {
             setup_billing_admin_session_with_user(ctx, "cn-void-ok@test.com").await;
         let account_id = ensure_test_account(ctx, &realm_id).await;
 
-        // Given: a paid manual invoice (total = 10000)
         let paid_invoice =
             create_paid_manual_invoice(&app, &admin_token, &realm_id, account_id, 10000).await;
         assert_eq!(paid_invoice["status"], "paid");
         let invoice_id = paid_invoice["id"].as_str().unwrap().to_string();
 
-        // Insert a single Credit Note directly with status = 'voided' (the voided
-        // state is only reachable via the Stripe credit_note.voided webhook, which
-        // has no manual entry path; inserting the row directly models the same
-        // post-void DB state). A voided note does not count toward amount_refunded,
-        // so amount_refunded = 0 / amount_remaining = 10000 here.
         sqlx::query(
             "INSERT INTO credit_note (
                 id, invoice_id, realm_id, amount, currency, source, status,
@@ -780,24 +620,20 @@ mod tests {
         .await
         .unwrap();
 
-        // Sanity: voided note is the only note and refund totals reflect the reversal
         let (status_before, refunded_before, remaining_before) =
             get_invoice_status_and_refund_fields(ctx, &invoice_id).await;
         assert_eq!(status_before, "paid");
         assert_eq!(refunded_before, 0);
         assert_eq!(remaining_before, 10000);
 
-        // When: void the invoice
         let response = void_invoice(&app, &admin_token, &realm_id, &invoice_id).await;
 
-        // Then: void succeeds
         assert_eq!(
             response.status(),
             StatusCode::OK,
             "Voiding an invoice whose only credit note is voided must succeed"
         );
 
-        // And: invoice status transitions to void
         let (status_after, _refunded_after, _remaining_after) =
             get_invoice_status_and_refund_fields(ctx, &invoice_id).await;
         assert_eq!(

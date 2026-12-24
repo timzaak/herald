@@ -30,13 +30,7 @@ function renderPage(search: StatisticsSearch = {}) {
   return { onSearchChange }
 }
 
-/**
- * The URL is the single source of truth for the statistics view: the page is
- * a controlled component that only renders what `search` says and only emits
- * patches — never local state. These tests pin that contract (refresh and
- * deep-link restore) plus the permission fallbacks that keep an
- * impermissible URL value from mounting a panel that would only 403.
- */
+// Pins the URL-as-source-of-truth contract and permission fallbacks (no 403-only panels).
 describe('billing statistics page URL-driven view', () => {
   beforeEach(() => {
     paymentStatsRequests.length = 0
@@ -67,8 +61,7 @@ describe('billing statistics page URL-driven view', () => {
     await expect(screen.findByTestId('payment-stats-panel')).resolves.toBeVisible()
     expect(screen.queryByTestId('points-stats-panel')).not.toBeInTheDocument()
 
-    // An unmounted tab never issues its query — the points endpoint must
-    // stay silent until the visitor actually opens that tab.
+    // An unmounted tab never issues its query.
     expect(paymentStatsRequests).toHaveLength(1)
     expect(pointsStatsRequests).toHaveLength(0)
   })
@@ -101,9 +94,7 @@ describe('billing statistics page URL-driven view', () => {
     await user.click(screen.getByTestId('statistics-tab-payment'))
     expect(onSearchChange).toHaveBeenCalledWith({ tab: 'payment' })
 
-    // Each patch touches exactly the edited key — the route merges patches
-    // into the current search, so switching windows must never reset the tab
-    // or vice versa.
+    // Each patch touches exactly the edited key (window switch must never reset the tab).
     for (const call of onSearchChange.mock.calls) {
       expect(Object.keys(call[0])).toHaveLength(1)
     }

@@ -10,9 +10,6 @@ use herald_api_base::application::http::server::api_entities::{ApiError, ApiResu
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::client::ports::ClientService;
 
-/// List all client apps for a realm
-///
-/// Returns a list of OAuth client applications configured for the specified realm.
 #[utoipa::path(
     get,
     path = "/api/client",
@@ -46,7 +43,6 @@ pub async fn list_client_apps(
         "Listing client apps"
     );
 
-    // Call service layer with pagination
     let client_service = state.service.client_service();
     let page = query.page as u64;
     let page_size = query.page_size as u64;
@@ -58,7 +54,6 @@ pub async fn list_client_apps(
             ApiError::internal(format!("Failed to list client apps: {e}"))
         })?;
 
-    // Convert domain models to API response models
     let data: Vec<ClientAppItem> = client_apps.into_iter().map(ClientAppItem::from).collect();
 
     Ok(ApiResult::ok(PageResponse {

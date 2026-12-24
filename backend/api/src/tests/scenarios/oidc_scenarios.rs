@@ -50,14 +50,12 @@ fn test_issuer(realm_id: &str) -> String {
     format!("http://localhost:8080/api/oauth/{realm_id}")
 }
 
-/// Helper: set up admin session and return the token.
 async fn setup_admin_session(ctx: &mut SchemaTestContext, email: &str) -> String {
     let (admin_token, user_id) = create_admin_session_with_user(ctx, email, 1800).await;
     grant_realm_admin_role(ctx, &user_id).await;
     admin_token
 }
 
-/// GET the OIDC discovery document for a realm.
 async fn fetch_discovery(ctx: &SchemaTestContext, realm_id: &str) -> axum::response::Response {
     let request = Request::builder()
         .method("GET")
@@ -72,7 +70,6 @@ async fn fetch_discovery(ctx: &SchemaTestContext, realm_id: &str) -> axum::respo
         .unwrap()
 }
 
-/// GET the JWKS document for a realm and assert it is a 200 JSON body.
 async fn fetch_jwks(ctx: &SchemaTestContext, realm_id: &str) -> Value {
     let request = Request::builder()
         .method("GET")
@@ -92,7 +89,6 @@ async fn fetch_jwks(ctx: &SchemaTestContext, realm_id: &str) -> Value {
     response_json(response).await
 }
 
-/// Call userinfo with a Bearer token via the given HTTP method.
 async fn userinfo_request(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -112,7 +108,6 @@ async fn userinfo_request(
         .unwrap()
 }
 
-/// Decode the header segment of a JWT into JSON.
 fn decode_jwt_header(id_token: &str) -> Value {
     let header_b64 = id_token
         .split('.')
@@ -124,7 +119,6 @@ fn decode_jwt_header(id_token: &str) -> Value {
     serde_json::from_slice(&bytes).expect("id_token header must be JSON")
 }
 
-/// Find a JWKS key by its `kid`.
 fn jwks_key_by_kid<'a>(jwks: &'a Value, kid: &str) -> &'a Value {
     jwks["keys"]
         .as_array()
@@ -134,9 +128,7 @@ fn jwks_key_by_kid<'a>(jwks: &'a Value, kid: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("JWKS must publish the signing key {kid}"))
 }
 
-/// Verify an id_token exactly like a standard OIDC client would: header
-/// alg/kid checks, key lookup in the live JWKS, RS256 signature validation
-/// with issuer and audience enforcement. Returns the decoded claims.
+/// Verifies an id_token exactly like a standard OIDC client: header alg/kid, JWKS key lookup, RS256 signature, issuer and audience enforcement; returns claims.
 fn verify_id_token_locally(id_token: &str, jwks: &Value, issuer: &str, audience: &str) -> Value {
     let header = decode_jwt_header(id_token);
     assert_eq!(
@@ -152,8 +144,6 @@ fn verify_id_token_locally(id_token: &str, jwks: &Value, issuer: &str, audience:
     assert_eq!(key["alg"].as_str(), Some("RS256"));
     assert_eq!(key["use"].as_str(), Some("sig"));
 
-    // Same one-step JWKS construction the Google/Apple relying-party code
-    // uses (`DecodingKey::from_rsa_components`): n/e are base64url strings.
     let decoding_key = DecodingKey::from_rsa_components(
         key["n"].as_str().expect("JWKS key must have n"),
         key["e"].as_str().expect("JWKS key must have e"),
@@ -168,8 +158,7 @@ fn verify_id_token_locally(id_token: &str, jwks: &Value, issuer: &str, audience:
     data.claims
 }
 
-/// Drive authorize + password login for an OIDC request and return the issued
-/// authorization code (asserting the login succeeded and issued a code).
+/// Drives authorize + password login for an OIDC request and returns the issued code.
 async fn oidc_login_to_code(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -224,13 +213,8 @@ async fn oidc_login_to_code(
         .expect("redirectTo must carry the authorization code")
 }
 
-/// Exchange an authorization code at /token, asserting success, and return
-/// the parsed token response. Extracting id_token/access_token stays at the
-/// call sites so each scenario keeps its specific failure message.
-/// Lazily bootstrap the schema's OIDC signing key (RSA-2048 keygen,
-/// idempotent). The test contexts deliberately do not create one at setup —
-/// every unrelated scenario would pay the keygen — so each path that mints
-/// or verifies OIDC material ensures the key first.
+/// Exchanges a code at /token asserting success; id_token/access_token extraction stays at call sites for specific failure messages.
+/// Lazily bootstraps the schema's OIDC signing key (RSA-2048, idempotent) — contexts skip keygen at setup so unrelated scenarios don't pay it.
 async fn ensure_signing_key(ctx: &SchemaTestContext) {
     ctx.app_state
         .oidc_signing_key_store
@@ -267,7 +251,6 @@ async fn oidc_exchange_tokens(
     response_json(response).await
 }
 
-/// Seed a profile row so the id_token carries a nickname claim.
 async fn seed_profile_nickname(ctx: &SchemaTestContext, user_id: Uuid, nickname: &str) {
     sqlx::query(
         "INSERT INTO profile (id, realm_id, nickname, created_at, updated_at)
@@ -281,18 +264,12 @@ async fn seed_profile_nickname(ctx: &SchemaTestContext, user_id: Uuid, nickname:
     .expect("Failed to seed profile nickname");
 }
 
-/// Build a router over a CLONED `AppState` whose `custom_domain_ask_key` is
-/// set to [`TEST_ASK_KEY`], so the rotation endpoint's shared-key gate can be
-/// satisfied. The 401 tests use the default router (empty configured key →
-/// every header mismatches).
 fn router_with_ask_key(ctx: &SchemaTestContext) -> axum::Router {
     ctx.create_unified_test_router_with_state(|state| {
         state.custom_domain_ask_key = TEST_ASK_KEY.to_string();
     })
 }
 
-/// Build a POST rotation request, optionally attaching the `X-Herald-Ask-Key`
-/// header.
 fn rotate_request(ask_key: Option<&str>) -> Request<Body> {
     let mut builder = Request::builder()
         .method("POST")
@@ -399,8 +376,6 @@ async fn test_scenario_oidc_discovery_returns_standard_configuration(ctx: &mut S
         );
     }
 
-    // A published custom domain re-homes the issuer onto https://{hostname}
-    // so OIDC clients on the vanity domain keep same-origin endpoints.
     sqlx::query(
         "INSERT INTO custom_domain_mapping (realm_id, hostname, enabled, cname_verified, tls_ready, created_at, updated_at)
          VALUES ($1, 'oidc.example.com', true, false, false, NOW(), NOW())",
@@ -513,7 +488,6 @@ async fn test_scenario_oidc_full_flow_issues_verifiable_id_token(ctx: &mut Schem
         .expect("scope=openid must produce an id_token")
         .to_string();
 
-    // Verify like a standard client: header, JWKS key, RS256 signature, iss/aud.
     let jwks = fetch_jwks(ctx, &realm_id).await;
     let claims =
         verify_id_token_locally(&id_token, &jwks, &test_issuer(&realm_id), "oidc-full-app");
@@ -599,7 +573,6 @@ async fn test_scenario_oidc_token_response_unchanged_without_openid_scope(
         !object.contains_key("id_token"),
         "without the openid scope the response must not even contain an id_token key; got {token_json}"
     );
-    // The rest of the response keeps the pre-OIDC shape.
     assert!(object.contains_key("access_token"));
     assert_eq!(token_json["token_type"].as_str(), Some("Bearer"));
     assert!(token_json["expires_in"].as_i64().unwrap() > 0);
@@ -647,7 +620,6 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
     )
     .await;
 
-    // Disable the user between code issuance and exchange (Forbidden = 2).
     sqlx::query("UPDATE account SET status = 2 WHERE id = $1")
         .bind(user_id)
         .execute(&ctx._app_state.pool)
@@ -678,9 +650,6 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
         "no tokens of any kind may be issued; got {error_json}"
     );
 
-    // The rejection must also run BEFORE the browser token family is written:
-    // the login side issued only a downstream authorization code for this
-    // user, so a rejected exchange must not strand an orphan family in Redis.
     let conn = &ctx._app_state.cache;
     let families: Vec<String> = conn
         .smembers(&format!("bt:user_fams:{user_id}"))
@@ -815,8 +784,7 @@ async fn test_scenario_oidc_userinfo_returns_claims_matching_id_token(ctx: &mut 
 
     let response = userinfo_request(ctx, &realm_id, "GET", Some(access_token)).await;
     assert_eq!(response.status(), StatusCode::OK);
-    // userinfo carries PII — the response must be marked uncacheable per
-    // OIDC Core §5.3.2 before any claim leaves the server.
+    // userinfo carries PII — must be marked uncacheable per OIDC Core §5.3.2.
     assert_eq!(
         response
             .headers()
@@ -841,7 +809,6 @@ async fn test_scenario_oidc_userinfo_returns_claims_matching_id_token(ctx: &mut 
         id_claims["nickname"].as_str()
     );
 
-    // POST carries the same payload for form-friendly clients.
     let response = userinfo_request(ctx, &realm_id, "POST", Some(access_token)).await;
     assert_eq!(response.status(), StatusCode::OK);
     let userinfo_post: Value = response_json(response).await;
@@ -882,14 +849,6 @@ async fn test_scenario_oidc_userinfo_rejects_invalid_token(ctx: &mut SchemaTestC
     );
 }
 
-// User Story: docs/user-stories/auth/third-party-app.md - US-TP-004 (Get user information)
-// Covers: A user whose email has not been verified yet may still log in through
-// the passkey entrance (the one path that admits WaitVerified accounts, so
-// email verification can continue); both identity surfaces must report
-// email_verified=false — the client, not the server, decides what an
-// unverified email means.
-
-/// Drive the passkey first-factor login with an OAuth downstream context and
 /// return the issued authorization code.
 async fn passkey_oidc_login_to_code(
     ctx: &SchemaTestContext,
@@ -953,8 +912,6 @@ async fn passkey_oidc_login_to_code(
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oidc_unverified_email_reported_honestly(ctx: &mut SchemaTestContext) {
-    // The passkey RP is resolved from env vars; nextest runs each test in its
-    // own process, so setting them here cannot race other scenarios.
     unsafe {
         std::env::set_var("RP_ID", "localhost");
         std::env::set_var("RP_ORIGIN", RP_ORIGIN);
@@ -980,9 +937,6 @@ async fn test_scenario_oidc_unverified_email_reported_honestly(ctx: &mut SchemaT
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
 
-    // Register the passkey while the account is still Normal — password
-    // login itself rejects non-active accounts, so the credential must be
-    // bound before the status flips.
     let session_token =
         crate::tests::helpers::test_setup_helpers::login_user(ctx, email, password).await;
     let mut authenticator = crate::tests::helpers::passkey_authenticator::Es256Authenticator::new();
@@ -996,8 +950,6 @@ async fn test_scenario_oidc_unverified_email_reported_honestly(ctx: &mut SchemaT
     )
     .await;
 
-    // WaitVerified = 0: the account exists and can complete passkey login,
-    // but the email has not been verified yet.
     sqlx::query("UPDATE account SET status = 0 WHERE id = $1")
         .bind(user_id)
         .execute(&ctx._app_state.pool)
@@ -1094,7 +1046,6 @@ async fn test_scenario_oidc_rotation_transparent_to_clients(ctx: &mut SchemaTest
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // Login #1 before the rotation.
     let code_verifier = generate_code_verifier();
     let state = generate_state();
     let auth_code = oidc_login_to_code(
@@ -1128,7 +1079,6 @@ async fn test_scenario_oidc_rotation_transparent_to_clients(ctx: &mut SchemaTest
         .expect("id_token header must carry a kid")
         .to_string();
 
-    // Rotate with the configured ask key.
     let response = router_with_ask_key(ctx)
         .oneshot(rotate_request(Some(TEST_ASK_KEY)))
         .await
@@ -1153,7 +1103,6 @@ async fn test_scenario_oidc_rotation_transparent_to_clients(ctx: &mut SchemaTest
         "rotation must report retired kids: {rotation}"
     );
 
-    // The overlap window publishes BOTH keys so old tokens keep verifying.
     let jwks = fetch_jwks(ctx, &realm_id).await;
     jwks_key_by_kid(&jwks, &kid_before);
     jwks_key_by_kid(&jwks, &new_kid);
@@ -1164,7 +1113,6 @@ async fn test_scenario_oidc_rotation_transparent_to_clients(ctx: &mut SchemaTest
         "oidc-rotation-app",
     );
 
-    // Login #2 after the rotation signs with the new kid and still verifies.
     let code_verifier2 = generate_code_verifier();
     let state2 = generate_state();
     let auth_code2 = oidc_login_to_code(
@@ -1217,8 +1165,6 @@ async fn test_scenario_oidc_rotation_transparent_to_clients(ctx: &mut SchemaTest
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_scenario_oidc_rotation_requires_ask_key(ctx: &mut SchemaTestContext) {
-    // Default router: the configured ask key is empty, so every attempt —
-    // missing header or any value — mismatches.
     let response = ctx
         .create_unified_test_router()
         .oneshot(rotate_request(None))
@@ -1241,8 +1187,6 @@ async fn test_scenario_oidc_rotation_requires_ask_key(ctx: &mut SchemaTestContex
         "rotation against an empty configured key must return 401"
     );
 
-    // Configured router: only the exact shared secret passes; a wrong value
-    // is a plain 401 (two guesses stay far below the throttle budget).
     let response = router_with_ask_key(ctx)
         .oneshot(rotate_request(None))
         .await
@@ -1293,7 +1237,6 @@ async fn test_scenario_oidc_consent_gate_blocks_id_token_until_consent_recorded(
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    // Publish a newer ToS so the user's recorded consent becomes stale.
     let admin_email = format!("oidc-consent-admin-{}@test.com", Uuid::now_v7());
     let (publish_token, publish_user_id) =
         create_admin_session_with_user(ctx, &admin_email, 1800).await;
@@ -1338,9 +1281,6 @@ async fn test_scenario_oidc_consent_gate_blocks_id_token_until_consent_recorded(
     .await;
     assert_eq!(authorize_response.status(), StatusCode::FOUND);
 
-    // Stale consent: the login must withhold the authorization code — issuing
-    // one would hand the downstream OIDC client a session over an
-    // un-consented account.
     let login_response = login_with_oauth(
         ctx,
         &realm_id,
@@ -1359,8 +1299,6 @@ async fn test_scenario_oidc_consent_gate_blocks_id_token_until_consent_recorded(
     );
     assert_consent_required_and_recover(ctx, &login_json).await;
 
-    // After recording consent the same login path issues the code and the
-    // id_token flows normally.
     let login_response = login_with_oauth(
         ctx,
         &realm_id,
@@ -1432,8 +1370,6 @@ async fn test_scenario_oidc_totp_flow_propagates_scope_and_nonce(ctx: &mut Schem
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
 
-    // Enable TOTP for the user directly (secret encrypted the same way the
-    // real setup endpoint stores it).
     let secret = UserTotpService::generate_secret();
     let secret_hash =
         UserTotpService::encrypt_secret(&secret).expect("test TOTP secret must encrypt");
@@ -1571,11 +1507,8 @@ async fn test_scenario_oidc_token_exchange_accepts_form_encoded_body(ctx: &mut S
     )
     .await;
 
-    // This scenario posts the exchange itself (form-encoded — that is the
-    // point), so it cannot ride the shared exchange helper's key bootstrap.
     ensure_signing_key(ctx).await;
 
-    // Exactly what an RFC 6749 client sends: form-urlencoded parameters.
     let form_body = format!(
         "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&code_verifier={}",
         urlencoding::encode(&auth_code),
@@ -1611,11 +1544,7 @@ async fn test_scenario_oidc_token_exchange_accepts_form_encoded_body(ctx: &mut S
     );
 }
 
-// Covers: OIDC Core §5.3.1 — identity claims are served only for tokens whose
-// flow requested the `openid` scope. Without the gate any valid browser token
-// (any plain OAuth flow, even a first-party console session) would read
-// sub/email/email_verified. The denial is 403 so clients can tell a scope
-// gate apart from an invalid token (401).
+// OIDC Core §5.3.1 gate: identity claims only for openid-consented credentials — else any valid browser token could read sub/email; 403 distinguishes the scope gate from an invalid token (401).
 
 #[test_context(SchemaTestContext)]
 #[tokio::test]
@@ -1639,7 +1568,6 @@ async fn test_scenario_oidc_userinfo_requires_openid_scope(ctx: &mut SchemaTestC
     let password = "password123";
     create_test_user(ctx, email, password).await;
 
-    // Complete a flow WITHOUT the openid scope; the exchange itself succeeds.
     let code_verifier = generate_code_verifier();
     let state = generate_state();
     let auth_code = oidc_login_to_code(
@@ -1676,8 +1604,6 @@ async fn test_scenario_oidc_userinfo_requires_openid_scope(ctx: &mut SchemaTestC
         "a valid token from a flow without openid must be denied identity claims (403, not 401)"
     );
 
-    // The first-party console session is the same class of denial: a valid
-    // credential whose flow never went through openid consent.
     let response = userinfo_request(ctx, &realm_id, "GET", Some(&admin_token)).await;
     assert_eq!(
         response.status(),

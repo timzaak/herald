@@ -1,9 +1,5 @@
-// Scenario tests: self-service phone bind/rebind/unbind + admin disposition.
-// Coverage: US-PL-001 (bind/rebind/unbind with reauth, conflicts, verify-
-// before-write contract), US-PL-005 (admin masked display, search, audited
-// unbind/rebind).
-// `PhoneManage` is a first-party-only scope: scenarios mint first-party
-// sessions as the production path does.
+// Self-service phone bind/rebind/unbind + admin disposition (US-PL-001, US-PL-005).
+// PhoneManage is a first-party-only scope: scenarios mint first-party sessions as production does.
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_user, grant_realm_admin_role, mint_first_party_session,
@@ -238,7 +234,6 @@ async fn test_scenario_phone_bind_send_then_confirm_success(ctx: &mut TestContex
         "status must show the masked number"
     );
 
-    // Audit trail (masked only).
     let audited: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM audit_events
          WHERE realm_id = $1 AND action = 'phone.bind' AND target_id = $2",
@@ -326,9 +321,7 @@ async fn test_scenario_phone_bind_conflict_with_other_account_any_writing_form(
     let token = mint_first_party_session(ctx, user_id).await;
 
     for form in [digits, &format!("+86{digits}"), &format!("0086{digits}")] {
-        // The 409 pre-check sits after consume_reauth by design (it must not
-        // become a ticket-free bound-number probe), so every attempt needs a
-        // fresh single-use ticket.
+        // The 409 pre-check sits after consume_reauth by design (must not become a ticket-free bound-number probe) — every attempt needs a fresh single-use ticket.
         let reauth = obtain_reauth_token(ctx, &token, "change_phone", "password123").await;
         let resp = bind_send(ctx, &token, form, &reauth).await;
         assert_eq!(
@@ -438,7 +431,6 @@ async fn test_scenario_phone_unbind_then_email_password_login_still_works(ctx: &
     .unwrap();
     assert_eq!(audited, 1);
 
-    // Smooth degradation: the account keeps a working login path.
     let request = Request::builder()
         .method("POST")
         .uri(format!("/api/auth/{}/login", ctx._realm_id))
@@ -592,7 +584,6 @@ async fn test_scenario_admin_rebind_pending_then_confirm(ctx: &mut TestContext) 
 
     let new_e164 = format!("+86{}", unique_cn_phone("138"));
 
-    // Rebinding to the CURRENT binding is a conflict (no-op rebind).
     let resp = admin_rebind_send(ctx, &admin_token, user_id, &old_e164).await;
     assert_eq!(resp.status(), StatusCode::CONFLICT);
 
@@ -625,11 +616,8 @@ async fn test_scenario_admin_rebind_pending_then_confirm(ctx: &mut TestContext) 
         "the detail view must surface the pending rebind"
     );
 
-    // The pending record carries a production-generated random code; read it
-    // back from the non-production debug companion key instead of injecting
-    // (the stored record itself carries only the digest). Read it BEFORE the
-    // wrong-code attempt: a claim consumes the debug echo along with the
-    // record, and a failed attempt restores the record but not the echo.
+    // The pending record carries a production-generated random code; read it back from the non-production debug companion key (the stored record carries only the digest).
+    // Read BEFORE the wrong-code attempt: a claim consumes the debug echo with the record; a failed attempt restores the record but not the echo.
     let code = read_sms_admin_rebind_code(ctx, &ctx._realm_id, user_id)
         .await
         .expect("pending rebind must mirror its code under the debug key");

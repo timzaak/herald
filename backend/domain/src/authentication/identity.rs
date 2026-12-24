@@ -1,5 +1,3 @@
-// Identity enum - represents authenticated caller (User or Client)
-
 use crate::{
     authorization::{PrincipalRef, principal::principal_types},
     client::entities::ClientApp,
@@ -17,9 +15,8 @@ use uuid::Uuid;
 pub enum CredentialClass {
     FirstParty,
     CustomUserUi,
-    /// OAuth user credential bound to a per-realm MCP resource (RFC 8707
-    /// audience). Valid only on `/mcp/{realmId}`; every browser-facing
-    /// Bearer surface rejects it, and browser credentials never carry it.
+    /// OAuth user credential bound to a per-realm MCP resource (RFC 8707 audience). Valid only on
+    /// `/mcp/{realmId}`; every browser-facing Bearer surface rejects it, browser credentials never carry it.
     Mcp,
 }
 
@@ -29,21 +26,15 @@ pub enum CredentialScope {
     FeatureRead,
     ProfileRead,
     ProfileWriteNickname,
-    /// Self-service user-attribute writes ('/api/user/profile/attributes').
-    /// A dedicated scope instead of reusing ProfileWriteNickname: reusing
-    /// would weld attribute writes to nickname writes, and smuggle the new
-    /// capability into CustomUserUi consent grants that never approved it
-    /// (custom-user-ui PRD: new capabilities are deny-by-default and must be
-    /// classified explicitly). Granted by both first-party and CustomUserUi
-    /// sessions; consent-restricted sessions never hold it.
+    /// Self-service user-attribute writes. Dedicated scope: reusing ProfileWriteNickname would weld
+    /// the capabilities and smuggle writes into CustomUserUi consents that never approved them.
     ProfileWriteAttributes,
     ChangePassword,
     ChangeEmail,
     DeleteAccount,
     TotpManage,
     PasskeyManage,
-    /// Deliberately not granted to CustomUserUi (third-party portal)
-    /// credentials: phone management is first-party-browser-session-only.
+    /// First-party-browser-session-only — deliberately not granted to CustomUserUi credentials
     PhoneManage,
     Logout,
     PointsRead,
@@ -56,28 +47,23 @@ pub enum CredentialScope {
     SubscriptionRead,
     SubscriptionCancel,
     Openid,
-    /// MCP self-face read scopes. Requested on the MCP authorize flow as the
-    /// wire tokens `mcp:profile:read` / `mcp:points:read` /
-    /// `mcp:transactions:read` / `mcp:subscriptions:read` (explicit match in
-    /// the OAuth handlers — the serde names are storage-only).
+    /// MCP self-face read scopes, requested as the wire tokens `mcp:*` (explicit match in OAuth
+    /// handlers — the serde names are storage-only).
     McpProfileRead,
     McpPointsRead,
     McpTransactionsRead,
     McpSubscriptionsRead,
 }
 
-/// The credential face a Bearer surface accepts. `BrowserOnly` is the default
-/// for every existing `/api/*` route (browser credentials only, audience
-/// absent); `McpResource` is the canonical per-realm MCP resource URI and is
-/// the only face that accepts `CredentialClass::Mcp`.
+/// The credential face a Bearer surface accepts. `BrowserOnly` is the default for every existing
+/// `/api/*` route; `McpResource` is the only face that accepts `CredentialClass::Mcp`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpectedTokenAudience {
     BrowserOnly,
     McpResource(String),
 }
 
-/// The four MCP self-face scope wire tokens, in the order advertised by the
-/// authorize/discovery metadata.
+/// The four MCP self-face scope wire tokens, in authorize/discovery advertisement order.
 pub const MCP_SCOPES_WIRE: [&str; 4] = [
     "mcp:profile:read",
     "mcp:points:read",
@@ -85,17 +71,13 @@ pub const MCP_SCOPES_WIRE: [&str; 4] = [
     "mcp:subscriptions:read",
 ];
 
-/// The scope authorize grants when an MCP authorization request omits
-/// `scope` — the smallest useful authorization. Shared by the authorize
-/// defaulting, the token fallback, and the initial-connection challenge
-/// hint so the three can never advertise different defaults.
+/// Scope granted when an MCP authorize request omits `scope`; shared by authorize defaulting,
+/// token fallback, and connection-challenge hint so the three never advertise different defaults.
 pub const MCP_DEFAULT_SCOPE: &str = "mcp:profile:read";
 
 impl CredentialScope {
-    /// Wire token this scope serializes to on the MCP authorize/token
-    /// surface. The colon-bearing wire form is mapped through explicit
-    /// matches (never via the serde storage name). `None` for every
-    /// non-MCP scope.
+    /// Wire token on the MCP authorize/token surface, mapped via explicit matches (never the serde
+    /// storage name). `None` for non-MCP scopes.
     pub fn mcp_wire(self) -> Option<&'static str> {
         match self {
             CredentialScope::McpProfileRead => Some("mcp:profile:read"),
@@ -106,8 +88,7 @@ impl CredentialScope {
         }
     }
 
-    /// Inverse of [`CredentialScope::mcp_wire`]: parse one MCP scope wire
-    /// token. Any other string (including `openid`) yields `None`.
+    /// Inverse of [`CredentialScope::mcp_wire`]; any other string (including `openid`) yields `None`.
     pub fn from_mcp_wire(token: &str) -> Option<CredentialScope> {
         match token {
             "mcp:profile:read" => Some(CredentialScope::McpProfileRead),
@@ -126,26 +107,10 @@ pub struct TokenCredentialContext {
     pub family_id: Uuid,
     pub credential_class: CredentialClass,
     pub allowed_scopes: HashSet<CredentialScope>,
-    /// RFC 8707 audience the credential was issued for. `Some` only for
-    /// `CredentialClass::Mcp`; browser credentials keep `None`.
+    /// RFC 8707 audience; `Some` only for `CredentialClass::Mcp`, `None` for browser credentials
     pub audience: Option<String>,
 }
 
-/// Authenticated identity representing the caller
-///
-/// This enum contains the full User, ClientApp, or ClientApiKey entity, providing
-/// complete context for authorization decisions.
-///
-/// # Examples
-///
-/// ```rust,no_run
-/// use herald_core::domain::authentication::Identity;
-/// use herald_core::domain::user::entities::User;
-///
-/// let identity = Identity::User(user);
-/// let realm_id = identity.realm_id();
-/// assert!(identity.has_access_to_realm(&realm_id));
-/// ```
 #[derive(Debug, Clone)]
 pub enum Identity {
     User(User),
@@ -154,7 +119,6 @@ pub enum Identity {
 }
 
 impl Identity {
-    /// Get the unique identifier of this identity
     pub fn id(&self) -> String {
         match self {
             Self::User(user) => user.id.to_string(),
@@ -163,7 +127,6 @@ impl Identity {
         }
     }
 
-    /// Get the realm_id this identity belongs to
     pub fn realm_id(&self) -> String {
         match self {
             Self::User(user) => user.realm_id.clone(),
@@ -172,7 +135,6 @@ impl Identity {
         }
     }
 
-    /// Get the user_id (only valid for User identity)
     pub fn user_id(&self) -> String {
         match self {
             Self::User(user) => user.id.to_string(),
@@ -181,7 +143,6 @@ impl Identity {
         }
     }
 
-    /// Get the client_id (only valid for Client identity)
     pub fn client_id(&self) -> String {
         match self {
             Self::User(_) => String::new(),
@@ -190,30 +151,16 @@ impl Identity {
         }
     }
 
-    /// Get the roles for this identity
-    ///
-    /// Returns an empty vector as roles are managed separately through the RBAC system.
-    /// Role-based authorization should use PermissionChecker or RolePermissionRepository.
+    /// Always empty — roles are managed via RBAC (PermissionChecker), never carried on Identity
     pub fn roles(&self) -> Vec<String> {
         vec![]
     }
 
-    /// Check if this identity has access to the specified realm
-    ///
-    /// **Business Rule**: Each user/client can ONLY access resources in their own realm.
-    /// There is NO Super Admin cross-realm access.
-    ///
-    /// # Arguments
-    /// * `target_realm_id` - The realm to check access for
-    ///
-    /// # Returns
-    /// * `true` if the identity belongs to the target realm
-    /// * `false` otherwise
+    /// Own-realm only — no super-admin cross-realm access
     pub fn has_access_to_realm(&self, target_realm_id: &str) -> bool {
         self.realm_id() == target_realm_id
     }
 
-    /// Get the User entity (if this is a User identity)
     pub fn as_user(&self) -> Option<&User> {
         match self {
             Self::User(user) => Some(user),
@@ -221,7 +168,6 @@ impl Identity {
         }
     }
 
-    /// Get the ClientApp entity (if this is a Client identity)
     pub fn as_client(&self) -> Option<&ClientApp> {
         match self {
             Self::Client(client) => Some(client),
@@ -229,7 +175,6 @@ impl Identity {
         }
     }
 
-    /// Get the ClientApiKey entity (if this is a ThirdParty identity)
     pub fn as_third_party(&self) -> Option<&ClientApiKey> {
         match self {
             Self::ThirdParty(api_key) => Some(api_key),
@@ -237,26 +182,18 @@ impl Identity {
         }
     }
 
-    /// Check if this identity represents a user
     pub fn is_user(&self) -> bool {
         matches!(self, Self::User(_))
     }
 
-    /// Check if this identity represents a client
     pub fn is_client(&self) -> bool {
         matches!(self, Self::Client(_))
     }
 
-    /// Check if this identity represents a third-party API key
     pub fn is_third_party(&self) -> bool {
         matches!(self, Self::ThirdParty(_))
     }
 
-    /// Derive the lightweight PrincipalRef for authorization checks.
-    ///
-    /// - User callers: `principal_type = principal_types::USER`, `principal_id = user_id`.
-    /// - API-key callers: `principal_type = principal_types::API_KEY`, `principal_id = client_api_keys.id`.
-    /// - OAuth Client callers: `principal_type = principal_types::CLIENT`, `principal_id = client_app.id`.
     pub fn principal_ref(&self) -> PrincipalRef {
         match self {
             Self::User(user) => PrincipalRef {

@@ -21,10 +21,8 @@ pub(crate) struct MailflowState {
     pub flow_type: MailflowType,
 }
 
-/// The mailflow row is keyed by the sha256 digest of the code, never the raw
-/// code: the code unlocks an unauthenticated password change, so a Redis
-/// dump must not yield anything redeemable. Store and load both derive the
-/// key through here, so the two sides cannot drift.
+/// Keyed by the sha256 digest of the code, never the raw code: the code unlocks an
+/// unauthenticated password change, so a Redis dump must yield nothing redeemable.
 fn key(code: &str) -> String {
     format!("mailflow:{}", hash_otp_code(code))
 }

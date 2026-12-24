@@ -65,7 +65,6 @@ pub trait UserPasskeyRepository: Send + Sync {
 }
 
 /// Realm-level Passkey policy resolved from `realm_config` (config_type='passkey').
-///
 /// Drives the per-realm ceremony options (user-verification requirement and
 /// authenticator-attachment selection) applied at challenge-generation time.
 #[derive(Debug, Clone, Default)]

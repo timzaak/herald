@@ -11,11 +11,8 @@ use uuid::Uuid;
 
 use crate::authorization::cache::PermissionCache;
 
-/// Cache TTL for both organization cache families. Deliberately short and
-/// independent from the flat `principal_perm:*` parameters: membership
-/// changes invalidate explicitly, and the TTL only bounds the staleness
-/// window if an invalidation DEL fails (tier vocabulary edits through the
-/// admin role surface are not wired to this cache and rely on the TTL).
+/// Short TTL bounds staleness if an invalidation DEL fails; tier vocabulary
+/// edits are not wired to this cache and rely on the TTL.
 const CACHE_TTL_SECS: u64 = 60;
 
 /// Organization permission checker with its own short-lived Redis caches,
@@ -68,9 +65,7 @@ impl CachedOrgAuthorizationChecker {
         }
     }
 
-    /// Membership is never cached as absent: a hard-deleted account cascades
-    /// its membership away, and a stale "not a member" marker would be a
-    /// correctness liability with no hot-path benefit worth the risk.
+    /// Membership is never cached as absent (hard-delete cascades make stale negatives a liability).
     async fn load_member_role(
         &self,
         realm_id: &str,
@@ -129,9 +124,6 @@ impl CachedOrgAuthorizationChecker {
         Ok(policies)
     }
 
-    /// Uncached `role_policies` read shared by the cached check path and the
-    /// fresh-read self-hold gate — one query keeps both judging the same
-    /// vocabulary.
     async fn fetch_role_policies(
         &self,
         realm_id: &str,
@@ -150,10 +142,7 @@ impl CachedOrgAuthorizationChecker {
         })
     }
 
-    /// Per-request account status read (never cached): a disabled or deleted
-    /// member must read as denied on the very request that follows the
-    /// status change. A missing account row can only follow a hard delete,
-    /// which cascades memberships away — treat it as disabled defensively.
+    /// Per-request account status read (never cached): denial must be immediate after a status change.
     async fn account_denied(&self, user_id: Uuid) -> Result<bool, CoreError> {
         let status: Option<(i16,)> = sqlx::query_as("SELECT status FROM account WHERE id = $1")
             .bind(user_id)
@@ -181,16 +170,12 @@ impl OrgAuthorizationChecker for CachedOrgAuthorizationChecker {
             return Ok(OrgCheckOutcome::NonMember);
         };
 
-        // Independent reads after the membership resolve run concurrently;
-        // a denial still wins even if the policy read fails — the denial is
-        // already determined by the per-request account read.
         let (denied, policies) = tokio::join!(
             self.account_denied(user_id),
             self.load_role_policies(&org.realm_id, member.role_id),
         );
         if denied? {
-            // member: true, allowed: false — a disabled member stays
-            // distinguishable from a non-member.
+            // member: true, allowed: false — disabled member stays distinguishable.
             return Ok(OrgCheckOutcome::MemberDenied);
         }
         let policies = policies?;

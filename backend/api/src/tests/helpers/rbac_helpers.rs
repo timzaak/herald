@@ -11,10 +11,6 @@ use herald_core::domain::authorization::principal_types;
 use serde_json::json;
 use tower::ServiceExt;
 
-/// 创建角色定义
-///
-/// **返回**: role_id (String)
-///
 pub async fn create_role(
     ctx: &TestContext,
     _realm_id: &str,
@@ -46,10 +42,6 @@ pub async fn create_role(
     role.id
 }
 
-/// 为用户分配角色（通过 user_roles 表）
-///
-/// user_roles 格式: {user_id}, {role_id}, {realm_id}, {client_id}
-///
 pub async fn assign_role_to_user(
     ctx: &TestContext,
     realm_id: &str,
@@ -78,9 +70,6 @@ pub async fn assign_role_to_user(
         .await;
 }
 
-/// 创建仅含单个权限（resource.action）的角色并分配给用户
-///
-/// 场景测试需要"恰好一个特定权限"时使用，避免直接授予 realm-admin 角色。
 pub async fn grant_single_permission(
     ctx: &TestContext,
     user_id: &str,
@@ -139,9 +128,7 @@ pub async fn grant_single_permission(
         .await;
 }
 
-/// Grant ONE permission to a USER principal via a dedicated role (the tool
-/// layer checks RBAC on the OAuth user, never on an API key) and drop the
-/// user's cached role bindings so the grant is visible immediately.
+/// The tool layer checks RBAC on the OAuth user, never on an API key.
 pub(crate) async fn grant_mcp_user_permission(
     ctx: &TestContext,
     user_id: uuid::Uuid,
@@ -149,9 +136,8 @@ pub(crate) async fn grant_mcp_user_permission(
     action: &str,
 ) {
     let role_uuid = uuid::Uuid::now_v7();
-    // roles.name is unique per (realm, client_id); the suffix uses the UUIDv7
-    // random tail because its leading chars encode the timestamp and collide
-    // for same-millisecond generations.
+    // roles.name is unique per (realm, client_id); UUIDv7's leading chars
+    // encode the timestamp and collide for same-millisecond generations.
     sqlx::query(
         "INSERT INTO roles (id, name, description, realm_id, client_id, is_builtin)
          VALUES ($1, $2, $3, $4, $5, false)",

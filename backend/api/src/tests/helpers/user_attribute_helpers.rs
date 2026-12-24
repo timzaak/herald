@@ -1,12 +1,9 @@
-// User-attribute scenario helpers: declaration + value seeding via direct
-// SQL (the API path is what the scenarios exercise; the seed must not go
-// through it), plus an audit-row reader for action assertions.
+// Seeding is direct SQL on purpose: the API path is what the scenarios exercise.
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use sqlx::Row;
 use uuid::Uuid;
 
-/// Insert one attribute definition row (validator columns nullable).
 #[allow(clippy::too_many_arguments)]
 pub async fn declare_user_attribute(
     ctx: &TestContext,
@@ -45,8 +42,7 @@ pub async fn declare_user_attribute(
     .expect("Failed to seed user attribute definition");
 }
 
-/// Insert (or replace) one user's value row for one attribute name.
-/// Works for hidden values too — no definition row is consulted.
+/// No definition row is consulted — works for hidden values too.
 pub async fn seed_user_attribute_value(
     ctx: &TestContext,
     user_id: Uuid,
@@ -71,8 +67,6 @@ pub async fn seed_user_attribute_value(
     .expect("Failed to seed user attribute value");
 }
 
-/// All stored value rows of one user (name, values) — direct persistence
-/// assertions without going through the API under test.
 pub async fn stored_user_attribute_rows(
     ctx: &TestContext,
     user_id: Uuid,
@@ -96,7 +90,6 @@ pub async fn stored_user_attribute_rows(
         .collect()
 }
 
-/// Count audit rows for one action in this test realm.
 pub async fn count_audit_actions(ctx: &TestContext, action: &str) -> i64 {
     sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM audit_events WHERE realm_id = $1 AND action = $2",
@@ -108,9 +101,6 @@ pub async fn count_audit_actions(ctx: &TestContext, action: &str) -> i64 {
     .expect("Failed to count audit actions")
 }
 
-/// Fire one JSON-ready request against the scenario router. `auth` selects
-/// the credential: ("bearer", token) or ("api-key", key) — the superset the
-/// value/oidc faces need; definition scenarios use [`bearer_req`].
 pub async fn scenario_req(
     app: &axum::Router,
     auth: Option<(&str, &str)>,
@@ -139,7 +129,6 @@ pub async fn scenario_req(
         .unwrap()
 }
 
-/// Bearer-only convenience wrapper (admin definition scenarios).
 pub async fn bearer_req(
     app: &axum::Router,
     token: &str,
@@ -150,7 +139,6 @@ pub async fn bearer_req(
     scenario_req(app, Some(("bearer", token)), method, uri, body).await
 }
 
-/// Read a response body as JSON (all-or-nothing assertions read it once).
 pub async fn response_json(response: axum::response::Response) -> serde_json::Value {
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await

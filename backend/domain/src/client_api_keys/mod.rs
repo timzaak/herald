@@ -1,8 +1,3 @@
-// Client API Key domain module
-//
-// This module contains domain entities and services for client API key management.
-// Following six-sided architecture, this layer has ZERO external dependencies.
-
 pub mod constants;
 pub mod entities;
 pub mod services;

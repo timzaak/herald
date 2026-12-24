@@ -10,12 +10,8 @@ import { InvoiceDetailDialog } from '../invoice-detail-dialog'
 import type { InvoiceDetailResponse, CreditNoteResponse } from '@/lib/api-generated'
 import { server } from '@/test/mocks/server'
 
-// ==================== Mocks ====================
-
-// Button uses Radix Slot when asChild=true. Slot.Children.only(null) throws
-// in dev mode when Button renders {isLoading && <Spinner />}{children} because
-// the boolean `false` counts as a child alongside the <a> element.
-// Mock Button to avoid the Slot crash while keeping functional behavior.
+// Button uses Radix Slot when asChild=true; Slot.Children.only(null) throws in dev
+// mode with the boolean isLoading child — mock Button to avoid the Slot crash.
 vi.mock('@/components/ui/button', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const React = require('react')
@@ -57,9 +53,7 @@ vi.mock('@/components/ui/button', () => {
   return { Button, buttonVariants: () => '' }
 })
 
-// The dialog imports Link from @tanstack/react-router. Link needs a router
-// context that JSDOM does not provide; render a plain <a> so the
-// attribution-link testid stays queryable. Mirrors invoice-admin-page.test.tsx.
+// Link needs a router context JSDOM lacks; render a plain <a> so the attribution-link testid stays queryable.
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
     to,
@@ -89,8 +83,6 @@ vi.mock('@tanstack/react-router', () => ({
     )
   },
 }))
-
-// ==================== Test Helpers ====================
 
 const REALM_ID = 'test-realm'
 const INVOICE_ID = 'inv-1'
@@ -254,20 +246,13 @@ function makeCreditNote(overrides: Partial<CreditNoteResponse> = {}): CreditNote
   }
 }
 
-// ==================== Tests ====================
-
 describe('InvoiceDetailDialog', () => {
   beforeEach(() => {
     defaultOnOpenChange.mockClear()
   })
 
-  // ==================== Attribution Block (by field presence) ====================
-
   describe('attribution block by field presence', () => {
-    // The dialog's useQuery gates InvoiceContent (and thus the Attribution
-    // sub-component) behind isLoading. invoice-detail-dialog is present even
-    // during the skeleton phase, so we must wait on a post-load element
-    // (line-items section) before asserting attribution presence/absence.
+    // Wait on a post-load element before asserting attribution: the dialog renders during the skeleton phase.
     const waitForInvoiceLoaded = () =>
       waitFor(() => {
         expect(screen.getByTestId('invoice-line-items-section')).toBeInTheDocument()
@@ -313,8 +298,6 @@ describe('InvoiceDetailDialog', () => {
     })
   })
 
-  // ==================== Status History ====================
-
   describe('status history', () => {
     it('renders chronological events with timestamp and event type', async () => {
       setupDetailDialog()
@@ -325,12 +308,10 @@ describe('InvoiceDetailDialog', () => {
 
       expect(screen.getByText('Status History')).toBeInTheDocument()
 
-      // Events sorted oldest-first: created, updated, issued
       expect(screen.getByText('Created')).toBeInTheDocument()
       expect(screen.getByText('Updated')).toBeInTheDocument()
       expect(screen.getByText('Issued')).toBeInTheDocument()
 
-      // Actor labels: "User" for created and updated, "System" for issued
       const userLabels = screen.getAllByText('User')
       expect(userLabels).toHaveLength(2)
       expect(screen.getByText('System')).toBeInTheDocument()
@@ -369,8 +350,6 @@ describe('InvoiceDetailDialog', () => {
       expect(screen.getByText('No history events')).toBeInTheDocument()
     })
   })
-
-  // ==================== PDF Download Button Visibility ====================
 
   describe('PDF download button per status', () => {
     it('visible for issued status', async () => {
@@ -428,8 +407,6 @@ describe('InvoiceDetailDialog', () => {
     })
   })
 
-  // ==================== Additional Info ====================
-
   describe('additional info section', () => {
     it('renders issue date, due date, payment terms, and notes', async () => {
       setupDetailDialog()
@@ -440,19 +417,15 @@ describe('InvoiceDetailDialog', () => {
 
       const section = within(screen.getByTestId('invoice-additional-info'))
 
-      // Labels
       expect(section.getByText('Issue Date')).toBeInTheDocument()
       expect(section.getByText('Due Date')).toBeInTheDocument()
       expect(section.getByText('Payment Terms')).toBeInTheDocument()
       expect(section.getByText('Additional Information')).toBeInTheDocument()
 
-      // Values
       expect(section.getByText('Net 30')).toBeInTheDocument()
       expect(section.getByText('Test notes')).toBeInTheDocument()
     })
   })
-
-  // ==================== Loading State ====================
 
   describe('loading state', () => {
     it('shows skeleton placeholders while fetching detail', async () => {
@@ -472,26 +445,19 @@ describe('InvoiceDetailDialog', () => {
         />
       )
 
-      // Dialog should be present while loading
       expect(screen.getByTestId('invoice-detail-dialog')).toBeInTheDocument()
 
-      // Skeleton placeholders in header
       const skeletons = document.querySelectorAll('[data-slot="skeleton"]')
       expect(skeletons.length).toBeGreaterThan(0)
 
-      // Wait for loading to complete (seller info only appears after data loads)
       await waitFor(() => {
         expect(screen.getByTestId('invoice-seller-info')).toBeInTheDocument()
       })
     })
   })
 
-  // ==================== Refund Summary & Credit Note List Rendering Gates ====================
-
   describe('refund summary and credit note list rendering gates', () => {
-    // The refund dimension only makes sense for providers where Herald keeps
-    // refund evidence (manual / stripe). Creem acts as Merchant of Record and
-    // stores refunds outside Herald, so the breakdown/list must be omitted.
+    // Refund breakdown only for providers where Herald keeps refund evidence (manual/stripe); Creem (MoR) stores refunds outside.
     const waitForInvoiceLoaded = () =>
       waitFor(() => {
         expect(screen.getByTestId('invoice-line-items-section')).toBeInTheDocument()
@@ -559,8 +525,7 @@ describe('InvoiceDetailDialog', () => {
     })
 
     it('marks voided credit note row with voided testid inline (audit retention)', async () => {
-      // Voided Stripe credit notes remain visible as audit evidence rather than
-      // being removed from the list; the testid is the stable contract.
+      // Voided Stripe credit notes stay visible as audit evidence.
       const voidedNote = makeCreditNote({
         id: 'cn-voided-1',
         source: 'stripe',
@@ -580,8 +545,7 @@ describe('InvoiceDetailDialog', () => {
     })
 
     it('renders over-total alert when amountRefunded exceeds total (stripe anomaly)', async () => {
-      // Cumulative refunds exceeding the total can only happen as a Stripe-side
-      // anomaly; manual creation rejects over-remaining refunds upfront.
+      // Over-total cumulative refunds only happen as a Stripe-side anomaly (manual rejects them upfront).
       setupDetailDialog({
         provider: 'stripe',
         amountRefunded: 25000,
@@ -607,8 +571,7 @@ describe('InvoiceDetailDialog', () => {
     })
 
     it('hides credit note list and note ids for user role (prop-driven trimming)', async () => {
-      // Regular users should not see internal credit note numbers, operators,
-      // or the record-refund entry point; the Dialog hides them via prop.
+      // Regular users never see internal credit-note numbers, operators, or the refund entry point.
       const manualNote = makeCreditNote({ id: 'cn-user-1', source: 'manual' })
       const stripeNote = makeCreditNote({ id: 'cn-user-stripe-1', source: 'stripe' })
 
@@ -623,7 +586,6 @@ describe('InvoiceDetailDialog', () => {
       )
 
       await waitForInvoiceLoaded()
-      // Users still see the high-level refund breakdown per the user detail spec.
       expect(screen.getByTestId('invoice-refund-summary')).toBeInTheDocument()
 
       expect(screen.queryByTestId('credit-note-list')).not.toBeInTheDocument()
@@ -631,8 +593,6 @@ describe('InvoiceDetailDialog', () => {
       expect(screen.queryByTestId('credit-note-list-stripe')).not.toBeInTheDocument()
     })
   })
-
-  // ==================== Not Found / Error State ====================
 
   describe('invoice not found', () => {
     it('shows "Invoice Not Found" when API returns 404', async () => {
@@ -651,7 +611,6 @@ describe('InvoiceDetailDialog', () => {
         />
       )
 
-      // Wait for the error state to render (query retries once, then fails)
       await waitFor(
         () => {
           expect(screen.getByText('Invoice Not Found')).toBeInTheDocument()
@@ -672,8 +631,6 @@ describe('InvoiceDetailDialog', () => {
         />
       )
 
-      // When invoiceId is null, the query is disabled (enabled: open && !!invoiceId).
-      // isLoading stays false and invoice is undefined -> falls into the "not found" branch.
       expect(screen.getByText('Invoice Not Found')).toBeInTheDocument()
     })
   })

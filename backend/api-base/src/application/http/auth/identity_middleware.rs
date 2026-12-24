@@ -16,7 +16,6 @@ use herald_core::domain::authentication::{
 use herald_core::domain::user::UserRepository;
 use uuid::Uuid;
 
-/// Inject a user identity and its browser-token credential context from a Bearer access token.
 #[tracing::instrument(
     skip(state, req, next),
     fields(http.route = "inject_token_identity")
@@ -33,8 +32,7 @@ pub async fn inject_token_identity(
     Ok(next.run(req).await)
 }
 
-/// Shared Bearer validation for the default (browser-only) credential face:
-/// every `/api/*` Bearer surface. MCP credentials are rejected here.
+/// Default face (BrowserOnly) for every `/api/*` Bearer surface; MCP credentials are rejected.
 pub async fn authenticate_bearer(
     state: &AppState,
     headers: &HeaderMap,
@@ -42,12 +40,9 @@ pub async fn authenticate_bearer(
     authenticate_bearer_for(state, headers, &ExpectedTokenAudience::BrowserOnly).await
 }
 
-/// Bearer validation parameterized by the credential face the calling surface
-/// accepts. `/api/*` routes use [`authenticate_bearer`] (BrowserOnly); the
-/// MCP transport passes `McpResource(canonical)` and additionally enforces
-/// the token's generation against the live client_app row, so a disabled
-/// (generation-bumped) MCP client's credentials die even if the Redis family
-/// is still alive.
+/// Bearer validation parameterized by the accepted credential face. MCP Resource tokens additionally
+/// re-check generation against the live client_app row, so a disabled (generation-bumped) client's
+/// credentials die even if the Redis family is still alive.
 pub async fn authenticate_bearer_for(
     state: &AppState,
     headers: &HeaderMap,
@@ -75,12 +70,8 @@ pub async fn authenticate_bearer_for(
         })?
         .ok_or_else(|| ApiError::unauthorized("invalid bearer token"))?;
 
-    // Client resolution: registered tokens re-check the client_app row;
-    // CIMD own-resource tokens have NO row — their `client_app_id` is the
-    // deterministic derived UUID — so the client identity comes from the
-    // token's `cimd_client_id` and the generation re-check is skipped
-    // (a CIMD client has no administrable kill switch; its control points
-    // are user status and family lifecycle).
+    // CIMD own-resource tokens have NO client_app row (their client_app_id is a derived UUID):
+    // identity comes from cimd_client_id and the generation re-check is skipped (no administrable kill switch).
     let (client_id, live_generation) =
         match lookup_token_client_app(state, token_data.client_app_id, &token_data.realm_id).await?
         {
@@ -95,12 +86,8 @@ pub async fn authenticate_bearer_for(
             _ => return Err(ApiError::unauthorized("invalid bearer token")),
         };
 
-    // Credential-face gate: audience and class must match the surface. This
-    // is the bidirectional isolation point — a browser credential never
-    // carries an MCP audience, and an MCP credential is valid ONLY with the
-    // exact canonical resource URI and a generation that still matches the
-    // live client row (a disable bumped it). CIMD tokens (no row) skip the
-    // generation leg.
+    // Bidirectional credential-face isolation: a browser credential never carries an MCP audience; an MCP
+    // credential is valid only with the exact canonical resource URI and a live generation (CIMD skips that).
     match expected {
         ExpectedTokenAudience::BrowserOnly => {
             if token_data.credential_class == CredentialClass::Mcp || token_data.audience.is_some()
@@ -148,10 +135,8 @@ pub async fn authenticate_bearer_for(
     if user.realm_id != token_data.realm_id {
         return Err(ApiError::unauthorized("invalid bearer token"));
     }
-    // Defense in depth: status transitions are expected to revoke token
-    // families when they happen, but a direct-DB edit or a future code path
-    // that flips status without revocation must not leave the account usable.
-    // WaitVerified users keep access so they can complete email verification.
+    // Defense in depth: status changes are expected to revoke token families, but a direct-DB edit or future
+    // path that skips revocation must not leave a disabled account usable (WaitVerified keeps access).
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("invalid bearer token"));
     }
@@ -179,9 +164,8 @@ pub async fn require_admin_console_token(
     Ok(next.run(req).await)
 }
 
-/// Reject browser credentials that were not issued to Herald's first-party UI.
-/// Mount this inside `inject_token_identity` so the credential context already
-/// exists when this guard runs.
+/// Rejects credentials not issued to Herald's first-party UI. Mount inside `inject_token_identity`
+/// so the credential context already exists when this guard runs.
 pub async fn require_first_party_token(
     req: Request,
     next: Next,

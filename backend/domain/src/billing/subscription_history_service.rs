@@ -6,14 +6,9 @@ use crate::billing::{
     detect_change_type, serialize_subscription_state,
 };
 
-/// Subscription history service for tracking subscription changes
-///
-/// This service provides methods to create history events when subscriptions
-/// are created, updated, or canceled through webhooks or API calls.
 pub struct SubscriptionHistoryService;
 
 impl SubscriptionHistoryService {
-    /// Create a history event for a new subscription
     pub fn create_subscription_created_event(
         subscription: &Subscription,
         actor: Option<String>,
@@ -32,7 +27,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a subscription update
     pub fn create_subscription_updated_event(
         old_subscription: &Subscription,
         new_subscription: &Subscription,
@@ -55,7 +49,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a subscription cancellation
     pub fn create_subscription_canceled_event(
         subscription: &Subscription,
         cancel_at_period_end: bool,
@@ -87,7 +80,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a subscription expiration
     pub fn create_subscription_expired_event(
         subscription: &Subscription,
         actor: Option<String>,
@@ -110,7 +102,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a subscription renewal
     pub fn create_subscription_renewed_event(
         subscription: &Subscription,
         actor: Option<String>,
@@ -133,7 +124,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for subscription reactivation
     pub fn create_subscription_reactivated_event(
         subscription: &Subscription,
         actor: Option<String>,
@@ -157,7 +147,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a past due subscription
     pub fn create_subscription_past_due_event(
         subscription: &Subscription,
         actor: Option<String>,
@@ -180,7 +169,6 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a disputed subscription with custom changes
     pub fn create_subscription_disputed_event(
         subscription: &Subscription,
         changes: serde_json::Value,
@@ -204,7 +192,7 @@ impl SubscriptionHistoryService {
         }
     }
 
-    /// Create a history event for a subscription refund without changing subscription state
+    /// Refund history event; subscription state unchanged
     pub fn create_subscription_refunded_event(
         subscription: &Subscription,
         changes: serde_json::Value,

@@ -1,5 +1,3 @@
-// OAuth provider configuration CRUD handlers
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -58,14 +56,13 @@ pub struct OAuthConfigResponse {
     pub updated_at: String,
 }
 
-// Helper function to convert domain entity to response
 fn to_response(config: OAuthProviderConfig) -> OAuthConfigResponse {
     OAuthConfigResponse {
         id: config.id,
         realm_id: config.realm_id,
         provider_type: config.provider_type,
         client_id: config.client_id,
-        // Note: client_secret should not be exposed in GET responses
+        // client_secret is never exposed in responses
         scopes: config.scopes,
         enabled: config.enabled,
         created_at: config.created_at.to_rfc3339(),
@@ -91,9 +88,8 @@ pub async fn list_oauth_configs(
 ) -> Result<ApiResult<Vec<OAuthConfigResponse>>, ApiError> {
     let oauth_config_service = state.service.oauth_config_service();
 
-    // In-handler gate mirroring the service-layer policy (settings.view) so
-    // the handler layer stays protected even if the wired policy regresses to
-    // an AllowAll test double. The realm is pinned by the session token.
+    // In-handler gate mirroring the service-layer policy so the handler stays protected even if
+    // the wired policy regresses to an AllowAll test double; realm pinned by the session token.
     let admin = AdminIdentity::require(identity.clone(), "oauth configs")?;
     admin.require_permission(&state, "settings", "view").await?;
     let realm_id = admin.realm_id().to_string();
@@ -198,7 +194,6 @@ pub async fn create_oauth_config(
     Json(payload): Json<CreateOAuthConfigRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
-    // Validate request
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {}", e)))?;
@@ -249,7 +244,6 @@ pub async fn create_oauth_config(
             }
         })?;
 
-    // Return 201 Created with ApiResult wrapped response
     let response = (StatusCode::CREATED, ApiResult::ok(to_response(config))).into_response();
     Ok(response)
 }
@@ -281,7 +275,6 @@ pub async fn update_oauth_config(
     Json(payload): Json<UpdateOAuthConfigRequest>,
 ) -> Result<ApiResult<OAuthConfigResponse>, ApiError> {
     let ctx = AuditContext::admin(&identity, ip, user_agent_from_headers(&headers));
-    // Validate request
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {}", e)))?;
@@ -301,7 +294,6 @@ pub async fn update_oauth_config(
         "Updating OAuth config"
     );
 
-    // Get existing config to obtain its ID
     let existing_config = oauth_config_service
         .get_config(identity.clone(), &realm_id, &provider_type)
         .await
@@ -318,7 +310,7 @@ pub async fn update_oauth_config(
             }
         })?;
 
-    // Filter out empty client_secret (don't update if empty)
+    // Empty client_secret means "keep the stored one".
     let update_request = UpdateOAuthProviderConfigRequest {
         client_id: payload.client_id,
         client_secret: payload.client_secret.filter(|s| !s.is_empty()),
@@ -387,7 +379,6 @@ pub async fn delete_oauth_config(
         "Deleting OAuth config"
     );
 
-    // Get existing config to obtain its ID
     let existing_config = oauth_config_service
         .get_config(identity.clone(), &realm_id, &provider_type)
         .await

@@ -17,7 +17,6 @@ use herald_core::domain::webhook_outbound::{
 };
 use uuid::Uuid;
 
-/// Delete user
 #[utoipa::path(
     delete,
     path = "/api/users/{userId}",
@@ -52,10 +51,7 @@ pub async fn delete_user(
         "Deleting user"
     );
 
-    // Get admin_user_service
     let admin_user_service = &state.admin_user_service;
-
-    // Call service layer
     admin_user_service
         .delete_user(
             admin.identity().clone(),
@@ -116,8 +112,7 @@ pub async fn delete_user(
         "User deleted successfully"
     );
 
-    // user.deleted carries the whole semantics — cascading role losses are
-    // NOT emitted as individual role.revoked events (noise without signal).
+    // user.deleted carries cascading role losses; no individual role.revoked events.
     state
         .webhook_outbound
         .emit(vec![OutboundEventInput::user_event(

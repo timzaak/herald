@@ -1,25 +1,9 @@
 /**
- * Email-OTP query-option isolation tests (FE-T01 step 2, design §4.5).
- *
- * Target: the migrated `turnstileStatusQueryOptions(realmId, clientId)` (FE-D01)
- * + `emailOtpStatusQueryOptions(realmId)`.
- *
- * High-value contract this protects:
- *  - The Turnstile query was migrated from realm-only to **Client-App-keyed**
- *    (design §4.5 D-PROTECT-01). The old realm-only signature would COLLAPSE
- *    distinct Client Apps' Turnstile status into one cache entry — so the query
- *    key MUST include `clientId`. This is a targeted regression for that
- *    migration: two distinct `clientId` values must produce distinct keys.
- *  - The shipped contract `GetTurnstileStatusData` is `{ body?: never; path;
- *    query: { clientId } }` (FE-D01 CONTRACT NOTE) — i.e. clientId travels as
- *    a **GET query param**, not a POST body. The `queryFn` must issue the
- *    request with `query: { clientId }`.
- *  - `emailOtpStatusQueryOptions` is realm-scoped and distinct from the
- *    turnstile key (no collision between the two OTP-area queries).
- *
- * Per `testing.md`: do NOT assert `typeof queryFn === 'function'` /
- * `staleTime` constants (library-guaranteed / no business contract). Choose
- * 1-2 representative key shapes rather than enumerating every field.
+ * Email-OTP query-option isolation (FE-T01 step 2, design §4.5). Regression
+ * for the Turnstile realm→Client-App key migration: the key MUST include
+ * `clientId` (realm-only keys collapsed distinct apps), and the request must
+ * send clientId as a GET query param, not a body. emailOtpStatus stays
+ * realm-scoped and collision-free with the turnstile key.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
@@ -44,9 +28,7 @@ afterEach(() => {
   server.resetHandlers()
 })
 
-// ===========================================================================
 // turnstileStatusQueryOptions — Client-App-keyed isolation (§4.5 regression)
-// ===========================================================================
 
 describe('turnstileStatusQueryOptions — clientId-keyed query key', () => {
   it('includes clientId in the query key (one representative shape)', () => {
@@ -86,10 +68,8 @@ describe('turnstileStatusQueryOptions — clientId-keyed query key', () => {
   })
 })
 
-// ===========================================================================
 // turnstileStatusQueryOptions — queryFn issues a GET with ?clientId
 // (shipped contract: body?: never, query: { clientId })
-// ===========================================================================
 
 describe('turnstileStatusQueryOptions — queryFn GET with clientId query param', () => {
   it('issues a GET (not POST) with clientId as a query parameter, no request body', async () => {
@@ -149,9 +129,7 @@ describe('turnstileStatusQueryOptions — queryFn GET with clientId query param'
   })
 })
 
-// ===========================================================================
 // emailOtpStatusQueryOptions — realm-scoped, distinct from turnstile key
-// ===========================================================================
 
 describe('emailOtpStatusQueryOptions — realm-scoped isolation', () => {
   it('is realm-scoped (one representative shape)', () => {

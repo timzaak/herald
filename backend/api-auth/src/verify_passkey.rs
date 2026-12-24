@@ -1,10 +1,6 @@
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield Null, mapped to
+// absence paths); clippy cannot see that contract, so it is silenced file-wide.
+// Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
 use axum::{
@@ -49,8 +45,7 @@ use crate::passkey_rp::{ensure_passkey_enabled, read_realm_passkey_config, resol
 
 const PASSKEY_VERIFY_FAILED: &str = "Passkey 验证失败";
 
-/// Usernameless passkey verify cannot resolve a user id before authentication,
-/// so failed attempts are audited with this generic actor id.
+/// Failed attempts audited with this generic actor id (usernameless login cannot resolve a user before auth).
 fn passkey_audit_actor() -> String {
     "passkey:unknown".to_string()
 }
@@ -139,15 +134,8 @@ pub struct Passkey2faVerifyRequest {
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
 
-/// Public Passkey enablement flags for a Realm.
-///
-/// Mirrors `email_otp::status`: consumed by the login page to gate the passkey
-/// entry *before* any passkey endpoint is called, instead of relying on a 404
-/// from `POST /login/passkey/options` to hide it after mount. `forceEnabled`
-/// carries the realm's force mode for the post-login guidance UI (register a
-/// passkey) — guidance only, the backend never blocks login on it.
-/// Returns `{ enabled: false, forceEnabled: false }` when the config is absent
-/// or malformed (opt-in per Realm).
+/// Mirrors `email_otp::status`: lets the login page gate the passkey entry before any passkey
+/// endpoint is called. `forceEnabled` is post-login guidance only — the backend never blocks on it.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyStatusResponse {
@@ -198,8 +186,7 @@ pub async fn handle_passkey_options(
     Valid(Json(req)): Valid<Json<PasskeyOptionsRequest>>,
 ) -> Result<impl IntoResponse, ApiError> {
     ensure_passkey_enabled(&state, &realm_id).await?;
-    // Resolve the Client App (validates realm/enabled) before Turnstile so the
-    // human-verification check can read its Turnstile config (D-PROTECT-01).
+    // Client App resolved before Turnstile so its Turnstile config is readable (D-PROTECT-01).
     let client_app = mailflow::require_enabled_client(&state, &realm_id, &req.client_id).await?;
     verify_turnstile_for_client_app(
         &state,
@@ -276,7 +263,6 @@ pub async fn handle_passkey_verify(
     {
         Ok(value) => value,
         Err(e) => {
-            // Audit passkey login failure (mirrors login.rs password-failure audit).
             let actor = passkey_audit_actor();
             if let Err(audit_err) = state
                 .audit_event_repository
@@ -520,10 +506,8 @@ async fn finish_login(
     }
 
     let user = state.user_repository.get_user_by_id(user_id).await?;
-    // Disabled/soft-deleted accounts must not complete passkey login or even
-    // receive a consent-restricted session — every other entrance rejects
-    // before issuing tokens (see the OAuth callback's defense-in-depth note).
-    // WaitVerified still passes so email verification can continue.
+    // Disabled/soft-deleted accounts must not complete login or even receive a consent-restricted
+    // session. WaitVerified still passes so email verification can continue.
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("Account is disabled"));
     }
@@ -602,9 +586,7 @@ async fn finish_login(
             return Err(ApiError::bad_request("OAuth state redirect_uri mismatch"));
         }
 
-        // The authorize endpoint checked the client when the flow started;
-        // the pending state can outlive a disable, so re-check at login
-        // completion before any code is minted.
+        // Pending state can outlive a client disable; re-check before minting any code.
         crate::oauth_oidc::ensure_mcp_client_still_enabled(
             state,
             &login_state.realm_id,
@@ -640,9 +622,7 @@ async fn finish_login(
                 ApiError::internal("Redis operation error")
             })?;
 
-        // Audit passkey login success on the OAuth branch too (mirrors
-        // login.rs's OAuth-branch audit) — without this, passkey+OAuth logins
-        // formed an audit blind spot.
+        // Without this branch, passkey+OAuth logins formed an audit blind spot.
         if let Err(audit_err) = state
             .audit_event_repository
             .create(NewAuditEvent {
@@ -689,7 +669,6 @@ async fn finish_login(
         .into_response());
     }
 
-    // Audit passkey login success (mirrors login.rs password-success audit).
     if let Err(audit_err) = state
         .audit_event_repository
         .create(NewAuditEvent {
@@ -939,8 +918,6 @@ pub async fn status(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
 ) -> Result<Json<PasskeyStatusResponse>, ApiError> {
-    // Anonymous pre-auth status GET — same per-IP cap as the sibling
-    // anonymous public GETs.
     rate_limit_hit(
         &state,
         format!("rl:passkey-status:ip:{ip}"),

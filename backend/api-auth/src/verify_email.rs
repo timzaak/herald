@@ -33,7 +33,7 @@ pub struct VerifyEmailTriggerRequest {
     pub client_id: String,
     #[validate(email)]
     pub email: String,
-    pub turnstile_token: Option<String>, // Optional: required only if Turnstile is enabled for realm
+    pub turnstile_token: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -70,16 +70,13 @@ pub async fn trigger(
 ) -> Result<ApiResult<VerifyEmailTriggerResponse>, ApiError> {
     let email = normalize_email(&payload.email);
 
-    // Resolve the Client App (validates realm/enabled) before Turnstile so the
-    // human-verification check can read its Turnstile config (D-PROTECT-01).
+    // Client App resolved before Turnstile so its Turnstile config is readable (D-PROTECT-01).
     let client_app =
         mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
 
-    // turnstile 校验（按 Client App 配置，D-PROTECT-01）
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // ip + email 限流：每分钟最多 5 次
     rate_limit_hit(
         &state,
         format!("rl:verify_email:ip:{ip}"),
@@ -95,7 +92,6 @@ pub async fn trigger(
     )
     .await?;
 
-    // Use UserService to trigger email verification
     let code = state
         .service
         .user_service()
@@ -106,10 +102,7 @@ pub async fn trigger(
             ApiError::internal("Failed to store email verification code".to_string())
         })?;
 
-    // The verification-code row stores only the digest; mirror
-    // the raw code under the non-production debug echo so demo/E2E suites
-    // without a readable mailbox can complete the flow. Production never
-    // writes it.
+    // Row stores only the digest; raw code mirrored under the non-production debug echo (demo/E2E), never in production.
     store_email_code_debug_echo(&state, &realm_id, "verify_email", &email, &code).await;
 
     mailflow::store(
@@ -181,7 +174,6 @@ pub async fn confirm(
 
     let client = mailflow::load_client(&state, &code, &realm_id, MailflowType::VerifyEmail).await?;
 
-    // Use UserService to verify email
     let verified_user = state
         .service
         .user_service()
@@ -197,11 +189,8 @@ pub async fn confirm(
             }
         })?;
 
-    // Registration points: the no-verification path grants at register time;
-    // this activation point is the equivalent moment when the realm requires
-    // email verification (points.md: same registration flow must not differ
-    // by the verification toggle). Idempotent on `registration:{user_id}`, so
-    // a re-verify cannot double-grant; best-effort like the register path.
+    // Equivalent grant moment to the register-time grant when the realm requires
+    // email verification (points.md); idempotent, best-effort.
     if let Err(e) = state
         .registration_service
         .handle_user_registration(verified_user.id, &realm_id)

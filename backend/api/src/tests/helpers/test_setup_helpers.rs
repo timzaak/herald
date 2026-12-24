@@ -1,33 +1,3 @@
-// =============================================================================
-// Test Setup Helper Functions
-// =============================================================================
-//
-// **Purpose**: Eliminate common code duplication across all scenario tests by
-// providing shared utilities for authentication, request building, and response validation.
-//
-// **Benefits**:
-// - Reduces test code by 40-50%
-// - Provides consistent test patterns
-// - Easier to maintain and extend
-// - Centralized authentication logic
-//
-// **Usage**:
-// ```rust
-// use crate::tests::helpers::test_setup_helpers::*;
-//
-// // Create admin user and login
-// let token = create_admin_and_login(ctx, "admin@test.com", "admin123").await;
-//
-// // Make authenticated request
-// let response = make_authenticated_get_request(ctx, &token, "/api/users", None).await;
-//
-// // Validate response
-// assert_response_success(&response);
-// let data = assert_response_data(&response);
-// ```
-//
-// =============================================================================
-
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use axum::{
     body::Body,
@@ -37,24 +7,6 @@ use serde_json::json;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-// =============================================================================
-// Authentication Helpers
-// =============================================================================
-
-/// Create regular user and login, returning (user_id, token)
-///
-/// # Arguments
-/// * `ctx` - Test context
-/// * `email` - User email
-/// * `password` - User password
-///
-/// # Returns
-/// (user_id, token) tuple
-///
-/// # Example
-/// ```rust
-/// let (user_id, token) = create_user_and_login(ctx, "user@test.com", "password123").await;
-/// ```
 pub async fn create_user_and_login(
     ctx: &mut TestContext,
     email: &str,
@@ -70,20 +22,6 @@ pub async fn create_user_and_login(
     (user_id, token)
 }
 
-/// Create test user with password hashing (without authentication/roles)
-///
-/// # Arguments
-/// * `ctx` - Test context
-/// * `email` - User email
-/// * `password` - User password
-///
-/// # Returns
-/// User UUID
-///
-/// # Example
-/// ```rust
-/// let user_id = create_test_user(ctx, "user@test.com", "password123").await;
-/// ```
 pub async fn create_test_user(ctx: &mut TestContext, email: &str, password: &str) -> Uuid {
     let user_uuid = Uuid::now_v7();
     let password_hash =
@@ -101,17 +39,14 @@ pub async fn create_test_user(ctx: &mut TestContext, email: &str, password: &str
     .await
     .expect("Failed to create test user");
 
-    // Register-time consent is recorded by the real register handler. Test users
-    // created via SQL bypass that path, so mirror it here to prevent the legal-
-    // consent gate (BE-D08) from blocking their logins.
+    // SQL-created users bypass the register handler's consent recording;
+    // mirror it so the legal-consent gate (BE-D08) doesn't block their logins.
     record_test_user_consent(&ctx._app_state.pool, user_uuid, &ctx._realm_id).await;
 
     user_uuid
 }
 
-/// Record consent to the current effective ToS and Privacy Policy for a test user.
-/// Mirrors the registration-time consent recording so that subsequent logins do
-/// not get blocked by the legal-consent gate (BE-D08).
+/// Mirrors registration-time consent recording (legal-consent gate BE-D08).
 pub async fn record_test_user_consent(pool: &sqlx::PgPool, user_id: Uuid, realm_id: &str) {
     for agreement_type in ["terms_of_service", "privacy_policy"] {
         let version_id: Option<Uuid> = sqlx::query_scalar(
@@ -146,20 +81,6 @@ pub async fn record_test_user_consent(pool: &sqlx::PgPool, user_id: Uuid, realm_
     }
 }
 
-/// Perform login and return authentication token
-///
-/// # Arguments
-/// * `ctx` - Test context
-/// * `email` - User email
-/// * `password` - User password
-///
-/// # Returns
-/// Authentication token string
-///
-/// # Example
-/// ```rust
-/// let token = login_user(ctx, "admin@test.com", "password123").await;
-/// ```
 pub async fn login_user(ctx: &mut TestContext, email: &str, password: &str) -> String {
     let login_payload = json!({
         "clientId": ctx._client_id,
@@ -187,25 +108,6 @@ pub async fn login_user(ctx: &mut TestContext, email: &str, password: &str) -> S
     token.expect("Login should return accessToken")
 }
 
-// =============================================================================
-// HTTP Request Helpers
-// =============================================================================
-
-// =============================================================================
-// Response Validation Helpers
-// =============================================================================
-
-/// Assert response contains error message
-///
-/// # Arguments
-/// * `response` - HTTP response to validate
-/// * `expected_message` - Expected error message (optional)
-///
-/// # Example
-/// ```rust
-/// let response = make_authenticated_get_request(ctx, &token, "/users", None).await;
-/// assert_response_error(&response, Some("User not found"));
-/// ```
 pub fn assert_response_error(response: &serde_json::Value, expected_message: Option<&str>) {
     assert!(
         response.get("error").is_some() || response.get("message").is_some(),

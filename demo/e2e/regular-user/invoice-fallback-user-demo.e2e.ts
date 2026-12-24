@@ -1,20 +1,5 @@
-/**
- * Invoice Fallback User Demo Tests
- *
- * User Stories:
- * - US-IF-005: Regular user views external provider invoices
- * - US-IF-006: Download external invoice PDF or view provider page
- *
- * User Stories: docs/user-stories/billing/invoice-fallback.md
- *
- * Session switching:
- * - Admin operations: loginAsAdmin -> navigate to /{realmId}/manage/billing/invoices
- * - User operations: loginAsUser -> navigate to /{realmId}/user/invoices
- *
- * Seeding: Uses seedExternalInvoice and seedCreemPaymentAttempt from DE-D01 helpers.
- * External invoices are seeded with account_id set to the user's account so they
- * appear in /api/realms/{realmId}/my-invoices.
- */
+// US-IF-005/006 - external provider invoices view/download; seeded with the user's account_id so they
+// surface in /my-invoices.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { DEMO_ADMIN, DEMO_USERS } from '../helpers/auth'
@@ -41,10 +26,6 @@ function execPgSql(query: string): string {
   ).trim()
 }
 
-/**
- * Look up a user's account ID by email and realm.
- * Returns the UUID of the account row.
- */
 function lookupAccountId(userEmail: string, realmId: string): string {
   const userId = execPgSql(
     `SELECT id FROM account WHERE email = '${userEmail}' AND realm_id = '${realmId}'`,
@@ -55,10 +36,6 @@ function lookupAccountId(userEmail: string, realmId: string): string {
   return userId
 }
 
-/**
- * Seed a Stripe external invoice associated with the given user account.
- * The invoice will appear in the user's "My Invoices" list.
- */
 function seedStripeInvoiceForUser(options: {
   userEmail: string
   realmId?: string
@@ -85,10 +62,6 @@ function seedStripeInvoiceForUser(options: {
   })
 }
 
-/**
- * Seed a Creem external invoice associated with the given user account.
- * No external URLs -- simulates a Creem MoR invoice with no PDF/hosted link.
- */
 function seedCreemInvoiceForUser(options: {
   userEmail: string
   realmId?: string
@@ -103,24 +76,12 @@ function seedCreemInvoiceForUser(options: {
   })
 }
 
-/**
- * Navigate to the admin invoice page and open the detail dialog
- * for a specific invoice by clicking its "View" action in the dropdown menu.
- */
 async function openInvoiceDetailDialog(page: import('@playwright/test').Page, invoiceId: string) {
-  // Open the actions dropdown menu
   await page.getByTestId(`invoice-actions-menu-${invoiceId}`).click()
-  // Click the "View" action to open the detail dialog
   await page.getByTestId(`invoice-view-${invoiceId}`).click()
-  // Wait for the dialog to appear
   await expect(page.getByTestId('invoice-detail-dialog')).toBeVisible({ timeout: 10000 })
 }
 
-/**
- * Clean up all external invoices created by this test suite.
- * Deletes invoices where invoice_number LIKE 'EXT-%' to avoid
- * interfering with regular test data cleanup.
- */
 function cleanupExternalInvoices(realmId: string, invoiceIds: string[]) {
   for (const id of invoiceIds) {
     try {
@@ -133,9 +94,6 @@ function cleanupExternalInvoices(realmId: string, invoiceIds: string[]) {
   }
 }
 
-/**
- * Clean up payment attempts created for Creem rejection tests.
- */
 function cleanupPaymentAttempts(attemptIds: string[]) {
   for (const id of attemptIds) {
     try {
@@ -146,9 +104,7 @@ function cleanupPaymentAttempts(attemptIds: string[]) {
   }
 }
 
-// ============================================================================
 // Test Suite
-// ============================================================================
 
 test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
   test.beforeEach(async ({ page }) => {
@@ -165,9 +121,7 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
     })
   })
 
-  // ==========================================================================
   // US-IF-005: User External Invoice Viewing
-  // ==========================================================================
 
   test.describe('US-IF-005: User External Invoice Viewing', () => {
     test('should display provider badge for external invoices in user invoice list', async ({
@@ -178,7 +132,6 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
       const user = DEMO_USERS.user1
       const invoiceIdsToCleanup: string[] = []
 
-      // Step 1: Seed a Stripe external invoice associated with the user
       const invoice = seedStripeInvoiceForUser({ userEmail: user.email })
       invoiceIdsToCleanup.push(invoice.id)
 
@@ -196,7 +149,6 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         const row = table.locator('tbody tr').filter({ hasText: invoice.invoiceNumber })
         await expect(row).toBeVisible({ timeout: 10000 })
 
-        // Verify the provider badge shows "Stripe"
         // Provider column is at cell index 2 (after #, Invoice Number).
         // Scope to this cell to avoid strict mode violations when "Stripe" appears
         // in both the provider badge and the action link.
@@ -204,7 +156,6 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         await expect(providerCell.getByText('Stripe', { exact: true })).toBeVisible()
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -248,7 +199,6 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         await expect(page.getByTestId('invoice-download-pdf-button')).toBeVisible()
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -264,7 +214,6 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
       const user = DEMO_USERS.user1
       const attemptIdsToCleanup: string[] = []
 
-      // Step 1: Seed a Creem payment_attempt associated with the user.
       // IMPORTANT: purchase history only lists attempts with
       // target_type='entitlement_mapping' AND status='Succeeded', so override
       // both -- otherwise the row never renders and the Invoice button cannot
@@ -310,7 +259,6 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         await expect(page.getByTestId('apply-form-page')).toHaveCount(0)
       })
 
-      // Cleanup
       cleanupPaymentAttempts(attemptIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -319,9 +267,7 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
     })
   })
 
-  // ==========================================================================
   // US-IF-006: Download External Invoice PDF or View Provider Page
-  // ==========================================================================
 
   test.describe('US-IF-006: Download External Invoice PDF or View Provider Page', () => {
     test('should show PDF download link for external invoice with externalPdfUrl', async ({
@@ -354,12 +300,10 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         const downloadPdfButton = page.getByTestId(`invoice-download-pdf-${invoice.id}`)
         await expect(downloadPdfButton).toBeVisible({ timeout: 10000 })
 
-        // Verify the href points to the PDF URL (the <a> is the direct target of the testid via asChild)
         const linkHref = await downloadPdfButton.getAttribute('href')
         expect(linkHref).toBe(pdfUrl)
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -393,16 +337,13 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         const viewProviderLink = page.getByTestId(`invoice-view-provider-${invoice.id}`)
         await expect(viewProviderLink).toBeVisible({ timeout: 10000 })
 
-        // Verify the link contains the "Stripe" provider label
         await expect(viewProviderLink).toContainText('Stripe')
 
-        // Verify the href points to the hosted URL
         // The testid targets the <a> element directly (Button asChild pattern)
         const linkHref = await viewProviderLink.getAttribute('href')
         expect(linkHref).toBe(hostedUrl)
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -431,11 +372,9 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         const managedText = page.getByTestId(`invoice-managed-external-${invoice.id}`)
         await expect(managedText).toBeVisible({ timeout: 10000 })
 
-        // Verify the text contains the Creem provider label
         await expect(managedText).toContainText('Creem')
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -472,13 +411,11 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         const downloadButton = page.getByTestId('invoice-download-pdf-button')
         await expect(downloadButton).toBeVisible()
 
-        // Verify the href points to the external PDF URL
         // The testid targets the <a> element directly (Button asChild pattern)
         const linkHref = await downloadButton.getAttribute('href')
         expect(linkHref).toBe(pdfUrl)
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(
@@ -515,11 +452,9 @@ test.describe('[Regular User] Invoice Fallback User Demo Tests', () => {
         const viewInProviderButton = page.getByTestId('invoice-view-in-provider-button')
         await expect(viewInProviderButton).toBeVisible()
 
-        // Verify the button contains the provider label text
         await expect(viewInProviderButton).toContainText('Stripe')
       })
 
-      // Cleanup
       cleanupExternalInvoices(REALM_ID, invoiceIdsToCleanup)
 
       await demoLogger.testCode.log(

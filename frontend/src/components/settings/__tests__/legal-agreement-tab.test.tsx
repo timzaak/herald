@@ -42,12 +42,9 @@ function setupAdminAgreementsHandler(response: { agreements: AdminAgreementView[
   )
 }
 
-// Stub the per-(realm,type) draft GET to return a 404 ("no draft") by default.
-// Individual tests override with a 200 when they need a staged draft. The 404
-// path is the normal "no draft yet" state the query option collapses to null —
-// the body must mirror the backend's ErrorResponse (a numeric `status` field),
-// because the option reads `response.error.status` to detect it; an empty-body
-// 404 would parse to no error object and surface as a query error instead.
+// Default draft GET: 404 ("no draft"). The body must mirror the backend ErrorResponse
+// (numeric `status`): the query option reads response.error.status — an empty-body 404
+// would surface as a query error instead of null.
 const draftNotFound = () =>
   new HttpResponse(JSON.stringify({ status: 404, code: 'not_found', message: 'no draft' }), {
     status: 404,
@@ -63,10 +60,7 @@ function setupDraftNotFound() {
   )
 }
 
-// Stub the version-detail GET (the platform-default prefill source) with a
-// fixed template body for any version id. Default-source cards seed their
-// editor from this once no-draft is confirmed, so tests exercising the editor
-// must either wait for this prefill or override with a specific body.
+// Fixed version-detail body (the platform-default prefill source); editor tests wait for the prefill or override.
 const DEFAULT_TEMPLATE_BODY = '# Platform default template\n\nTemplate body.'
 function setupDefaultVersionTemplate(body: string = DEFAULT_TEMPLATE_BODY, onCall?: () => void) {
   server.use(
@@ -85,9 +79,7 @@ function setupDefaultVersionTemplate(body: string = DEFAULT_TEMPLATE_BODY, onCal
   )
 }
 
-// Wait for the platform-default prefill to land in the editor so subsequent
-// typing/clearing is deterministic (typing before the seed resolves would
-// append to or race with the seeded content).
+// Wait for the prefill to land so subsequent typing/clearing is deterministic.
 async function waitForPrefill() {
   await waitFor(() => {
     expect(
@@ -96,8 +88,6 @@ async function waitForPrefill() {
   })
 }
 
-// Wait for the platform-default prefill to land, then clear the editor so a
-// test starts from empty content deterministically.
 async function clearPrefilledEditor(user: ReturnType<typeof userEvent.setup>) {
   await waitForPrefill()
   await user.clear(screen.getByTestId('legal-content-en-input-terms_of_service'))
@@ -187,9 +177,7 @@ describe('LegalAgreementTab', () => {
     expect(screen.getByTestId('legal-history-empty-terms_of_service')).toBeInTheDocument()
   })
 
-  // 内部部署模式：开关必须反映后端存储值。UI 与后端读值漂移会导致
-  // 管理员以为已关闭而实际仍在收集同意（或反之）。开关在 settings 查询
-  // resolve 前按 fail-open 渲染为开启态，故等待落值后再断言。
+  // 开关必须反映后端存储值（漂移会让管理员误判合规状态）；settings 落值前按 fail-open 渲染。
   it('renders the consent switch mirroring the stored realm setting', async () => {
     setupAdminAgreementsHandler({
       agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
@@ -204,7 +192,7 @@ describe('LegalAgreementTab', () => {
     expect(screen.getByTestId('legal-consent-switch-off-notice')).toBeInTheDocument()
   })
 
-  // 开关默认开启（后端缺失行 fail-open）：无配置时 UI 不得显示关闭态。
+  // 后端缺失行 fail-open：无配置时 UI 不得显示关闭态。
   it('defaults the consent switch to enabled while settings load or on failure', async () => {
     setupAdminAgreementsHandler({
       agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
@@ -221,17 +209,14 @@ describe('LegalAgreementTab', () => {
     const switchEl = await screen.findByTestId('legal-consent-switch')
     expect(switchEl).toHaveAttribute('data-state', 'checked')
     expect(screen.queryByTestId('legal-consent-switch-off-notice')).not.toBeInTheDocument()
-    // Fail-open 不等于静默：读取失败必须留下可见痕迹，否则管理员会把
-    // 「加载失败」误读成「确实开启」。（错误在 RETRY_COUNT 重试耗尽后才
-    // 落定，需等待。）
+    // Fail-open ≠ 静默：读取失败必须可见（错误在重试耗尽后才落定，需等待）。
     await waitFor(
       () => expect(screen.getByTestId('legal-consent-switch-load-error')).toBeInTheDocument(),
       { timeout: 5000 }
     )
   })
 
-  // 切换即落库：开关点击必须 PUT 新值——一次点击丢失会留下"看起来关了
-  // 实际还开着"的合规缺口。
+  // 切换即落库：一次点击丢失会留下"看似已关实际仍开"的合规缺口。
   it('PUTs the next switch state when toggled with manage permission', async () => {
     setupAdminAgreementsHandler({
       agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
@@ -302,8 +287,6 @@ describe('LegalAgreementTab', () => {
     const user = userEvent.setup()
 
     const publishButton = await screen.findByTestId('legal-publish-button-terms_of_service')
-    // Clear the prefilled template so the "cannot publish empty content"
-    // guard fires.
     await clearPrefilledEditor(user)
     await user.click(publishButton)
 
@@ -358,8 +341,6 @@ describe('LegalAgreementTab', () => {
     const user = userEvent.setup()
 
     await screen.findByTestId('legal-publish-button-terms_of_service')
-    // Start from an empty editor so the saved draft content is exactly what
-    // was typed.
     await clearPrefilledEditor(user)
 
     await user.type(
@@ -369,7 +350,6 @@ describe('LegalAgreementTab', () => {
     await user.type(screen.getByTestId('legal-content-en-input-terms_of_service'), 'Updated terms')
     await user.click(screen.getByTestId('legal-publish-button-terms_of_service'))
 
-    // Publish saves the draft first (PUT .../draft), then publishes (POST .../publish).
     await waitFor(() => {
       expect(saveDraftBody).toEqual({
         content: { en: 'Updated terms' },
@@ -381,7 +361,6 @@ describe('LegalAgreementTab', () => {
     await waitFor(() => {
       expect(publishCalls).toBe(1)
     })
-    // The publish body carries the version_label override (the form's current label).
     expect(publishBody).toEqual({ version_label: 'Summer update' })
 
     await waitFor(() => {
@@ -444,7 +423,6 @@ describe('LegalAgreementTab', () => {
       mode: 'full_text',
       external_url: null,
     })
-    // Saving a draft must NOT publish.
     expect(publishCalls).toBe(0)
   })
 
@@ -457,8 +435,6 @@ describe('LegalAgreementTab', () => {
     const user = userEvent.setup()
 
     await screen.findByTestId('legal-preview-button-terms_of_service')
-    // Start from an empty editor so the previewed Markdown is exactly the
-    // markup typed below.
     await clearPrefilledEditor(user)
     await user.type(
       screen.getByTestId('legal-content-en-input-terms_of_service'),
@@ -468,7 +444,6 @@ describe('LegalAgreementTab', () => {
 
     const dialog = await screen.findByTestId('legal-preview-dialog-terms_of_service')
     expect(dialog).toBeInTheDocument()
-    // The Markdown renderer turns "# Heading" into an <h1> and "**bold**" into <strong>.
     expect(dialog.querySelector('h1')).not.toBeNull()
     expect(dialog.querySelector('strong')).not.toBeNull()
   })
@@ -490,8 +465,7 @@ describe('LegalAgreementTab', () => {
 
     renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
 
-    // Wait for the draft to load and seed the form. The discard button only
-    // renders when a draft is present, so it doubles as a load gate.
+    // Discard button renders only when a draft is present (doubles as load gate).
     await screen.findByTestId('legal-discard-draft-button-terms_of_service')
     expect(
       (screen.getByTestId('legal-version-label-input-terms_of_service') as HTMLInputElement).value
@@ -502,13 +476,9 @@ describe('LegalAgreementTab', () => {
   })
 
   it('does not reset the mode select when a staged draft resolves after the admin edits the form', async () => {
-    // Regression: the seed effect used to re-run whenever the React Query
-    // `draft` reference changed. In the demo suite a prior run left a staged
-    // draft, so this run's draft GET resolved AFTER the admin had already
-    // switched `mode` to link — the effect then `form.reset({ mode: 'full_text' })`
-    // and clobbered the manual selection, so the external URL field vanished.
-    // Reproduce by holding the draft GET (a real staged draft) pending until
-    // after the admin picks link.
+    // Regression: the seed effect re-ran on every React Query draft reference change and
+    // clobbered a manual mode switch made before a staged draft resolved. Reproduced by
+    // holding the draft GET pending until after the admin picks link.
     let resolveDraft!: () => void
     const draftGate = new Promise<void>((resolve) => {
       resolveDraft = resolve
@@ -536,17 +506,11 @@ describe('LegalAgreementTab', () => {
     renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
     const user = userEvent.setup()
 
-    // Draft GET is still pending, so the form is blank. The admin switches
-    // hosting mode to link; the external URL field mounts.
     const card = await screen.findByTestId('legal-agreement-card-terms_of_service')
     await user.selectOptions(within(card).getByTestId('legal-mode-select-terms_of_service'), 'link')
     await screen.findByTestId('legal-external-url-input-terms_of_service')
 
-    // The staged draft now resolves (mode=full_text). On the buggy code the seed
-    // effect re-runs asynchronously and `form.reset({ mode: 'full_text' })`
-    // flips the select back to full_text, unmounting the external URL field.
-    // Let React flush the post-resolution reseed before asserting, so the test
-    // actually observes the regression rather than racing past it.
+    // Let React flush the post-resolution reseed before asserting.
     resolveDraft()
     await new Promise((resolve) => setTimeout(resolve, 300))
 
@@ -653,7 +617,6 @@ describe('LegalAgreementTab', () => {
     renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
 
     const previewButton = await screen.findByTestId('legal-preview-button-terms_of_service')
-    // The guard under test is "no content → no preview".
     const user = userEvent.setup()
     await clearPrefilledEditor(user)
     expect(previewButton).toBeDisabled()
@@ -696,7 +659,6 @@ describe('LegalAgreementTab', () => {
     await screen.findByTestId('legal-history-row-terms_of_service-tos-v1')
     await user.click(screen.getByTestId('legal-history-view-button-terms_of_service-tos-v1'))
 
-    // The version body is fetched on demand and rendered as Markdown.
     const dialog = await screen.findByTestId('legal-version-dialog-terms_of_service')
     expect(dialog).toBeInTheDocument()
     await waitFor(() => {
@@ -712,9 +674,7 @@ describe('LegalAgreementTab', () => {
 
     renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
 
-    // A brand-new realm rides the platform default; the editor must open with
-    // that template so the admin tweaks it instead of writing from scratch,
-    // and the hint explains that publishing makes it a custom version.
+    // New realm rides the platform default; the editor opens with the template (tweak, not rewrite).
     await waitForPrefill()
     expect(
       (screen.getByTestId('legal-version-label-input-terms_of_service') as HTMLInputElement).value
@@ -734,9 +694,8 @@ describe('LegalAgreementTab', () => {
     renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
 
     await screen.findByTestId('legal-agreement-card-terms_of_service')
-    // Custom realms start blank on purpose: publishing mints a new immutable
-    // version and triggers reconsent, so edits must start deliberately. Let a
-    // potential (buggy) prefill fetch land before asserting absence.
+    // Custom realms start blank on purpose (publish mints an immutable version + reconsent);
+    // wait out any buggy prefill fetch before asserting absence.
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(
       (screen.getByTestId('legal-content-en-input-terms_of_service') as HTMLTextAreaElement).value
@@ -748,10 +707,8 @@ describe('LegalAgreementTab', () => {
   })
 
   it('keeps the editor blank after publishing instead of reseeding the platform template', async () => {
-    // Regression: publishing deletes the draft and refetches both queries;
-    // the draft-null resolution can land while `source` still reads the stale
-    // 'default'. The prefill must stay suppressed after publish so the editor
-    // doesn't fill back up with the platform template.
+    // Regression: draft-null resolution can land while source still reads the stale 'default';
+    // prefill must stay suppressed after publish or the editor refills with the platform template.
     let publishCalls = 0
     server.use(
       http.put(`http://localhost:3000/api/legal/admin/agreements/terms_of_service/draft`, () =>
@@ -778,7 +735,6 @@ describe('LegalAgreementTab', () => {
     renderWithProviders(<LegalAgreementTab realmId={realmId} canManage />)
     const user = userEvent.setup()
 
-    // Publish the prefilled template unmodified.
     await waitForPrefill()
     await user.click(screen.getByTestId('legal-publish-button-terms_of_service'))
     await waitFor(() => {

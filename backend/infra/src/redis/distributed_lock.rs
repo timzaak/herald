@@ -1,8 +1,3 @@
-// Distributed Lock Service - Infrastructure Layer
-//
-// Provides distributed locking using Redis for concurrent operation control
-// Prevents race conditions in multi-instance deployments
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,10 +7,7 @@ use herald_domain::common::entities::app_errors::CoreError;
 const DEFAULT_TTL: Duration = Duration::from_secs(30); // 30 second default lock timeout
 const LOCK_RETRY_DELAY: Duration = Duration::from_millis(50); // 50ms between retries
 
-/// Distributed Lock
-///
-/// Uses Redis SET NX EX pattern for atomic lock acquisition
-/// Supports automatic release via Lua script
+/// SET NX EX acquisition; Lua-script atomic release.
 pub struct DistributedLock {
     redis: Arc<RedisConnectionManager>,
 }
@@ -25,7 +17,6 @@ impl DistributedLock {
         Self { redis }
     }
 
-    /// Helper method to get a Redis connection
     async fn get_conn(&self) -> Result<redis::aio::ConnectionManager, CoreError> {
         self.redis
             .get()
@@ -33,10 +24,7 @@ impl DistributedLock {
             .map_err(|e| CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e)))
     }
 
-    /// Try to acquire a lock for the given key
-    ///
-    /// Returns None if the lock cannot be acquired (already held)
-    /// Returns Some(LockGuard) if the lock is acquired
+    /// `None` when the lock is already held.
     pub async fn try_acquire(
         &self,
         key: &str,
@@ -47,7 +35,6 @@ impl DistributedLock {
 
         let mut conn = self.get_conn().await?;
 
-        // Use SET NX EX for atomic lock acquisition
         let acquired: bool = redis::cmd("SET")
             .arg(key)
             .arg(&lock_value)
@@ -71,9 +58,6 @@ impl DistributedLock {
         }
     }
 
-    /// Acquire a lock with automatic retries
-    ///
-    /// Will retry up to max_retries times with retry_delay between attempts
     pub async fn acquire_with_retry(
         &self,
         key: &str,
@@ -119,7 +103,6 @@ impl DistributedLock {
             }
         }
 
-        // This should never be reached, but for type safety
         Err(CoreError::Conflict(format!(
             "Failed to acquire lock for key '{}'",
             key
@@ -127,10 +110,7 @@ impl DistributedLock {
     }
 }
 
-/// Lock Guard that automatically releases the lock when dropped
-///
-/// Uses a Lua script for atomic check-and-release to prevent
-/// accidentally releasing someone else's lock
+/// Lua check-and-release prevents releasing someone else's lock.
 pub struct LockGuard {
     redis: Arc<RedisConnectionManager>,
     key: String,
@@ -142,17 +122,11 @@ impl LockGuard {
         Self { redis, key, value }
     }
 
-    /// Manually release the lock
-    ///
-    /// Returns true if the lock was released, false if it was already released
-    /// or held by a different process
     pub async fn release(&mut self) -> Result<bool, CoreError> {
         let mut conn = self.redis.get().await.map_err(|e| {
             CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e))
         })?;
 
-        // Lua script for atomic check-and-release
-        // Only releases if the key still exists and has the same value
         let lua_script = r#"
             if redis.call("GET", KEYS[1]) == ARGV[1] then
                 return redis.call("DEL", KEYS[1])
@@ -182,18 +156,13 @@ impl LockGuard {
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        // Note: Drop is synchronous, but release() is async
-        // We use a blocking task for cleanup, but it's a best-effort operation
-        // If it fails, Redis will expire the lock naturally based on TTL
+        // Best-effort: on failure the TTL expires the lock naturally.
         let redis = Arc::clone(&self.redis);
         let key = self.key.clone();
         let value = self.value.clone();
 
-        // Spawn a background task to release the lock
         tokio::spawn(async move {
-            // Get connection gracefully, never panic in Drop
             if let Ok(mut conn) = redis.get().await {
-                // Use Lua script for atomic check-and-release (same as release())
                 let lua_script = r#"
                     if redis.call("GET", KEYS[1]) == ARGV[1] then
                         return redis.call("DEL", KEYS[1])

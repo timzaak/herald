@@ -49,7 +49,6 @@ where
     }
 }
 
-/// Create test realm records
 async fn create_test_realms(db: &DatabaseConnection) {
     let backend = db.get_database_backend();
 
@@ -68,7 +67,6 @@ async fn create_test_realms(db: &DatabaseConnection) {
     }
 }
 
-/// Returns all test realm IDs used across tests
 fn test_realm_ids() -> Vec<&'static str> {
     vec![
         "test_create_sub",
@@ -280,9 +278,6 @@ billing_repo_test!(test_repository_update_nonexistent_subscription, |repo| {
 billing_repo_test!(
     test_repository_multiple_subscriptions_different_realms,
     |repo| {
-        // Unique external ids: (payment_provider, external_subscription_id) is
-        // the upsert conflict key, and a conflicted re-create returns the
-        // stored row's owner — the ownership guard rejects it.
         let sub1 = repo
             .create_subscription(
                 SubscriptionBuilder::new()
@@ -331,7 +326,6 @@ billing_repo_test!(
         assert_eq!(found2.id, sub2.id);
         assert_eq!(found3.id, sub3.id);
 
-        // Verify they are different
         assert_ne!(found1.id, found2.id);
         assert_ne!(found2.id, found3.id);
         assert_ne!(found1.id, found3.id);
@@ -350,10 +344,6 @@ billing_repo_test!(test_repository_subscription_all_statuses, |repo| {
 
     for (i, status) in statuses.iter().enumerate() {
         let realm_id = format!("test_status_{}", i);
-        // Unique external id per build: (payment_provider,
-        // external_subscription_id) is the upsert conflict key, and a
-        // conflicted re-create returns the stored row's owner — the
-        // ownership guard rejects it.
         let sub = SubscriptionBuilder::new()
             .with_realm_id(&realm_id)
             .with_external_subscription_id(format!("sub_status_{i}"))
@@ -443,7 +433,6 @@ billing_repo_test!(test_repository_mark_payment_event_processed, |repo| {
 
     assert!(result.is_ok());
 
-    // Verify the event is marked as processed
     let found = repo
         .find_payment_event_by_external_id("test_mark_processed", "evt_mark123", "creem")
         .await
@@ -464,11 +453,9 @@ billing_repo_test!(test_repository_payment_event_idempotency, |repo| {
     let event1 = test_payment_event("test_idempotency", "evt_dup123");
     repo.create_payment_event(event1).await.unwrap();
 
-    // Try to create another event with same creem_event_id
     let event2 = test_payment_event("test_idempotency", "evt_dup123");
 
     let result = repo.create_payment_event(event2).await;
 
-    // Should fail due to UNIQUE constraint
     assert!(result.is_err());
 });

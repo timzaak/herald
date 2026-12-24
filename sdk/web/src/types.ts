@@ -1,8 +1,6 @@
 /**
- * Public SDK types (DEC-js-sdk-010).
- *
- * DTO response types are re-exported from the (internal) generated layer so
- * consumers get a stable, typed surface without depending on generated paths.
+ * Public SDK types (DEC-js-sdk-010): DTO responses re-exported from the
+ * generated layer for a stable typed surface.
  */
 
 import type {
@@ -44,15 +42,12 @@ export interface ConsentAgreement {
   agreementType: string
   versionId: string
   /**
-   * The backend's original agreement summary (snake_case display fields:
-   * `title`, `version_no`, `effective_at`, `mode`, ...), passed through for
-   * host apps that render the consent list. Optional — the re-submit shape
-   * above is the contract; `raw` is display metadata only.
+   * The backend's original agreement summary (snake_case display fields),
+   * passed through for host apps that render the consent list. The re-submit
+   * shape above is the contract; `raw` is display metadata only.
    */
   raw?: Record<string, unknown>
 }
-
-// --- Login result discriminated union (DEC-js-sdk-010) ---
 
 export interface LoginSuccess {
   kind: 'success'
@@ -78,8 +73,6 @@ export interface LoginOauthRedirect {
   kind: 'oauth-redirect'
   redirectTo: string
 }
-
-// --- Email-OTP send result (DEC-js-sdk-014) ---
 
 /** A real send: the code was issued and is valid for `expiresInSeconds`. */
 export interface EmailOtpSent {

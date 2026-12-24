@@ -12,16 +12,8 @@ use crate::legal::entities::{
 use crate::legal::error::LegalError;
 use crate::legal::ports::{LegalAgreementRepository, UserConsentRepository};
 
-/// Legal + consent use-case service.
-///
-/// Orchestrates the BE-D02 ports (`LegalAgreementRepository`,
-/// `UserConsentRepository`) with `AuditEventRepository`. Held by `AppState`
-/// and constructed once at wiring time (BE-D04 → BE-D05/BE-D06).
-///
-/// Follows the established domain service pattern (see billing
-/// `EntitlementMappingService`): generic over the concrete repository types
-/// rather than `Arc<dyn Trait>`, because the port traits return
-/// `impl Future` and are therefore not object-safe.
+/// Orchestrates the legal ports with `AuditEventRepository`; generic over repository types since
+/// the ports return `impl Future` and are not object-safe.
 pub struct LegalService<L, U, A>
 where
     L: LegalAgreementRepository,
@@ -47,8 +39,7 @@ where
         }
     }
 
-    /// Current effective version for a realm + type (realm custom if present,
-    /// otherwise platform default). Thin pass-through over the repository.
+    /// Thin pass-through over the repository
     pub async fn current_effective(
         &self,
         realm_id: &str,
@@ -59,13 +50,8 @@ where
             .await
     }
 
-    /// Reconsent gate verdict for both agreement types.
-    ///
-    /// For each type: resolve the current effective version; if none is
-    /// deployed for this type, skip it (a missing type must not block the
-    /// whole batch). `needs_reconsent` is true when the user has no recorded
-    /// consent for the type, or recorded a version other than the current
-    /// effective one.
+    /// For each type: a missing effective version is skipped (must not block the batch);
+    /// `needs_reconsent` = no recorded consent, or a version other than the current effective one.
     pub async fn consent_status(
         &self,
         user_id: Uuid,
@@ -97,22 +83,11 @@ where
         Ok(out)
     }
 
-    /// Record consent for one or more agreement types.
-    ///
-    /// Each item must reference the *current effective* version for its type;
-    /// a stale `version_id` is rejected as `LegalError::StaleVersion` (→
-    /// `CoreError::Conflict`, HTTP 409) so the caller re-reads the effective
-    /// version before retrying. Every item is validated BEFORE any consent
-    /// row is written — a stale item rejects the whole call, because a
-    /// partially-persisted batch would leave consent rows without their audit
-    /// event (the event is written once, after the batch completes). Consent
-    /// rows are upserted (idempotent on repeat of the same version), and ONE
-    /// `agreement.consent` audit event is written per call: one user action
-    /// (a login/registration consent acceptance) is one compliance event,
-    /// with every accepted agreement listed in `details.agreements` so the
-    /// per-type version evidence survives the merge. Audit-write failures are
-    /// logged and do not roll back the consent write (audit is best-effort,
-    /// matching the login handler pattern).
+    /// Every item must reference the *current effective* version — a stale `version_id` rejects the
+    /// WHOLE call (`StaleVersion` → 409) before any write, because a partial batch would leave
+    /// consent rows without their single post-batch `agreement.consent` audit event (one user action
+    /// = one compliance event, all accepted agreements in `details.agreements`). Consent upserts are
+    /// idempotent; audit failures are best-effort and never roll back the consent write.
     pub async fn record_consent(
         &self,
         user_id: Uuid,
@@ -182,13 +157,8 @@ where
         Ok(())
     }
 
-    /// Publish a new per-realm custom agreement version.
-    ///
-    /// `content` must be a locale → body map containing at least one locale
-    /// entry; an empty / non-object payload is rejected as `BadRequest`. The
-    /// repository computes the next `version_no` and handles the unique
-    /// constraint retry. A `agreement.published` audit event is recorded
-    /// against the realm.
+    /// `content` must be a locale → body map with at least one entry (else `BadRequest`); the
+    /// repository computes `version_no` and records an `agreement.published` audit event.
     pub async fn publish_custom(
         &self,
         realm_id: &str,
@@ -251,13 +221,8 @@ where
         Ok(new_version)
     }
 
-    /// Revert a realm's agreement to the platform default.
-    ///
-    /// Appends a realm-scoped default-follow marker (new `id`, monotonic
-    /// `version_no`). History remains append-only, while effective resolution
-    /// follows the latest platform default after the marker. Records an
-    /// `agreement.reverted` audit event with
-    /// `reverted_from_custom: true`.
+    /// Appends a realm-scoped default-follow marker (history stays append-only); records an
+    /// `agreement.reverted` audit event with `reverted_from_custom: true`.
     pub async fn revert_to_default(
         &self,
         realm_id: &str,
@@ -318,9 +283,7 @@ where
         Ok(new_version)
     }
 
-    /// Whether the realm has any custom (non-default) version for the type.
-    /// Thin pass-through; handlers compose the admin view from this +
-    /// `list_history` + `current_effective`.
+    /// Thin pass-through
     pub async fn has_custom(
         &self,
         realm_id: &str,
@@ -329,8 +292,6 @@ where
         self.legal_repo.has_custom(realm_id, agreement_type).await
     }
 
-    /// Version history (custom-first, then default fallback) for the admin
-    /// view. Thin pass-through.
     pub async fn list_history(
         &self,
         realm_id: &str,
@@ -342,8 +303,6 @@ where
             .await
     }
 
-    /// Fetch a single version by id (with full content body) for the admin
-    /// "view past version" dialog. Thin pass-through.
     pub async fn get_version_by_id(
         &self,
         version_id: Uuid,
@@ -351,8 +310,6 @@ where
         self.legal_repo.get_version_by_id(version_id).await
     }
 
-    /// Get the staged draft for `(realm_id, agreement_type)`, if any. Drafts
-    /// are isolated from published versions and never affect the consent gate.
     pub async fn get_draft(
         &self,
         realm_id: &str,
@@ -361,11 +318,8 @@ where
         self.legal_repo.get_draft(realm_id, agreement_type).await
     }
 
-    /// Stage a draft for `(realm_id, agreement_type)`. `content` must be a
-    /// non-empty locale → body map (same rule as `publish_custom`); an invalid
-    /// payload is rejected as `BadRequest`. Idempotent: a repeat save
-    /// overwrites the existing draft. Does NOT publish — the agreement stays
-    /// unchanged for end users until [`publish_from_draft`](Self::publish_from_draft).
+    /// Same content rule as `publish_custom`; last write wins. Does NOT publish — end users see
+    /// nothing until [`publish_from_draft`](Self::publish_from_draft).
     pub async fn save_draft(
         &self,
         realm_id: &str,
@@ -419,8 +373,6 @@ where
             .await
     }
 
-    /// Discard the staged draft. Idempotent: discarding a missing draft is a
-    /// no-op. The published version table is untouched.
     pub async fn discard_draft(
         &self,
         realm_id: &str,
@@ -429,23 +381,10 @@ where
         self.legal_repo.delete_draft(realm_id, agreement_type).await
     }
 
-    /// Publish the staged draft as a new per-realm custom version.
-    ///
-    /// Reads the draft, delegates to [`publish_custom`](Self::publish_custom)
-    /// (which computes the next `version_no`, writes the immutable version row,
-    /// and records an `agreement.published` audit event), then deletes the
-    /// draft. An optional `version_label_override` replaces the draft's label
-    /// for this publish (letting the admin adjust the label at publish time
-    /// without re-saving the draft). Returns `DraftNotFound` (→ 404) when no
-    /// draft exists for the type.
-    ///
-    /// Note: this is not wrapped in an explicit DB transaction, but the two
-    /// effects are safe in sequence — `publish_custom_version` creates an
-    /// independent immutable version row, and a leftover draft (if the delete
-    /// failed) is harmless: the next save overwrites it and the next publish
-    /// re-publishes the same content as a fresh version (version_no still
-    /// advances). Acceptable per the established best-effort pattern in this
-    /// service (audit writes are likewise not transactional with the write).
+    /// Delegates to [`publish_custom`](Self::publish_custom), then deletes the draft;
+    /// `version_label_override` adjusts the label at publish time. `DraftNotFound` → 404. Not one
+    /// DB transaction, but safe in sequence: the version row is immutable and a leftover draft is
+    /// harmless (overwritten on next save; re-publish advances `version_no`).
     pub async fn publish_from_draft(
         &self,
         realm_id: &str,
@@ -553,7 +492,6 @@ mod tests {
     use chrono::Utc;
     use std::sync::Mutex;
 
-    // ---- Hand-rolled mock ports -------------------------------------------------
     // The port traits return `impl Future`, so `mockall::automock` cannot mock
     // them. We use minimal in-memory fakes instead.
 

@@ -41,11 +41,9 @@ export function TotpSetupPage() {
   const [savedBackupCodes, setSavedBackupCodes] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
 
-  // Step 1: Password confirmation to generate TOTP secret
   const generateMutation = useFormMutation<EnableTotpResponse, { password: string }>({
     mutationFn: async (data) => {
-      // Bind-authenticator reauth: obtain a single-use ticket with the user's
-      // password, then enable TOTP with it.
+      // Bind-authenticator reauth: single-use ticket from the password, then enable with it.
       const reauth_token = await obtainReauthToken('bind_authenticator', data.password)
       const response = await withTimeout(handleEnableTotp({ body: { ...data, reauth_token } }))
       if (response.error) {
@@ -73,7 +71,6 @@ export function TotpSetupPage() {
     },
   })
 
-  // Step 3: Verify TOTP code
   const verifyMutation = useFormMutation<
     VerifyTotpSetupResponse,
     { code: string; tempToken: string }
@@ -107,7 +104,6 @@ export function TotpSetupPage() {
       className="container max-w-2xl mx-auto py-6 px-0 space-y-6 md:px-6"
       data-testid="totp-setup-page"
     >
-      {/* Header */}
       <div className="flex items-center gap-4">
         <Button
           variant="ghost"
@@ -131,7 +127,6 @@ export function TotpSetupPage() {
         </div>
       </div>
 
-      {/* Step indicator */}
       <div
         className="flex gap-2"
         role="progressbar"
@@ -150,9 +145,7 @@ export function TotpSetupPage() {
         ))}
       </div>
 
-      {/* Main content area */}
       <div role="region" aria-live="polite" aria-atomic="true">
-        {/* Step 1: Password Confirmation */}
         {step === 'password' && (
           <div
             className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-200"
@@ -207,7 +200,6 @@ export function TotpSetupPage() {
           </div>
         )}
 
-        {/* Step 2: QR Code Display */}
         {step === 'qr-code' && setupData && (
           <div
             className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-200"
@@ -220,7 +212,6 @@ export function TotpSetupPage() {
               Authy).
             </p>
 
-            {/* QR Code Card */}
             <div className="flex justify-center">
               <div
                 className="inline-flex items-center justify-center p-4 bg-white rounded-xl border-2 border-border shadow-sm"
@@ -238,10 +229,8 @@ export function TotpSetupPage() {
               </div>
             </div>
 
-            {/* Backup Codes */}
             <BackupCodesDisplay backupCodes={setupData.backupCodes} />
 
-            {/* Backup Codes Confirmation */}
             <div className="flex items-center space-x-2">
               <Checkbox
                 id="saved-backup-codes"
@@ -262,7 +251,6 @@ export function TotpSetupPage() {
           </div>
         )}
 
-        {/* Step 3: Verification Code */}
         {step === 'verify' && (
           <div
             className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-200"
@@ -298,7 +286,6 @@ export function TotpSetupPage() {
         )}
       </div>
 
-      {/* Footer navigation */}
       <div
         className="flex flex-wrap justify-between gap-2 pt-4"
         role="navigation"
@@ -389,9 +376,6 @@ export function TotpSetupPage() {
   )
 }
 
-/**
- * 6-digit OTP code input with individual character fields and auto-focus.
- */
 function OtpCodeInput({
   value,
   onChange,
@@ -406,7 +390,6 @@ function OtpCodeInput({
 
   const handleChange = useCallback(
     (index: number, char: string) => {
-      // Only accept single digit
       const digit = char.replace(/\D/g, '').slice(0, 1)
       if (char && !digit) return
 
@@ -415,7 +398,6 @@ function OtpCodeInput({
       const nextValue = newCode.join('').replace(/ /g, '')
       onChange(nextValue)
 
-      // Auto-focus next input
       if (digit && index < length - 1) {
         inputRefs.current[index + 1]?.focus()
       }
@@ -427,7 +409,6 @@ function OtpCodeInput({
     (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Backspace') {
         if (!value[index] && index > 0) {
-          // If current field is empty, move to previous
           const newCode = value.padEnd(length, ' ').split('')
           newCode[index - 1] = ''
           onChange(newCode.join('').replace(/ /g, ''))
@@ -452,7 +433,6 @@ function OtpCodeInput({
       const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, length)
       if (pasted) {
         onChange(pasted)
-        // Focus the field after the last pasted digit, or the last field
         const focusIndex = Math.min(pasted.length, length - 1)
         inputRefs.current[focusIndex]?.focus()
       }

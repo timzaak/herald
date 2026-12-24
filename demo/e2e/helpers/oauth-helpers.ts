@@ -1,13 +1,5 @@
-/**
- * OAuth PKCE API helpers for E2E tests.
- *
- * The Location header from oauthAuthorize is a **relative URL**.
- * Callers must prepend `baseUrl` before using it with `page.goto()`.
- *
- * seedOAuthClientApp takes a Bearer-authenticated `request`
- * (APIRequestContext built by createBearerApiContext). Call AFTER the page
- * is authenticated so an access token is available.
- */
+// oauthAuthorize's Location header is a RELATIVE url — prepend baseUrl before page.goto. seedOAuthClientApp
+// needs a Bearer-authenticated request built AFTER the page is authenticated.
 
 import { type APIRequestContext, type Page, type Response, type Route, expect } from '@playwright/test'
 import * as crypto from 'node:crypto'
@@ -15,9 +7,6 @@ import { BASE_URL } from './environment-setup'
 
 export { BASE_URL }
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface OAuthAuthorizeResult {
   status: number
@@ -46,9 +35,7 @@ export interface SeedOAuthClientAppResult {
   appId: string
 }
 
-// ---------------------------------------------------------------------------
 // MCP OAuth fixtures (US-MCP-001 V4)
-// ---------------------------------------------------------------------------
 
 /**
  * Per-realm built-in public MCP OAuth client, seeded by migration 0011.
@@ -86,9 +73,7 @@ export async function mcpAuthorize(
   })
 }
 
-// ---------------------------------------------------------------------------
 // PKCE Cryptographic Utilities
-// ---------------------------------------------------------------------------
 
 export function generatePKCEPair(): OAuthPKCEPair {
   const code_verifier = crypto.randomBytes(32).toString('base64url')
@@ -100,9 +85,7 @@ export function generatePKCEPair(): OAuthPKCEPair {
   return { code_verifier, code_challenge }
 }
 
-// ---------------------------------------------------------------------------
 // Authorize URL Builder
-// ---------------------------------------------------------------------------
 
 export function buildAuthorizeUrl(
   baseUrl: string,
@@ -112,7 +95,6 @@ export function buildAuthorizeUrl(
     redirect_uri: string
     state: string
     code_challenge: string
-    /** Optional scope; omitted → server default (MCP clients: mcp:profile:read). */
     scope?: string
     /** RFC 8707 resource indicator; required on the MCP client, rejected on others. */
     resource?: string
@@ -136,9 +118,7 @@ export function buildAuthorizeUrl(
   return `${baseUrl}/api/oauth/${encodeURIComponent(realmId)}/authorize?${query.toString()}`
 }
 
-// ---------------------------------------------------------------------------
 // OAuth Authorize (capture 302 redirect)
-// ---------------------------------------------------------------------------
 
 export async function oauthAuthorize(
   baseUrl: string = BASE_URL,
@@ -169,9 +149,7 @@ export async function oauthAuthorize(
   return { status, redirectLocation: null, errorBody }
 }
 
-// ---------------------------------------------------------------------------
 // OAuth Token Exchange
-// ---------------------------------------------------------------------------
 
 export async function oauthTokenExchange(
   baseUrl: string = BASE_URL,
@@ -198,9 +176,7 @@ export async function oauthTokenExchange(
     : data as OAuthTokenErrorResponse
 }
 
-// ---------------------------------------------------------------------------
 // Client App Seed
-// ---------------------------------------------------------------------------
 
 export async function seedOAuthClientApp(
   request: APIRequestContext,
@@ -239,9 +215,7 @@ export async function seedOAuthClientApp(
   return { clientId, appId: data.id as string }
 }
 
-// ---------------------------------------------------------------------------
 // Shared UI helpers for OAuth login flow
-// ---------------------------------------------------------------------------
 
 /** Block navigation to unreachable OAuth callback URLs in test environment. */
 export async function blockExternalCallback(page: Page): Promise<void> {
@@ -257,13 +231,7 @@ export function isLoginApiResponse(resp: Response): boolean {
   return resp.url().includes('/api/auth/') && resp.url().includes('/login') && resp.request().method() === 'POST'
 }
 
-/**
- * Complete the full authorize + login + extract auth code flow.
- * Returns the auth code and PKCE pair for subsequent token exchange.
- *
- * `extraAuthorizeParams` carries the MCP client's resource/scope when the
- * flow targets the built-in herald-mcp client; ordinary clients omit them.
- */
+// extraAuthorizeParams carries the MCP client's resource/scope when targeting the built-in herald-mcp client.
 export async function completeOAuthLoginAndGetAuthCode(
   page: Page,
   baseUrl: string,

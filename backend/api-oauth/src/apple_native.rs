@@ -1,17 +1,6 @@
-// Apple native (Sign in with Apple) login handler — in-app, no redirect.
-//
-// Mirrors `google_one_tap` (direct POST, no redirect) and the OAuth callback
-// direct-session vs downstream-code branching. Reuses `verify_apple_id_token`
-// for ID Token verification and the existing `find_or_create_user` /
-// `issue_callback_token_response` / `issue_downstream_authorization_code`
-// helpers so Apple native login produces the same Herald account as the Apple
-// web redirect path (same match key: `open_id: Some(claims.sub)`).
-//
-// Unlike Google One Tap, the Apple native path never calls Apple's token
-// endpoint and never uses `client_secret`: the iOS app obtains the
-// `identityToken` directly via `ASAuthorizationAppleIDProvider` and submits it
-// here, where Herald validates signature/issuer/audience/expiry against Apple
-// JWKS.
+// Apple native login (Sign in with Apple), no redirect; produces the same account as the web
+// redirect path (match key `open_id: Some(claims.sub)`). Never calls Apple's token endpoint or
+// uses `client_secret`: the app submits `identityToken`, validated server-side against Apple JWKS.
 
 use axum::{
     Json,
@@ -45,19 +34,12 @@ pub struct AppleNativeRequest {
     /// Herald ClientApp `client_id` that the direct-session token family binds to.
     #[validate(length(min = 1))]
     pub client_id: String,
-    /// Optional downstream authorization transaction identifier (OAuth `state`).
-    /// Presence selects the downstream-authorization-code branch; absence the
-    /// direct-session branch.
+    /// Presence selects the downstream-code branch; absence the direct-session branch.
     pub downstream_state: Option<String>,
 }
 
-// `AppleNativeDirectResponse` mirrors the shape of `OAuthCallbackResponse`:
-// `message` + `user_id` + flattened `BrowserTokenSet`. It exists only for the
-// OpenAPI schema — the direct-session branch reuses
-// `issue_callback_token_response`, whose body is already this shape, so this
-// struct is never constructed at runtime (`#[allow(dead_code)]`). Stale legal
-// consent is recorded as deemed consent before issuance, so the runtime body
-// always carries the token fields (see the utoipa annotation below).
+// Mirrors `OAuthCallbackResponse` for the OpenAPI schema only — the direct-session branch reuses
+// `issue_callback_token_response` (same shape), so this struct is never constructed (`#[allow(dead_code)]`).
 #[allow(dead_code)]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -71,8 +53,7 @@ pub struct AppleNativeDirectResponse {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AppleNativeCodeResponse {
-    /// Full redirect URI returned by `issue_downstream_authorization_code`,
-    /// including `?code=ac_...&state=...` for the downstream Code+PKCE flow.
+    /// Full redirect URI including `?code=...&state=...` for the downstream Code+PKCE flow.
     pub redirect_uri: String,
 }
 
@@ -112,9 +93,7 @@ pub async fn apple_native_login(
 ) -> Result<Response, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // `payload.identityToken` is a secret. Never record it in span fields; log
-    // only low-cardinality context (realm_id, provider, failure category,
-    // user_id).
+    // `identityToken` is a secret: never recorded in span fields; only low-cardinality context is logged.
     payload
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {}", e)))?;
@@ -125,8 +104,7 @@ pub async fn apple_native_login(
         "Apple native login request"
     );
 
-    // Per-IP cap before any upstream call: verification fetches Apple JWKS,
-    // so unthrottled requests amplify into outbound HTTPS traffic.
+    // Per-IP cap before any upstream call: verification fetches Apple JWKS, so unthrottled requests amplify outbound HTTPS.
     rate_limit_hit(
         &state,
         format!("rl:oauth-apple-native:ip:{ip}"),
@@ -150,11 +128,8 @@ pub async fn apple_native_login(
             ApiError::not_found("Apple provider not configured or not enabled".to_string())
         })?;
 
-    // `verify_apple_id_token` returns `CoreError::BadRequest` for
-    // signature/issuer/audience/expiry failures and `InternalServerError` when
-    // Apple JWKS is unreachable. Map the former to 401 (validation failure)
-    // and the latter to 503 (upstream unavailable) — a 401 here would wrongly
-    // blame the caller for an upstream outage.
+    // `BadRequest` = validation failure (401), `InternalServerError` = Apple JWKS unreachable
+    // (503) — a 401 there would wrongly blame the caller for an upstream outage.
     let http_client = ReqwestHttpClient::from_client(state.http_client.clone());
 
     let claims = match verify_apple_id_token(
@@ -181,26 +156,16 @@ pub async fn apple_native_login(
         }
     };
 
-    // DEC-005: email handling. Apple's relay address
-    // (`@privaterelay.appleid.apple.com`) is a real, deliverable mailbox and is
-    // stored as the user's real email. When the identity token carries no email
-    // (non-first authorization or hidden email) AND no existing provider record
-    // matches this `sub`, `find_or_create_user` would have nothing to put in
-    // the NOT NULL `account.email` — so synthesize a placeholder
-    // `{sub}@apple.placeholder` (shared suffix constant) with `verified=false`,
-    // mirroring the WeChat placeholder pattern. Returning users (existing
-    // provider record) are matched by `open_id` before email is consulted, so
-    // an empty email does not block them. The Apple web redirect path
-    // (infra providers/apple.rs) mints the same placeholder for a missing
-    // email, so both Apple entrances stay aligned.
+    // DEC-005: Apple's relay address is deliverable and stored as the real email. With no email
+    // in the token and no matching provider record, synthesize `{sub}@apple.placeholder`
+    // (NOT NULL account.email; WeChat pattern); returning users match by `open_id` first.
     let email = match claims.email {
         Some(e) if !e.is_empty() => e,
         _ => format!("{}{APPLE_PLACEHOLDER_EMAIL_SUFFIX}", claims.sub),
     };
     let verified = claims.email_verified.as_deref() == Some("true");
 
-    // Match/create the Herald user with the same key as the Apple web redirect
-    // path: `open_id: Some(claims.sub)` ≡ redirect path's open_id.
+    // Same match key as the Apple web redirect path: `open_id: Some(claims.sub)`.
     let user_info = OAuthUserInfo {
         provider_type: ProviderType::Apple,
         provider_user_id: claims.sub.clone(),

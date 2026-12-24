@@ -1,20 +1,5 @@
-/**
- * One-Time Mapping Edge Cases + Purchase History Demo
- *
- * User Stories:
- * - US-PU-006 Scenarios 5/8: No payment provider (combined test)
- * - US-PU-006: Empty state when no mappings
- * - US-PU-007 Scenarios 1-2: Purchase history list, detail
- *
- * Uses Demo Seed data (realm-001 with pre-configured entitlement mappings).
- *
- * NOTE: Tests 1 and 2 are conditional on seed data. If all seed mappings have
- * payment providers, test 1 logs a note and passes. If the realm always has
- * mappings, test 2 is deferred. Tests 3 and 4 require purchase history seed
- * data; they gracefully skip if no completed purchases exist.
- *
- * - All tests use UnifiedLogger through 'demoLogger' fixture
- */
+// US-PU-006 (no-provider gating + empty state) + US-PU-007 S1-2 (purchase history); skips gracefully
+// when seed data is absent.
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -126,10 +111,8 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
 
       demoLogger.testCode.log('Found a price card without payment provider')
 
-      // Verify the disabled card has reduced opacity (persistent visual cue).
       await expect(disabledCard).toHaveClass(/opacity-60/)
 
-      // Verify the reason row is visible (persistent, non-toast marker).
       await expect(disabledReason).toBeVisible()
 
       // Verify clicking the disabled card does NOT enable Next (onClick is
@@ -164,7 +147,6 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
         SELECTORS.purchasePriceCard.creditPacksGrid,
       )
 
-      // Wait for either state to render
       await expect(
         emptyState.or(cardsGrid)
       ).toBeVisible({ timeout: TEST_DATA.TIMEOUTS.ELEMENT_VISIBLE })
@@ -206,7 +188,6 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
     })
 
     await test.step('Wait for purchase history to load', async () => {
-      // Wait for loading state to resolve (either list, empty, or error)
       const loading = page.locator(SELECTORS.purchaseHistory.loading)
       const list = page.locator(SELECTORS.purchaseHistory.list)
       const empty = page.locator(SELECTORS.purchaseHistory.empty)
@@ -240,19 +221,15 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
 
       demoLogger.testCode.log('Purchase history list is visible with items')
 
-      // Verify the list container is visible
       await expect(list).toBeVisible()
 
-      // Verify table structure: the list contains a Table with headers
       const tableHeaders = list.locator('th')
       const headerCount = await tableHeaders.count()
       expect(headerCount).toBeGreaterThanOrEqual(6)
 
-      // Verify at least one purchase history item row exists
       const firstItem = list.locator('tbody tr').first()
       await expect(firstItem).toBeVisible()
 
-      // Verify the first row has an attemptId-based testid
       const firstRowTestId = await firstItem.getAttribute('data-testid')
       expect(firstRowTestId).toMatch(/^purchase-history-item-/)
 
@@ -292,7 +269,6 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
         return
       }
 
-      // Get the first row's attemptId from its data-testid
       const firstRow = list.locator('tbody tr').first()
       await expect(firstRow).toBeVisible()
       const rowTestId = await firstRow.getAttribute('data-testid')
@@ -313,7 +289,6 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
       const rowTestId = await firstRow.getAttribute('data-testid')
       const attemptId = rowTestId!.replace('purchase-history-item-', '')
 
-      // Click the details button for this item
       const detailsButton = page.getByTestId(
         `purchase-history-details-button-${attemptId}`
       )
@@ -327,15 +302,12 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
 
       if (!isListVisible) return
 
-      // Verify dialog is visible
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
 
-      // Verify package info section
       const packageInfo = page.getByTestId('purchase-details-package-info')
       await expect(packageInfo).toBeVisible()
 
-      // Verify payment info section
       const paymentInfo = page.getByTestId('purchase-details-payment-info')
       await expect(paymentInfo).toBeVisible()
 
@@ -348,7 +320,6 @@ test.describe('[Regular User] US-PU-006 Edge Cases + US-PU-007 Purchase History'
 
       if (!isListVisible) return
 
-      // Close the dialog via Escape key (most reliable for Dialog components)
       await page.keyboard.press('Escape')
 
       const dialog = page.getByRole('dialog')

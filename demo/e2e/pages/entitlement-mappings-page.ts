@@ -3,67 +3,32 @@ import { SELECTORS } from '../selectors'
 import { BasePage } from './base-page'
 import type { UnifiedLogger } from 'playwright-unified-logger'
 
-/**
- * Page Object for the master-detail Entitlement Mappings page.
- *
- * Route: /{realmId}/manage/billing/entitlement-mappings
- *
- * Frontend source:
- * frontend/src/components/billing/entitlement-mappings-page.tsx
- * + entitlement-mapping-detail-dialog.tsx (ProtectedPriceConfirmDialog — Cancel-only)
- * + provider-sync-button.tsx (wrapper `<div data-testid="provider-sync-button">`).
- *
- * User stories:
- * - US-EM-001: View provider entitlement mappings (list-pane view)
- * - US-EM-002: Trigger provider product sync
- * - US-EM-007: Multi-price master-detail configuration (shared key, per-price policy)
- *
- * LOUD NOTE — priceKey suffix:
- * `price-edit-row-${externalPriceId ?? mappingId}` and the toggle share the same
- * suffix. For Stripe rows (non-NULL external_price_id) the suffix is the price id;
- * for Creem rows (NULL external_price_id — price-less provider) the
- * suffix falls back to the mapping id. Callers MUST pass the correct key for the
- * provider under test.
- *
- * LOUD NOTE — ProtectedPriceConfirmDialog:
- * The 409 dialog renders ONLY `protected-price-active-subs` +
- * `protected-price-confirm-cancel`. There is NO proceed button: the active-
- * subscription lock is enforced authoritatively by the backend 409 (batch rolls
- * back); the client offers no force path. Tests assert the dialog surfaces the
- * active-sub count, then dismiss it.
- */
+// US-EM-001 US-EM-002 US-EM-007. priceKey suffix = externalPriceId (Stripe) ?? mappingId (Creem,
+// price-less provider) — callers must pass the provider-correct key. ProtectedPriceConfirmDialog
+// is Cancel-only: the 409 active-subscription lock is backend-enforced; assert the count, dismiss.
 export class EntitlementMappingsPage extends BasePage {
-  // Page shell
   readonly container: Locator
   readonly heading: Locator
 
-  // Banner regions
   readonly readonlyPermBanner: Locator
   readonly webhookPriceUnresolvedBanner: Locator
   readonly emptyState: Locator
 
-  // Master list (left pane)
   readonly mappingProductList: Locator
 
-  // Detail panel (right pane)
   readonly mappingDetailPanel: Locator
   readonly detailHead: Locator
   readonly saveMappingButton: Locator
 
-  // Provider sync controls (wrapper div + inner Button)
   readonly providerSyncButton: Locator
   readonly syncButton: Locator
   readonly syncResultProducts: Locator
   readonly syncResultPrices: Locator
 
-  // Protected-price 409 dialog (Cancel-only)
   readonly protectedPriceConfirmDialog: Locator
   readonly protectedPriceActiveSubs: Locator
   readonly protectedPriceConfirmCancel: Locator
 
-  // Create-mapping form entry. The form is rendered by
-  // CreateEntitlementMappingPage (frontend/src/components/billing/
-  // create-entitlement-mapping-page.tsx), reached from this page's toolbar.
   readonly createMappingButton: Locator
   readonly createMappingForm: Locator
 
@@ -84,9 +49,8 @@ export class EntitlementMappingsPage extends BasePage {
     this.detailHead = page.locator(SELECTORS.multiPriceMapping.detailHead)
     this.saveMappingButton = page.locator(SELECTORS.multiPriceMapping.saveMappingButton)
 
-    // `provider-sync-button` is a wrapper `<div>`; the actionable controls live
-    // inside it. One sync Button is rendered per configured provider, each
-    // carrying `data-testid="sync-button"` + `data-provider="<platform>"`.
+    // provider-sync-button is a wrapper <div>; one sync Button per configured provider
+    // (data-testid="sync-button" + data-provider="<platform>")
     this.providerSyncButton = page.locator(SELECTORS.multiPriceMapping.providerSyncButton)
     this.syncButton = this.providerSyncButton.locator(SELECTORS.multiPriceMapping.syncButton)
     this.syncResultProducts = this.providerSyncButton.locator(
@@ -110,31 +74,18 @@ export class EntitlementMappingsPage extends BasePage {
     this.createMappingForm = page.locator(SELECTORS.iap.createMappingPage)
   }
 
-  /**
-   * Navigate to the entitlement mappings page for a given realm by route.
-   *
-   * The sidebar entry testid is i18n-derived and must NOT be relied on; always
-   * navigate by route.
-   */
+  // Sidebar entry testid is i18n-derived; always navigate by route
   async goto(realmId: string = 'admin'): Promise<void> {
     await super.goto(`/${realmId}/manage/billing/entitlement-mappings`)
     await this.waitForReady()
   }
 
-  /**
-   * Wait for the page container and heading to be visible.
-   */
   async waitForReady(): Promise<void> {
     await expect(this.container).toBeVisible()
     await expect(this.heading).toBeVisible()
   }
 
-  /**
-   * Wait for data to finish loading (master list or empty state becomes visible).
-   *
-   * The frontend renders a loading skeleton while the API call is in flight;
-   * neither the product list nor the empty state has its testid during loading.
-   */
+  // Loading skeleton renders neither the list nor the empty-state testid
   async waitForDataLoaded(timeout: number = 10000): Promise<void> {
     await this.page
       .locator(
@@ -144,48 +95,29 @@ export class EntitlementMappingsPage extends BasePage {
       .waitFor({ state: 'visible', timeout })
   }
 
-  /**
-   * Check if the empty state card is visible (no mappings).
-   */
   async isListEmpty(): Promise<boolean> {
     return await this.isVisible(this.emptyState)
   }
 
-  /**
-   * Select a product in the master list (left pane) by its external product id.
-   * The product row testid is `mapping-product-row-${externalProductId}`.
-   */
   async selectProduct(productId: string): Promise<void> {
     const row = this.page.locator(SELECTORS.multiPriceMapping.mappingProductRow(productId))
     await this.smartClick(row)
-    // The detail panel mounts/remounts on selection change.
     await expect(this.mappingDetailPanel).toBeVisible({ timeout: 5000 })
   }
 
-  /**
-   * Click the first product row (helper for tests that don't know the seeded id).
-   */
   async selectFirstProduct(): Promise<void> {
     const row = this.page.locator(SELECTORS.multiPriceMapping.firstMappingProductRow()).first()
     await this.smartClick(row)
     await expect(this.mappingDetailPanel).toBeVisible({ timeout: 5000 })
   }
 
-  /**
-   * Check if a product row is rendered as selected (aria-current="true").
-   */
   async isProductSelected(productId: string): Promise<boolean> {
     const row = this.page.locator(SELECTORS.multiPriceMapping.mappingProductRow(productId))
     const current = await row.getAttribute('aria-current')
     return current === 'true'
   }
 
-  /**
-   * Get the price-edit-row locator for a single price.
-   *
-   * `priceKey` is `externalPriceId` for Stripe rows and `mappingId` for Creem
-   * (NULL price) rows — see the loud note on the class.
-   */
+  // priceKey = externalPriceId (Stripe) or mappingId (Creem price-less rows) — see class note
   getPriceEditRow(priceKey: string): Locator {
     return this.mappingDetailPanel.locator(SELECTORS.multiPriceMapping.priceEditRow(priceKey))
   }
@@ -229,8 +161,7 @@ export class EntitlementMappingsPage extends BasePage {
   }
 
   async getPriceDisplayValue(priceKey: string): Promise<string> {
-    // The labeled 'Price' readonly input is gone from the detail panel; the
-    // formatted amount now leads the per-price catalog status line.
+    // No labeled 'Price' readonly input anymore — the formatted amount leads the catalog status line
     const status = this.getPriceEditRow(priceKey).locator(
       SELECTORS.multiPriceMapping.catalogStatus(),
     )
@@ -246,11 +177,8 @@ export class EntitlementMappingsPage extends BasePage {
     return this.getReadonlyFieldValue(priceKey, 'Entitlement key')
   }
 
-  /**
-   * Configure exactly one enabled fixed point-distribution rule for a price.
-   * Existing fixed rules are reused so repeated demo runs do not accumulate
-   * rules; any other enabled rules are disabled before the chosen rule is saved.
-   */
+  // Reuses existing fixed rules so repeated demo runs don't accumulate; disables other
+  // enabled rules before saving the chosen one
   async configureFixedPointRule(priceKey: string, pointsAmount: number): Promise<void> {
     const editor = this.getPriceEditRow(priceKey).locator(SELECTORS.pointRule.list)
     await expect(editor).toBeVisible()
@@ -293,7 +221,6 @@ export class EntitlementMappingsPage extends BasePage {
     await this.fillField(targetAmount, String(pointsAmount))
   }
 
-  /** Read the amount of the enabled fixed rule after save/reload. */
   async getFixedPointRuleAmount(priceKey: string): Promise<string> {
     const editor = this.getPriceEditRow(priceKey).locator(SELECTORS.pointRule.list)
     const amountInputs = editor.locator('[data-testid^="point-rule-amount-"]')
@@ -309,7 +236,6 @@ export class EntitlementMappingsPage extends BasePage {
     throw new Error(`No enabled fixed point rule found for price ${priceKey}`)
   }
 
-  /** Disable persisted point rules (or remove unsaved ones) through the editor. */
   async clearPointRules(priceKey: string): Promise<void> {
     const editor = this.getPriceEditRow(priceKey).locator(SELECTORS.pointRule.list)
     const enabledSwitches = editor.locator('[data-testid^="point-rule-enabled-"]')
@@ -323,7 +249,6 @@ export class EntitlementMappingsPage extends BasePage {
     }
   }
 
-  /** Count enabled point rules after save/reload. */
   async getEnabledPointRuleCount(priceKey: string): Promise<number> {
     const editor = this.getPriceEditRow(priceKey).locator(SELECTORS.pointRule.list)
     const enabledSwitches = editor.locator('[data-testid^="point-rule-enabled-"]')
@@ -334,77 +259,36 @@ export class EntitlementMappingsPage extends BasePage {
     return enabledCount
   }
 
-  /**
-   * Get the enabled-toggle locator for a single price.
-   */
   getPriceEnabledToggle(priceKey: string): Locator {
     return this.mappingDetailPanel.locator(
       SELECTORS.multiPriceMapping.priceEnabledToggle(priceKey),
     )
   }
 
-  /**
-   * Get the shared-key chip locator for an entitlement key (renders once per
-   * shared key inside the detail panel).
-   */
   getSharedKeyChip(entitlementKey: string): Locator {
     return this.mappingDetailPanel.locator(
       SELECTORS.multiPriceMapping.sharedKeyChip(entitlementKey),
     )
   }
 
-  //
-  // The granted-roles field is a `<div className="sm:col-span-2"
-  // data-testid="price-granted-roles-${priceKey}">` wrapper (priceKey =
-  // `price.externalPriceId ?? price.id`) containing a `<Field label>` +
-  // `<RoleSelector>`.
-  //
-  // RoleSelector (frontend/src/components/shared/role-selector.tsx) is a Radix
-  // Popover + cmdk Command. IMPORTANT rendering facts (verified against source):
-  //  - Trigger testid `role-selector-trigger` (a `<Button role="combobox">`).
-  //  - Collapsed trigger shows selected roles as `<Badge>` chips carrying the
-  //    role NAME only — there is NO `data-role-id` anywhere, so the closed
-  //    trigger CANNOT be used to read back role ids.
-  //  - Item testid `role-selector-item-${role.id}`. The `<Check>` lucide icon is
-  //    ALWAYS rendered; selected = `svg.opacity-100`, unselected =
-  //    `svg.opacity-0`.
-  //  - Clicking an item toggles it (same click selects/deselects); the popover
-  //    STAYS OPEN after selecting. You MUST press Escape (or click outside)
-  //    before interacting with the save button — Radix retains focus and would
-  //    otherwise intercept the save click.
-  //  - The popover CONTENT is portaled to `document.body`, so item locators are
-  //    scoped to `this.page` (NOT to the field div). Only the trigger lives
-  //    inside the field.
-
-  /**
-   * Get the granted-roles Field wrapper locator for a single price.
-   *
-   * `priceKey` is `externalPriceId` for Stripe rows and `mappingId` for Creem
-   * (NULL price) rows — same suffix rule as the price-edit-row.
-   */
+  // RoleSelector (Radix Popover + cmdk): the closed trigger shows role-name badges only (no
+  // data-role-id); items are page-scoped (portaled content) and the popover STAYS OPEN after
+  // selection — press Escape before clicking save or Radix focus intercepts it. Selected ⇔ Check
+  // svg has opacity-100.
+  // Same priceKey suffix rule as the price-edit-row (externalPriceId ?? mappingId).
   getGrantedRolesField(priceKey: string): Locator {
     return this.mappingDetailPanel.locator(`[data-testid="price-granted-roles-${priceKey}"]`)
   }
 
-  /**
-   * Read back the currently granted role ids for a price.
-   *
-   * Because there is no `data-role-id` on the closed trigger, this OPENS the
-   * popover, scans all `role-selector-item-*` for those whose `<Check>` icon has
-   * `opacity-100`, parses the role id from the testid suffix, then closes the
-   * popover with Escape. The save button is NOT clicked — callers persist
-   * changes explicitly via `saveChanges()`.
-   */
+  // Opens the popover, scans role-selector-item-* Check icons for opacity-100, then
+  // Escape-closes. Does NOT save — callers persist via saveChanges().
   async getGrantedRoles(priceKey: string): Promise<string[]> {
     const field = this.getGrantedRolesField(priceKey)
     await expect(field).toBeVisible()
 
-    // Open the popover (trigger lives inside the field).
     const trigger = field.locator(SELECTORS.apiKeyRoles.roleSelectorTrigger)
     await this.smartClick(trigger)
 
-    // Wait for the portaled popover content to mount. Items are page-scoped
-    // (portaled to document.body), so query `this.page`, NOT `field`.
     await expect(this.page.getByTestId('role-selector-search')).toBeVisible({
       timeout: 5000,
     })
@@ -416,7 +300,6 @@ export class EntitlementMappingsPage extends BasePage {
       const item = items.nth(i)
       const testid = (await item.getAttribute('data-testid')) ?? ''
       const roleId = testid.replace(/^role-selector-item-/, '')
-      // Selected ⇔ the Check svg is opaque (opacity-100).
       const check = item.locator('svg').first()
       const cls = (await check.getAttribute('class')) ?? ''
       if (cls.includes('opacity-100')) {
@@ -424,19 +307,11 @@ export class EntitlementMappingsPage extends BasePage {
       }
     }
 
-    // Close the popover so the page is in a stable, non-portal-focused state.
     await this.page.keyboard.press('Escape')
     return selectedIds
   }
 
-  /**
-   * Select (grant) roles for a price via the RoleSelector. Each requested role
-   * is toggled ON; already-selected roles are left as-is. The popover stays open
-   * between selections (Radix cmdk behavior), and Escape is pressed once at the
-   * end to close it before any save click.
-   *
-   * Does NOT call `saveChanges()` — callers persist the whole row explicitly.
-   */
+  // Toggles requested roles ON (already-selected left as-is); Escape at the end; no save
   async selectGrantedRoles(priceKey: string, roleIds: string[]): Promise<void> {
     const field = this.getGrantedRolesField(priceKey)
     await expect(field).toBeVisible()
@@ -448,13 +323,9 @@ export class EntitlementMappingsPage extends BasePage {
     })
 
     for (const roleId of roleIds) {
-      // Items are page-scoped (portaled content). Re-query each time — the list
-      // does not remount between toggles, but resolving freshly avoids stale
-      // element-handle issues.
       const item = this.page.getByTestId(`role-selector-item-${roleId}`)
       await expect(item).toBeVisible({ timeout: 5000 })
-      // Only click when not already selected (toggle semantics: a second click
-      // would deselect). Read the Check icon opacity to decide.
+      // Toggle semantics: a second click would deselect
       const check = item.locator('svg').first()
       const cls = (await check.getAttribute('class')) ?? ''
       if (!cls.includes('opacity-100')) {
@@ -462,17 +333,9 @@ export class EntitlementMappingsPage extends BasePage {
       }
     }
 
-    // Close the popover before returning (see class note: Radix retains focus).
     await this.page.keyboard.press('Escape')
   }
 
-  /**
-   * Clear all granted roles for a price. Opens the popover, finds every
-   * selected item (Check svg opacity-100), clicks each to deselect, then closes
-   * the popover with Escape.
-   *
-   * Does NOT call `saveChanges()`.
-   */
   async clearGrantedRoles(priceKey: string): Promise<void> {
     const field = this.getGrantedRolesField(priceKey)
     await expect(field).toBeVisible()
@@ -483,8 +346,6 @@ export class EntitlementMappingsPage extends BasePage {
       timeout: 5000,
     })
 
-    // Repeatedly deselect until no item is opaque, since deselection does not
-    // reorder the list (ids are stable; only the opacity toggles).
     const items = this.page.locator(`[data-testid^="role-selector-item-"]`)
     const count = await items.count()
     for (let i = 0; i < count; i++) {
@@ -499,16 +360,6 @@ export class EntitlementMappingsPage extends BasePage {
     await this.page.keyboard.press('Escape')
   }
 
-  // fillPriceRow was REMOVED — dead path under the current contract
-  // (frontend commit 2ef33cc8 made the entitlement key provider-owned): the
-  // detail panel's Entitlement Key, Period, and legacy "Points per period"
-  // inputs are read-only or gone, so none of its fill branches had a valid
-  // target. Points policy is configured via `configureFixedPointRule`;
-  // readonly values are read via `getEntitlementKeyValue` /
-  // `getBillingPeriodValue`. The create-mapping page
-  // (`fillCreateMappingForm`) still accepts a writable entitlement key and is
-  // unaffected.
-
   private async getReadonlyFieldValue(priceKey: string, label: string): Promise<string> {
     const input = this.getReadonlyFieldInput(priceKey, label)
     await expect(input).toBeVisible()
@@ -516,8 +367,8 @@ export class EntitlementMappingsPage extends BasePage {
   }
 
   private getReadonlyFieldInput(priceKey: string, label: string): Locator {
-    // The price row's first div is the catalog status line; the labeled
-    // readonly fields live in a later grid — search the whole row, not div[1].
+    // The row's first div is the catalog status line; labeled readonly fields live in a
+    // later grid — search the whole row, not div[1]
     const row = this.getPriceEditRow(priceKey)
     const field = row
       .locator(`xpath=.//label[normalize-space()='${label}']`)
@@ -525,33 +376,20 @@ export class EntitlementMappingsPage extends BasePage {
     return field.locator('input').first()
   }
 
-  /**
-   * Toggle the enabled switch on a single price row.
-   *
-   * NOTE: When the price protects active subscriptions, the backend rejects the
-   * disable with a 409 AFTER save (the toggle itself is not pre-disabled on the
-   * client). Callers expecting the 409 path should call saveChanges() next and
-   * then expectProtectedPriceDialog().
-   */
+  // NOTE: when the price protects active subscriptions the backend rejects the disable
+  // with 409 AFTER save (the toggle is not pre-disabled client-side); callers follow
+  // with saveChanges() + expectProtectedPriceDialog()
   async togglePriceEnabled(priceKey: string): Promise<void> {
     const toggle = this.getPriceEnabledToggle(priceKey)
     await this.smartClick(toggle)
   }
 
-  /**
-   * Click the Save Changes button (batch PUT). Does not wait for the response —
-   * callers that need to assert the result should follow with the appropriate
-   * expect* call (banner / dialog / panel re-render).
-   */
+  // No response wait — callers assert via the appropriate expect* (banner/dialog/panel)
   async saveChanges(): Promise<void> {
     await expect(this.saveMappingButton).toBeVisible()
     await this.saveMappingButton.click()
   }
 
-  /**
-   * Wait for the batch PUT response fired by a concurrent or completed
-   * saveChanges() click.
-   */
   waitForBatchPutResponse(timeoutMs = 15000): Promise<Response> {
     return this.page.waitForResponse(
       (resp) =>
@@ -561,12 +399,7 @@ export class EntitlementMappingsPage extends BasePage {
     )
   }
 
-  /**
-   * Click Save Changes and wait for the batch PUT to land, returning its
-   * Response. saveChanges() deliberately returns right after the click;
-   * callers that reload or re-read persisted state must wait for the PUT
-   * first, or the reload can abort the in-flight save.
-   */
+  // Wait for the PUT before reloading/re-reading state, or the reload can abort the in-flight save
   async saveChangesAwaitBatchPut(timeoutMs = 15000): Promise<Response> {
     const [response] = await Promise.all([
       this.waitForBatchPutResponse(timeoutMs),
@@ -575,18 +408,11 @@ export class EntitlementMappingsPage extends BasePage {
     return response
   }
 
-  /**
-   * Assert the protected-price 409 dialog is visible (surfaces after a save that
-   * the backend rejected because the toggled price protects active subscriptions).
-   */
   async expectProtectedPriceDialog(): Promise<void> {
     await expect(this.protectedPriceConfirmDialog).toBeVisible({ timeout: 5000 })
     await expect(this.protectedPriceActiveSubs).toBeVisible()
   }
 
-  /**
-   * Read the active-subscription count surfaced by the 409 dialog.
-   */
   async getProtectedPriceActiveSubs(): Promise<number> {
     await expect(this.protectedPriceActiveSubs).toBeVisible()
     const text = (await this.protectedPriceActiveSubs.textContent()) || ''
@@ -594,49 +420,29 @@ export class EntitlementMappingsPage extends BasePage {
     return match ? Number(match[0]) : 0
   }
 
-  /**
-   * Dismiss the protected-price dialog via its Cancel button (the only action;
-   * there is NO proceed button — the lock is backend-enforced).
-   */
+  // Cancel is the only action — no proceed button (lock is backend-enforced)
   async cancelProtectedPrice(): Promise<void> {
     await expect(this.protectedPriceConfirmCancel).toBeVisible()
     await this.protectedPriceConfirmCancel.click()
     await expect(this.protectedPriceConfirmDialog).toBeHidden({ timeout: 3000 })
   }
 
-  /**
-   * Assert the webhook-price-unresolved banner is visible (rendered when at
-   * least one loaded mapping has an unresolved webhook price).
-   */
   async expectWebhookUnresolvedBanner(): Promise<void> {
     await expect(this.webhookPriceUnresolvedBanner).toBeVisible()
   }
 
-  /**
-   * Trigger a provider product sync via the toolbar sync button.
-   *
-   * One Button is rendered per configured provider (e.g. "Sync Stripe"). This
-   * clicks the button matching the requested provider via its `data-provider`
-   * attribute, then waits for the result spans to surface. Returns the parsed
-   * {productsSynced, pricesSynced} counts from the result spans.
-   *
-   * @param provider 'stripe' | 'creem'
-   */
+  // One sync button per configured provider, scoped by data-provider; returns the parsed
+  // {productsSynced, pricesSynced} counts (0s when sync fails with test credentials)
   async sync(
     provider: 'stripe' | 'creem',
   ): Promise<{ productsSynced: number; pricesSynced: number }> {
     await expect(this.providerSyncButton).toBeVisible()
-    // One sync button per configured provider; scope by data-provider so the
-    // correct provider's button is clicked when both are configured.
     const providerSyncButton = this.providerSyncButton.locator(
       `[data-testid="sync-button"][data-provider="${provider}"]`
     )
 
-    // Click the provider's sync button, then wait for either the result spans
-    // or a toast (sync may fail with test credentials). Resolve counts if present.
     await this.smartClick(providerSyncButton)
 
-    // Best-effort: wait for result spans (completed/partial sync renders them).
     const resultVisible = await this.syncResultProducts
       .waitFor({ state: 'visible', timeout: 10000 })
       .then(() => true)
@@ -656,61 +462,27 @@ export class EntitlementMappingsPage extends BasePage {
     }
   }
 
-  /**
-   * Navigate to the Create Entitlement Mapping page from the toolbar.
-   *
-   * Clicks the `create-mapping-button` (rendered only when `billing.manage`
-   * is held; navigates to /manage/billing/entitlement-mappings/new) and waits
-   * for `create-entitlement-mapping-page` to be visible. The timeout covers
-   * the route's lazy chunk load.
-   *
-   * Shared open entry for US-IAP-002. The full field-fill helpers below
-   * (provider/bucket/billing-type selects, product/price/entitlement-key
-   * inputs, points strategy) consume `SELECTORS.iap.createMapping*`.
-   */
+  // Toolbar button renders only with billing.manage; timeout covers the route's lazy chunk load
   async openCreateMappingPage(): Promise<void> {
     await expect(this.createMappingButton).toBeVisible()
     await this.smartClick(this.createMappingButton)
     await expect(this.createMappingForm).toBeVisible({ timeout: 10000 })
   }
 
-  /**
-   * Pick an option from a create-mapping Radix Select by its visible option name.
-   *
-   * Radix renders SelectItem options with role="option"; the accessible name is
-   * the item's child text (e.g. "App Store", "Recurring", "Month", "Primary
-   * Pool"). Precedent: `PaymentProvidersPage.selectAppleEnvironment` +
-   * `admin-subscription-history-demo.e2e.ts:226`.
-   *
-   * @param triggerTestId The `data-testid` on the SelectTrigger.
-   * @param optionName   The visible name of the option to click (exact).
-   */
   private async pickCreateMappingSelectOption(
     triggerTestId: string,
     optionName: string,
   ): Promise<void> {
-    // `triggerTestId` is a full attribute selector (e.g.
-    // '[data-testid="create-mapping-provider-select"]') stored in SELECTORS.iap,
-    // matching the codebase convention of `page.locator(SELECTORS...)`. Route it
-    // through `locator()` (NOT `getByTestId`, which expects a bare testid and
-    // would double-wrap the attribute, matching nothing).
+    // triggerTestId is a full attribute selector from SELECTORS.iap — use locator(),
+    // not getByTestId (which expects a bare testid and would double-wrap, matching nothing)
     await this.smartClick(this.page.locator(triggerTestId))
-    // Radix Select content is portaled; the option carries role="option". Match
-    // the visible name exactly so "Month" does not also match "Year"-adjacent
-    // text.
     const option = this.page.getByRole('option', { name: optionName, exact: true })
     await expect(option).toBeVisible({ timeout: 5000 })
     await option.click()
   }
 
-  /**
-   * Resolve + select the credit bucket by its display NAME (not UUID — bucket ids
-   * are dynamic). If `bucketName` is supplied it is selected directly; otherwise
-   * the FIRST available option is chosen (fallback when the seed bucket display
-   * name is not stable across envs — recorded gap).
-   *
-   * @returns the display name of the bucket actually selected (for caller logs).
-   */
+  // Bucket ids are dynamic — select by display NAME; falls back to the first option
+  // (recorded gap: seed bucket display name not stable across envs)
   private async selectCreateMappingBucket(bucketName?: string): Promise<string> {
     await this.smartClick(
       this.createMappingForm.locator(SELECTORS.pointRule.bucketSelect),
@@ -721,8 +493,7 @@ export class EntitlementMappingsPage extends BasePage {
       await named.click()
       return bucketName
     }
-    // Fallback: pick the first option. `getByRole('option')` resolves lazily, so
-    // wait for at least one to be visible first.
+    // getByRole('option') resolves lazily, so wait for at least one to be visible first
     const firstOption = this.page.getByRole('option').first()
     await expect(firstOption).toBeVisible({ timeout: 5000 })
     const name = (await firstOption.textContent())?.trim() ?? '<first-bucket>'
@@ -730,48 +501,21 @@ export class EntitlementMappingsPage extends BasePage {
     return name
   }
 
-  /**
-   * Fill the create-mapping form (US-IAP-002). Opens the page via
-   * `openCreateMappingPage()`, drives the Radix selects by visible option
-   * name, fills the text inputs by canonical testid, and configures one points
-   * distribution rule. Does NOT click submit — the caller drives the
-   * outcome assertion (success → list row / returned to the list, or duplicate →
-   * `create-mapping-submit-error`).
-   *
-   * Select option names (en locale, the admin realm default):
-   *   - provider:   'App Store' (apple) | 'Google Play' (google)
-   *   - billingType: 'Recurring' | 'One-time'
-   *   - billingPeriod (recurring only): 'Month' (monthly) | 'Year' (yearly)
-   *
-   * Bucket is resolved by display name (the seeded registration pool display
-   * name is "Primary Pool" — `scripts/lib/demo_seed.py::CREDIT_BUCKET_NAME_PRIMARY`,
-   * mirrored in `helpers/billing/bucket-seed-ids.ts::CREDIT_BUCKET_NAMES.PRIMARY_POOL`).
-   * If `bucketName` is omitted, the first bucket option is selected as a
-   * documented fallback.
-   *
-   * The points editor renders only after billing type is selected. A newly
-   * added rule starts with the billing type's first legal trigger selected;
-   * callers explicitly provide every trigger the scenario needs.
-   */
+  // US-IAP-002. Drives Radix selects by visible option name (en locale: 'App Store'/'Google
+  // Play', 'Recurring'/'One-time', 'Month'/'Year'), bucket by display name ('Primary Pool'
+  // seeded). Does NOT submit — the caller drives the outcome assertion.
   async fillCreateMappingForm(values: {
-    /** 'apple' → 'App Store', 'google' → 'Google Play'. */
     provider: 'apple' | 'google'
     externalProductId: string
     entitlementKey: string
-    /** Display name to match against the bucket option (e.g. 'Primary Pool'). */
     bucketName?: string
     billingType: 'recurring' | 'one_time'
-    /** 'monthly' → 'Month', 'yearly' → 'Year'. Required for recurring. */
     billingPeriod?: 'monthly' | 'yearly'
-    /** Trigger sources to enable on the single points distribution rule. */
     pointRuleTriggers: Array<
       'topup' | 'subscription_initial' | 'subscription_renewal' | 'subscription_upgrade'
     >
-    /** Fixed points amount granted by the rule. */
     pointsAmount: number
-    /** Fixed-rule validity days. */
     validityDays?: number
-    /** Optional Stripe price id. IAP/Creem leave it empty. */
     externalPriceId?: string
   }): Promise<void> {
     await this.openCreateMappingPage()
@@ -807,8 +551,7 @@ export class EntitlementMappingsPage extends BasePage {
       billingTypeOptionName,
     )
 
-    // Billing Period — recurring only. 'monthly' → 'Month', 'yearly' → 'Year'
-    // (SelectItem text from billing.billing_period_month / _year).
+    // Billing Period select renders for recurring only
     if (values.billingType === 'recurring' && values.billingPeriod) {
       const periodOptionName = values.billingPeriod === 'monthly' ? 'Month' : 'Year'
       await this.pickCreateMappingSelectOption(
@@ -843,49 +586,28 @@ export class EntitlementMappingsPage extends BasePage {
       )
     }
 
-    // Submit is intentionally NOT clicked here — the caller drives the outcome.
   }
 
-  /**
-   * Click the create-mapping submit button. The caller then asserts the outcome
-   * via `expectCreateMappingFormClosed()` (success) or
-   * `expectCreateMappingDuplicateError()` (409).
-   */
   async submitCreateMapping(): Promise<void> {
     const submit = this.page.locator(SELECTORS.iap.createMappingSubmitButton)
     await expect(submit).toBeVisible()
     await submit.click()
   }
 
-  /**
-   * Assert the 409 duplicate inline error region is visible. The backend rejects
-   * a create whose (provider, externalProductId) collides with an existing row
-   * (the pair is unique); the form surfaces
-   * `create-mapping-submit-error` inline (NOT a toast — toasts are auto-dismissed
-   * and must not be the primary assertion). The form remains on the page on failure.
-   */
+  // 409 (provider, externalProductId) collision surfaces inline (NOT a toast — toasts
+  // auto-dismiss and must not be the primary assertion)
   async expectCreateMappingDuplicateError(): Promise<void> {
     await expect(
       this.page.locator(SELECTORS.iap.createMappingSubmitError),
     ).toBeVisible({ timeout: 10000 })
   }
 
-  /**
-   * Assert the create-mapping page has been left (success path). On a successful
-   * create the mutation invalidates `['entitlement-mappings']` and the form
-   * navigates back to the list; the master list refreshes with the new product row.
-   */
   async expectCreateMappingFormClosed(): Promise<void> {
     await expect(
       this.page.locator(SELECTORS.iap.createMappingPage),
     ).toBeHidden({ timeout: 10000 })
   }
 
-  /**
-   * Assert the create-mapping form REMAINS on the page (failed submit does not
-   * navigate away). Used alongside `expectCreateMappingDuplicateError` to pin
-   * the "stays put on error" UX contract.
-   */
   async expectCreateMappingFormOpen(): Promise<void> {
     await expect(
       this.page.locator(SELECTORS.iap.createMappingPage),

@@ -7,12 +7,7 @@ import { m } from '@/paraglide/messages'
 /** Class hook used to re-skin the driver.js popover with the console tokens. */
 const ONBOARDING_POPOVER_CLASS = 'herald-onboarding-popover'
 
-/**
- * Anchors mount after the tour does — dashboard sections still loading their
- * data, or sidebar children revealed by the group auto-expand — so give them
- * this budget to appear before falling back to dropping the still-missing
- * steps.
- */
+// Anchors mount after the tour does (lazy sections, sidebar auto-expand); poll budget before dropping missing steps.
 const ANCHOR_POLL_INTERVAL_MS = 150
 const ANCHOR_POLL_TIMEOUT_MS = 3000
 
@@ -20,11 +15,8 @@ export interface ConsoleTourStep {
   /** data-testid of the anchor element; the step is dropped when absent. */
   testId: string
   /**
-   * data-testid of the sidebar group header whose submenu must be open for
-   * the anchor to render. The header carries `aria-expanded` with the
-   * group's open state; a closed group is clicked open once before the
-   * anchor poll starts, an already-open group is never clicked (its missing
-   * anchor is permission-hidden, and toggling would collapse it).
+   * Sidebar group header testid whose submenu must be open; a closed group is
+   * clicked open once, an open group is never clicked (toggling would collapse it).
    */
   expandTestId?: string
   title: string
@@ -33,7 +25,6 @@ export interface ConsoleTourStep {
 
 interface ConsoleTourProps {
   steps: ConsoleTourStep[]
-  /** Layout pathname: an in-layout navigation swaps the page under the anchors. */
   pathname: string
   onFinish: () => void
   /** Torn down without the user finishing (route change): no completion. */
@@ -41,14 +32,9 @@ interface ConsoleTourProps {
 }
 
 /**
- * Single-page console tour on top of driver.js. Anchors resolve to existing
- * stable testids; anchors that are merely late are awaited up to the poll
- * budget, steps whose anchor is still missing afterwards (permission-filtered
- * menus, error-state placeholders) are silently dropped, and when every anchor
- * is missing the tour never starts — the console stays fully usable either
- * way. Navigating within the admin layout unmounts the anchors out from under
- * driver.js, so such a route change cancels the run instead of leaving the
- * popover floating over detached elements.
+ * Late anchors are awaited up to the poll budget; still-missing steps (permission-filtered
+ * menus) are silently dropped. In-layout navigation cancels the run instead of
+ * leaving the popover floating over detached elements.
  */
 export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTourProps) {
   const finishedRef = useRef(false)
@@ -63,17 +49,12 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
     onCancel()
   }, [onCancel])
 
-  // Lets the route-change effect tear the current run down; the effect owns
-  // `disposed` so neither its own cleanup destroy nor a cancellation destroy
-  // reports the run as finished.
+  // The route-change effect tears the run down; the mount effect owns `disposed`.
   const teardownRef = useRef<() => void>(() => {})
   const startPathnameRef = useRef(pathname)
 
-  // StrictMode double-invokes the mount effect (setup → cleanup → setup)
-  // before the first expansion click's state flushes to the DOM, so an
-  // unguarded run would toggle a collapsed group open and shut again. Each
-  // group header is clicked at most once per component lifetime — the ref
-  // survives the double invocation on the same component instance.
+  // StrictMode double-mounts the effect; click each group header at most once per
+  // component lifetime so a collapsed group isn't toggled open and shut.
   const expandedGroupsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
@@ -84,10 +65,7 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
     const availableSteps = () =>
       steps.filter((step) => document.querySelector(`[data-testid="${step.testId}"]`))
 
-    // Expand the collapsed groups the tour anchors into (group toggling never
-    // navigates, so the route-change cancel is unaffected). The header's
-    // aria-expanded is the group's state: a closed group gets one opening
-    // click, an open group whose anchor is missing stays untouched.
+    // Expand collapsed groups the tour anchors into (toggling never navigates).
     const expandCollapsedGroups = () => {
       for (const step of steps) {
         const groupId = step.expandTestId
@@ -114,8 +92,7 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
           nextBtnText: m['onboarding.tour_next'](),
           prevBtnText: m['onboarding.tour_prev'](),
           doneBtnText: m['onboarding.tour_done'](),
-          // A user-driven teardown — finished, closed or exited mid-way —
-          // reports once; teardowns initiated by this component stay silent.
+          // User-driven teardown reports once; component-initiated teardowns stay silent.
           onDestroyed: () => {
             if (!disposed) finishOnce()
           },
@@ -126,8 +103,7 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
         })
         driverObj.drive()
       } catch {
-        // driver.js failed to initialize: degrade to "tour over" instead of
-        // breaking the console.
+        // driver.js init failure degrades to "tour over", never breaks the console.
         finishOnce()
       }
     }
@@ -159,8 +135,6 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
     return teardownRef.current
   }, [steps, finishOnce])
 
-  // In-layout navigation replaces the page under the tour: cancel without
-  // reporting the run as finished.
   useEffect(() => {
     if (pathname === startPathnameRef.current) return
     startPathnameRef.current = pathname

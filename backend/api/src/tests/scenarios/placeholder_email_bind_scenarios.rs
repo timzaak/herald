@@ -12,19 +12,9 @@ use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// User Stories: US-RU-016（场景 9/10：占位邮箱账户绑定首个真实邮箱）
-//
-// 占位邮箱（*.placeholder）账号补全真实邮箱
-//
-// 第三方登录未返回邮箱时账号以确定性占位邮箱创建（无密码/无 TOTP/无 Passkey，
-// reauth 因子为空），因此 change_email::request 为这类账号开放"免 reauth、
-// 以新鲜登录会话为补偿控制"的绑定路径。本文件钉住该放宽的边界：
-//
-// - 场景 1：新鲜会话（家族登录时间 ≤ 15 分钟）可免 reauth 发起绑定并完成确认；
-// - 场景 2：会话过期（家族登录时间 > 15 分钟）必须 401 session_stale 拒绝，
-//   且不签发任何确认码 —— 长寿命/被盗会话不能悄然挂接自己控制的邮箱；
-// - 场景 3：真实邮箱账号不因该放宽受益 —— 缺 reauth_token 仍 400；
-// - 场景 4：新邮箱本身是占位邮箱 → 400（绑定是为了替换占位邮箱，不是再造一个）。
+// US-RU-016 场景9/10：占位邮箱（*.placeholder）账号免 reauth 绑定首个真实邮箱（无任何 reauth 因子，以新鲜登录会话为补偿控制）。
+// 边界：场景2 会话过期（家族登录时间>15min）→ 401 session_stale 且不签发确认码——长寿命/被盗会话不能悄然挂接自己控制的邮箱；
+// 场景3 真实邮箱账号不受益（缺 reauth 仍 400）；场景4 目标本身是占位邮箱 → 400。
 
 async fn change_email_code_count(pool: &sqlx::PgPool, realm_id: &str) -> i64 {
     sqlx::query_scalar(
@@ -84,10 +74,8 @@ async fn get_change_email_confirm(
     app.clone().oneshot(req).await.unwrap()
 }
 
-/// 把该用户所有 browser family 的会话元数据 created_at 回拨 age_seconds，
-/// 模拟"登录发生在阈值之外"。直接改写 bt:meta:{familyId}（与生产键名机械
-/// 同步，手法同 otp_helpers 的键推导）；无 meta 的旧家族本来就是"年龄未知，
-/// 按不新鲜处理"，无需回拨。
+/// 把该用户所有 browser family 的会话元数据 created_at 回拨 age_seconds（直接改写 bt:meta:{familyId}，与生产键名机械同步）；
+/// 无 meta 的旧家族本就按"不新鲜"处理，无需回拨。
 async fn age_out_user_sessions(ctx: &TestContext, user_id: uuid::Uuid, age_seconds: i64) {
     let service = &ctx._app_state.browser_token_service;
     let sessions = service
@@ -117,11 +105,8 @@ async fn age_out_user_sessions(ctx: &TestContext, user_id: uuid::Uuid, age_secon
     }
 }
 
-// 场景 1 —— 新鲜会话免 reauth 绑定 + 确认落库 + 审计标注
-//
-// WHY：占位账号没有任何 reauth 因子，若不放宽将永远无法绑定真实邮箱；
-// 放宽必须留下可区分的审计痕迹（method=bind_email, from_placeholder），
-// 否则"未出示第二因子就挂接邮箱"在审计上与普通改邮箱不可区分。
+// 场景1 WHY：占位账号没有任何 reauth 因子，不放宽则永远无法绑定真实邮箱；
+// 放宽必须留可区分审计痕迹（method=bind_email, from_placeholder），否则"未出示第二因子就挂接邮箱"在审计上与普通改邮箱不可区分。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_placeholder_account_binds_real_email_without_reauth_on_fresh_session(
@@ -130,15 +115,11 @@ async fn test_placeholder_account_binds_real_email_without_reauth_on_fresh_sessi
     let app = ctx.create_unified_test_router();
     let realm_id = ctx._realm_id.clone();
 
-    // OAuth-only 账号的占位邮箱形态；密码只是建号 fixture，绑定路径不读它。
     let (user_id, _pw_token) =
         create_user_and_login(ctx, "native-sub@apple.placeholder", "password123").await;
-    // ChangeEmail 是 FirstParty-only scope，绑定走 FirstParty 会话；
-    // 刚铸造的家族 created_at=now，天然"新鲜"。
     let token = crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, user_id).await;
 
-    // 不可达 SMTP（127.0.0.1:9）：request 走到发送步骤即 500，但码已先行
-    // 落库 —— 证明请求穿过了免 reauth 门并到达发送（同 change_email 手法）。
+    // 不可达 SMTP（127.0.0.1:9）：request 到发送步骤即 500，但码已先行落库——证明请求穿过免 reauth 门到达发送（同 change_email 手法）。
     insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
 
     let request_resp =
@@ -154,7 +135,6 @@ async fn test_placeholder_account_binds_real_email_without_reauth_on_fresh_sessi
         "the bind code must be persisted before the send attempt"
     );
 
-    // 审计必须能把这次"无第二因子挂接"与普通改邮箱区分开。
     let audit_method: Option<String> = sqlx::query_scalar(
         "SELECT details->>'method' FROM audit_events
          WHERE realm_id = $1 AND actor_id = $2 AND action = 'user.update'
@@ -180,8 +160,7 @@ async fn test_placeholder_account_binds_real_email_without_reauth_on_fresh_sessi
     .await
     .expect("the issued bind code must be mirrored in the non-production debug echo");
 
-    // 删除邮件通道后确认仍须 200： displaced 地址是占位邮箱，本就不发通知，
-    // 通道缺失更不能影响已提交的变更（尽力通知语义的占位分支）。
+    // 删除邮件通道后确认仍须 200：displaced 地址是占位邮箱本就不发通知，通道缺失不能影响已提交变更（尽力通知语义的占位分支）。
     delete_email_config_direct(&ctx._app_state.pool, &realm_id).await;
 
     let confirm_resp = get_change_email_confirm(&app, &realm_id, &token, &code).await;
@@ -194,12 +173,8 @@ async fn test_placeholder_account_binds_real_email_without_reauth_on_fresh_sessi
     );
 }
 
-// 场景 2 —— 会话过期（家族登录时间超过阈值）拒绝
-//
-// WHY：家族登录时间（而非刷新轮换出的访问令牌年龄）是唯一的"用户刚在
-// 提供方重新认证过"信号 —— refresh 轮换能让长寿命会话永远持有年轻令牌。
-// 过期会话必须拿到可编程识别的 401 session_stale（前端据此引导重新登录），
-// 且不签发确认码。
+// 场景2 WHY：家族登录时间（而非 refresh 轮换出的令牌年龄）是唯一"用户刚在提供方重新认证过"信号——refresh 能让长寿命会话永远持有年轻令牌；
+// 过期会话必须 401 session_stale（前端据此引导重新登录）且不签发确认码。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_placeholder_bind_rejected_when_login_session_is_stale(ctx: &mut TestContext) {
@@ -238,10 +213,7 @@ async fn test_placeholder_bind_rejected_when_login_session_is_stale(ctx: &mut Te
     );
 }
 
-// 场景 3 —— 真实邮箱账号不因放宽受益：缺 reauth_token 仍 400
-//
-// WHY：放宽只针对"从未拥有真实邮箱"的占位账号。真实邮箱账号的改邮箱
-// 维持原有 reauth 强校验 —— 否则任何拿到普通会话的攻击者都能换邮箱。
+// 场景3 WHY：放宽只针对从未拥有真实邮箱的占位账号；真实邮箱账号维持 reauth 强校验——否则拿到普通会话的攻击者即可换邮箱。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_real_email_account_without_reauth_token_is_rejected(ctx: &mut TestContext) {
@@ -275,10 +247,7 @@ async fn test_real_email_account_without_reauth_token_is_rejected(ctx: &mut Test
     );
 }
 
-// 场景 4 —— 新邮箱本身是占位邮箱 → 400
-//
-// WHY：绑定流程的目的就是消除占位邮箱；接受占位目标会原地再造同一状态
-// （且占位地址不可投递，确认邮件永远到不了）。
+// 场景4 WHY：绑定的目的就是消除占位邮箱；接受占位目标会原地再造同一状态（且占位地址不可投递，确认邮件永远到不了）。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_bind_rejects_placeholder_new_email(ctx: &mut TestContext) {

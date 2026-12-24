@@ -37,14 +37,10 @@ export const pointDistributionRulesSchema = z.array(pointDistributionRuleSchema)
 export type PointDistributionRuleFormData = z.infer<typeof pointDistributionRuleSchema>
 
 /**
- * Adapt a backend point-distribution rule (an entitlement-mapping `pointRules`
- * entry or a registration `rules` entry) into {@link PointDistributionRuleFormData}.
- *
- * This is the single home for the grant-mode field defaults (`fixed` →
- * `pointsAmount ?? 1`, `validityDays ?? 0`; `quota` → null those and seed
- * windows) so the two consuming pages don't each re-derive them. Quota windows
- * are normalized to `{ windowSeconds, limit }`, dropping any display-only `key`,
- * to match {@link quotaWindowSchema}.
+ * Backend point-distribution rule → form data. Single home for the grant-mode
+ * defaults (`fixed` → `pointsAmount ?? 1`, `validityDays ?? 0`; `quota` → null
+ * + seed windows) so consuming pages don't re-derive them; quota windows are
+ * normalized to `{ windowSeconds, limit }`.
  */
 export function toPointDistributionRuleFormData<
   Rule extends {
@@ -114,10 +110,7 @@ export const batchEntitlementMappingsSchema = z.object({
 
 export type BatchEntitlementMappingsFormData = z.infer<typeof batchEntitlementMappingsSchema>
 
-/**
- * Build form defaults for the price-level batch editor from the product's
- * current price rows. Each input row must already carry its `mappingId`.
- */
+/** Batch-editor defaults from the product's current price rows (each row must carry its `mappingId`). */
 export function getBatchEntitlementMappingsDefaults(
   config?: Partial<BatchEntitlementMappingsFormData>
 ): BatchEntitlementMappingsFormData {

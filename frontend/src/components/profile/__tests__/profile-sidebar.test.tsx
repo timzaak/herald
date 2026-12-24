@@ -53,10 +53,6 @@ describe('ProfileSidebar', () => {
   })
 
   it('highlights the Profile item on the /user landing, which renders that section inline', () => {
-    // The landing page shows the Profile section's content; without the
-    // highlight the same content would show different navigation states
-    // depending on which URL it was reached from (mirrors /manage, whose
-    // index highlights Dashboard).
     pathname = '/test-realm/user/'
 
     render(
@@ -80,9 +76,7 @@ describe('ProfileSidebar', () => {
 
     const entry = screen.getByTestId('profile-admin-console-link')
     expect(entry).toHaveAttribute('href', '/test-realm/manage')
-    // The entry leads to the whole /manage console, so its label must say
-    // "Admin Console" — not "Dashboard", which names the console's landing
-    // page and misreads here as user-facing analytics.
+    // Label says "Admin Console", not "Dashboard" (the console's landing page name).
     expect(entry).toHaveTextContent('Admin Console')
   })
 
@@ -122,9 +116,7 @@ describe('ProfileSidebar', () => {
   })
 
   it('shows the subscription entry when the realm has subscription capability', () => {
-    // US-BI-009 scenario 0: with an enabled entitlement mapping the sidebar
-    // must expose the my-subscriptions entry — without it the page is only
-    // reachable by URL guessing.
+    // US-BI-009: an enabled entitlement mapping must expose the my-subscriptions entry.
     featureData = {
       user: {
         pointsVisible: false,
@@ -180,7 +172,6 @@ describe('ProfileSidebar', () => {
 
     expect(screen.getByTestId('profile-menu-purchaserecords')).toBeInTheDocument()
     expect(screen.queryByTestId('profile-menu-points')).not.toBeInTheDocument()
-    // The subscription area stays reachable in a subscription-only realm.
     expect(screen.getByTestId('profile-menu-subscription')).toBeInTheDocument()
   })
 })

@@ -6,8 +6,6 @@ import { STRIPE_ERROR_CODES, STRIPE_KEY_PREFIXES, PAYMENT_PROVIDERS } from '@/li
  * Covers checkout creation, config management, and error scenarios
  */
 
-// ===== Checkout Response Scenarios =====
-
 const CHECKOUT_SUCCESS_RESPONSE = {
   checkoutUrl: 'https://checkout.stripe.com/pay/cs_test_1234567890',
   sessionId: 'cs_test_1234567890',
@@ -63,8 +61,6 @@ const CHECKOUT_ERROR_SCENARIOS: Record<string, { status: number; body: object }>
   },
 }
 
-// ===== Checkout Creation Handlers =====
-
 /**
  * Unified checkout handler that handles all scenarios based on entitlementKey
  */
@@ -89,10 +85,7 @@ const handleCheckout = async ({ request }: { request: Request }) => {
 }
 
 export const stripeHandlers = [
-  // ===== Checkout Creation Handler =====
   http.post('/api/bill/client/:clientAppId/checkout', handleCheckout),
-
-  // ===== Realm Config Handlers =====
 
   /**
    * Get Stripe configuration

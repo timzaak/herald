@@ -1,16 +1,8 @@
-/**
- * In-memory access-token holder + session state + events.
- *
- * Mirrors the Herald own-frontend pattern (`frontend/src/stores/auth-store.ts`
- * `accessTokenHolder` + persist), with all framework (Zustand/React) coupling
- * removed.
- */
-
 import type { HeraldSession, SessionEvent } from './types'
 
 /**
- * Non-persisted, module-instance holder for the access token. A page reload
- * clears it; the transport restores it via a silent refresh on the next 401.
+ * Non-persisted holder for the access token; a page reload clears it and the
+ * transport restores it via silent refresh on the next 401.
  */
 export interface AccessTokenHolder {
   get(): string | null
@@ -52,9 +44,8 @@ export interface SessionStore {
 }
 
 /**
- * Create a session store. `onChange` is the optional callback supplied via
- * `createHeraldClient({ onSessionChange })`; per-instance listeners can also be
- * added with `subscribe`.
+ * `onChange` is the optional `createHeraldClient({ onSessionChange })` callback;
+ * per-instance listeners can also be added with `subscribe`.
  */
 export function createSessionStore(onChange?: (event: SessionEvent) => void): SessionStore {
   let session: HeraldSession = { ...UNAUTHENTICATED_SESSION }

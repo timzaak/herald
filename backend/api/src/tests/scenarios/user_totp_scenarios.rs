@@ -53,8 +53,6 @@ async fn create_test_user(ctx: &TestContext, email: &str, password: &str) -> Str
     user_uuid.to_string()
 }
 
-/// Create a temporary TOTP session (simulating login step 1)
-/// Returns (temp_token_or_session_token, user_id)
 async fn create_temp_totp_session(
     ctx: &TestContext,
     user_email: &str,
@@ -79,7 +77,6 @@ async fn create_temp_totp_session(
     let login_response = app.clone().oneshot(login_request).await.unwrap();
     assert!(login_response.status().is_success());
 
-    // Extract response body before moving login_response
     let (_login_status, _login_headers, login_response_body) = (
         login_response.status(),
         login_response.headers().clone(),
@@ -96,9 +93,7 @@ async fn create_temp_totp_session(
         .expect("User ID should exist")
         .to_string();
 
-    // Check if user has TOTP enabled
     if let Some(true) = login_body["requiresTotp"].as_bool() {
-        // User has TOTP enabled - return temp_token
         let temp_token = login_body["tempToken"]
             .as_str()
             .expect("Temp token should exist")
@@ -118,8 +113,6 @@ async fn create_temp_totp_session(
     }
 }
 
-/// Complete TOTP login verification
-/// Returns (session_token, response_body) or error status code
 async fn complete_totp_login(
     ctx: &TestContext,
     realm_id: &str,
@@ -163,9 +156,7 @@ async fn complete_totp_login(
     Ok((session_token, verify_body))
 }
 
-/// TOTP code for a timestamp `offset_secs` from now. All variants below
-/// share the 30s-step, 6-digit, SHA-256 profile — one generator keeps the
-/// test codes locked to the production parameters.
+/// TOTP code at now+offset_secs; all variants share the 30s-step, 6-digit, SHA-256 profile — one generator keeps test codes locked to production parameters.
 fn totp_code_at(secret: &str, offset_secs: i64) -> String {
     let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
         .expect("Failed to decode secret");
@@ -177,18 +168,15 @@ fn totp_code_at(secret: &str, offset_secs: i64) -> String {
     totp_lite::totp_custom::<Sha256>(30, 6, &secret_bytes, time as u64)
 }
 
-/// Generate expired TOTP code (using 31 seconds ago timestamp)
 fn generate_expired_totp_code(secret: &str) -> String {
     totp_code_at(secret, -31)
 }
 
-/// Setup Realm TOTP configuration
 async fn setup_realm_totp_config(ctx: &TestContext, enabled: bool, force_enabled: bool) {
     let config_uuid = uuid::Uuid::now_v7();
     let config_value = json!({ "enabled": enabled, "force_enabled": force_enabled });
     let metadata = json!({ "force_enabled": force_enabled });
 
-    // Check if config exists
     let existing: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM realm_config
          WHERE realm_id = $1 AND config_type = 'totp' AND config_key = 'settings'",
@@ -199,7 +187,6 @@ async fn setup_realm_totp_config(ctx: &TestContext, enabled: bool, force_enabled
     .unwrap();
 
     if let Some(id) = existing {
-        // Update existing
         sqlx::query(
             "UPDATE realm_config
              SET enabled = $1, metadata = $2::jsonb, updated_at = NOW()
@@ -212,7 +199,6 @@ async fn setup_realm_totp_config(ctx: &TestContext, enabled: bool, force_enabled
         .await
         .expect("Failed to update realm TOTP config");
     } else {
-        // Create new
         sqlx::query(
             "INSERT INTO realm_config (id, realm_id, config_type, config_key, config_value, is_secret, enabled, metadata, created_at, updated_at)
              VALUES ($1, $2, 'totp', 'settings', $3, false, $4, $5::jsonb, NOW(), NOW())",
@@ -228,7 +214,6 @@ async fn setup_realm_totp_config(ctx: &TestContext, enabled: bool, force_enabled
     }
 }
 
-/// Generate TOTP code from secret
 fn generate_totp_code(secret: &str) -> String {
     totp_code_at(secret, 0)
 }
@@ -261,7 +246,6 @@ fn generate_totp_code(secret: &str) -> String {
 async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // Setup environment variable for TOTP encryption
     unsafe {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
@@ -424,7 +408,6 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
         status_body["backupCodes"]["used"]
     );
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -477,7 +460,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     let user_id = create_test_user(ctx, email, password).await;
     setup_realm_totp_config(ctx, true, false).await;
 
-    // Login
     let login_payload = json!({
         "clientId": ctx._client_id,
         "email": email,
@@ -511,7 +493,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     assert_eq!(enable_response.status(), StatusCode::OK);
     println!("[Step 4] ✓ 第一次 setup 成功");
 
-    // Check that config exists but is not enabled
     let config_enabled: Option<bool> =
         sqlx::query_scalar("SELECT enabled FROM user_totp_config WHERE user_id = $1::uuid")
             .bind(&user_id)
@@ -524,7 +505,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
         "Config should exist but not enabled"
     );
 
-    // Check backup codes exist
     let backup_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_totp_backup_codes
          WHERE user_totp_config_id = (SELECT id FROM user_totp_config WHERE user_id = $1::uuid)",
@@ -620,7 +600,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     println!("[Step 7] ✓ TOTP status 正确");
     println!("  - enabled: {}", status_body["enabled"]);
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -792,7 +771,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
     println!("[Step 4] ✓ TOTP 状态正确");
     println!("  - enabled: {}", status_body["enabled"]);
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -961,7 +939,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
     assert_eq!(new_verify_response.status(), StatusCode::OK);
     println!("[Step 4] ✓ 新 secret 验证成功");
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -1110,7 +1087,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
         status_body["backupCodes"]["remaining"]
     );
 
-    // Verify database directly
     let db_total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_totp_backup_codes
          WHERE user_totp_config_id = (SELECT id FROM user_totp_config WHERE user_id = (SELECT id FROM account WHERE email = $1))",
@@ -1121,7 +1097,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
     .unwrap();
     assert_eq!(db_total, 10, "Database should have 10 backup codes");
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -1277,7 +1252,6 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
     );
     println!("[Step 5] ✓ last_used_at 已更新: {:?}", last_used_at);
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -1327,7 +1301,6 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
     create_test_user(ctx, email, password).await;
     setup_realm_totp_config(ctx, true, false).await;
 
-    // Login and enable TOTP
     let login_payload = json!({
         "clientId": ctx._client_id,
         "email": email,
@@ -1408,7 +1381,6 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
     );
     println!("[Step 4] ✓ temp_token 已删除");
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -1460,7 +1432,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
     create_test_user(ctx, email, password).await;
     setup_realm_totp_config(ctx, true, false).await;
 
-    // Login and enable TOTP
     let login_payload = json!({
         "clientId": ctx._client_id,
         "email": email,
@@ -1562,7 +1533,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
     assert_eq!(status2, StatusCode::UNAUTHORIZED, "Should return 401");
     println!("[Step 4] ✓ 重复使用返回 401");
 
-    // Cleanup
     sqlx::query("DELETE FROM account WHERE email = $1")
         .bind(email)
         .execute(&ctx._app_state.pool)
@@ -2054,7 +2024,6 @@ async fn test_scenario_totp_regenerate_invalid_password_failure(ctx: &mut TestCo
     println!("[Step 1] ✓ reauth verify 返回 401 状态码");
 
     println!("[Step 2] 检查原有 secret 保持有效");
-    // Try to login with old secret to verify it's still valid
     let (temp_token2, _) = create_temp_totp_session(ctx, email, password).await;
     let totp_code2 = generate_totp_code(old_secret);
     let realm_id = ctx._realm_id.clone();
@@ -2293,7 +2262,6 @@ async fn dream_check_totp_threshold_starts_full_lockout(ctx: &mut TestContext) {
     );
 }
 
-/// 用 TOTP 因子调用 reauth/verify，返回原始响应（供负向断言）。
 async fn attempt_reauth_verify_totp(
     ctx: &TestContext,
     session_token: &str,
@@ -2318,9 +2286,7 @@ async fn attempt_reauth_verify_totp(
     app.oneshot(req).await.unwrap()
 }
 
-/// 生成"下一时间步"的 TOTP 码（now+30s）。防重放匹配器接受 current+next
-/// 两步，所以该码合法；与立即重算当前码（同一步 → 与已消费码同串）不同，
-/// 它必然是全新验证码。
+/// 生成"下一时间步"TOTP 码（now+30s）：防重放匹配器接受 current+next 两步，该码合法且必然是全新验证码（与立即重算当前码不同串）。
 fn generate_next_totp_code(secret: &str) -> String {
     totp_code_at(secret, 30)
 }
@@ -2339,7 +2305,6 @@ async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) 
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // Setup: 创建用户并启用 TOTP
     let email = "totp_reauth_replay@cas.com";
     let password = "password123";
     create_test_user(ctx, email, password).await;
@@ -2396,7 +2361,6 @@ async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) 
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Setup] ✓ TOTP 已启用");
 
-    // Step 1: 重新登录，在 verify-totp 仪式消费一个验证码 C0
     let (temp_token, _) = create_temp_totp_session(ctx, email, password).await;
     let c0 = generate_totp_code(secret);
     let result = complete_totp_login(ctx, &ctx._realm_id, &temp_token, Some(&c0), None).await;
@@ -2404,7 +2368,6 @@ async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) 
     let (session_token, _) = result.unwrap();
     println!("[Step 1] ✓ 登录仪式已消费验证码 C0={}", c0);
 
-    // Step 2: 登录已消费的 C0 不得再通过 reauth 步进（旧代码 ±1 窗口内会放行）
     let resp = attempt_reauth_verify_totp(ctx, &session_token, "delete_account", &c0).await;
     assert_eq!(
         resp.status(),
@@ -2413,9 +2376,6 @@ async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) 
     );
     println!("[Step 2] ✓ 登录已消费的验证码在 reauth 被拒绝");
 
-    // Step 3: 全新验证码 C1 第一次换取 ticket 必须成功。C1 取"下一时间步"的
-    // 码：与 C0 立即再生成会得到同一字符串（同一 30s 步进），而防重放匹配器
-    // 接受 current+next 两步，next-step 码既在窗口内又必然不同于 C0。
     let c1 = generate_next_totp_code(secret);
     let resp = attempt_reauth_verify_totp(ctx, &session_token, "bind_authenticator", &c1).await;
     assert_eq!(
@@ -2430,7 +2390,6 @@ async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) 
     );
     println!("[Step 3] ✓ 全新验证码换取 ticket 成功");
 
-    // Step 4: 同一验证码 C1 不得再换第二个不同 TargetOperation 的 ticket
     let resp = attempt_reauth_verify_totp(ctx, &session_token, "delete_account", &c1).await;
     assert_eq!(
         resp.status(),
@@ -2448,9 +2407,7 @@ async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) 
     println!("\n✅ User Story 完成：reauth TOTP 一次性验证码绑定");
 }
 
-/// 为并发一次性消费测试启用 TOTP：完成 setup+verify 仪式，返回
-/// (secret, backup_codes)。仪式本身走共享的 enable_totp_for_session
-/// （reauth → setup → verify），与正式启用流程完全一致。
+/// 为并发一次性消费测试启用 TOTP：走共享的 enable_totp_for_session 仪式（reauth → setup → verify），与正式启用流程完全一致。
 async fn enable_totp_for_concurrency_test(
     ctx: &TestContext,
     email: &str,
@@ -2483,7 +2440,6 @@ async fn enable_totp_for_concurrency_test(
     (secret, backup_codes)
 }
 
-/// 用给定的 temp_token + 凭证码发起一次 verify-totp，返回原始响应。
 async fn raw_verify_totp(
     ctx: &TestContext,
     temp_token: &str,
@@ -2508,13 +2464,8 @@ async fn raw_verify_totp(
     app.oneshot(req).await.unwrap()
 }
 
-/// 回归（审计 run-2：totp-one-time-code-consumption-not-atomic）：
-/// 一次性 TOTP 码的消费必须是原子 check-and-set。旧代码 GET→verify→SET
-/// 三步分离，两个并发提交同一有效验证码都读到空记录、都通过校验、都
-/// 落 SET，各自铸造一个浏览器 token 族；totp:temp 的 GET/后置 DEL 同样
-/// 放两个请求通过仪式闸门。修复后：Lua 原子消费使并发败者判为重放
-/// （401），totp:temp 的 GETDEL 使仪式只能完成一次 —— 同一验证码+同一
-/// temp_token 恰好一次会话签发。
+/// 回归（审计 run-2：totp-one-time-code-consumption-not-atomic）：一次性 TOTP 码消费必须是原子 check-and-set——旧代码 GET→verify→SET 三步分离，并发提交同一验证码各自铸造 token 族；totp:temp 的 GET/后置 DEL 同样放两个请求过闸。
+/// 修复后：Lua 原子消费使并发败者判为重放（401），totp:temp 的 GETDEL 使仪式只能完成一次——同一验证码+同一 temp_token 恰好一次会话签发。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_concurrent_same_code_single_acceptance(ctx: &mut TestContext) {
@@ -2557,10 +2508,7 @@ async fn test_scenario_totp_concurrent_same_code_single_acceptance(ctx: &mut Tes
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// 回归（审计 run-2：totp-one-time-code-consumption-not-atomic，reauth 臂）：
-/// step-up 的 TOTP 消费与登录仪式共享 totp:last_code 记录，同样必须是原子
-/// 的 —— 两个并发的 reauth/verify（同一验证码、不同 targetOperation）在旧
-/// 代码下都读到空记录并各自签发 ticket。修复后恰好一个 ticket。
+/// 回归（审计 run-2，reauth 臂）：step-up 的 TOTP 消费与登录仪式共享 totp:last_code，同样必须原子——旧代码两个并发 reauth/verify（同码不同 targetOperation）各自签发 ticket，修复后恰好一个。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_concurrent_reauth_single_ticket(ctx: &mut TestContext) {
@@ -2605,10 +2553,7 @@ async fn test_scenario_totp_concurrent_reauth_single_ticket(ctx: &mut TestContex
     );
 }
 
-/// 回归（审计 run-2：totp-one-time-code-consumption-not-atomic，备份码臂）：
-/// 备份码的一次性语义由 `used` 标志承载，旧代码在内存里过滤 unused 再做
-/// 无条件 UPDATE，两个并发提交同一备份码都通过、都完成登录。修复后
-/// mark_backup_code_used 是条件_claim（WHERE used = false），并发败者 401。
+/// 回归（审计 run-2，备份码臂）：备份码一次性由 used 标志承载——旧代码内存过滤 unused 后无条件 UPDATE，并发提交都通过；修复后 mark_backup_code_used 是条件 claim（WHERE used = false），败者 401。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_concurrent_backup_code_single_use(ctx: &mut TestContext) {

@@ -1,21 +1,5 @@
-/**
- * LDAP (corporate-directory) login form component test.
- *
- * Covers the branches the Demo cannot cheaply reach:
- *   - field validation errors surface next to their inputs
- *   - Turnstile renders only when the Client App has it enabled
- *   - back button hands control back to the route (password form)
- *   - submit is blocked while pending / OAuth params incomplete
- *
- * The submit-boundary error mapping (`resolveLdapLoginError`, owned by
- * `auth-utils` and wired into the route's mutation onError) is exercised here
- * as a pure function: 503/429 must use dedicated localized keys while 401
- * passes the backend anti-enumeration message through verbatim.
- *
- * The full happy-path submission (JIT provisioning, 2FA, consent, redirect)
- * is covered by the Demo, not duplicated here. The component itself holds no
- * mutations — values travel up through `onSubmit`.
- */
+// resolveLdapLoginError contract: 503/429 use dedicated localized keys; 401 passes
+// the backend anti-enumeration message through verbatim.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -25,9 +9,7 @@ vi.mock('@/paraglide/messages', () => ({
   m: new Proxy({}, { get: (_target: unknown, prop: string) => () => `[${prop}]` }),
 }))
 
-// auth-utils transitively pulls the auth-service/SDK chain; the mapping under
-// test only needs error-utils + messages, so sever the heavy imports (same
-// pattern as email-otp-handoff.test.ts).
+// auth-utils pulls the auth-service/SDK chain; sever the heavy imports.
 vi.mock('@/lib/auth-service', () => ({
   performLogin: vi.fn(),
   fetchAuthData: vi.fn(),
@@ -128,9 +110,7 @@ describe('LdapLoginForm', () => {
     expect(screen.getByTestId('ldap-submit-button')).toBeDisabled()
   })
 
-  // 内部部署模式（legalConsentEnabled=false）：LDAP 入口的「登录即同意」声明
-  // 必须与密码表单同样消失——否则后端已不记录任何登录同意，页面却仍宣称
-  // 登录即构成同意（误导性合规表述）。
+  // 内部部署模式：登录即同意声明必须与密码表单同样消失（后端已不记录登录同意）。
   it('GIVEN the realm disabled legal consent WHEN rendering THEN the consent statement is hidden', () => {
     const screen = render(<LdapLoginForm {...defaultProps} legalConsentEnabled={false} />)
 
@@ -158,9 +138,7 @@ describe('resolveLdapLoginError (submit-boundary error mapping)', () => {
   })
 
   it('passes the backend 401 message through verbatim (anti-enumeration copy)', () => {
-    // The 401 body IS the user-facing text: identical to password login and
-    // deliberately indistinguishable between "no such directory user" and
-    // "wrong password" — the mapping must not reword or localize it.
+    // The 401 body IS the user-facing anti-enumeration text; the mapping must not reword it.
     expect(resolveLdapLoginError({ status: 401, message: 'invalid credentials' })).toBe(
       'invalid credentials'
     )
@@ -170,11 +148,8 @@ describe('resolveLdapLoginError (submit-boundary error mapping)', () => {
     expect(resolveLdapLoginError(new Error('network down'))).toBe('network down')
   })
 
-  // The login family submits through the herald-auth-web SDK, which rejects
-  // with `HeraldError` — an Error SUBCLASS carrying `status` on the instance.
-  // A mapping that only reads status off plain objects misses it and shows the
-  // raw English backend sentence instead of the localized key (caught by the
-  // LDAP demo against the real 503 directory-unavailable branch).
+  // herald-auth-web rejects with HeraldError (an Error subclass carrying status);
+  // a mapping reading status off plain objects misses it and shows raw English text.
   it('maps SDK HeraldError instances (Error subclass with status) to the dedicated keys', () => {
     expect(
       resolveLdapLoginError(

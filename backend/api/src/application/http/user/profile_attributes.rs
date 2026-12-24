@@ -1,11 +1,4 @@
-// Self-service user-attribute face (user-attributes, US-UA-005):
-// GET/PUT '/api/user/profile/attributes'. Read requires ProfileRead; the
-// write requires the dedicated ProfileWriteAttributes scope (granted to
-// first-party and CustomUserUi sessions, never to consent-restricted
-// ones). The server filters to selfEditable attributes — a
-// not-self-editable name is indistinguishable from an unknown one, so
-// custom user UIs cannot probe definition existence. DTO shapes mirror the
-// admin value face (pinned by scenario tests).
+// US-UA-005
 
 use std::collections::BTreeMap;
 
@@ -190,9 +183,8 @@ pub async fn set_my_attributes(
         .map(|(name, value)| value.into_write(&name).map(|op| (name, op)))
         .collect::<Result<_, _>>()
         .map_err(ApiError::from)?;
-    // The session identity is the actor; the target user is the same
-    // person (no ip/user_agent capture on this face — the audit carries
-    // the actor identity, values are never recorded).
+    // Self face: audit carries the actor identity only — no ip/user_agent,
+    // values are never recorded.
     let audit = AuditContext::user(&identity, String::new(), None);
 
     let entries = state

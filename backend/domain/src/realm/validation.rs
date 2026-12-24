@@ -9,17 +9,11 @@ use crate::common::entities::app_errors::CoreError;
 const RESERVED_WORDS: &[&str] = &["admin", "system", "api", "www"];
 
 /// Validates a realm ID according to business rules
-///
-/// # Rules
 /// - Must be between 3 and 36 characters
 /// - Must start with an alphanumeric character
 /// - Can only contain letters, numbers, hyphens, and underscores
 /// - Must not be a reserved word (admin, system, api, www)
-///
-/// # Arguments
 /// * `realm_id` - The realm ID to validate
-///
-/// # Returns
 /// * `Ok(())` if the realm ID is valid
 /// * `Err(CoreError::BadRequest)` if validation fails
 pub fn validate_realm_id(realm_id: &str) -> Result<(), CoreError> {

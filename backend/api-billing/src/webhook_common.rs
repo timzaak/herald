@@ -47,11 +47,7 @@ pub fn create_placeholder_transaction(
         bucket_id: Uuid::nil(),
         transaction_type,
         amount: 0,
-        // Pure idempotency/no-op placeholder — no ledger
-        // mutation, no real wallet (synthetic wallet_id, nil bucket_id), amount
-        // = 0. `balance_after`/typed snapshots legitimately read 0 (no points
-        // moved); computing a derived balance against the nil bucket would also
-        // yield 0. effective_at is None (no grant ledger row).
+        // Pure no-op placeholder: synthetic wallet, nil bucket, amount 0, no grant ledger.
         balance_after: 0,
         topup_balance_after: Some(0),
         subscription_balance_after: Some(0),
@@ -153,9 +149,8 @@ pub async fn revoke_payment_roles_for_source(
         outcome = ?outcome,
         "Payment-granted roles revoked on refund/revocation"
     );
-    // Per-role events straight from the delete's RETURNING — the ground
-    // truth of what was removed (no snapshot/delete race window); NotFound
-    // is the idempotent already-revoked no-op.
+    // Events straight from the delete's RETURNING (no snapshot/delete race);
+    // NotFound is the idempotent already-revoked no-op.
     if let herald_core::domain::user::RevokeRoleOutcome::Revoked(revoked_role_ids) = outcome
         && !revoked_role_ids.is_empty()
     {
@@ -176,10 +171,8 @@ pub async fn revoke_payment_roles_for_source(
             })
             .collect::<Vec<_>>();
         app_state.webhook_outbound.emit(events).await;
-        // The deleted rows no longer authorize, but the Redis role-bindings
-        // cache still serves the pre-revoke snapshot for its TTL — drop it so
-        // a fully refunded user loses the payment roles immediately instead
-        // of after up to cache_ttl::ROLE_BINDINGS seconds.
+        // Drop the stale Redis role-bindings cache so a refunded user loses
+        // payment roles immediately, not after the TTL.
         if let Err(error) = app_state
             .permission_checker
             .invalidate_user_role_cache(realm_id, &user_id.to_string())

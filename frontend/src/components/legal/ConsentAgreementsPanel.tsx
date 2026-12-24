@@ -8,22 +8,15 @@ interface ConsentAgreementsPanelProps {
   realmId: string
   agreements: LegalAgreementSummary[]
   isPending: boolean
-  /** Rendered message strings — callers keep their per-feature i18n keys. */
   title: string
   description: string
   agreeLabel: string
   declineLabel: string
   onAgree: () => void
   onDecline: () => void
-  /** Testid prefix, e.g. `device` renders `device-consent-panel`. */
   testIdPrefix: string
 }
 
-/**
- * The login consent gate panel: one card per agreement (links + version and
- * effective date) with an agree and a decline button. Shared by every
- * entrance the gate can block; labels and testids stay caller-owned.
- */
 export function ConsentAgreementsPanel({
   realmId,
   agreements,

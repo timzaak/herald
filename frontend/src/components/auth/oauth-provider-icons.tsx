@@ -1,8 +1,4 @@
-/**
- * SVG paths from simple-icons (CC0); Google's four-color G is brand-supplied.
- * Monochrome marks (GitHub, Apple) use currentColor; colored brands keep
- * brand fills. Icon size comes from Button's [&_svg]:size-4 — no size class.
- */
+// SVG paths from simple-icons (CC0); Google's four-color G is brand-supplied.
 
 import { Globe } from 'lucide-react'
 

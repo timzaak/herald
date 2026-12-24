@@ -1,24 +1,6 @@
-// =============================================================================
-// Feature-Availability Invoice Eligibility Scenario Tests
-// =============================================================================
-//
-// Phase A of P0-2 (.ai/future/invoice_ux.md):
-// Extends `feature-availability` with a realm-level invoice eligibility block
-// so the frontend can gate Create/Apply invoice buttons BEFORE submit
-// (policy=none, missing seller config) instead of relying on post-submit
-// backend rejection.
-//
-// Principle (from the design doc): regular users consume a backend-provided
-// eligibility *result*; they do NOT read admin config/policy APIs directly.
-//
-// Covers:
-//   - Default unconfigured realm: provider_first, no seller config, can-create
-//     and can-apply true (policy != none), reason mentions seller config.
-//   - Realm with policy=none: can-create and can-apply false, reason mentions
-//     Herald invoices / disabled.
-//   - Realm with a seller config saved: hasSellerConfig true, reason None.
-//
-// =============================================================================
+// US-IF (invoice-fallback P0-2 Phase A) — realm-level invoice eligibility
+// block on feature-availability: users consume the backend eligibility result,
+// never admin config APIs directly.
 
 #[cfg(test)]
 mod tests {
@@ -34,13 +16,11 @@ mod tests {
 
     use SchemaTestContext as FeatureEligibilityTestContext;
 
-    // Helper: parse response body to JSON
     async fn parse_body(body: axum::body::Body) -> serde_json::Value {
         let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// GET /api/bill/feature-availability as the given token.
     async fn fetch_feature_availability(
         app: &axum::Router,
         token: &str,
@@ -66,9 +46,6 @@ mod tests {
         parse_body(response.into_body()).await
     }
 
-    /// Set the invoice policy for a realm by inserting/updating realm_config.
-    /// Mirrors the helper in invoice_provider_policy_scenarios.rs so we wire
-    /// policy=none exactly the same way existing invoice policy tests do.
     async fn set_invoice_policy(
         ctx: &FeatureEligibilityTestContext,
         realm_id: &str,
@@ -93,19 +70,9 @@ mod tests {
         .unwrap();
     }
 
-    // =========================================================================
     // Test: Default unconfigured realm reports provider_first + missing seller
-    // =========================================================================
     // User Story: docs/user-stories/billing/invoice-fallback.md
     // Covers: P0-2 Phase A -- default eligibility for an unconfigured realm.
-    //
-    // Given: A realm with no invoice_policy row and no seller config
-    // When: GET /feature-availability
-    // Then: invoiceEligibility.policy == "provider_first"
-    //  And: invoiceEligibility.hasSellerConfig == false
-    //  And: invoiceEligibility.canCreateManualInvoice == true
-    //  And: invoiceEligibility.canApplyInvoice == true
-    //  And: invoiceEligibility.reason mentions seller info not configured
 
     #[test_context(FeatureEligibilityTestContext)]
     #[tokio::test]
@@ -143,17 +110,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: policy=none disables creation and apply
-    // =========================================================================
     // User Story: docs/user-stories/billing/invoice-fallback.md
     // Covers: P0-2 Phase A -- policy=none is surfaced as disabled eligibility.
-    //
-    // Given: invoice_policy.policy = "none"
-    // When: GET /feature-availability
-    // Then: invoiceEligibility.canCreateManualInvoice == false
-    //  And: invoiceEligibility.canApplyInvoice == false
-    //  And: invoiceEligibility.reason mentions Herald invoices
 
     #[test_context(FeatureEligibilityTestContext)]
     #[tokio::test]
@@ -192,17 +151,9 @@ mod tests {
         );
     }
 
-    // =========================================================================
     // Test: realm with seller config saved clears the seller-config reason
-    // =========================================================================
     // User Story: docs/user-stories/billing/invoice-fallback.md
     // Covers: P0-2 Phase A -- seller config present means reason is null.
-    //
-    // Given: A seller config saved via PUT /invoice-seller-config
-    //   And: policy left as default (provider_first)
-    // When: GET /feature-availability
-    // Then: invoiceEligibility.hasSellerConfig == true
-    //  And: invoiceEligibility.reason is null
 
     #[test_context(FeatureEligibilityTestContext)]
     #[tokio::test]
@@ -213,7 +164,6 @@ mod tests {
         let realm_id = ctx._realm_id.clone();
         let admin_token = setup_billing_admin_session(ctx, "feature-elig-seller@test.com").await;
 
-        // Save a seller config via the admin endpoint (same path users will configure).
         let put_payload = json!({
             "sellerName": "Acme Corp",
             "sellerAddress": "123 Main St, Springfield",

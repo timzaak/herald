@@ -1,5 +1,3 @@
-// Facebook OAuth provider implementation
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::{
     entities::ProviderType,
@@ -34,10 +32,7 @@ struct FacebookPicture {
 #[derive(Deserialize)]
 struct FacebookUser {
     id: String,
-    // Optional: a user can withhold the `email` permission (or the app can
-    // lack the review for it) — Graph then omits the field entirely, and a
-    // required String would turn every such login into a parse-failure 500.
-    // A missing email synthesizes the deterministic placeholder downstream.
+    // `email` is optional (withheld permission) — required String would 500 every such login.
     email: Option<String>,
     name: Option<String>,
     picture: Option<FacebookPicture>,
@@ -59,7 +54,6 @@ impl OAuthProviderHandler for FacebookOAuthProvider {
             .set_token_uri(TokenUrl::new(Self::TOKEN_URL.to_string())?)
             .set_redirect_uri(RedirectUrl::new(config.redirect_uri.clone())?);
 
-        // Honor realm-configured scopes; fall back to Facebook default if none.
         let scopes: Vec<Scope> = if config.scopes.is_empty() {
             vec![Scope::new("email".to_string())]
         } else {
@@ -113,8 +107,7 @@ impl OAuthProviderHandler for FacebookOAuthProvider {
 
             let access_token = token_result.access_token().secret();
 
-            // Get user info using the HTTP client abstraction. The deprecated
-            // account-level `verified` badge is deliberately NOT requested.
+            // The deprecated account-level `verified` badge is deliberately NOT requested.
             let user_info_url = format!("{}?fields=id,email,name,picture", Self::USER_API_URL);
 
             let response = http_client
@@ -140,17 +133,10 @@ impl OAuthProviderHandler for FacebookOAuthProvider {
                     CoreError::InternalServerError(format!("Failed to parse user info: {}", e))
                 })?;
 
-            // Facebook exposes no per-email verified flag to third-party apps:
-            // the Graph `verified` field is a deprecated ACCOUNT-level badge
-            // (not email verification) that most apps never even receive, and
-            // consuming it as email verification locked out regular Facebook
-            // logins behind "Provider email is not verified" (review 20260919
-            // finding 5). The email Graph delivers under the granted `email`
-            // permission is the account's Facebook-confirmed primary address —
-            // that is the strongest signal available and the trust basis for
-            // `verified = true`. Without an email there is nothing to trust:
-            // mint the deterministic `{id}@facebook.placeholder` with
-            // `verified = false` and let first-party UI guide the bind.
+            // Facebook exposes no per-email proof: the delivered `email` (the
+            // account's confirmed primary address) is the trust basis for
+            // verified=true (review 20260919 finding 5). Without an email, mint
+            // `{id}@facebook.placeholder` with verified=false.
             let (email, verified) = match facebook_user.email {
                 Some(email) => (email, true),
                 None => (
@@ -179,16 +165,9 @@ impl OAuthProviderHandler for FacebookOAuthProvider {
 mod tests {
     use super::*;
 
-    // Intent (audit run-1: me-endpoint-email-hardcoded-verified → review
-    // 20260919 finding 5): the flag must never be derived from the Graph
-    // `verified` field — it is a deprecated account-level badge, not an
-    // email-verification signal, and reading it locked out ordinary Facebook
-    // logins. Facebook hands third-party apps no per-email proof at all; the
-    // `email` permission delivering the account's confirmed primary address
-    // is the trust basis, so a delivered email always means verified=true in
-    // the exchange path. This pins that a stray "verified": false in a /me
-    // payload (the deprecated badge) must not break parsing, and that its
-    // presence/absence never feeds the placeholder decision.
+    // Regression (review 20260919 finding 5): the Graph `verified` badge is a
+    // deprecated account-level flag, never an email-verification signal; a
+    // delivered email always means verified=true in the exchange path.
     #[test]
     fn facebook_email_verification_ignores_deprecated_account_badge() {
         let user: FacebookUser = serde_json::from_str(

@@ -25,9 +25,7 @@ where
     }
 
     #[tracing::instrument(
-        // Governance: root span — no inbound request context.
-        // `self` holds the ExpirationService (repository / DB handles).
-        // Only the low-cardinality job name is recorded.
+        // Governance: root span (no inbound context); only the low-cardinality job name is recorded.
         skip(self),
         fields(job.name = "points_expiration")
     )]

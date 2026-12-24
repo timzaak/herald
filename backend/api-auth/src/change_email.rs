@@ -42,12 +42,7 @@ pub struct ChangeEmailRequest {
     #[validate(email)]
     pub new_email: String,
 
-    /// Fresh re-authentication ticket obtained from `/api/user/reauth/verify`.
-    /// Required for accounts that already hold a real mailbox. Omitted only
-    /// on the placeholder-bind path: an account whose current email is a
-    /// provider placeholder (`*.placeholder`) owns no reauth factor, and
-    /// binds its FIRST real mailbox under a fresh-session gate instead (see
-    /// `require_fresh_login_session`).
+    /// Required except on the placeholder-bind path (see `require_fresh_login_session`).
     pub reauth_token: Option<String>,
 }
 
@@ -103,18 +98,14 @@ pub async fn request(
 
     let new_email = normalize_email(&payload.new_email);
 
-    // The bind exists to REPLACE a placeholder with a real, deliverable
-    // mailbox — a placeholder target would recreate the exact state the
-    // flow is designed to eliminate.
+    // A placeholder target would recreate the exact state this flow eliminates.
     if is_placeholder_email(&new_email) {
         return Err(ApiError::bad_request(
             "New email must be a real address".to_string(),
         ));
     }
 
-    // Apply rate limiting: 1 request per minute per IP and email. Runs ahead of
-    // every cheaper early exit below so realms without a mail channel cannot
-    // bypass the limiter by spamming the 400 rejection path.
+    // Runs ahead of cheaper early exits so the 400 path cannot bypass the limiter.
     rate_limit_hit(
         &state,
         format!("rl:change_email:req:ip:{ip}"),
@@ -130,21 +121,15 @@ pub async fn request(
     )
     .await?;
 
-    // Email change is a dead end without a mail channel: the confirmation mail
-    // would never arrive, and the send would be silently skipped into a fake
-    // success. Reject before the single-use reauth ticket is consumed (same
-    // precedence as the change_password byte-length gate) and before any code
-    // is issued.
+    // Reject before the single-use reauth ticket is consumed; a missing mail
+    // channel would otherwise turn the send skip into a fake success.
     if !is_email_configured(&state, &realm_id).await? {
         return Err(ApiError::bad_request(
             "Email is not configured for this realm".to_string(),
         ));
     }
 
-    // Two assurance paths into the same confirmation flow:
-    // - real mailbox today → the existing high-assurance reauth ticket;
-    // - placeholder mailbox (OAuth-only account) → no reauth factor exists to
-    //   present, so a FRESH login session is the compensating control.
+    // Placeholder mailboxes own no reauth factor; a fresh login session is the compensating control.
     if is_placeholder_email(&user.email) {
         require_fresh_login_session(&state, &context).await?;
         audit_placeholder_bind_requested(&state, user, &ip, &headers, &new_email).await;
@@ -163,11 +148,9 @@ pub async fn request(
         .await?;
     }
 
-    // Generate verification code and create email change request
     let code =
         request_email_change_internal(&state, &realm_id, &identity.user_id(), &new_email).await?;
 
-    // Send confirmation email
     send_confirmation_email(&state, &realm_id, &new_email, &code).await?;
 
     Ok(ApiResult::ok(ChangeEmailResponse {
@@ -175,18 +158,9 @@ pub async fn request(
     }))
 }
 
-/// Session-freshness gate for the placeholder-bind path.
-///
-/// Placeholder accounts are created by provider logins that returned no
-/// address, so they typically own none of the reauth factors (password /
-/// TOTP / passkey) — the ordinary ticket gate would make first-mailbox
-/// binding impossible. The compensating control: the browser family must
-/// have logged in within [`PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS`].
-/// The age is measured from the family's login ceremony, NOT the
-/// refresh-rotated access token (rotation hands a long-lived session a young
-/// token forever). Families of unknown age (pre-metadata-index, or the
-/// best-effort login write failed) fail closed: 401 `session_stale`, the
-/// caller must sign in again and retry.
+/// Fresh-session gate for placeholder accounts that own no reauth factor.
+/// Age counts from the family's login ceremony (not the refresh-rotated token);
+/// unknown age fails closed with 401 `session_stale`.
 async fn require_fresh_login_session(
     state: &AppState,
     context: &TokenCredentialContext,
@@ -213,11 +187,8 @@ async fn require_fresh_login_session(
     Ok(())
 }
 
-/// Best-effort audit marker for the reauth-exempt bind path: attaching a
-/// mailbox without presenting a second factor is a security-relevant
-/// decision, and the log must be able to tell it apart from an ordinary
-/// change-email (`method: bind_email`, `from_placeholder: true`). A write
-/// failure is logged, never surfaced — the bind itself must proceed.
+/// Best-effort audit so the reauth-exempt bind is distinguishable from an
+/// ordinary change-email; a write failure never blocks the bind.
 async fn audit_placeholder_bind_requested(
     state: &AppState,
     user: &User,
@@ -252,14 +223,8 @@ async fn audit_placeholder_bind_requested(
     }
 }
 
-/// Internal function to create email change request
-/// This contains the business logic for generating and storing verification codes
-///
-/// Digest at rest: the row stores `hash_otp_code(code)` — same
-/// invariant as the OTP family; the confirm path hashes the presented code.
-/// The raw code is mirrored under the non-production debug echo so demo/E2E
-/// suites without a readable mailbox can complete the flow; production never
-/// writes it.
+/// Stores `hash_otp_code(code)` (hash at rest, OTP-family invariant); the raw
+/// code is mirrored only under the non-production debug echo.
 async fn request_email_change_internal(
     state: &AppState,
     realm_id: &str,
@@ -268,9 +233,7 @@ async fn request_email_change_internal(
 ) -> Result<String, ApiError> {
     let code = ChangeEmailCode::generate(realm_id, user_id);
 
-    // Newest code wins (mirrors the verification-code repository): the confirm
-    // path reads the latest row, so older unconsumed change-email codes are
-    // invalidated instead of staying usable for the full TTL.
+    // Newest code wins: older unconsumed codes are invalidated, not left usable for the TTL.
     sqlx::query(
         "DELETE FROM email_verification_code WHERE realm_id = $1 AND email = $2 AND type = 'change_email'",
     )
@@ -302,16 +265,13 @@ async fn request_email_change_internal(
     Ok(code)
 }
 
-/// Internal function to send confirmation email
 async fn send_confirmation_email(
     state: &AppState,
     realm_id: &str,
     new_email: &str,
     code: &str,
 ) -> Result<(), ApiError> {
-    // The mailed link must land on the frontend confirm page: the confirm
-    // endpoint accepts a Bearer credential only, so a backend API link opened
-    // from a mail client can never succeed.
+    // Link must land on the frontend confirm page: the confirm endpoint accepts a Bearer credential only.
     let link = realm_public_url(
         state,
         realm_id,
@@ -380,14 +340,11 @@ pub async fn confirm(
         ));
     }
 
-    // Use the current authenticated session as the source of truth so a stolen
-    // confirmation code cannot be replayed across users or sessions.
+    // Session is the source of truth so a stolen code cannot be replayed across users or sessions.
     if let Some(previous_email) =
         confirm_email_change_internal(&state, &realm_id, &identity.user_id(), &code).await?
     {
-        // A displaced placeholder is provider-synthesized and undeliverable:
-        // notifying it would only feed SMTP failures and noise. This is the
-        // normal arm of the bind path (old = placeholder, new = real).
+        // Provider-synthesized placeholder is undeliverable; skip notification.
         if !is_placeholder_email(&previous_email) {
             notify_previous_email(&state, &realm_id, &previous_email).await;
         }
@@ -398,9 +355,8 @@ pub async fn confirm(
     }))
 }
 
-/// Best-effort notification to the displaced mailbox after a committed email
-/// change: a send failure is logged and swallowed — the change itself must not
-/// be rolled back or reported as failed.
+/// Best-effort notification to the displaced mailbox; a send failure never
+/// rolls back or fails the committed change.
 async fn notify_previous_email(state: &AppState, realm_id: &str, old_email: &str) {
     let link = match realm_public_url(state, realm_id, "auth/login").await {
         Ok(link) => link,
@@ -423,11 +379,8 @@ async fn notify_previous_email(state: &AppState, realm_id: &str, old_email: &str
     }
 }
 
-/// Internal function to handle email change confirmation with transaction management
-/// This function contains the business logic that should ideally be in a service layer
-///
-/// Returns the displaced email address when a notification is warranted
-/// (`None` when the new address equals the old one — nothing actually changed).
+/// Returns the displaced email when a notification is warranted (`None` when
+/// the new address equals the old one).
 async fn confirm_email_change_internal(
     state: &AppState,
     current_realm_id: &str,
@@ -445,15 +398,12 @@ async fn confirm_email_change_internal(
         ));
     }
 
-    // Begin transaction for atomic code lookup + email update
     let mut tx = state.pool.begin().await.map_err(|e| {
         tracing::error!("Failed to begin transaction: {}", e);
         ApiError::internal("Failed to begin transaction")
     })?;
 
-    // Retrieve the new email from verification code (inside tx for atomicity).
-    // Codes older than the TTL are rejected — the emailed link must not stay
-    // usable forever.
+    // TTL cutoff: the emailed link must not stay usable forever.
     let code_cutoff = chrono::Utc::now()
         .checked_sub_signed(chrono::Duration::seconds(
             EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
@@ -476,11 +426,8 @@ async fn confirm_email_change_internal(
     let new_email =
         new_email.ok_or_else(|| ApiError::bad_request("change code not found".to_string()))?;
 
-    // Capture the displaced address before the UPDATE so the post-commit
-    // notification can reach the previous mailbox. FOR UPDATE serializes
-    // concurrent confirms on the account row: without it, read-committed
-    // snapshots can race (two codes for different addresses confirming at
-    // once) and the second notify would target an already-displaced mailbox.
+    // FOR UPDATE serializes concurrent confirms: without it, read-committed
+    // snapshots can race and the second notify would target an already-displaced mailbox.
     let old_email: String =
         sqlx::query_scalar("SELECT email FROM account WHERE realm_id = $1 AND id = $2 FOR UPDATE")
             .bind(current_realm_id)
@@ -492,7 +439,6 @@ async fn confirm_email_change_internal(
                 ApiError::internal("Failed to change email")
             })?;
 
-    // Update user email
     let update_result = sqlx::query(
         "UPDATE account SET email = $1, updated_at = NOW() WHERE realm_id = $2 AND id = $3",
     )
@@ -504,7 +450,6 @@ async fn confirm_email_change_internal(
 
     match update_result {
         Ok(_) => {
-            // Delete the verification code after successful update
             sqlx::query("DELETE FROM email_verification_code WHERE realm_id = $1 AND (verification_code = $2 OR verification_code = $3) AND type = 'change_email'")
                 .bind(current_realm_id)
                 .bind(hash_otp_code(code))
@@ -516,19 +461,15 @@ async fn confirm_email_change_internal(
                     ApiError::internal("Failed to delete verification code")
                 })?;
 
-            // Commit transaction
             tx.commit().await.map_err(|e| {
                 tracing::error!("Failed to commit transaction: {}", e);
                 ApiError::internal("Failed to commit transaction")
             })?;
-            // The stored address may predate normalization (e.g. a bootstrap
-            // admin seeded from a mixed-case env var), so compare through the
-            // same normalize the new address went through — a case-only change
-            // is a no-op for the mailbox and must not raise a notification.
+            // Stored addresses may predate normalization (e.g. mixed-case bootstrap
+            // admin); a case-only change must not raise a notification.
             Ok((normalize_email(&old_email) != new_email).then_some(old_email))
         }
         Err(e) => {
-            // Handle unique constraint violation (email already exists)
             if let sqlx::Error::Database(db_err) = &e
                 && db_err.code().as_deref() == Some("23505")
             {
@@ -540,10 +481,8 @@ async fn confirm_email_change_internal(
     }
 }
 
-/// Verification code for email change: `realmId_userId_uuid_ts`
-///
-/// realm_id may contain underscores; user_id is a UUID (hyphens, no underscores);
-/// uuid and timestamp are always underscore-free.
+/// Code format `realmId_userId_uuid_ts`: realm_id may contain underscores while
+/// the UUID/timestamp never do, so parsing splits from the right.
 struct ChangeEmailCode<'a> {
     realm_id: &'a str,
     user_id: &'a str,

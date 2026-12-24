@@ -36,11 +36,7 @@ import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
 import { TextField } from '@/components/shared/form-fields/text-field'
 import { m } from '@/paraglide/messages'
 
-/**
- * Background type option values. The empty string is the "no background"
- * sentinel: when selected, `background` collapses to `null` so the preview
- * falls back to the default Herald gradient.
- */
+// BACKGROUND_NONE ('' sentinel): background collapses to null; preview falls back to the default gradient.
 const BACKGROUND_NONE = 'none'
 const BACKGROUND_IMAGE = 'image'
 const BACKGROUND_GRADIENT = 'gradient'
@@ -50,42 +46,23 @@ type BackgroundTypeOption =
   | typeof BACKGROUND_GRADIENT
 
 export interface WhiteLabelConfigFormProps {
-  /** Initial form values. Use `emptyWhiteLabelConfig()` when nothing is configured yet. */
   initialConfig: WhiteLabelConfigFormValues
-  /** Whether an unpublished draft exists on the backend (shows the draft notice). */
   hasDraft?: boolean
-  /** Whether a previous version can be restored. Gates the restore button. */
   hasPrevious?: boolean
-  /** Disables all inputs + action buttons (e.g. missing `settings.manage`). */
   disabled?: boolean
 
-  /**
-   * Persist the current form values as a draft. Receives the already-normalized
-   * PUT `/draft` / POST `/publish` request body so FE-D05 can pass it straight
-   * to the generated client. Returns a promise so the form can track in-flight
-   * state; rejections surface as the save error.
-   */
   onSaveDraft: (config: WhiteLabelConfigFormValues) => void | Promise<void>
-  /** Publish the current form values (writes `settings`). */
   onPublish: (config: WhiteLabelConfigFormValues) => void | Promise<void>
-  /** Discard the saved draft and reset the editor to the published config. */
   onDiscardDraft: () => void | Promise<void>
-  /** Restore the previous published config. Requires `hasPrevious`. */
   onRestore: () => void | Promise<void>
 
-  /** In-flight flags driven by the parent's mutations. */
   isSavingDraft?: boolean
   isPublishing?: boolean
   isDiscarding?: boolean
   isRestoring?: boolean
 }
 
-/**
- * Maps the nullable admin form values to the public white-label shape consumed
- * by `AuthPageWrapper`. `PublicWhiteLabelConfig` treats every field as
- * optional+nullable, so we forward values as-is; null/empty values make the
- * wrapper fall back to Herald defaults.
- */
+// Null/empty values make AuthPageWrapper fall back to Herald defaults.
 function toPublicWhiteLabel(formValues: WhiteLabelConfigFormValues): PublicWhiteLabelConfig {
   return {
     brandName: formValues.brandName,
@@ -101,14 +78,9 @@ function toPublicWhiteLabel(formValues: WhiteLabelConfigFormValues): PublicWhite
   }
 }
 
-/**
- * Reads the background "type" select value from the stored background object.
- * A null background maps to the `none` option. A non-null background keeps its
- * type even when the value is empty: while editing, the user selects a type
- * first (which sets `{ type, value: '' }`) and then fills the value, so the
- * value Textarea must stay mounted across that empty-value state. Empty values
- * are normalized to `null` at save time in `realm-config-utils.normalizeBackground`.
- */
+// A null background maps to `none`. A non-null background keeps its type even with an empty
+// value: the user selects a type first ({type, value: ''}) then fills it; empties normalize
+// to null at save (normalizeBackground in realm-config-utils).
 function backgroundTypeOption(background: WhiteLabelBackgroundForm | null): BackgroundTypeOption {
   if (!background) return BACKGROUND_NONE
   return background.type === BACKGROUND_IMAGE ? BACKGROUND_IMAGE : BACKGROUND_GRADIENT
@@ -134,20 +106,13 @@ export function WhiteLabelConfigForm({
     schema: whiteLabelConfigSchema,
     defaultValues: initialConfig,
     onSubmit: async ({ value }) => {
-      // The primary submit target is "save draft". Publish/discard/restore are
-      // explicit buttons with their own handlers; keeping a single default
-      // submit matches the existing config-form pattern (Enter submits draft).
+      // Primary submit target is "save draft"; publish/discard/restore are explicit buttons.
       await onSaveDraft(value)
     },
   })
 
-  // Keep the form in sync with the persisted source (design §5.5). `initialConfig`
-  // is derived upstream from `draft ?? published`, so it only changes value when
-  // the backend state changes externally (e.g. after discard the draft is gone
-  // and the source flips back to `published`, or after restore/publish). We
-  // compare by value (not reference) because the parent rebuilds the object on
-  // every render, and only reseed the form when the source value actually
-  // differs from the last one we applied — so in-flight edits are never wiped.
+  // Reseed by value (initialConfig derives from draft ?? published and only changes when
+  // backend state changes externally), so in-flight edits are never wiped.
   const sourceKey = JSON.stringify(initialConfig)
   const lastSyncedSourceRef = useRef(sourceKey)
   useEffect(() => {
@@ -157,8 +122,7 @@ export function WhiteLabelConfigForm({
     }
   }, [sourceKey, initialConfig, form])
 
-  // Subscribe to the live form values so the preview and contrast warning
-  // update as the user types without re-rendering on unrelated state changes.
+  // Live form values: preview and contrast warning update as the user types.
   const values = useStore(form.store, (state) => state.values)
   const isDirty = useStore(form.store, (state) => state.isDirty)
 
@@ -170,10 +134,8 @@ export function WhiteLabelConfigForm({
   const showDraftNotice = hasDraft || isDirty
   const publicWhiteLabel = toPublicWhiteLabel(values)
 
-  // --- Background field helpers -------------------------------------------------
-  // The background is a {type,value} object on the schema but edited through a
-  // type select + value input. Changing the type preserves the value when
-  // switching between image/gradient and clears it when going to "none".
+  // Background {type,value} edited via a type select + value input: switching
+  // between image/gradient preserves the value; "none" clears it.
   const handleBackgroundTypeChange = (option: BackgroundTypeOption) => {
     if (option === BACKGROUND_NONE) {
       form.setFieldValue('background', null)
@@ -185,8 +147,6 @@ export function WhiteLabelConfigForm({
       type: option,
       value: preservedValue,
     }
-    // Validate through the schema-derived background object so an invalid type
-    // can never be written.
     const parsed = whiteLabelBackgroundSchema.safeParse(next)
     if (parsed.success) {
       form.setFieldValue('background', parsed.data)
@@ -194,18 +154,12 @@ export function WhiteLabelConfigForm({
   }
 
   const handleBackgroundValueChange = (value: string) => {
-    // Keep the current type; an empty value keeps the object but will normalize
-    // to null on save (see normalizeBackground in realm-config-utils).
     const type = backgroundTypeOption(values.background)
     if (type === BACKGROUND_NONE) return
     const next: WhiteLabelBackgroundForm = { type, value }
     form.setFieldValue('background', next)
   }
 
-  // --- Action handlers ---------------------------------------------------------
-  // Each action reads the *current* form values (not stale closure values) via
-  // form.store so the parent always receives the latest edit. Validation is
-  // delegated to the schema; on invalid values the action is skipped.
   const handlePublish = () => {
     if (disabled) return
     void onPublish(values)
@@ -576,12 +530,7 @@ export function WhiteLabelConfigForm({
   )
 }
 
-/**
- * Mini card rendered inside the preview's `AuthPageWrapper` to surface the
- * login/register title + subtitle. Kept deliberately lightweight: the real
- * auth pages own their own copy/layout; the preview only needs to show where
- * the brand assets land.
- */
+// Lightweight preview-only card; the real auth pages own their copy/layout.
 function PreviewCard({ title, subtitle }: { title: string | null; subtitle: string | null }) {
   return (
     <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center text-card-foreground shadow-sm">
@@ -595,11 +544,8 @@ function PreviewCard({ title, subtitle }: { title: string | null; subtitle: stri
   )
 }
 
-/**
- * The native color input requires a 7-char `#rrggbb` value; a 4-char `#rgb` or
- * empty/null value would reset the picker. Expand shorthand and fall back to
- * `#000000` when the value isn't a parseable hex so the picker never breaks.
- */
+// Native color input requires 7-char #rrggbb: expand #rgb shorthand and fall back to
+// #000000 for unparseable values, otherwise the picker resets.
 function normalizeColorInputValue(value: string | null | undefined): string {
   if (!value) return '#000000'
   const trimmed = value.trim()

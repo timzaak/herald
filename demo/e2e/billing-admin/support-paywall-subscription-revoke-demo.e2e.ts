@@ -1,90 +1,9 @@
-/**
- * Support Paywall — subscription role revoke demo (US-PW-005)
- *
- * Verifies the M4 revocation chain end-to-end on the demo environment: a user
- * who holds a payment-granted role (recurring+role subscription) has that role
- * surgically revoked when a synthetic cancel/refund webhook is delivered,
- * while a manual grant of the same role survives (source isolation), the
- * revoke is idempotent on webhook redelivery, and a one_time permanent grant
- * is NOT revoked (control).
- *
- * User Story:
- *   docs/user-stories/billing/support-paywall.md → US-PW-005
- *   - 场景1: 订阅取消/过期触发 role 撤销（幂等；手工授予保留）
- *   - 场景2: 退款触发 role 撤销
- *   - 场景4: 一次性永久权益不撤销（对照）
- *
- * Backend contract verified against (TRUST THESE — resolved from source):
- *  - Convergence point: `backend/domain/src/points/subscription_service.rs:701`
- *    `handle_subscription_cancel(user_id, bucket_id, realm_id, subscription_id,
- *    cancel_mode, ...)`. The `ImmediateCancel` branch (`:733`) calls
- *    `revoke_roles_by_payment_source(realm_id, user_id, &source_id)` at `:769`
- *    — deletes ONLY `user_roles` rows where `source='payment' AND source_id ==
- *    <subscription uuid>`. Manual grants (`source<>'payment'`) untouched.
- *    `NotFound` is idempotent-success.
- *  - Stripe `customer.subscription.deleted`: dispatch
- *    `stripe_webhook_handlers.rs:3910`; parser `:596`; struct `:83`.
- *    `data.object.id` = EXTERNAL subscription id (resolves internal UUID via
- *    `find_by_external_subscription_id`). `cancel_at_period_end=false` →
- *    ImmediateCancel → revoke.
- *  - Stripe `charge.refunded`: dispatch `:3914`; parser `:626`; struct `:93`.
- *    `metadata.herald_subscription_id` = INTERNAL subscription UUID (resolved
- *    via `find_subscription_by_id`). Default `refundType='subscription'` →
- *    `handle_subscription_cancel(..., ImmediateCancel, ...)` at `:2639`.
- *  - Creem `subscription.canceled`: dispatch `webhook_handlers.rs:2129`;
- *    handler `:1586`; parser `:563`; struct `:120`. `eventType` (camelCase)
- *    required. `object.subscriptionId`/`object.id` = external sub id.
- *    `object.cancelAtPeriodEnd=false` → ImmediateCancel → revoke.
- *  - Grant: `grant_role_by_payment` (`admin_repositories.rs:599`) writes
- *    `source='payment'`, `source_id=<sub uuid>`, `client_id=NULL` (demo fulfill
- *    path passes `None` — `fulfillment_service.rs:90-92`). Manual grant via
- *    admin PUT `replace_user_roles` (`admin_repositories.rs:398`) writes
- *    `source=NULL`, `client_id='admin-web-console'`, and its DELETE is scoped to
- *    `client_id='admin-web-console'` so it does NOT touch the payment row
- *    (`client_id=NULL`). The webhook revoke deletes by `source_id` only —
- *    therefore a manual grant survives the webhook (source isolation).
- *
- * subscription_id resolution (load-bearing assumption):
- *  - The simulated fulfill (`demo/e2e/helpers/billing/payment-simulation.ts`) sets
- *    `provider_transaction_id = "demo-fulfill-${attemptId}"`, which is stored as
- *    the subscription's `external_subscription_id`
- *    (`fulfillment_service.rs:217`). So the EXTERNAL subscription id for the
- *    cancel webhook's `data.object.id` (Stripe) / `object.subscriptionId`
- *    (Creem) is `demo-fulfill-${attemptId}`.
- *  - The INTERNAL subscription UUID (needed for the refund webhook's
- *    `metadata.herald_subscription_id`) is captured from the internal fulfill
- *    endpoint's response `subscriptionId` (camelCase) — the shared
- *    `fulfillPayment` helper discards it, so 场景2 calls the internal fulfill
- *    endpoint directly via `fulfillAndCaptureSubscription`. (The
- *    payment-attempt STATUS endpoint returns `fulfillment: None`, so it is NOT
- *    a usable source of the subscription id.)
- *
- * Assertion discipline: every assertion lands on PERSISTENT state — the
- * `/api/ext/permission/check` `allowed` flag, the admin `GET
- * /api/users/{realmId}/{userId}/roles` role list — NEVER on a toast or the
- * webhook HTTP 200 alone.
- *
- * Webhook secret seed (resolved from source): Demo Seed
- * (`scripts/lib/demo_seed.py:_ensure_payment_provider_config`) seeds BOTH
- * Stripe and Creem `webhook_secret` realm_config rows for realm-001 from
- * `STRIPE_WEBHOOK_SECRET` / `CREEM_WEBHOOK_SECRET` env vars (matching
- * `demo/.env.demo`). The sign helpers read those same env vars. So no
- * per-test webhook-secret seeding is required; beforeEach only verifies the
- * environment.
- *
- * Coverage boundary (declared — NOT in this demo):
- *  - The M4 `processed=false` scan job + 30min compensation framework
- *    reliability (US-PW-005 场景3) is owned by backend tests. This demo
- *    covers ONLY the webhook-driven revocation write path + idempotency +
- *    source isolation (场景1/2/4). Out-of-order / lost-webhook eventual
- *    consistency is not asserted here.
- *  - Demo-Seed one_time gap: realm-001 is seeded with ONE `recurring` mapping
- *    and NO `one_time` mapping. 场景4 (one_time permanent not
- *    revoked) is therefore best-effort: the test attempts to locate a
- *    one_time+role mapping; if none exists and the seeded row's billing_type is
- *    read-only in the UI, 场景4 is skipped with an explicit
- *    assumption rather than mutating the shared demo catalog.
- */
+// US-PW-005
+// Webhook revoke deletes ONLY source='payment' rows (source isolation): a manual grant of the same role survives,
+// and revoke is idempotent (NotFound = success). External sub id = demo-fulfill-${attemptId}; the refund webhook
+// needs the INTERNAL subscription UUID, captured from the internal fulfill response (fulfillPayment discards it).
+// realm-001 seed has no one_time mapping and billing_type is read-only, so 场景3 belongs to backend tests and
+// 场景4 runs only when the configured mapping happens to be one_time, else skipped.
 
 import {
   expect,
@@ -120,7 +39,6 @@ import {
   deliverCreemSubscriptionCanceledWebhook,
 } from '../helpers/billing/webhook-renewal-simulation'
 
-// Shared demo fixtures: provides `demoLogger` (auto-finalized) + `loginPage`.
 import { test, cleanupTestData } from '../fixtures/demo-page.fixtures'
 
 const TEST_REALM = 'realm-001'
@@ -129,61 +47,41 @@ const REALM_ADMIN_PASSWORD = 'password'
 const REGULAR_USER_EMAIL = 'user@realm-001.com'
 const REGULAR_USER_PASSWORD = 'password'
 
-// The granted-role + its bound permission. `billing.view` is provisioned by
-// Demo Seed in realm-001 (resource=`billing`, action=`view`). Bound to the
-// granted role so the third-party RBAC check `{resource:'billing',action:'view'}`
-// resolves allowed=true while the user holds the role, and allowed=false once
-// the payment-sourced role is revoked.
+// billing.view is seed-provisioned in realm-001; bound to the role so /permission/check flips on revoke.
 const TEST_ROLE_NAME = 'paywall-revoke-role-demo'
 const BOUND_PERMISSION_NAME = 'billing.view'
 const CHECK_RULE = { resource: 'billing', action: 'view' }
 
-// `admin-api-client` is auto-provisioned per realm and treated as an
+// admin-api-client is auto-provisioned per realm and treated as an admin/unscoped api-key identity.
 // admin/unscoped api-key identity (ADMIN_API_CLIENT_ID).
 const ADMIN_API_CLIENT_ID = 'admin-api-client'
 
-/**
- * Lazily-resolved setup context. `beforeAll` populates this; individual tests
- * read from it. Throws if accessed before `beforeAll` has run (defensive).
- */
 interface SetupContext {
   apiKey: ApiKeyWithPermission
-  /** priceKey of the configured grant mapping (externalPriceId ?? mappingId). */
   priceKey: string
-  /** mappingId the checkout resolves (targetId for payment-attempt POST). */
   mappingId: string
-  /** billing type of the configured mapping ('recurring' | 'one_time'). */
   billingType: string
-  /** roleId of TEST_ROLE_NAME (bound to BOUND_PERMISSION_NAME). */
   roleId: string
-  /** UUID of the demo regular user (user@realm-001.com). */
   userId: string
 }
 let setupCtx: SetupContext | null = null
 
-// beforeAll — admin: configure grant mapping + bind permission + mint RBAC key
-
 test.beforeAll(async ({ browser }) => {
-  // Use a dedicated admin page (NOT a test fixture page) so the setup is
-  // independent of any individual test's user login.
   const adminContext = await browser.newContext()
   const adminPage = await adminContext.newPage()
   const adminLogger = new UnifiedLogger(adminPage, 'DE-D02 support-paywall-revoke beforeAll')
   let apiContext: APIRequestContext | undefined
 
   try {
-    // 1. Verify the demo environment.
     await verifyTestEnvironment(adminPage, {
       requiredRealms: [TEST_REALM],
       requiredUsers: [REALM_ADMIN_EMAIL, REGULAR_USER_EMAIL],
     })
 
-    // 2. Login as the realm-001 admin.
     const loginPage = new LoginPage(adminPage, adminLogger)
     await loginPage.loginAsAdmin(REALM_ADMIN_EMAIL, REALM_ADMIN_PASSWORD, TEST_REALM)
     apiContext = await createBearerApiContext(loginPage.getAccessToken())
 
-    // 3. Ensure the granted role exists and bind the seeded permission to it.
     const rolesPage = new RolesPage(adminPage, adminLogger)
     await rolesPage.goto(TEST_REALM)
     if (!(await rolesPage.roleExists(TEST_ROLE_NAME))) {
@@ -192,8 +90,6 @@ test.beforeAll(async ({ browser }) => {
         description: 'Payment-granted role for support-paywall US-PW-005 revoke demo',
       })
     }
-    // Bind the builtin `billing.view` permission to the role so the revoke is
-    // observable via /api/ext/permission/check (allowed flips false on revoke).
     await rolesPage.clickPermissionsButton(TEST_ROLE_NAME)
     if (await rolesPage.isPermissionChecked(BOUND_PERMISSION_NAME)) {
       await rolesPage.cancelPermissions()
@@ -209,9 +105,6 @@ test.beforeAll(async ({ browser }) => {
       )
     }
 
-    // 4. Configure the FIRST entitlement mapping to grant this role on
-    //    purchase. The seeded realm-001 mapping is recurring; we keep its
-    //    billing type (场景4 handles the one_time control best-effort).
     const mappingsPage = new EntitlementMappingsPage(adminPage, adminLogger)
     await mappingsPage.goto(TEST_REALM)
     await mappingsPage.waitForDataLoaded()
@@ -224,8 +117,6 @@ test.beforeAll(async ({ browser }) => {
     const rowTestid = (await firstRow.getAttribute('data-testid')) ?? ''
     const priceKey = rowTestid.replace(/^price-edit-row-/, '')
 
-    // Read the mapping's billing type (read-only Input under
-    // `price-billing-type-${priceKey}`).
     const billingTypeInput = mappingsPage.getPriceEditRow(priceKey).locator(
       `[data-testid="price-billing-type-${priceKey}"]`,
     )
@@ -236,13 +127,9 @@ test.beforeAll(async ({ browser }) => {
 
     const mappingId = await resolveMappingId(apiContext, TEST_REALM, priceKey)
 
-    // Grant the role on this mapping and persist.
     await mappingsPage.selectGrantedRoles(priceKey, [roleId])
     await mappingsPage.saveChanges()
 
-    // 5. Resolve the demo regular user's UUID (needed for the manual-grant PUT
-    //    and the admin GET user-roles assertion). Listed via the admin users
-    //    endpoint with an email filter.
     const userId = await resolveUserIdByEmail(apiContext, TEST_REALM, REGULAR_USER_EMAIL)
     if (!userId) {
       throw new Error(
@@ -250,8 +137,7 @@ test.beforeAll(async ({ browser }) => {
       )
     }
 
-    // 6. Mint a third-party RBAC api key bound to the realm's admin-api-client
-    //    so /permission/check is unscoped.
+    // RBAC api key bound to admin-api-client so /permission/check is unscoped.
     const adminApiAppId = await resolveClientAppId(apiContext, TEST_REALM, ADMIN_API_CLIENT_ID)
     const apiKey = await createTestApiKeyWithPermission(
       adminPage,
@@ -271,17 +157,13 @@ test.beforeAll(async ({ browser }) => {
       userId,
     }
   } finally {
-    // playwright-unified-logger holds a process-global console interception
-    // lock that only finalize() releases, and Playwright reuses the worker
-    // across test files: leaving this logger un-finalized would make every
-    // later logger in this worker throw on testCode.*() calls.
+    // playwright-unified-logger holds a process-global console lock released only by finalize(); Playwright reuses
+    // the worker across files, so leaving this un-finalized would break every later logger here.
     await adminLogger.finalize()
     await apiContext?.dispose()
     await adminContext.close()
   }
 })
-
-// Demo: US-PW-005 — subscription role revoke (cancel + idempotent + refund + one_time control)
 
 test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-PW-005)', () => {
   test.beforeEach(async ({ page, loginPage }) => {
@@ -289,7 +171,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
       requiredRealms: [TEST_REALM],
       requiredUsers: [REGULAR_USER_EMAIL],
     })
-    // Login as the regular user whose role grant/revoke we will observe.
     await loginPage.loginAsUser(REGULAR_USER_EMAIL, REGULAR_USER_PASSWORD, TEST_REALM)
   })
 
@@ -306,8 +187,7 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     expect(setupCtx, 'beforeAll must have configured the grant mapping').not.toBeNull()
     const { apiKey, roleId, userId, mappingId, priceKey, billingType } = setupCtx!
 
-    // Sub-flow A — payment-sourced revoke + idempotent redelivery
-    // (payment-only arrangement: no manual grant, so allowed flips false)
+    // Sub-flow A — payment-only arrangement: no manual grant, so allowed flips false.
 
     const sessionToken = loginPage.getAccessToken()
 
@@ -315,30 +195,13 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     let externalSubId = ''
 
     await test.step('Given: 清理用户残留的手工 test role 授予（确定性基线）', async () => {
-      // The demo user (user@realm-001.com) is SHARED across the demo suite and
-      // across runs. A prior run of this test's sub-flow B (or a prior
-      // interrupted run) may have left a MANUAL grant (source=NULL,
-      // client_id='admin-web-console') of the test role on the user. Such a
-      // manual grant would survive the cancel webhook (source isolation) and
-      // keep permission/check allowed=true — breaking the sub-flow A assertion
-      // that allowed flips to false after the webhook.
-      //
-      // Remove ONLY the test role's manual grant: read the user's current
-      // admin-web-console roles, filter out the test role, and PUT the filtered
-      // list back. This preserves all other roles (e.g. the base `user` role)
-      // and only clears the test role. replace_user_roles DELETE is scoped to
-      // client_id='admin-web-console', so it does NOT touch payment-sourced
-      // rows (client_id=NULL) — a lingering payment grant from a prior run is a
-      // residual caveat (see file header); the sub-flow A webhook would revoke
-      // any such grant sharing the same source_id, and a different-source_id
-      // grant would cause a loud assertion failure (safe direction).
+      // The shared demo user may carry a manual test-role grant from a prior run, which would survive the webhook
+      // (source isolation) and keep allowed=true. Remove only that role, preserving all others.
       const admin = await createAdminRequest(browser)
       try {
         const currentRoles = await readUserRoles(admin.request, TEST_REALM, userId)
         const filtered = currentRoles.filter((id) => id !== roleId)
         if (filtered.length !== currentRoles.length) {
-          // The test role was present among manual roles — replace with the
-          // filtered list (test role removed).
           const resp = await admin.request.put(
             `${backendBaseUrl()}/api/users/${userId}/roles`,
             {
@@ -371,21 +234,14 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
         `payment fulfillment must succeed: ${result.error ?? ''}`,
       ).toBe(true)
 
-      // The external subscription id is the provider_transaction_id written at
-      // fulfill time (demo-fulfill-${attemptId}). The Stripe/Creem cancel
-      // webhook references the EXTERNAL id; the backend resolves the internal
-      // UUID via find_by_external_subscription_id.
       externalSubId = `demo-fulfill-${attemptId}`
       expect(externalSubId, 'external subscription id must be derivable').toBeTruthy()
 
-      // Wait for the complete step (fulfillment is async; role grant happens
-      // during fulfill).
       await expect(page.locator(SELECTORS.purchasePoints.stepComplete)).toBeVisible({
         timeout: 20000,
       })
 
-      // US-PW-006 precondition anchor: the user now holds the payment-granted
-      // role → permission/check allowed=true. Persistent state, not toast.
+      // US-PW-006 precondition anchor: allowed=true while the payment-granted role is held.
       const { status, body } = await makeExtApiRequest({
         apiKey: apiKey.apiKey,
         method: 'POST',
@@ -403,8 +259,7 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     let firstDeliveryStatus = 0
 
     await test.step('When: 投递 Stripe customer.subscription.deleted webhook（ImmediateCancel）', async () => {
-      // cancel_at_period_end=false → ImmediateCancel → revoke_roles_by_payment_source
-      // deletes the source='payment' row for this subscription.
+      // cancel_at_period_end=false -> ImmediateCancel -> payment-source revoke.
       const payload = buildStripeSubscriptionDeletedPayload({
         eventId: `evt_cancel_${Date.now()}`,
         subscriptionId: externalSubId,
@@ -413,9 +268,7 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
       })
       const result = await deliverStripeSubscriptionDeletedWebhook(request, TEST_REALM, payload)
       firstDeliveryStatus = result.status
-      // The backend returns 200 on a successful cancel flow (NotFound on the
-      // role revoke is idempotent-success, not an error). A 400 indicates a
-      // signature / missing-field / unresolvable-subscription problem.
+      // 200 expected: NotFound on the revoke is idempotent-success; a 400 means signature/field/subscription problems.
       expect(
         result.ok,
         `cancel webhook must be accepted (200), got ${result.status}: ${result.body}`,
@@ -423,9 +276,7 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     })
 
     await test.step('Then: 支付来源 role 被撤销（permission/check allowed=false）', async () => {
-      // The revoke invalidates the user's role cache (subscription_service.rs
-      // ImmediateCancel branch), but allow a brief settle for the cache
-      // invalidation to propagate to the permission checker.
+      // Role-cache invalidation is async; poll briefly for propagation.
       const allowed = await pollPermissionAllowed(apiKey.apiKey, sessionToken, CHECK_RULE, false)
       expect(
         allowed,
@@ -434,21 +285,15 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     })
 
     await test.step('And: 重复投递相同 eventId webhook 幂等（不产生二次错误，仍 false）', async () => {
-      // Redeliver the EXACT same event (same eventId → same idempotency key).
-      // The backend's payment_event idempotency deduplicates; the role revoke
-      // is NotFound (already revoked) which is idempotent-success. No 4xx/5xx.
+      // Redeliver the same event shape; payment_event idempotency + NotFound revoke = idempotent-success.
       const payload = buildStripeSubscriptionDeletedPayload({
         eventId: `evt_cancel_${Date.now()}`,
         subscriptionId: externalSubId,
         userId,
         cancelAtPeriodEnd: false,
       })
-      // NOTE: to truly exercise eventId-level idempotency we would reuse the
-      // prior eventId; however the backend stores payment_event by
-      // external_event_id and a re-delivery with a NEW eventId still hits the
-      // idempotent NotFound path on the role revoke. We assert the latter
-      // (role-revoke idempotency): a second cancel delivery does not error and
-      // does not re-grant.
+      // Declared limitation: the eventId is NOT reused; the load-bearing assertion is role-revoke idempotency —
+      // a second cancel delivery must not error or re-grant.
       const result = await deliverStripeSubscriptionDeletedWebhook(request, TEST_REALM, payload)
       expect(
         result.ok,
@@ -460,32 +305,17 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
         allowed,
         'idempotent redelivery must keep the role revoked (allowed still false)',
       ).toBe(false)
-      // Sanity: the first delivery was also 200 (recorded for traceability).
       expect(firstDeliveryStatus, 'first delivery was 200').toBe(200)
     })
 
-    // Sub-flow B — manual grant survives the webhook (source isolation)
-    // (manual grant arrangement: the webhook must NOT delete the manual row)
+    // Sub-flow B — manual grant must survive the webhook (source isolation).
 
     await test.step('And: 手工授予同一 role 后投递 cancel webhook，手工授予保留（source 隔离）', async () => {
-      // Manually grant the SAME role to the user via the admin PUT endpoint.
-      // replace_user_roles writes source=NULL, client_id='admin-web-console'.
-      // Its DELETE is scoped to client_id='admin-web-console', so it does NOT
-      // touch the (already-revoked) payment row (client_id=NULL). The manual
-      // row has source<>='payment', so the webhook revoke (which deletes only
-      // source='payment' AND source_id=<sub uuid>) cannot delete it.
-      //
-      // The admin PUT + admin GET user-roles require an admin session, so we
-      // spin up a dedicated admin API request context (the test's `page` holds
-      // the regular user's session).
+      // replace_user_roles writes source=NULL with client_id='admin-web-console'; its DELETE is scoped to that
+      // client_id, so the webhook revoke (source='payment' only) cannot delete it.
       const admin = await createAdminRequest(browser)
       try {
-        // Manually grant the test role WITHOUT clobbering the user's other
-        // roles: read the current admin-web-console roles, add the test role
-        // (if absent), and PUT the union. replace_user_roles is a full REPLACE
-        // for client_id='admin-web-console', so we must preserve the existing
-        // roles (e.g. the base `user` role) to avoid disrupting the shared demo
-        // user for subsequent tests.
+        // replace_user_roles is a full REPLACE — pass the union so other manual roles (e.g. base `user`) survive.
         const currentRoles = await readUserRoles(admin.request, TEST_REALM, userId)
         const roleIds = currentRoles.includes(roleId)
           ? currentRoles
@@ -493,7 +323,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
         const granted = await manuallyGrantRoles(admin.request, TEST_REALM, userId, roleIds)
         expect(granted, 'manual role grant via admin PUT must succeed').toBe(true)
 
-        // Confirm the manual grant confers the permission (allowed=true now).
         const allowedAfterManual = await pollPermissionAllowed(
           apiKey.apiKey,
           sessionToken,
@@ -505,8 +334,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
           'manual grant of the role must re-enable the permission (allowed=true)',
         ).toBe(true)
 
-        // Deliver a NEW cancel webhook for the same subscription. The payment
-        // row is already gone (NotFound idempotent); the manual row MUST survive.
         const payload = buildStripeSubscriptionDeletedPayload({
           eventId: `evt_cancel_manual_${Date.now()}`,
           subscriptionId: externalSubId,
@@ -519,15 +346,12 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
           `cancel webhook after manual grant must be accepted (200), got ${result.status}: ${result.body}`,
         ).toBe(true)
 
-        // The manual row survived → the role is STILL assigned to the user
-        // (read-only GET user-roles). Persistent state, not toast.
         const roles = await readUserRoles(admin.request, TEST_REALM, userId)
         expect(
           roles,
           'manual grant must survive the cancel webhook (source isolation — US-PW-005)',
         ).toContain(roleId)
 
-        // And the permission is STILL allowed (manual grant confers it).
         const allowedAfterWebhook = await pollPermissionAllowed(
           apiKey.apiKey,
           sessionToken,
@@ -560,11 +384,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     let internalSubId = ''
 
     await test.step('Given: 清理用户残留的手工 test role 授予（确定性基线）', async () => {
-      // Same rationale as 场景1 sub-flow A: the shared demo user may carry a
-      // manual grant of the test role from a prior run, which would survive
-      // the refund webhook (source isolation) and keep allowed=true — breaking
-      // the post-refund allowed=false assertion. Remove only the test role from
-      // the user's manual (admin-web-console) roles, preserving all others.
       const admin = await createAdminRequest(browser)
       try {
         const currentRoles = await readUserRoles(admin.request, TEST_REALM, userId)
@@ -596,10 +415,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
       })
       expect(attemptId, 'payment attempt must be created').toBeTruthy()
 
-      // Fulfill via the internal endpoint AND capture the internal subscription
-      // UUID from the response (the refund webhook's
-      // metadata.herald_subscription_id MUST be the internal UUID — the handler
-      // resolves via find_subscription_by_id, NOT by external id).
       const fulfillResult = await fulfillAndCaptureSubscription(request, TEST_REALM, attemptId)
       expect(
         fulfillResult.success,
@@ -615,7 +430,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
         timeout: 20000,
       })
 
-      // Precondition: user holds the payment-granted role.
       const { status, body } = await makeExtApiRequest({
         apiKey: apiKey.apiKey,
         method: 'POST',
@@ -624,15 +438,12 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
       })
       expect(status, 'permission/check must respond 200 post-purchase').toBe(200)
       const resp = body as { allowed?: boolean }
-      // The shared demo user may already hold the role from a prior run; the
-      // load-bearing assertion is the post-refund flip to false.
+      // Prior-run state possible; the load-bearing assertion is the post-refund flip to false.
       expect(typeof resp.allowed, 'allowed flag must be boolean').toBe('boolean')
     })
 
     await test.step('When: 投递 Stripe charge.refunded webhook（refundType=subscription）', async () => {
-      // Default refundType='subscription' + resolvable internal subscription UUID
-      // → handle_subscription_cancel(..., ImmediateCancel, ...) → revoke.
-      // amount/amount_refunded must be > 0 (builder enforces).
+      // refundType defaults to 'subscription' -> ImmediateCancel -> revoke.
       const payload = buildStripeChargeRefundedPayload({
         eventId: `evt_refund_${Date.now()}`,
         chargeId: `ch_demo_${attemptId}`,
@@ -640,7 +451,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
         amountRefunded: 1000,
         userId,
         subscriptionId: internalSubId,
-        // refundType omitted → defaults to "subscription" (revokes role).
       })
       const result = await deliverStripeChargeRefundedWebhook(request, TEST_REALM, payload)
       expect(
@@ -666,21 +476,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     expect(setupCtx, 'beforeAll must have configured the grant mapping').not.toBeNull()
     const { apiKey, userId, billingType, mappingId, priceKey } = setupCtx!
 
-    // 场景4 control: a one_time+role permanent grant is NOT revoked by a
-    // cancel/refund webhook. This requires a one_time+role mapping.
-    // realm-001 Demo Seed has ONE `recurring` mapping and NO `one_time` mapping,
-    // and the seeded row's billing_type is read-only in the UI.
-    // beforeAll therefore configures the FIRST (recurring) mapping with
-    // the test role, so `billingType` is 'recurring' on the demo seed.
-    //
-    // ASSUMPTION (declared): because the demo seed lacks a one_time+role
-    // mapping and the seeded row's billing_type is read-only, the
-    // one_time-permanent-not-revoked claim (US-PW-005 场景4) is NOT exercisable
-    // on the demo environment without mutating the shared demo catalog. It is
-    // owned by backend tests with a deterministic one_time fixture. This test
-    // runs ONLY when the configured mapping happens to be one_time (e.g. a
-    // demo environment where the catalog was provisioned with a one_time row);
-    // otherwise it is skipped.
     if (billingType !== 'one_time') {
       test.skip(
         true,
@@ -689,8 +484,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
       return
     }
 
-    // A one_time+role mapping is configured. Establish the permanent grant,
-    // then deliver a cancel webhook and assert the one_time role is NOT revoked.
     const sessionToken = loginPage.getAccessToken()
     const attemptId = await purchaseFirstMappingInline(page, TEST_REALM, {
       mappingId,
@@ -704,25 +497,14 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
     })
 
     await test.step('When: 对一次性权益投递 cancel webhook（不应撤销永久 role）', async () => {
-      // A one_time grant has source_id=attempt_id (NOT a subscription id), and
-      // a one_time fulfill does NOT create a subscription. A cancel webhook
-      // referencing `demo-fulfill-${attemptId}` as the external subscription id
-      // will not resolve to a subscription (no row with that
-      // external_subscription_id) — the handler returns early / the revoke is a
-      // NotFound no-op. The permanent one_time role (source='payment',
-      // source_id=attempt_id) is NOT matched by the subscription-scoped revoke
-      // and survives. (If the backend 400s on the unresolvable subscription,
-      // the one_time role is still unaffected — we assert on the role state,
-      // not the webhook HTTP status.)
+      // A one_time fulfill creates no subscription, so the cancel webhook cannot resolve a subscription row; the
+      // subscription-scoped revoke cannot match the one_time grant (source_id=attempt_id). Role state, not HTTP, is asserted.
       const payload = buildStripeSubscriptionDeletedPayload({
         eventId: `evt_cancel_onetime_${Date.now()}`,
         subscriptionId: `demo-fulfill-${attemptId}`,
         userId,
         cancelAtPeriodEnd: false,
       })
-      // Deliberately do NOT assert on deliverResult.ok — a 400 (unresolvable
-      // subscription) is acceptable for the one_time control; the load-bearing
-      // assertion is the persistent role state below.
       await deliverStripeSubscriptionDeletedWebhook(request, TEST_REALM, payload)
     })
 
@@ -736,7 +518,6 @@ test.describe('[Billing Admin] Support Paywall — subscription role revoke (US-
   })
 })
 
-/** Backend base URL for direct API calls (port 8080). */
 function backendBaseUrl(): string {
   return (
     process.env.API_BASE_URL ||
@@ -745,11 +526,6 @@ function backendBaseUrl(): string {
   )
 }
 
-/**
- * Poll /api/ext/permission/check until `allowed` equals `expected`, with a
- * short timeout. The role cache invalidation after a revoke/grant is async, so
- * a single immediate read may race. Returns the final `allowed` value.
- */
 async function pollPermissionAllowed(
   apiKey: string,
   accessToken: string,
@@ -775,7 +551,6 @@ async function pollPermissionAllowed(
   return lastAllowed ?? false
 }
 
-/** Drive checkout for the mapping configured by beforeAll. */
 async function purchaseFirstMappingInline(
   page: Page,
   realmId: string,
@@ -832,7 +607,6 @@ async function purchaseFirstMappingInline(
   return extractAttemptId(page)
 }
 
-/** Extract the payment attempt id from localStorage. */
 async function extractAttemptId(page: Page): Promise<string> {
   await page.waitForTimeout(2000)
   const attemptId = await page.evaluate(() => {
@@ -847,7 +621,6 @@ async function extractAttemptId(page: Page): Promise<string> {
   return attemptId
 }
 
-/** Resolve a role id by name via the backend role-definitions API. */
 async function findRoleIdByName(
   request: APIRequestContext,
   realmId: string,
@@ -865,13 +638,11 @@ async function findRoleIdByName(
   return hit ? hit.id : null
 }
 
-/** Resolve the client-app UUID for a given client_id in a realm. */
 async function resolveClientAppId(
   request: APIRequestContext,
   realmId: string,
   clientId: string,
 ): Promise<string> {
-  // Session-scoped admin route: the bearer token pins the realm, no path segment.
   const resp = await request.get(`${backendBaseUrl()}/api/client?page=0&pageSize=100`)
   if (!resp.ok()) {
     throw new Error(
@@ -895,7 +666,6 @@ async function resolveClientAppId(
   return hit.id
 }
 
-/** Resolve the mappingId for a priceKey. */
 async function resolveMappingId(
   request: APIRequestContext,
   realmId: string,
@@ -940,7 +710,6 @@ async function resolveMappingId(
   return hit.id
 }
 
-/** Resolve a user's UUID by email via the admin users list endpoint. */
 async function resolveUserIdByEmail(
   request: APIRequestContext,
   realmId: string,
@@ -966,16 +735,7 @@ async function resolveUserIdByEmail(
   return hit ? hit.id : null
 }
 
-/**
- * Fulfill a payment attempt via the internal fulfill endpoint AND capture the
- * INTERNAL subscription UUID from the response. The shared `fulfillPayment`
- * helper (payment-simulation.ts) discards `subscriptionId`; the refund webhook
- * (US-PW-005 场景2) needs the internal UUID for `metadata.herald_subscription_id`
- * (the handler resolves via `find_subscription_by_id`, NOT by external id).
- *
- * Mirrors `updatePaymentStatus` (payment-simulation.ts) but surfaces the full
- * FulfillPaymentResponse. Authenticated by `X-Internal-API-Key` (no user auth).
- */
+// fulfillPayment discards subscriptionId; this surfaces it for the refund webhook's herald_subscription_id.
 async function fulfillAndCaptureSubscription(
   request: APIRequestContext,
   realmId: string,
@@ -1017,20 +777,8 @@ async function fulfillAndCaptureSubscription(
   }
 }
 
-/**
- * Create an admin-authenticated API request context by spinning up a dedicated
- * browser context, logging in as the realm admin, and minting a standalone
- * Bearer-authenticated API context from the admin access token (the same
- * pattern this file's beforeAll uses). Since commit f3b8d48a the frontend uses
- * the browser Bearer token model — the token lives in localStorage
- * (`auth-storage`) and NO session cookie is ever set — so the browser context's
- * own `request` would reach the backend WITHOUT credentials (401 "missing
- * bearer token"). The caller MUST dispose the returned `request` AND close the
- * returned `ctx` (typically in a `finally` block).
- *
- * The admin PUT (roles.manage) + admin GET user-roles (users.view) require an
- * admin session; the test's `page` holds the regular user's session.
- */
+// The browser context's own request has no credentials (Bearer token model — no session cookie), so log in and
+// mint a Bearer context; caller must dispose the request and close the ctx.
 async function createAdminRequest(
   browser: Browser,
 ): Promise<{ ctx: BrowserContext; request: APIRequestContext }> {
@@ -1043,19 +791,7 @@ async function createAdminRequest(
   return { ctx, request }
 }
 
-/**
- * Manually grant a SET of roles to a user via the admin PUT endpoint
- * (`PUT /api/users/{realmId}/{userId}/roles`, body `{ roleIds }`). Requires a
- * Bearer-authenticated admin `request` context (see `createAdminRequest`).
- * Returns true on success; THROWS (with status + body) on a non-2xx response
- * so an auth failure fails loud instead of a bare false at the assertion.
- *
- * NOTE: replace_user_roles REPLACES the user's roles for client_id=
- * 'admin-web-console' (its DELETE is scoped to that client_id), writing rows
- * with source=NULL. It does NOT touch payment-sourced rows (client_id=NULL).
- * Callers MUST pass the FULL desired role list (preserving existing roles) to
- * avoid clobbering the user's other manual roles.
- */
+// replace_user_roles is a full REPLACE for admin-web-console — callers MUST pass the full desired role list.
 async function manuallyGrantRoles(
   request: APIRequestContext,
   realmId: string,
@@ -1075,12 +811,7 @@ async function manuallyGrantRoles(
   return true
 }
 
-/** Read a user's assigned role ids via the admin GET user-roles endpoint.
- * Requires a Bearer-authenticated admin `request` context (see
- * `createAdminRequest`). Fails LOUD on transport errors and non-2xx responses:
- * silently returning [] here masked a 401 (pre-Bearer fix) and made both the
- * baseline-cleanup PUT and the sub-flow B role union no-ops built on a false
- * empty baseline. */
+// Fails loud: a silent [] once masked a 401 and built the role union on a false empty baseline.
 async function readUserRoles(
   request: APIRequestContext,
   realmId: string,
@@ -1094,8 +825,6 @@ async function readUserRoles(
     )
   }
   const body = await resp.json()
-  // ApiResult<UserRolesResponse> → { ok, data: { roles: [{ id, name, description }] } }
-  // Tolerate bare-array / items shapes too.
   const raw: unknown = Array.isArray(body)
     ? body
     : (body as { data?: unknown }).data ??

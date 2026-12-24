@@ -7,7 +7,6 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: Uuid,
     pub realm_id: String,
-    /// Payment provider that issued the refund (stripe, creem)
     pub payment_provider: String,
     /// Owning payment attempt (points/role revocation source id)
     pub payment_attempt_id: Uuid,

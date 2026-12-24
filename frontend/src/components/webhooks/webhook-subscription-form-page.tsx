@@ -72,8 +72,7 @@ export function WebhookSubscriptionFormPage({
       isCreate ? m['webhooks.created_success']() : m['webhooks.updated_success'](),
     onSuccess: async (data) => {
       if (isCreate) {
-        // The plaintext secret exists only in this response; carry it to the
-        // reveal page via router state (never URL/cache/store).
+        // Plaintext secret exists only in this response; carry via router state, never URL/cache/store.
         void navigate({
           to: realmPath({ ...realmContext, realmId }, '/manage/webhooks/reveal'),
           state: { secretData: data } as unknown as Parameters<typeof navigate>[0]['state'],
@@ -94,8 +93,7 @@ export function WebhookSubscriptionFormPage({
       try {
         await mutate(value)
       } catch (error) {
-        // useFormMutation already toasted the server reason; a vanished
-        // subscription (404) leaves nothing to edit, so return to the list.
+        // Server reason already toasted; a 404 (vanished subscription) leaves nothing to edit.
         if ((error as { status?: number })?.status === 404) {
           void goToList()
         }

@@ -1,7 +1,3 @@
-// Admin phone disposition (US-PL-005). The rebind flow deliberately does NOT
-// require the realm phone-login switch: an account-data operation, not a
-// login entrance.
-
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -63,9 +59,8 @@ pub struct AdminPhoneRebindConfirmResponse {
     pub masked_phone: String,
 }
 
-/// Pending rebind record (Redis, TTL ≤ 300s, newest-wins — at most one pending
-/// rebind per target user). Transient by design: losing it costs a resend,
-/// never data — the old binding is untouched.
+/// Pending rebind record (Redis, TTL ≤ 300s, newest-wins per target user);
+/// losing it costs a resend, never data.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct AdminRebindPending {
     #[serde(rename = "newPhone")]
@@ -97,8 +92,7 @@ fn pending_attempts_key(realm_id: &str, user_id: Uuid) -> String {
     format!("smsotp:adminrebind:attempts:{realm_id}:{user_id}")
 }
 
-/// Masked NEW phone of the pending rebind, if any (absent/expired reads as
-/// "no pending rebind").
+/// Masked NEW phone of the pending rebind; absent/expired reads as None.
 pub(crate) async fn read_pending_rebind_phone(
     state: &AppState,
     realm_id: &str,
@@ -128,8 +122,8 @@ fn map_user_admin_error(e: UserAdminError) -> ApiError {
     }
 }
 
-/// 404 for cross-realm ids (id-oracle convention) and for Deleted targets —
-/// a send against a tombstone would pay for an SMS that can never confirm.
+/// 404 for cross-realm ids and Deleted targets — a send against a tombstone
+/// would pay for an SMS that can never confirm.
 async fn require_target_in_realm(
     state: &AppState,
     realm_id: &str,
@@ -183,8 +177,7 @@ pub async fn admin_user_phone_unbind(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The DB write happens only at confirm — until then the old binding is
-/// untouched.
+/// DB write happens only at confirm; until then the old binding is untouched.
 #[utoipa::path(
     post,
     path = "/api/users/{userId}/phone/rebind/send",
@@ -219,7 +212,7 @@ pub async fn admin_user_phone_rebind_send(
 
     require_target_in_realm(&state, &realm_id, user_id).await?;
 
-    // Channel gate (NOT the phone-login switch — account-data operation).
+    // Channel gate, NOT the phone-login switch (account-data operation).
     if !is_sms_configured(&state, &realm_id).await? {
         return Err(ApiError::bad_request(
             "SMS channel is not configured for this realm".to_string(),
@@ -238,8 +231,7 @@ pub async fn admin_user_phone_rebind_send(
     let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
 
-    // 409 pre-check: conflicts with another account's binding or the target's
-    // OWN current one (a no-op rebind is a client error).
+    // 409 pre-check: another account's binding or the target's own (no-op rebind is a client error).
     match state
         .user_repository
         .get_user_by_phone(&realm_id, &e164)
@@ -260,16 +252,14 @@ pub async fn admin_user_phone_rebind_send(
     )
     .await?;
 
-    // Newest-wins record + cleared attempt counter; the payload rides the
-    // extra `newPhone` field.
+    // Newest-wins record + cleared attempt counter; payload rides the extra `newPhone` field.
     let code = herald_core::third::sms::generate_sms_code();
     {
         let pending = AdminRebindPending {
             new_phone: e164.clone(),
             code: hash_otp_code(&code),
             max_attempts: SMS_OTP_MAX_ATTEMPTS,
-            // Saturating: a pinned-far-future expiry beats a wrapped-already-expired
-            // one on the (unreachable) overflow path.
+            // Saturating: a pinned-far-future expiry beats a wrapped one.
             expires_at_ms: now_epoch_ms()
                 .saturating_add(SMS_OTP_CODE_TTL_SECONDS.saturating_mul(1000)),
         };
@@ -302,8 +292,7 @@ pub async fn admin_user_phone_rebind_send(
     }))
 }
 
-/// A wrong code costs one attempt from the pending budget; exhausting it
-/// invalidates the rebind entirely.
+/// A wrong code costs one attempt; exhausting it invalidates the rebind.
 #[utoipa::path(
     post,
     path = "/api/users/{userId}/phone/rebind/confirm",
@@ -338,8 +327,7 @@ pub async fn admin_user_phone_rebind_confirm(
 
     require_target_in_realm(&state, &realm_id, user_id).await?;
 
-    // Per-request throttle; without it code guessing is bounded only by the
-    // resend budget.
+    // Bounds code guessing independent of the resend budget.
     rate_limit_hit(
         &state,
         format!("rl:sms:adminrebind:confirm:ip:{ip}"),
@@ -348,8 +336,7 @@ pub async fn admin_user_phone_rebind_confirm(
     )
     .await?;
 
-    // Failure wording is family-specific ("rebind"), so the variants map here
-    // instead of via `sms_otp_failure_error`.
+    // Failure wording is family-specific ("rebind"), so the variants map here.
     let pending: AdminRebindPending = match claim_sms_otp_code(
         &state.cache,
         &pending_key(&realm_id, user_id),

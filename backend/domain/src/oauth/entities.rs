@@ -1,5 +1,3 @@
-// OAuth entities
-
 use crate::common::CoreError;
 use crate::common::entities::Entity;
 use chrono::{DateTime, Utc};
@@ -9,7 +7,6 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
-/// OAuth provider configuration entity (stored per realm)
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq)]
 pub struct OAuthProviderConfig {
     pub id: Uuid,
@@ -39,10 +36,8 @@ impl Entity for OAuthProviderConfig {
 
 impl OAuthProviderConfig {
     pub fn new(config: CreateOAuthProviderConfigRequest) -> Result<Self, CoreError> {
-        // LDAP identity links reuse the `provider` table (type='ldap') but are
-        // never created through the OAuth provider configuration surface;
-        // refusing here keeps the admin API from minting an OAuth config row
-        // that would collide with directory-login links.
+        // LDAP links reuse the `provider` table but never come through the OAuth config surface;
+        // refusing here avoids colliding with directory-login links.
         if config.provider_type == ProviderType::Ldap {
             return Err(CoreError::BadRequest(
                 "LDAP is not an OAuth provider".to_string(),
@@ -54,7 +49,6 @@ impl OAuthProviderConfig {
             .scopes
             .unwrap_or_else(|| default_scopes(&config.provider_type));
 
-        // Validate scopes
         validate_scopes(&config.provider_type, &scopes)?;
 
         Ok(Self {
@@ -84,17 +78,14 @@ fn default_scopes(provider_type: &ProviderType) -> Vec<String> {
         ProviderType::Discord => vec!["identify".to_string(), "email".to_string()],
         ProviderType::WeChat => vec!["snsapi_login".to_string()],
         ProviderType::WeChatMiniProgram => vec![],
-        // LDAP links carry no OAuth scope concept; the variant exists so the
-        // `provider` table round-trips type='ldap' rows.
+        // No OAuth scope concept; the variant exists so the `provider` table round-trips type='ldap' rows
         ProviderType::Ldap => vec![],
     }
 }
 
-// Public so repositories can re-validate on update paths (PUT must uphold
-// the same provider-scope contract as create).
+// Public so repositories re-validate on update paths (PUT upholds the same contract as create)
 pub fn validate_scopes(provider_type: &ProviderType, scopes: &[String]) -> Result<(), CoreError> {
     match provider_type {
-        // WeChat website only accepts snsapi_login
         ProviderType::WeChat => {
             for scope in scopes {
                 if scope != "snsapi_login" {
@@ -105,24 +96,20 @@ pub fn validate_scopes(provider_type: &ProviderType, scopes: &[String]) -> Resul
                 }
             }
         }
-        // WeChat Mini Program doesn't use scopes
         ProviderType::WeChatMiniProgram if !scopes.is_empty() => {
             return Err(CoreError::BadRequest(
                 "WeChat Mini Program does not support scopes.".to_string(),
             ));
         }
         ProviderType::WeChatMiniProgram => {}
-        // Unreachable via OAuthProviderConfig::new, which rejects Ldap;
-        // listed so the match stays exhaustive as the enum grows.
+        // Unreachable via OAuthProviderConfig::new; listed so the match stays exhaustive
         ProviderType::Ldap => {}
         // Other providers accept any scope for now
-        // Could add more strict validation in the future
         _ => {}
     }
     Ok(())
 }
 
-/// OAuth provider entity (user's linked OAuth account)
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq)]
 pub struct OAuthProvider {
     pub id: Uuid,
@@ -150,21 +137,15 @@ impl Entity for OAuthProvider {
     }
 }
 
-/// OAuth provider type
-///
-/// The `Ldap` variant is NOT an OAuth provider: it exists so the `provider`
-/// identity-link table can round-trip `type='ldap'` rows created by LDAP
-/// login (`PostgresOAuthRepository` parses the type column through this
-/// enum). `OAuthProviderConfig::new` rejects it, keeping the OAuth
-/// configuration surface from producing ldap rows.
+/// The `Ldap` variant is NOT an OAuth provider: it exists so the `provider` identity-link table can
+/// round-trip `type='ldap'` rows from LDAP login. `OAuthProviderConfig::new` rejects it.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderType {
     Google,
-    // The serde spelling must stay identical to FromStr/as_str (one contract
-    // shared with the provider-type DB columns and the API's String DTOs);
-    // container-level snake_case would split these camel-cased variants
-    // ("GitHub" -> "git_hub"), so each carries an explicit rename.
+    // serde spelling must stay identical to FromStr/as_str (one contract with the DB columns and
+    // String DTOs); container-level snake_case would split camel-cased variants ("git_hub"), so
+    // each variant declares its wire name explicitly.
     #[serde(rename = "github")]
     GitHub,
     Facebook,
@@ -250,7 +231,6 @@ pub struct CreateOAuthProviderConfig {
     pub user_id: Option<Uuid>,
 }
 
-/// Request to create/update OAuth provider configuration
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, Validate)]
 pub struct CreateOAuthProviderConfigRequest {
     pub realm_id: String,
@@ -263,7 +243,6 @@ pub struct CreateOAuthProviderConfigRequest {
     pub enabled: Option<bool>,
 }
 
-/// Request to update OAuth provider configuration
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, Validate)]
 pub struct UpdateOAuthProviderConfigRequest {
     #[validate(length(min = 1))]
@@ -278,13 +257,9 @@ pub struct UpdateOAuthProviderConfigRequest {
 mod tests {
     use super::*;
 
-    // The enum's string forms are one contract shared across the
-    // provider.type / oauth_provider_config.provider_type columns, the
-    // admin API's String DTOs and the frontend PROVIDER_TYPES constants.
-    // Any surface that serializes the enum directly must emit exactly the
-    // FromStr spellings — a divergence (the "git_hub" class of bug) would
-    // make serde-produced JSON unparseable by every other surface, so every
-    // variant is pinned here in both directions.
+    // The enum's string forms are one contract across DB columns, admin String DTOs, and the
+    // frontend PROVIDER_TYPES constants; every variant is pinned in both directions (a "git_hub"
+    // divergence would make serde JSON unparseable elsewhere).
     #[test]
     fn provider_type_serde_matches_from_str_and_as_str() {
         for spelling in [

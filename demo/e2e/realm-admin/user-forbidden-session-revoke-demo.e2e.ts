@@ -1,46 +1,6 @@
-/**
- * User Forbidden Session Revoke Demo Tests — US-RA-021 (scenarios 1–3)
- *
- * User Story:
- *   docs/user-stories/core/realm-admin.md — US-RA-021 (故事 20), scenarios 1–3.
- *
- * Scope: when a Realm Admin sets a user's status to Forbidden via the edit-user
- * dialog, the linkage must revoke ALL of that user's active sessions immediately
- * (design §1.1, §5.3). This file reuses the POM, selectors, and target-user
- * session helper authored in DE-D01 (`user-sessions-management-demo.e2e.ts`).
- *
- * Selector calibration sources (all verified against current frontend):
- *   - frontend/src/components/users/edit-user-dialog.tsx
- *       :88   dialog root            = `user-edit-dialog`
- *       :90   dialog title           = `user-edit-dialog-title`
- *       :109  email input (disabled) = `user-edit-email-input`
- *       :119  nickname input         = `user-edit-nickname-input`
- *       :130  status Select wrapper   = `user-edit-status-select` — NOTE:
- *              this testid is forwarded to Radix Select.Root, which renders
- *              NO DOM element (ui/select.tsx:8-10), so it never appears in
- *              the DOM; the clickable trigger is the dialog's only
- *              `[data-slot="select-trigger"]` (see selectUserStatus below).
- *       :162  submit button          = `user-edit-submit-button`
- *       :129  onValueChange={(value) => field.handleChange(Number(value))}
- *             → option values are the UserStatus wire names.
- *   - frontend/src/components/ui/select.tsx (SelectItem)
- *       `data-value={props.value}` is rendered on each Radix SelectPrimitive.Item,
- *       so a status option can be chosen locale-INDEPENDENTLY via
- *       `[data-value="<status-code>"]` inside `[data-slot="select-content"]`.
- *       This matches the codebase's own `BasePage.selectRadixOption` pattern
- *       (pages/base-page.ts:235-252) and avoids relying on i18n labels
- *       (`m['user_status.forbidden']()` in lib/constants/user.ts).
- *   - frontend/src/lib/constants/user.ts: FORBIDDEN = 2.
- *   - backend/domain/src/user/entities.rs:36-42: `UserStatus::Forbidden = 2`
- *     (WaitVerified=0, Normal=1, Forbidden=2, Invalid=3, Deleted=4).
- *
- * Key assertions are on PERSISTENT business state, not auto-dismissing toasts:
- *   - 401/200 on a protected call made with the target user's Bearer token.
- *   - The edit-success sonner toast (`m['users.user_updated']()`) is NOT used as
- *     a verdict — it is auto-dismissing and locale-dependent. At most it is a
- *     soft signal that the PUT completed; the load-bearing verdicts are the
- *     401 / 200 HTTP statuses below.
- */
+// US-RA-021 scenarios 1-3 - Forbidden status revokes ALL of the user's active sessions immediately.
+// user-edit-status-select never renders (forwarded to Radix Select.Root) - click the dialog's only
+// [data-slot="select-trigger"].
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import type { Browser } from '@playwright/test'
@@ -59,7 +19,6 @@ const ADMIN_REALM = 'admin'
 const FORBIDDEN_USER_EMAIL = 'forbidden-test@demo.com'
 const FORBIDDEN_USER_PASSWORD = 'TestPass123!'
 
-/** UserStatus serde wire names (backend/domain/src/user/entities.rs). */
 const STATUS_NORMAL = 'normal' as const
 const STATUS_FORBIDDEN = 'forbidden' as const
 
@@ -70,21 +29,6 @@ const STATUS_FORBIDDEN = 'forbidden' as const
 // mutate that file's shared infrastructure. The resolution mirrors it and
 // helpers/diagnostics/api-validator.ts exactly.
 
-/**
- * Backend base URL. Mirrors the sibling sessions demo's helper
- * (`user-sessions-management-demo.e2e.ts`). Used here only for the target
- * user's OWN protected probe (`/api/auth/status`, exercised with an explicit
- * `Authorization: Bearer` header on the isolated target context) and the
- * target user's OWN re-login probe — both of which carry the target user's
- * bearer explicitly and need no admin token.
- *
- * The admin user-API calls in this file (target-user delete in afterEach) are
- * issued through a Bearer-authenticated `APIRequestContext` built by
- * {@link createAdminBearerContext}: the `/api/users/{realmId}` endpoints are
- * gated on `Authorization: Bearer`, which `page.request.*` cannot supply (the
- * access token lives in SPA memory only). See the sibling sessions demo's
- * `backendBaseUrl` note for the full rationale.
- */
 function backendBaseUrl(): string {
   return (
     process.env.API_BASE_URL ||
@@ -95,26 +39,6 @@ function backendBaseUrl(): string {
 
 // ─── Protected-call helper (local to this file) ──────────────────────────────
 
-/**
- * Query a protected endpoint with the target user's Bearer token and return the
- * raw HTTP status. Used as a persistent, locale-independent precondition /
- * verdict signal (200 = still authorized, 401 = revoked).
- *
- * Endpoint is the self-service `GET /api/auth/status` — the same architecture-
- * neutral probe `assertContextUnauthorized` (imported from DE-D01) uses. That
- * route is mounted under `token_router` with ONLY `inject_token_identity`
- * (`backend/api/src/application/http/server/mod.rs:617-622`): not first-party-
- * gated, no admin permission, so 200/401 depends purely on Bearer validity.
- * The target user logs in via direct `/api/auth/login` → CustomUserUi token,
- * which the admin `/api/users/{realmId}/{userId}/sessions` endpoint would
- * reject with 403 (first-party credential required, `mod.rs:660-663`), masking
- * the revoke signal.
- *
- * @param t        The target user session (carries context + accessToken + userId).
- * @param realmId  Realm the target user lives in (kept for symmetry with
- *                 `assertContextUnauthorized`; `/api/auth/status` takes no path
- *                 parameter).
- */
 async function protectedStatus(
   t: TargetUserSession,
   realmId: string
@@ -128,15 +52,10 @@ async function protectedStatus(
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
-/**
- * Track target-user sessions created during a test so afterEach can close their
- * contexts. Each test resets this.
- */
 const createdSessions: TargetUserSession[] = []
 
 test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () => {
   test.afterEach(async ({ usersPage, page, browser }) => {
-    // Close every tracked target context (non-fatal).
     for (const t of createdSessions) {
       await t.context.close().catch((error) => {
         console.warn('[user-forbidden afterEach] context close error:', error)
@@ -163,7 +82,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
     page,
     browser,
   }) => {
-    // Given: a Normal target user with an active session.
     await test.step('Given the target user has an active session', async () => {
       const session = await createTargetUserSession(
         browser,
@@ -183,7 +101,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
       expect(await protectedStatus(t, ADMIN_REALM)).toBe(200)
     })
 
-    // When: admin opens the edit-user dialog and sets status to Forbidden.
     await test.step('When admin sets the user status to Forbidden', async () => {
       await usersPage.clickEditUser(FORBIDDEN_USER_EMAIL)
 
@@ -211,7 +128,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
           data: {
             email: FORBIDDEN_USER_EMAIL,
             password: FORBIDDEN_USER_PASSWORD,
-            // LoginRequestPayload is `#[serde(rename_all = "camelCase")]`
             // (backend/api-auth/src/login.rs:43-46), so the wire field is
             // `clientId`. A snake_case `client_id` key would be dropped by
             // serde, the required field would be missing, and the login would
@@ -233,7 +149,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
     page,
     browser,
   }) => {
-    // Given: a Normal target user with an active session.
     await test.step('Given the target user has an active session', async () => {
       const session = await createTargetUserSession(
         browser,
@@ -250,7 +165,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
       expect(await protectedStatus(t, ADMIN_REALM)).toBe(200)
     })
 
-    // When: admin edits the user — changing nickname AND setting status to
     // Forbidden in the same save. This verifies the linkage fires even when
     // Forbidden is one of several changed fields (design §5.3: condition is
     // `new_status == Forbidden && old_status != Forbidden`).
@@ -275,7 +189,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
     page,
     browser,
   }) => {
-    // Given: a Normal target user with an active session.
     await test.step('Given the target user has an active session', async () => {
       const session = await createTargetUserSession(
         browser,
@@ -292,7 +205,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
       expect(await protectedStatus(t, ADMIN_REALM)).toBe(200)
     })
 
-    // When: admin edits the user, changing nickname only (status left Normal).
     await test.step('When admin changes nickname only (status stays Normal)', async () => {
       await usersPage.clickEditUser(FORBIDDEN_USER_EMAIL)
 
@@ -327,28 +239,6 @@ test.describe('[US-RA-021] Forbidden status linkage revokes all sessions', () =>
 
 // ─── Local helpers ───────────────────────────────────────────────────────────
 
-/**
- * Drive the edit-user dialog's status Select to a given UserStatus wire name.
- *
- * Trigger location note: edit-user-dialog.tsx:130 passes
- * `data-testid="user-edit-status-select"` to the shadcn `Select` wrapper — but
- * that wrapper forwards it to Radix's `SelectPrimitive.Root`, which renders NO
- * DOM element (ui/select.tsx:8-10), so the testid never appears in the DOM.
- * The rendered, clickable element is the `SelectTrigger`
- * (`data-slot="select-trigger"`, ui/select.tsx:22-24) — the edit dialog's
- * status Select is its only trigger.
- *
- * Option selection stays locale-independent: `select.tsx`'s `SelectItem`
- * renders `data-value={props.value}` (ui/select.tsx:141), and the status
- * options' values are the UserStatus wire names
- * (lib/constants/user.ts getUserStatusOptions). Click the trigger, wait for
- * the `[data-slot="select-content"]` listbox, click the option by value.
- *
- * MUST be called after `usersPage.clickEditUser(email)` has opened the dialog.
- *
- * @param usersPage  The admin UsersPage POM (dialog must be open).
- * @param statusCode UserStatus wire name ("normal" | "forbidden").
- */
 async function selectUserStatus(
   usersPage: { page: import('@playwright/test').Page },
   statusCode: string
@@ -368,18 +258,6 @@ async function selectUserStatus(
   await expect(listbox).toBeHidden({ timeout: 3000 })
 }
 
-/**
- * Idempotent delete of the target user by email via an admin Bearer context.
- * Mirrors DE-D01's `deleteExistingUser`
- * (user-sessions-management-demo.e2e.ts) — duplicated locally because DE-D01
- * keeps it module-local. Non-fatal on 404 / missing user.
- *
- * The `/api/users` search + delete endpoints are gated on
- * `Authorization: Bearer`, which `page.request.*` cannot supply (token is SPA
- * in-memory only — see the sibling sessions demo's `backendBaseUrl` note). A
- * one-shot admin Bearer context is built from `browser` and disposed after the
- * delete.
- */
 async function deleteExistingUser(
   browser: Browser,
   email: string
@@ -396,7 +274,6 @@ async function deleteExistingUser(
   }
   try {
     try {
-      // Resolve the user id by email via the admin user list API.
       const searchUrl = `${backendBaseUrl()}/api/users?email=${encodeURIComponent(
         email
       )}`

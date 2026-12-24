@@ -1,5 +1,3 @@
-// Points API routes
-
 use axum::{Router, middleware::from_fn, routing};
 
 use herald_api_base::application::http::internal_auth::internal_api_key_middleware;
@@ -33,7 +31,7 @@ use super::{
 /// - PUT /api/points/registration-rules - Upsert Realm registration rules (points.manage)
 /// - POST /api/points/grant - Grant points to user (admin session only)
 ///
-/// Note: Balance and consume endpoints have been moved to /api/ext/points/ for SDK compatibility.
+/// Balance and consume endpoints live under /api/ext/points/ for SDK compatibility.
 /// Note: The old default-config / user-configs endpoints have been removed;
 /// registration/free-periodic routing is now expressed by registration rules.
 pub fn points_router() -> Router<AppState> {

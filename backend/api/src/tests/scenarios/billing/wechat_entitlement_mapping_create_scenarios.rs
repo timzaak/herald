@@ -1,22 +1,5 @@
-// =============================================================================
-// WeChat Entitlement Mapping Manual-Price Scenario Tests
-// =============================================================================
-//
-// Exercises `POST/PATCH /api/bill/entitlement-mappings[...]` for the
-// WeChat provider. WeChat Pay v3 has no hosted product catalog, so the PRD
-// (`docs/prd/billing/wechat-support.md` §2.2 / §8.1) pins the product binding
-// to a manual configuration: the admin sets the mapping's
-// external_product_id / price by hand instead of syncing from the provider.
-//
-// The manual price lands in the same `provider_product_info` JSONB keys the
-// Stripe/Creem sync writes (`price` minor units + `currency`), because every
-// read path (purchase snapshot, purchase options, WeChat create-order amount)
-// consumes those keys — a WeChat mapping without a positive price can never
-// produce a valid order, so the write must fail loud instead of checkout.
-//
-// User Story: US-WP-001 (WeChat product binding via manual mapping config)
-//
-// =============================================================================
+// US-WP-001 — WeChat has no hosted catalog (manual price); it must land in the
+// same provider_product_info JSONB keys the sync writes, or no valid order is possible.
 
 #[cfg(test)]
 mod tests {
@@ -52,7 +35,6 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
-    /// Base create body for a WeChat `non_renewing` mapping with a manual price.
     fn wechat_create_body(external_product_id: &str) -> Value {
         json!({
             "paymentProvider": "wechat",
@@ -66,9 +48,7 @@ mod tests {
         })
     }
 
-    /// PRD §2.2: the manual price must persist under the same JSONB keys the
-    /// Stripe/Creem sync writes — otherwise the WeChat order flow reads a
-    /// zero amount and every checkout fails.
+    // US-WP-001 — manual price must persist under the same JSONB keys the Stripe/Creem sync writes.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_wechat_mapping_create_with_price_persists_sync_compatible_info(
@@ -101,12 +81,9 @@ mod tests {
         assert_eq!(body["paymentProvider"], "wechat");
         assert_eq!(body["providerProductInfo"]["price"], 1990);
         assert_eq!(body["providerProductInfo"]["currency"], "CNY");
-        // `name` backs the purchase-page display_name; WeChat has no catalog
-        // name, so it is seeded from the entitlement key.
+        // `name` backs the purchase-page display_name; WeChat has no catalog name, so it is seeded from the entitlement key.
         assert_eq!(body["providerProductInfo"]["name"], "wechat-pro");
 
-        // The stored JSONB (what resolve_target and the WeChat create-order
-        // call read) must match the response.
         let stored: Option<Value> = sqlx::query_scalar(
             "SELECT provider_product_info FROM provider_entitlement_mappings WHERE id = $1",
         )
@@ -119,9 +96,7 @@ mod tests {
         assert_eq!(stored["currency"], "CNY");
     }
 
-    /// Fail-loud contract: a WeChat mapping without a positive price can never
-    /// be purchased (create-order requires a positive amount), so the write
-    /// itself must be rejected instead of deferring the failure to checkout.
+    // Fail loud at write: a WeChat mapping without a positive price can never be purchased.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_wechat_mapping_create_without_price_returns_400(ctx: &mut WechatMappingContext) {
@@ -170,9 +145,7 @@ mod tests {
         }
     }
 
-    /// PRD §8.1: WeChat subscriptions are non-renewing (no merchant-initiated
-    /// deduction in scope). A recurring mapping could never be fulfilled as
-    /// configured, so the combination is rejected at write time.
+    // US-WP-001 — WeChat subscriptions are non-renewing only; recurring could never be fulfilled.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_wechat_mapping_create_recurring_returns_400(ctx: &mut WechatMappingContext) {
@@ -201,12 +174,8 @@ mod tests {
         );
     }
 
-    /// Same channel×billing_type whitelist, batch path: the bulk
-    /// PUT /entitlement-mappings/batch writes `billing_type` directly (COALESCE
-    /// per row), so it must run the same `validate_provider_billing_type`
-    /// check the create path enforces — otherwise a valid WeChat
-    /// non_renewing mapping could be flipped to recurring via batch, producing
-    /// a subscription mapping with no renewal event source.
+    // Batch writes billing_type directly (COALESCE per row), so it must run the
+    // same channel×billing_type whitelist — otherwise batch could flip to recurring.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_wechat_mapping_batch_recurring_returns_400(ctx: &mut WechatMappingContext) {
@@ -268,9 +237,7 @@ mod tests {
         );
     }
 
-    /// Mirror of the create-side non_renewing rejection for Stripe/Creem:
-    /// non-renewing is an IAP/WeChat product form, and a Stripe/Creem
-    /// non_renewing row would be clobbered back by the next product sync.
+    // Stripe/Creem non_renewing rows would be clobbered by the next product sync.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_stripe_mapping_batch_non_renewing_returns_400(ctx: &mut WechatMappingContext) {
@@ -311,8 +278,7 @@ mod tests {
         );
     }
 
-    /// Price truth for every other provider lives in its catalog (synced), so
-    /// a manual price would create a second, unsynced source of truth.
+    // Manual price on synced providers would create a second, unsynced source of truth.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_stripe_mapping_create_with_price_returns_400(ctx: &mut WechatMappingContext) {
@@ -348,9 +314,6 @@ mod tests {
         );
     }
 
-    /// Price changes are a normal admin operation (and the only way to price
-    /// SQL-seeded WeChat rows predating this endpoint). PATCH carries
-    /// price/currency independently and merges into the stored JSONB.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_wechat_mapping_patch_price_merges_into_stored_info(
@@ -375,7 +338,6 @@ mod tests {
         assert_eq!(created.status(), StatusCode::CREATED);
         let mapping_id = body_json(created).await["id"].clone();
 
-        // Price-only PATCH: currency stays as stored.
         let response = app
             .clone()
             .oneshot(auth_request(
@@ -395,9 +357,7 @@ mod tests {
         assert_eq!(body["providerProductInfo"]["currency"], "CNY");
         assert_eq!(body["providerProductInfo"]["name"], "wechat-pro");
 
-        // Currency-only PATCH with a malformed code (format check only — no
-        // ISO dictionary, so "RMB" would pass; "cny" fails the format) → 400,
-        // price untouched.
+        // Currency check is format-only (no ISO dictionary): "RMB" passes, "cny" fails → 400.
         let response = app
             .clone()
             .oneshot(auth_request(
@@ -418,8 +378,7 @@ mod tests {
         );
     }
 
-    /// Same catalog-truth rule as create: PATCHing a price onto a synced
-    /// provider must be rejected, not silently merged.
+    // Same catalog-truth rule as create: PATCH must not silently merge a manual price.
     #[test_context(WechatMappingContext)]
     #[tokio::test]
     async fn test_stripe_mapping_patch_price_returns_400(ctx: &mut WechatMappingContext) {

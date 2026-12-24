@@ -24,8 +24,7 @@ export function ProfileSidebar() {
   const profilePath = realmPath({ ...realmContext, realmId }, '/user/profile')
   const isActive = (path: string) =>
     location.pathname === path ||
-    // The /user landing renders the Profile section inline, so it highlights
-    // Profile there the way /manage highlights Dashboard on its index.
+    // /user renders the Profile section inline; highlight it like /manage highlights Dashboard.
     (path === profilePath && location.pathname.replace(/\/+$/, '') === userHomePath)
 
   const handleLogout = useCallback(async () => {
@@ -33,8 +32,7 @@ export function ProfileSidebar() {
   }, [realmId])
 
   return (
-    // Desktop-only rail: below md the account center is navigated as the
-    // mobile hub page (profile-hub) with per-section back headers.
+    // Desktop-only rail: below md the account center navigates via profile-hub.
     <aside
       data-testid="profile-sidebar"
       className="hidden w-64 flex-col border-r border-sidebar-border bg-sidebar md:flex"

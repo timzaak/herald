@@ -1,6 +1,3 @@
-/**
- * Shared constants used across the application
- */
 import { version } from '../../package.json'
 
 /**
@@ -9,56 +6,28 @@ import { version } from '../../package.json'
  */
 export const APP_VERSION = version as string
 
-/**
- * Upstream repository linked from the admin console (issues, releases, docs).
- */
 export const GITHUB_REPO_URL = 'https://github.com/timzaak/herald'
 
-/**
- * Default product/brand name shown as a last-resort fallback when a realm has
- * no white-label logo, title, or realm name configured.
- */
+/** Last-resort brand fallback when a realm has no white-label branding configured. */
 export const BRAND_NAME = 'Herald'
 
-/**
- * Official website linked from the default "Powered by Herald" footer on auth
- * flow pages. Rendered only when a realm has not configured its own footer
- * text, mirroring the white-label fallback rule (unconfigured field → default
- * Herald presentation).
- */
+/** Linked from the default "Powered by Herald" footer; rendered only when no realm footer is configured. */
 export const BRAND_WEBSITE_URL = 'https://www.fornetcode.com'
 
-/**
- * Reserved client id of the per-realm built-in MCP client. The server rejects
- * generic field updates and deletion for it, so the UI must never mount the
- * generic edit form for this client.
- */
+/** Built-in per-realm MCP client: the server rejects generic updates/deletion — never mount the generic edit form for it. */
 export const MCP_CLIENT_ID = 'herald-mcp'
 
-/**
- * Default page size for paginated lists
- */
 export const DEFAULT_PAGE_SIZE = 20
 
-/**
- * Low balance threshold for points wallets
- * Wallets with balance below this value may trigger warnings
- */
 export const LOW_POINTS_THRESHOLD = 100
 
-/**
- * Time constants in milliseconds
- */
 export const TIME_CONSTANTS = {
   ONE_MINUTE: 60 * 1000,
   FIVE_MINUTES: 5 * 60 * 1000,
   TWO_MINUTES: 2 * 60 * 1000,
 } as const
 
-/**
- * Shared React Query timing defaults so data modules don't each
- * re-derive them from TIME_CONSTANTS.
- */
+/** Shared React Query timing defaults so data modules don't each re-derive them. */
 export const QUERY_TIMING = {
   GC_TIME_5_MIN: TIME_CONSTANTS.FIVE_MINUTES,
   STALE_TIME_2_MIN: TIME_CONSTANTS.TWO_MINUTES,

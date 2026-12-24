@@ -1,10 +1,3 @@
-// Admin user-attribute value face (user-attributes, US-UA-002):
-// GET/PUT '/api/users/{userId}/attributes'. Reads need users.view, writes
-// users.manage; the target-user guards (realm boundary + Deleted state)
-// live in the domain service. The DTO shapes here are the wire contract
-// mirrored by the ext face (api-ext/src/user.rs) and the self face (api's
-// user/profile_attributes.rs) — all three pinned by scenario tests.
-
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -22,9 +15,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-/// One declared attribute with the target user's values, embedding every
-/// rendering field the caller needs (no second definitions round-trip —
-/// and no dependency on the settings.view-gated definition list).
+/// One declared attribute with the target user's values (no settings.view-gated definitions round-trip).
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserAttributeEntryDto {
@@ -52,24 +43,18 @@ pub struct UserAttributesDto {
     pub attributes: Vec<UserAttributeEntryDto>,
 }
 
-/// Wire union of one value in a merge write: a plain string (single
-/// value), an array of strings (multi value), or null (clear). An empty
-/// array clears too — same semantics as null.
+/// One value in a merge write; an empty array clears, same as null.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(untagged)]
 pub enum AttributeValueWire {
     Single(String),
     Multiple(Vec<String>),
     Clear,
-    /// Type-mismatched JSON (number/bool/object), matching last. Without
-    /// this variant serde's untagged failure would surface as axum's 422
-    /// plain-text rejection, breaking the documented standard error
-    /// envelope; routing it here rejects with the standard 400 instead.
+    /// Type-mismatched JSON, matching last; keeps failures on the standard 400 instead of axum's plain-text 422.
     Unsupported(serde_json::Value),
 }
 
 impl AttributeValueWire {
-    /// Normalize to the domain write op: Some(values) = set, None = clear.
     pub fn into_write(
         self,
         name: &str,

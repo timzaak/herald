@@ -83,7 +83,6 @@ where
             .ok_or(CoreError::NotFound)
     }
 
-    /// Get points wallet for a user
     pub async fn get_wallet(
         &self,
         identity: Identity,
@@ -144,7 +143,6 @@ where
         }
     }
 
-    /// Get points balance for a user
     /// Switched to derived SUM: the 5 typed balances and
     /// `total_balance` are projected from `compute_available_balance` (same
     /// predicate as consumption — "seen balance == spendable balance"), so
@@ -181,11 +179,8 @@ where
         self.compute_user_balance(realm_id, user_id).await
     }
 
-    /// Read-path computation shared by the balance entrances: realize due
     /// schedule grants, then build the realm-summed balance view. Callers
     /// own the authorization gates.
-    ///
-    /// Read-path realization is an independent committed short
     /// transaction; the derived SUM below runs in a separate transaction
     /// and under the project default READ COMMITTED sees the committed
     /// realization rows. Failure is fail-loud (5xx) — never silently
@@ -302,7 +297,6 @@ where
         Self::build_balance_from_derived(account, derived, window_balances, expires_at)
     }
 
-    /// Compute per-credit-type window-quota availability across all buckets
     /// for a user. Returns a map with entries for `SubscriptionCredit` and
     /// `FreePeriodicCredit` when active quota entitlements exist; missing
     /// entries mean zero window availability for that credit type.
@@ -444,7 +438,6 @@ where
         })
     }
 
-    /// Read-path realization for already-due free-periodic schedules.
     /// Subscription schedules are intentionally excluded: paid-state must come
     /// from provider webhooks, not from request-time guessing. Each call is
     /// bounded to a small batch so the request path cannot perform unbounded
@@ -659,7 +652,6 @@ where
             .await
     }
 
-    /// Get a single transaction by ID
     pub async fn get_transaction(
         &self,
         identity: Identity,
@@ -688,7 +680,6 @@ where
         Ok(transaction)
     }
 
-    /// List transactions with filters
     #[tracing::instrument(
         // Governance: identity carries user_id/realm_id; filters carry
         // user_id/bucket_id; realm_id conservatively skipped.
@@ -916,16 +907,14 @@ where
         Ok(transaction)
     }
 
-    /// Revoke points by credit type (internal method for subscription cancellation and refunds)
     /// Revokes all unused points of a specific credit type for a user.
     /// This is used for subscription cancellation, refunds, and expiration.
-    /// # Arguments
     /// * `realm_id` - The realm ID
     /// * `user_id` - The user ID
     /// * `credit_type` - The type of credit to revoke (topup or subscription)
     /// * `revocation_type` - The reason for revocation
     /// * `reason` - Human-readable reason
-    /// # Returns
+    ///
     /// Revocation output with details of revoked points
     pub async fn revoke_points_by_credit_type(
         &self,
@@ -963,7 +952,6 @@ where
         Ok(result)
     }
 
-    /// Revoke remaining points from a specific ledger identified by source_id.
     /// Unlike `revoke_points_by_credit_type`, this targets only the single ledger
     /// whose `source_id` matches, preventing over-broad revocation of unrelated credits.
     pub async fn revoke_points_by_source_id(
@@ -1001,7 +989,6 @@ where
         Ok(result)
     }
 
-    /// Revoke topup points for a single provider refund (fail-loud on
     /// nonsensical amounts). The idempotency unit is the provider refund id;
     /// see `TopupRefundRevokeRequest`. The caller gates payment-role
     /// revocation on `fully_refunded` alone and propagates its failure (the
@@ -1077,7 +1064,6 @@ where
     /// Internal method to grant points directly to ledger
     /// This is used by background services (registration, scheduler)
     /// and bypasses the public API layer validation.
-    /// # Arguments
     /// * `realm_id` - The realm ID
     /// * `user_id` - The user ID
     /// * `credit_type` - Type of credit to grant
@@ -1085,12 +1071,11 @@ where
     /// * `amount` - Amount to grant
     /// * `expires_at` - Optional expiration time (None = permanent)
     /// * `source_id` - Optional source ID for traceability
-    /// # Returns
+    ///
     /// Ok(ledger_id) on success -- the ID of the created credit ledger entry
-    /// # Errors
     /// - InvalidAmount if amount <= 0
     /// - Database errors
-    /// # Security
+    ///
     /// This is an internal method (NOT an HTTP endpoint) and will only be called
     /// from trusted internal services (RegistrationService, GrantScheduler).
     /// No authorization checks are performed.
@@ -1157,7 +1142,6 @@ where
         Ok(saved_ledger.id)
     }
 
-    /// Compute the per-window quota view for a (user, bucket), aggregating
     /// across all active subscription + free-periodic quota entitlements.
     /// For each active entitlement's snapshot window, queries the consume
     /// aggregation port (`sum_consume_in_window`) for the sliding window
@@ -1270,7 +1254,6 @@ where
         ))
     }
 
-    /// Compute the window-quota available amount for consume coordination
     /// `min over (active entitlement windows) of (limit - used)`,
     /// i.e. the tightest window's remaining. Returns 0 when no active quota
     /// entitlement exists (window-quota contributes nothing; pool side handles
@@ -1395,7 +1378,6 @@ impl QuotaWindowAccumulator {
 /// port, in tests it is a pure closure (enabling slide-recovery tests that
 /// vary the consumed amount by window length).
 /// Aggregation rules:
-///
 /// - Windows are grouped by `key` across ALL entitlements (subscription +
 ///   free-periodic) for this (user, bucket).
 /// - Per key: `used = max(used over entitlements sharing key)`,
@@ -1408,7 +1390,6 @@ impl QuotaWindowAccumulator {
 /// `max(used)` (identical across the key) and summing limits yields the
 /// correct shared-window remaining. This matches "各窗口剩余最小值" for
 /// DISTINCT lengths and "并集" for same-length entitlements.
-///
 /// - `is_tightest` flags the minimum-remaining window (ties: first by key
 ///   order).
 /// - `exhausted` flags `remaining == 0`.
@@ -1482,7 +1463,6 @@ fn aggregate_quota_windows(
 /// orchestrator; the infra `consume_points_atomic` path applies it
 /// inside one transaction.
 /// Invariants:
-///
 /// - `window_part + pool_part == amount` for the `Ok` variant.
 /// - `window_part <= window_available` (window side never overspends).
 /// - `pool_part <= pool_available` (pool side never overspends).
@@ -1499,9 +1479,7 @@ pub enum MixedConsumePlan {
 }
 
 /// Pure consume-mix orchestrator.
-///
 /// Splits a requested `amount` into a window-quota part and a pool part:
-///
 /// - `window_part = min(amount, window_available)` (window-first).
 /// - `pool_part = amount - window_part` (overflow to pool).
 /// - If `amount > window_available + pool_available` → `Insufficient`

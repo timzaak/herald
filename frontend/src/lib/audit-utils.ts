@@ -1,16 +1,9 @@
 import { m } from '@/paraglide/messages'
 
 /**
- * Maps a serialized audit action string (e.g. `"passkey_config.update"`) to its
- * localized friendly name. Used by the audit table, detail sheet, and filter bar
- * so all three surfaces render actions consistently.
- *
- * Keep this list in sync with the `AuditAction` enum variants in
- * `backend/domain/src/audit/event_types.rs` (the `#[serde(rename = "...")]`
- * values).
- *
- * `formatAuditAction` falls back to the raw string for any unmapped action, so
- * a future backend action will still display (raw) until a label is added here.
+ * Audit action → localized label, shared by table/detail/filter surfaces.
+ * Keep in sync with the `AuditAction` serde renames in
+ * `backend/domain/src/audit/event_types.rs`; unmapped actions render raw.
  */
 export const AUDIT_ACTION_LABELS: Record<string, () => string> = {
   'user.create': () => m['audit.action_user_create'](),

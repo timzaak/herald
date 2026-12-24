@@ -68,17 +68,15 @@ pub async fn check_permission(
     Extension(credential_context): Extension<TokenCredentialContext>,
     Valid(Json(payload)): Valid<Json<PermissionCheckRequest>>,
 ) -> Result<ApiResult<PermissionCheckResponse>, ApiError> {
-    // Self-introspection only (RFC 7662-style): the caller must authenticate,
-    // and the probed token must belong to the caller. Without this the endpoint
-    // is an unauthenticated live-token + RBAC oracle for any stolen token.
+    // Self-introspection only (RFC 7662-style): the probed token must belong to
+    // the caller, else this is a live-token + RBAC oracle for stolen tokens.
     if !identity.is_user() {
         return Err(ApiError::forbidden(
             "Access denied: authenticated user token required",
         ));
     }
 
-    // Scope gate for CustomUserUi credentials, matching GET /api/user/permissions
-    // (which exposes the same self-permission matrix behind ProfileRead).
+    // Scope gate for CustomUserUi credentials, same as GET /api/user/permissions.
     require_token_scope(&identity, &credential_context, CredentialScope::ProfileRead)?;
 
     let token_data = state
@@ -96,10 +94,8 @@ pub async fn check_permission(
         }));
     };
 
-    // The probed token belongs to a different credential face: MCP tokens
-    // must read as not-allowed with no user id, mirroring the ext probe's
-    // invalid_token, so agent credentials cannot be introspected into the
-    // browser permission surface.
+    // MCP tokens must read as not-allowed with no user id, mirroring the ext
+    // probe's invalid_token: agent credentials cannot be introspected here.
     if token_data.credential_class == herald_core::domain::authentication::CredentialClass::Mcp {
         tracing::warn!("MCP credential presented to the browser permission check");
         return Ok(ApiResult::ok(PermissionCheckResponse {
@@ -114,16 +110,10 @@ pub async fn check_permission(
         ));
     }
 
-    // Live recheck of the probed token's principal through the same lookup
-    // every Bearer route (identity_middleware) and the ext introspection use:
-    // disabling/deleting a Client App revokes its browser token families
-    // after-persist best-effort, so a still-live Redis token of a
-    // disabled/deleted app can exist and would otherwise
-    // introspect allowed=true on this surface while every Bearer route
-    // answers 401 and /api/ext/permission/check answers invalid_token
-    // (audit run-2: probed-token-introspection-skips-client-app-live-recheck).
-    // The drifted state arises on a revocation failure in the designed
-    // post-persist window, a partial revoke, or a direct-DB edit.
+    // Live recheck of the probed token's Client App through the same lookup
+    // every Bearer route uses: best-effort family revocation can leave a live
+    // Redis token of a disabled/deleted app, which must not introspect
+    // allowed=true (audit run-2: probed-token-introspection-skips-client-app-live-recheck).
     match lookup_token_client_app(&state, token_data.client_app_id, &token_data.realm_id).await? {
         TokenClientAppLookup::Active { .. } => {}
         TokenClientAppLookup::Disabled | TokenClientAppLookup::Missing => {
@@ -150,11 +140,9 @@ pub async fn check_permission(
         }
     };
 
-    // Same bounded array as the api-ext sibling
-    // (api-ext/src/permission.rs PERMISSION_CHECK_RULES_MAX) — each rule
-    // triggers a Redis-backed check on the checker shared by every bearer
-    // and admin route, so an unbounded array converts one ~2 MB request
-    // into tens of thousands of sequential roundtrips.
+    // Same bound as the api-ext sibling: each rule is a Redis-backed check on
+    // the shared checker; an unbounded array turns one ~2 MB request into
+    // tens of thousands of sequential roundtrips.
     const PERMISSION_CHECK_RULES_MAX: usize = 50;
     if rules.len() > PERMISSION_CHECK_RULES_MAX {
         return Err(ApiError::bad_request(
@@ -192,16 +180,9 @@ pub async fn check_permission(
     }))
 }
 
-// Governance tests.
-//
-// Covers: admin `check_permission` instrument skip correctness.
-//
-// WHY: `check_permission` reads a session `token` (credential) from `payload`,
-// plus rules that may reference resources bound to
-// a user. If the `#[instrument]` macro ever stops skipping those, the token /
-// user-bound data leaks into a span field. Source-scan baseline,
-// anchored to `fn check_permission` and its immediately-preceding
-// `#[tracing::instrument(...)]`.
+// Governance test: the `#[instrument]` on check_permission must keep skipping
+// `payload` (carries the access token + user-bound rules) or credentials leak
+// into span fields.
 #[cfg(test)]
 mod instrument_skip_tests {
     const SRC: &str = include_str!("permission.rs");
@@ -215,10 +196,8 @@ mod instrument_skip_tests {
             .rfind("#[tracing::instrument(")
             .unwrap_or_else(|| panic!("no #[tracing::instrument( preceding fn {fn_name}"));
         let body_start = attr_start + "#[tracing::instrument(".len();
-        // Find the attribute close: the first line at/after body_start whose
-        // trimmed content is exactly `)]`. This handles indented closes (e.g.
-        // inside an `impl` block) and ignores inline `))]` sequences such as
-        // `#[validate(length(...))]` that appear on struct fields.
+        // First line at/after body_start whose trimmed content is exactly `)]`;
+        // ignores inline `))]` sequences such as `#[validate(length(...))]`.
         let tail = &SRC[body_start..];
         let mut consumed = 0usize;
         for line in tail.lines() {

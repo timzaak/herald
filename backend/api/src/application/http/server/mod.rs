@@ -86,13 +86,11 @@ fn snapshot_origin_is_allowed(
 /// scan of every enabled Client App's `allowed_origins`.
 fn extract_realm_id_from_path(path: &str) -> Option<&str> {
     let parts: Vec<&str> = path.split('/').collect();
-    // Realm-less top-level routes (e.g. /api/auth)
     if parts.len() < 4 {
         return None;
     }
-    // Legal family: public agreement reads sit behind a static `public`
-    // segment, so the realm id is the 4th segment; admin management is
-    // session-scoped (first-party console only, realm in the token).
+    // Legal: public reads carry the realm at segment 4 (static `public`
+    // segment); admin is session-scoped (realm in the token).
     if parts.get(2) == Some(&"legal") {
         if parts.get(3) == Some(&"public") {
             return parts.get(4).copied();
@@ -101,10 +99,8 @@ fn extract_realm_id_from_path(path: &str) -> Option<&str> {
             return None;
         }
     }
-    // Admin-console and token-scoped prefixes carry the realm inside the
-    // Bearer token, not in the URL. Treat them as realm-less for CORS so a
-    // registered Client App origin is matched across all realms instead of
-    // misreading the next route word as a realm id.
+    // These prefixes carry the realm in the Bearer token, not the URL; treat
+    // them as realm-less so the next route word isn't misread as a realm id.
     if matches!(
         parts.get(2),
         Some(&"user")
@@ -122,12 +118,8 @@ fn extract_realm_id_from_path(path: &str) -> Option<&str> {
     ) {
         return None;
     }
-    // Realm-less /api/auth sub-routes: refresh/switch-client derive the realm
-    // from the Bearer token; logout/status have none. Without this arm the 4th
-    // segment ("logout", "status", "browser-token") is misread as a realm id
-    // that matches no Client App row, so third-party origins get no CORS
-    // headers on exactly the js-sdk session endpoints. /api/auth/{realmId}/…
-    // login routes are unaffected: their 4th segment is a real realm id.
+    // js-sdk session sub-routes are realm-less; misreading their 4th segment
+    // as a realm id would break CORS on refresh/logout/status.
     if parts.get(2) == Some(&"auth")
         && matches!(
             parts.get(3),
@@ -136,7 +128,7 @@ fn extract_realm_id_from_path(path: &str) -> Option<&str> {
     {
         return None;
     }
-    // /api/<prefix>/{realmId}/... -> realm is the 3rd segment
+    // /api/<prefix>/{realmId}/... — realm is the 3rd path segment.
     parts.get(3).copied()
 }
 
@@ -170,9 +162,8 @@ mod cors_origin_tests {
             extract_realm_id_from_path("/api/oauth/acme/authorize"),
             Some("acme")
         );
-        // Legal family: public reads live behind the static `public` segment
-        // (realm at position 4, including realms named "public" or "admin"),
-        // while admin management is session-scoped and realm-less.
+        // Static `public` segment wins even for realms named "public"/"admin";
+        // admin is realm-less.
         assert_eq!(
             extract_realm_id_from_path("/api/legal/public/acme/agreements"),
             Some("acme")
@@ -188,8 +179,6 @@ mod cors_origin_tests {
         assert_eq!(extract_realm_id_from_path("/api/user/consent/status"), None);
         assert_eq!(extract_realm_id_from_path("/api/permission/check"), None);
         assert_eq!(extract_realm_id_from_path("/api/auth"), None);
-        // Admin-console prefixes are realm-less: the realm is pinned by the
-        // admin console session, not the URL.
         assert_eq!(extract_realm_id_from_path("/api/users"), None);
         assert_eq!(extract_realm_id_from_path("/api/users/abc/roles"), None);
         assert_eq!(extract_realm_id_from_path("/api/roles/define"), None);
@@ -202,10 +191,7 @@ mod cors_origin_tests {
         assert_eq!(extract_realm_id_from_path("/api/audit"), None);
         assert_eq!(extract_realm_id_from_path("/api/points/wallets"), None);
         assert_eq!(extract_realm_id_from_path("/api/bill/subscriptions"), None);
-        // Realm-less /api/auth sub-routes (js-sdk session endpoints): the 4th
-        // path segment is a route word, not a realm id — misreading it as one
-        // would make the CORS snapshot lookup miss every Client App row and
-        // silently break cross-origin refresh/logout/status.
+        // js-sdk session endpoints: 4th segment is a route word, not a realm id.
         assert_eq!(
             extract_realm_id_from_path("/api/auth/browser-token/refresh"),
             None
@@ -221,10 +207,8 @@ mod cors_origin_tests {
             extract_realm_id_from_path("/api/auth/acme/login"),
             Some("acme")
         );
-        // Personal-center routes carry the realm in the Bearer token, not the
-        // URL, so they must be realm-less for CORS — otherwise the third path
-        // segment ("profile", "change-password", …) would be misread as a
-        // realm id and the registered-origin lookup would always miss.
+        // Personal-center: realm in the token; a route word misread as a
+        // realm id would break CORS.
         assert_eq!(extract_realm_id_from_path("/api/user/profile"), None);
         assert_eq!(
             extract_realm_id_from_path("/api/user/change-password"),
@@ -513,15 +497,12 @@ pub fn create_router(
     static_dir: Option<String>,
     real_ip_config: herald_api_base::application::http::real_ip::RealIpConfig,
 ) -> Router {
-    // Build CORS layer
-    // Note: frontend_url is validated in main.rs before calling this function
+    // frontend_url is validated in main.rs before this function is called.
     let cors_state = state.clone();
     let cors_frontend_url = frontend_url.clone();
-    // CORS is not an authorization boundary, so a short-lived process-local
-    // snapshot is preferable to querying Client Apps for every untrusted
-    // request carrying an Origin header. One snapshot contains every realm;
-    // attacker-controlled fake realm paths therefore cannot create unbounded
-    // cache keys or force one database query per distinct path.
+    // CORS is not an authorization boundary: a process-local snapshot avoids
+    // per-request DB queries, and fake realm paths cannot force one query
+    // per distinct path.
     let cors_origins = Arc::new(tokio::sync::Mutex::new(
         None::<(Instant, Vec<(String, serde_json::Value)>)>,
     ));
@@ -577,41 +558,28 @@ pub fn create_router(
         .allow_credentials(false)
         .expose_headers([HeaderName::from_static("x-request-id")]);
 
-    // All API routes (OAuth, Realm Config, Auth, Permission, Client, Roles, User, Users, Realms, Billing)
     let api_routes = create_api_routes(state.clone());
 
-    // Define the request ID header name
     let request_id_header_name = HeaderName::from_static("x-request-id");
 
-    // Build the RED metrics layer.
-    //
-    // The meter comes from the global meter provider set up in
-    // `crate::observability::build_meter_provider` (metrics always on).
-    // Under `feature="axum"` the library reads the axum `MatchedPath` route
-    // template from the request extensions and emits `http.route` itself.
-    // `RedAttributeExtractor` adds only the `error.type` label on 5xx; see
-    // `crate::observability::metrics_extractor` for the governance argument.
+    // Meter from the global provider (metrics always on); the library emits
+    // `http.route` itself; the extractor adds `error.type` on 5xx (governance
+    // in observability::metrics_extractor).
     let red_extractor = crate::observability::metrics_extractor::RedAttributeExtractor::new();
     let red_layer = HTTPMetricsLayerBuilder::builder()
         .with_meter(global::meter("herald-api"))
         .with_request_extractor::<_, axum::body::Body>(red_extractor.clone())
         .with_response_extractor::<_, axum::body::Body>(red_extractor)
         .build()
-        // The builder only returns Err when no meter is set, and we just set one.
-        // There is no runtime exporter state to fail (exporter is owned by the
-        // global meter provider, built once).
+        // Builder only errs on a missing meter, which was just provided.
         .expect("RED metrics layer build: meter was just provided");
 
-    // Merge all stateful routers and convert to stateless by calling with_state
-    // api_routes is Router<AppState>, needs with_state
-    // health_route is Router<AppState>, needs with_state
     let router = Router::new()
         .merge(api_routes.with_state((*state).clone()))
         .route("/health", get(health_check).with_state(state.clone()))
         .merge(SwaggerUi::new("/swagger").url("/api-docs/openapi.json", build_openapi_spec()))
         .layer(
             ServiceBuilder::new()
-                // 1. If request doesn't have X-Request-ID, generate a new UUID
                 .layer(SetRequestIdLayer::new(
                     request_id_header_name.clone(),
                     MakeRequestUuid,
@@ -620,17 +588,14 @@ pub fn create_router(
                 .layer(axum::middleware::from_fn(
                     herald_api_base::application::http::request_context::bind_request_id,
                 ))
-                // 2. Propagate X-Request-ID to downstream services (if any)
                 .layer(PropagateRequestIdLayer::new(request_id_header_name.clone()))
-                // 3. RED metrics (mount order: request-id -> RED -> trace -> cors).
-                //    Placed before TraceLayer so the library's `http.route` is recorded
-                //    on the same request the TraceLayer span describes.
+                // Mount order request-id → RED → trace → CORS: RED must precede
+                // TraceLayer so `http.route` is recorded on the same request the
+                // span describes.
                 .layer(red_layer)
-                // 4. HTTP request tracing with `request_id` span field.
-                //    The span is created at request start; `MatchedPath` may not yet be
-                //    populated, so for the span's path field we use the route template if
-                //    present, else the fixed `"UNMATCHED"` sentinel — never the raw path
-                //    (governance).
+                // Span created at request start, `MatchedPath` may be unset: use
+                // the route template or the "UNMATCHED" sentinel — never the raw
+                // path (governance).
                 .layer(
                     TraceLayer::new_for_http().make_span_with(move |request: &Request<_>| {
                         let request_id = request
@@ -649,21 +614,18 @@ pub fn create_router(
                         tracing::info_span!(
                             "http.request",
                             method = method,
-                            // Route TEMPLATE (or UNMATCHED), never the raw path / params.
                             http.route = %route,
-                            // Low-cardinality ops correlation key. Always present
-                            // so every request log line carries it regardless of traces on/off.
+                            // Low-cardinality correlation key, present even with traces off.
                             request_id = %request_id,
                         )
                     }),
                 )
                 .layer(cors),
         )
-        // Real-IP config consumed by the `ClientIp` extractor. Applied last so it
-        // is present for every route (health, swagger, static fallback included).
+        // `ClientIp` extractor config; applied last so it covers every route
+        // (health, swagger, static fallback included).
         .layer(Extension(real_ip_config));
 
-    // println!("{router:?}");
     if let Some(dir) = static_dir {
         tracing::info!("Serving static files from: {}", dir);
         let index_html = format!("{}/index.html", dir.trim_end_matches('/'));
@@ -696,8 +658,7 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
     let billing_browser_routes = billing::billing_browser_routes();
     let audit_routes = audit::audit_router();
 
-    // Test routes - `billing_test_routes()` currently returns an empty router;
-    // kept as the wiring point for any future test-only billing routes.
+    // Currently empty; wiring point for any future test-only billing routes.
     let billing_test_routes = billing::billing_test_routes();
 
     let router = Router::new()
@@ -710,26 +671,21 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             "/api/public-config/{realmId}",
             get(super::public_config::get_public_config),
         )
-        // Internal Caddy On-Demand TLS ask authorization endpoint.
-        // Top-level (NOT under /api/realms → no
-        // Bearer middleware). Uses the X-Herald-Ask-Key shared secret checked
-        // in-handler. The public host→realmId resolve endpoint remains
-        // separate: the SPA needs it before a custom-domain visitor has a
-        // session, while this endpoint must never disclose realm identity.
+        // Internal ask endpoint: top-level (no Bearer middleware), X-Herald-Ask-Key
+        // checked in-handler; must never disclose realm identity (the public
+        // resolve endpoint stays separate).
         .route(
             "/api/internal/custom-domain/authorize",
             get(realm::custom_domain_config::handle_custom_domain_authorize),
         )
-        // Internal OIDC signing-key rotation (X-Herald-Ask-Key shared secret,
-        // checked in-handler; mirrors the custom-domain ask gate above).
+        // Internal OIDC signing-key rotation: X-Herald-Ask-Key checked
+        // in-handler (mirrors the ask gate above).
         .route(
             "/api/internal/oidc/signing-key/rotate",
             post(oauth::oidc_rotate_signing_key),
         )
-        // Public legal agreement endpoints (no Bearer identity).
-        // Grouped behind a static `public` segment so the parameterized
-        // realm id never competes with the admin nest below (static segments
-        // beat {realmId} in the router matcher).
+        // Public legal reads behind a static `public` segment so the realm id
+        // never competes with the admin nest (static beats {realmId}).
         .route(
             "/api/legal/public/{realmId}/agreements",
             get(legal::list_agreements),
@@ -738,23 +694,20 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             "/api/legal/public/{realmId}/agreements/{agreementType}",
             get(legal::get_agreement),
         )
-        // OAuth routes
         .route(
             "/api/oauth/{realmId}/authorize",
             get(oauth::oauth_authorize),
         )
         .route("/api/oauth/{realmId}/token", post(oauth::oauth_token))
-        // Gated pass-through MCP client registration (RFC 7591 shape,
-        // DEC-mcp-server-007): hands the preset herald-mcp public client to
-        // validated MCP clients; advertises as registration_endpoint in the
-        // AS metadata.
+        // Gated MCP client registration (RFC 7591, DEC-mcp-server-007): hands
+        // the preset herald-mcp public client to validated MCP clients;
+        // advertised as registration_endpoint in the AS metadata.
         .route(
             "/api/oauth/{realmId}/mcp/register",
             post(oauth::mcp_client_registration),
         )
-        // OIDC discovery + JWKS (public; handler applies per-IP rate limiting
-        // and realm existence checks). Static segments, so they win over the
-        // parameterized {provider} routes below in the router's matcher.
+        // OIDC discovery + JWKS: static segments win over the parameterized
+        // {provider} routes; handlers apply per-IP rate limiting.
         .route(
             "/api/oauth/{realmId}/.well-known/openid-configuration",
             get(oauth::oidc_discovery),
@@ -763,10 +716,9 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             "/api/oauth/{realmId}/.well-known/jwks.json",
             get(oauth::oidc_jwks),
         )
-        // OIDC userinfo and the third-party OAuth consent probe + decision
-        // (browser access token via the shared identity middleware; the
-        // consent pair is what the SPA consent route calls to decide between
-        // silent continuation, the consent UI, and the login forward).
+        // Userinfo + third-party consent probe/decision behind the shared
+        // identity middleware; the consent pair drives silent continuation vs
+        // consent UI vs login forward.
         .nest(
             "/api/oauth/{realmId}",
             Router::new()
@@ -784,13 +736,12 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             "/api/oauth/{realmId}/{provider}/login",
             get(oauth::oauth_login),
         )
-        // Apple's web jump uses response_mode=form_post, so the callback must
-        // accept both the redirect query (GET) and the form submission (POST).
+        // Apple's web jump uses response_mode=form_post: accept both the
+        // redirect query (GET) and the form submission (POST).
         .route(
             "/api/oauth/{realmId}/{provider}/callback",
             get(oauth::oauth_callback).post(oauth::oauth_callback_form),
         )
-        // WeChat specific routes
         .route(
             "/api/oauth/{realmId}/wechat/login",
             get(oauth::wechat_login),
@@ -808,14 +759,12 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             "/api/oauth/{realmId}/google/one-tap",
             post(oauth::google_one_tap),
         )
-        // Apple native (Sign in with Apple) login — no redirect, direct POST.
-        // The iOS app obtains the identityToken via ASAuthorizationAppleIDProvider
-        // and submits it here for server-side verification.
+        // Apple native login: the iOS app submits the
+        // ASAuthorizationAppleIDProvider identityToken for server-side verification.
         .route(
             "/api/oauth/{realmId}/apple/native-login",
             post(oauth::apple_native_login),
         )
-        // Device code authorization
         .route(
             "/api/device/{realmId}/authorize",
             post(oauth::device_authorize),
@@ -844,8 +793,8 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Realm Config routes — realm is session-derived (admin console
-        // token pins it), no {realmId} path parameter.
+        // Realm Config: realm is session-derived (token pins it); no {realmId}
+        // path parameter.
         .nest(
             "/api/configs",
             Router::new()
@@ -871,7 +820,6 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Auth routes
         .nest("/api/auth/{realmId}", auth_routes)
         .nest("/api/auth", herald_api_auth::browser_token_router())
         .nest(
@@ -879,9 +827,8 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             herald_api_auth::token_router()
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Permission routes: /check endpoint (authenticated self-introspection;
-        // the handler additionally requires the probed token to belong to the
-        // caller) + others (WITH middleware)
+        // /check: authenticated self-introspection; the handler additionally
+        // requires the probed token to belong to the caller.
         .route(
             "/api/permission/check",
             axum::routing::post(crate::application::http::admin::permission::check_permission)
@@ -905,28 +852,23 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Webhook subscription management (tag = "webhooks") — realm is
-        // session-derived (admin console token pins it); per-handler
-        // permission checks use webhooks.view / webhooks.manage.
+        // Realm is session-derived; per-handler checks use
+        // webhooks.view / webhooks.manage.
         .nest(
             "/api/webhooks",
             webhooks::router()
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // User-attribute definition management (tag = "user-attributes") —
-        // same session-derived realm; per-handler permission checks use
-        // settings.view / settings.manage. Value faces live under
-        // /api/users and /api/user/profile (their own routers).
+        // Realm is session-derived; per-handler checks use settings.view/manage.
+        // Value faces live under /api/users and /api/user/profile.
         .nest(
             "/api/user-attributes",
             herald_api_admin::user_attributes::router()
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // External MCP resource whitelist management (tag = "mcp-resources")
-        // — same session-derived realm; per-handler permission checks use
-        // settings.view / settings.manage.
+        // Realm is session-derived; per-handler checks use settings.view/manage.
         .nest(
             "/api/mcp-resources",
             herald_api_admin::mcp_resources::router()
@@ -934,10 +876,8 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
         .nest("/api/roles", admin_routes)
-        // Personal center routes (tag = "user") - no realmId in prefix.
-        // Includes the self-service consent endpoints: the realm is pinned by
-        // the bearer token and the same identity layer covers them, so they
-        // live with the other personal-center actions.
+        // Personal center (no realmId prefix; realm pinned by the bearer
+        // token), including the self-service consent endpoints.
         .nest(
             "/api/user",
             user::router()
@@ -951,8 +891,7 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .route("/consent", post(legal::record_consent))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Admin user management (tag = "users") — realm is session-derived
-        // (admin console token pins it), no {realmId} path parameter.
+        // Realm is session-derived; no {realmId} path parameter.
         .nest(
             "/api/users",
             admin::admin_users::router()
@@ -965,13 +904,9 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Admin legal agreement management (WITH first-party bearer identity).
-        // Safe under the static `/api/legal/admin` segment because public
-        // reads live behind their own `/api/legal/public/` segment, so the
-        // parameterized route does not compete with this nest. The realm is
-        // session-derived (admin console token pins it).
-        // Permission enforcement (settings.view / settings.manage) happens
-        // inside each handler via `require_permission`.
+        // Admin legal management behind the static `/api/legal/admin` segment
+        // (public reads have their own static segment); permission enforced
+        // in-handler via `require_permission`.
         .nest(
             "/api/legal/admin",
             Router::new()
@@ -988,9 +923,7 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                     "/agreements/{agreementType}/custom",
                     axum::routing::delete(legal::admin_revert_to_default),
                 )
-                // Draft lifecycle: save/get/discard a staged draft, and publish
-                // from it. The admin UI publishes only through this path (no
-                // "publish without a draft" entry in the UI).
+                // Draft lifecycle; the admin UI publishes only via /publish.
                 .route(
                     "/agreements/{agreementType}/draft",
                     get(legal::admin_get_draft)
@@ -1033,12 +966,8 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
-        // Points admin endpoints - the flexible auth layer authenticates
-        // Bearer or API-key credentials, then the same admin-console
-        // credential gate as every other admin router rejects API-key and
-        // CustomUserUi identities: only first-party admin-console Bearer
-        // tokens reach these handlers. Third-party API keys use
-        // /api/ext/points/*. Realm is session-derived.
+        // Flexible auth then the admin-console gate: only first-party Bearer
+        // tokens reach these handlers; third-party keys use /api/ext/points/*.
         .nest(
             "/api/points",
             routes::points_router()
@@ -1048,13 +977,10 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                     crate::application::http::points::auth_middleware::flexible_auth_middleware,
                 )),
         )
-        // External API routes
         .nest("/api/ext", super::ext::create_router((*state).clone()))
-        // MCP discovery documents (RFC 9728 protected-resource metadata and
-        // the RFC 8414 path-style authorization-server metadata for the
-        // path-style issuer /api/oauth/{realmId}). Public with per-IP rate
-        // limiting; static segments win over the parameterized {provider}
-        // routes above.
+        // RFC 9728 / RFC 8414 metadata (path-style issuer
+        // /api/oauth/{realmId}); public with per-IP rate limiting; static
+        // segments win over the {provider} routes above.
         .route(
             "/.well-known/oauth-protected-resource/mcp/{realmId}",
             get(oauth::mcp_protected_resource_metadata),
@@ -1063,12 +989,9 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
             "/.well-known/oauth-authorization-server/api/oauth/{realmId}",
             get(oauth::oauth_authorization_server_metadata),
         )
-        // MCP protocol endpoint. Top-level tenant path by design: a protocol
-        // surface, not a REST resource — no OpenAPI, no admin-console token
-        // gate (auth is the crate's own OAuth resource-server middleware).
-        // Merged (not nested) so the middleware reads the full
-        // /mcp/{realmId} path, and mounted inside create_api_routes so
-        // request-id / metrics / trace / CORS still apply.
+        // MCP protocol endpoint (not a REST resource): no OpenAPI, own OAuth
+        // resource-server middleware; merged so the middleware sees the full
+        // /mcp/{realmId} path and the outer layers still apply.
         .merge(super::mcp::create_mcp_router((*state).clone()));
 
     router.merge(billing_test_routes)
@@ -1102,7 +1025,6 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
     )
 )]
 async fn health_check(State(state): State<Arc<AppState>>) -> Json<HealthCheckResponse> {
-    // Check database connection
     let db_healthy = sqlx::query("SELECT 1").fetch_one(&state.pool).await.is_ok();
 
     let cache_healthy = state.cache.health_check().await.is_ok();
@@ -1113,13 +1035,10 @@ async fn health_check(State(state): State<Arc<AppState>>) -> Json<HealthCheckRes
         "unhealthy"
     };
 
-    // Calculate uptime in seconds
     let uptime = state.startup_time.elapsed().as_secs();
 
-    // Get version from env var (set by Cargo during build)
     let version = env!("CARGO_PKG_VERSION");
 
-    // Get current timestamp
     let timestamp = chrono::Utc::now().to_rfc3339();
 
     Json(HealthCheckResponse {

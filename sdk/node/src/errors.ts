@@ -1,7 +1,6 @@
 /**
  * Error type for the Herald Node SDK, mirroring the Rust `herald_sdk::Error`
- * variants (`sdk/rust/src/lib.rs`): every non-2xx or transport failure is
- * thrown as a `HeraldSdkError` carrying a stable machine-readable `code`.
+ * variants: every non-2xx or transport failure throws `HeraldSdkError`.
  */
 
 export type HeraldSdkErrorCode =

@@ -43,16 +43,10 @@ impl GrantPeriodType {
         }
     }
 
-    /// Calculate the next grant time based on base time and periods granted
-    ///
-    /// # Arguments
     /// * `base_time` - The base time (subscription time or registration time)
     /// * `periods_granted` - Number of periods already granted (0 for first grant)
     ///
-    /// # Returns
     /// The next grant time
-    ///
-    /// # Examples
     /// ```
     /// let base = Utc::now();
     /// assert_eq!(GrantPeriodType::Once.next_grant_time(base, 0), base);
@@ -77,13 +71,9 @@ impl GrantPeriodType {
         }
     }
 
-    /// Calculate expiration time based on grant time and validity days
-    ///
-    /// # Arguments
     /// * `grant_time` - The time when points are granted
     /// * `validity_days` - Number of days the points are valid (0 = permanent)
     ///
-    /// # Returns
     /// `Ok(None)` if permanent, `Ok(Some(expiration_time))` otherwise;
     /// `Err` when the arithmetic overflows chrono's date range (rule write
     /// paths bound `validity_days`, but persisted pre-bound rows must fail
@@ -99,7 +89,6 @@ impl GrantPeriodType {
         checked_expiration(grant_time, validity_days).map(Some)
     }
 
-    /// Check if this grant type should stop after reaching max periods
     pub fn should_stop(&self, periods_granted: i64, max_periods: Option<i64>) -> bool {
         if matches!(self, GrantPeriodType::Once) {
             return periods_granted >= 1;
@@ -162,24 +151,20 @@ pub struct PointsGrantSchedule {
 }
 
 impl PointsGrantSchedule {
-    /// Check if this schedule is due for granting
     pub fn is_due(&self, now: DateTime<Utc>) -> bool {
         self.active && self.next_grant_time <= now
     }
 
-    /// Check if this schedule should stop (reached max periods)
     pub fn should_stop(&self) -> bool {
         self.grant_period_type
             .should_stop(self.granted_periods, self.max_periods)
     }
 
-    /// Calculate the next grant time after incrementing periods
     pub fn calculate_next_grant_time(&self) -> DateTime<Utc> {
         self.grant_period_type
             .next_grant_time(self.base_time, self.granted_periods.saturating_add(1))
     }
 
-    /// Calculate expiration time for the next grant
     pub fn calculate_next_expiration(&self) -> Result<Option<DateTime<Utc>>, CoreError> {
         let next_grant_time = self.calculate_next_grant_time();
         self.grant_period_type

@@ -1,28 +1,3 @@
-/**
- * SMS-OTP login form.
- *
- * State machine:
- *   phone → Turnstile (per Client App) → send → 6-digit code input with resend
- *   countdown → verify → Bearer session handoff (the Herald SDK applies the
- *   token set; the route is notified via `onSuccess()`).
- *
- * Boundary: mirrors `EmailOtpLoginForm` — the component does NOT call
- * `completeLoginAfterEmailOtp` and does NOT navigate; it notifies the route
- * via `onSuccess()` / `onSecondFactorRequired()`. The route owns token-family
- * binding + navigation.
- *
- * Error matrix:
- *   - 409 `phone_not_registered` (no auto-register, DEC-phone-login-001) →
- *     localized guidance + explicit-register link. No consent branch exists.
- *   - 401 wrong code (verify, retry-able) → error region, code input cleared.
- *   - 429 rate-limited → "try again later" (localized).
- *   - 400 realm disabled / invalid phone / 502 channel failure → error region.
- *
- * Phone input is deliberately loose (DEC-phone-login-004): non-empty only, any
- * writing form is submitted as-is; the server is the format authority and its
- * single uniform `invalid_phone` error surfaces verbatim (anti-probing parity).
- */
-
 import { useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { z } from 'zod'
@@ -47,7 +22,6 @@ const phoneSchema = z.string().min(1, 'Phone number is required')
 
 const CODE_LENGTH = 6
 
-/** Turnstile status shape (from `TurnstileStatusResponse`). */
 interface TurnstileStatus {
   enabled: boolean
   siteKey?: string | null
@@ -55,30 +29,20 @@ interface TurnstileStatus {
 
 export interface SmsOtpLoginFormProps {
   realmId: string
-  /** Client App id resolved by the route (`search.clientId || DEFAULT_CLIENT_ID`). */
   clientId: string
-  /**
-   * Client App-level Turnstile status for the resolved `clientId`. The route
-   * already queries `turnstileStatusQueryOptions(realmId, clientId)` for the
-   * password form; passing it down avoids a duplicate query. When omitted the
-   * form assumes Turnstile is not configured (skipped).
-   */
+  /** Turnstile status for `clientId`; omitted = Turnstile not configured (skipped). */
   turnstileStatus?: TurnstileStatus | null
   /**
-   * Called after a successful verify. The Herald SDK applied the issued
-   * token set itself (`loginWithSmsOtp.verify`); the route owns
-   * `completeLoginAfterEmailOtp` (clientId rebind + hydration) + navigation.
+   * The SDK applied the issued token set itself; the route owns token-family
+   * binding + navigation.
    */
   onSuccess: () => void
   /**
-   * Called when verify answers `requires-second-factor` (user has an enabled
-   * TOTP/passkey — the OTP alone must not complete the login). The route
-   * swaps in the shared second-factor step keyed by the returned temp token.
+   * Verify answered `requires-second-factor`: the OTP alone must not complete
+   * the login; the route swaps in the second-factor step keyed by the temp token.
    */
   onSecondFactorRequired?: (tempToken: string, secondFactors: string[]) => void
-  /** Return to the password form (back button). */
   onBack: () => void
-  /** Realm-context-aware register path, rendered when `phone_not_registered`. */
   registerPath: string
 }
 
@@ -93,22 +57,15 @@ export function SmsOtpLoginForm({
 }: SmsOtpLoginFormProps) {
   const [code, setCode] = useState('')
   const [codeSent, setCodeSent] = useState(false)
-  // Backend-derived masked number shown on the code step (`138****8000`); the
-  // frontend never computes or stores the raw number.
+  // Backend-derived masked number; the frontend never computes or stores the raw number.
   const [maskedPhone, setMaskedPhone] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Conflict from a send 409. Drives the not-registered view.
   const [conflict, setConflict] = useState<SmsOtpSendConflict | null>(null)
   const [turnstileToken, setTurnstileToken] = useState<string>('')
-  // Send attempt counter. Turnstile tokens are single-use and the widget has
-  // no reset channel, so the widgets key on this counter: every attempt that
-  // consumes a token — successful send, failed send, failed verify (the
-  // backend siteverifies before any business check) — remounts a fresh widget
-  // that can issue a new token for the next request.
+  // Turnstile tokens are single-use with no widget reset channel: every attempt
+  // that consumes a token bumps this counter to remount a fresh widget.
   const [sendAttempt, setSendAttempt] = useState(0)
 
-  // Resend countdown (seconds remaining), seeded from `expiresInSeconds` of the
-  // last successful send. `null` while no countdown is active.
   const { countdown, startCountdown, clearCountdown } = useCountdown()
 
   const turnstileEnabled = !!turnstileStatus?.enabled
@@ -126,32 +83,24 @@ export function SmsOtpLoginForm({
     onSuccess: (result) => {
       if (result.conflict) {
         setConflict(result.conflict)
-        // Drop any stale countdown when branching into the conflict UI, and
-        // the consumed token with it (the conflict view unmounts the widget;
-        // returning to the phone step remounts a fresh one).
+        // Branching into the conflict UI: drop the countdown and consumed token.
         clearCountdown()
         setTurnstileToken('')
         return
       }
-      // Real send succeeded: advance to the code step + seed the countdown.
       setConflict(null)
       setCodeSent(true)
       setCode('')
       setError(null)
       setMaskedPhone(result.data?.maskedPhone ?? null)
-      // The send consumed this step's Turnstile token (single-use); the code
-      // step renders its own widget (keyed by the new attempt) for a fresh
-      // verify token.
       setTurnstileToken('')
       setSendAttempt((n) => n + 1)
       startCountdown(result.data?.expiresInSeconds ?? 0)
     },
     onError: (err) => {
-      // 502 is a channel/upstream failure with a bespoke localized fallback
-      // (explicit failure, never a fake success); every other
-      // error surfaces the authoritative backend message verbatim. The failed
-      // request still consumed this step's Turnstile token (siteverify runs
-      // before any business check): drop it and remount a fresh widget.
+      // 502 (channel/upstream failure) gets a bespoke message; all other errors
+      // surface the backend message verbatim. The failed request still consumed
+      // this step's Turnstile token (siteverify runs before any business check).
       const status = resolveApiError(err).status
       setError(status === 502 ? m['auth.phone_otp.send_failed']() : getErrorMessage(err))
       setTurnstileToken('')
@@ -170,25 +119,17 @@ export function SmsOtpLoginForm({
       onSecondFactorRequired?.(tempToken, secondFactors)
     },
     onConflict: (result) => {
-      // Same 409 control-flow outcome as send (account anonymized between
-      // send and verify): drop the countdown and consumed token, branch into
-      // the not-registered guidance view.
       clearCountdown()
       setTurnstileToken('')
       setConflict(result)
     },
     onError: (err) => {
       const status = resolveApiError(err).status
-      // 429 is the only status with a bespoke message; every other failure
-      // (401 wrong-code/expired/exhausted/disabled, 400, etc.) surfaces the
-      // authoritative backend message verbatim so the user can tell retry-able
-      // wrong-code from "must resend" exhaustion.
+      // 429 is the only bespoke status; other failures surface the backend
+      // message verbatim (distinguishes retry-able wrong-code from exhaustion).
       setError(status === 429 ? m['auth.phone_otp.rate_limited']() : getErrorMessage(err))
-      // Clear the code so the user re-enters after an error (one-time-consumed
-      // semantics on the backend mean the previous code is dead regardless),
-      // and remount a fresh Turnstile widget: verify consumed this attempt's
-      // token (siteverify runs before the code check), so a retry with the
-      // old token would be rejected before the code is even read.
+      // Backend consumes codes one-time and verifies the token before reading
+      // the code: clear both so a retry re-enters the code and gets a fresh token.
       setCode('')
       setTurnstileToken('')
       setSendAttempt((n) => n + 1)
@@ -238,9 +179,7 @@ export function SmsOtpLoginForm({
           className="w-full"
           data-testid="phone-otp-back-after-conflict-button"
           onClick={() => {
-            // Full reset to the phone step: the button promises "different
-            // phone", so landing back on the old number's code step (codeSent
-            // still true) would loop the user into failing verifies.
+            // Full reset to the phone step — landing on the old number's code step would loop failing verifies.
             setConflict(null)
             setError(null)
             setCodeSent(false)
@@ -287,9 +226,7 @@ export function SmsOtpLoginForm({
           </div>
         )}
 
-        {/* Turnstile runs on verify too: a fresh widget here issues the second
-        single-use token, mirroring the phone step. Keyed by the send attempt
-        so a resend remounts it — a solved widget never issues another token. */}
+        {/* Fresh widget per attempt: a solved widget never issues another single-use token. */}
         {turnstileEnabled && turnstileSiteKey && (
           <TurnstileWidget
             key={sendAttempt}
@@ -351,8 +288,7 @@ export function SmsOtpLoginForm({
             setCode('')
             setError(null)
             setMaskedPhone(null)
-            // Drop the code-step token: the phone step renders its own widget
-            // and a stale token must never ride the next send.
+            // A stale token must never ride the next send.
             setTurnstileToken('')
             clearCountdown()
           }}

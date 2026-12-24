@@ -43,15 +43,13 @@ export function CreateUserDialog({
 }: CreateUserDialogProps) {
   const storeRealmId = useRealmId()
   const realmId = realmIdProp ?? storeRealmId
-  // Fetch roles to get the correct role UUIDs
   const { data: rolesData } = useQuery({
     ...adminRolesQueryOptions(realmId),
     enabled: open,
     select: (data) => data ?? [],
   })
 
-  // Find the default user role
-  // Use configurable role name to avoid hardcoding
+  // Default role resolved by configurable name (VITE_DEFAULT_ROLE_TYPE), not a hardcoded id.
   const DEFAULT_ROLE_TYPE = import.meta.env.VITE_DEFAULT_ROLE_TYPE || 'user'
   const userRole = rolesData?.find((r) => r.name.toLowerCase() === DEFAULT_ROLE_TYPE.toLowerCase())
   const userRoleId = userRole?.id
@@ -59,7 +57,7 @@ export function CreateUserDialog({
   const { isSubmitting, mutate } = useFormMutation({
     mutationFn: (data: CreateUserFormData) =>
       createUser2({
-        body: data, // Direct pass - no manual mapping needed
+        body: data,
       }),
     getSuccessMessage: (response) => {
       const user = response.data

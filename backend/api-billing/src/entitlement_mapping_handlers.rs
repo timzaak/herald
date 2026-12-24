@@ -39,12 +39,8 @@ use herald_core::domain::points::{
 };
 use herald_core::domain::user::{UserAdminError, require_role_grant_hierarchy};
 
-/// Gate writes that touch `granted_role_ids` on `roles.manage`.
-///
-/// Mirrors `require_points_manage_permission` for the role-grant dimension:
-/// payment fulfillment inserts these roles as System Actor, so configuring
-/// `granted_role_ids` is role-assignment-equivalent and must obey the same
-/// authorization boundary as admin role assignment (permissions.md §4.1).
+/// `granted_role_ids` writes are role-assignment-equivalent (fulfillment
+/// inserts roles as System Actor) → same boundary as admin role assignment (§4.1).
 async fn require_roles_manage_permission(
     state: &AppState,
     identity: &Identity,
@@ -59,15 +55,9 @@ async fn require_roles_manage_permission(
     Ok(admin)
 }
 
-/// Enforce the grantor self-hold anti-escalation invariant on every role ID
-/// configured in `granted_role_ids` (permissions.md §4.1 rules 2/3).
-///
-/// Delegates to the domain user-admin service's `require_role_grant_hierarchy`
-/// — the same guard admin role assignment uses — so the invariant stays
-/// single-sourced. `AdminIdentity::require_in_realm` guarantees a user
-/// principal, matching the domain check's principal semantics. Must be called
-/// after `validate_granted_role_ids` so unknown/cross-realm IDs still surface
-/// 400 `role_not_in_realm`.
+/// Grantor self-hold on every configured role id (§4.1 rules 2/3), delegated
+/// to the domain `require_role_grant_hierarchy` (single-sourced). Call after
+/// `validate_granted_role_ids` so unknown/cross-realm ids still 400.
 async fn require_granted_roles_self_hold(
     state: &AppState,
     admin: &AdminIdentity,
@@ -352,11 +342,7 @@ fn mapping_to_response(
     }
 }
 
-/// Leniently deserialize the stored `provider_product_info` JSONB into the
-/// typed [`ProviderProductInfo`]. Returns `None` (and logs) if the stored
-/// value does not match the shape — e.g. a legacy row whose metadata predates
-/// the string→string sync coercion — so a malformed row degrades to "no
-/// provider info" instead of failing the whole response.
+/// Lenient JSONB deserialize: a malformed/legacy row degrades to None, not a failed response.
 fn to_provider_product_info(v: Option<serde_json::Value>) -> Option<ProviderProductInfo> {
     let v = v?;
     match serde_json::from_value::<ProviderProductInfo>(v) {
@@ -536,17 +522,14 @@ pub async fn create_entitlement_mapping(
         "Create entitlement mapping for realm {}", realm_id
     );
 
-    // 1. billing.manage (realm boundary + business permission).
     require_billing_permission(&state, &identity, &realm_id, "manage").await?;
 
-    // 2. points.manage if the request carries distribution rules (the credit
-    // config dimension). An empty / absent rule set is a valid "no points
-    // grant" mapping and does not require points.manage.
+    // points.manage only when the request carries distribution rules (an empty
+    // rule set is a valid "no points grant" mapping).
     if !request.point_rules.is_empty() {
         require_points_manage_permission(&state, &identity, &realm_id).await?;
     }
 
-    // 3. roles.manage if the request configures role grants.
     let role_grant_admin = if !request.granted_role_ids.is_empty() {
         Some(require_roles_manage_permission(&state, &identity, &realm_id).await?)
     } else {
@@ -571,7 +554,7 @@ pub async fn create_entitlement_mapping(
 
     let billing_type = request.billing_type;
 
-    // 4. Materialize the rule upsert set (validates trigger/policy shape).
+    // Materialize the rule upsert set (validates trigger/policy shape).
     let point_rules = request
         .point_rules
         .into_iter()
@@ -725,11 +708,9 @@ pub async fn update_entitlement_mapping(
         return Err(ApiError::not_found("Mapping not found"));
     }
 
-    // billing_type is immutable on PATCH, so the NonRenewing invariant must
-    // hold for the *resolved* duration of an existing non_renewing mapping:
-    // Some(>=1). For other billing types the field is forced to None
-    // (meaningless outside non_renewing). 3-state: None = leave unchanged,
-    // Some(None) = clear, Some(Some(n)) = set.
+    // billing_type is immutable on PATCH: non_renewing mappings must keep a
+    // resolved duration_days Some(>=1); other types force None. 3-state:
+    // None = unchanged, Some(None) = clear, Some(Some(n)) = set.
     let is_non_renewing = matches!(
         existing.billing_type,
         Some(herald_core::domain::billing::entities::BillingType::NonRenewing)
@@ -771,10 +752,8 @@ pub async fn update_entitlement_mapping(
         }
     }
 
-    // Manual price (WeChat only): PATCH carries price/currency independently
-    // (3-state — absent means leave unchanged), so merge into the stored
-    // `provider_product_info` instead of replacing it. Every other provider
-    // rejects the fields: its price truth is the provider catalog.
+    // WeChat-only manual price: 3-state merge into provider_product_info;
+    // other providers reject the fields (price truth is the provider catalog).
     let provider_product_info = if request.price.is_some() || request.currency.is_some() {
         if existing.payment_provider != "wechat" {
             return Err(ApiError::bad_request(
@@ -829,7 +808,6 @@ pub async fn update_entitlement_mapping(
     };
 
     let updated = if let Some(rules) = point_rules {
-        // Atomic upsert of mapping base fields + rule set in one transaction.
         state
             .billing_repository
             .upsert_mapping_with_rules(&realm_id, updated_mapping, rules)
@@ -1068,9 +1046,8 @@ pub async fn batch_update_entitlement_mappings(
         None
     };
 
-    // Re-check the provider billing_type whitelist here, or the bulk UPDATE
-    // bypasses `validate_provider_billing_type` (WeChat → recurring has no
-    // renewal event source).
+    // Re-check the billing_type whitelist: the bulk UPDATE would otherwise
+    // bypass validate_provider_billing_type.
     for u in &request.updates {
         if let Some(billing_type) = u.billing_type {
             validate_provider_billing_type(&request.payment_provider, &billing_type).map_err(
@@ -1084,11 +1061,9 @@ pub async fn batch_update_entitlement_mappings(
         }
     }
 
-    // Rows that carry point_rules without an explicit billing_type resolve
-    // their effective type against the stored mapping. Every updated mapping
-    // belongs to the same (realm, provider, product) group, so load that group
-    // once instead of one round trip per row; the repository's batch update
-    // re-reads and locks these same rows under FOR UPDATE moments later.
+    // Rows without explicit billing_type resolve against the stored mapping;
+    // one group load instead of per-row round trips (the repo re-locks under
+    // FOR UPDATE moments later).
     let mut mappings_by_id: std::collections::HashMap<Uuid, EntitlementMapping> =
         std::collections::HashMap::new();
     if request
@@ -1160,12 +1135,8 @@ pub async fn batch_update_entitlement_mappings(
         updates,
     };
 
-    // any row carrying a non-empty `granted_role_ids` must reference roles that
-    // all belong to this realm. Collect the union of provided role IDs across
-    // rows (non-empty only) and validate once. Done in the handler (which has
-    // `AppState`) so the infra layer stays free of a new role-read dependency.
-    // `None`/empty rows are excluded — `None` ⟺ leave unchanged, `Some([])` ⟺
-    // clear (no role to validate).
+    // Validate the union of provided role ids once (realm-owned); None/empty
+    // rows excluded (None = unchanged, Some([]) = clear).
     let all_role_ids: Vec<Uuid> = input
         .updates
         .iter()
@@ -1218,11 +1189,7 @@ pub async fn batch_update_entitlement_mappings(
     ))
 }
 
-/// Translate [`BatchMappingError`] into the HTTP error contract.
-///
-/// - `MappingNotInGroup` → 400 (field-level).
-/// - `ActiveSubscriptionLock` → 409 with `{ code, activeSubscriptions }`.
-/// - `Other(CoreError)` → preserves the wrapped status (404 / 500 / …).
+/// BatchMappingError → HTTP: not-in-group 400; subscription-lock 409; other passthrough.
 fn map_batch_error(err: BatchMappingError) -> ApiError {
     match err {
         BatchMappingError::MappingNotInGroup {

@@ -5,9 +5,6 @@ use herald_core::domain::billing::invoice_service::{InvoiceService, OverdueMarkR
 
 const DEFAULT_BATCH_SIZE: i64 = 500;
 
-/// Background job that scans for overdue invoices and marks them.
-///
-/// Delegates to `InvoiceService::mark_overdue_by_system`.
 pub struct InvoiceOverdueJob<R> {
     service: InvoiceService<Arc<R>>,
     batch_size: i64,

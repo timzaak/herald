@@ -1,21 +1,7 @@
-//! App Store Server API client (design §5.1).
-//!
-//! Thin wrapper around
-//! [`app_store_server_library::api_client::api::app_store_server_api::AppStoreServerApiClient`]
-//! that:
-//!
-//! 1. Plugs in Herald's own `reqwest::Client` (rustls, shared connection pool)
-//!    via a custom [`Transport`] impl — the upstream ships a
-//!    `ReqwestHttpTransport::new()` that constructs a bare `Client::new()` and
-//!    cannot be told to reuse a connection pool.
-//! 2. Surfaces the three compensation/reconciliation endpoints the IAP
-//!    reconciliation job needs (`get_all_subscription_status`,
-//!    `get_transaction_history`, `get_notification_history`) and maps the
-//!    upstream's verbose error type into [`IapError`].
-//!
-//! The signing key passed in is the raw bytes of the App Store Connect `.p8`
-//! private key (PEM or DER — the upstream `EncodingKey::from_ec_pem` requires
-//! PEM, so callers should provide PEM; see BE-D03 for the credential loader).
+//! Thin wrapper around the upstream `AppStoreServerApiClient`: plugs in a
+//! Herald-owned `reqwest::Client` (the upstream transport cannot share a
+//! connection pool) and maps the upstream error type into [`IapError`].
+//! `signing_key` must be PEM bytes (`EncodingKey::from_ec_pem` requirement).
 
 use crate::apple::models::{
     Environment, HistoryResponse, NotificationHistoryRequest, NotificationHistoryResponse, Status,
@@ -29,19 +15,9 @@ use app_store_server_library::api_client::error::ConfigurationError;
 use app_store_server_library::api_client::transport::{Transport, TransportError};
 use std::sync::Arc;
 
-/// Herald-owned [`Transport`] over a shared `reqwest::Client`.
-///
-/// Mirrors the upstream `ReqwestHttpTransport` but lets the caller supply the
-/// `reqwest::Client` (rustls, tuned timeouts, shared pool). `Clone` is cheap
-/// because `reqwest::Client` is `Arc`-backed internally.
-///
-/// `base_url_override` is an optional scheme+host+port substitution applied at
-/// the transport boundary. The upstream `ApiClient` builds each request URL as
-/// `format!("{}{}", environment.base_url(), path)` and gives no way to override
-/// that base, so to drive the App Store Server API against a wiremock we
-/// intercept the URI in `send()` and swap the scheme+authority for the override
-/// while preserving the path + query. Mirrors the Stripe/Creem `base_url`
-/// realm-config injection pattern; production leaves it `None`.
+/// [`Transport`] over a caller-supplied shared `reqwest::Client`. `base_url_override`
+/// swaps scheme+authority of outgoing URIs in `send()` (path + query preserved) —
+/// the upstream `ApiClient` has no base-URL hook; test/staging affordance, `None` in production.
 #[derive(Clone)]
 pub struct HeraldReqwestTransport {
     client: reqwest::Client,
@@ -56,9 +32,7 @@ impl HeraldReqwestTransport {
         }
     }
 
-    /// Build a transport that rewrites every outgoing request's
-    /// scheme+authority to `base_url` (path + query preserved). Used to point
-    /// the App Store Server API at a wiremock in tests / staged environments.
+    /// Rewrites every outgoing request's scheme+authority to `base_url` (test/staging only).
     pub fn with_base_url_override(client: reqwest::Client, base_url: String) -> Self {
         Self {
             client,
@@ -74,10 +48,6 @@ impl Transport for HeraldReqwestTransport {
     ) -> Result<http::Response<Vec<u8>>, TransportError> {
         let (parts, body_bytes) = req.into_parts();
 
-        // Apply the optional base-URL override: parse the upstream-built URI,
-        // strip it down to path+query, and re-prefix the override scheme+host.
-        // On any parse failure we fall back to the original URI (the override
-        // is a test affordance, never a production-critical rewrite).
         let final_uri = match (&self.base_url_override, parts.uri.query()) {
             (Some(base), _) => rewrite_uri_with_base(base, &parts.uri),
             (None, _) => parts.uri.to_string(),
@@ -107,9 +77,6 @@ impl Transport for HeraldReqwestTransport {
     }
 }
 
-/// Build a new URL string by taking the path + query from `original` and
-/// prefixing the scheme+authority from `base`. Used by the transport's
-/// base-URL override.
 fn rewrite_uri_with_base(base: &str, original: &http::Uri) -> String {
     let trimmed_base = base.trim_end_matches('/');
     let path_and_query = original
@@ -131,27 +98,16 @@ fn map_reqwest_error(err: reqwest::Error) -> TransportError {
     }
 }
 
-/// App Store Server API client.
-///
-/// Construct once per realm. The underlying `ApiClient` is not `Clone`, so the
-/// wrapper holds it behind an `Arc`; each call mints a fresh ES256 JWT and the
-/// HTTP transport reuses a shared `reqwest::Client`.
+/// Construct once per realm; the underlying `ApiClient` is not `Clone`, hence
+/// the `Arc`. Each call mints a fresh ES256 JWT.
 #[derive(Clone)]
 pub struct AppleServerApiClient {
     inner: Arc<AppStoreServerApiClient<HeraldReqwestTransport>>,
 }
 
 impl AppleServerApiClient {
-    /// Build a client.
-    ///
-    /// # Arguments
-    /// * `signing_key` - App Store Connect `.p8` private key as **PEM** bytes.
-    /// * `key_id` - App Store Connect Key ID.
-    /// * `issuer_id` - App Store Connect Issuer ID.
-    /// * `bundle_id` - App Bundle ID.
-    /// * `environment` - `Sandbox` or `Production` (Xcode is rejected by the
-    ///   upstream; `LocalTesting` is test-only).
-    /// * `http` - Shared `reqwest::Client` (rustls).
+    /// `signing_key` must be **PEM** bytes. `environment`: `Sandbox` or
+    /// `Production` (Xcode is rejected by the upstream; `LocalTesting` is test-only).
     pub fn new(
         signing_key: Vec<u8>,
         key_id: String,
@@ -170,13 +126,9 @@ impl AppleServerApiClient {
         )
     }
 
-    /// Build a client whose outgoing requests are rewritten to the supplied
-    /// `base_url` (scheme+host+port; path + query preserved) at the transport
-    /// boundary. Used to point the App Store Server API at a wiremock in tests
-    /// / staged environments (mirrors the Stripe/Creem `base_url` realm-config
-    /// injection pattern). The `environment` is still required because the
-    /// upstream constructor derives its own internal `base_url` from it before
-    /// our transport overrides it.
+    /// Rewrites outgoing requests to `base_url` (test/staging wiremock). The
+    /// `environment` is still required because the upstream derives its own
+    /// internal base URL from it before the transport overrides it.
     pub fn with_base_url(
         signing_key: Vec<u8>,
         key_id: String,
@@ -196,9 +148,6 @@ impl AppleServerApiClient {
         )
     }
 
-    /// Build a client from a fully-formed transport — the shared body of
-    /// [`new`](Self::new) and [`with_base_url`](Self::with_base_url), which
-    /// differ only in the transport they construct.
     fn with_transport(
         signing_key: Vec<u8>,
         key_id: &str,
@@ -221,10 +170,7 @@ impl AppleServerApiClient {
         })
     }
 
-    /// Get the status of all auto-renewable subscriptions for a customer.
-    ///
-    /// Maps to Apple's `GET /inApps/v1/subscriptions/{transactionId}`. The
-    /// `status` filter is optional; pass `None` for all statuses.
+    /// Maps to Apple's `GET /inApps/v1/subscriptions/{transactionId}`; pass `None` for all statuses.
     pub async fn get_all_subscription_status(
         &self,
         transaction_id: &str,
@@ -236,11 +182,8 @@ impl AppleServerApiClient {
             .map_err(map_api_error)
     }
 
-    /// Get a paginated slice of a customer's transaction history.
-    ///
-    /// Maps to Apple's `GET /inApps/v2/history/{transactionId}`. Pagination is
-    /// external: the caller reads `revision` / `hasMore` from the returned
-    /// [`HistoryResponse`] and re-invokes with the next `revision` token.
+    /// Maps to Apple's `GET /inApps/v2/history/{transactionId}`; pagination is
+    /// external via the returned `revision` / `hasMore` tokens.
     pub async fn get_transaction_history(
         &self,
         transaction_id: &str,
@@ -258,12 +201,8 @@ impl AppleServerApiClient {
             .map_err(map_api_error)
     }
 
-    /// Get App Store Server Notification history (compensation polling).
-    ///
-    /// Maps to Apple's `POST /inApps/v1/notifications/history`. Pagination is
-    /// external via the `paginationToken` parameter (empty string on first
-    /// call); the caller reads `hasMore` / `paginationToken` from the
-    /// returned [`NotificationHistoryResponse`].
+    /// Maps to Apple's `POST /inApps/v1/notifications/history`; pagination is
+    /// external via `paginationToken` (empty string on first call).
     pub async fn get_notification_history(
         &self,
         pagination_token: &str,
@@ -280,12 +219,8 @@ fn map_config_error(err: ConfigurationError) -> IapError {
     IapError::ServiceAccountAuth(format!("apple server api misconfigured: {err}"))
 }
 
-/// Flatten the upstream `ApiError` (HTTP status + Apple error code + message)
-/// into [`IapError::GoogleApi`]-style surfaces. Apple API failures share the
-/// 422 mapping semantics with Google (`verification_failed`), so they reuse
-/// the generic API-error variant shape — the variant is named `AppleVerification`
-/// upstream-of-here but the api layer maps both `AppleVerification` and
-/// `GoogleApi` to 422, so a single string-bearing mapping is sufficient.
+/// Apple API failures share Google's 422 `verification_failed` mapping, so they
+/// reuse the same string-bearing variant.
 fn map_api_error(err: ApiError) -> IapError {
     IapError::AppleVerification(format!(
         "status={} code={:?} msg={}",

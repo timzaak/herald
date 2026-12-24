@@ -1,8 +1,3 @@
-/**
- * 认证辅助函数
- *
- * 为 E2E 演示测试提供登录、登出等认证相关功能
- */
 
 import { Page, expect, request, type APIRequestContext, type Response } from '@playwright/test'
 import { SELECTORS } from '../selectors'
@@ -12,32 +7,14 @@ import type { UnifiedLogger } from 'playwright-unified-logger'
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000'
 
-// ============================================================================
-// Constants
-// ============================================================================
 
-/**
- * 默认演示管理员账号
- *
- * admin realm 的管理员账户
- */
 export const DEMO_ADMIN = {
   email: 'admin@cas.com',
   password: 'password',
   realmId: 'admin',
 }
 
-/**
- * Realm 管理员账户映射
- *
- * `realm-001` entry added by DE-D06 (sanctioned fix per DE-D02 loud note): the
- * credit-bucket admin/balance/purchase demos target realm-001, whose admin is
- * `admin@realm-001.com` (seeded by `scripts/lib/demo_seed.py`::
- * `POINTS_REALM_ADMIN_EMAIL`). Without this entry `REALM_ADMINS[realmId]`
- * returned `undefined` and `loginAsAdmin` fell back to `DEMO_ADMIN`
- * (`admin@cas.com`), which is not a member of realm-001 → login API returned
- * 401 and every credit-bucket admin demo failed at the Given step.
- */
+// Missing entries fall back to DEMO_ADMIN (admin@cas.com), which fails for other realms — add each demo realm here.
 export const REALM_ADMINS: Record<string, { email: string; password: string }> = {
   admin: { email: 'admin@cas.com', password: 'password' },
   realm1: { email: 'realm1-admin@test.com', password: 'password' },
@@ -45,9 +22,6 @@ export const REALM_ADMINS: Record<string, { email: string; password: string }> =
   'realm-001': { email: 'admin@realm-001.com', password: 'password' },
 }
 
-/**
- * 演示用户账号
- */
 export const DEMO_USERS = {
   user1: {
     email: 'user1@demo.com',
@@ -73,11 +47,6 @@ export async function createBearerApiContext(accessToken: string): Promise<APIRe
   })
 }
 
-/**
- * Log in as a realm's admin via the login UI and return an APIRequestContext
- * authenticated with the post-login Bearer token (the same token the frontend
- * itself uses for admin API calls such as PUT config/email-otp).
- */
 export async function createAdminApiContext(
   page: Page,
   demoLogger: UnifiedLogger,
@@ -95,9 +64,6 @@ export async function createAdminApiContext(
   return createBearerApiContext(loginPage.getAccessToken())
 }
 
-// ============================================================================
-// Login Functions
-// ============================================================================
 
 function isAdminConsoleUrl(url: string): boolean {
   try {
@@ -107,12 +73,6 @@ function isAdminConsoleUrl(url: string): boolean {
   }
 }
 
-/**
- * 使用指定凭证登录到指定 Realm
- *
- * @param page Playwright Page 对象
- * @param options 登录参数
- */
 export async function loginWithCredentials(
   page: Page,
   options: {
@@ -127,19 +87,15 @@ export async function loginWithCredentials(
 
   console.log(`[Auth] 使用凭证登录到 realm: ${realmId} (email: ${email})`)
 
-  // 清除 session 数据
   await clearSessionData(page)
 
-  // 导航到登录页
   await page.goto(`${BASE_URL}/${realmId}/auth/login`, { waitUntil: 'domcontentloaded' })
 
-  // 检查是否已自动跳转到 dashboard（已有 session）
   if (isAuthenticatedRealmUrl(page.url(), realmId)) {
     console.log(`[Auth] 用户已登录到 realm ${realmId}，跳过登录步骤`)
     return
   }
 
-  // 提交登录表单
   await page.waitForSelector('[data-testid="email-input"]', { timeout: 10000 })
   await page.waitForSelector('[data-testid="password-input"]', { timeout: 10000 })
   await page.fill('[data-testid="email-input"]', email)
@@ -147,7 +103,6 @@ export async function loginWithCredentials(
   await page.waitForSelector('[data-testid="login-submit-button"]', { timeout: 5000 })
   await page.click('[data-testid="login-submit-button"]')
 
-  // 等待登录 API 响应
   const loginResponse = await waitForLoginResponse(page)
   if (loginResponse && !loginResponse.ok()) {
     const errorBody = await loginResponse.text().catch(() => 'Unable to read error body')
@@ -157,7 +112,6 @@ export async function loginWithCredentials(
 
   await acceptLoginReconsentIfPresent(page, realmId)
 
-  // 验证导航
   if (waitNavigation) {
     await verifyPostLoginNavigation(page, { expectedRoute: 'dashboard', realmId })
   }
@@ -170,13 +124,6 @@ export async function loginWithCredentials(
   console.log(`[Auth] 登录成功`)
 }
 
-/**
- * 使用管理员账号登录
- *
- * @param page Playwright Page 对象
- * @param options 可选参数
- * @returns 如果 getToken 为 true，返回 auth token；否则返回 void
- */
 export async function loginAsAdmin(
   page: Page,
   options: {
@@ -195,7 +142,6 @@ export async function loginAsAdmin(
   const credentials = REALM_ADMINS[realmId] || DEMO_ADMIN
   console.log(`[Auth] 使用凭证: ${credentials.email} (realm: ${realmId})`)
 
-  // 检查当前 session 是否需要重新登录
   let shouldRelogin = forceRelogin
 
   if (!shouldRelogin) {
@@ -211,10 +157,7 @@ export async function loginAsAdmin(
     }
   }
 
-  // 检查是否已在目标 realm 的 dashboard (admin console).
-  // Post route-refactor (commit 03eeb456): the admin console moved to the
-  // top-level /manage path (NO realm prefix). Recognize both the new top-level
-  // /manage and the legacy realm-scoped /{realmId}/manage here.
+  // Recognize both top-level /manage and legacy /{realmId}/manage as the admin console.
   const currentUrl = page.url()
   const isOnTargetRealmDashboard = currentUrl.includes(`/${realmId}/manage`)
     || isAdminConsoleUrl(currentUrl)
@@ -224,16 +167,12 @@ export async function loginAsAdmin(
     return
   }
 
-  // 清除 session 后重新登录
   if (shouldRelogin || !isOnTargetRealmDashboard) {
     await clearSessionData(page)
   }
 
-  // 导航到登录页
   await page.goto(`${BASE_URL}/${realmId}/auth/login`, { waitUntil: 'domcontentloaded' })
 
-  // 再次检查是否已自动跳转到一个已认证的落地页。
-  // 重构后已认证用户访问 auth 页会跳转到顶层 /manage 或 /user。
   const postGotoUrl = page.url()
   const postGotoPath = (() => { try { return new URL(postGotoUrl).pathname } catch { return postGotoUrl } })()
   if (postGotoUrl.includes(`/${realmId}/manage`)
@@ -244,7 +183,6 @@ export async function loginAsAdmin(
     return
   }
 
-  // 提交登录表单
   await page.waitForSelector('[data-testid="email-input"]', { timeout: 10000 })
   await page.waitForSelector('[data-testid="password-input"]', { timeout: 10000 })
   await page.fill('[data-testid="email-input"]', credentials.email)
@@ -252,7 +190,6 @@ export async function loginAsAdmin(
   await page.waitForSelector('[data-testid="login-submit-button"]', { timeout: 5000 })
   await page.click('[data-testid="login-submit-button"]')
 
-  // 等待登录 API 响应
   const loginResponse = await waitForLoginResponse(page)
   if (loginResponse && !loginResponse.ok()) {
     const errorBody = await loginResponse.text().catch(() => 'Unable to read error body')
@@ -262,7 +199,6 @@ export async function loginAsAdmin(
 
   await acceptLoginReconsentIfPresent(page, realmId)
 
-  // 检查是否需要 TOTP 验证
   const totpInput = page.getByTestId('totp-verification-code-input')
   const requiresTOTP = await totpInput.isVisible({ timeout: 2000 }).catch(() => false)
 
@@ -276,30 +212,25 @@ export async function loginAsAdmin(
       )
     }
 
-    // 输入 TOTP 验证码
     console.log(`[Auth] 输入 TOTP 验证码`)
     await expect(totpInput).toBeVisible()
     await totpInput.fill(totpCode)
 
-    // TOTP 表单会在输入 6 位数字后自动提交
-    // 等待导航到 dashboard
+    // TOTP 表单输入 6 位数字后自动提交.
     console.log(`[Auth] 等待 TOTP 验证完成`)
   }
 
-  // 验证导航
   if (waitNavigation) {
     await verifyPostLoginNavigation(page, { expectedRoute: 'dashboard', realmId })
   }
 
-  // 管理员必然落在管理控制台：默认立即关闭首登引导欢迎弹窗，
-  // 保证登录后的控制台步骤无遮挡（引导类 demo 用 dismissOnboarding: false 保留）
+  // 管理员必然落在管理控制台：默认关闭首登引导欢迎弹窗保证控制台步骤无遮挡（引导类 demo 用 dismissOnboarding: false 保留）
   if (dismissOnboarding && isAdminConsoleUrl(page.url())) {
     await dismissOnboardingWelcomeDialogIfPresent(page)
   }
 
   console.log(`[Auth] 登录成功`)
 
-  // 如果需要 token，提取并返回
   if (getToken) {
     const token = await extractAuthToken(page)
     if (token) {
@@ -311,15 +242,9 @@ export async function loginAsAdmin(
   }
 }
 
-/**
- * 登出当前用户
- *
- * @param page Playwright Page 对象
- */
 export async function logout(page: Page): Promise<void> {
   console.log('[Auth] 执行登出操作')
 
-  // 尝试通过 UI 点击 logout 按钮
   try {
     const userAvatar = page.locator('[data-testid="user-avatar"]').first()
     if (await userAvatar.isVisible({ timeout: 2000 })) {
@@ -328,7 +253,6 @@ export async function logout(page: Page): Promise<void> {
       const logoutMenuItem = page.locator('[data-testid="logout-menu-item"]').first()
       if (await logoutMenuItem.isVisible({ timeout: 2000 })) {
         await logoutMenuItem.click()
-        // 等待 logout 完成并导航到登录页
         await page.waitForURL('**/login', { timeout: 5000 })
         console.log('[Auth] UI 登出成功')
       }
@@ -336,32 +260,18 @@ export async function logout(page: Page): Promise<void> {
   } catch (error) {
     console.log('[Auth] 登出过程出错，尝试直接清除会话数据')
   } finally {
-    // 作为后备方案，清除所有会话数据
     await clearSessionData(page)
 
-    // 导航到登录页确保干净状态。`domcontentloaded` is a more stable readiness
-    // signal than `networkidle` for the static login page — `networkidle` can
-    // flake-timeout when persistent connections (e.g. TanStack Query
-    // refetch intervals, devtools, websocket heartbeats) keep the network busy
-    // past the goto timeout, which aborted whole test files in beforeEach.
+    // domcontentloaded is a more stable readiness signal than networkidle: persistent connections (query refetch
+        // intervals, websockets) keep the network busy and aborted whole test files in beforeEach.
     await page.goto(`${BASE_URL}/admin/auth/login`, { waitUntil: 'domcontentloaded' })
     console.log('[Auth] 已清除所有会话数据')
   }
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
 
-/**
- * 清除所有会话数据（cookies 和 storage）
- *
- * Exported so admin-setup helpers (e.g. `enableEmailOtpForRealm`) can leave a
- * clean unauthenticated state after they finish — otherwise the next
- * `goto /realm/auth/login` is redirected to `/manage` by the root loader's
- * "authenticated users are sent away from auth pages" guard, and the login
- * card never renders.
- */
+// Exported so admin-setup helpers can leave a clean unauthenticated state: otherwise the next goto to an auth
+// page is bounced to /manage by the root loader and the login card never renders.
 export async function clearSessionData(page: Page): Promise<void> {
   await page.context().clearCookies()
   try {
@@ -374,13 +284,8 @@ export async function clearSessionData(page: Page): Promise<void> {
   }
 }
 
-/**
- * 从页面提取 auth token
- * 尝试从多个可能的来源提取 token
- */
 async function extractAuthToken(page: Page): Promise<string | null> {
   try {
-    // 方法 1: 从 localStorage 获取
     const localToken = await page.evaluate(() => {
       return localStorage.getItem('auth_token') ||
              localStorage.getItem('token') ||
@@ -391,7 +296,6 @@ async function extractAuthToken(page: Page): Promise<string | null> {
       return localToken
     }
 
-    // 方法 2: 从 cookies 获取
     const cookies = await page.context().cookies()
     const authCookie = cookies.find(c =>
       c.name === 'auth_token' ||
@@ -404,7 +308,6 @@ async function extractAuthToken(page: Page): Promise<string | null> {
       return authCookie.value
     }
 
-    // 方法 3: 从 sessionStorage 获取
     const sessionToken = await page.evaluate(() => {
       return sessionStorage.getItem('auth_token') ||
              sessionStorage.getItem('token')
@@ -422,9 +325,6 @@ async function extractAuthToken(page: Page): Promise<string | null> {
   }
 }
 
-/**
- * 等待登录 API 响应
- */
 async function waitForLoginResponse(page: Page): Promise<Response | null> {
   const loginPromise = page
     .waitForResponse(
@@ -459,9 +359,6 @@ async function acceptLoginReconsentIfPresent(page: Page, realmId: string): Promi
   ])
 }
 
-/**
- * 验证登录后导航
- */
 async function verifyPostLoginNavigation(
   page: Page,
   config: { expectedRoute: string; realmId: string; timeout?: number }
@@ -470,16 +367,6 @@ async function verifyPostLoginNavigation(
 
   console.log(`[Auth] Verifying navigation to ${expectedRoute}...`)
 
-  // First, wait for URL to match an authenticated landing page.
-  //
-  // Post route-refactor (commit 03eeb456), the expectedRoute for login flows is
-  // 'dashboard', but realm-scoped `/${realmId}/dashboard` no longer exists.
-  // Admin/regular login now lands on `/${realmId}/manage` or `/${realmId}/user`
-  // (the realm is carried in the URL on the main domain). Match those directly
-  // so this resolves immediately instead of always falling through to the
-  // 10s-timeout recovery branch below. The legacy prefix-less session-scoped
-  // paths (custom domains) and the realm-scoped /${realmId}/${expectedRoute}
-  // glob are kept as secondary patterns for backward-compat.
   try {
     await page.waitForURL(
       (url) => {
@@ -498,7 +385,6 @@ async function verifyPostLoginNavigation(
     const currentUrl = page.url()
     console.log(`[Auth] Current URL after timeout: ${currentUrl}`)
 
-    // Check if we're at least on the correct realm root
     if (currentUrl.includes(`/${realmId}/`) || currentUrl === `/${realmId}`) {
       console.log('[Auth] URL matches realm root, continuing...')
     } else if (currentUrl.includes('/login')) {
@@ -510,12 +396,10 @@ async function verifyPostLoginNavigation(
     const currentUrl = page.url()
     console.log(`[Auth] Current URL: ${currentUrl}`)
 
-    // 登录后可能落在管理端首页，也可能落在普通用户的 profile / points 页面。
     if (!isAuthenticatedRealmUrl(currentUrl, realmId)) {
       throw new Error(`Expected to be on an authenticated realm page, but URL is: ${currentUrl}`)
     }
 
-    // Quick check if page has loaded (with short timeout to avoid blocking)
     try {
       await page.waitForLoadState('domcontentloaded', { timeout: 3000 })
     } catch {
@@ -543,12 +427,8 @@ function isAuthenticatedRealmUrl(currentUrl: string, realmId: string): boolean {
     return true
   }
 
-  // Session-scoped裸路径（无 realm 前缀）也是合法的认证后落地页。
-  // custom-domain 双模式路由（commit e1ec3a98）后，admin 登录落地 /manage、
-  // 普通用户落地 /user/profile —— 这些段是 session-scoped（realm 从 session
-  // 取，不在 URL 里），由 frontend/src/lib/realm-routing.ts `realmPath()` 决定。
-  // 对应的前端路由 frontend/src/routes/manage/ 与 routes/user/ 同样合法。
-  // 见 frontend/src/lib/constants/auth-constants.ts DEFAULT_ADMIN_REDIRECT。
+  // Session-scoped bare paths (/manage, /user) are legal post-login landing pages (custom-domain dual-mode routing).
+    // See frontend/src/lib/realm-routing.ts realmPath() and DEFAULT_ADMIN_REDIRECT.
   const sessionScopedPrefixes = [
     `${normalizedBaseUrl}/manage`,
     `${normalizedBaseUrl}/user`,

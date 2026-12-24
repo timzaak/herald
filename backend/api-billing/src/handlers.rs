@@ -386,9 +386,8 @@ pub async fn cancel_my_subscription(
         ));
     }
 
-    // Dispatch to the provider cancel API. Local DB state is intentionally NOT
-    // mutated here — it is updated by the provider webhook. A provider failure
-    // must surface to the user with the local row unchanged.
+    // Provider cancel API only: local DB state is updated by the provider
+    // webhook, so a provider failure surfaces with the local row unchanged.
     let canceled_at = dispatch_provider_cancel(
         &state,
         &realm_id,
@@ -490,10 +489,8 @@ fn mapping_to_purchase_option(
     point_rules: Vec<crate::types::PointDistributionRuleResponse>,
 ) -> PurchaseOptionView {
     let info = m.provider_product_info.as_ref();
-    // Only the one_time+role combo is the gated one-per-user entitlement
-    // gated, so `grants_role` is `false` for them even if they carry role
-    // grants. `already_owned` is computed per-user in the handler; seeded
-    // `false` here and overwritten for gated options.
+    // Only one_time+role is the gated one-per-user entitlement; already_owned
+    // is computed per-user below (seeded false here).
     let grants_role =
         m.billing_type == Some(BillingType::OneTime) && !m.granted_role_ids.is_empty();
     PurchaseOptionView {
@@ -554,7 +551,7 @@ pub async fn list_purchase_options(
         realm_id
     );
 
-    // Purchase-page read is an authenticated-user action. The user id drives
+    // Authenticated-user action; the user id drives
     require_token_scope(&identity, &context, CredentialScope::PurchaseRead)?;
     let user_id = require_authenticated_user_in_realm_with_token(
         &identity,
@@ -565,9 +562,7 @@ pub async fn list_purchase_options(
     require_bound_client_app(&context, client_app_id)?;
     require_client_app_in_realm(&state, &realm_id, client_app_id).await?;
 
-    // List ALL enabled price-granularity mappings for the realm (recurring +
-    // one_time). Page size is set high to return the full purchasable set in a
-    // single page; the purchase page expects a flat list, not pagination.
+    // All enabled price-level mappings; the purchase page wants a flat list.
     let (mappings, _total) = state
         .billing_repository
         .list_entitlement_mappings(&realm_id, None, Some(true), Some(1), Some(200))
@@ -577,11 +572,8 @@ pub async fn list_purchase_options(
             ApiError::internal("Failed to list purchase options".to_string())
         })?;
 
-    // Build the base views (sets `grants_role` from mapping fields), then for
-    // the gated combo (one_time + non-empty granted_role_ids) compute
-    // `already_owned` for the authenticated user. The options list is per-realm
-    // and typically small, so a per-option ownership query is acceptable (the
-    // role check is a single indexed lookup; the attempt check is indexed too).
+    // For the gated combo (one_time + roles) compute already_owned per option;
+    // the per-realm list is small and the lookups are indexed.
     let mut items: Vec<PurchaseOptionView> = Vec::with_capacity(mappings.len());
     for m in mappings {
         // Capture the gated-combo inputs before `m` is moved into the mapper.

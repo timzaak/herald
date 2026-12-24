@@ -1,19 +1,8 @@
 /**
- * MSW handler factories for the user-sessions management endpoints
- * (`GET/DELETE /api/users/{userId}/sessions[/{familyId}]`).
- *
- * These factories are **NOT** registered in the global default `handlers` export
- * (see `src/test/mocks/handlers.ts`) — that would pollute every other suite with
- * an opinionated sessions response. Instead, each sessions dialog test imports
- * the factories it needs and installs them ad-hoc via `server.use(...)`, which
- * lets every test control the exact response (list contents, error status,
- * captured DELETE target, deferred resolution for pending-state assertions).
- *
- * The API client base URL is set globally to `http://localhost:3000` in
- * `src/test/setup.ts` (`client.setConfig({ baseUrl })`). MSW only intercepts
- * requests whose URL matches the handler URL exactly (scheme+host+path), so
- * every handler here uses the FULL URL — relative paths slip through unhandled.
- * This mirrors the convention in `browser-token.ts` and `credit-buckets.ts`.
+ * MSW handler factories for the user-sessions endpoints; NOT registered
+ * globally — each test installs them ad-hoc via server.use(). Handlers use
+ * FULL URLs: MSW matches scheme+host+path exactly, so relative paths slip
+ * through unhandled (baseUrl is set globally in test/setup.ts).
  */
 
 import { http, HttpResponse } from 'msw'

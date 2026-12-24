@@ -1,24 +1,5 @@
-/**
- * Realm Admin Email Configuration Demo Test
- *
- * User Stories:
- * - US-RA-013: Configure Realm email service (Resend, SMTP, switch provider, persistence)
- * - US-RA-014: Test email UI flow (no actual delivery verification)
- * - US-RA-015: Feature switch gating (requireEmailVerification enabled when email configured)
- *
- * Test Structure:
- * - One test.describe per user story group
- * - One test() inside each describe
- * - Multiple test.step() phases inside each test
- * - afterEach with cleanupTestData
- *
- * Known Limitations:
- * - Test assumes clean initial state (no email config). If the test environment
- *   does not reset realm_config between runs, Phase 1 may fail. This is acceptable
- *   for demo tests running against a seed-reset environment.
- * - US-RA-014 test email flow accepts either success or error outcome (demo env
- *   may not have real SMTP).
- */
+// US-RA-013/014/015 - email config, test-email flow, feature-switch gating.
+// Assumes a clean initial config (seed-reset env); the test email accepts success OR error (no real SMTP).
 
 import { test, expect, cleanupTestData } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
@@ -37,9 +18,7 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
     })
   })
 
-  // ==========================================================================
   // US-RA-013 + US-RA-014: Email Configuration and Test Email Flow
-  // ==========================================================================
 
   test.describe('US-RA-013 + US-RA-014: Configure Realm Email and Test Email', () => {
     test('Email configuration lifecycle: Resend, SMTP, test email, persistence', async ({ page, demoLogger }) => {
@@ -56,10 +35,6 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
       })
 
       await loginAsAdmin(page, { realmId })
-
-      // =====================================================================
-      // Phase 1: Verify initial email status and form visibility
-      // =====================================================================
 
       await test.step('Phase 1: Navigate to Settings Email tab and verify form', async () => {
         await test.step('Navigate to Settings and switch to Email tab', async () => {
@@ -80,9 +55,7 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
         })
       })
 
-      // =====================================================================
       // Phase 2: Configure Resend provider — US-RA-013 scenario 1
-      // =====================================================================
 
       await test.step('Phase 2: Configure Resend provider (US-RA-013 scenario 1)', async () => {
         await settingsPage.configureResend({
@@ -100,9 +73,7 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
         })
       })
 
-      // =====================================================================
       // Phase 3: Switch provider to SMTP — US-RA-013 scenario 2 + 4
-      // =====================================================================
 
       await test.step('Phase 3: Switch to SMTP provider (US-RA-013 scenario 2)', async () => {
         await settingsPage.configureSmtp({
@@ -124,9 +95,7 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
         })
       })
 
-      // =====================================================================
       // Phase 4: Test email UI flow — US-RA-014 (UI-only)
-      // =====================================================================
 
       await test.step('Phase 4: Test email UI flow (US-RA-014)', async () => {
         await settingsPage.sendTestEmail('demo-test-recipient@example.com')
@@ -136,7 +105,6 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
           const successLocator = settingsPage.emailTestSuccess
           const errorLocator = settingsPage.emailTestError
 
-          // Wait for either success or error to appear
           await expect(async () => {
             const successVisible = await successLocator.isVisible().catch(() => false)
             const errorVisible = await errorLocator.isVisible().catch(() => false)
@@ -152,9 +120,7 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
         })
       })
 
-      // =====================================================================
       // Phase 5: Verify configuration persistence — US-RA-013 scenario 4
-      // =====================================================================
 
       await test.step('Phase 5: Verify configuration persistence (US-RA-013 scenario 4)', async () => {
         await page.reload()
@@ -162,19 +128,15 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
         await settingsPage.switchToEmailTab()
 
         await test.step('Verify SMTP fields still populated after reload', async () => {
-          // Verify the from address was persisted
           const fromAddressValue = await settingsPage.emailFromAddressInput.inputValue()
           expect(fromAddressValue).toBe('noreply@example.com')
 
-          // Verify SMTP host was persisted
           const smtpHostValue = await settingsPage.emailSmtpHostInput.inputValue()
           expect(smtpHostValue).toBe('smtp.demo-test.example.com')
 
-          // Verify SMTP port was persisted
           const smtpPortValue = await settingsPage.emailSmtpPortInput.inputValue()
           expect(smtpPortValue).toBe('587')
 
-          // Verify SMTP username was persisted
           const smtpUsernameValue = await settingsPage.emailSmtpUsernameInput.inputValue()
           expect(smtpUsernameValue).toBe('demo-user@example.com')
 
@@ -190,9 +152,7 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
     })
   })
 
-  // ==========================================================================
   // US-RA-015: Email-dependent feature switch gating
-  // ==========================================================================
 
   test.describe('US-RA-015: Feature Switch Gating', () => {
     test('requireEmailVerification switch is enabled when email is configured', async ({ page, demoLogger }) => {
@@ -208,10 +168,6 @@ test.describe('[Realm Admin] Email Configuration Demo', () => {
       })
 
       await loginAsAdmin(page, { realmId })
-
-      // =====================================================================
-      // Phase 1: Verify requireEmailVerification enabled when email configured
-      // =====================================================================
 
       await test.step('Phase 1: Verify email verification switch is enabled (email is configured from previous test)', async () => {
         await test.step('Navigate to Settings Registration tab', async () => {

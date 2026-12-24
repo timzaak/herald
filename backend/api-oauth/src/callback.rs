@@ -1,5 +1,3 @@
-// OAuth callback handler
-
 use axum::{
     Form, Json,
     extract::{Path, Query, State},
@@ -24,11 +22,8 @@ use herald_core::domain::client::{entities::ClientApp, ports::ClientService};
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::user::{User, UserRepository};
 
-/// Provider callback parameters. A successful authorization carries `code` +
-/// `state`; a denial (or provider error) carries `error` (+ optional
-/// `error_description`) with `state` per RFC 6749 §4.1.2.1 — both shapes land
-/// on the same endpoint, so every field except `state` is optional and the
-/// branch decision happens in the handler.
+/// A denial carries `error` (+ optional description) with `state` per RFC 6749 §4.1.2.1; both
+/// shapes land on the same endpoint, so every field except `state` is optional.
 #[derive(Debug, Deserialize, Serialize, ToSchema, Validate)]
 pub struct OAuthCallbackQuery {
     pub code: Option<String>,
@@ -39,10 +34,8 @@ pub struct OAuthCallbackQuery {
     pub state: Option<String>,
 }
 
-/// Friendly response body for a denied/failed provider authorization without
-/// a downstream app to propagate the error to (the first-party direct-login
-/// branch). 200 + JSON mirrors the success shape so the landing surface can
-/// render it like any other result instead of an HTTP error popup.
+/// Friendly denial body for the first-party direct-login branch (no downstream app to propagate
+/// to); 200 + JSON mirrors the success shape so the landing surface renders it like any result.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthCallbackErrorResponse {
@@ -58,10 +51,7 @@ pub struct OAuthCallbackResponse {
     #[serde(flatten)]
     #[schema(required = false)]
     pub tokens: Option<BrowserTokenSet>,
-    // Historical consent-gate payload fields: the OAuth entrances now record
-    // deemed consent server-side before issuance (see
-    // `issue_callback_token_response` / `issue_downstream_authorization`), so
-    // these are never populated and stay absent from every response.
+    // Historical consent-gate fields: entrances now record deemed consent server-side, so these are never populated.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub consent_required: Option<bool>,
@@ -95,11 +85,7 @@ pub struct OAuthCallbackResponse {
     )
 )]
 #[tracing::instrument(
-    // Governance: query carries provider authorization
-    // code + state (CSRF) — both secrets. state holds handles;
-    // headers carries User-Agent/cookies, ip may be PII.
-    // realm_id/provider are low-cardinality but conservatively skipped.
-    // Only http.route is recorded.
+    // Query carries the provider auth code + CSRF state — both secrets; only http.route is recorded.
     skip(state, query, headers, ip),
     fields(http.route = "/api/oauth/{realmId}/{provider}/callback")
 )]
@@ -154,7 +140,6 @@ async fn oauth_callback_inner(
     user_agent: Option<String>,
     client_ip: String,
 ) -> Result<Response, ApiError> {
-    // Validate provider
     let provider_type = provider.to_lowercase();
     if !matches!(
         provider_type.as_str(),
@@ -166,15 +151,12 @@ async fn oauth_callback_inner(
         )));
     }
 
-    // Validate query parameters
     query
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Validation error: {}", e)))?;
 
-    // Provider redirected back with an error (user denied consent, provider
-    // failure, ...). The flow can never complete through this state; consume
-    // the pending transaction(s) and surface a friendly result instead of a
-    // bare deserialization 400 (oauth.md §4.1 异常处理).
+    // The flow can never complete through an error state: consume the pending
+    // transaction(s) and surface a friendly result instead of a bare 400 (oauth.md §4.1).
     if let Some(error) = query.error {
         return provider_error_response(
             &state,
@@ -186,7 +168,6 @@ async fn oauth_callback_inner(
         .await;
     }
 
-    // Success shape: `code` + `state` are both required to exchange.
     let (code, state_token) = match (query.code, query.state) {
         (Some(code), Some(state_token)) => (code, state_token),
         _ => {
@@ -194,7 +175,6 @@ async fn oauth_callback_inner(
         }
     };
 
-    // Handle OAuth callback
     let method = format!("oauth.{provider_type}");
     let callback =
         handle_oauth_callback(&state, realm_id.clone(), provider_type, code, state_token).await?;
@@ -228,9 +208,8 @@ async fn oauth_callback_inner(
     .await
 }
 
-/// Load the OAuth client app and reject anything not enabled. Shared by the
-/// direct-session branch (which additionally requires first-party) and the
-/// downstream consent-gate branch.
+/// Loads the OAuth client app and rejects anything not enabled; shared by the direct-session
+/// branch (which additionally requires first-party) and the downstream consent-gate branch.
 async fn load_enabled_client_app(
     state: &AppState,
     realm_id: &str,
@@ -248,13 +227,9 @@ async fn load_enabled_client_app(
     Ok(client_app)
 }
 
-/// Load the OAuth login user and apply the shared pre-issuance login policy:
-/// the user must exist, belong to `realm_id`, and not be disabled/deleted.
-/// Defense in depth — the identity middleware also rejects disabled accounts
-/// downstream, but tokens/codes should not be issued at all. WaitVerified
-/// users keep access so they can complete email verification, matching the
-/// identity middleware. Every rejection is audited as an `auth.login_failed`
-/// OAuth event before the error surfaces.
+/// Shared pre-issuance login policy: user exists, belongs to the realm, and is not disabled/deleted.
+/// Defense in depth (the identity middleware also rejects downstream), but tokens/codes should not
+/// be issued at all; WaitVerified keeps access for email verification. Every rejection is audited first.
 async fn load_gated_oauth_user(
     state: &AppState,
     realm_id: &str,
@@ -332,12 +307,8 @@ pub async fn issue_callback_token_response(
         client_ip.as_deref(),
     )
     .await?;
-    // Consent gate: the third-party login entrances surface the agreements
-    // BEFORE the provider redirect (login-page consent checkbox), so a
-    // returning callback records deemed consent for the current versions and
-    // continues straight to the full session (legal-consent PRD,
-    // social-entrance rule). Recording is best-effort: on failure the login
-    // still proceeds and the next credential login re-runs the gate.
+    // Deemed consent: entrances surface agreements BEFORE the provider redirect, so a returning
+    // callback records deemed consent and continues straight to the full session; best-effort.
     if let Some(summaries) = evaluate_login_consent_gate(
         state,
         &user,
@@ -387,10 +358,8 @@ pub async fn issue_callback_token_response(
     .into_response())
 }
 
-/// Build the 302 redirect to the downstream app. oauth.md §4.1 pins the
-/// downstream redirect to 302 semantics: a 307 (axum's `Redirect::temporary`)
-/// would preserve the provider callback's method (POST for Apple form_post)
-/// into the downstream redirect_uri.
+/// 302 (not 307) per oauth.md §4.1: a 307 would preserve the provider callback's method
+/// (POST for Apple form_post) into the downstream redirect_uri.
 pub(crate) fn downstream_redirect(redirect_uri: String) -> Response {
     (
         axum::http::StatusCode::FOUND,
@@ -399,14 +368,9 @@ pub(crate) fn downstream_redirect(redirect_uri: String) -> Response {
         .into_response()
 }
 
-/// Provider-error branch shared by every callback entrance (generic provider
-/// callback, WeChat). The provider redirected back with `error` instead of a
-/// `code` — the login can never complete through this state, so the pending
-/// transaction(s) are consumed: with a downstream authorization pending, the
-/// app redirect carries `error` + `state` (standard OAuth error propagation);
-/// without one the user gets a friendly denial body in the success shape so
-/// the landing surface can render it like any other result (oauth.md §4.1
-/// 异常处理).
+/// Shared provider-error branch: pending transaction(s) consumed; with a downstream
+/// authorization pending the app gets an `error`+`state` redirect, otherwise a friendly
+/// denial body in the success shape (oauth.md §4.1).
 pub(crate) async fn provider_error_response(
     state: &AppState,
     realm_id: &str,
@@ -428,20 +392,10 @@ pub(crate) async fn provider_error_response(
     .into_response())
 }
 
-/// Issue a downstream authorization code for the Code+PKCE flow, returning
-/// the full downstream redirect URI (with `code` + `state` query params).
-/// Runs the
-/// login policy shared with [`issue_callback_token_response`] (via
-/// [`load_gated_oauth_user`]) BEFORE the one-time downstream state is
-/// consumed: disabled-account rejection and the login consent gate. The
-/// downstream code path is a login entrance — its `/token` first-party
-/// exchange mints the same full browser family the direct branch would, so
-/// skipping the gate here would let a disabled user reach a complete session
-/// through the social entrances while every credential entrance is gated.
-///
-/// Consent follows the same deemed-consent rule as the direct branch: gate
-/// summaries are recorded with ConsentSource::OAuthCallback and the code is
-/// issued in the same pass (see [`issue_callback_token_response`]).
+/// Issues a downstream authorization code; runs the login policy shared with
+/// [`issue_callback_token_response`] BEFORE the one-time downstream state is consumed — the
+/// downstream code path mints the same full browser family, so skipping the gate would let a
+/// disabled user reach a complete session. Same deemed-consent rule as the direct branch.
 #[allow(clippy::too_many_arguments)]
 pub async fn issue_downstream_authorization(
     state: &AppState,
@@ -453,11 +407,8 @@ pub async fn issue_downstream_authorization(
     user_agent: Option<String>,
     client_ip: Option<String>,
 ) -> Result<String, ApiError> {
-    // Re-check client enablement on this path too: the direct branch enforces
-    // it (see `issue_callback_token_response`), and a client disabled mid-flow
-    // (state lives at most OAUTH_STATE_TTL_SECONDS) must not receive an
-    // authorization code — the /token exchange rejects disabled clients, so
-    // such a code could only dead-end the user against the disabled app.
+    // Re-check client enablement: a client disabled mid-flow (state ≤ OAUTH_STATE_TTL_SECONDS)
+    // must not receive a code that could only dead-end against the disabled app.
     load_enabled_client_app(state, realm_id, client_id).await?;
     let user = load_gated_oauth_user(
         state,
@@ -503,17 +454,9 @@ pub async fn issue_downstream_authorization(
     Ok(redirect_uri)
 }
 
-// Governance tests.
-//
-// Covers: oauth `oauth_callback` (callback.rs), `oauth_token`
-// (token.rs), and `handle_oauth_callback` (helper.rs) instrument skip
-// correctness.
-//
-// WHY: the oauth callback/token paths carry the provider authorization `code`,
-// the CSRF `state`/`state_token`, PKCE `code_verifier`, and `client_id` — all
-// secrets. If the `#[instrument]` macro ever stops skipping those, the secret
-// leaks into a span field. Source-scan baseline, anchored per
-// function to the immediately-preceding `#[tracing::instrument(...)]`.
+// Governance: the oauth callback/token paths carry the provider auth `code`, CSRF `state`,
+// PKCE `code_verifier`, and `client_id` — all secrets; if #[instrument] ever stops skipping
+// them they leak into span fields. Source-scan anchored per function to the preceding attribute.
 #[cfg(test)]
 mod instrument_skip_tests {
     const CALLBACK_SRC: &str = include_str!("callback.rs");
@@ -529,10 +472,8 @@ mod instrument_skip_tests {
             .rfind("#[tracing::instrument(")
             .unwrap_or_else(|| panic!("no #[tracing::instrument( preceding fn {fn_name}"));
         let body_start = attr_start + "#[tracing::instrument(".len();
-        // Find the attribute close: the first line at/after body_start whose
-        // trimmed content is exactly `)]`. This handles indented closes (e.g.
-        // inside an `impl` block) and ignores inline `))]` sequences such as
-        // `#[validate(length(...))]` that appear on struct fields.
+        // Close = first line whose trimmed content is exactly `)]`; ignores inline `))]`
+        // sequences (e.g. struct-field attributes).
         let tail = &src[body_start..];
         let mut consumed = 0usize;
         for line in tail.lines() {
@@ -548,7 +489,6 @@ mod instrument_skip_tests {
     #[test]
     fn instrument_skip_oauth_callback_excludes_code_state() {
         let body = instrument_body_preceding(CALLBACK_SRC, "oauth_callback");
-        // `query` carries the provider authorization `code` + CSRF `state`.
         for required in ["query", "state"] {
             assert!(
                 body.contains(required),
@@ -567,8 +507,6 @@ mod instrument_skip_tests {
     #[test]
     fn instrument_skip_oauth_token_excludes_code_and_verifier() {
         let body = instrument_body_preceding(TOKEN_SRC, "oauth_token");
-        // `body` (raw token-request bytes) carries authorization code, PKCE
-        // code_verifier, client_id.
         assert!(
             body.contains("body"),
             "oauth_token must skip `body` (carries auth code / code_verifier / client_id); body was:\n{body}"

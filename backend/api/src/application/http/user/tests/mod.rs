@@ -7,7 +7,6 @@ use sqlx::PgPool;
 use test_context::test_context;
 use tower::ServiceExt;
 
-// Use SchemaTestContext
 use crate::tests::schema_test_context::SchemaTestContext;
 
 use crate::tests::helpers::email_config_helpers::insert_resend_email_config_direct;
@@ -17,7 +16,6 @@ use crate::tests::helpers::email_config_helpers::insert_resend_email_config_dire
 #[tokio::test]
 #[ignore]
 async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
-    // Enable registration for this realm
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'enabled', 'true', true)",
@@ -27,7 +25,6 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
     .await
     .unwrap();
 
-    // Enable email verification requirement
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'require_email_verification', 'true', true)",
@@ -37,12 +34,10 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
     .await
     .unwrap();
 
-    // Configure email so verification actually works
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // 1) Register and login
     let payload = json!({
         "email": "profile@example.com",
         "password": "password123",
@@ -58,8 +53,7 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 2) Confirm email — the row stores only the digest; read
-    // the raw code from the non-production debug echo.
+    // The OTP row stores only a digest; read the raw code from the debug echo.
     let code: String = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,
         &ctx._realm_id,
@@ -102,7 +96,6 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
     let login_json: serde_json::Value = serde_json::from_slice(&login_body).unwrap();
     let token = login_json["accessToken"].as_str().unwrap().to_owned();
 
-    // 4) Get profile
     let req = Request::builder()
         .method("GET")
         .uri("/api/user/profile")
@@ -112,7 +105,6 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Verify response
     let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["email"], "profile@example.com");
@@ -124,7 +116,6 @@ async fn test_get_profile_success(ctx: &mut SchemaTestContext) {
 #[tokio::test]
 #[ignore]
 async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
-    // Enable registration
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'enabled', 'true', true)",
@@ -134,7 +125,6 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
     .await
     .unwrap();
 
-    // Enable email verification requirement
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'require_email_verification', 'true', true)",
@@ -144,12 +134,10 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
     .await
     .unwrap();
 
-    // Configure email so verification actually works
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // 1) Register and login
     let payload = json!({
         "email": "nickname@example.com",
         "password": "password123",
@@ -165,8 +153,7 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 2) Confirm email — the row stores only the digest; read
-    // the raw code from the non-production debug echo.
+    // The OTP row stores only a digest; read the raw code from the debug echo.
     let code: String = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,
         &ctx._realm_id,
@@ -209,7 +196,6 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
     let login_json: serde_json::Value = serde_json::from_slice(&login_body).unwrap();
     let token = login_json["accessToken"].as_str().unwrap().to_owned();
 
-    // 4) Update nickname
     let payload = json!({
         "nickname": "TestNickname"
     });
@@ -223,7 +209,6 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Verify response
     let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["nickname"], "TestNickname");
@@ -234,7 +219,6 @@ async fn test_update_profile_nickname(ctx: &mut SchemaTestContext) {
 #[tokio::test]
 #[ignore]
 async fn test_change_password_success(ctx: &mut SchemaTestContext) {
-    // Enable registration
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'enabled', 'true', true)",
@@ -244,7 +228,6 @@ async fn test_change_password_success(ctx: &mut SchemaTestContext) {
     .await
     .unwrap();
 
-    // Enable email verification requirement
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'registration', 'require_email_verification', 'true', true)",
@@ -254,12 +237,10 @@ async fn test_change_password_success(ctx: &mut SchemaTestContext) {
     .await
     .unwrap();
 
-    // Configure email so verification actually works
     insert_resend_email_config_direct(&ctx._app_state.pool, &ctx._realm_id).await;
 
     let app = ctx.create_unified_test_router();
 
-    // 1) Register and login
     let payload = json!({
         "email": "password@example.com",
         "password": "oldPassword123",
@@ -275,8 +256,7 @@ async fn test_change_password_success(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 2) Confirm email — the row stores only the digest; read
-    // the raw code from the non-production debug echo.
+    // The OTP row stores only a digest; read the raw code from the debug echo.
     let code: String = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
         &ctx._app_state,
         &ctx._realm_id,
@@ -319,7 +299,6 @@ async fn test_change_password_success(ctx: &mut SchemaTestContext) {
     let login_json: serde_json::Value = serde_json::from_slice(&login_body).unwrap();
     let token = login_json["accessToken"].as_str().unwrap().to_owned();
 
-    // 4) Change password
     let payload = json!({
         "oldPass": "oldPassword123",
         "newPass": "newPassword123"
@@ -334,7 +313,6 @@ async fn test_change_password_success(ctx: &mut SchemaTestContext) {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 5) Verify new password works
     let payload = json!({
         "clientId": ctx._client_id,
         "email": "password@example.com",

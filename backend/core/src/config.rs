@@ -22,25 +22,15 @@ pub struct TurnstileConfig {
     pub secret: String,
 }
 
-/// Production-environment predicate shared by every production-only security
-/// gate (secret validation, first-boot admin password, payment-provider
-/// base_url rejection, rate limiting).
-/// "prod" is recognized case-insensitively as an alias — the same alias set
-/// the Turnstile test-secret gate uses — so a deployment spelling the value
-/// "prod" cannot silently skip those gates.
+/// Production predicate shared by every production-only security gate; "prod" is an alias so that
+/// spelling cannot silently skip the gates.
 pub fn is_production(app_env: &str) -> bool {
     app_env.eq_ignore_ascii_case("production") || app_env.eq_ignore_ascii_case("prod")
 }
 
-/// Recognized `app_env` spellings. `is_production` and every
-/// production-gated behavior are tri-state on this string: a value outside
-/// this set silently classifies the deployment as non-production and
-/// disables the production-only security gates (secret validation,
-/// first-boot admin password, provider base_url rejection, rate limiting,
-/// Turnstile test-secret rejection) — so
-/// an unrecognized spelling (a typo, a trailing space, "staging") must fail
-/// startup instead of failing every gate open (audit run-2:
-/// config.app-env-unrecognized-value-fail-open-gates).
+/// An unrecognized `app_env` spelling (typo, trailing space, "staging") silently classifies as
+/// non-production and disables every production-only security gate — callers must fail startup on
+/// false instead of failing every gate open (audit run-2: config.app-env-unrecognized-value-fail-open-gates).
 pub fn is_recognized_app_env(app_env: &str) -> bool {
     const RECOGNIZED: [&str; 6] = ["production", "prod", "demo", "development", "dev", "test"];
     RECOGNIZED
@@ -49,23 +39,6 @@ pub fn is_recognized_app_env(app_env: &str) -> bool {
 }
 
 impl AppConfig {
-    /// Loads application configuration from a file
-    ///
-    /// # Arguments
-    ///
-    /// * `path` - Path to the configuration file (TOML format)
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(AppConfig)` if the configuration was loaded successfully
-    ///
-    /// # Errors
-    ///
-    /// This function will return an error if:
-    /// - The configuration file does not exist
-    /// - The file is not valid TOML format
-    /// - Required fields are missing
-    /// - Environment variable expansion fails
     pub fn load(path: &str) -> anyhow::Result<AppConfig> {
         let config = fs::read_to_string(path)?;
         let mut cfg: AppConfig = toml::from_str(&config)?;

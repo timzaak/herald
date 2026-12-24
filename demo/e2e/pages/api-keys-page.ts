@@ -1,42 +1,14 @@
-/**
- * API Keys Page Object
- *
- * Encapsulates API Key management page operations: list, create, edit, reveal, and delete.
- *
- */
-
 import { Page, Locator, expect } from "@playwright/test";
 import { SELECTORS } from "../selectors";
 import { BasePage } from "./base-page";
 import type { UnifiedLogger } from "playwright-unified-logger";
 
-/**
- * API Keys Page Object
- *
- * Represents API Key management pages:
- * - List: /{realmId}/manage/api-keys
- * - Create: /{realmId}/manage/api-keys/new
- * - Edit: /{realmId}/manage/api-keys/{apiKeyId}/edit
- * - Reveal: /{realmId}/manage/api-keys/reveal
- *
- * @example
- * ```typescript
- * const apiKeyPage = new ApiKeysPage(page, logger)
- * await apiKeyPage.goto()
- * await apiKeyPage.gotoCreatePage()
- * await apiKeyPage.fillCreateForm({ name: 'my-key' })
- * await apiKeyPage.submitForm()
- * await apiKeyPage.waitForRevealPage()
- * ```
- */
 export class ApiKeysPage extends BasePage {
-  // List page locators
   readonly container: Locator;
   readonly heading: Locator;
   readonly table: Locator;
   readonly addButton: Locator;
 
-  // Form page locators (create/edit)
   readonly formPage: Locator;
   readonly pageTitle: Locator;
   readonly formBackButton: Locator;
@@ -49,7 +21,6 @@ export class ApiKeysPage extends BasePage {
   readonly cancelButton: Locator;
   readonly submitButton: Locator;
 
-  // Reveal page locators
   readonly revealPage: Locator;
   readonly revealPageTitle: Locator;
   readonly revealBackButton: Locator;
@@ -57,34 +28,28 @@ export class ApiKeysPage extends BasePage {
   readonly copyButton: Locator;
   readonly doneButton: Locator;
 
-  // Delete dialog locators
   readonly deleteDialog: Locator;
   readonly deleteCancelButton: Locator;
   readonly deleteConfirmButton: Locator;
 
-  // Roles dialog locators
   readonly rolesDialog: Locator;
   readonly rolesDialogTitle: Locator;
   readonly rolesDialogClose: Locator;
   readonly roleSelectorTrigger: Locator;
   readonly roleSelectorSearch: Locator;
 
-  // Success toast
   readonly successMessage: Locator;
 
-  // Current realm ID (stored for navigation)
   private currentRealmId: string = "admin";
 
   constructor(page: Page, logger?: UnifiedLogger) {
     super(page, logger);
 
-    // List page
     this.container = this.page.locator(SELECTORS.apiKeys.page);
     this.heading = this.page.locator(SELECTORS.apiKeys.heading);
     this.table = this.page.locator(SELECTORS.apiKeys.table);
     this.addButton = this.page.locator(SELECTORS.apiKeys.addButton);
 
-    // Form page
     this.formPage = this.page.locator(SELECTORS.apiKeyForm.page);
     this.pageTitle = this.page.locator(SELECTORS.apiKeyForm.pageTitle);
     this.formBackButton = this.page.locator(SELECTORS.apiKeyForm.backButton);
@@ -105,7 +70,6 @@ export class ApiKeysPage extends BasePage {
     this.cancelButton = this.page.locator(SELECTORS.apiKeyForm.cancelButton);
     this.submitButton = this.page.locator(SELECTORS.apiKeyForm.submitButton);
 
-    // Reveal page
     this.revealPage = this.page.locator(SELECTORS.apiKeyReveal.page);
     this.revealPageTitle = this.page.locator(SELECTORS.apiKeyReveal.pageTitle);
     this.revealBackButton = this.page.locator(
@@ -115,7 +79,6 @@ export class ApiKeysPage extends BasePage {
     this.copyButton = this.page.locator(SELECTORS.apiKeyReveal.copyButton);
     this.doneButton = this.page.locator(SELECTORS.apiKeyReveal.doneButton);
 
-    // Delete dialog
     this.deleteDialog = this.page.locator(SELECTORS.apiKeyDelete.dialog);
     this.deleteCancelButton = this.page.locator(
       SELECTORS.apiKeyDelete.cancelButton,
@@ -124,7 +87,6 @@ export class ApiKeysPage extends BasePage {
       SELECTORS.apiKeyDelete.confirmButton,
     );
 
-    // Roles dialog
     this.rolesDialog = this.page.locator(SELECTORS.apiKeyRoles.dialogContent);
     this.rolesDialogTitle = this.page.locator(
       SELECTORS.apiKeyRoles.dialogTitle,
@@ -139,21 +101,11 @@ export class ApiKeysPage extends BasePage {
       SELECTORS.apiKeyRoles.roleSelectorSearch,
     );
 
-    // Success message (toast)
     this.successMessage = this.page.locator(
       '[data-sonner-toast][data-type="success"]',
     );
   }
 
-  // ============================================================================
-  // Page Navigation
-  // ============================================================================
-
-  /**
-   * Navigate to API Keys page
-   *
-   * @param realmId Realm ID (defaults to 'admin')
-   */
   async goto(realmId: string = "admin"): Promise<void> {
     this.currentRealmId = realmId;
     const url = `/${realmId}/manage/api-keys`;
@@ -161,23 +113,11 @@ export class ApiKeysPage extends BasePage {
     await this.waitForReady();
   }
 
-  /**
-   * Wait for API Keys list page to be visible
-   */
   async waitForReady(): Promise<void> {
     await expect(this.container).toBeVisible();
     await expect(this.heading).toBeVisible();
   }
 
-  // ============================================================================
-  // Form Page Navigation
-  // ============================================================================
-
-  /**
-   * Navigate to the Create API Key page
-   *
-   * Navigates to /{realmId}/manage/api-keys/new and waits for the form page.
-   */
   async gotoCreatePage(): Promise<void> {
     const url = `/${this.currentRealmId}/manage/api-keys/new`;
     await this.page.goto(url);
@@ -185,15 +125,7 @@ export class ApiKeysPage extends BasePage {
     this.logger?.testCode.log("Create API Key form page opened");
   }
 
-  /**
-   * Navigate to the Edit API Key page by finding the row by name
-   *
-   * Finds the key in the table, clicks the edit button in that row, and waits for form page.
-   *
-   * @param apiKeyName Name of the API key to edit
-   */
   async gotoEditPage(apiKeyName: string): Promise<void> {
-    // Ensure we are on the list page to find the key
     if (!(await this.container.isVisible().catch(() => false))) {
       await this.goto(this.currentRealmId);
     }
@@ -209,29 +141,13 @@ export class ApiKeysPage extends BasePage {
     this.logger?.testCode.log(`Edit form page opened for "${apiKeyName}"`);
   }
 
-  /**
-   * Wait for the form page to be visible
-   */
   async waitForFormPage(): Promise<void> {
     await expect(this.formPage).toBeVisible();
     await expect(this.pageTitle).toBeVisible();
   }
 
-  // ============================================================================
-  // List Helpers
-  // ============================================================================
-
-  /**
-   * Find a table row by API key name
-   *
-   * Uses `expect(...).toBeVisible({ timeout })` so Playwright auto-waits for the
-   * row to settle (e.g. React Query resolution). `locator.isVisible({ timeout })`
-   * is deprecated and returns immediately, which caused races right after
-   * `goto()` — see `waitForApiKeyByName` for the same auto-wait pattern.
-   *
-   * @param name API key name to find
-   * @returns Locator for the table row, or null if not found after waiting
-   */
+  // expect().toBeVisible auto-waits; isVisible() is deprecated and returns
+  // immediately, which raced right after goto() (React Query still resolving)
   async findRowByName(name: string): Promise<Locator | null> {
     const nameCell = this.page.getByText(name, { exact: true }).first();
     const isVisible = await expect(nameCell, `API Key "${name}" to be visible`)
@@ -246,15 +162,6 @@ export class ApiKeysPage extends BasePage {
     return nameCell.locator("xpath=ancestor::tr[1]");
   }
 
-  /**
-   * Check if an API key exists in the table
-   *
-   * Auto-waits via `expect(...).toBeVisible({ timeout })` before deciding
-   * presence/absence. `locator.isVisible({ timeout })` is deprecated and does
-   * not auto-wait — see `waitForApiKeyByName` for the same pattern.
-   *
-   * @param name API key name
-   */
   async apiKeyExists(name: string): Promise<boolean> {
     const nameCell = this.page.getByText(name, { exact: true }).first();
     return await expect(nameCell, `API Key "${name}" to be visible`)
@@ -263,12 +170,6 @@ export class ApiKeysPage extends BasePage {
       .catch(() => false);
   }
 
-  /**
-   * Wait for an API key to appear in the table by name
-   *
-   * @param name API key name
-   * @param timeout Timeout in milliseconds (default: 10000)
-   */
   async waitForApiKeyByName(
     name: string,
     timeout: number = 10000,
@@ -278,21 +179,8 @@ export class ApiKeysPage extends BasePage {
     });
   }
 
-  // ============================================================================
-  // Form Helpers
-  // ============================================================================
-
-  /**
-   * Fill the create form fields
-   *
-   * @param data Form data: name (required), expiresAt (optional),
-   *   clientAppId (app UUID, optional), clientAppClientId (client_id text
-   *   match, optional — default "admin-api-client")
-   *
-   * The Client App is required on the create contract, so a selection is
-   * always made: an explicit app UUID wins, otherwise the realm's built-in
-   * admin-api-client is selected by its client_id.
-   */
+  // Client App is required on create, so a selection is always made:
+  // explicit clientAppId wins, else the realm's admin-api-client by client_id.
   async fillCreateForm(data: {
     name: string;
     expiresAt?: string;
@@ -359,11 +247,6 @@ export class ApiKeysPage extends BasePage {
     return (await cell.textContent())?.trim() ?? "";
   }
 
-  /**
-   * Fill the edit form fields
-   *
-   * @param data Form data: name (optional), enabled (optional), expiresAt (optional)
-   */
   async fillEditForm(data: {
     name?: string;
     enabled?: boolean;
@@ -386,18 +269,10 @@ export class ApiKeysPage extends BasePage {
     }
   }
 
-  /**
-   * Submit the form
-   *
-   * Clicks the submit button and waits for the navigation response.
-   * Does NOT wait for toast or specific navigation target -- caller handles subsequent page assertions
-   * (e.g., `waitForRevealPage()` after create, `waitForReady()` after edit).
-   */
+  // Waits for the write API response; caller handles subsequent page assertions
   async submitForm(): Promise<void> {
     await expect(this.submitButton).toBeEnabled();
-    // Use waitForResponse to ensure the API call completes before caller asserts next page
-    // Create POSTs to /api/api-keys and edit PUTs to /api/api-keys/{id}. The
-    // list GET shares the collection path, so match on the write methods.
+    // List GET shares the /api/api-keys collection path, so match only write methods
     const [response] = await Promise.all([
       this.page.waitForResponse(
         (resp) =>
@@ -415,46 +290,25 @@ export class ApiKeysPage extends BasePage {
     );
   }
 
-  /**
-   * Cancel the form and return to list page
-   */
   async cancelForm(): Promise<void> {
     await this.smartClick(this.cancelButton);
     this.logger?.testCode.log("Clicked cancel button");
 
-    // Wait for navigation back to list page
     await expect(this.container).toBeVisible({ timeout: 5000 });
   }
 
-  // ============================================================================
-  // Reveal Helpers
-  // ============================================================================
-
-  /**
-   * Wait for the reveal page to be visible
-   *
-   * Verifies the page title is "API Key Created".
-   */
   async waitForRevealPage(): Promise<void> {
     await expect(this.revealPage).toBeVisible({ timeout: 10000 });
     await expect(this.revealPageTitle).toHaveText("API Key Created");
     this.logger?.testCode.log("API Key reveal page visible");
   }
 
-  /**
-   * Get the revealed API key value
-   *
-   * @returns The plaintext API key string
-   */
   async getRevealedKeyValue(): Promise<string> {
     await expect(this.keyValue).toBeVisible();
     const value = await this.keyValue.textContent();
     return value?.trim() || "";
   }
 
-  /**
-   * Click copy then done button
-   */
   async copyAndDone(): Promise<void> {
     await this.smartClick(this.copyButton);
     this.logger?.testCode.log("Clicked copy button");
@@ -462,23 +316,10 @@ export class ApiKeysPage extends BasePage {
     await this.smartClick(this.doneButton);
     this.logger?.testCode.log("Clicked done button");
 
-    // Wait for navigation back to list page
     await expect(this.container).toBeVisible({ timeout: 5000 });
   }
 
-  // ============================================================================
-  // Delete Helpers
-  // ============================================================================
-
-  /**
-   * Delete an API key by name
-   *
-   * Finds the row, clicks delete, and confirms in the dialog.
-   *
-   * @param name API key name
-   */
   async deleteApiKeyByName(name: string): Promise<void> {
-    // Ensure we are on the list page
     if (!(await this.container.isVisible().catch(() => false))) {
       await this.goto(this.currentRealmId);
     }
@@ -491,10 +332,8 @@ export class ApiKeysPage extends BasePage {
     const deleteBtn = row.locator(SELECTORS.apiKeys.deleteButton);
     await this.smartClick(deleteBtn);
 
-    // Wait for delete confirmation dialog
     await expect(this.deleteDialog).toBeVisible({ timeout: 10000 });
 
-    // Click confirm and wait for DELETE API response
     await Promise.all([
       this.page.waitForResponse(
         (resp) =>
@@ -505,23 +344,15 @@ export class ApiKeysPage extends BasePage {
       this.smartClick(this.deleteConfirmButton),
     ]);
 
-    // Wait for dialog to close
     await expect(this.deleteDialog).toBeHidden({ timeout: 10000 });
 
-    // Wait for the deleted key to disappear from the table (React Query cache invalidation)
     await expect(this.page.getByText(name, { exact: true }).first()).toBeHidden(
       { timeout: 10000 },
     );
     this.logger?.testCode.log(`Deleted API Key "${name}"`);
   }
 
-  /**
-   * Open delete dialog for an API key and cancel
-   *
-   * @param name API key name
-   */
   async cancelDeleteDialog(name: string): Promise<void> {
-    // Ensure we are on the list page
     if (!(await this.container.isVisible().catch(() => false))) {
       await this.goto(this.currentRealmId);
     }
@@ -534,31 +365,15 @@ export class ApiKeysPage extends BasePage {
     const deleteBtn = row.locator(SELECTORS.apiKeys.deleteButton);
     await this.smartClick(deleteBtn);
 
-    // Wait for delete confirmation dialog
     await expect(this.deleteDialog).toBeVisible({ timeout: 10000 });
 
-    // Click cancel
     await this.smartClick(this.deleteCancelButton);
 
-    // Verify dialog closes
     await expect(this.deleteDialog).toBeHidden({ timeout: 5000 });
     this.logger?.testCode.log(`Cancelled delete dialog for "${name}"`);
   }
 
-  // ============================================================================
-  // Roles Dialog Helpers
-  // ============================================================================
-
-  /**
-   * Open the roles dialog for an API key by name
-   *
-   * Finds the table row by API key name, clicks the manage-roles button,
-   * and waits for the roles dialog to appear and the roles API response to complete.
-   *
-   * @param apiKeyName Name of the API key
-   */
   async openRolesDialog(apiKeyName: string): Promise<void> {
-    // Ensure we are on the list page
     if (!(await this.container.isVisible().catch(() => false))) {
       await this.goto(this.currentRealmId);
     }
@@ -572,9 +387,7 @@ export class ApiKeysPage extends BasePage {
 
     const manageRolesBtn = row.locator(SELECTORS.apiKeys.manageRolesButton);
 
-    // Click manage-roles button and wait for dialog to open.
-    // The GET /roles response may be served from React Query cache, so we don't
-    // strictly require a network response — the dialog becoming visible is sufficient.
+    // GET /roles may be served from React Query cache; dialog visibility is the real gate
     const responsePromise = this.page
       .waitForResponse(
         (resp) =>
@@ -587,7 +400,6 @@ export class ApiKeysPage extends BasePage {
 
     await this.smartClick(manageRolesBtn);
 
-    // Wait for dialog to be visible (this is the real gate)
     await expect(this.rolesDialog).toBeVisible({ timeout: 10000 });
 
     const response = await responsePromise;
@@ -596,35 +408,22 @@ export class ApiKeysPage extends BasePage {
     );
   }
 
-  /**
-   * Select a role in the roles dialog (toggle on).
-   * The combobox uses toggle semantics — clicking assigns the role via immediate PUT.
-   */
+  // Combobox toggle semantics: clicking assigns/removes the role via immediate PUT
   async selectRoleInDialog(roleName: string, roleId: string): Promise<void> {
     await this.toggleRoleInDialog(roleName, roleId, "Selected");
   }
 
-  /**
-   * Deselect a role in the roles dialog (toggle off).
-   * The combobox uses toggle semantics — clicking removes the role via immediate PUT.
-   */
   async deselectRoleInDialog(roleName: string, roleId: string): Promise<void> {
     await this.toggleRoleInDialog(roleName, roleId, "Deselected");
   }
 
-  /**
-   * Close the roles dialog
-   */
   async closeRolesDialog(): Promise<void> {
     await this.smartClick(this.rolesDialogClose);
     await expect(this.rolesDialog).toBeHidden({ timeout: 5000 });
     this.logger?.testCode.log("Closed roles dialog");
   }
 
-  /**
-   * Get role badge texts for an API key.
-   * Returns empty array if em-dash is shown (no roles assigned).
-   */
+  // Returns [] when the em-dash (no roles assigned) is shown
   async getRoleBadgeTexts(apiKeyName: string): Promise<string[]> {
     const rolesCell = await this.getRolesCellForApiKey(apiKeyName);
 
@@ -654,18 +453,12 @@ export class ApiKeysPage extends BasePage {
     return texts;
   }
 
-  /**
-   * Check if an API key shows em-dash for roles (no roles assigned).
-   */
   async hasEmDashRoleBadge(apiKeyName: string): Promise<boolean> {
     const rolesCell = await this.getRolesCellForApiKey(apiKeyName);
     const cellText = await rolesCell.textContent();
     return cellText?.includes("—") ?? false;
   }
 
-  /**
-   * Check if an API key has an overflow badge showing "+N more".
-   */
   async hasOverflowBadge(apiKeyName: string): Promise<boolean> {
     const row = await this.findRowByName(apiKeyName);
     if (!row) {
@@ -678,11 +471,6 @@ export class ApiKeysPage extends BasePage {
     return await overflowBadge.isVisible().catch(() => false);
   }
 
-  // ============================================================================
-  // Private Helpers
-  // ============================================================================
-
-  /** Toggle a role on/off in the roles dialog combobox. */
   private async toggleRoleInDialog(
     roleName: string,
     roleId: string,
@@ -718,7 +506,6 @@ export class ApiKeysPage extends BasePage {
     this.logger?.testCode.log(`${action} role "${roleName}" (${roleId})`);
   }
 
-  /** Find the roles cell for a given API key name. */
   private async getRolesCellForApiKey(apiKeyName: string): Promise<Locator> {
     const row = await this.findRowByName(apiKeyName);
     if (!row) {
@@ -730,9 +517,6 @@ export class ApiKeysPage extends BasePage {
     return rolesCell;
   }
 
-  /**
-   * Toggle a switch to the desired state
-   */
   private async toggleSwitch(
     locator: Locator,
     desiredState: boolean,

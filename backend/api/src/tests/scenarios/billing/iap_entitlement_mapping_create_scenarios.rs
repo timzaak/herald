@@ -1,20 +1,4 @@
-// =============================================================================
-// IAP Entitlement Mapping Create Scenario Tests
-// =============================================================================
-//
-// Exercises `POST /api/bill/entitlement-mappings`
-// (`api-billing/src/entitlement_mapping_handlers.rs::create_entitlement_mapping`),
-// the generic mapping-create endpoint introduced for IAP (design A2). The
-// endpoint is provider-agnostic, so these tests use `apple` / `google` as the
-// IAP-motivating case but the contract covers Stripe / Creem too.
-//
-// User Story: US-IAP-002 (build IAP product → entitlement mapping)
-// Covers: design support-iap §4.2.2 (mapping-create contract),
-//         §4.3.3 (CHECK constraint extension lets apple/google rows insert),
-//         §6.1 (backend integration), permission overlay (`billing.manage` +
-//         credit fields requiring `points.manage`).
-//
-// =============================================================================
+// US-IAP-002
 
 #[cfg(test)]
 mod tests {
@@ -32,10 +16,6 @@ mod tests {
     use uuid::Uuid;
 
     use SchemaTestContext as MappingCreateContext;
-
-    // =========================================================================
-    // Shared helpers
-    // =========================================================================
 
     fn auth_request(method: &str, uri: String, token: &str, body: Option<Body>) -> Request<Body> {
         let mut builder = Request::builder()
@@ -55,7 +35,6 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     }
 
-    /// Build a base create-mapping request body for the IAP `apple` provider.
     fn apple_create_body(bucket_id: Uuid, external_product_id: &str) -> Value {
         json!({
             "paymentProvider": "apple",
@@ -68,15 +47,8 @@ mod tests {
         })
     }
 
-    /// Create a custom role granting ONLY `billing.manage` (no `points.manage`)
-    /// and bind it to a fresh user. Returns the user's bearer token.
-    ///
-    /// Used to exercise the credit-fields-require-points.manage overlay: a
-    /// billing-only admin must be allowed to create a non-credit mapping but
-    /// rejected (403) when the body carries a non-empty `pointRules` array
-    /// (the points config that triggers the points.manage gate; the legacy
-    /// `pointsPerPeriod` / `grantOnSubscribe` / `validityDays` fields were
-    /// removed by the distribution-rules refactor).
+    /// Custom role granting ONLY billing.manage (no points.manage), bound to a fresh user.
+    /// Non-empty `pointRules` is the field that triggers the points.manage gate.
     async fn billing_only_session(ctx: &mut MappingCreateContext, email: &str) -> String {
         use herald_core::domain::authorization::principal_types;
 
@@ -130,18 +102,7 @@ mod tests {
         token
     }
 
-    // =========================================================================
-    // Tests
-    // =========================================================================
-
-    /// User Story: US-IAP-002 (scenario 3 — create mapping 201)
-    /// Covers: design §4.2.2 (POST → 201 Created + EntitlementMappingResponse),
-    ///         §4.3.3 (apple/google rows insert after CHECK extension)
-    ///
-    /// A realm admin with `billing.manage` creates an Apple IAP mapping → the
-    /// endpoint returns 201 and the persisted row's `payment_provider` is
-    /// `apple` (which would have violated the pre-migration CHECK). Both
-    /// `apple` and `google` are exercised.
+    /// US-IAP-002 — apple/google mapping create returns 201.
     #[test_context(MappingCreateContext)]
     #[tokio::test]
     async fn test_iap_mapping_create_success_201(ctx: &mut MappingCreateContext) {
@@ -185,12 +146,7 @@ mod tests {
         }
     }
 
-    /// User Story: US-IAP-002 (scenario 3 — duplicate 409)
-    /// Covers: design §4.2.2 (409 on uq_pem_realm_provider_product_price),
-    ///         §4.3.3 (unique constraint still enforced for apple/google)
-    ///
-    /// Submitting the same (provider, product, price) twice must return 409
-    /// on the second submission.
+    /// US-IAP-002 — duplicate (provider+product+price) returns 409.
     #[test_context(MappingCreateContext)]
     #[tokio::test]
     async fn test_iap_mapping_create_duplicate_returns_409(ctx: &mut MappingCreateContext) {
@@ -230,19 +186,13 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-002 (permission guard — billing.manage required)
-    /// Covers: design §4.2.2 (403 without billing.manage)
-    ///
-    /// A user with no `billing.manage` permission must be rejected with 403
-    /// when attempting to create a mapping. We use a fresh first-party user
-    /// with no role bindings at all (the default test user has no roles).
+    /// US-IAP-002 — create without billing.manage returns 403.
     #[test_context(MappingCreateContext)]
     #[tokio::test]
     async fn test_iap_mapping_create_without_billing_manage_returns_403(
         ctx: &mut MappingCreateContext,
     ) {
         let realm_id = ctx._realm_id.clone();
-        // Fresh user with NO role bindings — no billing.manage.
         let (token, _user_id) =
             create_admin_session_with_user(ctx, "iap-map-nobilling@test.com", 1800).await;
         let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
@@ -266,14 +216,7 @@ mod tests {
         );
     }
 
-    /// User Story: US-IAP-002 (permission overlay — credit fields require
-    /// points.manage)
-    /// Covers: design §4.2.2 (credit fields → 403 without points.manage)
-    ///
-    /// A user with `billing.manage` but WITHOUT `points.manage` must be
-    /// allowed to create a plain mapping (no `pointRules`) but rejected
-    /// with 403 when the body carries a non-empty `pointRules` array (the
-    /// points config that triggers the points.manage gate).
+    /// US-IAP-002 — billing.manage alone allows a plain mapping; pointRules requires points.manage (403).
     #[test_context(MappingCreateContext)]
     #[tokio::test]
     async fn test_iap_mapping_create_credit_fields_without_points_manage_returns_403(
@@ -284,7 +227,6 @@ mod tests {
         let bucket_id = ensure_test_bucket_for_realm(&ctx.app_state.pool, &realm_id).await;
         let uri = "/api/bill/entitlement-mappings".to_string();
 
-        // 1. Plain mapping (no credit fields) → 201 with billing.manage alone.
         let plain_body = apple_create_body(bucket_id, "com.herald.test.plain.monthly");
         let app = ctx.create_unified_test_router();
         let r_plain = app
@@ -303,11 +245,6 @@ mod tests {
             "billing.manage alone must allow a non-credit mapping create"
         );
 
-        // 2. Mapping WITH pointRules → 403 (credit config, requires
-        //    points.manage which the billing-only user lacks). The legacy
-        //    pointsPerPeriod/grantOnSubscribe/validityDays fields were removed;
-        //    points config is now a non-empty `pointRules` array, which is the
-        //    field that triggers the points.manage gate.
         let mut credit_body = apple_create_body(bucket_id, "com.herald.test.credit.monthly");
         credit_body["pointRules"] = json!([{
             "bucketId": bucket_id,
@@ -331,7 +268,6 @@ mod tests {
             "pointRules without points.manage must be 403"
         );
 
-        // 3. Mapping WITH pointRules (quota) → 403.
         let mut grant_body = apple_create_body(bucket_id, "com.herald.test.grant.monthly");
         grant_body["pointRules"] = json!([{
             "bucketId": bucket_id,
@@ -355,7 +291,6 @@ mod tests {
             "pointRules without points.manage must be 403"
         );
 
-        // 4. one_time mapping WITH pointRules → 403.
         let validity_body = json!({
             "paymentProvider": "apple",
             "externalProductId": "com.herald.test.validity.onetime",

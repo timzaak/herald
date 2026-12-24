@@ -87,9 +87,7 @@ pub trait OrganizationService: Send + Sync {
     ) -> impl Future<Output = Result<OrgCheckOutcome, OrgError>> + Send;
 }
 
-/// Whether `holder` (an actor's current tier vocabulary) covers every policy
-/// of `granted` (the tier being conferred). The in-organization counterpart
-/// of the flat "granter must self-hold" anti-escalation rule: exact resource
+/// In-org counterpart of the flat "granter must self-hold" anti-escalation rule: exact resource
 /// match plus the shared manage→view/create action hierarchy.
 pub fn policies_cover(holder: &[OrgPolicy], granted: &[OrgPolicy]) -> bool {
     granted.iter().all(|(resource, action)| {
@@ -99,15 +97,12 @@ pub fn policies_cover(holder: &[OrgPolicy], granted: &[OrgPolicy]) -> bool {
     })
 }
 
-/// Facts a membership change is judged against, loaded under the
-/// organization row lock so concurrent changes to the same organization
-/// cannot invalidate them between check and write.
+/// Loaded under the organization row lock so concurrent changes cannot invalidate them between
+/// check and write.
 #[derive(Debug, Clone)]
 pub struct OrgChangeFacts {
     pub org_owner_user_id: Uuid,
-    /// The target's current tier, `None` when not yet a member.
     pub target_membership_role_id: Option<Uuid>,
-    /// Admin-tier member count excluding the target.
     pub other_admin_tier_members: i64,
 }
 
@@ -122,9 +117,8 @@ pub fn evaluate_upsert_protections(
         .is_some_and(|role| plan.admin_tier_role_ids.contains(&role));
     let target_role_admin = plan.admin_tier_role_ids.contains(&plan.target_role_id);
 
-    // Transfer gate: conferring the owner tier on someone else must be
-    // initiated by the current owner. A client-credential caller (no acting
-    // user) is the application itself and is exempt.
+    // Transfer gate: only the current owner confers the owner tier on someone else; a
+    // client-credential caller (the application itself) is exempt.
     if target_tier_is_owner
         && !target_is_owner
         && plan
@@ -134,16 +128,12 @@ pub fn evaluate_upsert_protections(
         return Err(OrgError::OwnershipTransferDenied);
     }
 
-    // Owner protection: the owner may only be re-granted the owner tier
-    // (idempotent replay); any other tier is a forbidden demotion.
     if target_is_owner && !target_tier_is_owner {
         return Err(OrgError::OwnerProtected);
     }
 
-    // Last-admin protection: leaving the admin tier requires another
-    // admin-tier member to remain. A transfer never trips this — the old
-    // owner lands on the admin fallback tier and the new owner gains the
-    // owner tier, so the admin-tier count never drops.
+    // Last-admin protection: leaving admin tier requires another admin remaining (a transfer never
+    // trips this — the admin-tier count never drops).
     if current_membership_admin && !target_role_admin && facts.other_admin_tier_members == 0 {
         return Err(OrgError::LastAdminProtected);
     }
@@ -262,10 +252,8 @@ where
         Ok(user)
     }
 
-    /// Management + self-hold + transfer gates for a user-initiated change.
-    /// Read-only (cached membership reads); the ownership transfer gate is
-    /// additionally re-verified under the organization row lock by the
-    /// repository. Returns the acting user for audit attribution.
+    /// Read-only gates (cached reads); the transfer gate is re-verified under the org row lock by
+    /// the repository. Returns the acting user for audit attribution.
     async fn pass_actor_gates(
         &self,
         org: &Organization,
@@ -364,11 +352,8 @@ where
         }
     }
 
-    /// Audit a member-change rejection when it is security-shaped, then hand
-    /// the error back for propagation. Non-security errors (validation,
-    /// missing org/membership) pass through unaudited. Gate failures
-    /// attribute the caller credential; repository protection failures
-    /// attribute the acting user when one exists.
+    /// Audits only security-shaped rejections; gate failures attribute the caller credential,
+    /// repository protection failures attribute the acting user.
     #[allow(clippy::too_many_arguments)]
     async fn audit_member_rejection(
         &self,
@@ -477,7 +462,6 @@ where
                 other => OrgError::Core(other),
             })?;
 
-        // Best-effort invalidation after commit; the 60s TTL bounds staleness.
         self.checker.invalidate_org(&org.realm_id, org.id).await;
 
         let event = self.audit_event(
@@ -623,15 +607,7 @@ where
         let mut acting_user = None;
         if let Some(actor_user_id) = actor_user_id {
             match self
-                .pass_actor_gates(
-                    &org,
-                    actor_user_id,
-                    // Removal is not bound by the self-hold rule — the flat
-                    // counterpart likewise exempts unassignment.
-                    None,
-                    &owner_tier,
-                    &admin_tier_role_ids,
-                )
+                .pass_actor_gates(&org, actor_user_id, None, &owner_tier, &admin_tier_role_ids)
                 .await
             {
                 Ok(actor) => acting_user = Some(actor),
@@ -736,8 +712,6 @@ where
     ) -> Result<(Vec<UserOrgDetail>, i64), OrgError> {
         let user = self.user_repo.get_user_by_id(user_id).await?;
         if user.realm_id != caller.realm_id {
-            // A user outside the realm is indistinguishable from a missing
-            // one on this listing surface.
             return Err(OrgError::Core(CoreError::NotFound));
         }
         Ok(self
@@ -762,10 +736,7 @@ where
     }
 }
 
-/// The rejections that carry security meaning and must land in the audit
-/// trail with `result = failure` (protection rules and in-org
-/// anti-escalation). Validation-shaped errors (unknown role, cross-realm
-/// account, missing org/membership) are not audited.
+/// Security-shaped rejections audited with `result = failure`; validation-shaped errors are not.
 fn is_security_rejection(e: &OrgError) -> bool {
     matches!(
         e,

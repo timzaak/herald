@@ -1,8 +1,6 @@
-//! Custom User UI browser-token scenarios.
-//!
-//! These tests intentionally use the production router and Bearer headers. They do not
-//! construct `Identity` extensions or Redis records directly, so a regression in login,
-//! token middleware, scope enforcement, or family revocation remains observable.
+//! Drives the production router with real Bearer headers (no hand-built
+//! `Identity`/Redis records) so login/token-middleware regressions stay
+//! observable.
 
 use axum::{
     Router,
@@ -74,8 +72,7 @@ async fn create_user(ctx: &SchemaTestContext, email: &str) -> Uuid {
 }
 
 fn bcrypt_hash(password: &str) -> String {
-    // `$2b$04$` is a valid low-cost bcrypt hash generated for the fixed test password.
-    // Keeping hashing out of the async scenario avoids needing a direct bcrypt dev dependency.
+    // `$2b$04$` is a valid low-cost bcrypt hash of the fixed test password.
     assert_eq!(password, PASSWORD);
     "$2b$04$Hzhp583AOGgVnC7nKxlVOOCneAhWbGkG09lPPlgbNp5x7uUt8qQHW".to_owned()
 }
@@ -109,16 +106,9 @@ fn response_data(value: &Value) -> &Value {
     value.get("data").unwrap_or(value)
 }
 
-/// Resolve the current effective `{agreementType, versionId}` pairs for this
-/// realm's ToS and Privacy agreements via the public agreements endpoint.
-///
-/// Mirrors the established `consent_gate_scenarios.rs` pattern: a fresh test
-/// user has no recorded consent, so the login consent gate (credentials →
-/// TOTP → consent → session) would otherwise return
-/// `consentRequired: true` with no tokens. Including these summaries in the
-/// login payload's `agreements` field lets the consent gate record re-consent
-/// after credentials pass and proceed to token issuance, so `login(...)` yields
-/// a real Bearer token for every login-based test.
+/// Fresh test users have no recorded consent; including these summaries in
+/// the login payload lets the consent gate record re-consent and issue tokens
+/// (see `consent_gate_scenarios.rs`).
 async fn fetch_current_agreements(ctx: &SchemaTestContext) -> Vec<Value> {
     let response = send(
         ctx.create_unified_test_router(),
@@ -148,10 +138,6 @@ async fn fetch_current_agreements(ctx: &SchemaTestContext) -> Vec<Value> {
 }
 
 async fn login(ctx: &SchemaTestContext, app: &TestClientApp, email: &str) -> LoginTokens {
-    // Fresh test users have no recorded consent; include the current effective
-    // agreements so the consent gate records re-consent and
-    // proceeds to token issuance. See `consent_gate_scenarios.rs` for the
-    // established pattern.
     let agreements = fetch_current_agreements(ctx).await;
     let response = send(
         ctx.create_unified_test_router(),
@@ -231,11 +217,8 @@ async fn issue_password_reauth(
     issue_password_reauth_with(ctx, access_token, target_operation, PASSWORD).await
 }
 
-/// Same as `issue_password_reauth` but lets the caller supply the current
-/// password. Needed when an earlier step in the same test changed the
-/// password (e.g. a successful `/api/user/change-password` call) — reauth
-/// verify checks the live bcrypt hash, so the test must supply the new
-/// password or verification returns 401.
+/// Reauth verifies the live bcrypt hash; supply the current password after
+/// an in-test change, or verification returns 401.
 async fn issue_password_reauth_with(
     ctx: &SchemaTestContext,
     access_token: &str,
@@ -305,9 +288,8 @@ async fn seed_oauth_code(
 }
 
 async fn seed_mailflow(ctx: &SchemaTestContext, code: &str, client_id: &str, flow_type: &str) {
-    // Key derivation must mirror the production `mailflow::key`: the row is
-    // stored under the sha256 digest of the code (see mailflow.rs), never the
-    // raw code.
+    // Mirrors production `mailflow::key`: rows store the sha256 digest of
+    // the code, never the raw code.
     ctx.redis_set_ex(
         &format!(
             "mailflow:{}",
@@ -387,8 +369,7 @@ async fn enable_passkeys(ctx: &SchemaTestContext) {
     .expect("passkey realm fixture must be enabled");
 }
 
-/// User Story: US-CUI-002 / US-CUI-006
-/// Covers: login returns Bearer tokens without Set-Cookie and status resolves identity.
+/// US-CUI-002 / US-CUI-006
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_login_browser_token_success(ctx: &mut SchemaTestContext) {
@@ -407,8 +388,7 @@ async fn test_custom_user_ui_login_browser_token_success(ctx: &mut SchemaTestCon
     assert_eq!(data["credentialClass"], "custom_user_ui");
 }
 
-/// User Story: US-CUI-002
-/// Covers: FirstParty token exchange is bound to PKCE, redirect URI, Client App, and realm.
+/// US-CUI-002
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_login_first_party_pkce(ctx: &mut SchemaTestContext) {
@@ -500,8 +480,7 @@ async fn test_custom_user_ui_login_first_party_pkce(ctx: &mut SchemaTestContext)
     );
 }
 
-/// User Story: US-CUI-002
-/// Covers: a refresh token rotates exactly once and reuse is rejected.
+/// US-CUI-002
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_refresh_rotates(ctx: &mut SchemaTestContext) {
@@ -518,8 +497,7 @@ async fn test_custom_user_ui_refresh_rotates(ctx: &mut SchemaTestContext) {
     assert_eq!(reused.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// User Story: US-CUI-002
-/// Covers: refresh-token reuse revokes every access token in the family.
+/// US-CUI-002
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_reuse_revokes_family(ctx: &mut SchemaTestContext) {
@@ -545,8 +523,7 @@ async fn test_custom_user_ui_reuse_revokes_family(ctx: &mut SchemaTestContext) {
     );
 }
 
-/// User Story: US-CUI-006
-/// Covers: logout revokes the caller's access token and its refresh family.
+/// US-CUI-006
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_logout_revokes_family(ctx: &mut SchemaTestContext) {
@@ -573,8 +550,7 @@ async fn test_custom_user_ui_logout_revokes_family(ctx: &mut SchemaTestContext) 
     );
 }
 
-/// User Story: US-CUI-002
-/// Covers: status distinguishes CustomUserUi and FirstParty credentials.
+/// US-CUI-002
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_status_returns_identity(ctx: &mut SchemaTestContext) {
@@ -596,8 +572,7 @@ async fn test_custom_user_ui_status_returns_identity(ctx: &mut SchemaTestContext
     assert_eq!(first_data["userId"], first_party_user_id);
 }
 
-/// User Story: US-CUI-002 / US-CUI-005
-/// Covers: CustomUserUi permits profile self-service but refuses admin resources.
+/// US-CUI-002 / US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_scope_upper_bound(ctx: &mut SchemaTestContext) {
@@ -629,8 +604,7 @@ async fn test_custom_user_ui_scope_upper_bound(ctx: &mut SchemaTestContext) {
     );
 }
 
-/// User Story: US-CUI-005
-/// Covers: FirstParty remains subject to RBAC rather than receiving implicit admin access.
+/// US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_first_party_admin_rbac(ctx: &mut SchemaTestContext) {
@@ -672,8 +646,7 @@ async fn test_custom_user_ui_first_party_admin_rbac(ctx: &mut SchemaTestContext)
     );
 }
 
-/// User Story: US-CUI-007
-/// Covers: a user cannot read an invoice whose applicant is another user.
+/// US-CUI-007
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_cross_user_access_denied(ctx: &mut SchemaTestContext) {
@@ -700,8 +673,7 @@ async fn test_custom_user_ui_cross_user_access_denied(ctx: &mut SchemaTestContex
     );
 }
 
-/// User Story: US-CUI-004
-/// Covers: resources in another realm are invisible to the token-derived realm query.
+/// US-CUI-004
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_cross_realm_access_denied(ctx: &mut SchemaTestContext) {
@@ -744,8 +716,7 @@ async fn test_custom_user_ui_cross_realm_access_denied(ctx: &mut SchemaTestConte
     );
 }
 
-/// User Story: US-CUI-004
-/// Covers: an absent Bearer header is 401 and an X-Auth cookie is not a fallback.
+/// US-CUI-004
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_missing_authorization_rejected(ctx: &mut SchemaTestContext) {
@@ -766,8 +737,7 @@ async fn test_custom_user_ui_missing_authorization_rejected(ctx: &mut SchemaTest
     assert_eq!(cookie_only.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// User Story: US-CUI-004
-/// Covers: a registered exact origin receives CORS headers without credential cookies.
+/// US-CUI-004
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_cors_allows_registered_origin(ctx: &mut SchemaTestContext) {
@@ -822,8 +792,7 @@ async fn test_custom_user_ui_cors_allows_registered_origin(ctx: &mut SchemaTestC
     );
 }
 
-/// User Story: US-CUI-004
-/// Covers: an unregistered origin receives no CORS grant while Bearer auth remains independent.
+/// US-CUI-004
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_cors_blocks_unregistered_origin(ctx: &mut SchemaTestContext) {
@@ -855,8 +824,7 @@ async fn test_custom_user_ui_cors_blocks_unregistered_origin(ctx: &mut SchemaTes
     );
 }
 
-/// User Story: US-CUI-004
-/// Covers: profile nickname can be read and updated through a CustomUserUi token.
+/// US-CUI-004
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_profile_read_write(ctx: &mut SchemaTestContext) {
@@ -886,8 +854,7 @@ async fn test_custom_user_ui_profile_read_write(ctx: &mut SchemaTestContext) {
     assert_eq!(response_data(&body)["nickname"], "Partner User");
 }
 
-/// User Story: US-CUI-005
-/// Covers: password change requires an operation-bound, single-use reauth token.
+/// US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_change_password_requires_reauth(ctx: &mut SchemaTestContext) {
@@ -931,8 +898,7 @@ async fn test_custom_user_ui_change_password_requires_reauth(ctx: &mut SchemaTes
     );
 }
 
-/// User Story: US-CUI-005
-/// Covers: account deletion requires delete_account reauth and revokes the access token.
+/// US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_delete_account_requires_reauth(ctx: &mut SchemaTestContext) {
@@ -966,8 +932,7 @@ async fn test_custom_user_ui_delete_account_requires_reauth(ctx: &mut SchemaTest
     );
 }
 
-/// User Story: US-CUI-005
-/// Covers: expired, consumed, and target-mismatched reauth tickets remain distinct.
+/// US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_reauth_expired_consumed_mismatch(ctx: &mut SchemaTestContext) {
@@ -1014,9 +979,8 @@ async fn test_custom_user_ui_reauth_expired_consumed_mismatch(ctx: &mut SchemaTe
     .await;
     assert_eq!(second_use.status(), StatusCode::CONFLICT);
 
-    // `first_use` rotated the password to `ConsumedPassword123!`, so the
-    // final reauth ticket for the target-mismatch assertion must verify
-    // against that new password, not the original `PASSWORD`.
+    // `first_use` rotated the password; the target-mismatch ticket verifies
+    // against the new password.
     let reauth = issue_password_reauth_with(
         ctx,
         &tokens.access_token,
@@ -1035,8 +999,7 @@ async fn test_custom_user_ui_reauth_expired_consumed_mismatch(ctx: &mut SchemaTe
     assert_eq!(mismatch.status(), StatusCode::CONFLICT);
 }
 
-/// User Story: US-CUI-001
-/// Covers: verification redirects only to the Client App's registered return URL or realm fallback.
+/// US-CUI-001
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_verify_email_redirect(ctx: &mut SchemaTestContext) {
@@ -1118,9 +1081,8 @@ async fn test_custom_user_ui_verify_email_redirect(ctx: &mut SchemaTestContext) 
     .await;
     assert_eq!(fallback.status(), StatusCode::FOUND);
     let location = fallback.headers()[header::LOCATION].to_str().unwrap();
-    // The fallback uses the existing `realm_public_url` behavior: for a realm
-    // without a custom domain it yields
-    // `{public_base_url}/{realm_id}/`. It must never reflect a request-supplied URL.
+    // Fallback is `realm_public_url` (`{public_base_url}/{realm_id}/`); it
+    // must never reflect a request-supplied URL.
     assert_eq!(
         location,
         format!("http://localhost:8080/{}/", ctx._realm_id)
@@ -1128,8 +1090,7 @@ async fn test_custom_user_ui_verify_email_redirect(ctx: &mut SchemaTestContext) 
     assert!(!location.contains("evil.example.com"));
 }
 
-/// User Story: US-CUI-003
-/// Covers: password reset state binds the registered Client App return URL.
+/// US-CUI-003
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_reset_password_redirect(ctx: &mut SchemaTestContext) {
@@ -1145,8 +1106,6 @@ async fn test_custom_user_ui_reset_password_redirect(ctx: &mut SchemaTestContext
     )
     .await;
     assert_eq!(requested.status(), StatusCode::OK);
-    // The row stores only the digest — read the issued raw code
-    // from the non-production debug echo.
     let code: String = herald_api_base::application::http::auth::util::otp_debug_key(
         &herald_api_base::application::http::auth::util::email_code_debug_key(
             &ctx._realm_id,
@@ -1176,12 +1135,10 @@ async fn test_custom_user_ui_reset_password_redirect(ctx: &mut SchemaTestContext
     );
 }
 
-/// User Story: US-CUI-005
-/// Covers: passkey list/delete operations are scoped to the request's resolved RP.
+/// US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_passkey_rp_isolation(ctx: &mut SchemaTestContext) {
-    // Existing Passkey scenario tests use the same process-level test RP setup.
     unsafe {
         std::env::set_var("RP_ID", "localhost");
         std::env::set_var("RP_ORIGIN", "http://localhost:3000");
@@ -1267,8 +1224,7 @@ async fn test_custom_user_ui_passkey_rp_isolation(ctx: &mut SchemaTestContext) {
     );
 }
 
-/// User Story: US-CUI-005
-/// Covers: registration begin derives RP ID from the enabled Client App origin.
+/// US-CUI-005
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_passkey_rp_from_client_app_origin(ctx: &mut SchemaTestContext) {
@@ -1307,8 +1263,7 @@ async fn test_custom_user_ui_passkey_rp_from_client_app_origin(ctx: &mut SchemaT
     assert!(data["regToken"].is_string());
 }
 
-/// User Story: US-CUI-002
-/// Covers: a disabled Client App rejects direct browser-token login.
+/// US-CUI-002
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_disabled_client_app_blocks_auth_flows(ctx: &mut SchemaTestContext) {
@@ -1381,8 +1336,7 @@ async fn test_custom_user_ui_disabled_client_app_blocks_auth_flows(ctx: &mut Sch
     assert_eq!(enabled_login.status(), StatusCode::OK);
 }
 
-/// User Story: US-CUI-002
-/// Covers: disabling a Client App revokes its already-issued token families.
+/// US-CUI-002
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_custom_user_ui_client_app_disable_revokes_family(ctx: &mut SchemaTestContext) {
@@ -1416,16 +1370,11 @@ async fn test_custom_user_ui_client_app_disable_revokes_family(ctx: &mut SchemaT
     );
 }
 
-/// Public `GET /api/auth/{realmId}/passkey/status` reflects the realm's passkey
-/// enablement flag. The login page gates the passkey entry on this signal
-/// *before* firing the begin-options probe, so the contract it protects is:
-/// a realm that never configured passkey reads `{ enabled: false }` (not 404),
-/// and a realm with `passkey`/`settings`/`enabled:true` reads `true`.
-/// Anonymous — no Bearer required.
+/// Unconfigured realm reads `{ enabled: false }` (opt-in per realm), not 404;
+/// anonymous endpoint.
 #[test_context(SchemaTestContext)]
 #[tokio::test]
 async fn test_passkey_status_reflects_realm_config(ctx: &mut SchemaTestContext) {
-    // Default: no passkey config row → disabled (opt-in per realm), NOT a 404.
     let off = send(
         ctx.create_unified_test_router(),
         "GET",
@@ -1437,7 +1386,6 @@ async fn test_passkey_status_reflects_realm_config(ctx: &mut SchemaTestContext) 
     assert_eq!(off.status(), StatusCode::OK);
     assert_eq!(response_json(off).await["enabled"], false);
 
-    // Enable passkey for the realm → status flips to true.
     enable_passkeys(ctx).await;
     let on = send(
         ctx.create_unified_test_router(),
@@ -1451,6 +1399,6 @@ async fn test_passkey_status_reflects_realm_config(ctx: &mut SchemaTestContext) 
     assert_eq!(response_json(on).await["enabled"], true);
 }
 
-// CredentialClass is imported deliberately so this file fails to compile if the public
-// credential-class contract disappears even though JSON assertions cover its wire values.
+// CredentialClass is imported deliberately: this file fails to compile if the
+// public credential-class contract disappears.
 const _: CredentialClass = CredentialClass::CustomUserUi;

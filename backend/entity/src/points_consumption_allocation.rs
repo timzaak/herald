@@ -1,7 +1,3 @@
-//! `SeaORM` Entity for points_consumption_allocations table
-//!
-//! This table tracks how each consumption transaction is allocated across multiple ledger entries.
-
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +12,6 @@ pub struct Model {
     pub user_id: Uuid,
     pub realm_id: String,
     pub bucket_id: Uuid,
-
-    // 分摊详情
     pub allocated_amount: i64,
     pub ledger_remaining_after: i64,
 

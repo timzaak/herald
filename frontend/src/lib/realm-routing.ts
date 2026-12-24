@@ -4,8 +4,7 @@ import { useLocation } from '@tanstack/react-router'
 
 const SESSION_SCOPED_ROOT_SEGMENTS = new Set(['manage', 'user', 'subscription'])
 const REALM_SCOPED_PUBLIC_ROOT_SEGMENTS = new Set(['auth', 'legal', 'device'])
-// A custom domain serves the union: the prefix-less product tree plus the
-// realm-less public entrances.
+// A custom domain serves the union: prefix-less product tree + realm-less public entrances.
 const CUSTOM_DOMAIN_ROOT_SEGMENTS = new Set([
   ...SESSION_SCOPED_ROOT_SEGMENTS,
   ...REALM_SCOPED_PUBLIC_ROOT_SEGMENTS,
@@ -17,26 +16,20 @@ export interface ResolvedRealmContext {
   publicConfig?: PublicConfigResponse
 }
 
-/**
- * Whether a path belongs to the prefix-less product tree used on custom domains.
- */
+/** Path belongs to the prefix-less product tree used on custom domains. */
 export function isSessionScopedPath(pathname: string): boolean {
   return SESSION_SCOPED_ROOT_SEGMENTS.has(firstPathSegment(pathname) ?? '')
 }
 
 /**
- * Whether a path is the realm-agnostic FirstParty OAuth callback landing route
- * (`/callback`). It recovers its realm from the pending PKCE transaction in
- * sessionStorage and must bypass realm-prefix and auth guards in `__root.tsx`.
+ * Realm-agnostic FirstParty OAuth callback (`/callback`): recovers its realm
+ * from the pending PKCE transaction; must bypass realm-prefix and auth guards.
  */
 export function isFirstPartyCallbackPath(pathname: string): boolean {
   return pathname === FIRST_PARTY_CALLBACK_PATH || pathname === `${FIRST_PARTY_CALLBACK_PATH}/`
 }
 
-/**
- * Whether a path is one of the public entrances that carry no realm in the
- * URL on the main domain (`/auth/...`, `/legal/...`, `/device/...`).
- */
+/** Public entrances with no realm in the URL on the main domain (`/auth`, `/legal`, `/device`). */
 export function isRealmScopedPublicPath(pathname: string): boolean {
   return REALM_SCOPED_PUBLIC_ROOT_SEGMENTS.has(firstPathSegment(pathname) ?? '')
 }
@@ -64,8 +57,8 @@ export function isCustomDomainPath(pathname: string): boolean {
 export function getLegacyRealmId(pathname: string): string {
   const first = firstPathSegment(pathname)
   if (first && SESSION_SCOPED_ROOT_SEGMENTS.has(first)) throw new RealmRequiredError()
-  // Only the main-domain root and public legacy entrances default to admin.
-  // Protected pages must identify their realm in the URL, never in an auth store.
+  // Only the main-domain root and public entrances default to admin;
+  // protected pages must carry their realm in the URL, never an auth store.
   if (!first || REALM_SCOPED_PUBLIC_ROOT_SEGMENTS.has(first)) return 'admin'
   return first
 }
@@ -152,18 +145,11 @@ export function useCurrentSearch<TSearch>(): TSearch {
 }
 
 /**
- * Read the params of a `createFileRoute` route without throwing when the
- * component is mounted under a different route tree.
- *
- * `$realmId/...` route components are reused by the prefix-less custom-domain
- * routes (e.g. `/auth/login` reuses `LoginPage`). On the custom-domain tree
- * there is no active match for `/$realmId/auth/login`, so `Route.useParams()`
- * throws. TanStack's own hooks dereference an undefined match when
- * `shouldThrow:false`, so the params cannot be recovered any other way; we
- * invoke `useParams` through the passed-in route object and catch, falling back
- * to an empty object so callers can use the resolved realm context. Calling it
- * indirectly (rather than as a static `Route.useParams()`) also keeps the
- * `react-hooks/rules-of-hooks` lint rule quiet.
+ * Read the params of a `createFileRoute` route without throwing when mounted
+ * under a different route tree: `$realmId/...` components are reused by the
+ * prefix-less custom-domain routes where no active match exists, and TanStack
+ * dereferences an undefined match even with `shouldThrow:false`. Called
+ * indirectly to keep `react-hooks/rules-of-hooks` quiet.
  */
 export function useOptionalRouteParams<TParams extends Record<string, string | undefined>>(route: {
   useParams: () => TParams
@@ -207,12 +193,9 @@ export function classifyRealmRoute(
   pathname: string
 ): RealmRouteClassification {
   const routePath = realmRelativePath(context, pathname)
-  // A "realm root" is a single-segment realm-prefixed URL like `/admin` or
-  // `/realm-001/` — authenticated users there are redirected to their home.
-  // Session-scoped paths (`/manage`, `/user`, `/subscription`) carry no realm
-  // in the URL and are valid landing targets, so they must be excluded:
-  // otherwise `/manage` would match the single-segment pattern and the admin
-  // redirect would target `/manage` again → infinite self-redirect loop.
+  // A "realm root" is a single-segment realm-prefixed URL like `/admin`.
+  // Session-scoped paths (`/manage`...) carry no realm and are valid landing
+  // targets — excluding them avoids an infinite `/manage` self-redirect loop.
   const isRealmRootPath =
     !context.isCustomDomain && !isSessionScopedPath(pathname) && /^\/[^/]+\/?$/.test(pathname)
   return {

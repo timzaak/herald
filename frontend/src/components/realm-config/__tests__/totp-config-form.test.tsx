@@ -35,15 +35,12 @@ describe('TOTPConfigForm', () => {
     mockOnSave.mockResolvedValue(undefined)
     const screen = render(<TOTPConfigForm {...defaultProps} />)
 
-    // 启用 TOTP
     const enabledSwitch = screen.getByTestId('totp-enabled-switch')
     await userEvent.click(enabledSwitch)
 
-    // 提交表单
     const saveButton = screen.getByTestId('totp-save-button')
     await userEvent.click(saveButton)
 
-    // 验证 onSave 被调用
     await waitFor(() => {
       expect(mockOnSave).toHaveBeenCalledWith({
         enabled: true,
@@ -51,8 +48,8 @@ describe('TOTPConfigForm', () => {
       })
     })
 
-    // 等待提交流程完全结束（isSubmitting 复位），避免表单的异步延续
-    // 在 jsdom 环境销毁后触发 "window is not defined" unhandled error
+    // Wait for isSubmitting reset: otherwise the async continuation fires after
+    // jsdom teardown ("window is not defined" unhandled error).
     await waitFor(() => {
       expect(saveButton).toBeEnabled()
     })
@@ -61,24 +58,20 @@ describe('TOTPConfigForm', () => {
   it('GIVEN TOTP is disabled WHEN enabling forceEnabled THEN should auto-enable TOTP', async () => {
     const screen = render(<TOTPConfigForm {...defaultProps} />)
 
-    // TOTP 默认禁用，直接启用 forceEnabled
     const forceSwitch = screen.getByTestId('totp-force-enabled-switch')
     await userEvent.click(forceSwitch)
 
-    // 提交表单
     const saveButton = screen.getByTestId('totp-save-button')
     await userEvent.click(saveButton)
 
-    // 验证 onSave 被调用，组件不自动启用 TOTP（用户需要手动启用）
-    // 这是预期行为 - 字段是独立的
+    // Fields are independent: enabling force does NOT auto-enable TOTP.
     await waitFor(() => {
       expect(mockOnSave).toHaveBeenCalledWith({
-        enabled: false, // TOTP 仍然是禁用的
+        enabled: false,
         forceEnabled: true,
       })
     })
 
-    // 等待提交流程完全结束（同上，避免 teardown 后的异步延续）
     await waitFor(() => {
       expect(saveButton).toBeEnabled()
     })

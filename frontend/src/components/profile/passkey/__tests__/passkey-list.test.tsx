@@ -7,17 +7,8 @@ import { server } from '@/test/mocks/server'
 import { PasskeyList } from '../passkey-list'
 import type { PasskeyCredentialViewResponse } from '@/lib/api-generated'
 
-/**
- * Passkey credential list (FE-D03). Uses MSW handlers for the GET list, PATCH
- * rename, and DELETE endpoints so request bodies / status codes are observable.
- *
- * Key branches: empty / populated rendering, rename (PATCH body + invalid
- * nickname), delete single vs last-credential risk warning (US-PK-009).
- */
-
 const API_BASE_URL = 'http://localhost:3000'
 
-/** Factory: build a single credential view with sensible defaults. */
 function makePasskeyCredentialView(
   overrides: Partial<PasskeyCredentialViewResponse> = {}
 ): PasskeyCredentialViewResponse {
@@ -62,7 +53,6 @@ describe('PasskeyList', () => {
 
     server.resetHandlers()
     server.use(
-      // Reauth flow (remove_authenticator): begin → verify → single-use ticket.
       http.post(`${API_BASE_URL}/api/user/reauth`, () =>
         HttpResponse.json({ availableFactors: ['password'] })
       ),
@@ -114,8 +104,7 @@ describe('PasskeyList', () => {
     })
 
     it('GIVEN the list is loading WHEN fetching THEN should show the loading state', async () => {
-      // A never-resolving promise keeps the query in the pending (isLoading) state
-      // so the component renders its `passkey-list` container with the loading copy.
+      // Never-resolving promise keeps the query pending so the loading copy renders.
       server.use(
         http.get(`${API_BASE_URL}/api/user/passkey/credentials`, () => new Promise(() => {}))
       )
@@ -147,7 +136,7 @@ describe('PasskeyList', () => {
       renderList()
       await screen.findByTestId('passkey-item-cred-1')
 
-      // The rename button has no testid; open the dialog via its label/button text.
+      // Renaming has no testid; open the dialog via the button's accessible label.
       const renameButton = screen.getByRole('button', { name: /rename/i })
       await user.click(renameButton)
 
@@ -176,7 +165,6 @@ describe('PasskeyList', () => {
       await user.clear(input)
       await user.click(screen.getByTestId('passkey-rename-submit-button'))
 
-      // PATCH must not fire for an empty nickname.
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(patchBodies).toHaveLength(0)
     })
@@ -192,15 +180,13 @@ describe('PasskeyList', () => {
       renderList()
       await screen.findByTestId('passkey-item-cred-1')
 
-      // The delete button on item cred-1.
       const deleteButtons = screen.getAllByTestId('passkey-delete-button')
       await user.click(deleteButtons[0])
 
       const dialog = await screen.findByTestId('passkey-delete-confirm-dialog')
       expect(dialog).toBeInTheDocument()
-      // Not the last credential → the US-PK-009 last-warning copy must NOT appear.
+      // Not the last credential: the US-PK-009 last-warning copy must NOT appear.
       expect(dialog).not.toHaveTextContent(/last passkey/i)
-      // Delete now requires re-auth: type the current password, then confirm.
       await user.type(screen.getByTestId('passkey-delete-password-input'), 'password123')
       await user.click(screen.getByTestId('passkey-delete-confirm-button'))
 
@@ -220,11 +206,9 @@ describe('PasskeyList', () => {
       await user.click(screen.getByTestId('passkey-delete-button'))
 
       const dialog = await screen.findByTestId('passkey-delete-confirm-dialog')
-      // Last-credential risk warning (US-PK-009) — extra red copy present only
-      // when the list length is 1. Asserting the warning text surfaces here.
+      // US-PK-009: last-warning copy present only when the list length is 1.
       expect(dialog).toHaveTextContent(/last passkey/i)
 
-      // Delete now requires re-auth: type the current password, then confirm.
       await user.type(screen.getByTestId('passkey-delete-password-input'), 'password123')
       await user.click(screen.getByTestId('passkey-delete-confirm-button'))
 
@@ -232,8 +216,7 @@ describe('PasskeyList', () => {
         expect(deletedIds).toEqual(['only-cred'])
       })
 
-      // Simulate the list refreshing to empty (the component invalidates the
-      // query on success; we expose the next fetch by clearing the array).
+      // Simulate the list refreshing to empty (component invalidates on success).
       currentCredentials = []
     })
   })

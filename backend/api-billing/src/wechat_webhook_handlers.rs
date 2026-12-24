@@ -1,16 +1,8 @@
-//! WeChat Pay v3 payment-result callback handler.
-//!
-//! Public endpoint (no auth): trust root is the WeChat platform certificate
-//! signature. Protocol exception — responses follow WeChat's
-//! `{"code":"SUCCESS"|"FAIL",...}` shape, not the unified API response wrapper.
-//!
-//! Flow: verify signature (platform cert by `Wechatpay-Serial`) → decrypt
-//! `resource` (APIv3 Key) → `payment_event` idempotency by WeChat `id` → reverse
-//! `payment_attempts.provider_reference = out_trade_no` → amount check → on
-//! `trade_state=SUCCESS` fulfil via the shared unified pipeline. Verification /
-//! decrypt / amount / lookup failures never mutate attempt state; they reply
-//! `FAIL` so WeChat retries, and `compensation::reprocess_wechat_event` can
-//! replay later.
+//! WeChat Pay v3 callback. Public endpoint (no auth); trust root is the
+//! platform certificate signature. Responses follow WeChat's
+//! `{"code":"SUCCESS"|"FAIL",...}` shape, not the unified wrapper. Verification /
+//! decrypt / amount / lookup failures never mutate attempt state — they reply
+//! FAIL so WeChat retries and compensation can replay later.
 
 use axum::{
     Json,
@@ -335,10 +327,8 @@ async fn process_decided(
     {
         Ok(Some(found)) => found,
         Err(e) => {
-            // A transient DB failure is not an attempt_not_found: falling
-            // into the miss branch would answer 400 FAIL for a real payment
-            // and write a misleading failure audit while the actual error
-            // goes unlogged (review 20260919 finding 8). Surface it as an
+            // A transient DB failure is not attempt_not_found: answering 400
+            // FAIL for a real payment would mis-audit while the error goes unlogged.
             // internal error so the provider retries / the retry sweep
             // re-runs the event.
             return Err(CoreError::InternalServerError(format!(

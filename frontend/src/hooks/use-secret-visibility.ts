@@ -6,11 +6,6 @@ import { useState, useEffect, useCallback } from 'react'
  */
 const DEFAULT_AUTO_HIDE_MS = 5000
 
-/**
- * Hook for managing secret visibility with auto-hide functionality
- * @param autoHideMs - Auto-hide duration in milliseconds (default: 5000)
- * @returns Object with showSecrets state and handler functions
- */
 export function useSecretVisibility(autoHideMs = DEFAULT_AUTO_HIDE_MS) {
   const [showSecrets, setShowSecrets] = useState(false)
   const [autoHideTimer, setAutoHideTimer] = useState<ReturnType<typeof setTimeout> | null>(null)
@@ -18,12 +13,10 @@ export function useSecretVisibility(autoHideMs = DEFAULT_AUTO_HIDE_MS) {
   const handleShowSecrets = useCallback(() => {
     setShowSecrets(true)
 
-    // Clear any existing timer
     if (autoHideTimer) {
       clearTimeout(autoHideTimer)
     }
 
-    // Auto-hide after specified duration
     const timer = setTimeout(() => {
       setShowSecrets(false)
     }, autoHideMs)
@@ -39,7 +32,6 @@ export function useSecretVisibility(autoHideMs = DEFAULT_AUTO_HIDE_MS) {
     }
   }, [autoHideTimer])
 
-  // Cleanup timer on unmount
   useEffect(() => {
     return () => {
       if (autoHideTimer) {

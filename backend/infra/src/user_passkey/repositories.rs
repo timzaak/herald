@@ -219,9 +219,6 @@ impl UserPasskeyRepository for PostgresUserPasskeyRepository {
     }
 }
 
-/// Reads the realm passkey policy from the `realm_config` table for the
-/// `PasskeyRealmConfigReader` port. Used by `UserPasskeyService` to tailor the
-/// ceremony (user-verification requirement, authenticator attachment) per realm.
 pub struct PostgresPasskeyRealmConfigReader {
     pool: PgPool,
 }
@@ -260,7 +257,6 @@ impl PasskeyRealmConfigReader for PostgresPasskeyRealmConfigReader {
                 .as_ref()
                 .and_then(|v| v.get("cross_platform_authenticator"))
                 .and_then(|v| v.as_bool())
-                // Default mirrors passkey_config.rs DEFAULT_CROSS_PLATFORM_AUTHENTICATOR.
                 .unwrap_or(true),
         })
     }

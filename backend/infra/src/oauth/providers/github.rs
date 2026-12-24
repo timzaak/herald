@@ -1,5 +1,3 @@
-// GitHub OAuth provider implementation
-
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::oauth::{
     entities::ProviderType,
@@ -30,14 +28,8 @@ impl GitHubOAuthProvider {
             .build()
     }
 
-    /// Verified flag for the /user profile email, derived from the matching
-    /// /user/emails entry. The profile email is a user-selectable public
-    /// presentation field with no verification proof of its own, so an entry
-    /// that is missing or unverified MUST fail closed — never assert a proof
-    /// the provider did not give. (A failed /user/emails fetch never reaches
-    /// this function: the caller propagates it as a loud error instead of
-    /// silently misclassifying the login as "email not verified" — review
-    /// 20260919 finding 7.)
+    /// Derived from the matching /user/emails entry; missing/unverified fails
+    /// closed — never assert a proof the provider did not give.
     fn profile_email_verified(emails: &[GitHubEmail], profile_email: &str) -> bool {
         emails
             .iter()
@@ -79,7 +71,6 @@ impl OAuthProviderHandler for GitHubOAuthProvider {
             .set_token_uri(TokenUrl::new(Self::TOKEN_URL.to_string())?)
             .set_redirect_uri(RedirectUrl::new(config.redirect_uri.clone())?);
 
-        // Honor realm-configured scopes; fall back to GitHub default if none.
         let scopes: Vec<Scope> = if config.scopes.is_empty() {
             vec![Scope::new("user:email".to_string())]
         } else {
@@ -154,18 +145,10 @@ impl OAuthProviderHandler for GitHubOAuthProvider {
                 CoreError::InternalServerError(format!("Failed to parse user info: {}", e))
             })?;
 
-            // Both branches need /user/emails: the /user `email` attribute is
-            // the account's PUBLIC profile email — a user-selectable
-            // presentation field that carries no verification proof of its
-            // own, so the flag must come from the matching /user/emails
-            // entry (a fetched list without a verified match fails closed,
-            // verified=false); with no profile email the address itself is
-            // selected from the list. A FAILED fetch, however, is a loud
-            // error — an OAuth app whose scope list omits user:email (GitHub
-            // answers a deliberate 404) or a transient failure would
-            // otherwise silently downgrade every login to "email not
-            // verified" with no trace of the real cause (review 20260919
-            // finding 7).
+            // The /user `email` is the PUBLIC profile field with no proof of its
+            // own — the verified flag must come from /user/emails (fails closed).
+            // A FAILED fetch is a loud error: without it, a missing user:email
+            // scope would silently downgrade every login to "email not verified".
             let emails_response = http_client
                 .request(Self::authenticated_request(
                     Self::USER_EMAILS_URL,
@@ -187,7 +170,6 @@ impl OAuthProviderHandler for GitHubOAuthProvider {
                 CoreError::InternalServerError(format!("Failed to parse emails: {}", e))
             })?;
 
-            // Get email if not provided in user info
             let (email, verified) = if let Some(email) = github_user.email {
                 let verified = Self::profile_email_verified(&emails, email.as_str());
                 (email, verified)
@@ -226,13 +208,9 @@ mod tests {
         }
     }
 
-    // Intent (audit run-1: user-api-public-email-hardcoded-verified): the
-    // /user profile email is a public, user-selectable field — the verified
-    // flag must be derived from the matching /user/emails entry, not asserted
-    // from the mere presence of the attribute. find_or_create_user_by_email
-    // trusts this flag as the sole gate for logging into an existing account
-    // matched by email, so a fabricated true converts a profile-field spoof
-    // into account takeover.
+    // Regression (audit: user-api-public-email-hardcoded-verified): the verified
+    // flag must derive from /user/emails, never the mere presence of the profile
+    // email — a fabricated true turns a profile-field spoof into account takeover.
     #[test]
     fn github_profile_email_verified_requires_verified_emails_entry() {
         let profile = "public@example.com";

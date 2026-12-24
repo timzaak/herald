@@ -1,21 +1,10 @@
-// serde_json::Value indexing (`state_data["key"]` reads and
-// `data["key"] = ...` writes) is panic-free by serde_json's design: reads of
-// a missing key or wrong type yield `Value::Null`, which the `as_str`/
-// `unwrap_or` chains below map to their absence paths; writes insert into the
-// JSON object this module builds itself. clippy's indexing_slicing cannot
-// see that contract, so it is silenced file-wide; slice/array/str indexing
-// must still use `.get()`/`.first()`.
+// serde_json::Value indexing is panic-free (missing/wrong-type reads yield
+// Null, mapped to absence paths); clippy cannot see that contract, so it is
+// silenced file-wide. Slice/array/str indexing must still use .get()/.first().
 #![allow(clippy::indexing_slicing)]
 
-// OAuth token endpoint: authorization-code exchange (PKCE) and the standard
-// refresh grant for MCP credentials.
-//
-// Browser clients exchange an authorization code (obtained via the authorize
-// + login flow) for a Bearer token family; PKCE ensures the code cannot be
-// intercepted and reused. MCP clients use the same code exchange to mint an
-// MCP-scoped family bound to the RFC 8707 resource, and refresh it through
-// the standard `refresh_token` grant — the only rotation path for MCP
-// families (the browser refresh endpoint rejects them).
+// The refresh grant here is the only rotation path for MCP families; the
+// browser refresh endpoint rejects them.
 
 use axum::{
     body::Bytes,
@@ -62,12 +51,10 @@ pub struct TokenRequest {
     pub client_id: Option<String>,
     pub code_verifier: Option<String>,
     pub refresh_token: Option<String>,
-    /// RFC 8707 resource indicator. The MCP authorization_code exchange must
-    /// repeat the code's resource; the refresh grant requires the bound
-    /// resource.
+    /// RFC 8707 resource; the exchange must repeat the code's resource, the
+    /// refresh grant the bound one.
     pub resource: Option<String>,
-    /// Refresh grant only: absent inherits the original scope set, an
-    /// explicit value must equal it exactly.
+    /// Refresh grant only: absent inherits the original set, explicit must equal it.
     pub scope: Option<String>,
 }
 
@@ -80,9 +67,8 @@ pub struct TokenResponse {
     pub token_type: String,
     pub expires_in: u64,
     pub refresh_expires_in: u64,
-    /// OIDC identity token (RS256 JWT). Present only when the authorization
-    /// request carried the `openid` scope; omitted otherwise so non-OIDC
-    /// responses stay byte-identical.
+    /// OIDC identity token; present only when the authorization request
+    /// carried `openid`, so non-OIDC responses stay byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id_token: Option<String>,
 }
@@ -108,9 +94,6 @@ pub struct OAuthTokenError {
     pub error_description: String,
 }
 
-/// Verify PKCE code_verifier against stored code_challenge.
-///
-/// Computes BASE64URL(SHA256(code_verifier)) and compares to the stored challenge.
 fn verify_pkce(code_verifier: &str, code_challenge: &str) -> bool {
     let mut hasher = Sha256::new();
     hasher.update(code_verifier.as_bytes());
@@ -119,10 +102,8 @@ fn verify_pkce(code_verifier: &str, code_challenge: &str) -> bool {
     computed == code_challenge
 }
 
-/// RFC 7636 §4.1 verifier shape: 43..=128 characters from the unreserved set
-/// `ALPHA / DIGIT / "-" / "." / "_" / "~"`. The MCP clients rely on the
-/// full range; checking it here rejects malformed verifiers before the
-/// challenge comparison would silently fail on a non-matching digest.
+/// RFC 7636 §4.1 verifier shape (43..=128, unreserved set) — part of the MCP
+/// client contract; checked here rather than letting the digest silently mismatch.
 fn validate_pkce_verifier(code_verifier: &str) -> Result<(), (String, String)> {
     let len = code_verifier.len();
     let charset_ok = code_verifier
@@ -138,14 +119,8 @@ fn validate_pkce_verifier(code_verifier: &str) -> Result<(), (String, String)> {
     }
 }
 
-/// Parse the token request body.
-///
-/// Standard OIDC/OAuth clients POST `application/x-www-form-urlencoded` per
-/// RFC 6749 §4.1.3 — the discovery document advertises this endpoint to them
-/// (Grafana-style "issuer URL only" setups) — while the first-party flow this
-/// endpoint was built on uses JSON. Both content types deserialize into the
-/// same `TokenRequest` (field names are snake_case, matching the OAuth
-/// parameter names), so one struct serves both wire forms.
+/// Standard OIDC/OAuth clients POST form-urlencoded per RFC 6749 §4.1.3
+/// while the first-party flow uses JSON; one struct serves both wire forms.
 fn parse_token_request(headers: &HeaderMap, body: &[u8]) -> Result<TokenRequest, ApiError> {
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -164,7 +139,6 @@ fn parse_token_request(headers: &HeaderMap, body: &[u8]) -> Result<TokenRequest,
     }
 }
 
-/// 400 with the RFC 6742 §5.2 error body (MCP grant surface).
 fn token_grant_error(error: &str, description: &str) -> Response {
     (
         StatusCode::BAD_REQUEST,
@@ -190,16 +164,14 @@ fn mcp_token_response(response: &McpTokenResponse) -> Response {
         .into_response()
 }
 
-/// Wire form of a granted MCP scope set: stable sort, space-joined.
 fn mcp_scope_wire(scopes: &HashSet<CredentialScope>) -> String {
     let mut wires: Vec<&str> = scopes.iter().filter_map(|s| s.mcp_wire()).collect();
     wires.sort_unstable();
     wires.join(" ")
 }
 
-/// Parse a (normalize-at-authorize) MCP scope string into the scope set.
-/// Every token must be one of the four MCP wires — authorize already
-/// enforced this, so an unknown token here means a tampered state record.
+/// Authorize already enforced the four-wire whitelist, so an unknown token
+/// here means a tampered state record.
 fn parse_mcp_scope(scope: &str) -> Result<HashSet<CredentialScope>, (String, String)> {
     let mut scopes = HashSet::new();
     for token in scope.split_whitespace() {
@@ -239,10 +211,7 @@ fn parse_mcp_scope(scope: &str) -> Result<HashSet<CredentialScope>, (String, Str
     )
 )]
 #[tracing::instrument(
-    // Governance: body carries authorization code, PKCE
-    // code_verifier, refresh tokens, client_id — all credentials/secrets.
-    // state holds handles; realm_id conservatively skipped; headers carries
-    // User-Agent/cookies, ip may be PII. Only http.route is recorded.
+    // Body carries credentials (code, verifier, refresh tokens); only http.route is recorded.
     skip(state, body, headers, ip),
     fields(http.route = "/api/oauth/{realmId}/token")
 )]
@@ -253,9 +222,8 @@ pub async fn oauth_token(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    // Per-IP cap mirroring /authorize: each request costs a Redis GETDEL plus
-    // client_app/user DB reads, so an unauthenticated code flood must not hit
-    // Redis/DB at network speed.
+    // Per-IP cap mirroring /authorize: an unauthenticated code flood must not
+    // hit Redis/DB at network speed.
     rate_limit_hit(
         &state,
         format!("rl:oauth-token:ip:{ip}"),
@@ -266,11 +234,9 @@ pub async fn oauth_token(
 
     let req = parse_token_request(&headers, &body)?;
 
-    // Request-side MCP discrimination: the error-body contract differs by
-    // flow class. MCP-class grant errors (resource-bearing requests, the
-    // preset MCP client, CIMD self-asserted clients) are the RFC 6749
-    // OAuthTokenError shape; every other client keeps the historical
-    // ApiError shape so existing integrations' error parsing is untouched.
+    // MCP-class requests (resource-bearing, preset MCP client, CIMD) get the
+    // RFC 6749 OAuthTokenError shape; other clients keep the historical ApiError
+    // shape so existing integrations' error parsing is untouched.
     let mcp_class_request = req.resource.is_some()
         || req
             .client_id
@@ -326,9 +292,8 @@ async fn token_authorization_code(
     let Some(code_verifier) = req.code_verifier.clone() else {
         return missing_field("'code_verifier' is required");
     };
-    // The verifier shape bound (43..=128 unreserved) is part of the MCP
-    // client contract; applying it to every client would reject legacy
-    // third-party verifiers that only ever faced the digest comparison.
+    // Verifier shape is an MCP-only gate: applying it to every client would
+    // reject legacy third-party verifiers that only ever faced the digest.
     if mcp_class_request && let Err((error, description)) = validate_pkce_verifier(&code_verifier) {
         return Ok(token_grant_error(&error, &description));
     }
@@ -347,10 +312,8 @@ async fn token_authorization_code(
 
     let code_json = match code_json {
         Some(json) => json,
-        // The code was already consumed, expired, or never existed. For the
-        // MCP grant surface the RFC 6749 error body is the client contract
-        // (a 200-capable agent retries authorization, never a form login);
-        // the first-party flow keeps its historical ApiError shape.
+        // Code consumed/expired/never existed: MCP surface gets the RFC 6749
+        // error body, first-party keeps its historical ApiError shape.
         None => {
             if mcp_class_request {
                 return Ok(token_grant_error(
@@ -375,14 +338,12 @@ async fn token_authorization_code(
     let stored_user_id = stored["user_id"].as_str().unwrap_or("");
     let stored_code_challenge = stored["code_challenge"].as_str().unwrap_or("");
 
-    // Code-side MCP classification follows the STORED resource: a code
-    // whose authorize seeded a resource is an MCP-class exchange — own
-    // canonical (opaque family) or an external entry (JWT family). Request
-    // parameters can never upgrade a browser code into this class.
+    // MCP classification follows the STORED resource (own canonical = opaque
+    // family, external entry = JWT family); request parameters can never upgrade
+    // a browser code into this class.
     let stored_resource = stored["resource"].as_str();
 
-    // The resource binding is mandatory and must be repeated by the
-    // exchange request; any other audience this round is refused.
+    // RFC 8707: the exchange must repeat the code's resource; any other audience refused.
     if let Some(resource) = stored_resource
         && req.resource.as_deref() != Some(resource)
     {
@@ -391,19 +352,15 @@ async fn token_authorization_code(
             "the 'resource' parameter must repeat the resource the authorization code was issued for",
         ));
     }
-    // A browser-flow code carries no resource: a request-side `resource`
-    // parameter must not silently audience-bind the exchange (RFC 8707
-    // §3 — the token request's resource must match the authorize
-    // request's; absent ≠ present, so a client adding one here is
-    // misconfigured, not upgrading).
+    // A browser code carries no resource: request-side `resource` must not
+    // silently audience-bind the exchange (RFC 8707 §3 — absent ≠ present).
     if stored_resource.is_none() && req.resource.is_some() {
         return Err(ApiError::bad_request(
             "The 'resource' parameter is not supported for this client",
         ));
     }
-    // CIMD identities hold resource-bound families only: a browser-flow
-    // code for a CIMD client has no client_app row to attach a browser
-    // family to and is refused as an invalid target.
+    // CIMD identities hold resource-bound families only: a browser-flow CIMD
+    // code has no client_app row to attach a family to — refused as invalid target.
     if stored_resource.is_none() && is_cimd_client_id(stored_client_id) {
         return Ok(token_grant_error(
             "invalid_target",
@@ -427,9 +384,8 @@ async fn token_authorization_code(
         return Err(e);
     }
 
-    // Client resolution: registered rows keep their enablement recheck;
-    // CIMD clients have no row (their identity is the validated https
-    // document) and skip straight to the user checks.
+    // Registered rows keep their enablement recheck; CIMD clients have no row
+    // (their identity is the validated https document) and skip to user checks.
     let client_app = if is_cimd_client {
         None
     } else {
@@ -457,8 +413,7 @@ async fn token_authorization_code(
     let user_id = match uuid::Uuid::parse_str(stored_user_id) {
         Ok(user_id) => user_id,
         Err(_) => {
-            // MCP clients parse the RFC 6749 error body; a corrupted code
-            // record is an invalid_grant for them, not an ApiError.
+            // Corrupted code record: invalid_grant for MCP, ApiError for first-party.
             if stored_resource.is_some() {
                 return Ok(token_grant_error(
                     "invalid_grant",
@@ -485,9 +440,8 @@ async fn token_authorization_code(
         }
         return Err(ApiError::bad_request("authorization code user is invalid"));
     }
-    // The login entrances already reject disabled users, but the
-    // authorization code outlives the login by up to its TTL; a user
-    // disabled in between must not receive credentials of any face.
+    // The code outlives the login by up to its TTL; a user disabled in
+    // between must not receive credentials of any face.
     if stored_resource.is_some() && user.status.is_disabled() {
         return Ok(token_grant_error(
             "invalid_grant",
@@ -502,12 +456,9 @@ async fn token_authorization_code(
         let canonical = crate::mcp_metadata::build_mcp_resource_uri(&origin, realm_id);
 
         if resource != canonical {
-            // The signing key (JWT issuance) and the whitelist entry are
-            // external-only failable inputs, fetched concurrently and BEFORE
-            // any family write so a failure never strands a half-issued
-            // family. The own-canonical branch below mints an opaque
-            // credential and must stay key-free: preset MCP clients never
-            // bootstrap an OIDC signing key.
+            // Key + whitelist entry fetched BEFORE any family write so a failure
+            // never strands a half-issued family; the own-canonical branch stays
+            // key-free (preset MCP clients never bootstrap an OIDC signing key).
             let (active_key, entry) =
                 tokio::try_join!(fetch_active_signing_key(state, realm_id), async {
                     state
@@ -524,8 +475,7 @@ async fn token_authorization_code(
                             ApiError::internal("Internal server error".to_string())
                         })
                 },)?;
-            // authorize ↔ exchange race guard: the entry must still be
-            // enabled (disabled entries vanish from this query).
+            // authorize ↔ exchange race guard: entry must still be enabled.
             let Some(entry) = entry else {
                 return Ok(token_grant_error(
                     "invalid_target",
@@ -534,8 +484,7 @@ async fn token_authorization_code(
             };
             let entry_scopes =
                 crate::mcp_metadata::stored_scope_set(&entry.scopes, realm_id, resource)?;
-            // authorize ↔ exchange scope race guard: an entry narrowed
-            // between authorize and exchange must refuse the over-ask.
+            // Scope race guard: an entry narrowed between authorize and exchange refuses the over-ask.
             let granted = crate::mcp_metadata::normalized_scope_tokens(
                 stored["scope"].as_str().unwrap_or(""),
             );
@@ -552,9 +501,8 @@ async fn token_authorization_code(
                     Some(client_app.mcp_token_generation),
                     Some(entry.display_name.clone()),
                 ),
-                // CIMD: family key = the derived UUID (no administrable row,
-                // so no client generation). The display name rides the code
-                // record — the same source the own-canonical branch reads.
+                // CIMD: family key = derived UUID (no row, no client generation);
+                // display name rides the code record, same source as own-canonical.
                 None => (
                     cimd_client_uuid(realm_id, stored_client_id),
                     None,
@@ -562,10 +510,8 @@ async fn token_authorization_code(
                 ),
             };
 
-            // Consent memory at the exchange choke point: the external
-            // table grows monotonically (US-MSA-003 scenario 3). Best-effort
-            // — a failed write degrades to one extra confirmation, never to
-            // a skipped one.
+            // Consent memory at the exchange choke point (US-MSA-003 scenario 3);
+            // best-effort: failure degrades to one extra confirmation, never a skipped one.
             if let Err(error) = state
                 .external_mcp_resource_repo
                 .grant_upsert_union(realm_id, user.id, stored_client_id, resource, &granted)
@@ -596,9 +542,8 @@ async fn token_authorization_code(
                     ApiError::internal("Internal server error")
                 })?;
 
-            // Sign AFTER the family write inputs are all in hand (pure,
-            // failable only on signing-key material problems that the
-            // pre-fetch above already exercised).
+            // Signed after all family-write inputs are in hand; failable only on
+            // key material, already exercised by the pre-fetch above.
             let scope_wire = granted.join(" ");
             let claims = crate::external_token::build_external_access_claims(
                 realm_id,
@@ -623,8 +568,7 @@ async fn token_authorization_code(
         }
 
         let granted_scopes = match stored["scope"].as_str() {
-            // Authorize normalizes the MCP scope (absent → the profile-read
-            // minimum, empty → the empty set).
+            // Authorize normalizes: absent scope → profile-read minimum, empty → empty set.
             Some(scope) => parse_mcp_scope(scope).map_err(|(error, description)| {
                 ApiError::internal(format!("stored MCP scope invalid: {error} {description}"))
             })?,
@@ -632,9 +576,8 @@ async fn token_authorization_code(
         };
         let scope_wire_value = mcp_scope_wire(&granted_scopes);
 
-        // Consent memory: registered clients keep the existing boolean
-        // table; CIMD clients have no client_app row so their memory lives
-        // in the external-resource table with the canonical resource.
+        // Registered clients keep the boolean consent table; CIMD has no row, so
+        // its memory lives in the external-resource table with the canonical resource.
         match &client_app {
             Some(client_app) if !client_app.is_first_party => {
                 crate::consent::record_user_client_grant(state, realm_id, user.id, client_app.id)
@@ -678,11 +621,8 @@ async fn token_authorization_code(
                     ApiError::internal("Internal server error")
                 })?,
             None => {
-                // CIMD own-canonical branch: opaque credential on the derived
-                // family key; the /mcp middleware resolves the client from
-                // the token's `cimd_client_id`. The display name rides the
-                // code record; an absent key (codes seeded before the field
-                // existed) degrades to None.
+                // CIMD own-canonical: opaque credential on the derived family key;
+                // /mcp middleware resolves the client from the token's `cimd_client_id`.
                 let display_name = stored["client_name"].as_str().map(str::to_string);
                 token_service
                     .create_mcp_token_family_for(
@@ -713,39 +653,27 @@ async fn token_authorization_code(
         }));
     }
 
-    // The exchange is the single choke point every entrance's codes pass
-    // through (password, TOTP, passkey, LDAP, social callbacks, and the
-    // consent page), so this is where a completed authorization is
-    // remembered: the next /authorize for this user + client completes
-    // without the consent UI. First-party clients skip the grant — their
-    // login already IS the authorization and they never see consent.
+    // Single choke point all entrance codes pass through, so a completed
+    // authorization is remembered here (next /authorize skips the consent UI).
+    // First-party clients skip the grant — their login IS the authorization.
     let client_app = client_app.expect("browser exchange requires a registered client");
     if !client_app.is_first_party {
         crate::consent::record_user_client_grant(state, realm_id, user.id, client_app.id).await;
     }
 
-    // OIDC layer: mint an id_token only when the authorization request asked
-    // for the `openid` scope. Everything inside this branch is incremental —
-    // a flow without `openid` produces the identical response as before.
-    //
-    // The mint runs BEFORE the token family is written: every step in it can
-    // fail (disabled user, profile read, signing-key fetch/decrypt/sign), and
-    // once the family lands in Redis the response may no longer fail — a 500
-    // after that point would burn the one-time code, strand an orphan token
-    // family per retry, and force the user back through login.
+    // The id_token mint runs BEFORE the family write: every step can fail, and
+    // once the family lands in Redis the response may no longer fail — a late
+    // 500 burns the one-time code and strands an orphan family per retry.
     let stored_scope = stored["scope"].as_str();
     let openid_requested = herald_api_auth::oauth_oidc::scope_requests_openid(stored_scope);
     let id_token = if openid_requested {
-        // The login-side entrances already reject disabled users, but the
-        // authorization code outlives the login by up to its TTL; a user
-        // disabled in between must not receive an identity token.
+        // The code outlives the login by up to its TTL; a user disabled in
+        // between must not receive an identity token.
         if user.status.is_disabled() {
             return Err(ApiError::bad_request("authorization code user is invalid"));
         }
         let nonce = stored["nonce"].as_str().map(str::to_string);
-        // The profile row, the active signing key, the realm origin, and
-        // the third-party-visible attribute claims are independent reads —
-        // fetch them concurrently instead of paying four serial DB
+        // Four independent reads fetched concurrently — avoids serial DB
         // round-trips on the login critical path.
         let (nickname, active_key, origin, attribute_claims) = tokio::try_join!(
             crate::oidc_id_token::profile_nickname(state, &user),
@@ -798,11 +726,8 @@ async fn token_authorization_code(
     .into_response())
 }
 
-/// The registered-client recheck chain both MCP refresh branches share: the
-/// row must exist, be enabled, be the family's bound client, and still carry
-/// the frozen generation. `stale_message` differs by audience class.
-/// `Ok(Some(response))` is the RFC 6749 rejection to return; `Ok(None)`
-/// means every check passed.
+/// Shared registered-client recheck chain: enabled, bound to the family, frozen
+/// generation intact. `Ok(Some)` = RFC 6749 rejection to return, `Ok(None)` = passed.
 async fn recheck_registered_client(
     state: &AppState,
     realm_id: &str,
@@ -832,8 +757,7 @@ async fn recheck_registered_client(
     Ok(None)
 }
 
-/// CIMD family identity: the family key is the deterministic derived UUID
-/// of the requesting https identity (no client_app row exists to re-check).
+/// Family key = deterministic derived UUID of the https identity (no row to re-check).
 fn is_cimd_family_key(
     realm_id: &str,
     request_client_id: &str,
@@ -843,8 +767,7 @@ fn is_cimd_family_key(
         && cimd_client_uuid(realm_id, request_client_id) == family_client_app_id
 }
 
-/// The active OIDC signing key, mapped to the shared "key unavailable" 500
-/// face — the fetch both JWT-issuing refresh/exchange paths perform.
+/// Active OIDC signing key, mapped to the shared "key unavailable" 500 face.
 async fn fetch_active_signing_key(
     state: &AppState,
     realm_id: &str,
@@ -859,12 +782,9 @@ async fn fetch_active_signing_key(
         })
 }
 
-/// Standard refresh grant for every resource-bound MCP family: own-canonical
-/// families keep the existing recheck chain, external-entry families
-/// re-verify the whitelist entry's enabled state and generation and
-/// re-derive the scope intersection. The trusted family record supplies the
-/// audience/generation/scope bindings; the request may only repeat them,
-/// never change them.
+/// Refresh grant for resource-bound MCP families. The trusted family record
+/// supplies the audience/generation/scope bindings; the request may only
+/// repeat them, never change them.
 async fn token_refresh(
     state: &AppState,
     realm_id: &str,
@@ -918,8 +838,7 @@ async fn token_refresh(
         ));
     };
 
-    // Trusted bindings from the family record — the request can only repeat
-    // them, and the rotation function re-checks every field atomically.
+    // Trusted bindings from the family record; the rotation re-checks every field atomically.
     let (Some(family_audience), Some(family_generation)) =
         (family.audience.clone(), family.mcp_token_generation)
     else {
@@ -929,8 +848,7 @@ async fn token_refresh(
         ));
     };
 
-    // Only MCP-class families rotate here; browser families are dead on
-    // this face (their rotation endpoint is the browser one).
+    // Only MCP families rotate here; browser families rotate via the browser endpoint.
     if family.credential_class != CredentialClass::Mcp {
         return Ok(token_grant_error(
             "invalid_grant",
@@ -947,10 +865,9 @@ async fn token_refresh(
             "the 'resource' parameter must equal the resource this refresh token was issued for",
         ));
     }
-    // Explicit scope must equal the granted set — the refresh grant cannot
-    // widen or shift what was authorized. External families defer to their
-    // branch below: the comparison target there is the narrowed intersection
-    // with the entry's CURRENT scope list, not the frozen issuance-time set.
+    // Explicit scope must equal the granted set — refresh cannot widen or shift
+    // what was authorized. External families defer to their branch below, whose
+    // target is the narrowed intersection with the entry's CURRENT list.
     if let Some(scope) = req.scope.as_deref()
         && !family.external_family
     {
@@ -989,14 +906,12 @@ async fn token_refresh(
     }
 
     if family_audience == canonical {
-        // CIMD clients have no client_app row: the Lua binding re-checks
-        // (realm/client/audience/generation) remain authoritative and the
-        // user checks above still ran.
+        // CIMD: no client_app row; the Lua binding re-checks (realm/client/
+        // audience/generation) remain authoritative; user checks above still ran.
         let is_cimd_family = family.client_generation.is_none()
             && is_cimd_family_key(realm_id, request_client_id, family.client_app_id);
         if !is_cimd_family {
-            // Client disabled (and possibly re-enabled) since issuance: the
-            // whole family is dead by construction.
+            // Disabled (and possibly re-enabled) since issuance: family dead by construction.
             if let Some(rejection) = recheck_registered_client(
                 state,
                 realm_id,
@@ -1039,10 +954,9 @@ async fn token_refresh(
             }
         }
     } else {
-        // The entry is the audience's kill switch: disabled/deleted entries
-        // refuse every refresh immediately; re-enabling does not revive
-        // families (generation monotonicity), and a client disable-re-enable
-        // is mirrored by the frozen client generation.
+        // The entry is the audience's kill switch: disabled/deleted entries refuse
+        // every refresh; re-enabling does not revive families (generation
+        // monotonicity); a client disable-re-enable is mirrored by the frozen generation.
         let entry = state
             .external_mcp_resource_repo
             .find_enabled_by_uri(realm_id, &family_audience)
@@ -1063,8 +977,7 @@ async fn token_refresh(
             ));
         };
         if entry.generation != family_generation {
-            // Disabled (and possibly re-enabled) since issuance: the whole
-            // family is dead by construction (US-MSA-002 scenario 2).
+            // Disabled/re-enabled since issuance: family dead by construction (US-MSA-002 s2).
             return Ok(token_grant_error(
                 "invalid_grant",
                 "refresh token is invalid, expired, or revoked",
@@ -1072,15 +985,12 @@ async fn token_refresh(
         }
 
         if !family.external_family {
-            // A family bound to a non-canonical audience without the
-            // external marker is corrupt — refuse closed.
+            // Non-canonical audience without the external marker is corrupt — refuse closed.
             return Ok(token_grant_error(
                 "invalid_grant",
                 "refresh token is invalid, expired, or revoked",
             ));
         }
-        // Absent = the scope-less external family; the entry re-check and
-        // the (empty) intersection below handle it identically.
         let external_scopes = family.external_scopes.clone().unwrap_or_default();
 
         match family.client_generation {
@@ -1105,9 +1015,8 @@ async fn token_refresh(
             }
         }
 
-        // Scope intersection with the entry's CURRENT list (PRD §4.1
-        // renewal rule: narrowing takes effect at the latest on the next
-        // renewal). Empty intersection → nothing left to authorize.
+        // Intersection with the entry's CURRENT list (PRD §4.1: narrowing takes
+        // effect at the latest on the next renewal). Empty → nothing left to authorize.
         let entry_scopes =
             crate::mcp_metadata::stored_scope_set(&entry.scopes, realm_id, &family_audience)?;
         // Family scopes are sorted; the filter keeps that order.
@@ -1121,11 +1030,9 @@ async fn token_refresh(
                 "no requested scope remains allowed for this resource",
             ));
         }
-        // Explicit scope must equal what this renewal will actually grant —
-        // the intersection above, not the frozen issuance-time set: after an
-        // admin narrows the entry, a client echoing the scope its last
-        // refresh response returned must still pass (RFC 6749 §6 lets the
-        // refresh request repeat the granted scope).
+        // Explicit scope must equal what this renewal grants — the intersection,
+        // not the frozen issuance-time set: after an admin narrows the entry, a
+        // client echoing its last refresh's scope must still pass (RFC 6749 §6).
         if let Some(scope) = req.scope.as_deref() {
             let requested = crate::mcp_metadata::normalized_scope_tokens(scope);
             if requested != intersection {
@@ -1137,13 +1044,9 @@ async fn token_refresh(
         }
         let scope_wire_value = intersection.join(" ");
 
-        // Failable inputs BEFORE the rotation commits, mirroring the
-        // exchange path's ordering: the signing key lives in PostgreSQL
-        // while the rotation commits to Redis — fetching it afterwards
-        // would strand a committed rotation (the new refresh token never
-        // delivered, the old one already successor-marked; the client's
-        // standard 5xx retry then trips reuse detection and kills the
-        // family for a transient, unrelated-store failure).
+        // Signing key fetched BEFORE the rotation commits (Postgres vs Redis):
+        // fetching after would strand a committed rotation whose 5xx retry trips
+        // reuse detection and kills the family on a transient failure.
         let active_key = fetch_active_signing_key(state, realm_id).await?;
 
         let binding = RefreshBinding {
@@ -1166,9 +1069,8 @@ async fn token_refresh(
             }
         };
 
-        // The new access credential is the audience-bound JWT; no opaque
-        // access record is created or consulted. Signing itself is
-        // in-process (the only remaining post-rotation failure surface).
+        // New access credential is the audience-bound JWT; no opaque access record.
+        // Signing is the only remaining post-rotation failure surface.
         let claims = crate::external_token::build_external_access_claims(
             realm_id,
             request_client_id,
@@ -1267,8 +1169,7 @@ mod tests {
     }
 
     // WHY: standard OIDC clients (Grafana-style) POST form-encoded per RFC
-    // 6749 §4.1.3 and the discovery document points them at this endpoint —
-    // the JSON body the first-party flow uses must not be the only wire form.
+    // 6749 §4.1.3; the JSON body must not be the only wire form.
     #[test]
     fn parse_token_request_accepts_form_and_json_bodies() {
         let from_form = parse_token_request(
@@ -1316,19 +1217,15 @@ mod tests {
 
     #[test]
     fn parse_token_request_rejects_unparseable_bodies() {
-        // A form body of unknown-but-well-formed pairs parses (fields are
-        // all-Option and grant-validated later); form_urlencoded is lenient
-        // about stray bytes. The JSON branch rejects non-JSON bytes and
-        // wrongly-typed fields outright.
+        // Well-formed unknown pairs parse (all-Option fields, grant-validated
+        // later); JSON rejects non-JSON bytes and wrongly-typed fields.
         assert!(parse_token_request(&form_headers(), b"grant_type=code&x=1").is_ok());
         assert!(parse_token_request(&json_headers(), b"not json at all").is_err());
         assert!(parse_token_request(&json_headers(), br#"{"grant_type": 5}"#).is_err());
     }
 
-    // WHY (openid-connect.md §5.1 双编码): the wire handler accepts both
-    // encodings, but standard OIDC clients generate calls from the OpenAPI
-    // contract — a JSON-only requestBody leaves the RFC 6749 form path
-    // undocumented to anyone reading the spec.
+    // WHY (openid-connect.md §5.1 dual encoding): standard OIDC clients read
+    // the OpenAPI contract; a JSON-only requestBody hides the RFC 6749 form path.
     #[test]
     fn openapi_token_request_body_declares_json_and_form() {
         use utoipa::OpenApi as _;
@@ -1346,9 +1243,8 @@ mod tests {
             .request_body
             .as_ref()
             .expect("token operation must declare a request body");
-        // utoipa 6: `request_body` is `RefOr<RequestBody>`; the
-        // #[utoipa::path] macro always inlines it — a $ref would leave the
-        // RFC 6749 form path undocumented.
+        // utoipa 6: #[utoipa::path] always inlines the requestBody — a $ref
+        // would leave the RFC 6749 form path undocumented.
         let content = match request_body {
             utoipa::openapi::RefOr::T(body) => &body.content,
             utoipa::openapi::RefOr::Ref(_) => panic!("token requestBody must be inline"),
@@ -1364,8 +1260,7 @@ mod tests {
 
     #[test]
     fn verify_pkce_correct_challenge() {
-        // Known test vector: code_verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-        // SHA256 + BASE64URL(no pad) = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        // Known RFC 7636 test vector (SHA256 + BASE64URL, no pad).
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
         assert!(verify_pkce(verifier, challenge));
@@ -1379,7 +1274,6 @@ mod tests {
 
     #[test]
     fn verify_pkce_empty_inputs() {
-        // Empty verifier with empty challenge: SHA256("") base64url'd
         let hash = {
             let mut h = Sha256::new();
             h.update(b"");
@@ -1389,8 +1283,7 @@ mod tests {
     }
 
     // WHY: RFC 7636 verifier bounds are part of the MCP PKCE contract; a
-    // too-short or charset-violating verifier must fail validation, not just
-    // digest-mismatch.
+    // violating verifier must fail shape validation, not just digest-mismatch.
     #[test]
     fn pkce_verifier_shape_follows_rfc7636() {
         assert!(validate_pkce_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk").is_ok());
@@ -1402,8 +1295,7 @@ mod tests {
         assert!(validate_pkce_verifier(&bad_charset).is_err());
     }
 
-    // WHY: the scope wire set is the MCP capability contract; the response
-    // must echo it in a stable order so clients can diff authorizations.
+    // WHY: the stable wire order is the contract clients use to diff authorizations.
     #[test]
     fn mcp_scope_wire_is_sorted_and_space_joined() {
         let scopes: HashSet<CredentialScope> = [

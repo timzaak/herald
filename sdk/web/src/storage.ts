@@ -1,11 +1,7 @@
 /**
- * Pluggable refresh-token storage (DEC-js-sdk-006).
- *
- * The access token NEVER passes through `TokenStorage` — it lives only in the
- * in-memory holder (`session.ts`). The default implementation persists the
- * (rotating, reuse-detected) refresh token to `localStorage`, matching the
- * Herald own-frontend risk posture. Non-browser / SSR integrators must inject
- * an adapter or use `memoryStorage()`.
+ * Pluggable refresh-token storage (DEC-js-sdk-006). The access token never
+ * passes through here — it lives only in the in-memory holder. Default persists
+ * the rotating refresh token to `localStorage`; SSR integrators inject an adapter.
  */
 
 import { HeraldError } from './errors'
@@ -14,12 +10,9 @@ export interface TokenStorage {
   getRefreshToken(): string | null
   setRefreshToken(token: string | null): void
   /**
-   * Identity of the shared storage slot. Two clients whose
-   * storages share one slot contend for the same rotating refresh token, so
-   * the transport uses this as the cross-tab refresh-lock key
-   * (`navigator.locks`); absent → the transport falls back to per-instance
-   * single-flight only and concurrent tabs sharing the slot can trigger the
-   * backend's reuse detection.
+   * Identity of the shared storage slot, used as the cross-tab refresh-lock
+   * key (`navigator.locks`); absent → per-instance single-flight only, and
+   * concurrent tabs sharing the slot can trigger the backend's reuse detection.
    */
   readonly scopeKey?: string
 }
@@ -37,8 +30,7 @@ export function memoryStorage(): TokenStorage {
 
 /**
  * `localStorage`-backed storage (browser default). Throws `HeraldError
- * { kind: 'ssr-no-storage' }` when `localStorage` is unavailable so SSR/Node
- * misuse fails fast instead of silently no-op'ing.
+ * { kind: 'ssr-no-storage' }` when `localStorage` is unavailable (SSR/Node).
  */
 export function localStorageStorage(key: string): TokenStorage {
   if (typeof localStorage === 'undefined' || localStorage === null) {

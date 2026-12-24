@@ -1,12 +1,5 @@
-// Scenario tests: SMS OTP login (send + verify + status).
-// Coverage: US-PL-002 — bound-user login success, no-auto-register 409,
-// anti-enumeration, writing-form normalization, code lifecycle (wrong-code
-// attempts / one-time consumption), disabled-account and consent gates.
-//
-// Harness notes: the SMS channel fails loud when unconfigured, so send
-// scenarios assert real wiremock dispatch. `RateLimitConfig.enforce_in_dev`
-// defaults to false, so rate-limit branches assert their non-429 behaviour
-// and MUST NOT be strengthened to assert 429.
+// SMS OTP login scenarios (US-PL-002): bound-user login, no-auto-register 409, anti-enumeration, normalization, code lifecycle, disabled-account and consent gates.
+// Harness: the SMS channel fails loud when unconfigured (real wiremock dispatch asserted); enforce_in_dev defaults false — rate-limit branches assert non-429 and MUST NOT be strengthened to 429.
 
 use crate::tests::helpers::otp_helpers::{
     SMS_OTP_CODE_TTL_SECONDS, SMS_OTP_MAX_ATTEMPTS, enable_phone_login, inject_sms_otp_code,
@@ -67,7 +60,6 @@ async fn phone_login_status(ctx: &TestContext) -> axum::response::Response {
         .unwrap()
 }
 
-/// Recorded consent keeps the login-as-consent gate off the happy path.
 async fn create_active_phone_user(
     ctx: &TestContext,
     email: &str,
@@ -92,8 +84,7 @@ async fn create_active_phone_user(
     user_id
 }
 
-/// US-PL-002: known code → verify issues a Bearer session (custom-UI
-/// direction).
+/// US-PL-002
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_sms_otp_send_then_verify_login_success(ctx: &mut TestContext) {
@@ -141,8 +132,7 @@ async fn test_scenario_sms_otp_send_then_verify_login_success(ctx: &mut TestCont
     assert!(verify_body["refreshToken"].as_str().is_some());
 }
 
-/// US-PL-002 (scenario 4): unregistered phone → 409 `phone_not_registered`
-/// with no agreements field (no auto-register), no code stored, no dispatch.
+/// US-PL-002 (scenario 4)
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_sms_otp_send_unregistered_rejected_without_account_creation(
@@ -181,8 +171,7 @@ async fn test_scenario_sms_otp_send_unregistered_rejected_without_account_creati
     );
 }
 
-/// US-PL-002 (scenario 5): existing-but-forbidden account → byte-identical
-/// 200 with no code stored and no dispatch (anti-enumeration).
+/// US-PL-002 (scenario 5)
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_sms_otp_send_disabled_account_fake_success_no_code(ctx: &mut TestContext) {
@@ -222,8 +211,7 @@ async fn test_scenario_sms_otp_send_disabled_account_fake_success_no_code(ctx: &
     );
 }
 
-/// Every writing form of one number normalizes to the same account and the
-/// same Redis code key.
+/// Every writing form of one number normalizes to the same account and the same Redis code key.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_sms_otp_writing_forms_normalize_to_same_account(ctx: &mut TestContext) {
@@ -318,7 +306,7 @@ async fn test_scenario_sms_otp_dangling_channel_state_rejected(ctx: &mut TestCon
     );
 }
 
-/// US-PL-002 (scenario 2): exhausting the wrong-code budget invalidates the
+/// US-PL-002 (scenario 2)
 /// code — a later correct code is rejected.
 #[test_context(TestContext)]
 #[tokio::test]
@@ -339,7 +327,6 @@ async fn test_scenario_sms_otp_verify_wrong_code_attempts_then_exhaustion(ctx: &
     )
     .await;
 
-    // max_attempts - 1 wrong submissions: still 400, counter climbing.
     for i in 1..SMS_OTP_MAX_ATTEMPTS {
         let resp = verify_otp(ctx, &e164, "000000").await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
@@ -367,8 +354,7 @@ async fn test_scenario_sms_otp_verify_wrong_code_attempts_then_exhaustion(ctx: &
     );
 }
 
-/// US-PL-002 (scenario 6): one-time consumption — a used code cannot be
-/// replayed.
+/// US-PL-002 (scenario 6)
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_sms_otp_verify_one_time_consumption_no_replay(ctx: &mut TestContext) {

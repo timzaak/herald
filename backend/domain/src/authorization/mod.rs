@@ -14,9 +14,7 @@ pub struct Role {
     pub name: String,
     pub description: Option<String>,
     pub realm_id: String,
-    /// Management namespace only: the client app this role definition is
-    /// grouped under. NOT an authorization boundary — evaluation never reads
-    /// this; a granted role is effective realm-wide.
+    /// Management namespace grouping only; NOT an authorization boundary — evaluation never reads this, roles are realm-wide
     pub client_id: String,
     pub is_builtin: bool,
     pub created_at: DateTime<Utc>,
@@ -67,8 +65,7 @@ impl Entity for Permission {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PolicyCheck {
     pub realm_id: String,
-    /// Request context only — not part of evaluation. The repository adapter
-    /// drops it before calling the checker (client is not an authz boundary).
+    /// Request context only, not part of evaluation — the repository adapter drops it before calling the checker
     pub client_id: String,
     pub user_id: String,
     pub resource: String,
@@ -129,9 +126,7 @@ pub trait RoleRepository: Send + Sync {
         request: CreateRoleRequest,
     ) -> impl Future<Output = Result<Role, CoreError>> + Send;
 
-    /// Fetch a role by ID, scoped to `realm_id`. A role outside the realm
-    /// resolves to `NotFound` — the repository enforces the tenant boundary
-    /// so callers cannot forget it.
+    /// Scoped to `realm_id`: a role outside the realm resolves to `NotFound` (tenant boundary enforced here)
     fn get_role_by_id(
         &self,
         realm_id: &str,
@@ -151,17 +146,14 @@ pub trait RoleRepository: Send + Sync {
         client_id: &str,
     ) -> impl Future<Output = Result<Vec<Role>, CoreError>> + Send;
 
-    /// Delete a role scoped to `realm_id`. Deleting a role outside the
-    /// realm affects zero rows (idempotent no-op), never another tenant's row.
+    /// Scoped to `realm_id`; a role outside the realm affects zero rows (idempotent no-op), never another tenant's row
     fn delete_role(
         &self,
         realm_id: &str,
         id: Uuid,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Batch query roles by IDs (for validating role assignments), scoped to
-    /// `realm_id`: IDs resolving to roles in other realms are silently absent
-    /// from the result.
+    /// Batch query roles by IDs, scoped to `realm_id`: IDs in other realms are silently absent from the result
     fn find_by_ids(
         &self,
         realm_id: &str,
@@ -176,8 +168,7 @@ pub trait PermissionRepository: Send + Sync {
         request: CreatePermissionRequest,
     ) -> impl Future<Output = Result<Permission, CoreError>> + Send;
 
-    /// Fetch a permission by ID, scoped to `realm_id`. A permission outside
-    /// the realm resolves to `NotFound`.
+    /// Scoped to `realm_id`: a permission outside the realm resolves to `NotFound`
     fn get_permission_by_id(
         &self,
         realm_id: &str,
@@ -189,8 +180,7 @@ pub trait PermissionRepository: Send + Sync {
         realm_id: &str,
     ) -> impl Future<Output = Result<Vec<Permission>, CoreError>> + Send;
 
-    /// Delete a permission scoped to `realm_id`. Deleting a permission
-    /// outside the realm affects zero rows, never another tenant's row.
+    /// Scoped to `realm_id`; outside-realm deletes affect zero rows, never another tenant's row
     fn delete_permission(
         &self,
         realm_id: &str,
@@ -232,7 +222,6 @@ pub trait AuthorizationRepository: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Role>, CoreError>> + Send;
 }
 
-/// Request to assign a role to a user
 #[derive(Debug, Clone)]
 pub struct AssignRoleToUserRequest {
     pub realm_id: String,
@@ -241,16 +230,13 @@ pub struct AssignRoleToUserRequest {
     pub client_id: String,
 }
 
-/// UserRoleRepository - Domain Port
 #[cfg_attr(test, mockall::automock)]
 pub trait UserRoleRepository: Send + Sync {
-    /// Assign a role to a user
     fn assign_role_to_user(
         &self,
         request: AssignRoleToUserRequest,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Invalidate user role cache
     fn invalidate_cache(
         &self,
         realm_id: &str,
@@ -325,12 +311,10 @@ pub trait AuthorizationService: Send + Sync {
 
 pub mod principal;
 
-// Service implementations
 pub mod permission_service;
 pub mod policy_semantics;
 pub mod services;
 
-// Re-exports
 pub use permission_service::{PermissionService, Policy};
 pub use principal::PrincipalRef;
 pub use principal::principal_types;

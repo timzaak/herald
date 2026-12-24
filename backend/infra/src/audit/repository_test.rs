@@ -131,7 +131,6 @@ audit_repo_test!(test_list_paginated_action_filter, |repo| {
 audit_repo_test!(test_list_paginated_combined_filters, |repo| {
     let realm_id = "audit_combined_filter_realm";
 
-    // Insert events with varying properties
     repo.create(make_event_with_overrides(
         realm_id,
         AuditCategory::Auth,
@@ -166,7 +165,6 @@ audit_repo_test!(test_list_paginated_combined_filters, |repo| {
     .await
     .unwrap();
 
-    // Filter: Auth category + actor_combined_1
     let filters = AuditEventFilters {
         category: Some(AuditCategory::Auth),
         actor_id: Some("actor_combined_1".to_string()),
@@ -183,7 +181,6 @@ audit_repo_test!(test_list_paginated_combined_filters, |repo| {
         "should find 2 Auth events by actor_combined_1"
     );
 
-    // Filter: Auth category + Success result
     let filters_success = AuditEventFilters {
         category: Some(AuditCategory::Auth),
         action: Some(AuditAction::AuthLogin),

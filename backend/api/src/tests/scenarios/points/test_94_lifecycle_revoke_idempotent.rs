@@ -1,7 +1,4 @@
-// User Stories: US-PU-010, US-CB-008
-// Subscription/free-periodic credits now use quota entitlements, not ledger-row
-// reclaim. Revoke removes the entitlement from the active window set; already
-// written consume rows remain as audit/usage history and are not reversed.
+// US-PU-010, US-CB-008: quota-entitlement revoke removes the entitlement from the active window set; already-written consume rows remain as audit history.
 
 use crate::tests::helpers::points_helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext;

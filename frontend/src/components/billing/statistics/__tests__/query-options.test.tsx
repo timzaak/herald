@@ -36,7 +36,6 @@ function makePaymentStats(overrides: Partial<PaymentStatsResponse> = {}): Paymen
     failedCount: 0,
     amountsByCurrency: [],
     providers: [],
-    // Empty realms still receive a fully zero-filled series from the backend.
     paymentTrend: Array.from({ length: 7 }, (_, i) => ({
       date: `2026-09-0${i + 1}`,
       succeededCount: 0,
@@ -62,7 +61,6 @@ function makePointsStats(
   }
 }
 
-// Minimal observer exercising the query options through React Query
 function StatsObserver({
   realmId,
   days,
@@ -91,8 +89,6 @@ describe('billing statistics query options', () => {
   beforeEach(() => {
     server.resetHandlers()
   })
-
-  // ==================== Endpoint + days passthrough ====================
 
   it('hits both stats endpoints and passes the selected window as days', async () => {
     const capturedQueries: string[] = []
@@ -125,11 +121,8 @@ describe('billing statistics query options', () => {
     expect(await screen.findByTestId('stats-error', undefined, { timeout: 5000 })).toBeVisible()
   })
 
-  // ==================== Window key isolation ====================
-
   it('keeps the 7-day and 30-day windows in separate query cache entries', async () => {
-    // Window switching is a query-key change; each window must resolve to its
-    // own data, never a cached hit from the other window.
+    // Each window must resolve to its own data, never a cached hit from the other window.
     server.use(
       http.get(`${API_BASE_URL}/api/bill/stats/payments`, ({ request }) => {
         const days = new URL(request.url).searchParams.get('days')
@@ -196,7 +189,6 @@ describe('payment statistics panel all-zero window', () => {
     expect(within(screen.getByTestId('payment-success-count-card')).getByText('0')).toBeVisible()
     expect(within(screen.getByTestId('payment-failed-count-card')).getByText('0')).toBeVisible()
 
-    // An all-zero window must read as "no data" — not a zero-filled chart.
     expect(within(screen.getByTestId('payment-trend-chart')).getByText('No data')).toBeVisible()
     expect(
       within(screen.getByTestId('payment-amount-by-currency-list')).getByText('No data')

@@ -53,7 +53,6 @@ pub async fn update_client_app(
         "Updating client app"
     );
 
-    // Create service request
     let service_request = UpdateClientAppRequest {
         name: payload.name.clone(),
         description: payload.description.clone(),
@@ -71,9 +70,8 @@ pub async fn update_client_app(
         turnstile_secret_key: payload.turnstile_secret_key.clone(),
     };
 
-    // Persist through the service layer first: the realm boundary check and
-    // request validation (redirect URIs, TTL bounds) run inside, so a rejected
-    // update returns before any session side effect.
+    // Service call first: realm-boundary and validation run inside, so a rejected
+    // update precedes any session side effect.
     let client_service = state.service.client_service();
     let client_app = client_service
         .update_client_app(admin.identity().clone(), id, service_request)
@@ -92,12 +90,9 @@ pub async fn update_client_app(
             }
         })?;
 
-    // Revoke browser token families only after a disable persisted, so a
-    // disabled app does not keep active tokens in the wild. Revocation follows
-    // persistence (rather than preceding it) so a rejected update never logs
-    // the app's users out; a revocation failure after a persisted disable
-    // surfaces as 500 — the disable holds, and outstanding tokens die at their
-    // natural expiry.
+    // Revoke token families only after a disable persisted; revoking before
+    // persistence would log users out on a rejected update. On failure the
+    // disable holds and outstanding tokens die at natural expiry.
     if payload.enabled == Some(false) {
         state
             .browser_token_service
@@ -110,8 +105,7 @@ pub async fn update_client_app(
             })?;
     }
 
-    // Convert domain model to API response model. Echo the new secret only when
-    // the caller asked to regenerate it.
+    // Echo the new secret only when the caller asked to regenerate it.
     let client_secret = payload
         .regenerate_secret
         .filter(|regenerate| *regenerate)

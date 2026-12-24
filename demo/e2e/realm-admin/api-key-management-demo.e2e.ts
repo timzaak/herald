@@ -1,22 +1,5 @@
-/**
- * API Key Management Demo Tests
- *
- * 相关用户故事（同页面的在册故事，本 demo 未逐条断言其验收场景）:
- * - docs/user-stories/core/realm-admin.md:
- *   - US-RA-016: API Key 角色管理
- *   - US-RA-017: 创建 API Key 时绑定角色
- *   - US-RA-018: API Key 按 Client App 隔离
- *
- * 范围声明：本 demo 覆盖的是 API Key 页面的通用 CRUD 生命周期、过期时间与
- * 启用/禁用切换——这些行为未编入在册用户故事；上述三条故事的验收场景
- * （角色分配/创建时绑定/Client App 隔离）不在本 demo 断言范围内。
- * @see ../../../docs/user-stories/core/realm-admin.md
- *
- * Test Structure:
- * 1. Complete API Key Lifecycle (Create -> Reveal -> Copy -> Done -> Edit -> Delete)
- * 2. API Key with Expiration
- * 3. Toggle Enabled Status from List
- */
+// US-RA-016/017/018 - API Key page CRUD/expiry/toggle lifecycle demo; the stories' acceptance
+// scenarios (role assignment, bind-on-create, Client App isolation) are NOT asserted here.
 
 import { test, cleanupTestData, expect } from '../fixtures/demo-page.fixtures'
 import { ApiKeysPage } from '../pages/api-keys-page'
@@ -38,9 +21,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // Test 1: Complete API Key Lifecycle (Create -> Reveal -> Copy -> Done -> Edit -> Delete)
-  // ============================================================================
   test('Complete API Key Lifecycle', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const originalName = `Lifecycle Key ${testStartTime}`
     const updatedName = `Updated Lifecycle Key ${testStartTime}`
@@ -128,7 +108,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
       await apiKeyPage.goto()
       await apiKeyPage.waitForApiKeyByName(updatedName)
 
-      // Verify "Disabled" badge
       const row = await apiKeyPage.findRowByName(updatedName)
       expect(row).not.toBeNull()
       const badge = row!.locator('[data-testid="api-key-status-badge"]')
@@ -150,9 +129,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // Test 2: API Key with Expiration
-  // ============================================================================
   test('API Key with Expiration', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const keyName = `Expiry Key ${testStartTime}`
 
@@ -182,7 +158,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
       expect(keyValue.length).toBeGreaterThan(0)
       console.log('Revealed key value verified')
 
-      // Click Done to return to list
       await apiKeyPage.smartClick(apiKeyPage.doneButton)
       await expect(apiKeyPage.container).toBeVisible({ timeout: 5000 })
       console.log('Returned to list page')
@@ -192,7 +167,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
       const apiKeyPage = new ApiKeysPage(page, demoLogger)
       await apiKeyPage.waitForApiKeyByName(keyName)
 
-      // Verify "Expires" column shows a formatted date (not "Never")
       const row = await apiKeyPage.findRowByName(keyName)
       expect(row).not.toBeNull()
       const expiresCell = row!.locator('[data-testid="api-key-expires"]')
@@ -211,9 +185,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
     })
   })
 
-  // ============================================================================
-  // Test 3: Toggle Enabled Status from List
-  // ============================================================================
   test('Toggle Enabled Status from List', async ({ page, loginPage, demoLogger, testStartTime }) => {
     const keyName = `Toggle Key ${testStartTime}`
 
@@ -229,7 +200,6 @@ test.describe('[Realm Admin] API Key Management Demo Tests', () => {
       await apiKeyPage.fillCreateForm({ name: keyName })
       await apiKeyPage.submitForm()
 
-      // Wait for reveal page and click Done
       await apiKeyPage.waitForRevealPage()
       await apiKeyPage.smartClick(apiKeyPage.doneButton)
       await expect(apiKeyPage.container).toBeVisible({ timeout: 5000 })

@@ -66,8 +66,7 @@ describe('CreateRoleDialog client namespace selection (permissions.md §7)', () 
   })
 
   it('GIVEN no explicit selection WHEN creating a role THEN it lands in the admin-web-console namespace', async () => {
-    // INTENT: client_id 是管理命名空间而非授权边界；默认必须保持控制台
-    // 命名空间，否则存量建角流程（内置角色同命名空间、e2e、审计）会被静默改变。
+    // INTENT: client_id 是管理命名空间；默认必须保持控制台命名空间，否则存量建角流程被静默改变。
     mockListClientApps.mockResolvedValue({
       data: { items: [consoleApp, mobileApp], page: 0, pageSize: 100, total: 2 },
     })
@@ -85,8 +84,7 @@ describe('CreateRoleDialog client namespace selection (permissions.md §7)', () 
   })
 
   it('GIVEN another client app is selected WHEN creating a role THEN it lands in that client namespace', async () => {
-    // INTENT: 角色页需能为 realm 内其它 Client App 定义角色（列表已展示
-    // 跨 client 角色）；提交的 clientId 必须来自所选应用，而非硬编码。
+    // INTENT: 提交的 clientId 必须来自所选应用，而非硬编码。
     mockListClientApps.mockResolvedValue({
       data: { items: [consoleApp, mobileApp], page: 0, pageSize: 100, total: 2 },
     })
@@ -106,8 +104,7 @@ describe('CreateRoleDialog client namespace selection (permissions.md §7)', () 
   })
 
   it('GIVEN the client app list fails to load WHEN creating a role THEN the selector is hidden and the console namespace is used', async () => {
-    // INTENT: roles.manage 持有者可能没有 clients.view；降级时建角必须仍可用，
-    // 且不能因缺少选择而提交空 clientId（后端要求非空）。
+    // INTENT: roles.manage 持有者可能没有 clients.view；降级时建角仍可用，且不提交空 clientId。
     mockListClientApps.mockRejectedValue(new Error('403 Forbidden'))
     renderDialog()
 
@@ -124,9 +121,7 @@ describe('CreateRoleDialog client namespace selection (permissions.md §7)', () 
   })
 
   it('GIVEN the client app list resolves after typing WHEN the list renders THEN already-typed fields must not be reset', async () => {
-    // INTENT: 选择器的数据在对话框打开后异步到达，会触发本组件重渲染；
-    // 共享对话框按 defaultValues 引用变化执行 form.reset()。若引用不稳定，
-    // 慢网络下用户已填的名称/描述会被静默清空（e2e run roles-client-ns-1211 捕获）。
+    // INTENT: defaultValues 引用不稳定会在慢网络下静默清空已填字段（e2e roles-client-ns-1211）。
     let resolveList: (value: { data: { items: ClientAppItem[] } }) => void = () => {}
     mockListClientApps.mockReturnValue(
       new Promise((resolve) => {

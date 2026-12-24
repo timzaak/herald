@@ -15,11 +15,9 @@ use herald_domain::client_api_keys::ADMIN_API_CLIENT_ID;
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_entity::{client_api_key, client_app};
 
-/// Loopback redirect whitelist seeded onto every built-in MCP client:
-/// the `/callback` template on each loopback host form, with the port left
-/// unspecified so the MCP-only dynamic-port matcher accepts any port
-/// (backend.md §9.6). Other clients keep exact-match, production-HTTPS
-/// semantics; this list is frozen by the real-client verification gate.
+/// Loopback `/callback` templates for the built-in MCP client, port left
+/// unspecified for the MCP-only dynamic-port matcher (backend.md §9.6); frozen
+/// by the real-client verification gate.
 pub const MCP_LOOPBACK_REDIRECT_TEMPLATES: &[&str] = &[
     "http://127.0.0.1/callback",
     "http://localhost/callback",
@@ -36,7 +34,6 @@ impl PostgresClientRepository {
     }
 
     fn to_domain(model: &client_app::Model) -> Result<ClientApp, CoreError> {
-        // Parse redirect_uris from JSON
         let redirect_uris: Vec<String> = serde_json::from_value(model.redirect_uris.clone())
             .map_err(|e| CoreError::DatabaseError(format!("Invalid redirect_uris JSON: {e}")))?;
         let allowed_origins: Vec<String> = serde_json::from_value(model.allowed_origins.clone())
@@ -76,7 +73,6 @@ impl ClientRepository for PostgresClientRepository {
         let now = chrono::Utc::now();
         let id = herald_domain::common::entities::generate_uuid_v7();
 
-        // Convert redirect_uris to JSON (use empty array if not provided)
         let redirect_uris = request.redirect_uris.unwrap_or_default();
         let redirect_uris_json = serde_json::to_value(&redirect_uris)
             .map_err(|e| CoreError::BadRequest(format!("Invalid redirect URIs: {}", e)))?;
@@ -84,7 +80,6 @@ impl ClientRepository for PostgresClientRepository {
             serde_json::to_value(request.allowed_origins.unwrap_or_default())
                 .map_err(|e| CoreError::BadRequest(format!("Invalid allowed origins: {e}")))?;
 
-        // Generate client secret
         let client_secret = Some(herald_domain::common::entities::generate_uuid_v7().to_string());
 
         let enabled = request.enabled.unwrap_or(true);
@@ -118,9 +113,7 @@ impl ClientRepository for PostgresClientRepository {
             updated_at: sea_orm::Set(now.into()),
         };
 
-        // A duplicate (realm_id, client_id) hits the UNIQUE constraint; map
-        // it to Conflict instead of letting the generic DbErr → DatabaseError
-        // conversion surface a 500 for a caller-input problem.
+        // Duplicate (realm_id, client_id) → Conflict, not a 500.
         let result = active_model
             .insert(&*self.db)
             .await
@@ -171,16 +164,13 @@ impl ClientRepository for PostgresClientRepository {
             ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
         };
 
-        // Get total count
         let total_count = client_app::Entity::find()
             .filter(client_app::Column::RealmId.eq(realm_id))
             .count(&*self.db)
             .await?;
 
-        // Calculate offset
         let offset = page.saturating_mul(page_size);
 
-        // Get paginated results
         let results: Vec<client_app::Model> = client_app::Entity::find()
             .filter(client_app::Column::RealmId.eq(realm_id))
             .order_by(client_app::Column::CreatedAt, sea_orm::Order::Desc)
@@ -206,11 +196,9 @@ impl ClientRepository for PostgresClientRepository {
             .await?
             .ok_or(CoreError::NotFound)?;
 
-        // Repository-level twin of the service guard: the MCP client's
-        // redirect whitelist and secret-free public shape are the MCP
-        // authorization contract, so no caller can rewrite them here either.
-        // `enabled` itself must go through update_enabled_with_mcp_generation
-        // (the generation-bumping disable path).
+        // MCP redirect whitelist / secret-free shape are the MCP authorization
+        // contract — no caller can rewrite them here either. `enabled` must go
+        // through update_enabled_with_mcp_generation.
         if existing.client_id == MCP_CLIENT_ID {
             return Err(CoreError::BadRequest(
                 "Built-in MCP client only supports enabled updates".to_string(),
@@ -227,7 +215,6 @@ impl ClientRepository for PostgresClientRepository {
             active_model.description = sea_orm::Set(Some(description));
         }
 
-        // Update new fields
         if let Some(redirect_uris) = request.redirect_uris {
             let redirect_uris_json = serde_json::to_value(&redirect_uris)
                 .map_err(|e| CoreError::BadRequest(format!("Invalid redirect URIs: {}", e)))?;
@@ -261,8 +248,7 @@ impl ClientRepository for PostgresClientRepository {
             active_model.device_code_grant_enabled = sea_orm::Set(v);
         }
 
-        // Turnstile (D-PROTECT-01): update only the fields the caller supplied.
-        // An empty string clears the stored key (maps to NULL).
+        // Turnstile (D-PROTECT-01): empty string clears the stored key (NULL).
         if let Some(v) = request.turnstile_enabled {
             active_model.turnstile_enabled = sea_orm::Set(v);
         }
@@ -273,7 +259,6 @@ impl ClientRepository for PostgresClientRepository {
             active_model.turnstile_secret_key = sea_orm::Set(Some(v).filter(|s| !s.is_empty()));
         }
 
-        // Regenerate client secret if requested
         if request.regenerate_secret.unwrap_or(false) {
             let new_secret = herald_domain::common::entities::generate_uuid_v7().to_string();
             active_model.client_secret = sea_orm::Set(Some(new_secret));
@@ -286,7 +271,6 @@ impl ClientRepository for PostgresClientRepository {
     }
 
     async fn delete_client_app(&self, id: Uuid) -> Result<(), CoreError> {
-        // Query the client app first
         let client = client_app::Entity::find_by_id(id)
             .one(&*self.db)
             .await?
@@ -298,18 +282,15 @@ impl ClientRepository for PostgresClientRepository {
             ));
         }
 
-        // The built-in MCP client is the realm's agent-access entry point and
-        // carries no deletable state of its own; disabling it is the supported
-        // "turn this realm's MCP access off" operation.
+        // The built-in MCP client is the realm's agent-access entry point; disabling it turns MCP access off.
         if client.client_id == MCP_CLIENT_ID {
             return Err(CoreError::BadRequest(
                 "Cannot delete the built-in MCP client app".to_string(),
             ));
         }
 
-        // The realm's built-in API Key Client App is seeded only at realm
-        // creation; deleting it would permanently break default API key
-        // creation for the realm (no auto-recreation path).
+        // The built-in API Key Client App is seeded only at realm creation; deleting
+        // it permanently breaks default API key creation (no auto-recreation).
         if client.client_id == ADMIN_API_CLIENT_ID {
             return Err(CoreError::BadRequest(
                 "Cannot delete the built-in API Key client app".to_string(),
@@ -354,13 +335,10 @@ impl ClientRepository for PostgresClientRepository {
         id: Uuid,
         enabled: bool,
     ) -> Result<ClientApp, CoreError> {
-        // Single atomic UPDATE: the generation increment is derived from the
-        // row being updated (`CASE WHEN ... enabled ... THEN gen + 1`), so a
-        // disable of the MCP client bumps the generation in the same write
-        // that flips `enabled`. A read-then-write pair could lose a concurrent
-        // disable between the two statements; this cannot. Re-enables never
-        // touch the generation, so pre-disable credentials stay dead
-        // (DEC-mcp-server-006).
+        // Single atomic UPDATE: generation bumps derive from the row itself
+        // (`CASE WHEN ... enabled`), so a concurrent disable cannot be lost
+        // between statements. Re-enables never touch the generation —
+        // pre-disable credentials stay dead (DEC-mcp-server-006).
         let stmt = sea_orm::Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             r#"
@@ -403,13 +381,9 @@ impl ClientRepository for PostgresClientRepository {
             password_reset_return_url: sea_orm::Set(None),
             browser_refresh_absolute_ttl_seconds: sea_orm::Set(2_592_000),
             is_first_party: sea_orm::Set(false),
-            // AI agent access is opt-in: a fresh realm seeds the MCP client
-            // disabled and the realm admin enables it from the client-app
-            // list before any agent can connect.
+            // AI agent access is opt-in: seeded disabled, enabled by the realm admin.
             enabled: sea_orm::Set(false),
             icon_url: sea_orm::Set(None),
-            // A PKCE-only public client has no secret to leak; the authorize
-            // and token paths never consult one.
             client_secret: sea_orm::Set(None),
             device_code_grant_enabled: sea_orm::Set(false),
             turnstile_enabled: sea_orm::Set(false),
@@ -427,11 +401,8 @@ impl ClientRepository for PostgresClientRepository {
     }
 }
 
-/// Map a `client_app` insert failure to Conflict when it is the
-/// `(realm_id, client_id)` unique constraint, otherwise pass the error
-/// through unchanged. Detection mirrors the legal repository: SQLSTATE 23505
-/// when the driver exposes it, constraint-name/duplicate-key message
-/// fallback otherwise.
+/// Maps a `(realm_id, client_id)` unique violation to Conflict (SQLSTATE 23505,
+/// message fallback otherwise); other errors pass through.
 fn unique_violation_or(error: sea_orm::DbErr, constraint: &str) -> CoreError {
     match &error {
         sea_orm::DbErr::Query(_) | sea_orm::DbErr::Exec(_) | sea_orm::DbErr::Conn(_) => {}
@@ -445,10 +416,7 @@ fn unique_violation_or(error: sea_orm::DbErr, constraint: &str) -> CoreError {
     CoreError::from(error)
 }
 
-/// Detect a SQLSTATE-23505 unique-constraint violation: the driver-exposed
-/// error code when available, the constraint-name/duplicate-key message
-/// fallback otherwise. Shared by the repositories that map a duplicate
-/// insert to their own Conflict face (client apps, external MCP resources).
+/// SQLSTATE-23505 detection: driver error code, constraint-name/message fallback.
 pub(crate) fn is_unique_constraint_violation(error: &sea_orm::DbErr, constraint: &str) -> bool {
     let sqlstate_hit = match error {
         sea_orm::DbErr::Query(runtime)

@@ -1,22 +1,6 @@
-/**
- * US-UA-001 — Realm Admin declares custom user attributes (definitions demo).
- *
- * Covers the four acceptance scenarios plus the DEC-user-attributes-005
- * lifecycle closure:
- * - scenario 1: declare via the Settings tab and persist (UI + admin-API
- *   double assertion)
- * - scenario 2: illegal name characters are rejected (client schema, name
- *   rule message at the field)
- * - scenario 3: a built-in field name (email) is rejected by the server and
- *   the server message surfaces in the dialog
- * - scenario 4: narrowing the enum against a stored value is rejected with
- *   409 attribute_conflict — count + samples render inside the dialog
- * - lifecycle: deleting the definition keeps stored values (hidden), and
- *   re-declaring the same name makes the old value visible again
- *
- * NOT covered here (backend scenario tests): the exact server error bodies
- * and the concurrent definition-save lock protocol.
- */
+// US-UA-001 - declare custom user attributes: persistence, illegal names, built-in-name rejection,
+// enum narrowing 409 attribute_conflict, delete/re-declare lifecycle (DEC-user-attributes-005).
+
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { createAdminApiContext, DEMO_USERS } from '../helpers/auth'
@@ -51,7 +35,7 @@ test.describe('[Realm Admin] User attribute definitions (US-UA-001)', () => {
 
   test.afterEach(async () => {
     if (!adminApi) return
-    // Clear the seeded value FIRST — a null write is only legal while the
+    // The teardown nulls the stored value FIRST — a null write is only legal while the
     // definition is still declared (declarative model). Definition deletes
     // are 404-tolerant.
     await clearUserAttributes(adminApi, targetUserId, [PLAN])

@@ -1,14 +1,3 @@
-//! OAuth authorization endpoint for third-party application integration (Authorization Code + PKCE)
-//!
-//! This endpoint implements the first step of the OAuth 2.1 Authorization Code + PKCE flow:
-//! 1. Validates client_id, redirect_uri, and PKCE code_challenge
-//! 2. Stores state token with PKCE parameters in Redis (CSRF protection)
-//! 3. Redirects to the Herald OAuth consent page with OAuth parameters
-//! 4. The consent page branches: unauthenticated users are forwarded to the
-//!    login page (parameters preserved), authenticated users with an existing
-//!    client grant are silently issued an authorization_code, and the rest see
-//!    the consent UI before a code is minted for token exchange
-
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -34,20 +23,14 @@ pub struct AuthorizeQueryParams {
     pub response_type: String,
     pub code_challenge: String,
     pub code_challenge_method: Option<String>,
-    /// Space-delimited OAuth/OIDC scope tokens. Only the presence of the
-    /// literal `openid` token has meaning (triggers id_token issuance); other
-    /// tokens are stored verbatim and never interpreted. The built-in MCP
-    /// client is the exception: its scope may only contain the four
-    /// `mcp:*:read` tokens.
+    /// Only the literal `openid` token has meaning (triggers id_token issuance); other tokens
+    /// are stored verbatim. The built-in MCP client may only carry the four `mcp:*:read` tokens.
     pub scope: Option<String>,
-    /// OIDC protocol security parameter, echoed back into the issued
-    /// id_token's `nonce` claim.
+    /// OIDC security parameter, echoed into the issued id_token's `nonce` claim.
     pub nonce: Option<String>,
-    /// RFC 8707 resource indicator. Required on the built-in MCP client
-    /// (must equal the realm's canonical `{origin}/mcp/{realmId}` URI) and
-    /// on CIMD self-asserted clients (the whitelisted resource named in
-    /// their metadata); other clients may carry it only to authorize an
-    /// enabled whitelisted external MCP resource — anything else rejected.
+    /// RFC 8707 resource indicator: required on the built-in MCP client (must equal the realm's
+    /// canonical MCP URI) and on CIMD clients; other clients may name only an enabled whitelisted
+    /// external MCP resource.
     pub resource: Option<String>,
 }
 
@@ -107,7 +90,6 @@ pub async fn oauth_authorize(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
 ) -> Result<impl IntoResponse, ApiError> {
-    // Validate response_type (must be "code" for Authorization Code + PKCE)
     if params.response_type != "code" {
         return Err(ApiError::bad_request(format!(
             "Invalid response_type '{}'. Only 'code' is supported.",
@@ -115,8 +97,7 @@ pub async fn oauth_authorize(
         )));
     }
 
-    // Per-IP cap: each request costs a client_app DB read and a Redis state
-    // write, so an unauthenticated flood can fill Redis.
+    // Per-IP cap: each request costs a client_app DB read and a Redis state write.
     rate_limit_hit(
         &state,
         format!("rl:oauth-authorize:ip:{ip}"),
@@ -135,12 +116,8 @@ pub async fn oauth_authorize(
         )));
     }
 
-    // The parameters stored server-side need a size bound so an unauthenticated
-    // caller cannot turn the authorize endpoint into a Redis-storage write
-    // primitive: scope/nonce/resource are stored verbatim in the state JSON
-    // value, and `state` itself becomes the Redis KEY name while
-    // `code_challenge` is stored in the value (audit run-2:
-    // oauth-state-seeding-unbounded-state-and-code-challenge).
+    // Size bound: scope/nonce/resource are stored verbatim in the state value and `state` becomes
+    // the Redis KEY name, so an unauthenticated caller must not turn /authorize into a storage write primitive.
     for (name, value) in [
         ("scope", params.scope.as_deref()),
         ("nonce", params.nonce.as_deref()),
@@ -157,10 +134,8 @@ pub async fn oauth_authorize(
         }
     }
 
-    // CIMD clients self-assert through their https metadata document (no
-    // client_app row). The https-URL shape and the registered client_id
-    // charset (`[A-Za-z0-9-_.]{3,36}`) are disjoint, so the two paths are
-    // unambiguous.
+    // CIMD clients self-assert via their https metadata document (no client_app row); the https-URL
+    // shape and the registered client_id charset are disjoint, so the paths are unambiguous.
     let is_preset_mcp = herald_core::domain::client::is_mcp_client(&params.client_id);
     enum ResolvedClient {
         Registered {
@@ -169,20 +144,18 @@ pub async fn oauth_authorize(
         },
         Cimd,
     }
-    // Resolved once here and carried on the state record (like `iss`) so the
-    // exchange never re-fetches the document just for the family-meta label.
+    // Resolved once here and carried on the state record (like `iss`) so the exchange never
+    // re-fetches the document just for the family-meta label.
     let mut cimd_display_name: Option<String> = None;
     let client = if herald_core::domain::client::is_cimd_client_id(&params.client_id) {
         let resolved =
             crate::cimd::resolve_cimd_client(&state, &realm_id, &params.client_id, &ip).await?;
         cimd_display_name = Some(resolved.display_name);
-        // The callback must match the document before anything else — and a
-        // CIMD failure is a plain 400: the callback is not yet trusted, so
-        // it can never receive an OAuth error redirect.
+        // Callback must match the document first; a CIMD failure is a plain 400
+        // (callback not yet trusted → never an OAuth error redirect).
         let redirect_ok = resolved.document.redirect_uris.iter().any(|entry| {
             if cimd_entry_is_loopback_template(entry) {
-                // Document loopback entries act as port-free templates
-                // (RFC 8252 native clients bind an ephemeral port).
+                // Port-free loopback entries act as templates (RFC 8252 native clients bind an ephemeral port).
                 mcp_loopback_redirect_matches(std::slice::from_ref(entry), &params.redirect_uri)
             } else {
                 entry == &params.redirect_uri
@@ -248,18 +221,14 @@ pub async fn oauth_authorize(
         }
     };
 
-    // Registered-client whitelist check; CIMD callbacks were validated
-    // against the document above.
     if let ResolvedClient::Registered {
         redirect_uris,
         first_party,
     } = &client
     {
         if is_preset_mcp {
-            // MCP-only loopback matching (RFC 8252 §7.3): scheme/host/path
-            // must equal a registered template with ANY port; HTTP loopback
-            // is acceptable in production (the HTTPS rule below does not
-            // apply to this whitelist class).
+            // MCP-only loopback matching (RFC 8252 §7.3): scheme/host/path equal a registered
+            // template with ANY port; HTTP loopback acceptable in production for this whitelist class.
             if !mcp_loopback_redirect_matches(redirect_uris, &params.redirect_uri) {
                 tracing::debug!(
                     realm_id = %realm_id,
@@ -305,20 +274,14 @@ pub async fn oauth_authorize(
         }
     }
 
-    // The issuer rides every seeded state (browser flows included) so every
-    // code/error redirect track can attach it (RFC 9207).
+    // The issuer rides every seeded state so every code/error redirect can attach it (RFC 9207).
     let origin = crate::oidc_discovery::build_realm_oauth_origin(&state, &realm_id).await?;
     let issuer = crate::oidc_discovery::build_issuer(&origin, &realm_id);
     let canonical = crate::mcp_metadata::build_mcp_resource_uri(&origin, &realm_id);
 
-    // MCP-class behavior is driven by the flow — a `resource` parameter, or
-    // the preset MCP client whose contract requires one — never by the
-    // client identity. CIMD identities are resource-bound by construction
-    // (no client_app row exists to attach a browser family to): refuse at
-    // the entrance, after the callback has validated, so the RFC 6749
-    // §4.1.2.1 error redirect reaches the client instead of walking the
-    // user through login + consent for a flow that can never mint a
-    // credential.
+    // MCP-class behavior is driven by the flow (a `resource` parameter, or the preset MCP client),
+    // never by client identity. CIMD identities are resource-bound by construction; refused here
+    // after callback validation so the §4.1.2.1 error redirect reaches the client.
     if matches!(client, ResolvedClient::Cimd) && params.resource.is_none() {
         tracing::debug!(
             realm_id = %realm_id,
@@ -336,7 +299,6 @@ pub async fn oauth_authorize(
     let resource_flow = params.resource.is_some() || is_preset_mcp;
     let mcp_resource: Option<(String, Option<String>)> = if resource_flow {
         let Some(resource) = params.resource.as_deref() else {
-            // Preset MCP client without resource: invalid_target.
             tracing::debug!(
                 realm_id = %realm_id,
                 client_id = %params.client_id,
@@ -352,12 +314,9 @@ pub async fn oauth_authorize(
         };
 
         if resource == canonical {
-            // Own canonical resource: the four-scope contract applies to
-            // every client class that asks for it. Absent scope defaults
-            // to the profile-read minimum; an explicitly empty scope is
-            // the empty set (the client can still connect and list tools;
-            // every self tool will challenge). `openid` and anything else
-            // is rejected.
+            // Own canonical resource: the four-scope contract applies to every client class.
+            // Absent scope defaults to the profile-read minimum; an explicitly empty scope is
+            // the empty set (the client can connect and list tools; every self tool challenges).
             let normalized_scope = match params.scope.as_deref() {
                 None => Some(herald_core::domain::authentication::MCP_DEFAULT_SCOPE.to_string()),
                 Some("") => Some(String::new()),
@@ -389,9 +348,8 @@ pub async fn oauth_authorize(
             };
             Some((resource.to_string(), normalized_scope))
         } else {
-            // External resource: the realm whitelist is the only target
-            // authority. Miss or disabled entry → invalid_target redirect
-            // to the (already validated) callback.
+            // External resource: the realm whitelist is the only target authority;
+            // miss/disabled entry → invalid_target redirect to the validated callback.
             let entry = state
                 .external_mcp_resource_repo
                 .find_enabled_by_uri(&realm_id, resource)
@@ -420,10 +378,8 @@ pub async fn oauth_authorize(
                 ));
             };
 
-            // Scope subset: the request may only name tokens the entry
-            // declares (an empty list is the strictest — nothing is
-            // authorizable). `openid` is refused outright — the identity
-            // layer never couples to an external resource.
+            // Requested tokens must be a subset of the entry's declared scopes (an empty list
+            // authorizes nothing); `openid` refused — the identity layer never couples to an external resource.
             let allowed =
                 crate::mcp_metadata::stored_scope_set(&entry.scopes, &realm_id, resource)?;
             let requested: Vec<String> = match params.scope.as_deref() {
@@ -451,10 +407,8 @@ pub async fn oauth_authorize(
                     tokens
                 }
             };
-            // A scope-less external authorization has nothing to renew: the
-            // refresh renewal rule refuses an empty intersection (PRD §4.1),
-            // so its refresh token would be dead on arrival while the
-            // response advertises a 30-day window — refuse here instead.
+            // A scope-less external authorization has nothing to renew: the refresh renewal rule
+            // refuses an empty intersection (PRD §4.1), so its refresh token would be dead on arrival.
             if requested.is_empty() {
                 return Ok(mcp_authorize_error_redirect(
                     &params.redirect_uri,
@@ -470,12 +424,10 @@ pub async fn oauth_authorize(
         None
     };
 
-    // Resolve the login-continuation client BEFORE the state is seeded: a
-    // realm that cannot resolve one has no working login entrance at all, so
-    // the flow must fail here rather than leave a pending state behind.
+    // Resolve the login-continuation client BEFORE the state is seeded: a realm that cannot
+    // resolve one has no working login entrance, so fail here rather than leave a pending state.
     let login_client_id = resolve_login_client_id(&state, &realm_id).await?;
 
-    // Store state token in Redis with PKCE parameters (5 minutes TTL, CSRF protection)
     let state_key = format!("oauth:state:{}", params.state);
     let mut state_value = serde_json::json!({
         "client_id": params.client_id,
@@ -484,10 +436,8 @@ pub async fn oauth_authorize(
         "code_challenge": params.code_challenge,
         "code_challenge_method": params.code_challenge_method.as_deref().unwrap_or("S256"),
     });
-    // OIDC fields are only added when present, keeping the stored state (and
-    // every downstream behavior) byte-identical for non-OIDC flows. The MCP
-    // flow writes its normalized scope (defaulted/validated above) and the
-    // canonical resource instead of the raw parameters.
+    // OIDC fields added only when present, keeping non-OIDC state byte-identical; the MCP flow
+    // writes its normalized scope and canonical resource instead of the raw parameters.
     let (stored_scope, stored_resource) = match &mcp_resource {
         Some((resource, normalized_scope)) => (normalized_scope.clone(), Some(resource.clone())),
         None => (params.scope.clone(), None),
@@ -501,19 +451,15 @@ pub async fn oauth_authorize(
             client_name: cimd_display_name.as_deref(),
         },
     );
-    // `iss` is consumed from the state at redirect construction time; the
-    // code record carries no separate key.
     state_value
         .as_object_mut()
         .expect("state value is a JSON object")
         .insert("iss".to_string(), serde_json::Value::from(issuer.as_str()));
     let state_value = state_value.to_string();
 
-    // SET NX: a state token must not overwrite an existing pending
-    // transaction — otherwise anyone who learns a victim's state value could
-    // re-seed it with their own client_id/redirect_uri/PKCE before the login
-    // completes (state fixation). A reused pending state is rejected; clients
-    // generate a fresh random state per flow.
+    // SET NX: a state token must not overwrite a pending transaction — anyone learning a victim's
+    // state value could re-seed it with their own client_id/redirect_uri/PKCE (state fixation).
+    // Reused pending state is rejected; clients generate fresh state per flow.
     let seeded = state
         .cache
         .set_if_absent(
@@ -541,13 +487,9 @@ pub async fn oauth_authorize(
         "OAuth authorize successful: redirecting to consent page"
     );
 
-    // Redirect to the OAuth consent page with OAuth parameters (camelCase
-    // query params matching frontend route). The browser carries no Herald
-    // credential on this navigation (sessions are Bearer tokens held by the
-    // SPA, not cookies), so the authenticated-vs-anonymous branching happens
-    // in the SPA consent route, which can see the SDK session. `clientId` is
-    // the realm's resolved login-continuation client (see
-    // resolve_login_client_id), not the OAuth client.
+    // The browser carries no Herald credential on this navigation (sessions are Bearer tokens held
+    // by the SPA, not cookies), so authenticated-vs-anonymous branching happens in the SPA consent
+    // route. `clientId` is the login-continuation client, not the OAuth client.
     let consent_url = format!(
         "/{}/auth/consent?clientId={}&oauthClientId={}&redirectUri={}&state={}",
         urlencoding::encode(&realm_id),
@@ -564,14 +506,9 @@ pub async fn oauth_authorize(
         .into_response())
 }
 
-/// Resolve the first-party client the SPA login page binds the continuation
-/// session to (the consent redirect's `clientId` param). Realm provisioning
-/// seeds an enabled `admin-web-console` on every creation path, so that id is
-/// the preferred value; resolving it per realm — instead of trusting the seed
-/// string — keeps the flow alive when the seed is disabled or removed, since
-/// any other enabled first-party client (e.g. `user-account-center`) serves
-/// the same login entrances. A realm with none is broken beyond this flow:
-/// no login entrance could issue a session at all.
+/// Resolves the first-party client the SPA login page binds the continuation session to.
+/// `admin-web-console` is preferred (seeded on every creation path), but any enabled first-party
+/// client serves; a realm with none is broken beyond this flow.
 async fn resolve_login_client_id(state: &AppState, realm_id: &str) -> Result<String, ApiError> {
     let client_id = sqlx::query_scalar::<_, String>(
         "SELECT client_id FROM client_app
@@ -602,12 +539,8 @@ async fn resolve_login_client_id(state: &AppState, realm_id: &str) -> Result<Str
     })
 }
 
-/// MCP-only redirect matching (RFC 8252 §7.3): the request must equal a
-/// registered template on scheme/host/path with an arbitrary port. The
-/// templates themselves are port-free and cover the three loopback host
-/// forms (127.0.0.1, localhost, [::1]); user info, query and fragment are
-/// rejected and no non-loopback host can ever match. Shared with the
-/// pass-through registration endpoint's redirect-shape gate.
+/// MCP-only redirect matching (RFC 8252 §7.3): must equal a registered port-free template on
+/// scheme/host/path with an arbitrary port; user info, query and fragment rejected, non-loopback never matches.
 pub(crate) fn mcp_loopback_redirect_matches(templates: &[String], redirect_uri: &str) -> bool {
     let Ok(url) = url::Url::parse(redirect_uri) else {
         return false;
@@ -631,11 +564,8 @@ pub(crate) fn mcp_loopback_redirect_matches(templates: &[String], redirect_uri: 
     })
 }
 
-/// OAuth-standard error redirect for an MCP authorize rejection: 302 back to
-/// the (already validated) loopback callback carrying `error`,
-/// `error_description`, `state` (RFC 6749 §4.1.2.1) and `iss` (RFC 9207 —
-/// error responses are covered too), so the agent client surfaces the
-/// failure instead of the browser.
+/// 302 to the (already validated) callback with `error`/`error_description`/`state`
+/// (RFC 6749 §4.1.2.1) and `iss` (RFC 9207, error responses included).
 fn mcp_authorize_error_redirect(
     redirect_uri: &str,
     state: &str,
@@ -658,10 +588,8 @@ fn mcp_authorize_error_redirect(
         .into_response()
 }
 
-/// Whether a CIMD document redirect entry is a port-free http loopback
-/// template (RFC 8252) rather than an exact-match callback. Port-pinned
-/// loopback entries are exact-match declarations — see the test below for
-/// why the port check must stay.
+/// Port-pinned loopback entries are exact-match declarations, not port-free templates (RFC 8252) —
+/// see the test below for why the port check must stay.
 fn cimd_entry_is_loopback_template(entry: &str) -> bool {
     url::Url::parse(entry).is_ok_and(|url| {
         url.scheme() == "http"
@@ -685,9 +613,8 @@ mod tests {
         .collect()
     }
 
-    // WHY: the dynamic-port exemption is scoped to exactly the loopback
-    // templates — anything broader would silently widen the MCP callback
-    // whitelist class beyond what the real-client verification froze.
+    // The dynamic-port exemption is scoped to exactly the loopback templates; anything broader
+    // would silently widen the MCP callback whitelist class.
     #[test]
     fn loopback_matcher_accepts_any_port_on_registered_templates() {
         let t = templates();
@@ -725,12 +652,9 @@ mod tests {
         }
     }
 
-    // WHY: the fetcher's document shape gate accepts loopback redirect
-    // entries with an explicit port, so a port-pinned entry is a reachable
-    // declaration; the template matcher refuses port-bearing templates,
-    // which makes such an entry an exact-match declaration. If this
-    // predicate ever drops the port check, every port-pinned loopback
-    // callback dies (even a byte-identical request is refused).
+    // A port-pinned loopback entry is a reachable declaration (fetcher gate), but the template
+    // matcher refuses port-bearing templates, making it exact-match; dropping the port check
+    // would kill every port-pinned loopback callback.
     #[test]
     fn cimd_loopback_template_predicate_requires_port_free_entry() {
         for template in [

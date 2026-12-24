@@ -1,15 +1,5 @@
-// MCP user-attribute scenario tests (US-UA-006): query_users carries the
-// declared attributes ONLY on the single-user detail branch (the list
-// branch keeps the field-minimal shape); get_my_profile carries the
-// self-editable ones; a caller without users.view is denied.
-//
-// User Story: US-UA-006 (agent queries user attributes).
-//
-// WHY these tests exist: MCP output may be carried into third-party
-// models, so the field-minimization contract is explicit (tools.rs
-// header) — the list branch must not swell with per-user attribute data,
-// and the single-query branch is a permission-granted face (every
-// declared attribute regardless of the visibility flag, DEC-006).
+// MCP user-attribute scenarios (US-UA-006): query_users carries declared attributes ONLY on the single-user detail branch; get_my_profile carries self-editable ones; no users.view → denied.
+// WHY: MCP output may be carried into third-party models — field minimization is explicit; the detail branch is a permission-granted face (every declared attribute regardless of visibility, DEC-006).
 
 use crate::tests::helpers::mcp_oauth_helpers::{MCP_ALL_SCOPES, obtain_mcp_tokens};
 use crate::tests::helpers::rbac_helpers::grant_mcp_user_permission;
@@ -95,20 +85,13 @@ fn assert_tool_error(result: &CallToolResult, code: &str) {
     );
 }
 
-// User Story: US-UA-006 场景 1
-// Covers: query_users single-user branch returns the user's attributes
-// (including thirdPartyVisible ✗ ones — permission face); the list branch
-// keeps NO attribute field; get_my_profile returns only self-editable ones.
-//
-// WHY: the two query shapes have deliberately different field surfaces —
-// list minimization is the data-minimization contract for third-party
-// models; the detail branch is where an agent needs the values.
+// US-UA-006 场景1
+// The two query shapes have deliberately different field surfaces: list minimization is the data-minimization contract; the detail branch is where an agent needs the values.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_query_users_detail_carries_attributes(ctx: &mut TestContext) {
     let realm_id = ctx._realm_id.clone();
 
-    // Target user with attribute values.
     let target_email = "ua-mcp-target@test.com";
     let target_id = create_test_user(ctx, target_email, "password123").await;
     declare_user_attribute(
@@ -142,7 +125,6 @@ async fn test_scenario_mcp_query_users_detail_carries_attributes(ctx: &mut TestC
     seed_user_attribute_value(ctx, target_id, "plan", &["pro"]).await;
     seed_user_attribute_value(ctx, target_id, "self_note", &["mine"]).await;
 
-    // Authorized caller with users.view.
     let caller_email = "ua-mcp-caller@test.com";
     let caller_id = create_test_user(ctx, caller_email, "password123").await;
     seed_user_attribute_value(ctx, caller_id, "self_note", &["caller-note"]).await;
@@ -161,8 +143,6 @@ async fn test_scenario_mcp_query_users_detail_carries_attributes(ctx: &mut TestC
         .await
         .expect("connect with a valid MCP OAuth token must succeed");
 
-    // Single-user branch: attributes ride along (permission face: 'plan'
-    // is thirdPartyVisible ✗ and still present).
     let result = call_tool(
         &client,
         "query_users",
@@ -188,7 +168,6 @@ async fn test_scenario_mcp_query_users_detail_carries_attributes(ctx: &mut TestC
         "detail page: {page}"
     );
 
-    // List branch: no attribute field at all (field minimization).
     let result = call_tool(&client, "query_users", json!({ "page": 1, "pageSize": 50 })).await;
     let page = result_json(&result);
     for user in page["users"].as_array().unwrap() {
@@ -198,7 +177,6 @@ async fn test_scenario_mcp_query_users_detail_carries_attributes(ctx: &mut TestC
         );
     }
 
-    // get_my_profile: only the self-editable attribute.
     let result = call_tool(&client, "get_my_profile", json!({})).await;
     let profile = result_json(&result);
     let attrs = profile["attributes"]
@@ -211,13 +189,8 @@ async fn test_scenario_mcp_query_users_detail_carries_attributes(ctx: &mut TestC
     let _ = client.close().await;
 }
 
-// User Story: US-UA-006 场景 2
-// Covers: an authorized MCP user WITHOUT users.view is denied by
-// query_users (tool-level permission error, no data).
-//
-// WHY: the tool layer is the only RBAC defense on the MCP face — without
-// it, any OAuth-authorized user could enumerate every realm user's
-// attributes.
+// US-UA-006 场景2
+// The tool layer is the only RBAC defense on the MCP face — without it any OAuth-authorized user could enumerate every realm user's attributes.
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_mcp_query_users_requires_users_view(ctx: &mut TestContext) {
@@ -230,7 +203,6 @@ async fn test_scenario_mcp_query_users_requires_users_view(ctx: &mut TestContext
     .await;
     seed_user_attribute_value(ctx, target_id, "plan", &["pro"]).await;
 
-    // Caller WITHOUT any role (no users.view).
     let caller_email = "ua-mcp-denied-caller@test.com";
     let _caller_id = create_test_user(ctx, caller_email, "password123").await;
     let tokens = obtain_mcp_tokens(

@@ -1,5 +1,3 @@
-// Realm configuration repository implementation
-
 use sea_orm::DatabaseConnection;
 use std::future::Future;
 use std::sync::Arc;
@@ -46,11 +44,8 @@ impl PostgresRealmConfigRepository {
 
         let config_type = config_type_str.into();
 
-        // Secret rows are sealed at rest — unseal on the way out.
-        // Legacy plaintext rows pass through unchanged (compat read across
-        // the deploy window); unsealing degrades to passthrough when the
-        // process-global KEK is not initialized (unit tests without
-        // build_app_state).
+        // Sealed at rest — unseal on the way out; legacy plaintext passes
+        // through; unsealing degrades to passthrough without an initialized KEK.
         let config_value = if is_secret {
             unseal_secret_or_passthrough(&config_value)
         } else {
@@ -85,9 +80,7 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
             let config_type_str: String = request.config_type.clone().into();
             let now = chrono::Utc::now();
 
-            // Secret rows are sealed at rest. Legacy plaintext
-            // values stay readable (compat read) until the next write of the
-            // same key re-seals them.
+            // Legacy plaintext stays readable until the next write re-seals it.
             let stored_value = if request.is_secret.unwrap_or(false) {
                 seal_secret(&request.config_value).map_err(|e| {
                     CoreError::InternalServerError(format!(
@@ -146,7 +139,6 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
                 "Starting batch upsert of realm configs"
             );
 
-            // 使用事务来保证批量操作的原子性
             let mut tx = db
                 .get_postgres_connection_pool()
                 .begin()
@@ -164,7 +156,6 @@ impl RealmConfigRepository for PostgresRealmConfigRepository {
 
                 let enabled_value = request.enabled.unwrap_or(true);
 
-                // Seal secret rows (same contract as upsert).
                 let stored_value = if request.is_secret.unwrap_or(false) {
                     seal_secret(&request.config_value).map_err(|e| {
                         CoreError::InternalServerError(format!(

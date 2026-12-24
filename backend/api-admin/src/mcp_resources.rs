@@ -1,7 +1,3 @@
-// External MCP resource whitelist management face: '/api/mcp-resources'
-// CRUD over realm-level trusted external MCP server resource entries,
-// guarded by the settings.view / settings.manage permissions.
-
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -29,8 +25,7 @@ pub struct ExternalMcpResourceItem {
     /// creation — changing the address means delete + create.
     pub resource_uri: String,
     pub display_name: String,
-    /// Maximal scope tokens authorizable for this resource (empty =
-    /// strictest, nothing authorizable).
+    /// Maximal scope tokens; empty = strictest (nothing authorizable).
     pub scopes: Vec<String>,
     pub enabled: bool,
     /// Monotonic disable counter (bumped on every disable, never on
@@ -89,11 +84,8 @@ fn to_dto(
     }
 }
 
-/// https-only resource URI shape: parseable, has a host, no userinfo /
-/// query / fragment, within the byte cap. The sub-checks are the shared
-/// `https_url_shape_violation` rule (same hygiene the CIMD client_id gate
-/// enforces); exact-match is enforced by the whitelist lookup itself (no
-/// wildcard/prefix semantics).
+/// https-only shape (shared `https_url_shape_violation` rule, CIMD hygiene);
+/// exact-match is enforced by the whitelist lookup itself (no wildcards).
 fn validate_resource_uri(uri: &str) -> Result<(), ApiError> {
     if uri.len() > herald_core::domain::security_constants::EXTERNAL_MCP_RESOURCE_URI_MAX_BYTES {
         return Err(ApiError::bad_request(format!(
@@ -130,9 +122,8 @@ fn validate_display_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// RFC 6749 §3.3 scope-token charset (%x21 / %x23-5B / %x5D-7E): excludes
-/// space, quote and backslash — tokens ride state records, JWT claims and
-/// whitelist storage verbatim.
+/// RFC 6749 §3.3 scope-token charset: excludes space, quote and backslash —
+/// tokens ride state records, JWT claims and whitelist storage verbatim.
 fn is_scope_token(token: &str) -> bool {
     !token.is_empty()
         && token.len()
@@ -234,8 +225,7 @@ pub async fn list_external_mcp_resources(
     Ok(ApiResult::ok(ExternalMcpResourcesDto { items }))
 }
 
-/// Create a whitelist entry (immediately usable by this realm's authorize
-/// flows when enabled)
+/// Immediately usable by this realm's authorize flows when enabled.
 #[utoipa::path(
     post,
     path = "/api/mcp-resources",
@@ -297,8 +287,7 @@ pub async fn create_external_mcp_resource(
     Ok(ApiResult::created(to_dto(&model, scopes)))
 }
 
-/// Update an entry's display name, scope list and/or enabled state
-/// (`resourceUri` is immutable)
+/// Update display name / scopes / enabled state (`resourceUri` is immutable).
 #[utoipa::path(
     put,
     path = "/api/mcp-resources/{resourceId}",
@@ -354,8 +343,7 @@ pub async fn update_external_mcp_resource(
             .await
             .map_err(api_error_from_core)?
     } else {
-        // Enable/disable-only updates still need the row (for the 404 and
-        // the response); fetch through the same realm-scoped path.
+        // Enable/disable-only updates still need the row; same realm-scoped path.
         state
             .external_mcp_resource_repo
             .find_by_id(&realm_id, resource_id)
@@ -393,8 +381,7 @@ pub async fn update_external_mcp_resource(
     Ok(ApiResult::ok(to_dto(&model, model_scopes)))
 }
 
-/// Delete a whitelist entry (effect equals disabling + removing the
-/// configuration: new authorizations and refreshes are refused immediately)
+/// Delete = disable + remove: new authorizations and refreshes refused immediately.
 #[utoipa::path(
     delete,
     path = "/api/mcp-resources/{resourceId}",

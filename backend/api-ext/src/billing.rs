@@ -1,7 +1,3 @@
-// Billing API for Third-Party Integration
-//
-// Allows third-party apps to query billing information using API Key authentication.
-
 use axum::{
     Json,
     extract::{Extension, Path, Query, State},
@@ -168,9 +164,7 @@ pub async fn get_subscription(
         }
     };
 
-    // 4. Resolve the subscribed price row's currency from the realm's
-    //    entitlement mappings. A lookup failure degrades to `None` (currency
-    //    is additive metadata here); the subscription itself was found.
+    // Currency is additive metadata: lookup failure degrades to None.
     let currency = match state
         .billing_repository
         .find_entitlement_mapping_by_provider_product_price(
@@ -193,8 +187,6 @@ pub async fn get_subscription(
             None
         }
     };
-
-    // 5. Build response
     let response = SubscriptionDetail {
         id: subscription.id.to_string(),
         status: subscription.status,
@@ -219,8 +211,6 @@ pub async fn get_subscription(
 
     Json(response).into_response()
 }
-
-// Entitlement mappings are managed via the admin billing API.
 
 /// Single one-time mapping item for external API
 ///
@@ -294,8 +284,6 @@ pub async fn get_one_time_mappings(
         request_realm_id = %realm_id,
         "One-time mappings query requested"
     );
-
-    // 1. Check realm isolation
     if !identity.has_access_to_realm(&realm_id) {
         tracing::warn!(
             api_key_realm_id = %api_key_realm_id,
@@ -310,8 +298,6 @@ pub async fn get_one_time_mappings(
     {
         return resp.into_response();
     }
-
-    // 2. Query one-time mappings
     let mappings = match state
         .billing_repository
         .list_one_time_mappings(&realm_id)
@@ -323,8 +309,6 @@ pub async fn get_one_time_mappings(
             return json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError);
         }
     };
-
-    // 3. Build response
     let items: Vec<ExtOneTimeMappingItem> = mappings
         .into_iter()
         .map(|m| {

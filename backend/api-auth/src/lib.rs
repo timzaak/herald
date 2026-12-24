@@ -1,13 +1,9 @@
-// Lint ratchet (2026-12 cleanup): both lints are fixed to zero in this
-// crate's non-test code; test code is exempt because clippy has no
-// allow-in-tests switch for them. CI's -D warnings now blocks regressions.
+// Lint ratchet: fixed to zero in non-test code (tests exempt — no allow-in-tests switch);
+// CI -D warnings blocks regressions.
 #![cfg_attr(
     not(test),
     warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
-
-// Herald API Auth Module
-// Authentication handlers (login, register, password reset, TOTP, email verification)
 
 pub mod browser_token;
 pub mod change_email;
@@ -50,10 +46,8 @@ pub mod error {
     pub use herald_api_base::application::http::auth::error::*;
 }
 
-// Re-export commonly used types and functions
 pub use login::{LoginRequestPayload, LoginResponse};
 
-// Re-export utoipa path markers
 pub use browser_token::__path_refresh as __path_browser_token_refresh;
 pub use browser_token::__path_switch_client as __path_browser_token_switch_client;
 pub use change_email::__path_confirm as __path_change_email_confirm;
@@ -100,7 +94,6 @@ pub use verify_passkey::__path_handle_passkey_verify;
 pub use verify_passkey::__path_status as __path_passkey_status;
 pub use verify_totp::__path_handle_verify_totp as __path_verify_totp;
 
-/// OpenAPI specification for auth module
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(

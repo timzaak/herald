@@ -3,9 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { OnboardingWelcomeDialog } from '../onboarding-welcome-dialog'
 
-// The one-shot signup signal selects only the welcome-copy variant; both
-// variants render from the same shell and neither action may depend on
-// anything else in the dialog.
+// The signup signal selects only the welcome-copy variant; neither action may depend on anything else.
 describe('OnboardingWelcomeDialog', () => {
   it('GIVEN an existing admin entering the console WHEN the welcome renders THEN the generic copy is used and both actions stay usable', async () => {
     const user = userEvent.setup({ delay: null })

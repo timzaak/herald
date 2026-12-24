@@ -8,12 +8,6 @@ use axum::{body::Body, http::Request};
 use serde_json::json;
 use tower::ServiceExt;
 
-/// Create a Client App with device code grant settings via the API.
-///
-/// Sends POST `/api/client` with admin session cookie and JSON body
-/// including `deviceCodeGrantEnabled` field.
-///
-/// Returns the raw HTTP response.
 pub async fn create_client_app_with_device_code_grant(
     ctx: &mut SchemaTestContext,
     _realm_id: &str,
@@ -47,9 +41,6 @@ pub async fn create_client_app_with_device_code_grant(
     app.oneshot(request).await.unwrap()
 }
 
-/// Send a device authorization request.
-///
-/// Sends POST `/api/device/{realmId}/authorize` with form-urlencoded `client_id`.
 pub async fn device_authorize(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -67,9 +58,6 @@ pub async fn device_authorize(
     app.oneshot(request).await.unwrap()
 }
 
-/// Send a device token poll request.
-///
-/// Sends POST `/api/device/{realmId}/token` with form-urlencoded `grant_type` and `device_code`.
 pub async fn device_token_poll(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -90,9 +78,6 @@ pub async fn device_token_poll(
     app.oneshot(request).await.unwrap()
 }
 
-/// Send a device verify request (authenticated).
-///
-/// Sends POST `/api/device/{realmId}/verify` with JSON body including `user_code`.
 pub async fn device_verify(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -112,9 +97,6 @@ pub async fn device_verify(
     app.oneshot(request).await.unwrap()
 }
 
-/// Send a device confirm request (authenticated).
-///
-/// Sends POST `/api/device/{realmId}/confirm` with JSON body including `user_code` and `approved`.
 pub async fn device_confirm(
     ctx: &SchemaTestContext,
     realm_id: &str,
@@ -141,10 +123,7 @@ pub async fn device_confirm(
     app.oneshot(request).await.unwrap()
 }
 
-/// Update the status (and optionally user_id) of a device code in Redis.
-///
-/// Reads the `device:{device_code}` JSON, merges `status` and `user_id`,
-/// then writes it back with KEEPTTL so the original TTL is preserved.
+/// KEEPTTL preserves the original expiry of the device code key.
 pub async fn set_device_code_status_redis(
     ctx: &SchemaTestContext,
     device_code: &str,
@@ -154,7 +133,6 @@ pub async fn set_device_code_status_redis(
     let cache = &ctx._app_state.cache;
     let key = format!("device:{}", device_code);
 
-    // Read current state
     let raw: Option<String> = cache.get(&key).await.unwrap();
     let raw = raw.expect("device code key should exist in the cache backend");
 
@@ -174,9 +152,6 @@ pub async fn set_device_code_status_redis(
         .unwrap();
 }
 
-/// Delete device code keys from Redis to simulate expiry.
-///
-/// Removes both `device:{device_code}` and `deviceUserCode:{user_code}` keys.
 pub async fn delete_device_code_redis(ctx: &SchemaTestContext, device_code: &str, user_code: &str) {
     let cache = &ctx._app_state.cache;
     let device_key = format!("device:{}", device_code);

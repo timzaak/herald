@@ -21,9 +21,7 @@ pub struct PostgresUserRepository {
     db: Arc<DatabaseConnection>,
 }
 
-/// Detect the `account_realm_id_phone_index` unique violation (SQLSTATE
-/// 23505) behind `set_user_phone`. Detection mirrors the legal repository's
-/// helper (sea-orm 1.1 surfaces it as Query/Exec wrapping the sqlx error).
+/// Detects the phone-index 23505 behind `set_user_phone` (sea-orm wraps the sqlx error).
 fn is_phone_unique_violation(err: &sea_orm::DbErr) -> bool {
     let runtime = match err {
         sea_orm::DbErr::Query(r) | sea_orm::DbErr::Exec(r) | sea_orm::DbErr::Conn(r) => r,
@@ -44,7 +42,6 @@ impl PostgresUserRepository {
     }
 
     fn to_domain_user(model: &account::Model, nickname: Option<String>) -> User {
-        // Validate the ID is a proper UUID
         let id_str = model.id.to_string();
         if id_str.len() != 36 {
             tracing::error!(
@@ -54,7 +51,6 @@ impl PostgresUserRepository {
             );
         }
 
-        // Validate the UUID format
         if uuid::Uuid::parse_str(&id_str).is_err() {
             tracing::error!(
                 id = %id_str,
@@ -94,7 +90,6 @@ impl UserRepository for PostgresUserRepository {
         password_hash: Option<String>,
     ) -> Result<User, CoreError> {
         let now = chrono::Utc::now();
-        // 使用 UUID v7 生成用户 ID
         let user_id = herald_domain::common::entities::generate_uuid_v7();
 
         let active_model = account::ActiveModel {
@@ -123,7 +118,6 @@ impl UserRepository for PostgresUserRepository {
             .await?
             .ok_or(CoreError::NotFound)?;
 
-        // Verify the ID matches
         tracing::debug!("Found user: id={}, email={}", result.id, result.email);
 
         if result.id != id {
@@ -160,11 +154,8 @@ impl UserRepository for PostgresUserRepository {
         if email.is_none() && phone.is_none() && username.is_none() {
             return Ok(None);
         }
-        // Ordered email → phone → username priority in a single SQL round
-        // trip. Deleted(3) rows are excluded — for
-        // those the password is already NULL (anonymization), so the visible
-        // behavior (burn + NotFound) is unchanged while the phone branch
-        // never resurrects an anonymized identifier.
+        // Email → phone → username priority in one round trip; Deleted rows are
+        // excluded so the phone branch never resurrects an anonymized identifier.
         let row = self
             .db
             .query_one(Statement::from_sql_and_values(
@@ -212,9 +203,6 @@ impl UserRepository for PostgresUserRepository {
         user_id: Uuid,
         phone: Option<String>,
     ) -> Result<(), CoreError> {
-        // Single-statement write (same shape as the admin repository's
-        // `update_user_phone`): no read-back — callers needing the prior
-        // binding read it before calling.
         let update = account::ActiveModel {
             phone: sea_orm::Set(phone),
             updated_at: sea_orm::Set(chrono::Utc::now().into()),
@@ -230,9 +218,7 @@ impl UserRepository for PostgresUserRepository {
         match result {
             Ok(res) if res.rows_affected == 0 => Err(CoreError::NotFound),
             Ok(_) => Ok(()),
-            // Final-consistency guard behind the handler-side 409 pre-check:
-            // two concurrent binds of the same normalized phone race past the
-            // pre-check and the partial unique index serializes them here.
+            // The partial unique index serializes phone binds that race past the 409 pre-check.
             Err(e) if is_phone_unique_violation(&e) => Err(CoreError::Conflict(
                 "Phone number is already in use".to_string(),
             )),
@@ -305,16 +291,13 @@ impl UserRepository for PostgresUserRepository {
 
         let mut query = account::Entity::find().filter(account::Column::RealmId.eq(realm_id));
 
-        // Add email filter if provided
         if let Some(email_filter) = email {
             query = query.filter(account::Column::Email.contains(email_filter));
         }
         if let Some(status) = status {
             query = query.filter(account::Column::Status.eq(status));
         }
-        // Phone search is an exact match on the normalized E.164 form (the
-        // caller normalizes the input); unlike email there is no partial
-        // match because masked prefixes would be worthless discriminators.
+        // Phone search is exact-match on normalized E.164; masked partial matches would be worthless.
         if let Some(phone_filter) = phone {
             query = query.filter(account::Column::Phone.eq(phone_filter));
         }
@@ -406,17 +389,11 @@ impl UserRepository for PostgresUserRepository {
         realm_id: &str,
         user_id: Uuid,
     ) -> Result<(), CoreError> {
-        // Single SeaORM transaction. The anonymized email is derived from the
-        // account id so it stays unique within `(realm_id, email)`
-        // (account_realm_id_email_index). `profile.nickname` and the TOTP
-        // config (+ backup codes) are wiped in the same transaction so the
-        // PII/credential purge is atomic.
+        // Single transaction; the anonymized email derives from the account id,
+        // staying unique within `(realm_id, email)`.
         let txn = self.db.begin().await?;
         let now = chrono::Utc::now();
 
-        // 1. account: status=Deleted, email=anonymized, password/username=NULL,
-        //    provider_ids='{}'. Scope by (realm_id, id) to honor the realm
-        //    boundary.
         let account_model = account::Entity::find()
             .filter(account::Column::RealmId.eq(realm_id))
             .filter(account::Column::Id.eq(user_id))
@@ -433,20 +410,13 @@ impl UserRepository for PostgresUserRepository {
         acc_model.email = Set(anonymized_email);
         acc_model.password = Set(None);
         acc_model.username = Set(None);
-        // Phone login has no registration path, so
-        // unlike email no restore-hash is needed: NULL fully retires the
-        // identifier from every login entrance.
         acc_model.phone = Set(None);
         acc_model.provider_ids = Set(Vec::new());
         acc_model.deleted_original_email_hash = Set(Some(email_hash));
         acc_model.updated_at = Set(now.into());
         acc_model.update(&txn).await?;
 
-        // 2. user_attribute_value: purge every stored attribute value,
-        //    INCLUDING hidden values of already-deleted definitions — custom
-        //    attributes may carry personal data and must not survive the
-        //    anonymization (DEC-user-attributes-009). Same transaction, and
-        //    0 rows affected is fine.
+        // Purge attribute values including hidden values of deleted definitions (DEC-user-attributes-009).
         txn.execute(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "DELETE FROM user_attribute_value WHERE realm_id = $1 AND user_id = $2",
@@ -454,8 +424,6 @@ impl UserRepository for PostgresUserRepository {
         ))
         .await?;
 
-        // 3. profile.nickname = NULL (optional row; 0 rows affected is fine).
-        //    Use update_many so a missing profile row is not an error.
         profile::Entity::update_many()
             .col_expr(
                 profile::Column::Nickname,
@@ -469,10 +437,6 @@ impl UserRepository for PostgresUserRepository {
             .exec(&txn)
             .await?;
 
-        // 3. TOTP config + backup codes wipe (mirrors the standalone
-        //    `delete_config` pattern, but on this transaction). First collect
-        //    the config ids owned by this user, delete their backup codes, then
-        //    delete the configs.
         let config_ids: Vec<Uuid> = user_totp_config::Entity::find()
             .filter(user_totp_config::Column::UserId.eq(user_id))
             .all(&txn)
@@ -491,22 +455,15 @@ impl UserRepository for PostgresUserRepository {
                 .await?;
         }
 
-        // 4. Passkey credentials are authentication secrets too. Soft-deleting
-        //    the account does not trigger an FK cascade, so remove them in the
-        //    same transaction as the other authenticators.
+        // Passkey credentials: no FK cascade on soft delete — remove explicitly.
         user_passkey_credential::Entity::delete_many()
             .filter(user_passkey_credential::Column::UserId.eq(user_id))
             .filter(user_passkey_credential::Column::RealmId.eq(realm_id))
             .exec(&txn)
             .await?;
 
-        // 5. OAuth provider binding wipe. The `provider` table holds the
-        //    user's third-party identity bindings (open_id / union_id / email).
-        //    Because account deletion is a soft delete (status=Deleted, the
-        //    account row is NOT removed), the `ON DELETE CASCADE` foreign key
-        //    never fires — so provider rows must be removed explicitly here,
-        //    otherwise the deleted user's PII survives and the OAuth identity
-        //    can still be resolved on a future login attempt.
+        // OAuth provider bindings: the soft delete never fires the FK cascade,
+        // so provider rows (open_id/union_id/email PII) are removed explicitly.
         use sea_orm::ConnectionTrait;
         let delete_stmt = sea_orm::sea_query::Query::delete()
             .from_table(sea_orm::sea_query::Alias::new("provider"))
@@ -547,9 +504,7 @@ impl UserVerificationRepository for PostgresVerificationRepository {
         let now = chrono::Utc::now();
         let id = herald_domain::common::entities::generate_uuid_v7();
 
-        // Newest code wins: every consumer reads the latest row for an
-        // (email, type), so older unconsumed codes are dead weight that only
-        // widens the window in which a leaked older email stays valid.
+        // Newest-wins: older unconsumed codes only widen the leaked-code validity window.
         email_verification_code::Entity::delete_many()
             .filter(email_verification_code::Column::RealmId.eq(realm_id))
             .filter(email_verification_code::Column::Email.eq(email))
@@ -557,11 +512,7 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             .exec(&*self.db)
             .await?;
 
-        // Expired-row sweep: rows for emails that never receive another code
-        // would otherwise linger past their TTL forever. The table is bounded
-        // (per-email rows are pruned by the newest-wins delete above; the
-        // population is issuance rate x TTL), so this global expired delete
-        // is a cheap seq scan piggybacked on issuance.
+        // Expired-row sweep piggybacked on issuance (the table is bounded by newest-wins).
         let expired_cutoff = now
             .checked_sub_signed(chrono::Duration::seconds(
                 EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
@@ -578,7 +529,6 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             realm_id: sea_orm::Set(realm_id.to_string()),
             email: sea_orm::Set(email.to_string()),
             r#type: sea_orm::Set(code_type.to_string()),
-            // Digest at rest: never store the redeemable code.
             verification_code: sea_orm::Set(hash_verification_code(code)),
             created_at: sea_orm::Set(now.into()),
         };
@@ -603,10 +553,7 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             ))
             .expect("TTL cutoff fits the DateTime range")
             .fixed_offset();
-        // Digest-first lookup; the plaintext arm only matches rows written by
-        // the pre-digest implementation — those expire within the TTL, so the
-        // arm exists solely to keep codes issued across a deploy window
-        // redeemable and can be removed one TTL after rollout.
+        // Digest-first; the plaintext arm only serves the deploy window (rows expire within the TTL).
         let result = email_verification_code::Entity::find()
             .filter(email_verification_code::Column::RealmId.eq(realm_id))
             .filter(email_verification_code::Column::Email.eq(email))
@@ -659,8 +606,6 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             ))
             .expect("TTL cutoff fits the DateTime range")
             .fixed_offset();
-        // Digest-first lookup with the pre-digest plaintext compat arm (see
-        // verify_code); rows expire within the TTL so the arm is transient.
         let result = email_verification_code::Entity::find()
             .filter(email_verification_code::Column::RealmId.eq(realm_id))
             .filter(

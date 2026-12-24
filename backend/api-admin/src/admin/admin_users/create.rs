@@ -18,10 +18,6 @@ use herald_core::domain::webhook_outbound::{
     RoleEventData, RoleEventSource,
 };
 
-/// Create a new user account
-///
-/// Creates a new user with email, password, and optional roles. Only users with the
-/// "users.manage" permission can create users. Realm-admins can only assign the "user" role.
 #[utoipa::path(
     post,
     path = "/api/users",
@@ -55,19 +51,16 @@ pub async fn create_user(
         "Creating user"
     );
 
-    // 1. Normalize email to lowercase to match login behavior
+    // Normalize to lowercase to match login behavior
     let normalized_email = normalize_email(&payload.email);
 
-    // Byte-count check mirroring the self-registration/ext API paths: the
-    // validator derive above counts Unicode characters (8–100), so a
-    // multi-byte password could otherwise exceed bcrypt's 72-byte input
-    // window and be silently truncated at hashing.
+    // Validator counts chars, not bytes; cap bytes so a multi-byte password
+    // can't exceed bcrypt's 72-byte window and be silently truncated.
     if payload.password.len() < 8 || payload.password.len() > 100 {
         return Err(ApiError::bad_request("Password length invalid"));
     }
 
-    // PRD users.md §2.1: admin writes cover 启用/禁用 only — reject the
-    // self-service and terminal states.
+    // PRD users.md §2.1: admin writes cover enable/disable only.
     if let Some(status) = &payload.status
         && !matches!(status, UserStatus::Normal | UserStatus::Forbidden)
     {
@@ -82,10 +75,7 @@ pub async fn create_user(
         role_ids: payload.role_ids.clone(),
     };
 
-    // 3. Get admin_user_service
     let admin_user_service = &state.admin_user_service;
-
-    // 4. Call service layer
     let admin_user = admin_user_service
         .create_user_with_roles(
             admin.identity().clone(),
@@ -100,8 +90,7 @@ pub async fn create_user(
                     realm_id = %realm_id,
                     "User creation failed: email already exists"
                 );
-                // 409, matching the ext user-creation and self-service
-                // change-email faces (users.md §4.1: 邮箱冲突返回 409).
+                // users.md §4.1: email conflict is a 409.
                 ApiError::conflict(format!("Email already exists: {}", email))
             }
             UserAdminError::PermissionDenied(msg) => {
@@ -166,8 +155,7 @@ pub async fn create_user(
         status: UserStatus::from(admin_user.status),
         phone_masked: None,
         created_at: admin_user.created_at,
-        // Initial grants are reported via the role events below; the caller
-        // refetches the list for display (roles is a list-endpoint concern).
+        // Initial grants reported via the role events below.
         roles: Vec::new(),
     };
 
@@ -177,8 +165,7 @@ pub async fn create_user(
         "User created successfully"
     );
 
-    // Post-commit best-effort outbound events: user existence covers every
-    // creation source equally; initial manual grants are role events too.
+    // Post-commit best-effort outbound events (initial manual grants are role events too).
     let now = chrono::Utc::now();
     let mut outbound_events = vec![OutboundEventInput::user_event(
         realm_id.clone(),
@@ -202,6 +189,5 @@ pub async fn create_user(
     }
     state.webhook_outbound.emit(outbound_events).await;
 
-    // 6. Return result
     Ok(ApiResult::created(response))
 }

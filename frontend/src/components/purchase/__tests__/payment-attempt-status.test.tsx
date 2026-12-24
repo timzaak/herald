@@ -186,8 +186,7 @@ describe('PaymentAttemptStatus provider-specific conditional branches', () => {
       await user.click(screen.getByTestId('wechat-jsapi-invoke-button'))
       expect(screen.getByTestId('wechat-jsapi-result-ok')).toBeInTheDocument()
 
-      // The bridge result is feedback only — the attempt itself stays Pending
-      // until the server-side callback confirms, so no status change is forced.
+      // Bridge result is feedback only; the attempt stays Pending until the server callback confirms.
       expect(screen.queryByTestId('payment-status-succeeded')).toBeNull()
     })
 
