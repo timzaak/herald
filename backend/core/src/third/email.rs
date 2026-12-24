@@ -4,6 +4,89 @@ use herald_domain::telemetry::external_http::timed_external_http_span;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
+pub const DEFAULT_EMAIL_LOCALE: &str = "en";
+pub const ZH_CN_EMAIL_LOCALE: &str = "zh-CN";
+
+/// Normalize `Accept-Language` to `"en"` or `"zh-CN"`, defaulting to `"en"`
+/// when missing, blank, `q=0`, or only unsupported/Traditional Chinese tags.
+/// An explicit Traditional Chinese tag at equal/higher `q` suppresses bare `zh`
+/// so users do not silently receive Simplified Chinese.
+pub fn resolve_email_locale(accept_language: Option<&str>) -> &'static str {
+    let Some(header) = accept_language else {
+        return DEFAULT_EMAIL_LOCALE;
+    };
+    if header.trim().is_empty() {
+        return DEFAULT_EMAIL_LOCALE;
+    }
+
+    let mut max_traditional_zh_q: Option<f32> = None;
+    let mut candidates: Vec<(f32, usize, &'static str, bool)> = Vec::new();
+    for (order, part) in header.split(',').enumerate() {
+        let mut segments = part.split(';');
+        let tag = segments.next().unwrap_or("").trim().to_ascii_lowercase();
+        if tag.is_empty() {
+            continue;
+        }
+
+        let mut quality: f32 = 1.0;
+        let mut valid = true;
+        for param in segments {
+            let trimmed = param.trim();
+            if let Some((name, value)) = trimmed.split_once('=')
+                && name.trim().eq_ignore_ascii_case("q")
+            {
+                match value.trim().parse::<f32>() {
+                    Ok(q) if q.is_finite() && (0.0..=1.0).contains(&q) => {
+                        quality = q;
+                    }
+                    _ => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if !valid || quality == 0.0 {
+            continue;
+        }
+
+        let is_traditional_zh = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"]
+            .iter()
+            .any(|trad| tag == *trad || tag.starts_with(&format!("{trad}-")));
+        if is_traditional_zh {
+            max_traditional_zh_q =
+                Some(max_traditional_zh_q.map_or(quality, |prev| prev.max(quality)));
+            continue;
+        }
+
+        let (matched, is_bare_zh) = if tag == "*" {
+            continue;
+        } else if tag == "zh" {
+            (ZH_CN_EMAIL_LOCALE, true)
+        } else if ["zh-cn", "zh-hans", "zh-sg"]
+            .iter()
+            .any(|simplified| tag == *simplified || tag.starts_with(&format!("{simplified}-")))
+        {
+            (ZH_CN_EMAIL_LOCALE, false)
+        } else if tag == "en" || tag.starts_with("en-") {
+            (DEFAULT_EMAIL_LOCALE, false)
+        } else {
+            continue;
+        };
+
+        candidates.push((quality, order, matched, is_bare_zh));
+    }
+
+    candidates.retain(|(quality, _, _, is_bare_zh)| {
+        !(*is_bare_zh && max_traditional_zh_q.is_some_and(|tq| tq >= *quality))
+    });
+    candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    candidates
+        .first()
+        .map(|(_, _, locale, _)| *locale)
+        .unwrap_or(DEFAULT_EMAIL_LOCALE)
+}
+
 pub trait EmailProvider: Send + Sync {
     fn send(
         &self,
@@ -423,7 +506,7 @@ impl EmailService {
             realm_id,
             kind,
             action_url,
-            locale.unwrap_or("en"),
+            locale.unwrap_or(DEFAULT_EMAIL_LOCALE),
             code,
             None,
         )
@@ -459,7 +542,17 @@ impl EmailService {
             anyhow::bail!("welcome email rendered without welcome variables");
         }
 
-        let localized_type = format!("{}:{locale}", kind.as_str());
+        // Preserve explicit locale tags (e.g. `zh-TW`, `fr`) for DB template
+        // lookup; only normalize when falling back to built-in defaults.
+        let lookup_locale = {
+            let trimmed = locale.trim();
+            if trimmed.is_empty() {
+                DEFAULT_EMAIL_LOCALE
+            } else {
+                trimmed
+            }
+        };
+        let localized_type = format!("{}:{lookup_locale}", kind.as_str());
         let stored = sqlx::query_scalar::<_, String>(
             "SELECT content FROM email_templates
              WHERE (realm_id = $1 OR realm_id IS NULL) AND type IN ($2, $3)
@@ -480,7 +573,7 @@ impl EmailService {
                     anyhow::anyhow!("invalid {} email template: {error}", kind.as_str())
                 })?
             }
-            None => default_email_template(kind),
+            None => default_email_template(kind, resolve_email_locale(Some(lookup_locale))),
         };
         let code = code.unwrap_or("");
         validate_template_variables(&template.subject, kind)?;
@@ -686,6 +779,7 @@ impl EmailService {
         platform_realm_id: &str,
         to: &str,
         ctx: &WelcomeEmailContext,
+        locale: Option<&str>,
     ) -> anyhow::Result<()> {
         let reply_to = read_welcome_reply_to(pool, platform_realm_id).await?;
         let vars = WelcomeTemplateVars {
@@ -698,8 +792,7 @@ impl EmailService {
             platform_realm_id,
             EmailTemplateKind::Welcome,
             &ctx.console_url,
-            // English-only; stored admin-realm templates still resolve via the `welcome:{locale}` mechanism.
-            "en",
+            locale.unwrap_or(DEFAULT_EMAIL_LOCALE),
             None,
             Some(&vars),
         )
@@ -768,7 +861,40 @@ async fn resolve_platform_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result
         .unwrap_or_else(|| "Herald".to_string()))
 }
 
-fn default_email_template(kind: EmailTemplateKind) -> StoredEmailTemplate {
+fn default_email_template(kind: EmailTemplateKind, locale: &str) -> StoredEmailTemplate {
+    if locale == ZH_CN_EMAIL_LOCALE {
+        return match kind {
+            EmailTemplateKind::LoginOtp => StoredEmailTemplate {
+                subject: "{{brand_name}} 登录验证码".to_string(),
+                text: "{{brand_name}}\n\n您的登录验证码：{{code}}".to_string(),
+                html: "<p>{{brand_name}}</p><p>您的登录验证码：<strong>{{code}}</strong></p>"
+                    .to_string(),
+            },
+            EmailTemplateKind::SignupVerify => StoredEmailTemplate {
+                subject: "{{brand_name}} 注册验证码".to_string(),
+                text: "{{brand_name}}\n\n您的注册验证码：{{code}}".to_string(),
+                html: "<p>{{brand_name}}</p><p>您的注册验证码：<strong>{{code}}</strong></p>"
+                    .to_string(),
+            },
+            EmailTemplateKind::VerifyEmail => {
+                action_url_default("验证您的 {{brand_name}} 邮箱", "验证邮箱")
+            }
+            EmailTemplateKind::ResetPassword => {
+                action_url_default("重置您的 {{brand_name}} 密码", "重置密码")
+            }
+            EmailTemplateKind::ChangeEmail => {
+                action_url_default("确认更改您的 {{brand_name}} 邮箱", "确认更改邮箱")
+            }
+            EmailTemplateKind::EmailChanged => {
+                action_url_default("您的 {{brand_name}} 账号邮箱已更改", "登录")
+            }
+            EmailTemplateKind::Welcome => StoredEmailTemplate {
+                subject: "欢迎使用 {{brand_name}} —— 您的租户 {{realm_name}} 已就绪".to_string(),
+                text: "{{brand_name}}\n\n您的租户已就绪，以下是常用入口：\n\n- 租户：{{realm_name}} ({{realm_id}})\n- 管理控制台：{{action_url}}\n- 快速上手指南：https://www.fornetcode.com/en/docs/getting-started\n\n需要帮助？直接回复此邮件即可联系我们（{{contact_email}}），我们会阅读每一封来信。".to_string(),
+                html: "<p>{{brand_name}}</p><p>您的租户已就绪，以下是常用入口：</p><ul><li>租户：{{realm_name}} ({{realm_id}})</li><li>管理控制台：<a href=\"{{action_url}}\">打开管理控制台</a></li><li>快速上手指南：<a href=\"https://www.fornetcode.com/en/docs/getting-started\">快速上手</a></li></ul><p>需要帮助？直接回复此邮件即可联系我们（{{contact_email}}），我们会阅读每一封来信。</p>".to_string(),
+            },
+        };
+    }
     match kind {
         EmailTemplateKind::LoginOtp => StoredEmailTemplate {
             subject: "{{brand_name}} login verification code".to_string(),
@@ -935,7 +1061,7 @@ mod template_tests {
 
     #[test]
     fn html_variables_are_escaped_before_rendering() {
-        let template = default_email_template(EmailTemplateKind::VerifyEmail);
+        let template = default_email_template(EmailTemplateKind::VerifyEmail, DEFAULT_EMAIL_LOCALE);
         let rendered = render_template(
             &template.html,
             &escape_html("<Acme & Co>"),
@@ -956,7 +1082,7 @@ mod template_tests {
             EmailTemplateKind::ChangeEmail,
             EmailTemplateKind::EmailChanged,
         ] {
-            let template = default_email_template(kind);
+            let template = default_email_template(kind, DEFAULT_EMAIL_LOCALE);
             assert!(template.subject.contains("{{brand_name}}"));
             assert!(template.text.contains("{{brand_name}}"));
             assert!(template.text.contains("{{action_url}}"));
@@ -970,7 +1096,7 @@ mod template_tests {
 
     #[test]
     fn login_otp_default_template_is_english_and_code_variable_only() {
-        let template = default_email_template(EmailTemplateKind::LoginOtp);
+        let template = default_email_template(EmailTemplateKind::LoginOtp, DEFAULT_EMAIL_LOCALE);
         assert!(template.subject.contains("{{brand_name}}"));
         assert!(template.text.contains("{{code}}"));
         assert!(template.html.contains("{{code}}"));
@@ -992,7 +1118,8 @@ mod template_tests {
     fn signup_verify_default_template_is_english_and_code_variable_only() {
         // A regression to the action-URL family would fail {{code}} validation or render the
         // code empty, silently breaking the whole signup gate.
-        let template = default_email_template(EmailTemplateKind::SignupVerify);
+        let template =
+            default_email_template(EmailTemplateKind::SignupVerify, DEFAULT_EMAIL_LOCALE);
         assert!(template.subject.contains("{{brand_name}}"));
         assert!(template.text.contains("{{code}}"));
         assert!(template.html.contains("{{code}}"));
@@ -1099,7 +1226,7 @@ mod template_tests {
     fn welcome_default_template_is_english_with_welcome_variables_only() {
         // A regression to the action-URL family would drop realm/contact content; a stray
         // {{code}} would fail validation and kill the send.
-        let template = default_email_template(EmailTemplateKind::Welcome);
+        let template = default_email_template(EmailTemplateKind::Welcome, DEFAULT_EMAIL_LOCALE);
         for body in [&template.subject, &template.text, &template.html] {
             assert!(!body.contains("{{code}}"));
         }
@@ -1272,7 +1399,7 @@ mod template_tests {
             console_url: "https://console.example.test/manage".to_string(),
         };
 
-        EmailService::send_welcome_email(&pool, realm_id, "admin@example.test", &ctx)
+        EmailService::send_welcome_email(&pool, realm_id, "admin@example.test", &ctx, None)
             .await
             .unwrap();
 
@@ -1305,11 +1432,264 @@ mod template_tests {
         .unwrap();
 
         assert!(
-            EmailService::send_welcome_email(&pool, realm_id, "admin@example.test", &ctx)
+            EmailService::send_welcome_email(&pool, realm_id, "admin@example.test", &ctx, None)
                 .await
                 .is_err(),
             "an unreachable SMTP channel must surface as Err, proving the send attempt happened"
         );
+
+        handle.teardown().await;
+    }
+
+    #[test]
+    fn resolve_email_locale_handles_case_weights_exclusions_and_fallbacks() {
+        assert_eq!(resolve_email_locale(None), "en");
+        assert_eq!(resolve_email_locale(Some("")), "en");
+        assert_eq!(resolve_email_locale(Some("   ")), "en");
+
+        assert_eq!(resolve_email_locale(Some("zh")), "zh-CN");
+        assert_eq!(resolve_email_locale(Some("ZH-cn")), "zh-CN");
+        assert_eq!(resolve_email_locale(Some("zh-Hans")), "zh-CN");
+        assert_eq!(resolve_email_locale(Some("zh-Hans-CN")), "zh-CN");
+        assert_eq!(
+            resolve_email_locale(Some("zh-Hans-CN,en-CN;q=0.8")),
+            "zh-CN"
+        );
+        assert_eq!(resolve_email_locale(Some("zh-SG")), "zh-CN");
+        assert_eq!(resolve_email_locale(Some("en")), "en");
+        assert_eq!(resolve_email_locale(Some("en-US")), "en");
+        assert_eq!(resolve_email_locale(Some("EN-gb")), "en");
+
+        assert_eq!(resolve_email_locale(Some("zh;q=0.5,en;q=0.9")), "en");
+        assert_eq!(resolve_email_locale(Some("en;q=0.5,zh-CN;q=0.9")), "zh-CN");
+        assert_eq!(resolve_email_locale(Some("en-US;q=0.9,zh-CN;q=0.9")), "en");
+        assert_eq!(
+            resolve_email_locale(Some("zh-CN;q=0.9,en-US;q=0.9")),
+            "zh-CN"
+        );
+
+        assert_eq!(resolve_email_locale(Some("zh-CN;q=0,en;q=0.5")), "en");
+        assert_eq!(resolve_email_locale(Some("zh-CN;q=0")), "en");
+        assert_eq!(resolve_email_locale(Some("*,zh-CN;q=0.8")), "zh-CN");
+        assert_eq!(
+            resolve_email_locale(Some("zh-TW,zh-HK,zh-Hant,zh-MO")),
+            "en"
+        );
+        // Traditional Chinese suppresses lower/equal-q bare `zh`, not explicit Simplified or excluded Traditional.
+        assert_eq!(resolve_email_locale(Some("zh-TW,zh;q=0.9")), "en");
+        assert_eq!(resolve_email_locale(Some("zh-TW,zh;q=0.9,en;q=0.8")), "en");
+        assert_eq!(resolve_email_locale(Some("zh-Hant,zh;q=0.9")), "en");
+        assert_eq!(
+            resolve_email_locale(Some("zh-TW;q=0.5,zh-CN;q=0.9")),
+            "zh-CN"
+        );
+        assert_eq!(resolve_email_locale(Some("zh-TW;q=0,zh;q=0.9")), "zh-CN");
+        assert_eq!(
+            resolve_email_locale(Some("fr-FR,de;q=0.8,zh-Hans;q=0.3")),
+            "zh-CN"
+        );
+
+        assert_eq!(resolve_email_locale(Some("zh-CN;q=1.5,en;q=0.5")), "en");
+        assert_eq!(resolve_email_locale(Some("zh-CN;q=-0.1,en;q=0.5")), "en");
+        assert_eq!(resolve_email_locale(Some("zh-CN;q=NaN,en;q=0.5")), "en");
+        assert_eq!(resolve_email_locale(Some("zh-CN;q=abc")), "en");
+    }
+
+    #[test]
+    fn every_zh_cn_builtin_template_is_localized_and_passes_variable_validation() {
+        let welcome = WelcomeTemplateVars {
+            realm_name: "测试租户\r\n<script>".to_string(),
+            realm_id: "acme".to_string(),
+            contact_email: "ops@example.test".to_string(),
+        };
+        for kind in [
+            EmailTemplateKind::LoginOtp,
+            EmailTemplateKind::SignupVerify,
+            EmailTemplateKind::VerifyEmail,
+            EmailTemplateKind::ResetPassword,
+            EmailTemplateKind::ChangeEmail,
+            EmailTemplateKind::EmailChanged,
+            EmailTemplateKind::Welcome,
+        ] {
+            let tpl = default_email_template(kind, ZH_CN_EMAIL_LOCALE);
+            validate_template_variables(&tpl.subject, kind).unwrap();
+            validate_template_variables(&tpl.text, kind).unwrap();
+            validate_template_variables(&tpl.html, kind).unwrap();
+
+            assert!(tpl.subject.contains("{{brand_name}}"));
+            assert!(
+                !tpl.subject.is_ascii() && !tpl.text.is_ascii() && !tpl.html.is_ascii(),
+                "{kind:?} zh-CN template must contain localized Chinese copy in all parts"
+            );
+
+            let subject = render_template(
+                &tpl.subject,
+                &"品牌\r\nBcc".replace(['\r', '\n'], " "),
+                "https://example.test/a?x=1&y=2",
+                "123456",
+                Some(&welcome)
+                    .map(|w| WelcomeTemplateVars {
+                        realm_name: w.realm_name.replace(['\r', '\n'], " "),
+                        realm_id: w.realm_id.clone(),
+                        contact_email: w.contact_email.clone(),
+                    })
+                    .as_ref(),
+            );
+            assert!(!subject.contains('\r') && !subject.contains('\n'));
+
+            let html = render_template(
+                &tpl.html,
+                &escape_html("<品牌 & Co>"),
+                &escape_html("https://example.test/a?x=1&y=2"),
+                &escape_html("123456"),
+                Some(&welcome)
+                    .map(|w| WelcomeTemplateVars {
+                        realm_name: escape_html(&w.realm_name),
+                        realm_id: escape_html(&w.realm_id),
+                        contact_email: escape_html(&w.contact_email),
+                    })
+                    .as_ref(),
+            );
+            assert!(html.contains("&lt;品牌 &amp; Co&gt;"));
+            if kind == EmailTemplateKind::Welcome {
+                assert!(html.contains("&lt;script&gt;"));
+                assert!(!html.contains("<script>"));
+                assert!(html.contains("ops@example.test"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn database_template_lookup_follows_five_level_priority() {
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "priority-realm";
+        sqlx::query("INSERT INTO realm (id, name) VALUES ($1, 'Priority Realm')")
+            .bind(realm_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let content = |subject: &str| {
+            serde_json::json!({
+                "subject": subject,
+                "text": "{{brand_name}} {{action_url}}",
+                "html": "<p>{{brand_name}}</p><a href=\"{{action_url}}\">go</a>"
+            })
+            .to_string()
+        };
+
+        // Level 5: no stored rows -> builtin zh-CN when requested, builtin en otherwise.
+        let zh_builtin = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://example.test/v",
+            "zh",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(zh_builtin.subject.contains("验证"));
+
+        let en_builtin = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://example.test/v",
+            "fr-FR",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(en_builtin.subject.contains("Verify your email"));
+
+        // Level 4: global default beats builtin zh-CN.
+        sqlx::query(
+            "INSERT INTO email_templates (realm_id, type, content) VALUES (NULL, 'verify_email', $1)",
+        )
+        .bind(content("global-default"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let msg = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://example.test/v",
+            "zh-CN",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(msg.subject, "global-default");
+
+        // Level 3: global localized beats global default.
+        sqlx::query(
+            "INSERT INTO email_templates (realm_id, type, content) VALUES (NULL, 'verify_email:zh-CN', $1)",
+        )
+        .bind(content("global-zh"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let msg = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://example.test/v",
+            "zh-CN",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(msg.subject, "global-zh");
+
+        // Level 2: realm default beats global localized.
+        sqlx::query(
+            "INSERT INTO email_templates (realm_id, type, content) VALUES ($1, 'verify_email', $2)",
+        )
+        .bind(realm_id)
+        .bind(content("realm-default"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let msg = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://example.test/v",
+            "zh-CN",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(msg.subject, "realm-default");
+
+        // Level 1: realm localized beats realm default.
+        sqlx::query(
+            "INSERT INTO email_templates (realm_id, type, content) VALUES ($1, 'verify_email:zh-CN', $2)",
+        )
+        .bind(realm_id)
+        .bind(content("realm-zh"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let msg = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://example.test/v",
+            "zh-CN",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(msg.subject, "realm-zh");
 
         handle.teardown().await;
     }

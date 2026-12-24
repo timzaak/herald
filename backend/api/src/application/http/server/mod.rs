@@ -7,7 +7,7 @@ use axum::{
     extract::State,
     http::{
         HeaderName, Method, Request,
-        header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+        header::{ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE},
     },
 };
 use opentelemetry::global;
@@ -553,6 +553,7 @@ pub fn create_router(
             AUTHORIZATION,
             CONTENT_TYPE,
             ACCEPT,
+            ACCEPT_LANGUAGE,
             HeaderName::from_static("x-request-id"),
         ])
         .allow_credentials(false)

@@ -257,6 +257,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             phone: None,
+            locale: None,
         };
 
         let identity = Identity::User(user);

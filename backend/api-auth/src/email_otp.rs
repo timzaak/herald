@@ -256,6 +256,7 @@ pub async fn send(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<EmailOtpSendRequest>>,
 ) -> Result<Json<EmailOtpSendResponse>, ApiError> {
     let otp_settings = load_email_otp_settings(&state, &realm_id).await?;
@@ -393,7 +394,9 @@ pub async fn send(
 
     // Default English like every other backend mail (per-locale templates via
     // `login_otp:{locale}`); send failure surfaces as 500 so it is not silent.
-    EmailService::send_login_otp_email(&state.pool, &realm_id, &email, &code, None)
+    let locale =
+        mailflow::resolve_email_locale_for_email(&state, &realm_id, &email, &headers).await;
+    EmailService::send_login_otp_email(&state.pool, &realm_id, &email, &code, Some(&locale))
         .await
         .map_err(|e| {
             tracing::error!(

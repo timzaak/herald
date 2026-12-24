@@ -151,7 +151,11 @@ pub async fn request(
     let code =
         request_email_change_internal(&state, &realm_id, &identity.user_id(), &new_email).await?;
 
-    send_confirmation_email(&state, &realm_id, &new_email, &code).await?;
+    let locale =
+        crate::mailflow::resolve_email_locale_for_user(&state, &identity.user_id(), &headers).await;
+    store_change_email_locale(&state, &code, &locale).await;
+
+    send_confirmation_email(&state, &realm_id, &new_email, &code, &locale).await?;
 
     Ok(ApiResult::ok(ChangeEmailResponse {
         message: "ok".to_string(),
@@ -265,11 +269,48 @@ async fn request_email_change_internal(
     Ok(code)
 }
 
+fn change_email_locale_key(code: &str) -> String {
+    format!("change_email_locale:{}", hash_otp_code(code))
+}
+
+async fn store_change_email_locale(state: &AppState, code: &str, locale: &str) {
+    if let Err(error) = state
+        .cache
+        .set_ex(
+            &change_email_locale_key(code),
+            locale.as_bytes().to_vec(),
+            EMAIL_VERIFICATION_CODE_TTL_SECONDS,
+        )
+        .await
+    {
+        tracing::warn!(%error, "Failed to store change-email locale in cache");
+    }
+}
+
+async fn take_change_email_locale(state: &AppState, code: &str) -> Option<String> {
+    let raw = match state.cache.get_del(&change_email_locale_key(code)).await {
+        Ok(value) => value.and_then(|bytes| String::from_utf8(bytes).ok()),
+        Err(error) => {
+            tracing::warn!(%error, "Failed to take change-email locale from cache");
+            None
+        }
+    };
+    raw.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
 async fn send_confirmation_email(
     state: &AppState,
     realm_id: &str,
     new_email: &str,
     code: &str,
+    locale: &str,
 ) -> Result<(), ApiError> {
     // Link must land on the frontend confirm page: the confirm endpoint accepts a Bearer credential only.
     let link = realm_public_url(
@@ -284,7 +325,7 @@ async fn send_confirmation_email(
         new_email,
         EmailTemplateKind::ChangeEmail,
         &link,
-        None,
+        Some(locale),
     )
     .await
     .map_err(|e| {
@@ -341,12 +382,19 @@ pub async fn confirm(
     }
 
     // Session is the source of truth so a stolen code cannot be replayed across users or sessions.
-    if let Some(previous_email) =
-        confirm_email_change_internal(&state, &realm_id, &identity.user_id(), &code).await?
-    {
+    let previous_email =
+        confirm_email_change_internal(&state, &realm_id, &identity.user_id(), &code).await?;
+    let cached_locale = take_change_email_locale(&state, &code).await;
+    if let Some(previous_email) = previous_email {
         // Provider-synthesized placeholder is undeliverable; skip notification.
         if !is_placeholder_email(&previous_email) {
-            notify_previous_email(&state, &realm_id, &previous_email).await;
+            let locale =
+                match crate::mailflow::load_user_locale(&state, &identity.user_id()).await {
+                    Some(user_locale) => user_locale,
+                    None => cached_locale
+                        .unwrap_or_else(|| herald_core::DEFAULT_EMAIL_LOCALE.to_string()),
+                };
+            notify_previous_email(&state, &realm_id, &previous_email, &locale).await;
         }
     }
 
@@ -357,7 +405,7 @@ pub async fn confirm(
 
 /// Best-effort notification to the displaced mailbox; a send failure never
 /// rolls back or fails the committed change.
-async fn notify_previous_email(state: &AppState, realm_id: &str, old_email: &str) {
+async fn notify_previous_email(state: &AppState, realm_id: &str, old_email: &str, locale: &str) {
     let link = match realm_public_url(state, realm_id, "auth/login").await {
         Ok(link) => link,
         Err(e) => {
@@ -371,7 +419,7 @@ async fn notify_previous_email(state: &AppState, realm_id: &str, old_email: &str
         old_email,
         EmailTemplateKind::EmailChanged,
         &link,
-        None,
+        Some(locale),
     )
     .await
     {

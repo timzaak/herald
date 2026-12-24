@@ -135,7 +135,7 @@ pub struct SignupEmailCodeResponse {
 )]
 #[tracing::instrument(
     // Governance: payload carries credentials/PII — only the operation type is recorded.
-    skip(state, payload, realm_id, ip),
+    skip(state, payload, realm_id, ip, headers),
     fields(db.system = "postgres", db.operation = "signup")
 )]
 pub async fn signup(
@@ -250,8 +250,16 @@ pub async fn signup(
     )
     .await;
 
+<<<<<<< HEAD
     // Best-effort; runs before the audit step, which consumes `email`.
     dispatch_welcome_email(&state, &realm, &email).await;
+=======
+    let locale = mailflow::request_email_locale(&headers);
+    mailflow::persist_user_locale_if_absent(&state, admin_user.id, locale).await;
+    // 7.5 Best-effort welcome email: never blocks or fails the signup. Runs
+    //     before the audit step below because that step consumes `email`.
+    dispatch_welcome_email(&state, &realm, &email, locale).await;
+>>>>>>> f55b6df8 (feat(email): resolve and persist locale for auth emails)
 
     // Best-effort platform audit record (does not block the response).
     if let Err(e) = state
@@ -296,7 +304,12 @@ pub async fn signup(
 /// console-URL lookup and network send all run in a spawned fire-and-forget
 /// task whose failures are swallowed (read errors included), so the mail can
 /// never alter the signup result the visitor already received.
-async fn dispatch_welcome_email(state: &AppState, realm: &Realm, email: &str) {
+async fn dispatch_welcome_email(
+    state: &AppState,
+    realm: &Realm,
+    email: &str,
+    locale: &'static str,
+) {
     let state = state.clone();
     let realm_id = realm.id.clone();
     let realm_name = realm.name.clone();
@@ -334,7 +347,8 @@ async fn dispatch_welcome_email(state: &AppState, realm: &Realm, email: &str) {
             console_url,
         };
         if let Err(e) =
-            EmailService::send_welcome_email(&state.pool, ADMIN_REALM_ID, &to, &ctx).await
+            EmailService::send_welcome_email(&state.pool, ADMIN_REALM_ID, &to, &ctx, Some(locale))
+                .await
         {
             tracing::warn!(error = %e, realm_id = %ctx.realm_id, "welcome email delivery failed");
         }
@@ -366,14 +380,21 @@ async fn dispatch_welcome_email(state: &AppState, realm: &Realm, email: &str) {
     )
 )]
 #[tracing::instrument(
+<<<<<<< HEAD
     // Governance: email is PII — only the operation type is recorded.
     skip(state, payload, realm_id, ip),
+=======
+    // Governance: payload carries email (PII); realm_id is low-cardinality;
+    // ip is client PII. Only the operation type is recorded.
+    skip(state, payload, realm_id, ip, headers),
+>>>>>>> f55b6df8 (feat(email): resolve and persist locale for auth emails)
     fields(db.system = "postgres", db.operation = "signup_email_code")
 )]
 pub async fn send_email_code(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<SignupEmailCodeRequest>>,
 ) -> Result<ApiResult<SignupEmailCodeResponse>, ApiError> {
     // The platform entry is hosted exclusively by the admin realm.
@@ -420,12 +441,19 @@ pub async fn send_email_code(
 
     // Newest-wins issuance; mailed via the template system like the OTP mail.
     let code = issue_signup_email_code(&state, &email).await?;
-    EmailService::send_signup_verify_email(&state.pool, ADMIN_REALM_ID, &email, &code, None)
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to send signup verification email: {}", e);
-            ApiError::internal("Failed to send verification email")
-        })?;
+    let locale = mailflow::request_email_locale(&headers);
+    EmailService::send_signup_verify_email(
+        &state.pool,
+        ADMIN_REALM_ID,
+        &email,
+        &code,
+        Some(locale),
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!("Failed to send signup verification email: {}", e);
+        ApiError::internal("Failed to send verification email")
+    })?;
 
     Ok(ApiResult::ok(SignupEmailCodeResponse {
         message: "ok".to_string(),

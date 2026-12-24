@@ -107,6 +107,111 @@ pub(crate) async fn load_client(
     require_enabled_client(state, realm_id, &flow.client_app_id).await
 }
 
+pub(crate) fn request_email_locale(headers: &axum::http::HeaderMap) -> &'static str {
+    let raw = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok());
+    herald_core::resolve_email_locale(raw)
+}
+
+/// Ignores blank values and treats DB errors as absent so mail delivery stays best-effort.
+pub(crate) async fn load_user_locale(state: &AppState, user_id: &str) -> Option<String> {
+    let id = uuid::Uuid::parse_str(user_id).ok()?;
+    match sqlx::query_scalar::<_, Option<String>>("SELECT locale FROM account WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await
+    {
+        Ok(Some(Some(locale))) => {
+            let trimmed = locale.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(%error, user_id = %user_id, "Failed to load user locale");
+            None
+        }
+    }
+}
+
+pub(crate) async fn load_user_locale_by_email(
+    state: &AppState,
+    realm_id: &str,
+    email: &str,
+) -> Option<String> {
+    match sqlx::query_scalar::<_, Option<String>>(
+        "SELECT locale FROM account WHERE realm_id = $1 AND email = $2",
+    )
+    .bind(realm_id)
+    .bind(email)
+    .fetch_optional(&state.pool)
+    .await
+    {
+        Ok(Some(Some(locale))) => {
+            let trimmed = locale.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(%error, realm_id = %realm_id, "Failed to load user locale by email");
+            None
+        }
+    }
+}
+
+/// Precedence: stored `account.locale` > `Accept-Language` > `"en"`.
+pub(crate) async fn resolve_email_locale_for_user(
+    state: &AppState,
+    user_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> String {
+    if let Some(locale) = load_user_locale(state, user_id).await {
+        return locale;
+    }
+    request_email_locale(headers).to_string()
+}
+
+pub(crate) async fn resolve_email_locale_for_email(
+    state: &AppState,
+    realm_id: &str,
+    email: &str,
+    headers: &axum::http::HeaderMap,
+) -> String {
+    if let Some(locale) = load_user_locale_by_email(state, realm_id, email).await {
+        return locale;
+    }
+    request_email_locale(headers).to_string()
+}
+
+/// Never overwrites an already-set `account.locale`.
+pub(crate) async fn persist_user_locale_if_absent(
+    state: &AppState,
+    user_id: uuid::Uuid,
+    locale: &str,
+) {
+    let trimmed = locale.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Err(error) =
+        sqlx::query("UPDATE account SET locale = $2 WHERE id = $1 AND locale IS NULL")
+            .bind(user_id)
+            .bind(trimmed)
+            .execute(&state.pool)
+            .await
+    {
+        tracing::warn!(%error, user_id = %user_id, "Failed to persist initial user locale");
+    }
+}
+
 pub(crate) fn return_url(registered: Option<&str>, realm_fallback: String) -> String {
     registered
         .filter(|url| !url.trim().is_empty())

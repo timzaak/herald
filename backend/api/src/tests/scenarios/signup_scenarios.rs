@@ -1230,3 +1230,45 @@ async fn test_signup_status_reads_padded_switch_value_as_written(ctx: &mut TestC
         "tolerance is whitespace-only: an unknown spelling stays fail-closed"
     );
 }
+
+// Scenario 20 — US-EE-002: Accept-Language: zh-CN does not block signup when
+// welcome email delivery fails (best-effort, captured before spawn).
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_signup_with_zh_cn_accept_language_succeeds_even_when_welcome_send_fails(
+    ctx: &mut TestContext,
+) {
+    set_platform_signup_enabled(ctx, true).await;
+    set_welcome_email_enabled(ctx, true).await;
+    insert_unreachable_smtp_email_config_direct(&ctx.app_state.pool, ADMIN_REALM).await;
+    let app = ctx.create_unified_test_router();
+
+    let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap();
+    let slug = format!("sr-we-zh-{stamp}");
+    let email = format!("owner-we-zh-{stamp}@signup.test");
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{ADMIN_REALM}/signup"))
+        .header("content-type", "application/json")
+        .header("x-forwarded-for", "203.0.113.27")
+        .header("accept-language", "zh-CN,en;q=0.8")
+        .body(Body::from(signup_body(
+            "Welcome ZH Realm",
+            Some(&slug),
+            &email,
+            "Password123",
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "signup with Accept-Language: zh-CN must succeed even when welcome mail delivery fails"
+    );
+    let body: serde_json::Value = response_json(resp).await;
+    assert_eq!(body["realmId"], slug);
+    assert!(body["accessToken"].as_str().is_some_and(|t| !t.is_empty()));
+
+    cleanup_realm(ctx, &slug).await;
+}

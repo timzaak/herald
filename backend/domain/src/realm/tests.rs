@@ -52,6 +52,7 @@ mod realm_admin_tests {
             provider_ids: vec![],
             status: UserStatus::Normal,
             phone: None,
+            locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

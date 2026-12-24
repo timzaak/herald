@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Path, State},
-    http::{StatusCode, header::LOCATION},
+    http::{HeaderMap, StatusCode, header::LOCATION},
     response::{IntoResponse, Response},
 };
 use axum_valid::Valid;
@@ -66,6 +66,7 @@ pub async fn trigger(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<VerifyEmailTriggerRequest>>,
 ) -> Result<ApiResult<VerifyEmailTriggerResponse>, ApiError> {
     let email = normalize_email(&payload.email);
@@ -116,13 +117,15 @@ pub async fn trigger(
 
     let (public_base, _) = realm_public_url_parts(&state, &realm_id).await?;
     let link = format!("{public_base}/api/auth/{realm_id}/verify_email/confirm/{code}");
+    let locale =
+        mailflow::resolve_email_locale_for_email(&state, &realm_id, &email, &headers).await;
     EmailService::send_templated_email(
         &state.pool,
         &realm_id,
         &email,
         EmailTemplateKind::VerifyEmail,
         &link,
-        None,
+        Some(&locale),
     )
     .await
     .map_err(|e| {

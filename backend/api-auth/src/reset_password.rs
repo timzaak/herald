@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Path, State},
-    http::{StatusCode, header::LOCATION},
+    http::{HeaderMap, StatusCode, header::LOCATION},
     response::{IntoResponse, Response},
 };
 use axum_valid::Valid;
@@ -66,6 +66,7 @@ pub async fn request(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<ResetPasswordRequestRequest>>,
 ) -> Result<ApiResult<ResetPasswordRequestResponse>, ApiError> {
     let email = normalize_email(&payload.email);
@@ -122,13 +123,15 @@ pub async fn request(
         &format!("auth/reset-password?code={code}"),
     )
     .await?;
+    let locale =
+        mailflow::resolve_email_locale_for_email(&state, &realm_id, &email, &headers).await;
     if let Err(e) = EmailService::send_templated_email(
         &state.pool,
         &realm_id,
         &email,
         EmailTemplateKind::ResetPassword,
         &link,
-        None,
+        Some(&locale),
     )
     .await
     {

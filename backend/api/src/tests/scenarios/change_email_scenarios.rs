@@ -381,3 +381,77 @@ async fn test_us_ru_016_scenario_4_confirm_conflict_email_in_use_returns_409(
         "a rejected confirm must not consume the code row"
     );
 }
+
+// US-EE-001 场景 5: 换绑语言经 state.cache 传递并在确认后清理，无缓存时回退 en。
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_scenario_change_email_caches_normalized_locale_across_request_and_confirm(
+    ctx: &mut TestContext,
+) {
+    let app = ctx.create_unified_test_router();
+    let realm_id = ctx._realm_id.clone();
+
+    let (user_id, _pw_token) =
+        create_user_and_login(ctx, "locale-owner@cas.com", "password123").await;
+    let token = crate::tests::helpers::auth_helpers::mint_first_party_session(ctx, user_id).await;
+
+    insert_unreachable_smtp_email_config_direct(&ctx._app_state.pool, &realm_id).await;
+    let reauth_token = obtain_reauth_token(ctx, &token, "change_email", "password123").await;
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/auth/{}/change_email/request", realm_id))
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", token))
+        .header("accept-language", "zh-Hans,en;q=0.8")
+        .body(Body::from(
+            json!({ "newEmail": "locale-new@cas.com", "reauthToken": reauth_token }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let code = crate::tests::helpers::otp_helpers::read_email_code_debug_echo(
+        &ctx._app_state,
+        &realm_id,
+        "change_email",
+        "locale-new@cas.com",
+    )
+    .await
+    .expect("issued change-email code must exist in debug echo");
+
+    let cache_key = format!(
+        "change_email_locale:{}",
+        herald_api_base::application::http::auth::util::hash_otp_code(&code)
+    );
+    let cached: Option<String> = ctx._app_state.cache.get(&cache_key).await.unwrap();
+    assert_eq!(
+        cached.as_deref(),
+        Some("zh-CN"),
+        "normalized locale from request Accept-Language must be cached before confirm"
+    );
+
+    delete_email_config_direct(&ctx._app_state.pool, &realm_id).await;
+    let confirm_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/auth/{}/change_email/confirm/{}",
+            realm_id, code
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("accept-language", "en-US")
+        .body(Body::empty())
+        .unwrap();
+    let confirm_resp = app.clone().oneshot(confirm_req).await.unwrap();
+    assert_eq!(confirm_resp.status(), StatusCode::OK);
+    assert_eq!(
+        account_email(&ctx._app_state.pool, user_id).await,
+        "locale-new@cas.com"
+    );
+
+    let cached_after: Option<String> = ctx._app_state.cache.get(&cache_key).await.unwrap();
+    assert!(
+        cached_after.is_none(),
+        "confirm must clean up the change_email_locale cache key"
+    );
+}

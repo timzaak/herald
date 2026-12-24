@@ -1,6 +1,7 @@
 use axum::{
     Json,
     extract::{Path, State},
+    http::HeaderMap,
 };
 use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
@@ -72,13 +73,14 @@ pub struct RegisterResponse {
 )]
 #[tracing::instrument(
     // Payload carries credentials/PII; only low-cardinality fields are recorded.
-    skip(state, payload, realm_id, ip),
+    skip(state, payload, realm_id, ip, headers),
     fields(db.system = "postgres", db.operation = "register")
 )]
 pub async fn register(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<RegisterRequest>>,
 ) -> Result<ApiResult<RegisterResponse>, ApiError> {
     let email = normalize_email(&payload.email);
@@ -239,13 +241,15 @@ pub async fn register(
 
         let (public_base, _) = realm_public_url_parts(&state, &realm_id).await?;
         let link = format!("{public_base}/api/auth/{realm_id}/verify_email/confirm/{code}");
+        let locale = mailflow::request_email_locale(&headers);
+        mailflow::persist_user_locale_if_absent(&state, user.id, locale).await;
         EmailService::send_templated_email(
             &state.pool,
             &realm_id,
             &email,
             EmailTemplateKind::VerifyEmail,
             &link,
-            None,
+            Some(locale),
         )
         .await
         .map_err(|e| {

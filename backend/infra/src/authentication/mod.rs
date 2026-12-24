@@ -3699,6 +3699,7 @@ mod memory_backend_tests {
             provider_ids: Vec::new(),
             status: UserStatus::Normal,
             phone: None,
+            locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

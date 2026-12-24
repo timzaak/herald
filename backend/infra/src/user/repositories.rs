@@ -67,6 +67,7 @@ impl PostgresUserRepository {
             provider_ids: model.provider_ids.clone(),
             status: UserStatus::from(model.status),
             phone: model.phone.clone(),
+            locale: model.locale.clone(),
             created_at: model.created_at.into(),
             updated_at: model.updated_at.into(),
         }
@@ -99,6 +100,7 @@ impl UserRepository for PostgresUserRepository {
             username: sea_orm::Set(None), // Explicitly set username to None
             password: sea_orm::Set(password_hash),
             phone: sea_orm::Set(None),
+            locale: sea_orm::Set(None),
             provider_ids: sea_orm::Set(request.provider_ids.unwrap_or_default()),
             status: sea_orm::Set(UserStatus::WaitVerified.into()),
             deleted_original_email_hash: sea_orm::Set(None),
