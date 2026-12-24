@@ -1105,10 +1105,9 @@ async fn health_check(State(state): State<Arc<AppState>>) -> Json<HealthCheckRes
     // Check database connection
     let db_healthy = sqlx::query("SELECT 1").fetch_one(&state.pool).await.is_ok();
 
-    // Check Redis connection
-    let redis_healthy = state.redis_manager.health_check().await.is_ok();
+    let cache_healthy = state.cache.health_check().await.is_ok();
 
-    let status = if db_healthy && redis_healthy {
+    let status = if db_healthy && cache_healthy {
         "healthy"
     } else {
         "unhealthy"
@@ -1126,7 +1125,7 @@ async fn health_check(State(state): State<Arc<AppState>>) -> Json<HealthCheckRes
     Json(HealthCheckResponse {
         status: status.to_string(),
         database: db_healthy,
-        redis: redis_healthy,
+        redis: cache_healthy,
         version: version.to_string(),
         uptime,
         timestamp,

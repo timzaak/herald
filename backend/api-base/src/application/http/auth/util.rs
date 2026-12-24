@@ -8,6 +8,8 @@ use crate::application::http::state::AppState;
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::client::entities::ClientApp;
 use herald_core::domain::ldap::{LdapDirectorySettings, LdapLoginConfig};
+use herald_core::infrastructure::cache::CacheBackend;
+use herald_core::infrastructure::redis::RedisError;
 
 // Re-export rate limiting functions from the dedicated module
 pub use crate::application::http::rate_limit::rate_limit_hit;
@@ -888,7 +890,7 @@ pub fn email_code_debug_key(realm_id: &str, code_type: &str, email: &str) -> Str
 /// redeemable (digest) record is already stored, so an echo write failure
 /// must not fail the send — degrade to a warn instead.
 pub async fn store_otp_debug_echo(
-    conn: &mut redis::aio::ConnectionManager,
+    cache: &CacheBackend,
     key: &str,
     code: &str,
     ttl_secs: u64,
@@ -897,10 +899,12 @@ pub async fn store_otp_debug_echo(
     if herald_core::config::is_production(app_env) {
         return Ok(());
     }
-    use redis::AsyncCommands;
-    let echo: Result<(), _> = conn.set_ex(otp_debug_key(key), code, ttl_secs).await;
-    if let Err(e) = echo {
-        tracing::warn!(error = %e, "Failed to store OTP debug echo in Redis");
+    let echo_key = otp_debug_key(key);
+    if let Err(e) = cache
+        .set_ex(&echo_key, code.as_bytes().to_vec(), ttl_secs)
+        .await
+    {
+        tracing::warn!(error = %e, "Failed to store OTP debug echo in the cache backend");
     }
     Ok(())
 }
@@ -928,19 +932,8 @@ pub async fn store_email_code_debug_echo(
         return;
     }
     let key = email_code_debug_key(realm_id, code_type, email);
-    let mut conn = match state.redis_manager.get().await {
-        Ok(conn) => conn,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                code_type = %code_type,
-                "Failed to get Redis connection for email code debug echo"
-            );
-            return;
-        }
-    };
     let _ = store_otp_debug_echo(
-        &mut conn,
+        &state.cache,
         &key,
         code,
         EMAIL_VERIFICATION_CODE_TTL_SECONDS,
@@ -986,29 +979,30 @@ pub fn sms_otp_failure_error(failure: SmsOtpFailure) -> ApiError {
 /// attempt budget ran out); attempts count in a separate INCR key so
 /// concurrent guesses cannot undercount.
 pub async fn claim_sms_otp_code<T: OtpRecord>(
-    conn: &mut redis::aio::ConnectionManager,
+    cache: &CacheBackend,
     key: &str,
     attempts_key: &str,
     code: &str,
+    app_env: &str,
 ) -> Result<Result<T, SmsOtpFailure>, ApiError> {
-    use redis::AsyncCommands;
-    let redis_err = |e: redis::RedisError| {
-        tracing::error!(error = %e, "Redis operation error in SMS OTP claim");
+    let cache_err = |e: RedisError| {
+        tracing::error!(error = %e, "Cache operation error in SMS OTP claim");
         ApiError::internal("Redis operation error")
     };
-    let (stored_raw, _deleted, _debug_deleted): (Option<String>, i64, i64) = redis::pipe()
-        .atomic()
-        .cmd("GET")
-        .arg(key)
-        .cmd("DEL")
-        .arg(key)
-        // Drop the non-production debug echo with the record so the raw code
-        // never outlives the consumable it mirrors.
-        .cmd("DEL")
-        .arg(otp_debug_key(key))
-        .query_async(conn)
+    let stored_raw: Option<String> = cache
+        .get_del(key)
         .await
-        .map_err(redis_err)?;
+        .map_err(&cache_err)?
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    // Drop the non-production debug echo with the record so the raw code
+    // never outlives the consumable it mirrors. Production never writes an
+    // echo (see `store_otp_debug_echo`) and skips the DEL; elsewhere a
+    // failed echo cleanup must at least surface in the logs.
+    if !herald_core::config::is_production(app_env)
+        && let Err(e) = cache.del(&otp_debug_key(key)).await
+    {
+        tracing::warn!(error = %e, "Failed to drop OTP debug echo after claim");
+    }
     let Some(stored_json) = stored_raw else {
         return Ok(Err(SmsOtpFailure::Expired));
     };
@@ -1018,38 +1012,33 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
     })?;
 
     if constant_time_eq(&hash_otp_code(code), stored.code()) {
-        let _: () = conn.del(attempts_key).await.map_err(redis_err)?;
+        cache.del(attempts_key).await.map_err(&cache_err)?;
         return Ok(Ok(stored));
     }
 
-    let attempts: i64 = conn.incr(attempts_key, 1).await.map_err(redis_err)?;
+    let attempts: i64 = cache.incr(attempts_key, 1).await.map_err(&cache_err)?;
     if attempts == 1 {
         // The counter must not outlive the code: recompute the TTL from the
         // stored absolute expiry (post-claim TTL is negative); `.max(1)`
         // avoids leaving the counter with no TTL at all.
         let remaining_secs = (stored.expires_at_ms().saturating_sub(now_epoch_ms()) / 1000).max(1);
-        let _: () = conn
-            .expire(attempts_key, remaining_secs as i64)
+        cache
+            .expire(attempts_key, remaining_secs as u64)
             .await
-            .map_err(redis_err)?;
+            .map_err(&cache_err)?;
     }
     if attempts >= stored.max_attempts() {
         // Burned: drop the counter too so the user must request a new code.
-        let _: () = conn.del(attempts_key).await.map_err(redis_err)?;
+        cache.del(attempts_key).await.map_err(cache_err)?;
         return Ok(Err(SmsOtpFailure::Exhausted));
     }
     // NX so a newer code is never clobbered; a failed restore burns the code.
+    // Millisecond TTL: the restore must not outlive the recorded absolute
+    // expiry (the claim path re-checks nothing).
     let remaining_ms = stored.expires_at_ms().saturating_sub(now_epoch_ms());
     if remaining_ms > 0 {
-        let restore: Result<(), _> = redis::pipe()
-            .atomic()
-            .cmd("SET")
-            .arg(key)
-            .arg(&stored_json)
-            .arg("NX")
-            .arg("PX")
-            .arg(remaining_ms)
-            .query_async(conn)
+        let restore = cache
+            .set_if_absent_ms(key, stored_json.as_bytes().to_vec(), remaining_ms as u64)
             .await;
         if let Err(e) = restore {
             tracing::warn!(error = %e, "Failed to restore claimed SMS OTP code");
@@ -1061,20 +1050,22 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
 /// Newest-wins SET EX plus a cleared attempt counter: a leftover counter
 /// from the previous code must not count against this one.
 pub async fn store_otp_record<T: OtpRecord>(
-    conn: &mut redis::aio::ConnectionManager,
+    cache: &CacheBackend,
     key: &str,
     attempts_key: &str,
     record: &T,
     ttl_secs: u64,
 ) -> Result<(), ApiError> {
-    use redis::AsyncCommands;
     let stored_json = serde_json::to_string(record)
         .map_err(|_| ApiError::internal("Failed to serialize OTP state"))?;
-    let _: () = conn.set_ex(key, stored_json, ttl_secs).await.map_err(|e| {
-        tracing::error!(error = %e, "Failed to store SMS OTP code in Redis");
-        ApiError::internal("Redis operation error")
-    })?;
-    let _: () = conn.del(attempts_key).await.map_err(|e| {
+    cache
+        .set_ex(key, stored_json.as_bytes().to_vec(), ttl_secs)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "Failed to store SMS OTP code in the cache backend");
+            ApiError::internal("Redis operation error")
+        })?;
+    cache.del(attempts_key).await.map_err(|e| {
         tracing::error!(error = %e, "Failed to reset SMS OTP attempt counter");
         ApiError::internal("Redis operation error")
     })?;
@@ -1082,7 +1073,7 @@ pub async fn store_otp_record<T: OtpRecord>(
 }
 
 pub async fn store_sms_otp_code(
-    conn: &mut redis::aio::ConnectionManager,
+    cache: &CacheBackend,
     key: &str,
     attempts_key: &str,
     code: &str,
@@ -1095,7 +1086,7 @@ pub async fn store_sms_otp_code(
         ),
     };
     store_otp_record(
-        conn,
+        cache,
         key,
         attempts_key,
         &record,
@@ -1321,8 +1312,8 @@ pub async fn require_permission(
 mod sms_otp_tests {
     use super::*;
 
-    // WHY: the stored JSON is a live wire format — a serde rename would
-    // invalidate every in-flight stored code.
+    // WHY: the stored JSON is a live wire format — changing a serde field
+    // name would invalidate every in-flight stored code.
     #[test]
     fn stored_otp_round_trips_code_field() {
         let stored = StoredOtp {

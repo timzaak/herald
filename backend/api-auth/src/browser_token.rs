@@ -21,7 +21,6 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::client::{
     ADMIN_WEB_CONSOLE_CLIENT_ID, USER_ACCOUNT_CENTER_CLIENT_ID, ports::ClientService,
 };
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -80,7 +79,7 @@ pub async fn refresh(
     State(state): State<AppState>,
     Json(request): Json<RefreshBrowserTokenRequest>,
 ) -> Result<ApiResult<BrowserTokenResponse>, ApiError> {
-    let service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let service = &state.browser_token_service;
     let tokens = service
         .refresh(&request.refresh_token)
         .await
@@ -168,7 +167,7 @@ pub async fn switch_client(
         return Err(ApiError::bad_request("target client is unavailable"));
     }
 
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let tokens = token_service
         .create_first_party_token_family(
             user,

@@ -1,6 +1,3 @@
-// =============================================================================
-// Realm Access - Scenario Tests
-// =============================================================================
 //
 // 测试 Realm 创建和跨 Realm 用户访问功能
 //
@@ -23,7 +20,6 @@
 // **运行方式**:
 // cargo nextest run --package herald-api realm_access
 //
-// =============================================================================
 
 use crate::tests::helpers::test_setup_helpers::record_test_user_consent;
 use crate::tests::helpers::*;
@@ -35,7 +31,6 @@ use axum::{
 use herald_core::domain::{
     authentication::BrowserTokenService, client::ports::ClientService, user::UserRepository,
 };
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
@@ -58,7 +53,6 @@ async fn record_consent_for_email(ctx: &TestContext, email: &str, realm_id: &str
     record_test_user_consent(&ctx._app_state.pool, user_id, realm_id).await;
 }
 
-/// ============================================================================
 /// Scenario 1: Create Multiple Realms with Isolated Admin Access
 ///
 /// **User Story**: Admin realm creates multiple realms, each with its own admin
@@ -78,24 +72,17 @@ async fn record_consent_for_email(ctx: &TestContext, email: &str, realm_id: &str
 /// - Realm 创建成功
 /// - Realm 严格隔离：每个 realm 的管理员只能访问自己的 realm
 /// - 跨 realm 访问返回 403 Forbidden
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // ============================================================================
-    // Setup: 创建 Admin realm 的管理员
-    // ============================================================================
     println!("[Setup] 创建 Admin realm 的管理员");
     let (admin_token, _admin_user_id) =
         create_admin_session_with_user(ctx, "admin@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &_admin_user_id).await;
     println!("[Setup] ✓ Admin realm 管理员会话创建成功");
 
-    // ============================================================================
-    // Step 1: 创建 realm1 (带管理员)
-    // ============================================================================
     println!("[Step 1] 创建 realm1 (带管理员)");
     let timestamp = chrono::Utc::now().timestamp_millis();
     let realm1_id = format!("realm1_{}", timestamp % 1000000000);
@@ -128,9 +115,6 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
     );
     record_consent_for_email(ctx, realm1_admin_email, &realm1_id).await;
 
-    // ============================================================================
-    // Step 2: 创建 realm2 (带管理员)
-    // ============================================================================
     println!("[Step 2] 创建 realm2 (带管理员)");
     let realm2_id = format!("realm2_{}", (timestamp + 1) % 1000000000);
     let realm2_name = "Test Realm 2";
@@ -162,9 +146,6 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
     );
     record_consent_for_email(ctx, realm2_admin_email, &realm2_id).await;
 
-    // ============================================================================
-    // Step 3: Mint a FirstParty token for the realm1 admin and access realm1 users
-    // ============================================================================
     println!("[Step 3] 为 realm1 管理员铸造 FirstParty token 并访问 realm1 用户列表");
 
     // /api/users 路由要求 FirstParty token；领域服务 create_realm 已把
@@ -199,7 +180,10 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
         .get_client_app_by_client_id(&realm1_id, "admin-web-console")
         .await
         .expect("Failed to load realm1 admin-web-console client app");
-    let realm1_admin_token = RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone())
+    let realm1_admin_token = ctx
+        ._app_state
+        .browser_token_service
+        .clone()
         .create_first_party_token_family(&realm1_admin_user, &realm1_client_app, None, None)
         .await
         .expect("Failed to create FirstParty token family")
@@ -225,9 +209,6 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
     );
     println!("[Step 3] ✓ realm1 管理员可以访问 realm1 用户列表");
 
-    // ============================================================================
-    // Step 4: realm1 admin's user list must not contain realm2 users
-    // ============================================================================
     // The realm is session-derived, so there is no path segment through
     // which realm2 could be requested; isolation is asserted at the content
     // level instead — realm2's seeded admin must never appear in realm1's list.
@@ -264,9 +245,6 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
     );
     println!("[Step 4] ✓ realm1 用户列表不含 realm2 用户（Realm 隔离生效）");
 
-    // ============================================================================
-    // Cleanup
-    // ============================================================================
     println!("[Cleanup] 删除测试 Realm");
     sqlx::query("DELETE FROM realm WHERE id::text = $1")
         .bind(&realm1_id)
@@ -283,19 +261,17 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
     println!("\n✅ Realm 隔离测试通过！");
 }
 
-/// ============================================================================
 /// Scenario 4: Admin can list all realms via paginated endpoint
 ///
 /// **User Story**: As a super-admin in the admin realm, when I create a new
 /// realm, the paginated realm list (`GET /api/realms/paginated`) must include
-/// BOTH the admin realm and the newly created realm.
+/// BOTH the admin realm and the realm the admin just created.
 ///
-/// **Regression intent**: `list_realms_paginated` previously scoped the SQL
-/// query to `WHERE realm.id = <identity.realm_id()>` even for the admin
-/// identity, so the admin could only ever see their own "admin" realm — never
-/// the realm they just created. This test encodes WHY that is wrong: a super
-/// admin's realm list must reflect every realm in the system, mirroring the
-/// non-paginated `list_realms` access semantics.
+/// **Why**: `list_realms_paginated` must never scope the SQL query to
+/// `WHERE realm.id = <identity.realm_id()>` for a super-admin identity —
+/// that would hide every realm except the caller's own "admin" realm. A
+/// super admin's realm list must reflect every realm in the system,
+/// mirroring the non-paginated `list_realms` access semantics.
 ///
 /// **Given**: A super-admin session in the admin realm
 /// **When**:
@@ -304,7 +280,6 @@ async fn test_scenario_create_multiple_realms_and_access_users(ctx: &mut TestCon
 /// **Then**:
 ///   - `total >= 2` (admin realm + new realm, at minimum)
 ///   - The new realm id is present in `items`
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_admin_list_realms_paginated_includes_all_realms(ctx: &mut TestContext) {

@@ -741,12 +741,12 @@ async fn test_scenario_self_face_scope_gates(ctx: &mut TestContext) {
         .get_client_app_by_client_id(&user.realm_id, &ctx._client_id)
         .await
         .unwrap();
-    let restricted = herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
-        ctx._app_state.redis_manager.clone(),
-    )
-    .create_consent_restricted_token_family(&user, &client_app, None, None)
-    .await
-    .unwrap();
+    let restricted = ctx
+        ._app_state
+        .browser_token_service
+        .create_consent_restricted_token_family(&user, &client_app, None, None)
+        .await
+        .unwrap();
 
     let resp = req(
         &app,

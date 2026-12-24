@@ -1,10 +1,6 @@
-// =============================================================================
-// Scenario Test: Permission Cache Operations
-// =============================================================================
 //
 // GWT: Given-When-Then test for permission caching using Redis
 //
-// =============================================================================
 
 use crate::infrastructure::authorization::cache::RedisCache;
 use crate::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
@@ -46,7 +42,9 @@ async fn scenario_permission_cache_operations() {
     let manager = manager.unwrap();
 
     // Given: RedisCache instance created
-    let cache = RedisCache::new(manager.clone()).unwrap();
+    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+        manager.clone(),
+    ));
 
     // Given: Test permission data
     let realm_id = "test_realm";
@@ -111,7 +109,9 @@ async fn scenario_permission_cache_complex_data() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(manager.clone()).unwrap();
+    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+        manager.clone(),
+    ));
 
     // Given: Complex permission data
     let key = "perm:complex:user123:resource1:action1";
@@ -193,7 +193,9 @@ async fn scenario_permission_cache_ttl_expiration() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(manager.clone()).unwrap();
+    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+        manager.clone(),
+    ));
 
     // Given: Permission data with 2 second TTL
     let key = "perm:ttl:user123:resource1:action1";
@@ -250,7 +252,9 @@ async fn scenario_batch_permission_cache_operations() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(manager.clone()).unwrap();
+    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+        manager.clone(),
+    ));
 
     // Given: Multiple permission entries for same user
     let user_id = "user_batch";
@@ -328,7 +332,9 @@ async fn scenario_cache_update_and_overwrite() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(manager.clone()).unwrap();
+    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+        manager.clone(),
+    ));
 
     // Given: Existing cached permission
     let key = "perm:update:user123:resource1:action1";
@@ -392,7 +398,9 @@ async fn scenario_cache_miss_handling() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(manager.clone()).unwrap();
+    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+        manager.clone(),
+    ));
 
     // When: Try to load non-existent cache key
     let result = cache.get::<serde_json::Value>("perm:nonexistent:key").await;

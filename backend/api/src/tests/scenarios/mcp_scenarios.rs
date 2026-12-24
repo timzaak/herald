@@ -55,7 +55,6 @@ use crate::tests::helpers::subscription_test_helpers::create_test_subscription_f
 use crate::tests::helpers::test_setup_helpers::{create_test_user, login_user};
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use herald_core::domain::authentication::BrowserTokenService;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 type McpClient = RunningService<RoleClient, ()>;
 
@@ -1675,7 +1674,9 @@ async fn mcp_user_family_revocation_kills_credentials(ctx: &mut TestContext) {
 
     // The same revocation primitive the admin user-disable / force-logout
     // paths call.
-    RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone())
+    ctx._app_state
+        .browser_token_service
+        .clone()
         .revoke_user_families(&user_id.to_string())
         .await
         .expect("user family revocation must succeed");

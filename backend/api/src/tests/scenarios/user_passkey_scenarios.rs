@@ -12,7 +12,6 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use redis::AsyncCommands;
 use serde_json::{Value, json};
 use test_context::test_context;
 use tower::ServiceExt;
@@ -520,9 +519,9 @@ async fn test_passkey_second_factor_login_success(ctx: &mut TestContext) {
         "second-factor passkey login should issue a browser token family"
     );
 
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
+    let conn = &ctx._app_state.cache;
     let temp_exists: bool = conn
-        .exists(format!("totp:temp:{temp_token}"))
+        .exists(&format!("totp:temp:{temp_token}"))
         .await
         .expect("temp token existence should be queryable");
     assert!(

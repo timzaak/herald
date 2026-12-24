@@ -21,9 +21,7 @@ use herald_core::domain::user_passkey::{
     PasskeyLoginState, PasskeyRelyingParty, UserPasskeyRepository, UserPasskeyService,
 };
 use herald_core::domain::user_totp::{TotpVerificationResult, UserTotpRepository, UserTotpService};
-use herald_core::infrastructure::authentication::{
-    REAUTH_TTL_SECONDS, ReauthConsumeError, RedisReauthStore,
-};
+use herald_core::infrastructure::authentication::{REAUTH_TTL_SECONDS, ReauthConsumeError};
 use herald_core::infrastructure::user_passkey::{
     PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository, RedisPasskeyChallengeStore,
 };
@@ -293,12 +291,7 @@ pub async fn verify_reauth(
             // verify-totp, so a code consumed at login (or at a previous
             // reauth) is rejected here and vice versa, and previous-step codes
             // are rejected as expired.
-            let mut conn = state
-                .redis_manager
-                .get()
-                .await
-                .map_err(|_| ApiError::internal("Redis operation error".to_string()))?;
-            let last_code_data = crate::totp_replay::load_last_code(&mut conn, &user.id).await?;
+            let last_code_data = crate::totp_replay::load_last_code(&state.cache, &user.id).await?;
             match UserTotpService::verify_totp_with_replay_protection(
                 &secret,
                 &code,
@@ -309,7 +302,9 @@ pub async fn verify_reauth(
                     // ceremony: two concurrent step-up submissions of one
                     // still-valid code cannot both record it — the racing
                     // loser is a replay and gets no ticket.
-                    match crate::totp_replay::consume_last_code(&mut conn, &user.id, &code).await? {
+                    match crate::totp_replay::consume_last_code(&state.cache, &user.id, &code)
+                        .await?
+                    {
                         crate::totp_replay::CodeConsume::Consumed => {}
                         crate::totp_replay::CodeConsume::Replay => {
                             tracing::warn!(user_id = %user.id, "TOTP code reuse detected at reauth");
@@ -354,9 +349,7 @@ pub async fn verify_reauth(
             .expect("TTL offsets are far inside the DateTime range"),
         consumed: false,
     };
-    let token = RedisReauthStore::new(state.redis_manager.clone())
-        .issue(result)
-        .await?;
+    let token = state.reauth_store.issue(result).await?;
     Ok(ReauthTicket {
         reauth_token: token,
         expires_in: REAUTH_TTL_SECONDS,
@@ -373,7 +366,9 @@ pub async fn consume_reauth(
     let user = identity
         .as_user()
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
-    let result = RedisReauthStore::new(state.redis_manager.clone())
+    let result = state
+        .reauth_store
+        .clone()
         .consume(
             reauth_token,
             &user.realm_id,
@@ -428,7 +423,7 @@ fn passkey_service(
 > {
     UserPasskeyService::new(
         repo,
-        Arc::new(RedisPasskeyChallengeStore::new(state.redis_manager.clone())),
+        Arc::new(RedisPasskeyChallengeStore::new(state.cache.clone())),
         Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone())),
     )
     .map_err(|_| ApiError::internal("Failed to initialize Passkey reauthentication"))

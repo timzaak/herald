@@ -14,7 +14,6 @@ use herald_core::domain::audit::{
     NewAuditEvent,
 };
 use herald_core::domain::authentication::{BrowserTokenService, Identity, TokenCredentialContext};
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct LogoutResponse {
@@ -36,7 +35,8 @@ pub async fn logout(
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
 ) -> Result<Json<LogoutResponse>, ApiError> {
-    RedisBrowserTokenService::new(state.redis_manager.clone())
+    state
+        .browser_token_service
         .revoke_family(context.family_id)
         .await?;
 

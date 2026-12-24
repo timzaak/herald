@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::cache::CacheBackend;
 use crate::redis::RedisConnectionManager;
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::points::entities::{IdempotencyStatus, PointsTransaction};
@@ -13,10 +14,6 @@ use herald_domain::points::idempotency_service::IdempotencyStore;
 
 const IDEMPOTENCY_TTL: Duration = Duration::from_secs(24 * 60 * 60); // 24 hours
 const LOCK_TTL: Duration = Duration::from_secs(60); // 1 minute lock timeout
-
-// ---------------------------------------------------------------------------
-// Redis Function
-// ---------------------------------------------------------------------------
 
 /// Redis Function library name
 const IDEMPOTENCY_FUNCTION_LIBRARY: &str = "herald_idempotency";
@@ -88,14 +85,23 @@ pub async fn init_idempotency_function(redis: &RedisConnectionManager) -> Result
     Ok(())
 }
 
-/// Redis implementation of IdempotencyStore
+/// Idempotency store over the [`CacheBackend`] abstraction (Redis by
+/// default; in-process moka in memory mode). The Redis path uses the
+/// `herald_idempotency` Function library (loaded by
+/// [`init_idempotency_function`]) for cross-key atomicity; the memory path
+/// serializes the conditional write-pairs with an in-process flow lock,
+/// the single-instance equivalent of Redis's single-threaded execution.
 pub struct RedisIdempotencyStore {
-    redis: Arc<RedisConnectionManager>,
+    cache: CacheBackend,
+    flow_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl RedisIdempotencyStore {
-    pub fn new(redis: Arc<RedisConnectionManager>) -> Self {
-        Self { redis }
+    pub fn new(cache: CacheBackend) -> Self {
+        Self {
+            cache,
+            flow_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
     }
 }
 
@@ -104,17 +110,11 @@ impl IdempotencyStore for RedisIdempotencyStore {
         &self,
         cache_key: &str,
     ) -> impl Future<Output = Option<PointsTransaction>> + Send {
-        let redis = self.redis.clone();
+        let cache = self.cache.clone();
         let cache_key = cache_key.to_string();
 
         async move {
-            let mut conn = redis.get().await.ok()?;
-
-            let result: Option<String> = redis::cmd("GET")
-                .arg(&cache_key)
-                .query_async(&mut conn)
-                .await
-                .ok()?;
+            let result = cache.get(&cache_key).await.ok()?;
 
             result.and_then(|data| serde_json::from_str(&data).ok())
         }
@@ -124,17 +124,11 @@ impl IdempotencyStore for RedisIdempotencyStore {
         &self,
         cache_key: &str,
     ) -> impl Future<Output = Option<IdempotencyStatus>> + Send {
-        let redis = self.redis.clone();
+        let cache = self.cache.clone();
         let cache_key = cache_key.to_string();
 
         async move {
-            let mut conn = redis.get().await.ok()?;
-
-            let result: Option<String> = redis::cmd("GET")
-                .arg(format!("{}:status", cache_key))
-                .query_async(&mut conn)
-                .await
-                .ok()?;
+            let result = cache.get(&format!("{}:status", cache_key)).await.ok()?;
 
             result.and_then(|status| status.parse().ok())
         }
@@ -145,36 +139,62 @@ impl IdempotencyStore for RedisIdempotencyStore {
         cache_key: &str,
         request_data: &str,
     ) -> impl Future<Output = Result<bool, CoreError>> + Send {
-        let redis = self.redis.clone();
+        let cache = self.cache.clone();
+        let flow_lock = self.flow_lock.clone();
         let cache_key = cache_key.to_string();
         let request_data = request_data.to_string();
 
         async move {
-            let mut conn = redis.get().await.map_err(|e| {
-                CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e))
-            })?;
-
-            // Atomically SET main key (NX+EX) and status key via Redis Function.
-            // If the process crashes between the two keys, no inconsistent state
-            // is left -- either both keys are written or neither.
+            // Atomically SET main key (NX+EX) and status key. Redis: one
+            // FCALL, atomic by itself (no process lock on the hot path);
+            // memory: EXISTS-gated writes under the flow lock.
             let status_key = format!("{}:status", cache_key);
             let status = IdempotencyStatus::Processing.as_str();
-            let result: i32 = redis::cmd("FCALL")
-                .arg("idempotency_acquire_lock")
-                .arg(2) // number of keys
-                .arg(&cache_key)
-                .arg(&status_key)
-                .arg(&request_data)
-                .arg(IDEMPOTENCY_TTL.as_secs())
-                .arg(LOCK_TTL.as_secs())
-                .arg(status)
-                .query_async(&mut conn)
-                .await
-                .map_err(|e| CoreError::DatabaseError(format!("Failed to create lock: {}", e)))?;
 
-            let result = result == 1;
+            let landed = match &cache {
+                CacheBackend::Redis(_) => {
+                    let mut conn = redis_connection(&cache).await?;
+                    let result: i32 = redis::cmd("FCALL")
+                        .arg("idempotency_acquire_lock")
+                        .arg(2) // number of keys
+                        .arg(&cache_key)
+                        .arg(&status_key)
+                        .arg(&request_data)
+                        .arg(IDEMPOTENCY_TTL.as_secs())
+                        .arg(LOCK_TTL.as_secs())
+                        .arg(status)
+                        .query_async(&mut conn)
+                        .await
+                        .map_err(|e| {
+                            CoreError::DatabaseError(format!("Failed to create lock: {}", e))
+                        })?;
+                    result == 1
+                }
+                CacheBackend::Memory(_) => {
+                    let _guard = flow_lock.lock().await;
+                    let landed = cache
+                        .set_if_absent(
+                            &cache_key,
+                            request_data.as_bytes().to_vec(),
+                            IDEMPOTENCY_TTL.as_secs(),
+                        )
+                        .await
+                        .map_err(|e| {
+                            CoreError::DatabaseError(format!("Failed to create lock: {}", e))
+                        })?;
+                    if landed {
+                        cache
+                            .set_ex(&status_key, status.as_bytes().to_vec(), LOCK_TTL.as_secs())
+                            .await
+                            .map_err(|e| {
+                                CoreError::DatabaseError(format!("Failed to create lock: {}", e))
+                            })?;
+                    }
+                    landed
+                }
+            };
 
-            Ok(result)
+            Ok(landed)
         }
     }
 
@@ -182,33 +202,58 @@ impl IdempotencyStore for RedisIdempotencyStore {
         &self,
         cache_key: &str,
     ) -> impl Future<Output = Result<bool, CoreError>> + Send {
-        let redis = self.redis.clone();
+        let cache = self.cache.clone();
+        let flow_lock = self.flow_lock.clone();
         let cache_key = cache_key.to_string();
 
         async move {
-            let mut conn = redis.get().await.map_err(|e| {
-                CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e))
-            })?;
-
-            // Atomic failed→processing compare-and-set via the same Redis
-            // Function library as the initial lock: the GET and the SETEX are
-            // one FCALL, so of two concurrent retries only the one that still
-            // observes "failed" flips the marker and proceeds.
+            // Atomic failed→processing compare-and-set: of two concurrent
+            // retries only the one still observing "failed" proceeds
+            // (Redis: one FCALL; memory: under the flow lock).
             let status_key = format!("{}:status", cache_key);
-            let result: i32 = redis::cmd("FCALL")
-                .arg("idempotency_claim_failed_retry")
-                .arg(1) // number of keys
-                .arg(&status_key)
-                .arg(LOCK_TTL.as_secs())
-                .arg(IdempotencyStatus::Failed.as_str())
-                .arg(IdempotencyStatus::Processing.as_str())
-                .query_async(&mut conn)
-                .await
-                .map_err(|e| {
-                    CoreError::DatabaseError(format!("Failed to claim failed retry: {}", e))
-                })?;
 
-            Ok(result == 1)
+            match &cache {
+                CacheBackend::Redis(_) => {
+                    let mut conn = redis_connection(&cache).await?;
+                    let result: i32 = redis::cmd("FCALL")
+                        .arg("idempotency_claim_failed_retry")
+                        .arg(1) // number of keys
+                        .arg(&status_key)
+                        .arg(LOCK_TTL.as_secs())
+                        .arg(IdempotencyStatus::Failed.as_str())
+                        .arg(IdempotencyStatus::Processing.as_str())
+                        .query_async(&mut conn)
+                        .await
+                        .map_err(|e| {
+                            CoreError::DatabaseError(format!("Failed to claim failed retry: {}", e))
+                        })?;
+                    Ok(result == 1)
+                }
+                CacheBackend::Memory(_) => {
+                    let _guard = flow_lock.lock().await;
+                    let current = cache.get(&status_key).await.map_err(|e| {
+                        CoreError::DatabaseError(format!("Failed to claim failed retry: {}", e))
+                    })?;
+                    if current.as_deref() == Some(IdempotencyStatus::Failed.as_str()) {
+                        cache
+                            .set_ex(
+                                &status_key,
+                                IdempotencyStatus::Processing.as_str().as_bytes().to_vec(),
+                                LOCK_TTL.as_secs(),
+                            )
+                            .await
+                            .map_err(|e| {
+                                CoreError::DatabaseError(format!(
+                                    "Failed to claim failed retry: {}",
+                                    e
+                                ))
+                            })?;
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                }
+            }
         }
     }
 
@@ -217,35 +262,29 @@ impl IdempotencyStore for RedisIdempotencyStore {
         cache_key: &str,
         transaction: &PointsTransaction,
     ) -> impl Future<Output = Result<(), CoreError>> + Send {
-        let redis = self.redis.clone();
+        let cache = self.cache.clone();
         let cache_key = cache_key.to_string();
         let transaction = transaction.clone();
 
         async move {
-            let mut conn = redis.get().await.map_err(|e| {
-                CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e))
-            })?;
-
             let data = serde_json::to_string(&transaction).map_err(|e| {
                 CoreError::BadRequest(format!("Failed to serialize transaction: {}", e))
             })?;
 
             // Cache the transaction data
-            redis::cmd("SETEX")
-                .arg(&cache_key)
-                .arg(IDEMPOTENCY_TTL.as_secs())
-                .arg(&data)
-                .query_async::<()>(&mut conn)
+            cache
+                .set_ex(&cache_key, data.into_bytes(), IDEMPOTENCY_TTL.as_secs())
                 .await
                 .map_err(|e| CoreError::DatabaseError(format!("Failed to save to cache: {}", e)))?;
 
             // Update status to completed
             let status = IdempotencyStatus::Completed.as_str();
-            redis::cmd("SETEX")
-                .arg(format!("{}:status", cache_key))
-                .arg(IDEMPOTENCY_TTL.as_secs())
-                .arg(status)
-                .query_async::<()>(&mut conn)
+            cache
+                .set_ex(
+                    &format!("{}:status", cache_key),
+                    status.as_bytes().to_vec(),
+                    IDEMPOTENCY_TTL.as_secs(),
+                )
                 .await
                 .map_err(|e| CoreError::DatabaseError(format!("Failed to update status: {}", e)))?;
 
@@ -254,28 +293,34 @@ impl IdempotencyStore for RedisIdempotencyStore {
     }
 
     fn mark_failed(&self, cache_key: &str) -> impl Future<Output = Result<(), CoreError>> + Send {
-        let redis = self.redis.clone();
+        let cache = self.cache.clone();
         let cache_key = cache_key.to_string();
 
         async move {
-            let mut conn = redis.get().await.map_err(|e| {
-                CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e))
-            })?;
-
             let status = IdempotencyStatus::Failed.as_str();
             let key = format!("{}:status", cache_key);
 
             // Use same TTL as main key so failure state persists and retries
             // within the 24h window are properly rejected
-            redis::cmd("SETEX")
-                .arg(key)
-                .arg(IDEMPOTENCY_TTL.as_secs())
-                .arg(status)
-                .query_async::<()>(&mut conn)
+            cache
+                .set_ex(&key, status.as_bytes().to_vec(), IDEMPOTENCY_TTL.as_secs())
                 .await
                 .map_err(|e| CoreError::DatabaseError(format!("Failed to mark failed: {}", e)))?;
 
             Ok(())
         }
     }
+}
+
+/// Borrow the underlying Redis connection manager (Redis variant only).
+async fn redis_connection(
+    cache: &CacheBackend,
+) -> Result<redis::aio::ConnectionManager, CoreError> {
+    let manager = cache.redis_manager().ok_or_else(|| {
+        CoreError::DatabaseError("Redis connection requested in memory mode".to_string())
+    })?;
+    manager
+        .get()
+        .await
+        .map_err(|e| CoreError::DatabaseError(format!("Failed to get Redis connection: {}", e)))
 }

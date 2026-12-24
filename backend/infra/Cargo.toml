@@ -14,6 +14,7 @@ herald-infra-iap = { path = "../infra-iap" }
 herald-infra-wechatpay = { path = "../infra-wechatpay" }
 sea-orm = { workspace = true }
 sqlx = { workspace = true }
+moka = { workspace = true }
 redis = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 oauth2 = { workspace = true }

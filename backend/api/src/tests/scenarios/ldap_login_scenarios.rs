@@ -35,7 +35,6 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use redis::AsyncCommands;
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
@@ -629,14 +628,9 @@ async fn test_scenario_ldap_totp_user_gets_second_factor(ctx: &mut TestContext) 
     let temp_token = body["tempToken"].as_str().expect("tempToken required");
 
     // The temp session exists in the shared store verify-totp reads.
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("redis conn");
+    let conn = &ctx._app_state.cache;
     let exists: bool = conn
-        .exists(format!("totp:temp:{temp_token}"))
+        .exists(&format!("totp:temp:{temp_token}"))
         .await
         .expect("exists check");
     assert!(exists, "totp:temp session must be seeded");
@@ -667,16 +661,14 @@ async fn test_scenario_ldap_login_with_oauth_context_redirects(ctx: &mut TestCon
     })
     .to_string();
     {
-        let mut conn = ctx
-            ._app_state
-            .redis_manager
-            .get()
-            .await
-            .expect("redis conn");
-        let _: () = conn
-            .set_ex(format!("oauth:state:{downstream_state}"), state_value, 300)
-            .await
-            .expect("failed to seed oauth state");
+        let conn = &ctx._app_state.cache;
+        conn.set_ex(
+            &format!("oauth:state:{downstream_state}"),
+            state_value.into_bytes(),
+            300,
+        )
+        .await
+        .expect("failed to seed oauth state");
     }
 
     let mock = mock_dir(one_mock_user("oauth", dn, Some(&email), "corp-pw-8"));

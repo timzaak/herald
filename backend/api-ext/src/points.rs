@@ -204,7 +204,6 @@ async fn ensure_idempotency_fingerprint(
     idempotency_key: &str,
     request_data: &str,
 ) -> Result<(), Response> {
-    use redis::AsyncCommands;
     use sha2::{Digest, Sha256};
 
     const FINGERPRINT_TTL_SECS: u64 = 24 * 60 * 60 + 60 * 60;
@@ -212,32 +211,21 @@ async fn ensure_idempotency_fingerprint(
     let fingerprint = hex::encode(Sha256::digest(request_data.as_bytes()));
     let fp_key = format!("idempotency:reqfp:{idempotency_scope}:{idempotency_key}");
 
-    let mut conn = match state.redis_manager.get().await {
-        Ok(conn) => conn,
-        Err(e) => {
-            tracing::error!(%e, "Failed to get Redis connection for idempotency fingerprint");
-            return Err(json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-            ));
-        }
-    };
-
     for _ in 0..2 {
         // SET NX: the first request to use this key records its fingerprint.
-        let first_writer: Option<String> = redis::cmd("SET")
-            .arg(&fp_key)
-            .arg(&fingerprint)
-            .arg("NX")
-            .arg("EX")
-            .arg(FINGERPRINT_TTL_SECS)
-            .query_async(&mut conn)
+        let first_writer = state
+            .cache
+            .set_if_absent(
+                &fp_key,
+                fingerprint.as_bytes().to_vec(),
+                FINGERPRINT_TTL_SECS,
+            )
             .await
             .map_err(|e| {
                 tracing::error!(%e, "Failed to store idempotency fingerprint");
                 json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError)
             })?;
-        if first_writer.is_some() {
+        if first_writer {
             // Freshly seeded fingerprint. If the main idempotency record for
             // this key already exists, the fingerprint horizon was violated —
             // the cached record OUTLIVED the fingerprint that proves payload
@@ -250,7 +238,7 @@ async fn ensure_idempotency_fingerprint(
                 idempotency_scope,
                 idempotency_key,
             );
-            let main_exists: bool = conn.exists(&main_key).await.map_err(|e| {
+            let main_exists: bool = state.cache.exists(&main_key).await.map_err(|e| {
                 tracing::error!(%e, "Failed to check idempotency record existence");
                 json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError)
             })?;
@@ -266,7 +254,7 @@ async fn ensure_idempotency_fingerprint(
                 // it so the key stays unwritten for any payload the cached
                 // record cannot vouch for. If the delete itself fails, answer
                 // 500 rather than pretend the key is clean.
-                if let Err(e) = conn.del::<_, usize>(&fp_key).await {
+                if let Err(e) = state.cache.del(&fp_key).await {
                     tracing::error!(
                         %e,
                         idempotency_key = %idempotency_key,
@@ -284,7 +272,7 @@ async fn ensure_idempotency_fingerprint(
             }
             return Ok(());
         }
-        let stored: Option<String> = conn.get(&fp_key).await.map_err(|e| {
+        let stored: Option<String> = state.cache.get(&fp_key).await.map_err(|e| {
             tracing::error!(%e, "Failed to read idempotency fingerprint");
             json_error(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError)
         })?;

@@ -11,6 +11,7 @@ use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
 use herald_core::infrastructure::authentication::init_authentication_functions;
 use herald_core::infrastructure::authorization::policies::PermissionBasedPointsPolicy;
 use herald_core::infrastructure::authorization::{RedisCache, RedisPermissionChecker};
+use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::points::init_idempotency_function;
 use herald_core::infrastructure::points::{PostgresPointsRepository, RedisIdempotencyStore};
 use herald_core::infrastructure::realm_config::PostgresRealmConfigRepository;
@@ -21,7 +22,6 @@ use herald_core::infrastructure::user::{
 };
 use herald_core::infrastructure::webhook::WebhookEventRepository;
 use herald_test_db::{clone_schema_from_template, create_schema_scoped_connections};
-use redis::AsyncCommands;
 use sqlx::Row;
 use std::sync::Arc;
 use test_context::AsyncTestContext;
@@ -116,10 +116,10 @@ impl AsyncTestContext for SchemaTestContext {
         let redis_manager = RedisConnectionManager::new(redis_config)
             .await
             .expect("Failed to create RedisConnectionManager");
+        let cache = CacheBackend::redis(redis_manager.clone());
 
         // 7. 创建 RedisPermissionChecker（使用新的 RedisCache）
-        let redis_cache =
-            RedisCache::new(redis_manager.clone()).expect("Failed to create Redis cache");
+        let redis_cache = RedisCache::new(cache.clone());
         let permission_checker = Arc::new(RedisPermissionChecker::new(
             Arc::new(sea_conn.clone()),
             Arc::new(tokio::sync::RwLock::new(redis_cache)),
@@ -128,7 +128,6 @@ impl AsyncTestContext for SchemaTestContext {
         // 8. 构建 ApplicationService（必须在 init_admin_realm_rbac 之前）
         let application_service = ApplicationServiceBuilder::new()
             .with_database(Arc::new(sea_conn.clone()))
-            .with_redis(redis_manager.clone())
             .with_permission_checker(permission_checker.clone())
             .build()
             .expect("Failed to build ApplicationService");
@@ -191,9 +190,8 @@ impl AsyncTestContext for SchemaTestContext {
         );
 
         // API Key cache and repository
-        let api_key_cache = herald_core::infrastructure::client_api_keys::ApiKeyCache::new(
-            Arc::new(redis_manager.clone()),
-        );
+        let api_key_cache =
+            herald_core::infrastructure::client_api_keys::ApiKeyCache::new(cache.clone());
         let api_key_repo = Arc::new(
             herald_core::infrastructure::client_api_keys::ClientApiKeyRepository::new(Arc::new(
                 sea_conn.clone(),
@@ -272,6 +270,13 @@ impl AsyncTestContext for SchemaTestContext {
         use herald_core::domain::user::services::admin::{
             AdminUserServiceImpl, RoleAssignmentServiceImpl, UserPermissionServiceImpl,
         };
+        let browser_token_service = Arc::new(
+            herald_core::infrastructure::authentication::BrowserTokenStore::Redis(
+                herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
+                    redis_manager.clone(),
+                ),
+            ),
+        );
         let admin_user_service = Arc::new(AdminUserServiceImpl::new(
             admin_user_repository,
             user_role_repository.clone(),
@@ -282,11 +287,7 @@ impl AsyncTestContext for SchemaTestContext {
                     sea_conn.clone(),
                 ),
             ),
-            Arc::new(
-                herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
-                    redis_manager.clone(),
-                ),
-            ),
+            browser_token_service.clone(),
         ));
         let role_assignment_service = Arc::new(RoleAssignmentServiceImpl::new(
             user_role_repository.clone(),
@@ -338,7 +339,7 @@ impl AsyncTestContext for SchemaTestContext {
         let org_service = build_org_service(
             sea_conn.clone(),
             pool_with_schema.clone(),
-            redis_manager.clone(),
+            cache.clone(),
             Arc::new(
                 herald_core::infrastructure::audit::PostgresAuditEventRepository::new(
                     sea_conn.clone(),
@@ -353,7 +354,15 @@ impl AsyncTestContext for SchemaTestContext {
             pool: pool_with_schema.clone(),
             db: Arc::new(sea_conn.clone()),
             http_client: reqwest::Client::new(),
-            redis_manager: redis_manager.clone(), // NEW: 使用 RedisConnectionManager
+            cache: cache.clone(),
+            browser_token_service: browser_token_service.clone(),
+            reauth_store: Arc::new(
+                herald_core::infrastructure::authentication::ReauthStore::Redis(
+                    herald_core::infrastructure::authentication::RedisReauthStore::new(
+                        redis_manager.clone(),
+                    ),
+                ),
+            ),
             webhook_outbound: webhook_outbound_service,
             user_attribute_service,
             billing_repository: billing_repository.clone(),
@@ -386,7 +395,7 @@ impl AsyncTestContext for SchemaTestContext {
             subscription_service,
             registration_service,
             idempotency_service: Arc::new(herald_core::domain::points::IdempotencyService::new(
-                Arc::new(RedisIdempotencyStore::new(Arc::new(redis_manager.clone()))),
+                Arc::new(RedisIdempotencyStore::new(cache.clone())),
             )),
             webhook_service: Arc::new(WebhookService::new(Arc::new(WebhookEventRepository::new(
                 pool_with_schema.clone(),
@@ -440,11 +449,7 @@ impl AsyncTestContext for SchemaTestContext {
                         ),
                     ),
                     billing_repository.clone(),
-                    Arc::new(
-                        herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
-                            redis_manager.clone(),
-                        ),
-                    ),
+                    browser_token_service.clone(),
                     Arc::new(
                         herald_core::infrastructure::audit::PostgresAuditEventRepository::new(
                             sea_conn.clone(),
@@ -518,21 +523,25 @@ impl AsyncTestContext for SchemaTestContext {
             })
             .await;
 
-        IDEMPOTENCY_INIT
-            .get_or_init(|| async {
-                init_idempotency_function(&app_state.redis_manager)
-                    .await
-                    .expect("Failed to initialize idempotency Redis Function");
-            })
-            .await;
+        // Redis Function libraries only exist on the Redis backend; the
+        // memory backend runs in-process equivalents and needs no loading.
+        if let Some(manager) = app_state.cache.redis_manager() {
+            IDEMPOTENCY_INIT
+                .get_or_init(|| async {
+                    init_idempotency_function(manager)
+                        .await
+                        .expect("Failed to initialize idempotency Redis Function");
+                })
+                .await;
 
-        AUTHENTICATION_INIT
-            .get_or_init(|| async {
-                init_authentication_functions(&app_state.redis_manager)
-                    .await
-                    .expect("Failed to initialize authentication Redis Functions");
-            })
-            .await;
+            AUTHENTICATION_INIT
+                .get_or_init(|| async {
+                    init_authentication_functions(manager)
+                        .await
+                        .expect("Failed to initialize authentication Redis Functions");
+                })
+                .await;
+        }
 
         Self {
             app_state: app_state.clone(),
@@ -603,11 +612,11 @@ impl SchemaTestContext {
         )
     }
 
-    /// Store a namespaced test fixture in the same Redis database used by the app.
+    /// Store a namespaced test fixture in the cache backend used by the app.
     pub async fn redis_set_ex(&self, key: &str, value: &str, ttl_seconds: u64) {
-        let mut connection = self.app_state.redis_manager.get().await.unwrap();
-        connection
-            .set_ex::<_, _, ()>(key, value, ttl_seconds)
+        self.app_state
+            .cache
+            .set_ex(key, value.as_bytes().to_vec(), ttl_seconds)
             .await
             .unwrap();
     }
@@ -629,22 +638,30 @@ impl SchemaTestContext {
     ) -> String {
         use chrono::{Duration, Utc};
         use herald_core::domain::authentication::ReauthResult;
-        use herald_core::infrastructure::authentication::RedisReauthStore;
+        use herald_core::infrastructure::authentication::ReauthStore;
 
-        let token = RedisReauthStore::new(self.app_state.redis_manager.clone())
-            .issue_with_ttl(
-                ReauthResult {
-                    realm_id: self._realm_id.clone(),
-                    client_app_id,
-                    user_id: user_id.to_owned(),
-                    target_operation,
-                    expires_at: Utc::now() - Duration::seconds(1),
-                    consumed: false,
-                },
-                1,
-            )
-            .await
-            .unwrap();
+        let token = ReauthStore::Redis(
+            herald_core::infrastructure::authentication::RedisReauthStore::new(
+                self.app_state
+                    .cache
+                    .redis_manager()
+                    .expect("expired-reauth fixture requires the Redis test backend")
+                    .clone(),
+            ),
+        )
+        .issue_with_ttl(
+            ReauthResult {
+                realm_id: self._realm_id.clone(),
+                client_app_id,
+                user_id: user_id.to_owned(),
+                target_operation,
+                expires_at: Utc::now() - Duration::seconds(1),
+                consumed: false,
+            },
+            1,
+        )
+        .await
+        .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         token
     }

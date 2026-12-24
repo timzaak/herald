@@ -6,7 +6,6 @@ use herald_core::domain::client::entities::ClientApp;
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::legal::{AgreementType, ConsentSource, LegalAgreementSummary};
 use herald_core::domain::user::entities::User;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -165,7 +164,8 @@ pub async fn mint_consent_restricted_session(
     user_agent: Option<String>,
     client_ip: Option<String>,
 ) -> Result<BrowserTokenSet, CoreError> {
-    RedisBrowserTokenService::new(state.redis_manager.clone())
+    state
+        .browser_token_service
         .create_consent_restricted_token_family(user, client_app, user_agent, client_ip)
         .await
 }

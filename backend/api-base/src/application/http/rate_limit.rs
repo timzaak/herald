@@ -102,8 +102,13 @@ redis.register_function('rate_limit_check', rate_limit_check)\n\
 /// This function is idempotent - calling it multiple times is safe.
 /// Redis will replace the existing function library if it already exists.
 pub async fn init_rate_limit_function(state: &AppState) -> Result<(), ApiError> {
-    let mut conn = state
-        .redis_manager
+    // Memory mode has no Redis: the Lua library has nothing to load into and
+    // the checks run the in-process fixed-window implementation instead.
+    let Some(manager) = state.cache.redis_manager() else {
+        tracing::info!("Cache backend is memory; skipping rate-limit Redis Function load");
+        return Ok(());
+    };
+    let mut conn = manager
         .get()
         .await
         .map_err(|_| ApiError::internal("Internal server error"))?;
@@ -162,28 +167,15 @@ pub async fn rate_limit(
         return Ok(());
     }
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error"))?;
-
-    // Execute Redis Function using FCALL
-    // FCALL function_name num_keys key1 [key2 ...] arg1 [arg2 ...]
-    let result: (i64, i64) = redis::cmd("FCALL")
-        .arg("rate_limit_check")
-        .arg(1) // number of keys
-        .arg(&key)
-        .arg(config.max_requests)
-        .arg(config.window_secs)
-        .query_async(&mut conn)
+    // The Lua/EVAL surface never leaks past the semantic cache operation.
+    let (allowed, current_count) = state
+        .cache
+        .check_rate_limit(&key, config.max_requests, config.window_secs)
         .await
         .map_err(|e| {
-            tracing::error!("Failed to execute rate limit function: {e}");
+            tracing::error!("Failed to execute rate limit check: {e}");
             ApiError::internal("Internal server error")
         })?;
-
-    let (allowed, current_count) = result;
 
     if allowed == 0 {
         tracing::warn!(
@@ -298,11 +290,7 @@ mod tests {
             .await
     }
 
-    // ========================================================================
     // Redis-dependent tests (skip gracefully if unavailable)
-    // ========================================================================
-    // Redis-dependent tests (skip gracefully if unavailable)
-    // ========================================================================
 
     #[tokio::test]
     async fn test_function_library_load_is_idempotent() {

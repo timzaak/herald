@@ -35,6 +35,19 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
 - **前端**：settings 白名单 Tab 与 consent 页 CIMD 标识（`frontend/`，见 frontend/README.md）
 - 场景测试：`api/src/tests/scenarios/mcp_external_resource_scenarios.rs`；demo 见 `demo/e2e/{realm-admin,regular-user}/external-mcp-*`
 
+## 缓存后端：可选移除 Redis（`infra/src/cache/`）
+
+`CacheBackend`（`infra/src/cache/mod.rs`）是全部缓存/令牌存储的统一入口，两个变体：
+
+- **`CacheBackend::Redis`（默认）** — 现有行为完全不变：原子性靠单条 Redis 命令或四个 Redis Function 库（`herald_rate_limit` / `herald_idempotency` / `herald_authentication` / `herald_device`，启动时 `FUNCTION LOAD REPLACE`）。
+- **`CacheBackend::Memory`** — 进程内 moka 存储（`MemoryCacheStore`，entry API 保证单键原子；多键条件读写用 store 内的 flow lock 串行化，即 Redis 单线程函数执行的进程内等价物）。browser-token 家族轮换 / reauth / 设备流状态机在 memory 侧是 Lua 逻辑的 Rust 镜像（`infra/src/authentication/mod.rs`、`api-oauth/src/device_functions.rs`），语义由双份测试锁定。
+
+切换：配置文件加 `[cache] backend = "memory"`（缺省 `redis`；见 `api-base/src/config.rs::CacheConfig`）。memory 模式下不建立 Redis 连接、不加载 Function，`[redis]` 节可整个省略。
+
+**memory 模式限制（选择前必读）**：状态仅存活于本进程——多实例间不共享、无持久化、重启即失、分布式锁退化为进程内锁。此外每个 `MemoryCacheStore` 实例有 **10 万条容量上限**：达到上限时 moka 会按使用频率**逐出未过期条目**（击穿"键存活至 TTL"语义）——限流计数器、OTP 尝试计数、TOTP 重放守卫等安全状态可能被提前清除（browser-token/reauth 各自持有独立实例，按各自条目数计）。Redis 模式无此限制。适合本地开发、测试与单实例轻量部署；生产多实例必须用 Redis。
+
+**改动约定**：新代码一律走 `CacheBackend` 的语义化方法（get/set_ex/incr/check_rate_limit/set_if_absent/smembers/…），不得直接依赖 `redis::AsyncCommands` 或拼 Lua——例外仅限 `infra/src/cache/` 与 `infra/src/redis/` 内部。给抽象加新操作时必须同时给出 Redis 与 memory 两种实现及等价测试（限流窗口语义的验收样例见 `cache::memory_tests`）。
+
 ## 两类场景测试的选择
 
 1. **schema 场景测试** — `api/src/tests/scenarios/`：用 axum `oneshot` 直接打 HTTP 路由（Bearer/表单体），在 `SchemaTestContext` 的 schema 隔离库上断言状态码、权限、隔离等 API 契约。按用户故事命名并在头注释引用故事 ID（如 US-RU-016）。验证后端路由行为/权限/领域规则时写在这里。

@@ -12,6 +12,9 @@ idle_timeout_secs = 300
 max_lifetime_secs = 1800
 connect_timeout_secs = 5
 
+# [cache]
+# backend = "memory"   # 生产多实例禁用 memory 后端（无跨实例共享/无持久化）
+
 [redis]
 url = "redis://redis:6379"
 

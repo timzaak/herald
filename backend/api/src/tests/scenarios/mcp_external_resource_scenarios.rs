@@ -37,7 +37,6 @@ use crate::tests::helpers::test_setup_helpers::{create_test_user, record_test_us
 use crate::tests::response_json;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use herald_core::domain::authentication::BrowserTokenService;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 type McpClient = RunningService<RoleClient, ()>;
 
@@ -786,28 +785,18 @@ async fn external_refresh_absolute_expiry_refuses(ctx: &mut TestContext) {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    let raw: Option<String> = redis::cmd("GET")
-        .arg(format!("bt:rt:{digest}"))
-        .query_async(&mut conn)
-        .await
-        .unwrap();
+    let conn = &ctx._app_state.cache;
+    let raw: Option<String> = conn.get(&format!("bt:rt:{digest}")).await.unwrap();
     let record: Value = serde_json::from_str(raw.as_deref().expect("refresh record")).unwrap();
     let family_id = record["family_id"].as_str().expect("family_id");
     let family_key = format!("bt:fam:{family_id}");
-    let family_raw: Option<String> = redis::cmd("GET")
-        .arg(&family_key)
-        .query_async(&mut conn)
-        .await
-        .unwrap();
+    let family_raw: Option<String> = conn.get(&family_key).await.unwrap();
     let family_raw = family_raw.expect("family record");
     let mut family: Value = serde_json::from_str(&family_raw).unwrap();
     family["absolute_expires_at_ts"] = json!(chrono::Utc::now().timestamp() - 10);
-    let _: () = redis::cmd("SET")
-        .arg(&family_key)
-        .arg(family.to_string())
-        .arg("KEEPTTL")
-        .query_async(&mut conn)
+    let remaining = conn.ttl(&family_key).await.unwrap_or(1);
+    let ttl_secs = if remaining > 0 { remaining as u64 } else { 1 };
+    conn.set_ex(&family_key, family.to_string().into_bytes(), ttl_secs)
         .await
         .unwrap();
 
@@ -1324,7 +1313,7 @@ async fn audience_isolation_three_ways(ctx: &mut TestContext) {
 
     // (a) Isolation by construction: the external JWT has no opaque record
     // for Herald faces to resolve.
-    let token_service = RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone());
+    let token_service = ctx._app_state.browser_token_service.clone();
     let resolved = token_service
         .lookup_access_token(&jwt_a)
         .await
@@ -1772,7 +1761,7 @@ async fn unified_eligibility_cimd_own_resource_and_manual_client(ctx: &mut TestC
         .expect("opaque access")
         .to_string();
 
-    let token_service = RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone());
+    let token_service = ctx._app_state.browser_token_service.clone();
     let resolved = token_service
         .lookup_access_token(&opaque_token)
         .await

@@ -14,7 +14,6 @@ use axum::{
     response::IntoResponse,
 };
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -41,7 +40,6 @@ use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_totp::{
     TotpVerificationResultWithBackup, UserTotpRepository, UserTotpService,
 };
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
 
 use crate::browser_token::BrowserTokenResponse;
@@ -207,16 +205,10 @@ pub async fn handle_verify_totp(
 ) -> Result<impl IntoResponse, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // 1. Validate and retrieve temp session from Redis
     let temp_key = format!("totp:temp:{}", req.temp_token);
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error".to_string()))?;
 
-    let temp_session_json: Option<String> = conn.get(&temp_key).await.map_err(|e| {
-        tracing::error!("Failed to get temp session from Redis: {}", e);
+    let temp_session_json: Option<String> = state.cache.get(&temp_key).await.map_err(|e| {
+        tracing::error!("Failed to get temp session from the cache backend: {}", e);
         ApiError::internal("Redis operation error".to_string())
     })?;
 
@@ -267,10 +259,15 @@ pub async fn handle_verify_totp(
 
     // 3. Check failure count (Redis)
     let fail_count_key = format!("totp:fail_count:{}", temp_session.user_id);
-    let fail_count: Option<i64> = conn.get(&fail_count_key).await.map_err(|e| {
-        tracing::error!("Failed to get fail count from Redis: {}", e);
-        ApiError::internal("Redis operation error".to_string())
-    })?;
+    let fail_count: Option<i64> = state
+        .cache
+        .get(&fail_count_key)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to get fail count from the cache backend: {}", e);
+            ApiError::internal("Redis operation error".to_string())
+        })?
+        .and_then(|v| v.parse().ok());
 
     if let Some(count) = fail_count
         && count >= TOTP_MAX_FAILURES
@@ -314,7 +311,7 @@ pub async fn handle_verify_totp(
 
     // Check for replay attacks: track last used code (only for TOTP codes)
     let last_code_data: Option<String> = if req.code.is_some() {
-        crate::totp_replay::load_last_code(&mut conn, &temp_session.user_id).await?
+        crate::totp_replay::load_last_code(&state.cache, &temp_session.user_id).await?
     } else {
         None
     };
@@ -340,14 +337,15 @@ pub async fn handle_verify_totp(
         TotpVerificationResultWithBackup::Valid
             | TotpVerificationResultWithBackup::BackupCodeUsed(_)
     ) {
-        let claimed_temp: Option<String> = redis::cmd("GETDEL")
-            .arg(&temp_key)
-            .query_async(&mut conn)
+        let claimed_temp: Option<String> = state
+            .cache
+            .get_del(&temp_key)
             .await
             .map_err(|e| {
                 tracing::error!("Failed to consume temp token: {}", e);
                 ApiError::internal("Redis operation error".to_string())
-            })?;
+            })?
+            .and_then(|bytes| String::from_utf8(bytes).ok());
         if claimed_temp.is_none() {
             record_totp_login_audit(
                 &state,
@@ -373,7 +371,7 @@ pub async fn handle_verify_totp(
             // record it, so the racing loser is rejected as a replay instead
             // of minting a second session.
             match crate::totp_replay::consume_last_code(
-                &mut conn,
+                &state.cache,
                 &temp_session.user_id,
                 // `Valid` is only produced inside the `Some(code)` branch of
                 // `verify_totp_or_backup_code`, so the unwrap is infallible.
@@ -435,13 +433,14 @@ pub async fn handle_verify_totp(
             | TotpVerificationResultWithBackup::BackupCodeUsed(_)
     ) {
         // Record failure
-        let failure_count: i64 = conn.incr(&fail_count_key, 1).await.map_err(|e| {
+        let failure_count: i64 = state.cache.incr(&fail_count_key, 1).await.map_err(|e| {
             tracing::error!("Failed to increment fail count: {}", e);
             ApiError::internal("Redis operation error".to_string())
         })?;
         if failure_count == 1 || failure_count == TOTP_MAX_FAILURES {
-            let _: () = conn
-                .expire(&fail_count_key, TOTP_LOCKOUT_SECONDS as i64)
+            state
+                .cache
+                .expire(&fail_count_key, TOTP_LOCKOUT_SECONDS)
                 .await
                 .map_err(|e| {
                     tracing::error!("Failed to set expiry on fail count: {}", e);
@@ -450,7 +449,7 @@ pub async fn handle_verify_totp(
         }
 
         // Delete temp token on failure (security measure)
-        let _: () = conn.del(&temp_key).await.map_err(|e| {
+        state.cache.del(&temp_key).await.map_err(|e| {
             tracing::error!("Failed to delete temp token: {}", e);
             ApiError::internal("Redis operation error".to_string())
         })?;
@@ -473,7 +472,7 @@ pub async fn handle_verify_totp(
 
     // 6. The temp token was already claimed atomically (GETDEL) above for
     // every verification-shaped result; clear the failure count.
-    let _: () = conn.del(&fail_count_key).await.map_err(|e| {
+    state.cache.del(&fail_count_key).await.map_err(|e| {
         tracing::error!("Failed to delete fail count: {}", e);
         ApiError::internal("Redis operation error".to_string())
     })?;
@@ -537,14 +536,15 @@ pub async fn handle_verify_totp(
 
         // Validate Redis state (atomic GET+DELETE for one-time use)
         let state_key = format!("oauth:state:{}", state_param);
-        let state_json: Option<String> = redis::cmd("GETDEL")
-            .arg(&state_key)
-            .query_async(&mut conn)
+        let state_json: Option<String> = state
+            .cache
+            .get_del(&state_key)
             .await
             .map_err(|e| {
-                tracing::error!(error = %e, "Redis GETDEL failed for OAuth state");
+                tracing::error!(error = %e, "GETDEL failed for OAuth state");
                 ApiError::internal("Redis operation error".to_string())
-            })?;
+            })?
+            .and_then(|bytes| String::from_utf8(bytes).ok());
 
         let state_json = state_json.ok_or_else(|| {
             ApiError::bad_request(
@@ -607,8 +607,13 @@ pub async fn handle_verify_totp(
             &state_data,
         );
 
-        let _: () = conn
-            .set_ex(&code_key, code_value, DEFAULT_OAUTH_CODE_TTL_SECONDS)
+        state
+            .cache
+            .set_ex(
+                &code_key,
+                code_value.into_bytes(),
+                DEFAULT_OAUTH_CODE_TTL_SECONDS,
+            )
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "Failed to store OAuth authorization code");
@@ -649,7 +654,8 @@ pub async fn handle_verify_totp(
         return Ok(response);
     }
 
-    let tokens = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let tokens = state
+        .browser_token_service
         .create_token_family(
             &user,
             &client_app,

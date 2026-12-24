@@ -8,8 +8,6 @@ use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use herald_core::domain::authentication::BrowserTokenService;
 use herald_core::domain::security_constants::PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
-use redis::AsyncCommands;
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
@@ -91,7 +89,7 @@ async fn get_change_email_confirm(
 /// 同步，手法同 otp_helpers 的键推导）；无 meta 的旧家族本来就是"年龄未知，
 /// 按不新鲜处理"，无需回拨。
 async fn age_out_user_sessions(ctx: &TestContext, user_id: uuid::Uuid, age_seconds: i64) {
-    let service = RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone());
+    let service = &ctx._app_state.browser_token_service;
     let sessions = service
         .list_user_sessions(&user_id.to_string())
         .await
@@ -101,22 +99,20 @@ async fn age_out_user_sessions(ctx: &TestContext, user_id: uuid::Uuid, age_secon
         "fixture must have at least one browser family to age out"
     );
     let aged_ts = chrono::Utc::now().timestamp() - age_seconds;
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
+    let conn = &ctx._app_state.cache;
     for session in sessions {
         let key = format!("bt:meta:{}", session.family_id);
         let raw: Option<String> = conn.get(&key).await.unwrap();
         if let Some(raw) = raw {
             let mut meta: serde_json::Value = serde_json::from_str(&raw).unwrap();
             meta["created_at"] = serde_json::json!(aged_ts);
-            let _: () = conn
-                .set_ex(key, serde_json::to_string(&meta).unwrap(), 3600)
-                .await
-                .unwrap();
+            conn.set_ex(
+                &key,
+                serde_json::to_string(&meta).unwrap().into_bytes(),
+                3600,
+            )
+            .await
+            .unwrap();
         }
     }
 }

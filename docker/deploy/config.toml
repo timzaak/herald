@@ -19,7 +19,18 @@ max_connections = 50
 
 [redis]
 # Matches the `redis` service in docker-compose.yml.
+# To run WITHOUT Redis (single-instance lightweight deployment), uncomment the
+# [cache] block below and remove the `redis` service from docker-compose.yml
+# (and its depends_on entry). Limitations: in-process state only — no
+# cross-instance sharing, no persistence, lost on restart. Production
+# multi-instance deployments must keep Redis.
 url = "redis://redis:6379"
+
+# Uncomment together with removing the [redis] url above (TOML: keys after
+# a [table] header belong to that table — keep this block AFTER [redis]'s
+# keys so uncommenting in place cannot swallow `url`).
+# [cache]
+# backend = "memory"
 
 [server]
 bind_address = "0.0.0.0:3000"

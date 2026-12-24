@@ -4,6 +4,12 @@
 # host. The herald image bundles frontend/dist and runs migrations on boot, so
 # no separate web server or migration step is needed.
 #
+# Redis-free variant: for a single-instance lightweight deployment you can drop
+# this compose file's `redis` service (and the herald `depends_on` entry) and
+# uncomment `[cache] backend = "memory"` in config.toml. Limitations: cache/
+# session state is in-process only — no cross-instance sharing, no persistence,
+# lost on restart. Production multi-instance deployments must keep Redis.
+#
 # Usage:
 #   1. Edit config.toml (set jwt secret + custom_domain ask_key + frontend url).
 #   2. Edit .env (set ADMIN_PASSWORD — required in production).

@@ -1,6 +1,3 @@
-// =============================================================================
-// Device Code test helpers
-// =============================================================================
 //
 // Helper functions for device authorization grant scenario tests.
 
@@ -8,7 +5,6 @@
 
 use crate::tests::schema_test_context::SchemaTestContext;
 use axum::{body::Body, http::Request};
-use redis::AsyncCommands;
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -155,16 +151,12 @@ pub async fn set_device_code_status_redis(
     status: &str,
     user_id: Option<&str>,
 ) {
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
+    let cache = &ctx._app_state.cache;
     let key = format!("device:{}", device_code);
 
     // Read current state
-    let raw: Option<String> = redis::cmd("GET")
-        .arg(&key)
-        .query_async(&mut conn)
-        .await
-        .unwrap();
-    let raw = raw.expect("device code key should exist in Redis");
+    let raw: Option<String> = cache.get(&key).await.unwrap();
+    let raw = raw.expect("device code key should exist in the cache backend");
 
     let mut state: serde_json::Value = serde_json::from_str(&raw).unwrap();
     state["status"] = json!(status);
@@ -172,12 +164,12 @@ pub async fn set_device_code_status_redis(
         state["user_id"] = json!(uid);
     }
 
-    // Write back with KEEPTTL
-    redis::cmd("SET")
-        .arg(&key)
-        .arg(state.to_string())
-        .arg("KEEPTTL")
-        .query_async::<String>(&mut conn)
+    // Write back with KEEPTTL (TTL read then re-set, ≤1s drift — same
+    // contract as the memory backend's composite flows)
+    let remaining = cache.ttl(&key).await.unwrap_or(1);
+    let ttl_secs = if remaining > 0 { remaining as u64 } else { 1 };
+    cache
+        .set_ex(&key, state.to_string().into_bytes(), ttl_secs)
         .await
         .unwrap();
 }
@@ -186,10 +178,10 @@ pub async fn set_device_code_status_redis(
 ///
 /// Removes both `device:{device_code}` and `deviceUserCode:{user_code}` keys.
 pub async fn delete_device_code_redis(ctx: &SchemaTestContext, device_code: &str, user_code: &str) {
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
+    let cache = &ctx._app_state.cache;
     let device_key = format!("device:{}", device_code);
     let user_code_key = format!("deviceUserCode:{}", user_code);
 
-    let _: () = conn.del(&device_key).await.unwrap();
-    let _: () = conn.del(&user_code_key).await.unwrap();
+    cache.del(&device_key).await.unwrap();
+    cache.del(&user_code_key).await.unwrap();
 }

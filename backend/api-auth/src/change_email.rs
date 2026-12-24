@@ -34,7 +34,6 @@ use herald_core::domain::security_constants::{
     PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS,
 };
 use herald_core::domain::user::User;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::third::email::{EmailService, EmailTemplateKind};
 
 #[derive(Serialize, Deserialize, ToSchema, Validate)]
@@ -192,7 +191,7 @@ async fn require_fresh_login_session(
     state: &AppState,
     context: &TokenCredentialContext,
 ) -> Result<(), ApiError> {
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let created_at = token_service
         .family_created_at(context.family_id)
         .await

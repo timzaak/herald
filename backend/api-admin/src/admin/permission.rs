@@ -13,7 +13,6 @@ use herald_core::domain::authentication::{
     BrowserTokenService, CredentialScope, Identity, TokenCredentialContext,
 };
 use herald_core::domain::authorization::permission_service::PermissionService;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use validator::Validate;
 
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -82,7 +81,8 @@ pub async fn check_permission(
     // (which exposes the same self-permission matrix behind ProfileRead).
     require_token_scope(&identity, &credential_context, CredentialScope::ProfileRead)?;
 
-    let token_data = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let token_data = state
+        .browser_token_service
         .lookup_access_token(&payload.token)
         .await
         .map_err(|error| {

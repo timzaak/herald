@@ -38,19 +38,13 @@ pub(crate) async fn resolve_cimd_client(
     client_id: &str,
     ip: &str,
 ) -> Result<ResolvedCimdClient, ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
     let negative_key = cache_key("cimd:neg:", client_id);
     let positive_key = cache_key("cimd:doc:", client_id);
 
     // Negative cache first: a recently failed origin is not re-fetched.
-    let negative: Option<String> = redis::cmd("GET")
-        .arg(&negative_key)
-        .query_async(&mut conn)
+    let negative: Option<String> = state
+        .cache
+        .get(&negative_key)
         .await
         .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
     if negative.is_some() {
@@ -62,9 +56,9 @@ pub(crate) async fn resolve_cimd_client(
         ));
     }
 
-    let cached: Option<String> = redis::cmd("GET")
-        .arg(&positive_key)
-        .query_async(&mut conn)
+    let cached: Option<String> = state
+        .cache
+        .get(&positive_key)
         .await
         .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
     let document = if let Some(json) = cached {
@@ -102,11 +96,9 @@ pub(crate) async fn resolve_cimd_client(
                     .clamp(1, CIMD_SUCCESS_CACHE_MAX_TTL_SECONDS);
                 let payload = serde_json::to_string(&document)
                     .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-                let _: () = redis::cmd("SETEX")
-                    .arg(&positive_key)
-                    .arg(ttl)
-                    .arg(&payload)
-                    .query_async(&mut conn)
+                state
+                    .cache
+                    .set_ex(&positive_key, payload.into_bytes(), ttl)
                     .await
                     .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
                 tracing::debug!(
@@ -118,11 +110,13 @@ pub(crate) async fn resolve_cimd_client(
                 document
             }
             Err(error) => {
-                let _: () = redis::cmd("SETEX")
-                    .arg(&negative_key)
-                    .arg(CIMD_NEGATIVE_CACHE_TTL_SECONDS)
-                    .arg("1")
-                    .query_async(&mut conn)
+                state
+                    .cache
+                    .set_ex(
+                        &negative_key,
+                        b"1".to_vec(),
+                        CIMD_NEGATIVE_CACHE_TTL_SECONDS,
+                    )
                     .await
                     .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
                 return Err(cimd_rejected(

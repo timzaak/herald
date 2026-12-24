@@ -3,7 +3,12 @@ use std::fs;
 #[derive(serde::Deserialize, Clone)]
 pub struct ApiConfig {
     pub database: DatabaseConfig,
+    // Defaulted so memory-cache-mode configs ([cache] backend = "memory") can
+    // omit the [redis] section entirely.
+    #[serde(default = "default_redis_config")]
     pub redis: RedisConfig,
+    #[serde(default)]
+    pub cache: herald_api_base::config::CacheConfig,
     pub server: ServerConfig,
     pub frontend: FrontendConfig,
     #[serde(default)]
@@ -63,6 +68,12 @@ fn default_max_lifetime_secs() -> u64 {
 
 fn default_connect_timeout_secs() -> u64 {
     10
+}
+
+fn default_redis_config() -> RedisConfig {
+    RedisConfig {
+        url: default_redis_url(),
+    }
 }
 
 #[derive(serde::Deserialize, Clone)]

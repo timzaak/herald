@@ -1,12 +1,8 @@
-// =============================================================================
-// OAuth PKCE Test Helpers
-// =============================================================================
 //
 // Helper functions for OAuth Authorization Code + PKCE scenario tests.
 // Provides PKCE cryptographic utilities, authorize/token endpoint helpers,
 // and client app setup with redirect URIs.
 //
-// =============================================================================
 
 #![allow(dead_code)]
 
@@ -14,14 +10,9 @@ use crate::tests::schema_test_context::SchemaTestContext;
 use axum::{body::Body, http::Request};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use redis::AsyncCommands;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
-
-// =============================================================================
-// PKCE Cryptographic Utilities
-// =============================================================================
 
 /// Generate a random 43-character Base64url string suitable for use as a
 /// PKCE code_verifier (RFC 7636 requires 43-128 chars).
@@ -44,10 +35,6 @@ pub fn generate_state() -> String {
     let bytes: [u8; 32] = rand::random();
     URL_SAFE_NO_PAD.encode(bytes)
 }
-
-// =============================================================================
-// OAuth Endpoint Helpers
-// =============================================================================
 
 /// Call the authorize endpoint: GET /api/oauth/{realmId}/authorize
 ///
@@ -153,10 +140,6 @@ pub async fn oauth_token_exchange(
     app.oneshot(request).await.unwrap()
 }
 
-// =============================================================================
-// Client App Setup Helper
-// =============================================================================
-
 /// Create a Client App with specified redirect URIs via the admin API.
 ///
 /// Sends POST /api/client with admin session cookie, enabled=true,
@@ -191,10 +174,6 @@ pub async fn create_client_app_with_redirect_uris(
 
     app.oneshot(request).await.unwrap()
 }
-
-// =============================================================================
-// Login + TOTP Helpers (OAuth context)
-// =============================================================================
 
 /// Call the login endpoint with OAuth context fields.
 ///
@@ -259,15 +238,13 @@ pub async fn verify_totp_with_oauth(
     app.oneshot(request).await.unwrap()
 }
 
-// =============================================================================
-// Redis Direct Helpers
-// =============================================================================
-
 /// Delete the oauth:code:{code} key from Redis to simulate code expiry.
 pub async fn delete_oauth_code_redis(ctx: &SchemaTestContext, code: &str) {
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    let key = format!("oauth:code:{}", code);
-    let _: () = conn.del(&key).await.unwrap();
+    ctx._app_state
+        .cache
+        .del(&format!("oauth:code:{}", code))
+        .await
+        .unwrap();
 }
 
 /// Extract the authorization code from a redirectTo URL.
@@ -284,9 +261,6 @@ pub fn extract_auth_code_from_redirect(redirect_to: &str) -> Option<String> {
     None
 }
 
-// =============================================================================
-// MCP OAuth Helpers (resource/scope face, RFC 8707/9728/8414)
-// =============================================================================
 //
 // Covers the /mcp authorization surface: the authorize endpoint's `resource`
 // variant, the token exchange repeating the resource (JSON and
@@ -294,7 +268,6 @@ pub fn extract_auth_code_from_redirect(redirect_to: &str) -> Option<String> {
 // pass-through client registration endpoint.
 //
 // User Stories: docs/user-stories/integration/mcp-server.md
-// =============================================================================
 
 pub use herald_core::domain::client::MCP_CLIENT_ID;
 
@@ -500,10 +473,6 @@ pub fn redirect_query_param(location: &str, key: &str) -> Option<String> {
         .find(|(k, _)| k == key)
         .map(|(_, v)| v.to_string())
 }
-
-// -----------------------------------------------------------------------------
-// MCP discovery + registration endpoints
-// -----------------------------------------------------------------------------
 
 /// GET `/.well-known/oauth-protected-resource/mcp/{realmId}` (RFC 9728
 /// path-insertion form).

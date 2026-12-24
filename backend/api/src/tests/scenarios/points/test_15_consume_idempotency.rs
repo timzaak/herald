@@ -1,13 +1,9 @@
-// =============================================================================
-// Points System Scenario Test 15: Consume Idempotency
-// =============================================================================
 //
 // User Story: SDK points consumption with idempotency_key
 // Covers: Idempotent consumption -- same key returns cached result without
 //         duplicate deduction; different keys execute independently; absent
 //         key behaves as non-idempotent consumption.
 //
-// =============================================================================
 
 use crate::tests::scenarios::points::fixtures::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -20,9 +16,6 @@ use test_context::test_context;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-// ---------------------------------------------------------------------------
-// Helper: build a consume request with optional idempotency_key
-// ---------------------------------------------------------------------------
 fn build_consume_request(
     realm_id: &str,
     api_key: &str,
@@ -69,10 +62,6 @@ fn primary_transaction(body: &serde_json::Value) -> &serde_json::Value {
     assert_eq!(txns.len(), 1, "single-pool consume → 1 transaction");
     &txns[0]
 }
-
-// ============================================================================
-// Scenario 1: Same idempotency_key returns cached result (no double deduction)
-// ============================================================================
 
 // User Story: SDK points consumption idempotency
 // Covers: Same idempotency_key on repeated calls must return the first
@@ -193,10 +182,6 @@ async fn test_scenario_consume_idempotency_same_key_returns_cached(ctx: &mut Tes
     );
 }
 
-// ============================================================================
-// Scenario 2: Different idempotency_keys execute independently
-// ============================================================================
-
 // User Story: SDK points consumption idempotency
 // Covers: Different idempotency_keys must each execute independently,
 //         producing separate transactions and cumulative balance deductions.
@@ -288,10 +273,6 @@ async fn test_scenario_consume_idempotency_different_keys_independent(ctx: &mut 
     assert_eq!(txn_count, 2, "Should have exactly two consume transactions");
 }
 
-// ============================================================================
-// Scenario 3: No idempotency_key -- normal consumption without error
-// ============================================================================
-
 // User Story: SDK points consumption idempotency
 // Covers: When idempotency_key is absent, the endpoint must behave as a
 //         normal (non-idempotent) consume operation. Two calls without the
@@ -380,11 +361,6 @@ async fn test_scenario_consume_idempotency_no_key_normal_consumption(ctx: &mut T
 
     assert_eq!(txn_count, 2, "Should have exactly two consume transactions");
 }
-
-// ============================================================================
-// Scenario 4 (audit run-1: api-ext/points.rs/
-// consume-idempotency-replay-request-mismatch): same key + different payload
-// ============================================================================
 
 // 一个幂等键只应回应"同一请求"的重放。旧代码在 Cached 分支不比对请求指纹：
 // 同键不同 amount/user 的请求会拿到第一次消费的流水、却回显第二次请求的
@@ -477,33 +453,11 @@ async fn test_scenario_consume_idempotency_same_key_different_payload_conflicts(
     assert_eq!(txn_count, 1, "exactly one consume may take effect");
 }
 
-// ============================================================================
-// 审计 run-2 回归：幂等状态丢失的失败关闭与时域违规
-// ============================================================================
-
 /// SCAN 出与给定幂等键相关的全部 Redis 键（主记录 / :status / reqfp 指纹）。
 /// scope 由 realm 与 API key 身份组成，测试直接按模式扫描避免重建命名。
 async fn scan_idempotency_keys(ctx: &TestContext, pattern: &str) -> Vec<String> {
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    let mut cursor: u64 = 0;
-    let mut found = Vec::new();
-    loop {
-        let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
-            .arg(cursor)
-            .arg("MATCH")
-            .arg(pattern)
-            .arg("COUNT")
-            .arg(100)
-            .query_async(&mut conn)
-            .await
-            .unwrap();
-        found.extend(keys);
-        if next == 0 {
-            break;
-        }
-        cursor = next;
-    }
-    found
+    let conn = &ctx._app_state.cache;
+    conn.scan_keys(pattern).await.unwrap()
 }
 
 /// 回归（审计 run-2：domain/points/idempotency/status-loss-failopen-double-consume）：
@@ -565,8 +519,7 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
         !status_keys.is_empty(),
         "the :status sibling key should exist"
     );
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    use redis::AsyncCommands;
+    let conn = &ctx._app_state.cache;
     let main_ttl: i64 = conn.ttl(main_key).await.unwrap();
     let _: () = conn
         .set_ex(
@@ -576,7 +529,7 @@ async fn test_scenario_consume_idempotency_status_loss_fails_closed(ctx: &mut Te
         )
         .await
         .unwrap();
-    let _: () = conn.del(&status_keys).await.unwrap();
+    conn.delete_keys(&status_keys).await.unwrap();
 
     // 字节相同的重放必须失败关闭（旧代码：重新执行 → 第二次扣减）。
     let after_loss = app.clone().oneshot(request(100)).await.unwrap();
@@ -639,9 +592,8 @@ async fn test_scenario_consume_idempotency_fingerprint_horizon_violation_conflic
     let fp_keys =
         scan_idempotency_keys(ctx, &format!("idempotency:reqfp:*:{}", idempotency_key)).await;
     assert!(!fp_keys.is_empty(), "the fingerprint key should exist");
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    use redis::AsyncCommands;
-    let _: () = conn.del(&fp_keys).await.unwrap();
+    let conn = &ctx._app_state.cache;
+    conn.delete_keys(&fp_keys).await.unwrap();
 
     // 异载重放：不得以 200 + 新 amount 回放旧交易，必须 409。
     let replay = app.oneshot(request(200)).await.unwrap();

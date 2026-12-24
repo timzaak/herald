@@ -50,7 +50,6 @@ use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::security_constants::DEFAULT_OAUTH_CODE_TTL_SECONDS;
 use herald_core::domain::user::ports::UserRepository;
-use redis::AsyncCommands;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ConsentProbeQueryParams {
@@ -217,14 +216,9 @@ pub async fn oauth_consent_probe(
     // /authorize wrote the state only after validating the client — so fetch
     // them concurrently instead of paying two serial round-trips on the path
     // between the authorize redirect and the consent UI.
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
     let (state_result, client_result) = tokio::join!(
         herald_api_auth::oauth_oidc::load_and_match_state(
-            &mut conn,
+            &state.cache,
             &params.oauth_client_id,
             &params.redirect_uri,
             &params.state,
@@ -452,14 +446,8 @@ pub async fn oauth_consent_decision(
         }
     }
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
     let state_data = herald_api_auth::oauth_oidc::load_and_match_state(
-        &mut conn,
+        &state.cache,
         &payload.oauth_client_id,
         &payload.redirect_uri,
         &payload.state,
@@ -541,8 +529,13 @@ pub async fn oauth_consent_decision(
         &state_data,
     );
     let code_key = format!("oauth:code:{}", auth_code);
-    let _: () = conn
-        .set_ex(&code_key, code_value, DEFAULT_OAUTH_CODE_TTL_SECONDS)
+    state
+        .cache
+        .set_ex(
+            &code_key,
+            code_value.into_bytes(),
+            DEFAULT_OAUTH_CODE_TTL_SECONDS,
+        )
         .await
         .map_err(|e| {
             tracing::error!(error = %e, "Failed to store OAuth authorization code");

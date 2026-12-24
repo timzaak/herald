@@ -12,7 +12,8 @@ use herald_core::domain::user::services::admin::{
 };
 use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
 use herald_core::infrastructure::audit::PostgresAuditEventRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
+
+use herald_core::infrastructure::authentication::{BrowserTokenStore, ReauthStore};
 use herald_core::infrastructure::authorization::PostgresRoleRepository;
 use herald_core::infrastructure::authorization::RedisCache;
 use herald_core::infrastructure::authorization::RedisPermissionChecker;
@@ -23,6 +24,7 @@ use herald_core::infrastructure::billing::{
     ConfiguredProviderProductApi, PostgresBillingRepository, PostgresCreditNoteRepository,
     PostgresInvoiceRepository,
 };
+use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::client_api_keys::{ApiKeyCache, ClientApiKeyRepository};
 use herald_core::infrastructure::legal::{
     PostgresLegalAgreementRepository, PostgresUserConsentRepository,
@@ -35,7 +37,6 @@ use herald_core::infrastructure::points::PostgresPointsRepository;
 use herald_core::infrastructure::purchase::PostgresFulfillmentService;
 use herald_core::infrastructure::purchase::PurchaseService;
 use herald_core::infrastructure::realm_config::PostgresRealmConfigRepository;
-use herald_core::infrastructure::redis::RedisConnectionManager;
 use herald_core::infrastructure::user::{
     PostgresAdminUserRepository, PostgresRolePolicyRepository, PostgresUserRoleRepository,
     repositories::PostgresUserRepository,
@@ -100,7 +101,7 @@ pub type AppOrganizationService = OrganizationServiceImpl<
 pub fn build_org_service(
     db: DatabaseConnection,
     pool: PgPool,
-    redis_manager: RedisConnectionManager,
+    cache: CacheBackend,
     audit_event_repository: Arc<PostgresAuditEventRepository>,
     user_repository: Arc<PostgresUserRepository>,
 ) -> anyhow::Result<Arc<AppOrganizationService>> {
@@ -108,8 +109,7 @@ pub fn build_org_service(
     let org_membership_repository =
         Arc::new(PostgresOrgMembershipRepository::new(Arc::new(db.clone())));
     let org_role_repository = Arc::new(PostgresRoleRepository::new(Arc::new(db)));
-    let org_cache = RedisCache::new(redis_manager)
-        .map_err(|e| anyhow::anyhow!("Failed to create org Redis cache: {e}"))?;
+    let org_cache = RedisCache::new(cache);
     let org_checker = Arc::new(RedisOrgAuthorizationChecker::new(pool, Arc::new(org_cache)));
     Ok(Arc::new(AppOrganizationService::new(
         org_repository,
@@ -138,10 +138,15 @@ pub struct AppState {
     /// (e.g. Cloudflare Turnstile siteverify).
     pub http_client: reqwest::Client,
 
-    /// Redis connection manager with DB isolation
-    /// - Production: uses DB 0 (default_db)
-    /// - Test: uses DB 1 (test_db) for automatic isolation
-    pub redis_manager: RedisConnectionManager,
+    /// Cache backend (Redis by default; in-process moka when
+    /// `[cache] backend = "memory"`).
+    pub cache: CacheBackend,
+
+    /// Browser-token store backend (Redis Functions or in-process memory).
+    pub browser_token_service: Arc<BrowserTokenStore>,
+
+    /// Reauth ticket store backend.
+    pub reauth_store: Arc<ReauthStore>,
 
     /// Billing repository
     pub billing_repository: Arc<PostgresBillingRepository>,
@@ -231,7 +236,7 @@ pub struct AppState {
             PostgresRolePolicyRepository,
             RedisPermissionChecker,
             PostgresAuditEventRepository,
-            RedisBrowserTokenService,
+            BrowserTokenStore,
         >,
     >,
 
@@ -314,7 +319,7 @@ pub struct AppState {
             PostgresUserRepository,
             PostgresUserTotpRepository,
             PostgresBillingRepository,
-            RedisBrowserTokenService,
+            BrowserTokenStore,
             PostgresAuditEventRepository,
         >,
     >,

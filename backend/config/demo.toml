@@ -1,6 +1,9 @@
 [database]
 url = "postgres://postgres:postgres@127.0.0.1:5432/herald_demo?sslmode=disable"
 
+# [cache]
+# backend = "memory"   # 可选：demo 不依赖 Redis 服务（限制见 backend/README.md）
+
 [redis]
 url = "redis://127.0.0.1:6379/0"
 

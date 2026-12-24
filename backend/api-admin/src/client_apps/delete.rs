@@ -3,7 +3,6 @@ use axum::{
     http::HeaderMap,
 };
 use herald_core::domain::authentication::{BrowserTokenService, Identity};
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use uuid::Uuid;
 
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
@@ -82,7 +81,8 @@ pub async fn delete_client_app(
     // here surfaces as 500 with the row already gone — the client is deleted
     // either way; retrying the delete answers 404, and outstanding tokens die
     // at their natural expiry.
-    RedisBrowserTokenService::new(state.redis_manager.clone())
+    state
+        .browser_token_service
         .revoke_client_families(id)
         .await
         .map_err(|e| {

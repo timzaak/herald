@@ -324,10 +324,6 @@ mod tests {
         user_id.to_string()
     }
 
-    // =========================================================================
-    // US-DC-003: Token Polling Endpoint Scenarios
-    // =========================================================================
-
     // User Story: US-DC-003 Token Polling Endpoint
     // Covers: Acceptance criteria 1 -- successful token polling returns JWT
 
@@ -703,10 +699,6 @@ mod tests {
         );
     }
 
-    // =========================================================================
-    // US-DC-005 & US-DC-002: Device Verify & Confirm Endpoint Scenarios
-    // =========================================================================
-
     // User Story: US-DC-005 Device Verify & Confirm
     // Covers: Acceptance criteria -- full E2E verify + confirm + token flow
 
@@ -1022,10 +1014,6 @@ mod tests {
             json["error"]
         );
     }
-
-    // =========================================================================
-    // US-DC-004: Grant Config Toggle & Regression Scenarios
-    // =========================================================================
 
     // User Story: US-DC-004 Grant Config Toggle
     // Covers: Acceptance criteria -- toggle deviceCodeGrantEnabled changes authorize behavior
@@ -1421,11 +1409,8 @@ mod tests {
 
     /// Read the raw status of a device code straight from Redis.
     async fn device_code_status(ctx: &SchemaTestContext, device_code: &str) -> String {
-        let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-        let raw: Option<String> =
-            redis::AsyncCommands::get(&mut conn, format!("device:{}", device_code))
-                .await
-                .unwrap();
+        let conn = &ctx._app_state.cache;
+        let raw: Option<String> = conn.get(&format!("device:{}", device_code)).await.unwrap();
         let raw = raw.expect("device code key must exist");
         serde_json::from_str::<Value>(&raw)
             .expect("device state JSON")

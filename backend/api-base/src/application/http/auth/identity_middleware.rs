@@ -14,7 +14,6 @@ use herald_core::domain::authentication::{
     BrowserTokenService, CredentialClass, ExpectedTokenAudience, Identity, TokenCredentialContext,
 };
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use uuid::Uuid;
 
 /// Inject a user identity and its browser-token credential context from a Bearer access token.
@@ -66,8 +65,8 @@ pub async fn authenticate_bearer_for(
         .ok_or_else(|| ApiError::unauthorized("invalid bearer token"))?;
     debug_assert!(scheme.eq_ignore_ascii_case("Bearer"));
 
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
-    let token_data = token_service
+    let token_data = state
+        .browser_token_service
         .lookup_access_token(access_token)
         .await
         .map_err(|error| {

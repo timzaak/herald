@@ -1154,13 +1154,10 @@ async fn test_custom_user_ui_reset_password_redirect(ctx: &mut SchemaTestContext
             &email,
         ),
     );
-    let mut conn = ctx
+    let code: Option<String> = ctx
         .app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    let code: Option<String> = redis::AsyncCommands::get(&mut conn, code)
+        .cache
+        .get(&code)
         .await
         .expect("failed to read email code debug echo");
     let code = code.expect("reset request must mirror its code in the debug echo");

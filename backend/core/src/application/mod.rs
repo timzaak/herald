@@ -35,13 +35,8 @@ use crate::infrastructure::{
     user::repositories::{PostgresUserRepository, PostgresVerificationRepository},
 };
 
-// ============================================================================
-// Application Service Builder
-// ============================================================================
-
 pub struct ApplicationServiceBuilder {
     db: Option<Arc<DatabaseConnection>>,
-    redis_client: Option<crate::infrastructure::redis::RedisConnectionManager>,
     permission_checker: Option<Arc<RedisPermissionChecker>>,
 }
 
@@ -49,21 +44,12 @@ impl ApplicationServiceBuilder {
     pub fn new() -> Self {
         Self {
             db: None,
-            redis_client: None,
             permission_checker: None,
         }
     }
 
     pub fn with_database(mut self, db: Arc<DatabaseConnection>) -> Self {
         self.db = Some(db);
-        self
-    }
-
-    pub fn with_redis(
-        mut self,
-        redis_client: crate::infrastructure::redis::RedisConnectionManager,
-    ) -> Self {
-        self.redis_client = Some(redis_client);
         self
     }
 
@@ -74,7 +60,6 @@ impl ApplicationServiceBuilder {
 
     pub fn build(self) -> Result<ApplicationService, String> {
         let db = self.db.ok_or("Database connection required")?;
-        let redis_client = self.redis_client.ok_or("Redis client required")?;
         let permission_checker = self
             .permission_checker
             .ok_or("Permission checker required")?;
@@ -82,7 +67,6 @@ impl ApplicationServiceBuilder {
         // Step 1: Create all Repository instances (wrapped in Arc)
         let user_repository = Arc::new(PostgresUserRepository::new(db.clone()));
         let verification_repository = Arc::new(PostgresVerificationRepository::new(db.clone()));
-        let _redis_client = redis_client;
         let role_repository = Arc::new(PostgresRoleRepository::new(db.clone()));
         let permission_repository = Arc::new(PostgresPermissionRepository::new(db.clone()));
         let role_permission_repository = Arc::new(PostgresRolePermissionRepository::new(
@@ -211,19 +195,13 @@ impl Default for ApplicationServiceBuilder {
     }
 }
 
-// ============================================================================
-// Create Service Function (Dependency Injection)
-// ============================================================================
-
 /// Create application service with all dependencies injected
 pub async fn create_service(
     db: Arc<DatabaseConnection>,
-    redis_client: crate::infrastructure::redis::RedisConnectionManager,
     permission_checker: Arc<RedisPermissionChecker>,
 ) -> Result<ApplicationService, String> {
     ApplicationServiceBuilder::new()
         .with_database(db)
-        .with_redis(redis_client)
         .with_permission_checker(permission_checker)
         .build()
 }

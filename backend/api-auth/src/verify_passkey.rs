@@ -14,7 +14,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -39,7 +38,6 @@ use herald_core::domain::security_constants::{
 };
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_passkey::{PasskeyError, PasskeyLoginState, UserPasskeyService};
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::infrastructure::user_passkey::{
     PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository, RedisPasskeyChallengeStore,
 };
@@ -560,12 +558,6 @@ async fn finish_login(
         .into_response());
     }
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
-
     let has_oauth = login_state.oauth_client_id.is_some()
         && login_state.redirect_uri.is_some()
         && login_state.state.is_some();
@@ -575,14 +567,15 @@ async fn finish_login(
         let state_param = login_state.state.as_ref().expect("checked above");
 
         let state_key = format!("oauth:state:{state_param}");
-        let state_json: Option<String> = redis::cmd("GETDEL")
-            .arg(&state_key)
-            .query_async(&mut conn)
+        let state_json: Option<String> = state
+            .cache
+            .get_del(&state_key)
             .await
             .map_err(|e| {
-                tracing::error!(error = %e, "Redis GETDEL failed for OAuth state");
+                tracing::error!(error = %e, "GETDEL failed for OAuth state");
                 ApiError::internal("Redis operation error")
-            })?;
+            })?
+            .and_then(|bytes| String::from_utf8(bytes).ok());
 
         let state_json = state_json.ok_or_else(|| {
             ApiError::bad_request(
@@ -634,8 +627,13 @@ async fn finish_login(
             &state_data,
         );
 
-        let _: () = conn
-            .set_ex(&code_key, code_value, DEFAULT_OAUTH_CODE_TTL_SECONDS)
+        state
+            .cache
+            .set_ex(
+                &code_key,
+                code_value.into_bytes(),
+                DEFAULT_OAUTH_CODE_TTL_SECONDS,
+            )
             .await
             .map_err(|e| {
                 tracing::error!(error = %e, "Failed to store OAuth authorization code");
@@ -715,7 +713,8 @@ async fn finish_login(
         tracing::warn!(error = %audit_err, "Failed to record passkey login-success audit event");
     }
 
-    let tokens = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let tokens = state
+        .browser_token_service
         .create_token_family(&user, &client_app, user_agent, Some(client_ip.clone()))
         .await?;
     Ok(Json(BrowserTokenResponse::from(tokens)).into_response())
@@ -726,14 +725,9 @@ async fn load_temp_session(
     temp_token: &str,
     unauthorized_message: &'static str,
 ) -> Result<TempSessionData, ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
     let temp_key = temp_session_key(temp_token);
-    let temp_session_json: Option<String> = conn.get(&temp_key).await.map_err(|e| {
-        tracing::error!("Failed to get temp session from Redis: {}", e);
+    let temp_session_json: Option<String> = state.cache.get(&temp_key).await.map_err(|e| {
+        tracing::error!("Failed to get temp session from the cache backend: {}", e);
         ApiError::internal("Redis operation error")
     })?;
     let temp_session_json =
@@ -746,15 +740,14 @@ async fn load_temp_session(
 }
 
 async fn delete_temp_session(state: &AppState, temp_token: &str) -> Result<(), ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
+    state
+        .cache
+        .del(&temp_session_key(temp_token))
         .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
-    let _: () = conn.del(temp_session_key(temp_token)).await.map_err(|e| {
-        tracing::error!("Failed to delete temp session: {}", e);
-        ApiError::internal("Redis operation error")
-    })?;
+        .map_err(|e| {
+            tracing::error!("Failed to delete temp session: {}", e);
+            ApiError::internal("Redis operation error")
+        })?;
     Ok(())
 }
 
@@ -816,15 +809,15 @@ async fn rate_limit_passkey_second_factor(
 }
 
 async fn check_fail_count(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
+    let fail_count: Option<i64> = state
+        .cache
+        .get(&fail_count_key(user_id))
         .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
-    let fail_count: Option<i64> = conn.get(fail_count_key(user_id)).await.map_err(|e| {
-        tracing::error!("Failed to get passkey fail count from Redis: {}", e);
-        ApiError::internal("Redis operation error")
-    })?;
+        .map_err(|e| {
+            tracing::error!("Failed to get passkey fail count: {}", e);
+            ApiError::internal("Redis operation error")
+        })?
+        .and_then(|v| v.parse().ok());
 
     if let Some(count) = fail_count
         && count >= TOTP_MAX_FAILURES
@@ -838,18 +831,14 @@ async fn check_fail_count(state: &AppState, user_id: Uuid) -> Result<(), ApiErro
 }
 
 async fn record_fail_count(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
     let key = fail_count_key(user_id);
-    let _: () = conn.incr(&key, 1).await.map_err(|e| {
+    state.cache.incr(&key, 1).await.map_err(|e| {
         tracing::error!("Failed to increment passkey fail count: {}", e);
         ApiError::internal("Redis operation error")
     })?;
-    let _: () = conn
-        .expire(&key, TOTP_LOCKOUT_SECONDS as i64)
+    state
+        .cache
+        .expire(&key, TOTP_LOCKOUT_SECONDS)
         .await
         .map_err(|e| {
             tracing::error!("Failed to set passkey fail count expiry: {}", e);
@@ -859,15 +848,14 @@ async fn record_fail_count(state: &AppState, user_id: Uuid) -> Result<(), ApiErr
 }
 
 async fn clear_fail_count(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
+    state
+        .cache
+        .del(&fail_count_key(user_id))
         .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
-    let _: () = conn.del(fail_count_key(user_id)).await.map_err(|e| {
-        tracing::error!("Failed to delete passkey fail count: {}", e);
-        ApiError::internal("Redis operation error")
-    })?;
+        .map_err(|e| {
+            tracing::error!("Failed to delete passkey fail count: {}", e);
+            ApiError::internal("Redis operation error")
+        })?;
     Ok(())
 }
 
@@ -886,7 +874,7 @@ fn passkey_service(
     ApiError,
 > {
     let repo = Arc::new(PostgresUserPasskeyRepository::new(state.db.clone()));
-    let challenge_store = Arc::new(RedisPasskeyChallengeStore::new(state.redis_manager.clone()));
+    let challenge_store = Arc::new(RedisPasskeyChallengeStore::new(state.cache.clone()));
     let config_reader = Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone()));
 
     UserPasskeyService::new(repo, challenge_store, config_reader).map_err(map_passkey_setup_error)

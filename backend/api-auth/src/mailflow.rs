@@ -3,7 +3,6 @@ use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::client::entities::ClientApp;
 use herald_core::domain::client::ports::ClientService;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 
 const MAILFLOW_TTL_SECONDS: u64 = 24 * 60 * 60;
@@ -81,13 +80,9 @@ pub(crate) async fn store(
         flow_type,
     })
     .map_err(|_| ApiError::internal("Failed to serialize mailflow state".to_string()))?;
-    let mut connection = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Failed to store mailflow state".to_string()))?;
-    connection
-        .set_ex::<_, _, ()>(key(code), value, MAILFLOW_TTL_SECONDS)
+    state
+        .cache
+        .set_ex(&key(code), value.into_bytes(), MAILFLOW_TTL_SECONDS)
         .await
         .map_err(|_| ApiError::internal("Failed to store mailflow state".to_string()))
 }
@@ -98,13 +93,9 @@ pub(crate) async fn load_client(
     realm_id: &str,
     expected_type: MailflowType,
 ) -> Result<ClientApp, ApiError> {
-    let mut connection = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Failed to load mailflow state".to_string()))?;
-    let value: Option<String> = connection
-        .get(key(code))
+    let value: Option<String> = state
+        .cache
+        .get(&key(code))
         .await
         .map_err(|_| ApiError::internal("Failed to load mailflow state".to_string()))?;
     let flow: MailflowState = serde_json::from_str(

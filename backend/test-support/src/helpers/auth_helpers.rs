@@ -1,6 +1,3 @@
-// =============================================================================
-// 通用认证辅助函数
-// =============================================================================
 //
 // ## 权限授予方式（基于 RBAC 角色）
 //
@@ -8,7 +5,6 @@
 //
 // ## ⚠️ 重要：Realm 严格隔离
 //
-// 根据最新架构设计（`.ai/design/cas-permission-architecture-refactor.md`）：
 // - **没有跨 Realm 访问**：所有用户只能访问自己所属的 Realm
 // - **admin realm 是普通 realm**：只有 `realm.manage` 权限可以创建新 Realm
 // - **权限验证在 Service 层**：不在 HTTP middleware
@@ -16,7 +12,6 @@
 // ## 参考
 // - 权限标准文档: `docs/permission-standard.md`
 // - RBAC 产品文档: `docs/permission.md`
-// - 架构设计: `.ai/design/cas-permission-architecture-refactor.md`
 // - RBAC 初始化: `core/src/domain/rbac_init/services.rs`
 
 #![allow(dead_code)]
@@ -27,11 +22,7 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::authorization::principal_types;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
-/// ============================================================================
-/// 会话管理
-/// ============================================================================
 ///
 /// 创建管理员会话并在数据库中创建对应的测试用户
 ///
@@ -94,7 +85,9 @@ pub async fn create_admin_session_with_user(
         .get_client_app_by_client_id(&ctx._realm_id, &ctx._client_id)
         .await
         .unwrap();
-    let token = RedisBrowserTokenService::new(ctx.app_state.redis_manager.clone())
+    let token = ctx
+        .app_state
+        .browser_token_service
         .create_first_party_token_family(&user, &client_app, None, None)
         .await
         .unwrap()
@@ -103,9 +96,6 @@ pub async fn create_admin_session_with_user(
     (token, user_id_str)
 }
 
-/// ============================================================================
-/// 基于 RBAC 角色系统的权限授予
-/// ============================================================================
 ///
 /// 创建管理员会话（简化版）
 ///

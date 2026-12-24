@@ -18,7 +18,6 @@ use axum::{
     response::IntoResponse,
 };
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
@@ -50,7 +49,6 @@ use herald_core::domain::security_constants::{
 use herald_core::domain::user::ports::{UserRepository, UserService};
 use herald_core::domain::user::value_objects::CreateUserRequest;
 use herald_core::domain::user_totp::UserTotpRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
 use herald_core::third::email::EmailService;
 
@@ -399,25 +397,28 @@ pub async fn send(
     let key = otp_redis_key(&realm_id, &email);
     let attempts_key = otp_attempts_redis_key(&realm_id, &email);
     {
-        let mut conn = state
-            .redis_manager
-            .get()
-            .await
-            .map_err(|_| ApiError::internal("Redis connection error".to_string()))?;
-        let _: () = conn
-            .set_ex(&key, stored_json, OTP_CODE_TTL_SECONDS)
+        state
+            .cache
+            .set_ex(&key, stored_json.into_bytes(), OTP_CODE_TTL_SECONDS)
             .await
             .map_err(|e| {
-                tracing::error!(error = %e, "Failed to store OTP code in Redis");
+                tracing::error!(error = %e, "Failed to store OTP code in the cache backend");
                 ApiError::internal("Redis operation error".to_string())
             })?;
         // Fresh code → fresh attempt counter (any leftover counter from the
         // previous code must not count against this one).
-        let _: () = conn.del(&attempts_key).await.map_err(|e| {
+        state.cache.del(&attempts_key).await.map_err(|e| {
             tracing::error!(error = %e, "Failed to reset OTP attempt counter");
             ApiError::internal("Redis operation error".to_string())
         })?;
-        store_otp_debug_echo(&mut conn, &key, &code, OTP_CODE_TTL_SECONDS, &state.app_env).await?;
+        store_otp_debug_echo(
+            &state.cache,
+            &key,
+            &code,
+            OTP_CODE_TTL_SECONDS,
+            &state.app_env,
+        )
+        .await?;
     }
 
     // 7. Send the email through the template system (default English, like
@@ -516,34 +517,26 @@ pub async fn verify(
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    // 5. Atomically CLAIM the code: GET+DEL inside MULTI/EXEC. The key is
-    //    absent for the whole compare, so two concurrent requests presenting
-    //    the same (stolen) code cannot both read it — exactly one claim
-    //    succeeds. On a mismatch the code is restored below (unless attempts
-    //    ran out), preserving the multi-attempt contract.
+    // Claim the code atomically: two concurrent requests presenting the
+    // same (stolen) code cannot both read it. On a mismatch the code is
+    // restored below (unless attempts ran out), preserving the multi-attempt
+    // contract.
     let key = otp_redis_key(&realm_id, &email);
     let attempts_key = otp_attempts_redis_key(&realm_id, &email);
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error".to_string()))?;
-    let (stored_raw, _deleted, _debug_deleted): (Option<String>, i64, i64) = redis::pipe()
-        .atomic()
-        .cmd("GET")
-        .arg(&key)
-        .cmd("DEL")
-        .arg(&key)
-        // Drop the non-production debug echo with the record so the raw code
-        // never outlives the consumable it mirrors.
-        .cmd("DEL")
-        .arg(otp_debug_key(&key))
-        .query_async(&mut conn)
+    let stored_raw: Option<String> = state
+        .cache
+        .get_del(&key)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "Failed to claim OTP code from Redis");
+            tracing::error!(error = %e, "Failed to claim OTP code from the cache backend");
             ApiError::internal("Redis operation error".to_string())
-        })?;
+        })?
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    if !herald_core::config::is_production(&state.app_env)
+        && let Err(e) = state.cache.del(&otp_debug_key(&key)).await
+    {
+        tracing::warn!(error = %e, "Failed to drop OTP debug echo after claim");
+    }
     let stored_json = stored_raw.ok_or_else(|| {
         ApiError::unauthorized("Verification code expired, please request a new one".to_string())
     })?;
@@ -560,7 +553,7 @@ pub async fn verify(
         // counter stored inside the code JSON would let concurrent guesses
         // each read the same snapshot, undercount failures, and effectively
         // multiply the brute-force budget beyond max_attempts.
-        let attempts: i64 = conn.incr(&attempts_key, 1).await.map_err(|e| {
+        let attempts: i64 = state.cache.incr(&attempts_key, 1).await.map_err(|e| {
             tracing::error!(error = %e, "Failed to increment OTP attempt counter");
             ApiError::internal("Redis operation error".to_string())
         })?;
@@ -570,7 +563,7 @@ pub async fn verify(
             // -1 (no expiry) / -2 (no key — the claim already deleted the
             // code, so compute from the stored absolute expiry instead);
             // skip when neither is available.
-            let remaining_ttl: i64 = conn.ttl(&key).await.unwrap_or(-2);
+            let remaining_ttl: i64 = state.cache.ttl(&key).await.unwrap_or(-2);
             let remaining_secs = if remaining_ttl > 0 {
                 Some(remaining_ttl)
             } else {
@@ -579,8 +572,9 @@ pub async fn verify(
                 })
             };
             if let Some(remaining_secs) = remaining_secs.filter(|secs| *secs > 0) {
-                let _: () = conn
-                    .expire(&attempts_key, remaining_secs)
+                state
+                    .cache
+                    .expire(&attempts_key, remaining_secs as u64)
                     .await
                     .map_err(|e| {
                         tracing::error!(error = %e, "Failed to set OTP attempt counter TTL");
@@ -591,7 +585,7 @@ pub async fn verify(
         if attempts >= stored.max_attempts {
             // Exhausted → the claim already deleted the code; drop the
             // counter too (force re-send) and refuse to restore.
-            let _: () = conn.del(&attempts_key).await.map_err(|e| {
+            state.cache.del(&attempts_key).await.map_err(|e| {
                 tracing::error!(error = %e, "Failed to delete exhausted OTP attempt counter");
                 ApiError::internal("Redis operation error".to_string())
             })?;
@@ -603,15 +597,9 @@ pub async fn verify(
             if let Some(expires_at_ms) = stored.expires_at_ms {
                 let remaining_ms = expires_at_ms.saturating_sub(now_epoch_ms());
                 if remaining_ms > 0 {
-                    let restore: Result<(), _> = redis::pipe()
-                        .atomic()
-                        .cmd("SET")
-                        .arg(&key)
-                        .arg(&stored_json)
-                        .arg("NX")
-                        .arg("PX")
-                        .arg(remaining_ms)
-                        .query_async(&mut conn)
+                    let restore = state
+                        .cache
+                        .set_if_absent_ms(&key, stored_json.as_bytes().to_vec(), remaining_ms)
                         .await;
                     if let Err(e) = restore {
                         tracing::warn!(error = %e, "Failed to restore claimed OTP code");
@@ -635,7 +623,7 @@ pub async fn verify(
 
     // 7. Match → the claim already consumed the code; drop the counter and
     //    proceed to user resolution / token issuance.
-    let _: () = conn.del(&attempts_key).await.map_err(|e| {
+    state.cache.del(&attempts_key).await.map_err(|e| {
         tracing::error!(error = %e, "Failed to consume OTP attempt counter");
         ApiError::internal("Redis operation error".to_string())
     })?;
@@ -809,8 +797,9 @@ pub async fn verify(
             "client_ip": ip.clone(),
             "flow": "custom_user_ui",
         });
-        let _: () = conn
-            .set_ex(temp_key, temp_session_data.to_string(), 300) // 5 minutes
+        state
+            .cache
+            .set_ex(&temp_key, temp_session_data.to_string().into_bytes(), 300) // 5 minutes
             .await
             .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
 
@@ -891,7 +880,8 @@ pub async fn verify(
     }
 
     // 11. Issue token family + audit success.
-    let tokens = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let tokens = state
+        .browser_token_service
         .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
         .await?;
 

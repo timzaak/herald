@@ -18,14 +18,13 @@ use herald_core::domain::security_constants::{
     OAUTH_STATE_VALIDATION_TIMEOUT_SECONDS,
 };
 use herald_core::domain::user::{User, UserRepository, UserService};
+use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::oauth::providers::{
     apple::AppleOAuthProvider, discord::DiscordOAuthProvider, facebook::FacebookOAuthProvider,
     github::GitHubOAuthProvider, google::GoogleOAuthProvider, wechat::WeChatOAuthProvider,
     wechat_miniprogram::WeChatMiniProgramProvider,
 };
-use herald_core::infrastructure::redis::RedisConnectionManager;
 use jsonwebtoken::{EncodingKey, Header, encode};
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
@@ -375,15 +374,11 @@ pub async fn generate_oauth_auth_url(
     let state_json = serde_json::to_string(&state_data)
         .map_err(|e| AuthError::InternalServerError(format!("Failed to serialize state: {}", e)))?;
 
-    let mut redis_conn: redis::aio::ConnectionManager =
-        state.redis_manager.get().await.map_err(|e| {
-            AuthError::InternalServerError(format!("Redis connection error: {}", e))
-        })?;
-
-    redis_conn
-        .set_ex::<String, String, ()>(
-            format!("oauth:state:{}", state_token),
-            state_json,
+    state
+        .cache
+        .set_ex(
+            &format!("oauth:state:{}", state_token),
+            state_json.into_bytes(),
             OAUTH_STATE_TTL_SECONDS,
         )
         .await
@@ -439,13 +434,9 @@ async fn validate_downstream_state_reference(
     realm_id: &str,
     downstream_state: &str,
 ) -> Result<(), AuthError> {
-    let mut redis_conn: redis::aio::ConnectionManager = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|e| AuthError::InternalServerError(format!("Redis connection error: {e}")))?;
-    let state_json: Option<String> = redis_conn
-        .get(format!("oauth:state:{downstream_state}"))
+    let state_json: Option<String> = state
+        .cache
+        .get(&format!("oauth:state:{downstream_state}"))
         .await
         .map_err(|e| {
             AuthError::InternalServerError(format!("Failed to read downstream state: {e}"))
@@ -475,23 +466,18 @@ async fn validate_downstream_state_reference(
 /// Validate state token from Redis
 ///
 /// # Arguments
-/// * `redis_manager` - Redis connection manager
+/// * `cache` - Cache backend (Redis or in-process memory)
 /// * `state_token` - State token to validate
 ///
 /// # Returns
 /// * OAuthStateData if valid
 async fn validate_state_token(
-    redis_manager: &RedisConnectionManager,
+    cache: &CacheBackend,
     state_token: &str,
 ) -> Result<OAuthStateData, AuthError> {
-    let mut redis_conn: redis::aio::ConnectionManager = redis_manager
-        .get()
-        .await
-        .map_err(|e| AuthError::InternalServerError(format!("Redis connection error: {}", e)))?;
-
-    // Get and delete state token (one-time use)
-    let state_json: Option<String> = redis_conn
-        .get_del(format!("oauth:state:{}", state_token))
+    // Get and delete state token (one-time use; atomic on both backends)
+    let state_json: Option<String> = cache
+        .get_del(&format!("oauth:state:{}", state_token))
         .await
         .map_err(|e| {
             if e.to_string().contains("not found") || e.to_string().contains("nil") {
@@ -499,7 +485,8 @@ async fn validate_state_token(
             } else {
                 AuthError::InternalServerError(format!("Failed to validate state: {}", e))
             }
-        })?;
+        })?
+        .and_then(|bytes| String::from_utf8(bytes).ok());
 
     let state_json = state_json
         .ok_or_else(|| AuthError::BadRequest("Invalid or expired state token".to_string()))?;
@@ -1038,7 +1025,7 @@ pub async fn handle_oauth_callback(
     state_token: String,
 ) -> Result<OAuthCallbackResult, AuthError> {
     // Validate state token
-    let state_data = validate_state_token(&state.redis_manager, &state_token).await?;
+    let state_data = validate_state_token(&state.cache, &state_token).await?;
 
     // Verify realm_id matches
     if state_data.realm_id != realm_id {
@@ -1100,15 +1087,16 @@ pub async fn handle_oauth_callback(
 /// binding check stays at the call sites: the success path rejects a
 /// mismatch, the error path treats it as "nothing left to do".
 async fn consume_downstream_state(
-    redis_conn: &mut redis::aio::ConnectionManager,
+    cache: &CacheBackend,
     downstream_state: &str,
 ) -> Result<Option<DownstreamAuthorizationState>, AuthError> {
-    let state_json: Option<String> = redis_conn
-        .get_del(format!("oauth:state:{downstream_state}"))
+    let state_json: Option<String> = cache
+        .get_del(&format!("oauth:state:{downstream_state}"))
         .await
         .map_err(|e| {
             AuthError::InternalServerError(format!("Failed to consume downstream state: {e}"))
-        })?;
+        })?
+        .and_then(|bytes| String::from_utf8(bytes).ok());
     let Some(state_json) = state_json else {
         return Ok(None);
     };
@@ -1123,13 +1111,7 @@ pub async fn issue_downstream_authorization_code(
     user_id: Uuid,
     downstream_state: &str,
 ) -> Result<String, AuthError> {
-    let mut redis_conn: redis::aio::ConnectionManager = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|e| AuthError::InternalServerError(format!("Redis connection error: {e}")))?;
-    let Some(downstream) = consume_downstream_state(&mut redis_conn, downstream_state).await?
-    else {
+    let Some(downstream) = consume_downstream_state(&state.cache, downstream_state).await? else {
         return Err(AuthError::BadRequest(
             "Downstream state not found or already used; restart authorization".to_string(),
         ));
@@ -1183,10 +1165,11 @@ pub async fn issue_downstream_authorization_code(
             client_name: downstream.client_name.as_deref(),
         },
     );
-    redis_conn
-        .set_ex::<String, String, ()>(
-            format!("oauth:code:{auth_code}"),
-            code_value,
+    state
+        .cache
+        .set_ex(
+            &format!("oauth:code:{auth_code}"),
+            code_value.into_bytes(),
             // The same /token endpoint consumes codes written by the
             // password/TOTP/passkey entrances with this TTL; a shorter
             // state-shaped TTL here made downstream-login codes expire twice
@@ -1246,7 +1229,7 @@ pub async fn handle_oauth_callback_error(
     let Some(state_token) = state_token else {
         return Ok(None);
     };
-    let Ok(state_data) = validate_state_token(&state.redis_manager, state_token).await else {
+    let Ok(state_data) = validate_state_token(&state.cache, state_token).await else {
         return Ok(None);
     };
     if state_data.realm_id != realm_id || state_data.provider_type != provider_type {
@@ -1256,12 +1239,7 @@ pub async fn handle_oauth_callback_error(
         return Ok(None);
     };
 
-    let mut redis_conn: redis::aio::ConnectionManager =
-        state.redis_manager.get().await.map_err(|e| {
-            AuthError::InternalServerError(format!("Redis connection error: {}", e))
-        })?;
-    let Some(downstream) = consume_downstream_state(&mut redis_conn, &downstream_state).await?
-    else {
+    let Some(downstream) = consume_downstream_state(&state.cache, &downstream_state).await? else {
         return Ok(None);
     };
     if downstream.realm_id != realm_id {

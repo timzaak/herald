@@ -109,7 +109,6 @@ pub async fn create_test_user_with_permissions(
     use herald_core::domain::authentication::BrowserTokenService;
     use herald_core::domain::client::ports::ClientService;
     use herald_core::domain::user::UserRepository;
-    use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
     // 1. 创建用户
     let user_id = Uuid::now_v7();
@@ -182,7 +181,9 @@ pub async fn create_test_user_with_permissions(
         .get_client_app_by_client_id(&ctx._realm_id, &ctx._client_id)
         .await
         .expect("Failed to load test client app");
-    let session_token = RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone())
+    let session_token = ctx
+        ._app_state
+        .browser_token_service
         .create_first_party_token_family(&user, &client_app, None, None)
         .await
         .expect("Failed to create FirstParty token family")
@@ -274,37 +275,18 @@ pub async fn create_third_party_test_subscription(
 /// ```
 pub async fn clear_api_key_cache(ctx: &TestContext) {
     // 删除所有 api_key:* 键
-    let redis_manager = ctx._app_state.redis_manager.clone();
-    let mut conn = redis_manager
-        .get()
-        .await
-        .expect("Failed to get Redis connection");
+    let cache = ctx._app_state.cache.clone();
 
     // 使用 SCAN 查找所有 api_key: 键
-    let mut keys = Vec::new();
-    let mut cursor = 0;
-    loop {
-        let (next_cursor, batch_keys): (u64, Vec<String>) = redis::cmd("SCAN")
-            .arg(cursor)
-            .arg("MATCH")
-            .arg("api_key:*")
-            .arg("COUNT")
-            .arg(100)
-            .query_async(&mut conn)
-            .await
-            .expect("Failed to scan keys");
-        keys.extend(batch_keys);
-        cursor = next_cursor;
-        if cursor == 0 {
-            break;
-        }
-    }
+    let keys = cache
+        .scan_keys("api_key:*")
+        .await
+        .expect("Failed to scan keys");
 
     // 删除所有找到的键
     if !keys.is_empty() {
-        let _: () = redis::cmd("DEL")
-            .arg(keys.as_slice())
-            .query_async(&mut conn)
+        cache
+            .delete_keys(&keys)
             .await
             .expect("Failed to delete keys");
     }

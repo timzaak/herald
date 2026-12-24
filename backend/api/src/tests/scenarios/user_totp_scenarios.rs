@@ -1,6 +1,3 @@
-// =============================================================================
-// User TOTP API Scenarios Tests
-// =============================================================================
 //
 // 测试 /api/user/totp API endpoints
 //
@@ -16,7 +13,6 @@
 // cargo nextest run --workspace totp
 // ```
 //
-// =============================================================================
 
 use crate::tests::helpers::auth_helpers::{
     attempt_reauth_verify, enable_totp_for_session, obtain_reauth_token,
@@ -29,15 +25,10 @@ use axum::{
 };
 use base32;
 use bcrypt;
-use redis;
 use serde_json::json;
 use test_context::test_context;
 use totp_lite::Sha256;
 use tower::ServiceExt;
-
-// ============================================================================
-// Test Helper Functions
-// ============================================================================
 
 /// Create a test user and return their credentials
 async fn create_test_user(ctx: &TestContext, email: &str, password: &str) -> String {
@@ -242,7 +233,6 @@ fn generate_totp_code(secret: &str) -> String {
     totp_code_at(secret, 0)
 }
 
-/// ============================================================================
 /// User Story: 完整 TOTP 启用流程
 ///
 /// **场景描述**：
@@ -266,7 +256,6 @@ fn generate_totp_code(secret: &str) -> String {
 /// ```bash
 /// cargo nextest run test_scenario_totp_full_enable_flow
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
@@ -277,25 +266,16 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Step 1: 创建测试用户
-    // ============================================================================
     println!("[Step 1] 创建测试用户");
     let email = "totp_user1@cas.com";
     let password = "password123";
     let user_id = create_test_user(ctx, email, password).await;
     println!("[Step 1] ✓ 用户创建成功: user_id={}", user_id);
 
-    // ============================================================================
-    // Step 2: 配置 Realm TOTP
-    // ============================================================================
     println!("[Step 2] 配置 Realm TOTP");
     setup_realm_totp_config(ctx, true, false).await;
     println!("[Step 2] ✓ Realm TOTP 配置完成");
 
-    // ============================================================================
-    // Step 3: 登录获取 token
-    // ============================================================================
     println!("[Step 3] 用户登录");
     let login_payload = json!({
         "clientId": ctx._client_id,
@@ -317,9 +297,6 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
     let login_token = login_token.expect("Login should return accessToken");
     println!("[Step 3] ✓ 登录成功, token={}", login_token);
 
-    // ============================================================================
-    // Step 4: POST /api/user/totp - 启动 TOTP setup
-    // ============================================================================
     println!("[Step 4] 启动 TOTP setup");
     let reauth_token = obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
     let enable_payload = json!({ "reauth_token": reauth_token });
@@ -368,16 +345,10 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
     println!("  - Backup codes: {} codes", backup_codes.len());
     println!("  - Temp token: {}", temp_token);
 
-    // ============================================================================
-    // Step 5: 生成 TOTP code
-    // ============================================================================
     println!("[Step 5] 生成 TOTP code");
     let totp_code = generate_totp_code(secret);
     println!("[Step 5] ✓ TOTP code: {}", totp_code);
 
-    // ============================================================================
-    // Step 6: POST /api/user/totp/verify - 验证 TOTP
-    // ============================================================================
     println!("[Step 6] 验证 TOTP code");
     let verify_payload = json!({
         "tempToken": temp_token,
@@ -410,9 +381,6 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
     );
     println!("[Step 6] ✓ TOTP 验证成功");
 
-    // ============================================================================
-    // Step 7: GET /api/user/totp/status - 检查状态
-    // ============================================================================
     println!("[Step 7] 检查 TOTP status");
     let status_request = Request::builder()
         .method("GET")
@@ -471,7 +439,6 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：完整 TOTP 启用流程");
 }
 
-/// ============================================================================
 /// User Story: 重新启用 TOTP（未验证状态）
 ///
 /// **场景描述**：
@@ -495,7 +462,6 @@ async fn test_scenario_totp_full_enable_flow(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_restart_unverified_setup
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
@@ -505,9 +471,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Step 1-3: 创建用户、配置 Realm、登录
-    // ============================================================================
     println!("[Setup] 创建测试用户和 Realm 配置");
     let email = "totp_user2@cas.com";
     let password = "password123";
@@ -533,9 +496,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     let login_token = login_token.expect("Login should return accessToken");
     println!("[Setup] ✓ 准备完成");
 
-    // ============================================================================
-    // Step 4: 第一次启动 TOTP setup（不验证）
-    // ============================================================================
     println!("[Step 4] 第一次启动 TOTP setup");
     let reauth_token = obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
     let enable_payload = json!({ "reauth_token": reauth_token });
@@ -579,9 +539,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     );
     println!("  - Backup codes count: {}", backup_count);
 
-    // ============================================================================
-    // Step 5: 第二次启动 TOTP setup（应删除旧记录）
-    // ============================================================================
     println!("[Step 5] 第二次启动 TOTP setup（应该删除旧记录）");
     let reauth_token2 =
         obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
@@ -620,9 +577,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     println!("  - Secret: {}", secret2);
     println!("  - Backup codes: {} codes", backup_codes2.len());
 
-    // ============================================================================
-    // Step 6: 验证 TOTP
-    // ============================================================================
     println!("[Step 6] 验证 TOTP code");
     let totp_code = generate_totp_code(secret2);
     let verify_payload = json!({
@@ -641,9 +595,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Step 6] ✓ TOTP 验证成功");
 
-    // ============================================================================
-    // Step 7: 检查状态
-    // ============================================================================
     println!("[Step 7] 检查 TOTP status");
     let status_request = Request::builder()
         .method("GET")
@@ -684,7 +635,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：重新启用 TOTP（未验证状态）");
 }
 
-/// ============================================================================
 /// User Story: 禁用 TOTP
 ///
 /// **场景描述**：
@@ -706,7 +656,6 @@ async fn test_scenario_totp_restart_unverified_setup(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_disable
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_disable(ctx: &mut TestContext) {
@@ -716,9 +665,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户、配置 Realm、登录
-    // ============================================================================
     println!("[Setup] 准备测试环境");
     let email = "totp_user3@cas.com";
     let password = "password123";
@@ -743,9 +689,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
     let login_token = login_token.expect("Login should return accessToken");
     println!("[Setup] ✓ 准备完成");
 
-    // ============================================================================
-    // Step 1-2: 启用并验证 TOTP
-    // ============================================================================
     println!("[Step 1] 启用 TOTP setup");
     let reauth_token = obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
     let enable_payload = json!({ "reauth_token": reauth_token });
@@ -788,9 +731,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Step 2] ✓ TOTP 验证成功");
 
-    // ============================================================================
-    // Step 3: 禁用 TOTP
-    // ============================================================================
     println!("[Step 3] 禁用 TOTP");
     let reauth_token =
         obtain_reauth_token(ctx, &login_token, "remove_authenticator", password).await;
@@ -822,9 +762,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
     );
     println!("[Step 3] ✓ TOTP 禁用成功");
 
-    // ============================================================================
-    // Step 4: 检查状态
-    // ============================================================================
     println!("[Step 4] 检查 TOTP status");
     let status_request = Request::builder()
         .method("GET")
@@ -870,7 +807,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：禁用 TOTP");
 }
 
-/// ============================================================================
 /// User Story: 重新生成 TOTP Secret
 ///
 /// **场景描述**：
@@ -893,7 +829,6 @@ async fn test_scenario_totp_disable(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_regenerate_secret
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
@@ -903,9 +838,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户、配置 Realm、登录
-    // ============================================================================
     println!("[Setup] 准备测试环境");
     let email = "totp_user4@cas.com";
     let password = "password123";
@@ -930,9 +862,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
     let login_token = login_token.expect("Login should return accessToken");
     println!("[Setup] ✓ 准备完成");
 
-    // ============================================================================
-    // Step 1-2: 启用并验证 TOTP
-    // ============================================================================
     println!("[Step 1] 启用 TOTP setup");
     let reauth_token = obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
     let enable_payload = json!({ "reauth_token": reauth_token });
@@ -975,9 +904,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Step 2] ✓ TOTP 验证成功");
 
-    // ============================================================================
-    // Step 3: 重新生成 TOTP secret
-    // ============================================================================
     println!("[Step 3] 重新生成 TOTP secret");
     let reauth_token = obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
     let regenerate_payload = json!({ "reauth_token": reauth_token });
@@ -1017,9 +943,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
     println!("  - Old secret: {}", old_secret);
     println!("  - New secret: {}", new_secret);
 
-    // ============================================================================
-    // Step 4: 使用新 secret 验证
-    // ============================================================================
     println!("[Step 4] 使用新 secret 验证");
     let new_totp_code = generate_totp_code(new_secret);
     let new_verify_payload = json!({
@@ -1053,7 +976,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：重新生成 TOTP Secret");
 }
 
-/// ============================================================================
 /// User Story: Backup Codes 统计
 ///
 /// **场景描述**：
@@ -1075,7 +997,6 @@ async fn test_scenario_totp_regenerate_secret(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_backup_codes_stats
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
@@ -1085,9 +1006,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户、配置 Realm、登录
-    // ============================================================================
     println!("[Setup] 准备测试环境");
     let email = "totp_user5@cas.com";
     let password = "password123";
@@ -1112,9 +1030,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
     let login_token = login_token.expect("Login should return accessToken");
     println!("[Setup] ✓ 准备完成");
 
-    // ============================================================================
-    // Step 1-2: 启用并验证 TOTP
-    // ============================================================================
     println!("[Step 1] 启用 TOTP setup");
     let reauth_token = obtain_reauth_token(ctx, &login_token, "bind_authenticator", password).await;
     let enable_payload = json!({ "reauth_token": reauth_token });
@@ -1157,9 +1072,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Step 2] ✓ TOTP 验证成功");
 
-    // ============================================================================
-    // Step 3: 检查 backup codes 统计
-    // ============================================================================
     println!("[Step 3] 检查 backup codes 统计");
     let status_request = Request::builder()
         .method("GET")
@@ -1224,11 +1136,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：Backup Codes 统计");
 }
 
-// ============================================================================
-// Phase 1: US-TO-003 Login Scenarios (6 tests)
-// ============================================================================
-
-/// ============================================================================
 /// User Story: TOTP Login - Success
 ///
 /// **场景描述**：
@@ -1251,7 +1158,6 @@ async fn test_scenario_totp_backup_codes_stats(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_login_success
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
@@ -1261,9 +1167,6 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户、启用 TOTP
-    // ============================================================================
     println!("[Setup] 创建用户并启用 TOTP");
     let email = "totp_login_user1@cas.com";
     let password = "password123";
@@ -1333,23 +1236,14 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
         .await
         .unwrap();
 
-    // ============================================================================
-    // Step 1: 调用登录 API 获取 temp_token
-    // ============================================================================
     println!("[Step 1] 调用登录 API 获取 temp_token");
     let (temp_token, _) = create_temp_totp_session(ctx, email, password).await;
     println!("[Step 1] ✓ 获取 temp_token: {}", temp_token);
 
-    // ============================================================================
-    // Step 2: 生成有效 TOTP code
-    // ============================================================================
     println!("[Step 2] 生成有效 TOTP code");
     let totp_code = generate_totp_code(secret);
     println!("[Step 2] ✓ TOTP code: {}", totp_code);
 
-    // ============================================================================
-    // Step 3: 调用 verify-totp API 完成登录
-    // ============================================================================
     println!("[Step 3] 调用 verify-totp API 完成登录");
     let realm_id = ctx._realm_id.clone();
     let result = complete_totp_login(ctx, &realm_id, &temp_token, Some(&totp_code), None).await;
@@ -1357,9 +1251,6 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
     let (session_token, _) = result.unwrap();
     println!("[Step 3] ✓ 登录成功, session_token: {}", session_token);
 
-    // ============================================================================
-    // Step 4: 验证签发的 Bearer token 可访问受保护端点
-    // ============================================================================
     println!("[Step 4] 验证 session_token 可访问受保护端点");
     let profile_request = Request::builder()
         .method("GET")
@@ -1373,9 +1264,6 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
     assert_eq!(profile_body["id"], json!(user_id));
     println!("[Step 4] ✓ Bearer token 有效");
 
-    // ============================================================================
-    // Step 5: 验证 TOTP last_used 时间更新
-    // ============================================================================
     println!("[Step 5] 验证 TOTP last_used 时间更新");
     let last_used_at: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT last_used_at FROM user_totp_config WHERE user_id = $1::uuid")
@@ -1403,7 +1291,6 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
 
     println!("\n✅ User Story 完成：TOTP Login - Success");
 }
-/// ============================================================================
 /// User Story: TOTP Login - Expired Code Failure
 ///
 /// **场景描述**：
@@ -1425,7 +1312,6 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_login_expired_code_failure
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
@@ -1435,9 +1321,6 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户并启用 TOTP
-    // ============================================================================
     println!("[Setup] 创建用户并启用 TOTP");
     let email = "totp_login_user3@cas.com";
     let password = "password123";
@@ -1499,23 +1382,14 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Setup] ✓ TOTP 已启用");
 
-    // ============================================================================
-    // Step 1: 获取 temp_token
-    // ============================================================================
     println!("[Step 1] 获取 temp_token");
     let (temp_token, _) = create_temp_totp_session(ctx, email, password).await;
     println!("[Step 1] ✓ temp_token: {}", temp_token);
 
-    // ============================================================================
-    // Step 2: 生成过期的 TOTP code（31 秒前）
-    // ============================================================================
     println!("[Step 2] 生成过期的 TOTP code");
     let expired_code = generate_expired_totp_code(secret);
     println!("[Step 2] ✓ 过期 code: {}", expired_code);
 
-    // ============================================================================
-    // Step 3: 调用 verify-totp API
-    // ============================================================================
     println!("[Step 3] 调用 verify-totp API");
     let realm_id = ctx._realm_id.clone();
     let result = complete_totp_login(ctx, &realm_id, &temp_token, Some(&expired_code), None).await;
@@ -1524,19 +1398,12 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "Should return 401");
     println!("[Step 3] ✓ 返回 401 状态码");
 
-    // ============================================================================
-    // Step 4: 验证 temp_token 已删除
-    // ============================================================================
     println!("[Step 4] 验证 temp_token 已删除");
     let temp_key = format!("totp:temp:{}", temp_token);
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    let temp_exists: i64 = redis::cmd("EXISTS")
-        .arg(&temp_key)
-        .query_async(&mut conn)
-        .await
-        .unwrap();
-    assert_eq!(
-        temp_exists, 0,
+    let conn = &ctx._app_state.cache;
+    let temp_exists: bool = conn.exists(&temp_key).await.unwrap();
+    assert!(
+        !temp_exists,
         "temp_token should be deleted after failed verification"
     );
     println!("[Step 4] ✓ temp_token 已删除");
@@ -1556,7 +1423,6 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：TOTP Login - Expired Code Failure");
 }
 
-/// ============================================================================
 /// User Story: TOTP Login with Backup Code
 ///
 /// **场景描述**：
@@ -1579,7 +1445,6 @@ async fn test_scenario_totp_login_expired_code_failure(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_login_with_backup_code
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
@@ -1589,9 +1454,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户并启用 TOTP，记录 backup_codes
-    // ============================================================================
     println!("[Setup] 创建用户并启用 TOTP");
     let email = "totp_login_user4@cas.com";
     let password = "password123";
@@ -1661,16 +1523,10 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
     println!("[Setup] ✓ TOTP 已启用");
     println!("[Setup] Backup codes: {:?}", backup_codes);
 
-    // ============================================================================
-    // Step 1: 获取 temp_token
-    // ============================================================================
     println!("[Step 1] 获取 temp_token");
     let (temp_token, _) = create_temp_totp_session(ctx, email, password).await;
     println!("[Step 1] ✓ temp_token: {}", temp_token);
 
-    // ============================================================================
-    // Step 2: 使用第一个 backup_code 调用 verify-totp
-    // ============================================================================
     println!("[Step 2] 使用第一个 backup_code 调用 verify-totp");
     let realm_id = ctx._realm_id.clone();
     let result =
@@ -1679,9 +1535,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
     let (session_token, _) = result.unwrap();
     println!("[Step 2] ✓ 登录成功, session_token: {}", session_token);
 
-    // ============================================================================
-    // Step 3: 查询数据库确认 backup_code 标记为已使用
-    // ============================================================================
     println!("[Step 3] 查询数据库确认 backup_code 标记为已使用");
     let user_id: String = sqlx::query_scalar("SELECT id::text FROM account WHERE email = $1")
         .bind(email)
@@ -1700,9 +1553,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
     assert_eq!(used_count, 1, "One backup code should be marked as used");
     println!("[Step 3] ✓ Backup code 标记为已使用");
 
-    // ============================================================================
-    // Step 4: 再次尝试使用相同 backup_code（应失败）
-    // ============================================================================
     println!("[Step 4] 再次尝试使用相同 backup_code（应失败）");
     let (temp_token2, _) = create_temp_totp_session(ctx, email, password).await;
     let result2 =
@@ -1727,7 +1577,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：TOTP Login with Backup Code");
 }
 
-/// ============================================================================
 /// User Story: TOTP Login - Backup Codes Exhausted Failure
 ///
 /// **场景描述**：
@@ -1748,7 +1597,6 @@ async fn test_scenario_totp_login_with_backup_code(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_login_backup_codes_exhausted_failure
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_login_backup_codes_exhausted_failure(ctx: &mut TestContext) {
@@ -1758,9 +1606,6 @@ async fn test_scenario_totp_login_backup_codes_exhausted_failure(ctx: &mut TestC
         std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
     }
 
-    // ============================================================================
-    // Setup: 创建用户并启用 TOTP
-    // ============================================================================
     println!("[Setup] 创建用户并启用 TOTP");
     let email = "totp_login_user5@cas.com";
     let password = "password123";
@@ -1822,9 +1667,6 @@ async fn test_scenario_totp_login_backup_codes_exhausted_failure(ctx: &mut TestC
     assert_eq!(verify_response.status(), StatusCode::OK);
     println!("[Setup] ✓ TOTP 已启用");
 
-    // ============================================================================
-    // Step 1: 将所有 10 个 backup_code 标记为已使用
-    // ============================================================================
     println!("[Step 1] 将所有 10 个 backup_code 标记为已使用");
     let user_id: String = sqlx::query_scalar("SELECT id::text FROM account WHERE email = $1")
         .bind(email)
@@ -1841,16 +1683,10 @@ async fn test_scenario_totp_login_backup_codes_exhausted_failure(ctx: &mut TestC
     .unwrap();
     println!("[Step 1] ✓ 所有 backup_code 标记为已使用");
 
-    // ============================================================================
-    // Step 2: 获取 temp_token
-    // ============================================================================
     println!("[Step 2] 获取 temp_token");
     let (temp_token, _) = create_temp_totp_session(ctx, email, password).await;
     println!("[Step 2] ✓ temp_token: {}", temp_token);
 
-    // ============================================================================
-    // Step 3: 尝试使用无效的 backup_code
-    // ============================================================================
     println!("[Step 3] 尝试使用无效的 backup_code");
     let realm_id = ctx._realm_id.clone();
     let result = complete_totp_login(ctx, &realm_id, &temp_token, None, Some("000000")).await;
@@ -1873,11 +1709,7 @@ async fn test_scenario_totp_login_backup_codes_exhausted_failure(ctx: &mut TestC
 
     println!("\n✅ User Story 完成：TOTP Login - Backup Codes Exhausted Failure");
 }
-// ============================================================================
-// Phase 2: US-TO-002 Enable Scenarios (5 tests)
-// ============================================================================
 
-/// ============================================================================
 /// User Story: TOTP Enable - Invalid Code Failure
 ///
 /// **场景描述**：
@@ -1899,7 +1731,6 @@ async fn test_scenario_totp_login_backup_codes_exhausted_failure(ctx: &mut TestC
 /// ```bash
 /// cargo nextest run test_scenario_totp_enable_invalid_code_failure
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_enable_invalid_code_failure(ctx: &mut TestContext) {
@@ -2001,7 +1832,6 @@ async fn test_scenario_totp_enable_invalid_code_failure(ctx: &mut TestContext) {
     println!("\n✅ User Story 完成：TOTP Enable - Invalid Code Failure");
 }
 
-/// ============================================================================
 /// User Story: TOTP Enable - Backup Codes Displayed Once
 ///
 /// **场景描述**：
@@ -2023,7 +1853,6 @@ async fn test_scenario_totp_enable_invalid_code_failure(ctx: &mut TestContext) {
 /// ```bash
 /// cargo nextest run test_scenario_totp_enable_backup_codes_displayed_once
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_enable_backup_codes_displayed_once(ctx: &mut TestContext) {
@@ -2123,11 +1952,7 @@ async fn test_scenario_totp_enable_backup_codes_displayed_once(ctx: &mut TestCon
 
     println!("\n✅ User Story 完成：TOTP Enable - Backup Codes Displayed Once");
 }
-// ============================================================================
-// Phase 4: US-TO-005 Regenerate Scenarios (2 tests)
-// ============================================================================
 
-/// ============================================================================
 /// User Story: TOTP Regenerate - Invalid Password Failure
 ///
 /// **场景描述**：
@@ -2150,7 +1975,6 @@ async fn test_scenario_totp_enable_backup_codes_displayed_once(ctx: &mut TestCon
 /// ```bash
 /// cargo nextest run test_scenario_totp_regenerate_invalid_password_failure
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_regenerate_invalid_password_failure(ctx: &mut TestContext) {
@@ -2252,7 +2076,6 @@ async fn test_scenario_totp_regenerate_invalid_password_failure(ctx: &mut TestCo
     println!("\n✅ User Story 完成：TOTP Regenerate - Invalid Password Failure");
 }
 
-/// ============================================================================
 /// User Story: TOTP Regenerate - Verification Required
 ///
 /// **场景描述**：
@@ -2276,7 +2099,6 @@ async fn test_scenario_totp_regenerate_invalid_password_failure(ctx: &mut TestCo
 /// ```bash
 /// cargo nextest run test_scenario_totp_regenerate_verification_required
 /// ```
-/// ============================================================================
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_regenerate_verification_required(ctx: &mut TestContext) {
@@ -2432,7 +2254,6 @@ async fn test_scenario_totp_regenerate_verification_required(ctx: &mut TestConte
 async fn dream_check_totp_threshold_starts_full_lockout(ctx: &mut TestContext) {
     use herald_core::domain::user_totp::{UserTotpConfig, UserTotpRepository};
     use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
-    use redis::AsyncCommands;
     let user = create_test_user(ctx, "dream-lockout@test.com", "Password123!").await;
     let user_id = uuid::Uuid::parse_str(&user).unwrap();
     let mut config = UserTotpConfig::new(
@@ -2447,14 +2268,22 @@ async fn dream_check_totp_threshold_starts_full_lockout(ctx: &mut TestContext) {
         .await
         .unwrap();
     let temp = uuid::Uuid::now_v7().to_string();
-    let mut conn = ctx.app_state.redis_manager.get().await.unwrap();
-    let _: () = conn.set_ex(format!("totp:temp:{temp}"), json!({
-        "user_id": user, "realm_id": ctx._realm_id, "client_id": ctx._client_id,
-        "client_app_id": ctx._client_app_id, "client_ip": "127.0.0.1", "flow": "custom_user_ui"
-    }).to_string(), 300).await.unwrap();
+    let conn = &ctx._app_state.cache;
+    conn.set_ex(
+        &format!("totp:temp:{temp}"),
+        json!({
+            "user_id": user, "realm_id": ctx._realm_id, "client_id": ctx._client_id,
+            "client_app_id": ctx._client_app_id, "client_ip": "127.0.0.1", "flow": "custom_user_ui"
+        })
+        .to_string()
+        .into_bytes(),
+        300,
+    )
+    .await
+    .unwrap();
     let key = format!("totp:fail_count:{user}");
     // A slow series of failures has almost exhausted the counting window.
-    let _: () = conn.set_ex(&key, 4, 10).await.unwrap();
+    conn.set_ex(&key, b"4".to_vec(), 10).await.unwrap();
     let result = complete_totp_login(ctx, &ctx._realm_id, &temp, None, Some("000000")).await;
     assert_eq!(result.unwrap_err(), StatusCode::UNAUTHORIZED);
     let ttl: i64 = conn.ttl(&key).await.unwrap();
@@ -2500,7 +2329,7 @@ fn generate_next_totp_code(secret: &str) -> String {
 /// step-up 是凭证管理操作的第二道门，一个验证码在所有仪式中必须只能消费一次 ——
 /// 登录 verify-totp 已消费的验证码不能再在 reauth 换取 ticket，同一验证码也不能
 /// 连续换取两个不同 TargetOperation 的 ticket。否则会话劫持者只需观察到一个验证码
-/// 即可种植自己的 passkey，把临时劫持升级为持久接管。
+/// 即可种植自己的 passkey，把短暂劫持升级为持久接管。
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_totp_reauth_one_time_code_binding(ctx: &mut TestContext) {

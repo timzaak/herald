@@ -27,7 +27,6 @@ use herald_core::domain::security_constants::{
     SIGNUP_CODE_REQUEST_IP_RATE_LIMIT, SIGNUP_IP_RATE_LIMIT,
 };
 use herald_core::domain::user::ports::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::third::email::{EmailService, WelcomeEmailContext};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -240,7 +239,8 @@ pub async fn signup(
         .map_err(|_| ApiError::internal("New realm admin-web-console client missing"))?;
 
     // 6. Issue a first-party admin-console session bound to the NEW realm.
-    let tokens = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let tokens = state
+        .browser_token_service
         .create_first_party_token_family(&admin_user, &console, user_agent, Some(ip.clone()))
         .await
         .map_err(|e| {

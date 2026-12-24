@@ -1,6 +1,3 @@
-// =============================================================================
-// Passkey Flow Test Helpers
-// =============================================================================
 //
 // Shared orchestration for the WebAuthn registration ceremony, the realm
 // passkey configuration, and the per-user rate-limit key. Used by both the
@@ -21,7 +18,6 @@ use axum::{
     body::Body,
     http::{Request, StatusCode, header},
 };
-use redis::AsyncCommands;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -55,9 +51,9 @@ pub async fn setup_realm_passkey_config(ctx: &SchemaTestContext, realm_id: &str,
 /// Delete the per-user passkey rate-limit counter so a test ceremony is not
 /// judged as a retry storm.
 pub async fn clear_passkey_user_rate_limit(ctx: &SchemaTestContext, user_id: &str) {
-    let mut conn = ctx._app_state.redis_manager.get().await.unwrap();
-    let _: () = conn
-        .del(format!("rl:passkey:user:{user_id}"))
+    ctx._app_state
+        .cache
+        .del(&format!("rl:passkey:user:{user_id}"))
         .await
         .expect("passkey user rate limit key should clear");
 }

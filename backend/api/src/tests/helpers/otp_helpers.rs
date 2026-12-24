@@ -23,7 +23,6 @@ use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 use herald_api_base::application::http::auth::util::{
     email_code_debug_key, hash_otp_code, otp_debug_key,
 };
-use redis::AsyncCommands;
 use sha2::{Digest, Sha256};
 
 /// Reproduce `normalize_email` (trim + ASCII lowercase) so the injected key
@@ -98,25 +97,17 @@ pub async fn inject_otp_code(
     let key = otp_redis_key(realm_id, email);
     let attempts_key = otp_attempts_redis_key(realm_id, email);
 
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    let _: () = conn
-        .set_ex(&key, stored_json, ttl_secs)
+    let conn = &ctx._app_state.cache;
+    conn.set_ex(&key, stored_json.into_bytes(), ttl_secs)
         .await
         .expect("failed to inject OTP code into Redis");
     if attempts > 0 {
-        let _: () = conn
-            .set_ex(&attempts_key, attempts, ttl_secs)
+        conn.set_ex(&attempts_key, attempts.to_string().into_bytes(), ttl_secs)
             .await
             .expect("failed to seed OTP attempt counter");
     } else {
         // Fresh code → fresh counter (production send deletes leftovers).
-        let _: () = conn
-            .del(&attempts_key)
+        conn.del(&attempts_key)
             .await
             .expect("failed to reset OTP attempt counter");
     }
@@ -127,13 +118,11 @@ pub async fn inject_otp_code(
 /// the counter).
 pub async fn read_otp_attempts(ctx: &TestContext, realm_id: &str, email: &str) -> Option<i64> {
     let key = otp_attempts_redis_key(realm_id, email);
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
+    let conn = &ctx._app_state.cache;
+    conn.get(&key)
         .await
-        .expect("failed to get Redis connection");
-    conn.get(&key).await.expect("failed to read OTP counter")
+        .expect("failed to read OTP counter")
+        .and_then(|v| v.parse().ok())
 }
 
 /// Read back the stored OTP code JSON for an email (or `None` if no code is
@@ -143,25 +132,15 @@ pub async fn read_otp_attempts(ctx: &TestContext, realm_id: &str, email: &str) -
 /// key, not on the counter.
 pub async fn read_otp_code(ctx: &TestContext, realm_id: &str, email: &str) -> Option<String> {
     let key = otp_redis_key(realm_id, email);
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
+    let conn = &ctx._app_state.cache;
     conn.get(&key).await.expect("failed to read OTP code key")
 }
 
 /// Delete the stored OTP key for an email (test cleanup / explicit invalidation).
 pub async fn delete_otp_code(ctx: &TestContext, realm_id: &str, email: &str) {
     let key = otp_redis_key(realm_id, email);
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    let _: () = conn.del(&key).await.expect("failed to delete OTP key");
+    let conn = &ctx._app_state.cache;
+    conn.del(&key).await.expect("failed to delete OTP key");
 }
 
 // Email verification-code helpers (`email_verification_code` table flows:
@@ -181,11 +160,7 @@ pub async fn read_email_code_debug_echo(
     email: &str,
 ) -> Option<String> {
     let key = otp_debug_key(&email_code_debug_key(realm_id, code_type, email));
-    let mut conn = app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
+    let conn = &app_state.cache;
     conn.get(&key)
         .await
         .expect("failed to read email code debug echo")
@@ -266,13 +241,8 @@ pub async fn read_sms_admin_rebind_code(
     realm_id: &str,
     user_id: uuid::Uuid,
 ) -> Option<String> {
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    conn.get(otp_debug_key(&sms_admin_rebind_key(realm_id, user_id)))
+    let conn = &ctx._app_state.cache;
+    conn.get(&otp_debug_key(&sms_admin_rebind_key(realm_id, user_id)))
         .await
         .expect("failed to read admin rebind debug code")
 }
@@ -344,24 +314,16 @@ async fn inject_sms_code_at_key(
         expires_at_ms: now_epoch_ms() + ttl_secs * 1000,
     };
     let stored_json = serde_json::to_string(&stored).expect("failed to serialize SmsStoredOtp");
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    let _: () = conn
-        .set_ex(key, stored_json, ttl_secs)
+    let conn = &ctx._app_state.cache;
+    conn.set_ex(key, stored_json.into_bytes(), ttl_secs)
         .await
         .expect("failed to inject SMS OTP code");
     if attempts > 0 {
-        let _: () = conn
-            .set_ex(attempts_key, attempts, ttl_secs)
+        conn.set_ex(attempts_key, attempts.to_string().into_bytes(), ttl_secs)
             .await
             .expect("failed to seed SMS attempt counter");
     } else {
-        let _: () = conn
-            .del(attempts_key)
+        conn.del(attempts_key)
             .await
             .expect("failed to reset SMS attempt counter");
     }
@@ -369,27 +331,18 @@ async fn inject_sms_code_at_key(
 
 /// `None` = no code stored — the key for "no code was issued" absence proofs.
 pub async fn read_sms_otp_code(ctx: &TestContext, realm_id: &str, e164: &str) -> Option<String> {
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    conn.get(sms_otp_redis_key(realm_id, e164))
+    let conn = &ctx._app_state.cache;
+    conn.get(&sms_otp_redis_key(realm_id, e164))
         .await
         .expect("failed to read SMS code key")
 }
 
 pub async fn read_sms_otp_attempts(ctx: &TestContext, realm_id: &str, e164: &str) -> Option<i64> {
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    conn.get(sms_otp_attempts_key(realm_id, e164))
+    let conn = &ctx._app_state.cache;
+    conn.get(&sms_otp_attempts_key(realm_id, e164))
         .await
         .expect("failed to read SMS attempt counter")
+        .and_then(|v| v.parse().ok())
 }
 
 pub async fn read_sms_admin_rebind(
@@ -397,13 +350,8 @@ pub async fn read_sms_admin_rebind(
     realm_id: &str,
     user_id: uuid::Uuid,
 ) -> Option<String> {
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection");
-    conn.get(sms_admin_rebind_key(realm_id, user_id))
+    let conn = &ctx._app_state.cache;
+    conn.get(&sms_admin_rebind_key(realm_id, user_id))
         .await
         .expect("failed to read admin rebind pending record")
 }

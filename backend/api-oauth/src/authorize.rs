@@ -509,26 +509,21 @@ pub async fn oauth_authorize(
         .insert("iss".to_string(), serde_json::Value::from(issuer.as_str()));
     let state_value = state_value.to_string();
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
     // SET NX: a state token must not overwrite an existing pending
     // transaction — otherwise anyone who learns a victim's state value could
     // re-seed it with their own client_id/redirect_uri/PKCE before the login
     // completes (state fixation). A reused pending state is rejected; clients
     // generate a fresh random state per flow.
-    let seeded: Option<String> = redis::cmd("SET")
-        .arg(&state_key)
-        .arg(&state_value)
-        .arg("NX")
-        .arg("EX")
-        .arg(OAUTH_STATE_TTL_SECONDS)
-        .query_async(&mut conn)
+    let seeded = state
+        .cache
+        .set_if_absent(
+            &state_key,
+            state_value.as_bytes().to_vec(),
+            OAUTH_STATE_TTL_SECONDS,
+        )
         .await
         .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-    if seeded.is_none() {
+    if !seeded {
         tracing::warn!(
             realm_id = %realm_id,
             client_id = %params.client_id,

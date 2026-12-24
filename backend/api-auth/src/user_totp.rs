@@ -9,7 +9,6 @@
 
 use axum::extract::{Extension, Json, State};
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -166,14 +165,9 @@ pub async fn handle_enable_totp(
         "totp_config_id": totp_config.id.to_string(),
     });
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
-    let _: () = conn
-        .set_ex(&temp_key, temp_data.to_string(), 300) // 5 minutes
+    state
+        .cache
+        .set_ex(&temp_key, temp_data.to_string().into_bytes(), 300) // 5 minutes
         .await
         .map_err(|e| {
             tracing::error!("Failed to store temp token: {}", e);
@@ -242,13 +236,8 @@ pub async fn handle_verify_totp_setup(
 
     // 1. Retrieve and validate temp token
     let temp_key = format!("totp:setup:temp:{}", req.temp_token);
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
 
-    let temp_data_json: Option<String> = conn.get(&temp_key).await.map_err(|e| {
+    let temp_data_json: Option<String> = state.cache.get(&temp_key).await.map_err(|e| {
         tracing::error!("Failed to get temp token: {}", e);
         ApiError::internal("Failed to get temp token".to_string())
     })?;
@@ -290,7 +279,7 @@ pub async fn handle_verify_totp_setup(
     let mode = temp_data["mode"].as_str().unwrap_or("enable");
     let staged_key = format!("totp:regen:staged:{}", req.temp_token);
     let staged: Option<(String, Vec<String>)> = if mode == "regenerate" {
-        let staged_json: Option<String> = conn.get(&staged_key).await.map_err(|e| {
+        let staged_json: Option<String> = state.cache.get(&staged_key).await.map_err(|e| {
             tracing::error!("Failed to get staged TOTP regeneration data: {}", e);
             ApiError::internal("Failed to get staged TOTP regeneration data".to_string())
         })?;
@@ -327,18 +316,19 @@ pub async fn handle_verify_totp_setup(
         // exhaustion both keys are deleted so a fresh enrollment must restart.
         const TOTP_SETUP_MAX_ATTEMPTS: i64 = 5;
         let attempts_key = format!("totp:setup:attempts:{}", req.temp_token);
-        let attempts: i64 = conn.incr(&attempts_key, 1).await.map_err(|e| {
+        let attempts: i64 = state.cache.incr(&attempts_key, 1).await.map_err(|e| {
             tracing::error!("Failed to increment TOTP setup attempt counter: {}", e);
             ApiError::internal("Failed to update attempt counter".to_string())
         })?;
         if attempts == 1 {
-            let remaining_ttl: i64 = conn.ttl(&temp_key).await.map_err(|e| {
+            let remaining_ttl: i64 = state.cache.ttl(&temp_key).await.map_err(|e| {
                 tracing::error!("Failed to read TOTP setup token TTL: {}", e);
                 ApiError::internal("Failed to read TTL".to_string())
             })?;
             if remaining_ttl > 0 {
-                let _: () = conn
-                    .expire(&attempts_key, remaining_ttl)
+                state
+                    .cache
+                    .expire(&attempts_key, remaining_ttl as u64)
                     .await
                     .map_err(|e| {
                         tracing::error!("Failed to set attempt counter TTL: {}", e);
@@ -347,11 +337,11 @@ pub async fn handle_verify_totp_setup(
             }
         }
         if attempts >= TOTP_SETUP_MAX_ATTEMPTS {
-            let _: () = conn.del(&temp_key).await.map_err(|e| {
+            state.cache.del(&temp_key).await.map_err(|e| {
                 tracing::error!("Failed to delete exhausted TOTP setup token: {}", e);
                 ApiError::internal("Failed to delete temp token".to_string())
             })?;
-            let _: () = conn.del(&attempts_key).await.map_err(|e| {
+            state.cache.del(&attempts_key).await.map_err(|e| {
                 tracing::error!("Failed to delete exhausted attempt counter: {}", e);
                 ApiError::internal("Failed to delete attempt counter".to_string())
             })?;
@@ -373,7 +363,7 @@ pub async fn handle_verify_totp_setup(
             .map(|hash| UserTotpBackupCode::new(totp_config.id, hash.clone()))
             .collect();
         totp_repo.create_backup_codes(backup_code_entities).await?;
-        let _: () = conn.del(&staged_key).await.map_err(|e| {
+        state.cache.del(&staged_key).await.map_err(|e| {
             tracing::error!("Failed to delete staged TOTP regeneration data: {}", e);
             ApiError::internal("Failed to delete staged TOTP regeneration data".to_string())
         })?;
@@ -383,12 +373,13 @@ pub async fn handle_verify_totp_setup(
     }
 
     // 6. Delete temp token + attempt counter
-    let _: () = conn.del(&temp_key).await.map_err(|e| {
+    state.cache.del(&temp_key).await.map_err(|e| {
         tracing::error!("Failed to delete temp token: {}", e);
         ApiError::internal("Failed to delete temp token".to_string())
     })?;
-    let _: () = conn
-        .del(format!("totp:setup:attempts:{}", req.temp_token))
+    state
+        .cache
+        .del(&format!("totp:setup:attempts:{}", req.temp_token))
         .await
         .map_err(|e| {
             tracing::error!("Failed to delete TOTP setup attempt counter: {}", e);
@@ -585,21 +576,17 @@ pub async fn handle_regenerate_totp(
         "backup_codes_hashes": backup_codes_hashes,
     });
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
-    let _: () = conn
-        .set_ex(&temp_key, temp_data.to_string(), 300) // 5 minutes
+    state
+        .cache
+        .set_ex(&temp_key, temp_data.to_string().into_bytes(), 300) // 5 minutes
         .await
         .map_err(|e| {
             tracing::error!("Failed to store temp token: {}", e);
             ApiError::internal("Internal server error".to_string())
         })?;
-    let _: () = conn
-        .set_ex(&staged_key, staged_data.to_string(), 300) // 5 minutes
+    state
+        .cache
+        .set_ex(&staged_key, staged_data.to_string().into_bytes(), 300) // 5 minutes
         .await
         .map_err(|e| {
             tracing::error!("Failed to store TOTP regeneration staging data: {}", e);

@@ -5,7 +5,6 @@ use axum::{
     response::IntoResponse,
 };
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
@@ -33,7 +32,6 @@ use herald_core::domain::security_constants::{
 };
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_totp::UserTotpRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
 use herald_core::third::sms::SmsService;
 
@@ -253,21 +251,16 @@ pub async fn sms_otp_send(
 
     let code = herald_core::third::sms::generate_sms_code();
     {
-        let mut conn = state
-            .redis_manager
-            .get()
-            .await
-            .map_err(|_| ApiError::internal("Redis connection error"))?;
         let key = login_otp_key(&realm_id, &e164);
         store_sms_otp_code(
-            &mut conn,
+            &state.cache,
             &key,
             &login_attempts_key(&realm_id, &e164),
             &code,
         )
         .await?;
         store_otp_debug_echo(
-            &mut conn,
+            &state.cache,
             &key,
             &code,
             SMS_OTP_CODE_TTL_SECONDS,
@@ -354,15 +347,16 @@ pub async fn sms_otp_verify(
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
     let key = login_otp_key(&realm_id, &e164);
     let attempts_key = login_attempts_key(&realm_id, &e164);
-    if let Err(failure) =
-        claim_sms_otp_code::<StoredOtp>(&mut conn, &key, &attempts_key, &payload.code).await?
+    if let Err(failure) = claim_sms_otp_code::<StoredOtp>(
+        &state.cache,
+        &key,
+        &attempts_key,
+        &payload.code,
+        &state.app_env,
+    )
+    .await?
     {
         record_login_failure(
             &state,
@@ -441,8 +435,9 @@ pub async fn sms_otp_verify(
             "client_ip": ip.clone(),
             "flow": "custom_user_ui",
         });
-        let _: () = conn
-            .set_ex(temp_key, temp_session_data.to_string(), 300) // 5 minutes
+        state
+            .cache
+            .set_ex(&temp_key, temp_session_data.to_string().into_bytes(), 300) // 5 minutes
             .await
             .map_err(|_| ApiError::internal("Internal server error"))?;
 
@@ -516,7 +511,8 @@ pub async fn sms_otp_verify(
         return Ok(Json(body).into_response());
     }
 
-    let tokens = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let tokens = state
+        .browser_token_service
         .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
         .await?;
 

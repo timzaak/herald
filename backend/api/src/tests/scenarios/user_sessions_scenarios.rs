@@ -23,7 +23,6 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::legal::entities::AgreementType;
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use serde_json::json;
 use test_context::test_context;
 use tower::ServiceExt;
@@ -175,7 +174,9 @@ async fn create_extra_session(
         .get_client_app_by_client_id(&ctx._realm_id, &ctx._client_id)
         .await
         .expect("Failed to load test client app");
-    RedisBrowserTokenService::new(ctx.app_state.redis_manager.clone())
+    ctx.app_state
+        .browser_token_service
+        .clone()
         .create_first_party_token_family(&user, &client_app, user_agent, client_ip)
         .await
         .expect("Failed to create extra token family")
@@ -1024,7 +1025,7 @@ async fn test_update_user_keep_forbidden_retries_revoke(ctx: &mut TestContext) {
     // (defense in depth), so "session alive" must be observed at the token
     // family level: the access token stays resolvable in Redis until the
     // family is revoked.
-    let browser_tokens = RedisBrowserTokenService::new(ctx.app_state.redis_manager.clone());
+    let browser_tokens = ctx.app_state.browser_token_service.clone();
     assert!(
         browser_tokens
             .lookup_access_token(&token)

@@ -244,7 +244,7 @@ pub async fn ensure_mcp_client_still_enabled(
 /// false the state stays pending (consent probe); when true the GETDEL makes
 /// the load one-shot (completion).
 pub async fn load_and_match_state(
-    conn: &mut redis::aio::ConnectionManager,
+    cache: &herald_core::infrastructure::cache::CacheBackend,
     oauth_client_id: &str,
     redirect_uri: &str,
     state_param: &str,
@@ -254,15 +254,16 @@ pub async fn load_and_match_state(
     use herald_api_base::application::http::server::api_entities::ApiError;
 
     let state_key = format!("oauth:state:{}", state_param);
-    let state_json: Option<String> = if consume {
-        redis::cmd("GETDEL").arg(&state_key).query_async(conn).await
+    let state_raw: Option<Vec<u8>> = if consume {
+        cache.get_del(&state_key).await
     } else {
-        redis::cmd("GET").arg(&state_key).query_async(conn).await
+        cache.get_bytes(&state_key).await
     }
     .map_err(|e| {
-        tracing::error!(error = %e, "Redis state lookup failed for OAuth state");
+        tracing::error!(error = %e, "State lookup failed for OAuth state");
         ApiError::internal("Internal server error".to_string())
     })?;
+    let state_json: Option<String> = state_raw.and_then(|bytes| String::from_utf8(bytes).ok());
 
     let state_json = state_json.ok_or_else(|| {
         ApiError::bad_request(

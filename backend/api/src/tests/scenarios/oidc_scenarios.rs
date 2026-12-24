@@ -1,6 +1,3 @@
-// =============================================================================
-// OIDC Scenario Tests
-// =============================================================================
 //
 // Scenario tests for the OpenID Connect identity layer stacked on the existing
 // OAuth 2.1 Authorization Code + PKCE flow: discovery, JWKS, RS256 id_token,
@@ -18,7 +15,6 @@
 // - US-TP-015: SPA SSO initiation (discovery-driven client setup)
 // - US-TP-016: Third-party backend token exchange (id_token in the response)
 //
-// =============================================================================
 
 use crate::tests::helpers::auth_helpers::{
     create_admin_session_with_user, generate_totp_code, grant_realm_admin_role,
@@ -307,10 +303,6 @@ fn rotate_request(ask_key: Option<&str>) -> Request<Body> {
     builder.body(Body::empty()).unwrap()
 }
 
-// =============================================================================
-// Test 1: Discovery serves standard configuration
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-015 (SPA SSO initiation)
 // Covers: A standard OIDC client configures itself from the issuer URL alone —
 // discovery must advertise the real endpoints, RS256, and PKCE S256, and must
@@ -429,10 +421,6 @@ async fn test_scenario_oidc_discovery_returns_standard_configuration(ctx: &mut S
     );
 }
 
-// =============================================================================
-// Test 2: Unknown realm → 404 on discovery and JWKS
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-006 (exception handling)
 // Covers: A realm with no row must not yield partial configuration — discovery
 // and JWKS answer 404 without leaking whether anything else exists.
@@ -465,10 +453,6 @@ async fn test_scenario_oidc_discovery_unknown_realm_returns_404(ctx: &mut Schema
         "JWKS for a missing realm must return 404"
     );
 }
-
-// =============================================================================
-// Test 3: Full OIDC flow issues a locally verifiable id_token
-// =============================================================================
 
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-001 (Authorization Code + PKCE), US-TP-016 (Token exchange)
 // Covers: The acceptance bar for the OIDC layer — a client that knows only the
@@ -553,10 +537,6 @@ async fn test_scenario_oidc_full_flow_issues_verifiable_id_token(ctx: &mut Schem
     );
 }
 
-// =============================================================================
-// Test 4: Zero regression — no id_token key without the openid scope
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-016 (Token exchange)
 // Covers: The layer's hard compatibility guarantee — a flow without the
 // `openid` scope must return exactly the pre-OIDC token response: no id_token
@@ -624,10 +604,6 @@ async fn test_scenario_oidc_token_response_unchanged_without_openid_scope(
     assert_eq!(token_json["token_type"].as_str(), Some("Bearer"));
     assert!(token_json["expires_in"].as_i64().unwrap() > 0);
 }
-
-// =============================================================================
-// Test 5: User disabled after code issuance → 400, no tokens
-// =============================================================================
 
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-006 (exception handling)
 // Covers: The authorization code outlives the login by its TTL — a user
@@ -705,15 +681,9 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
     // The rejection must also run BEFORE the browser token family is written:
     // the login side issued only a downstream authorization code for this
     // user, so a rejected exchange must not strand an orphan family in Redis.
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("redis connection for orphan-family check");
-    let families: Vec<String> = redis::cmd("SMEMBERS")
-        .arg(format!("bt:user_fams:{user_id}"))
-        .query_async(&mut conn)
+    let conn = &ctx._app_state.cache;
+    let families: Vec<String> = conn
+        .smembers(&format!("bt:user_fams:{user_id}"))
         .await
         .expect("SMEMBERS on the user family index must succeed");
     assert!(
@@ -721,10 +691,6 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
         "a rejected exchange must not leave a browser token family behind; got {families:?}"
     );
 }
-
-// =============================================================================
-// Test 6: OIDC parameters do not bypass the redirect whitelist
-// =============================================================================
 
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-001 (redirect whitelist)
 // Covers: scope/nonce are new authorize inputs — they must not open a path
@@ -780,10 +746,6 @@ async fn test_scenario_oidc_non_whitelisted_redirect_rejected(ctx: &mut SchemaTe
         "Error should mention whitelist/redirect URI, got: {error_msg}"
     );
 }
-
-// =============================================================================
-// Test 7: userinfo returns the same claims as the id_token
-// =============================================================================
 
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-004 (Get user information)
 // Covers: userinfo and the id_token must be same-source same-values — a client
@@ -886,10 +848,6 @@ async fn test_scenario_oidc_userinfo_returns_claims_matching_id_token(ctx: &mut 
     assert_eq!(userinfo_post["sub"].as_str(), userinfo["sub"].as_str());
 }
 
-// =============================================================================
-// Test 8: userinfo rejects invalid tokens
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-006 (exception handling)
 // Covers: userinfo must reject missing and invalid bearer tokens with 401 and
 // never leak profile fields alongside the rejection.
@@ -923,10 +881,6 @@ async fn test_scenario_oidc_userinfo_rejects_invalid_token(ctx: &mut SchemaTestC
         "no profile fields may accompany a rejection; got {body}"
     );
 }
-
-// =============================================================================
-// Test 9: Unverified email is reported honestly
-// =============================================================================
 
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-004 (Get user information)
 // Covers: A user whose email has not been verified yet may still log in through
@@ -1113,10 +1067,6 @@ async fn test_scenario_oidc_unverified_email_reported_honestly(ctx: &mut SchemaT
     );
 }
 
-// =============================================================================
-// Test 10: Signing-key rotation is transparent to clients
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-016 (Token exchange)
 // Covers: Rotation must never invalidate a logged-in client — the old key
 // stays published through its overlap window, tokens issued before the
@@ -1260,10 +1210,6 @@ async fn test_scenario_oidc_rotation_transparent_to_clients(ctx: &mut SchemaTest
     );
 }
 
-// =============================================================================
-// Test 11: Rotation requires the ask key
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-006 (exception handling)
 // Covers: The rotation endpoint is an operations surface guarded by a shared
 // secret — missing or wrong keys get 401 whether or not a key is configured.
@@ -1317,10 +1263,6 @@ async fn test_scenario_oidc_rotation_requires_ask_key(ctx: &mut SchemaTestContex
         "rotation with a wrong ask key must return 401"
     );
 }
-
-// =============================================================================
-// Test 12: Consent gate blocks the id_token until consent is recorded
-// =============================================================================
 
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-001 (Authorization Code + PKCE)
 // Covers: The login consent gate applies unchanged to OIDC logins — with
@@ -1459,10 +1401,6 @@ async fn test_scenario_oidc_consent_gate_blocks_id_token_until_consent_recorded(
     );
 }
 
-// =============================================================================
-// Test 13: TOTP login path propagates scope and nonce
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-001 (Authorization Code + PKCE)
 // Covers: The TOTP second-factor issuance point must propagate the OIDC
 // scope/nonce exactly like the password path — an MFA user's id_token carries
@@ -1589,10 +1527,6 @@ async fn test_scenario_oidc_totp_flow_propagates_scope_and_nonce(ctx: &mut Schem
     );
 }
 
-// =============================================================================
-// Test 14: RFC 6749 form-encoded token exchange
-// =============================================================================
-
 // User Story: docs/user-stories/auth/third-party-app.md - US-TP-015/US-TP-016
 // Covers: the discovery document points standard OIDC clients (Grafana-style)
 // at /token, and those clients POST application/x-www-form-urlencoded per
@@ -1676,10 +1610,6 @@ async fn test_scenario_oidc_token_exchange_accepts_form_encoded_body(ctx: &mut S
         "form exchange carries the same OIDC semantics; got {token_json}"
     );
 }
-
-// =============================================================================
-// Test 15: userinfo requires an openid-consented credential
-// =============================================================================
 
 // Covers: OIDC Core §5.3.1 — identity claims are served only for tokens whose
 // flow requested the `openid` scope. Without the gate any valid browser token

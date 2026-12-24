@@ -23,7 +23,6 @@ use herald_core::domain::authentication::{BrowserTokenService, BrowserTokenSet};
 use herald_core::domain::client::{entities::ClientApp, ports::ClientService};
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::user::{User, UserRepository};
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 /// Provider callback parameters. A successful authorization carries `code` +
 /// `state`; a denial (or provider error) carries `error` (+ optional
@@ -359,7 +358,7 @@ pub async fn issue_callback_token_response(
         )
         .await;
     }
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let tokens = token_service
         .create_first_party_token_family(&user, &client_app, user_agent.clone(), client_ip.clone())
         .await

@@ -17,7 +17,6 @@ use herald_core::domain::audit::{
 use herald_core::domain::authentication::{BrowserTokenService, Identity};
 use herald_core::domain::user::AdminUserService;
 use herald_core::domain::user::admin_errors::UserAdminError;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use uuid::Uuid;
 
 /// Helper: confirm the target user exists in this realm via the admin user
@@ -119,7 +118,9 @@ pub async fn list_user_sessions(
 
     require_target_user(&state, identity, &realm_id, user_id).await?;
 
-    let summaries = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let summaries = state
+        .browser_token_service
+        .clone()
         .list_user_sessions(&user_id.to_string())
         .await
         .map_err(|e| {
@@ -196,7 +197,7 @@ pub async fn revoke_user_session(
     //       past its absolute expiry.
     // Case (A) must return 404 to avoid leaking cross-realm data; case (B) is
     // the concurrent idempotent no-op and must return 204.
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let lifecycle = token_service
         .get_family_lifecycle(family_id)
         .await
@@ -332,7 +333,7 @@ pub async fn revoke_all_user_sessions(
     // revocation/expiry between this read and the bulk revoke may cause the
     // effective revoked count to differ; per design we treat already-revoked
     // families as no-ops and report the snapshot count.
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let summaries = token_service
         .list_user_sessions(&user_id.to_string())
         .await

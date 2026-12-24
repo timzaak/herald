@@ -1,17 +1,14 @@
-// =============================================================================
-// Auth Schema Test Context - 需要认证的测试上下文
-// =============================================================================
 //
 // 适用于需要登录、会话、基础 auth 流程的测试
 // 需要 admin realm / admin user
 // 但不需要完整 billing / points / purchase 服务
 //
-// =============================================================================
 
 use herald_core::admin::init_admin_realm_rbac;
 use herald_core::admin::user::init_admin_user;
 use herald_core::application::{ApplicationServiceBuilder, WebhookService};
 use herald_core::infrastructure::authorization::{RedisCache, RedisPermissionChecker};
+use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
 use herald_core::infrastructure::webhook::WebhookEventRepository;
@@ -110,8 +107,7 @@ impl AsyncTestContext for AuthSchemaTestContext {
         );
 
         // 6. 创建 RedisPermissionChecker
-        let redis_cache =
-            RedisCache::new((*redis_manager).clone()).expect("Failed to create Redis cache");
+        let redis_cache = RedisCache::new(CacheBackend::redis((*redis_manager).clone()));
         let permission_checker = Arc::new(RedisPermissionChecker::new(
             Arc::new(sea_conn.clone()),
             Arc::new(tokio::sync::RwLock::new(redis_cache)),
@@ -120,7 +116,6 @@ impl AsyncTestContext for AuthSchemaTestContext {
         // 7. 构建 ApplicationService（必须在 init_admin_realm_rbac 之前）
         let application_service = ApplicationServiceBuilder::new()
             .with_database(Arc::new(sea_conn.clone()))
-            .with_redis((*redis_manager).clone())
             .with_permission_checker(permission_checker.clone())
             .build()
             .expect("Failed to build ApplicationService");

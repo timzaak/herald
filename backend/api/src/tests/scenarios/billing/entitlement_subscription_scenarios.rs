@@ -22,7 +22,7 @@ mod tests {
     use herald_core::domain::authentication::BrowserTokenService;
     use herald_core::domain::client::ports::ClientService;
     use herald_core::domain::user::UserRepository;
-    use herald_core::infrastructure::authentication::RedisBrowserTokenService;
+
     use serde_json::json;
     use test_context::test_context;
     use tower::ServiceExt;
@@ -333,7 +333,8 @@ mod tests {
             .get_client_app_by_client_id(&ctx._realm_id, &ctx._client_id)
             .await
             .expect("Failed to load test client app");
-        RedisBrowserTokenService::new(ctx.app_state.redis_manager.clone())
+        ctx.app_state
+            .browser_token_service
             .create_first_party_token_family(&user, &client_app, None, None)
             .await
             .expect("Failed to create user browser token family")

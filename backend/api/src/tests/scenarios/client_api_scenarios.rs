@@ -793,13 +793,13 @@ async fn scenario_admin_permission_check_rejects_drifted_client_app_token(
         .unwrap();
 
     use herald_core::domain::authentication::BrowserTokenService;
-    let drifted_token = herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
-        ctx._app_state.redis_manager.clone(),
-    )
-    .create_token_family(&user, &custom_app, None, None)
-    .await
-    .unwrap()
-    .access_token;
+    let drifted_token = ctx
+        ._app_state
+        .browser_token_service
+        .create_token_family(&user, &custom_app, None, None)
+        .await
+        .unwrap()
+        .access_token;
 
     let probe = |token: &str| {
         let req = axum::http::Request::builder()

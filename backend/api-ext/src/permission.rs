@@ -10,7 +10,6 @@ use herald_core::domain::authentication::{BrowserTokenService, Identity};
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -152,7 +151,8 @@ pub async fn check_permission(
         "Permission check requested"
     );
 
-    let token_data = match RedisBrowserTokenService::new(state.redis_manager.clone())
+    let token_data = match state
+        .browser_token_service
         .lookup_access_token(&req.access_token)
         .await
     {

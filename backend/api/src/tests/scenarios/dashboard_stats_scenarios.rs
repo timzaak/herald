@@ -1,6 +1,3 @@
-// =============================================================================
-// Dashboard Stats API - BDD Scenario Tests
-// =============================================================================
 //
 // User Stories covered:
 // - US-RA-010: Dashboard user metrics (totalUsers, newUsers, activeUsers)
@@ -12,7 +9,6 @@
 // Routes:
 //   GET /api/dashboard/stats
 //
-// =============================================================================
 
 use crate::tests::helpers::*;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
@@ -24,13 +20,8 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::{
     authentication::BrowserTokenService, client::ports::ClientService, user::UserRepository,
 };
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use test_context::test_context;
 use tower::ServiceExt;
-
-// =============================================================================
-// Helpers
-// =============================================================================
 
 async fn create_first_party_token_for_user(ctx: &TestContext, user_id: &str) -> String {
     let user = ctx
@@ -46,7 +37,8 @@ async fn create_first_party_token_for_user(ctx: &TestContext, user_id: &str) -> 
         .get_client_app_by_client_id(&user.realm_id, &ctx._client_id)
         .await
         .expect("Failed to load FirstParty test client app");
-    RedisBrowserTokenService::new(ctx.app_state.redis_manager.clone())
+    ctx.app_state
+        .browser_token_service
         .create_first_party_token_family(&user, &client_app, None, None)
         .await
         .expect("Failed to create FirstParty token family")
@@ -107,10 +99,6 @@ async fn seed_realm(ctx: &TestContext, realm_id: &str, name: &str) {
         .await
         .expect("Failed to seed realm");
 }
-
-// =============================================================================
-// Scenario 1: Basic stats with seeded data (US-RA-010)
-// =============================================================================
 
 /// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-010
 /// Covers: totalUsers, newUsers (within 7 days), activeUsers (distinct actors with successful logins)
@@ -200,10 +188,6 @@ async fn test_scenario_dashboard_stats_basic_metrics_returned(ctx: &mut TestCont
         active_users,
     );
 }
-
-// =============================================================================
-// Scenario 2: Auth trend aggregation (US-RA-011)
-// =============================================================================
 
 /// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-011
 /// Covers: authTrend array with correct date grouping, success_count and failure_count per day
@@ -297,14 +281,10 @@ async fn test_scenario_dashboard_stats_auth_trend_aggregated(ctx: &mut TestConte
     );
 }
 
-// =============================================================================
-// Scenario 3: Empty realm returns zero values (US-RA-010, US-RA-011)
-// =============================================================================
-
 /// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-010, US-RA-011
-/// Covers: newly created realm with no data returns zeroed metrics and empty trend
+/// Covers: a brand-new realm with no data returns zeroed metrics and empty trend
 ///
-/// Given a newly created realm with no users and no audit events,
+/// Given a brand-new realm with no users and no audit events,
 /// When calling GET /api/dashboard/stats,
 /// Then response contains totalUsers=0, newUsers=0, activeUsers=0, authTrend=[].
 #[test_context(TestContext)]
@@ -443,10 +423,6 @@ async fn test_scenario_dashboard_stats_empty_realm_returns_zeros(ctx: &mut TestC
     }
 }
 
-// =============================================================================
-// Scenario 4: Realm isolation (US-RA-001)
-// =============================================================================
-
 /// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-001
 /// Covers: realm isolation -- stats for one realm must not leak data from another
 ///
@@ -458,7 +434,7 @@ async fn test_scenario_dashboard_stats_empty_realm_returns_zeros(ctx: &mut TestC
 async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut TestContext) {
     let app = ctx.create_unified_test_router();
 
-    // --- Setup Realm A (the default test realm) with data ---
+    // Setup Realm A (the default test realm) with data
     let (_realm_a_token, realm_a_user_id) =
         create_admin_session_with_user(ctx, "dashboard-realm-a@test.com", 1800).await;
     grant_realm_admin_role(ctx, &realm_a_user_id).await;
@@ -472,7 +448,7 @@ async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut Test
     // Seed audit events in Realm A
     seed_audit_event(ctx, realm_a_id, "auth.login", &realm_a_user_id, &now).await;
 
-    // --- Setup Realm B (with only admin user, no events) ---
+    // Setup Realm B (with only admin user, no events)
     let realm_b_id = format!("isolated-realm-{}", uuid::Uuid::now_v7());
     seed_realm(ctx, &realm_b_id, "Isolated Realm B").await;
 
@@ -591,10 +567,6 @@ async fn test_scenario_dashboard_stats_realm_isolation_no_leakage(ctx: &mut Test
         );
     }
 }
-
-// =============================================================================
-// Scenario 5: Permission enforcement (US-RA-001)
-// =============================================================================
 
 /// User Story: docs/user-stories/ (dashboard-redesign) - US-RA-001
 /// Covers: non-admin users cannot access dashboard stats

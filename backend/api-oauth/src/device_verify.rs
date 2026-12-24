@@ -8,7 +8,6 @@ use axum::{
     Extension, Json,
     extract::{Path, State},
 };
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -117,17 +116,11 @@ pub async fn device_verify(
     // Validate user_code format
     validate_user_code(&user_code)?;
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error"))?;
-
     // Lookup device_code from user_code index (immutable for the code's
     // lifetime, so reading it outside the function cannot race).
     let user_code_key = format!("deviceUserCode:{}", user_code);
-    let device_code: Option<String> = conn.get(&user_code_key).await.map_err(|e| {
-        tracing::error!(error = %e, "Redis GET failed: user code lookup");
+    let device_code: Option<String> = state.cache.get(&user_code_key).await.map_err(|e| {
+        tracing::error!(error = %e, "GET failed: user code lookup");
         ApiError::internal("Internal server error")
     })?;
 
@@ -146,23 +139,13 @@ pub async fn device_verify(
     // verified code gets already_used). One FCALL closes the GET -> decide
     // -> SET race between concurrent verifies of the same pending code.
     let device_key = format!("device:{}", device_code);
-    let result: String = redis::cmd("FCALL")
-        .arg("device_verify_transition")
-        .arg(1) // num_keys
-        .arg(&device_key)
-        .arg(&realm_id)
-        .arg(identity.user_id())
-        .query_async(&mut conn)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "Redis FCALL device_verify_transition failed");
-            ApiError::internal("Internal server error")
-        })?;
-
-    let parsed: serde_json::Value = serde_json::from_str(&result).map_err(|e| {
-        tracing::error!(error = %e, "Failed to parse Redis function result");
-        ApiError::internal("Internal server error")
-    })?;
+    let parsed = crate::device_functions::device_verify_transition(
+        &state.cache,
+        &device_key,
+        &realm_id,
+        &identity.user_id(),
+    )
+    .await?;
 
     let client_id = if parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         parsed

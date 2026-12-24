@@ -38,9 +38,7 @@ use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::client::{is_cimd_client_id, is_mcp_client};
 use herald_core::domain::security_constants::OAUTH_TOKEN_IP_RATE_LIMIT;
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::{
-    BROWSER_ACCESS_TOKEN_TTL_SECONDS, RedisBrowserTokenService,
-};
+use herald_core::infrastructure::authentication::BROWSER_ACCESS_TOKEN_TTL_SECONDS;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -336,21 +334,16 @@ async fn token_authorization_code(
     }
 
     // Atomically get-and-delete authorization code (one-time use)
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
     let key = format!("oauth:code:{}", code);
-    let code_json: Option<String> = redis::cmd("GETDEL")
-        .arg(&key)
-        .query_async(&mut conn)
+    let code_json: Option<String> = state
+        .cache
+        .get_del(&key)
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "Redis GETDEL failed for OAuth authorization code");
+            tracing::error!(error = %e, "GETDEL failed for OAuth authorization code");
             ApiError::internal("Internal server error".to_string())
-        })?;
+        })?
+        .and_then(|bytes| String::from_utf8(bytes).ok());
 
     let code_json = match code_json {
         Some(json) => json,
@@ -502,7 +495,7 @@ async fn token_authorization_code(
         ));
     }
 
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
 
     if let Some(resource) = stored_resource {
         let origin = crate::oidc_discovery::build_realm_oauth_origin(state, realm_id).await?;
@@ -897,7 +890,7 @@ async fn token_refresh(
         ));
     };
 
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let Some(current) = token_service
         .lookup_refresh_context(refresh_token)
         .await

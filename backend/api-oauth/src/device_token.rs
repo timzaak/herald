@@ -76,34 +76,11 @@ pub async fn device_token(
         }));
     }
 
-    // Execute Redis Function
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error"))?;
-
     let now = chrono::Utc::now().timestamp();
     let key = format!("device:{}", payload.device_code);
 
-    let result: String = redis::cmd("FCALL")
-        .arg("device_token_poll")
-        .arg(1) // num_keys
-        .arg(&key)
-        .arg(now)
-        .arg(&realm_id)
-        .query_async(&mut conn)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "Redis FCALL device_token_poll failed");
-            ApiError::internal("Internal server error")
-        })?;
-
-    // Parse result
-    let parsed: serde_json::Value = serde_json::from_str(&result).map_err(|e| {
-        tracing::error!(error = %e, "Failed to parse Redis function result");
-        ApiError::internal("Internal server error")
-    })?;
+    let parsed =
+        crate::device_functions::device_token_poll(&state.cache, &key, now, &realm_id).await?;
 
     let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
 
@@ -192,10 +169,7 @@ pub async fn device_token(
                 ApiError::bad_request("device code client is invalid")
             })?;
 
-        let token_service =
-            herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
-                state.redis_manager.clone(),
-            );
+        let token_service = &state.browser_token_service;
         let tokens = if client_app.is_first_party {
             token_service
                 .create_first_party_token_family(&user, &client_app, None, None)

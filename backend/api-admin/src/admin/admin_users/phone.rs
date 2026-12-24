@@ -104,10 +104,9 @@ pub(crate) async fn read_pending_rebind_phone(
     realm_id: &str,
     user_id: Uuid,
 ) -> Option<String> {
-    use redis::AsyncCommands;
-    let mut conn = state.redis_manager.get().await.ok()?;
-    let raw: Option<String> = conn
-        .get(pending_key(realm_id, user_id))
+    let raw: Option<String> = state
+        .cache
+        .get(&pending_key(realm_id, user_id))
         .await
         .ok()
         .flatten();
@@ -265,11 +264,6 @@ pub async fn admin_user_phone_rebind_send(
     // extra `newPhone` field.
     let code = herald_core::third::sms::generate_sms_code();
     {
-        let mut conn = state
-            .redis_manager
-            .get()
-            .await
-            .map_err(|_| ApiError::internal("Redis connection error"))?;
         let pending = AdminRebindPending {
             new_phone: e164.clone(),
             code: hash_otp_code(&code),
@@ -281,7 +275,7 @@ pub async fn admin_user_phone_rebind_send(
         };
         let key = pending_key(&realm_id, user_id);
         store_otp_record(
-            &mut conn,
+            &state.cache,
             &key,
             &pending_attempts_key(&realm_id, user_id),
             &pending,
@@ -289,7 +283,7 @@ pub async fn admin_user_phone_rebind_send(
         )
         .await?;
         store_otp_debug_echo(
-            &mut conn,
+            &state.cache,
             &key,
             &code,
             SMS_OTP_CODE_TTL_SECONDS,
@@ -354,19 +348,14 @@ pub async fn admin_user_phone_rebind_confirm(
     )
     .await?;
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
-
     // Failure wording is family-specific ("rebind"), so the variants map here
     // instead of via `sms_otp_failure_error`.
     let pending: AdminRebindPending = match claim_sms_otp_code(
-        &mut conn,
+        &state.cache,
         &pending_key(&realm_id, user_id),
         &pending_attempts_key(&realm_id, user_id),
         &payload.code,
+        &state.app_env,
     )
     .await?
     {
@@ -416,7 +405,7 @@ mod tests {
 
     #[test]
     fn pending_record_round_trips_camel_case_fields() {
-        // Pin the Redis wire names — a field rename would silently
+        // Pin the Redis wire names — changing a field name would silently
         // invalidate stored records.
         let pending = AdminRebindPending {
             new_phone: "+8613800138000".to_string(),

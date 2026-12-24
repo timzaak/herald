@@ -8,7 +8,6 @@ use herald_core::domain::legal::entities::AgreementType;
 use herald_core::domain::{
     authentication::BrowserTokenService, client::ports::ClientService, user::UserRepository,
 };
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use serde_json::json;
 use sqlx::Row;
 use test_context::test_context;
@@ -251,7 +250,9 @@ async fn create_extra_session(ctx: &TestContext, user_id: Uuid) -> String {
         .get_client_app_by_client_id(&ctx._realm_id, &ctx._client_id)
         .await
         .expect("Failed to load test client app");
-    RedisBrowserTokenService::new(ctx.app_state.redis_manager.clone())
+    ctx.app_state
+        .browser_token_service
+        .clone()
         .create_first_party_token_family(&user, &client_app, None, None)
         .await
         .expect("Failed to create extra token family")

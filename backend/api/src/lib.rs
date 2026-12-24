@@ -43,6 +43,7 @@ use application::http::oauth::device_functions::init_device_functions;
 use application::http::rate_limit::init_rate_limit_function;
 use application::http::server;
 use config::ApiConfig;
+use herald_api_base::config::CacheBackendKind;
 use herald_core::admin::rbac::init_admin_realm_rbac;
 use herald_core::admin::user::init_admin_user;
 use herald_core::application::WebhookService;
@@ -58,7 +59,8 @@ use herald_core::domain::webhook_outbound::WebhookOutboundService;
 use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
 use herald_core::infrastructure::audit::PostgresAuditEventRepository;
 use herald_core::infrastructure::authentication::{
-    RedisBrowserTokenService, init_authentication_functions,
+    BrowserTokenStore, MemoryBrowserTokenService, MemoryReauthStore, ReauthStore,
+    RedisBrowserTokenService, RedisReauthStore, init_authentication_functions,
 };
 use herald_core::infrastructure::authorization::{
     RedisCache, RedisPermissionChecker,
@@ -68,6 +70,7 @@ use herald_core::infrastructure::billing::{
     ConfiguredProviderProductApi, PostgresBillingRepository, PostgresCreditNoteRepository,
     PostgresInvoiceRepository,
 };
+use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::client_api_keys::{ApiKeyCache, ClientApiKeyRepository};
 use herald_core::infrastructure::legal::{
     PostgresLegalAgreementRepository, PostgresUserConsentRepository,
@@ -256,33 +259,43 @@ pub async fn build_app_state_with_migrations(
         test_db: 1,
     };
 
-    let redis_manager = RedisConnectionManager::new(redis_config)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to create Redis manager: {}", e))?;
-
-    // Health check
-    redis_manager
-        .health_check()
-        .await
-        .map_err(|e| anyhow::anyhow!("Redis health check failed: {}", e))?;
-
-    // Extract DB number from Redis URL for logging
-    let redis_db = config
-        .redis
-        .url
-        .split('/')
-        .next_back()
-        .and_then(|s| s.parse::<i32>().ok())
-        .unwrap_or(0);
-
-    info!(
-        "Connected to Redis with RedisConnectionManager (DB: {})",
-        redis_db
-    );
+    // Cache backend selection: Redis (default) or the in-process moka store
+    // (no Redis service required).
+    let (cache, redis_manager) = match config.cache.backend {
+        CacheBackendKind::Redis => {
+            let redis_manager = RedisConnectionManager::new(redis_config)
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to create Redis manager: {}", e))?;
+            // Health check
+            redis_manager
+                .health_check()
+                .await
+                .map_err(|e| anyhow::anyhow!("Redis health check failed: {}", e))?;
+            // Extract DB number from Redis URL for logging
+            let redis_db = config
+                .redis
+                .url
+                .split('/')
+                .next_back()
+                .and_then(|s| s.parse::<i32>().ok())
+                .unwrap_or(0);
+            info!(
+                "Connected to Redis with RedisConnectionManager (DB: {})",
+                redis_db
+            );
+            (
+                CacheBackend::redis(redis_manager.clone()),
+                Some(redis_manager),
+            )
+        }
+        CacheBackendKind::Memory => {
+            info!("Cache backend is memory: running without a Redis service");
+            (CacheBackend::memory(), None)
+        }
+    };
 
     // Initialize PermissionChecker with Redis cache
-    let redis_cache = RedisCache::new(redis_manager.clone())
-        .map_err(|e| anyhow::anyhow!("Failed to create Redis cache: {}", e))?;
+    let redis_cache = RedisCache::new(cache.clone());
     let permission_checker = Arc::new(RedisPermissionChecker::new(
         Arc::new(db.clone()),
         Arc::new(tokio::sync::RwLock::new(redis_cache)),
@@ -328,13 +341,20 @@ pub async fn build_app_state_with_migrations(
     let org_service = build_org_service(
         db.clone(),
         pg_pool.clone(),
-        redis_manager.clone(),
+        cache.clone(),
         audit_event_repository.clone(),
         user_repository.clone(),
     )?;
     info!("Organization service initialized");
 
-    let browser_token_service = Arc::new(RedisBrowserTokenService::new(redis_manager.clone()));
+    let browser_token_service = Arc::new(match &redis_manager {
+        Some(manager) => BrowserTokenStore::Redis(RedisBrowserTokenService::new(manager.clone())),
+        None => BrowserTokenStore::Memory(MemoryBrowserTokenService::new()),
+    });
+    let reauth_store = Arc::new(match &redis_manager {
+        Some(manager) => ReauthStore::Redis(RedisReauthStore::new(manager.clone())),
+        None => ReauthStore::Memory(MemoryReauthStore::new()),
+    });
     let user_totp_repository = Arc::new(PostgresUserTotpRepository::new(db.clone().into()));
     let self_delete_service = Arc::new(SelfDeleteService::new(
         user_repository.clone(),
@@ -523,7 +543,6 @@ pub async fn build_app_state_with_migrations(
     // Build application service once (no temp_state double-construction)
     let application_service = herald_core::application::ApplicationServiceBuilder::new()
         .with_database(Arc::new(db.clone()))
-        .with_redis(redis_manager.clone())
         .with_permission_checker(permission_checker.clone())
         .build()
         .map_err(|e| anyhow::anyhow!("Failed to build application service: {}", e))?;
@@ -562,12 +581,10 @@ pub async fn build_app_state_with_migrations(
 
     // Build final state once, then call init functions
     let startup_time = std::time::Instant::now();
-    let api_key_cache = ApiKeyCache::new(redis_manager.clone().into());
+    let api_key_cache = ApiKeyCache::new(cache.clone());
     let api_key_repo = Arc::new(ClientApiKeyRepository::new(db.clone().into()));
     let idempotency_service = Arc::new(points::IdempotencyService::new(Arc::new(
-        herald_core::infrastructure::points::RedisIdempotencyStore::new(
-            redis_manager.clone().into(),
-        ),
+        herald_core::infrastructure::points::RedisIdempotencyStore::new(cache.clone()),
     )));
     let webhook_event_repository = Arc::new(WebhookEventRepository::new(pg_pool.clone()));
     let webhook_service = Arc::new(WebhookService::new(webhook_event_repository));
@@ -584,7 +601,9 @@ pub async fn build_app_state_with_migrations(
         pool: pg_pool.clone(),
         db: Arc::new(db),
         http_client,
-        redis_manager: redis_manager.clone(),
+        cache: cache.clone(),
+        browser_token_service,
+        reauth_store,
         billing_repository,
         invoice_repository,
         credit_note_repository,
@@ -637,26 +656,29 @@ pub async fn build_app_state_with_migrations(
         user_attribute_service,
     });
 
-    // Initialize Redis Functions using the final state's redis_manager
+    // Initialize the Redis Function libraries (no-ops on the memory backend,
+    // which runs the in-process equivalents instead)
     init_rate_limit_function(&state)
         .await
         .map_err(|e| anyhow::anyhow!("Failed to initialize Redis Functions: {:?}", e))?;
-    info!("Redis Functions initialized");
+    info!("Rate-limit function init done (skipped in memory mode)");
 
     init_device_functions(&state).await.map_err(|e| {
         anyhow::anyhow!("Failed to initialize device-flow Redis Functions: {:?}", e)
     })?;
-    info!("Device-flow Redis Functions initialized");
+    info!("Device-flow function init done (skipped in memory mode)");
 
-    init_idempotency_function(&state.redis_manager)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to initialize idempotency Redis Function: {:?}", e))?;
-    info!("Idempotency Redis Function initialized");
+    if let Some(manager) = &redis_manager {
+        init_idempotency_function(manager).await.map_err(|e| {
+            anyhow::anyhow!("Failed to initialize idempotency Redis Function: {:?}", e)
+        })?;
+        info!("Idempotency Redis Function initialized");
 
-    init_authentication_functions(&state.redis_manager)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to initialize authentication Redis Functions: {e}"))?;
-    info!("Authentication Redis Functions initialized");
+        init_authentication_functions(manager).await.map_err(|e| {
+            anyhow::anyhow!("Failed to initialize authentication Redis Functions: {e}")
+        })?;
+        info!("Authentication Redis Functions initialized");
+    }
 
     // Bootstrap the platform OIDC signing key (idempotent; concurrent
     // instances are arbitrated by the partial unique index).

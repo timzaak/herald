@@ -8,7 +8,6 @@ use axum::{
     Extension, Json,
     extract::{Path, State},
 };
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -87,16 +86,10 @@ pub async fn device_confirm(
     // index write); normalize here too or a lowercase confirm silently 404s.
     let user_code = payload.user_code.to_uppercase();
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error"))?;
-
     // Lookup device_code from user_code index
     let user_code_key = format!("deviceUserCode:{}", user_code);
-    let device_code: Option<String> = conn.get(&user_code_key).await.map_err(|e| {
-        tracing::error!(error = %e, "Redis GET failed: user code lookup");
+    let device_code: Option<String> = state.cache.get(&user_code_key).await.map_err(|e| {
+        tracing::error!(error = %e, "GET failed: user code lookup");
         ApiError::internal("Internal server error")
     })?;
 
@@ -150,24 +143,14 @@ pub async fn device_confirm(
     // PRD: transitions are irreversible) — the losing caller gets
     // already_used.
     let device_key = format!("device:{}", device_code);
-    let result: String = redis::cmd("FCALL")
-        .arg("device_confirm_transition")
-        .arg(1) // num_keys
-        .arg(&device_key)
-        .arg(&realm_id)
-        .arg(identity.user_id())
-        .arg(if payload.approved { "1" } else { "0" })
-        .query_async(&mut conn)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "Redis FCALL device_confirm_transition failed");
-            ApiError::internal("Internal server error")
-        })?;
-
-    let parsed: serde_json::Value = serde_json::from_str(&result).map_err(|e| {
-        tracing::error!(error = %e, "Failed to parse Redis function result");
-        ApiError::internal("Internal server error")
-    })?;
+    let parsed = crate::device_functions::device_confirm_transition(
+        &state.cache,
+        &device_key,
+        &realm_id,
+        &identity.user_id(),
+        payload.approved,
+    )
+    .await?;
 
     if !parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         let error = parsed

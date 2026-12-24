@@ -268,21 +268,16 @@ pub async fn user_phone_bind_send(
 
     let code = herald_core::third::sms::generate_sms_code();
     {
-        let mut conn = state
-            .redis_manager
-            .get()
-            .await
-            .map_err(|_| ApiError::internal("Redis connection error"))?;
         let key = bind_otp_key(&realm_id, user.id, &e164);
         store_sms_otp_code(
-            &mut conn,
+            &state.cache,
             &key,
             &bind_attempts_key(&realm_id, user.id, &e164),
             &code,
         )
         .await?;
         store_otp_debug_echo(
-            &mut conn,
+            &state.cache,
             &key,
             &code,
             SMS_OTP_CODE_TTL_SECONDS,
@@ -353,15 +348,16 @@ pub async fn user_phone_bind_confirm(
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
 
     // Atomic claim + attempt accounting, same semantics as the login code.
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Redis connection error"))?;
     let key = bind_otp_key(&realm_id, user.id, &e164);
     let attempts_key = bind_attempts_key(&realm_id, user.id, &e164);
-    if let Err(failure) =
-        claim_sms_otp_code::<StoredOtp>(&mut conn, &key, &attempts_key, &payload.code).await?
+    if let Err(failure) = claim_sms_otp_code::<StoredOtp>(
+        &state.cache,
+        &key,
+        &attempts_key,
+        &payload.code,
+        &state.app_env,
+    )
+    .await?
     {
         return Err(sms_otp_failure_error(failure));
     }

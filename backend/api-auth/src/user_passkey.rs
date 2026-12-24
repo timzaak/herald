@@ -4,7 +4,6 @@ use axum::{
     http::HeaderMap,
 };
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use utoipa::ToSchema;
@@ -327,7 +326,7 @@ pub async fn handle_list_passkey_credentials(
     Ok(ApiResult::ok(ListPasskeysResponse { credentials }))
 }
 
-/// Rename a passkey credential
+/// Update a passkey credential's name
 #[utoipa::path(
     patch,
     path = "/api/user/passkey/credentials/{credentialId}",
@@ -515,15 +514,11 @@ async fn store_registration_nickname(
     let Some(nickname) = nickname else {
         return Ok(());
     };
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error"))?;
-    let _: () = conn
+    state
+        .cache
         .set_ex(
-            registration_nickname_key(reg_token),
-            nickname,
+            &registration_nickname_key(reg_token),
+            nickname.as_bytes().to_vec(),
             PASSKEY_CHALLENGE_TTL_SECONDS,
         )
         .await
@@ -539,17 +534,12 @@ async fn load_registration_nickname(
     state: &AppState,
     reg_token: &str,
 ) -> Result<Option<String>, ApiError> {
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error"))?;
     let key = registration_nickname_key(reg_token);
-    let nickname: Option<String> = conn.get(&key).await.map_err(|e| {
+    let nickname: Option<String> = state.cache.get(&key).await.map_err(|e| {
         tracing::error!("Failed to load passkey registration nickname: {}", e);
         ApiError::internal("Internal server error")
     })?;
-    let _: () = conn.del(&key).await.map_err(|e| {
+    state.cache.del(&key).await.map_err(|e| {
         tracing::error!("Failed to delete passkey registration nickname: {}", e);
         ApiError::internal("Internal server error")
     })?;
@@ -572,7 +562,7 @@ fn passkey_service(
     >,
     ApiError,
 > {
-    let challenge_store = Arc::new(RedisPasskeyChallengeStore::new(state.redis_manager.clone()));
+    let challenge_store = Arc::new(RedisPasskeyChallengeStore::new(state.cache.clone()));
     let config_reader = Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone()));
 
     UserPasskeyService::new(repo, challenge_store, config_reader).map_err(map_passkey_error)

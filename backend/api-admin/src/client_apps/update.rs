@@ -14,7 +14,6 @@ use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::ports::BrowserTokenService;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::client::value_objects::UpdateClientAppRequest;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 
 /// Update a client app configuration
 ///
@@ -100,7 +99,8 @@ pub async fn update_client_app(
     // surfaces as 500 — the disable holds, and outstanding tokens die at their
     // natural expiry.
     if payload.enabled == Some(false) {
-        RedisBrowserTokenService::new(state.redis_manager.clone())
+        state
+            .browser_token_service
             .revoke_client_families(id)
             .await
             .map_err(|e| {

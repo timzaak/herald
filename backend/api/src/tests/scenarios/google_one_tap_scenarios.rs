@@ -47,7 +47,6 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use redis::AsyncCommands;
 use serde_json::{Value, json};
 use test_context::test_context;
 use tower::ServiceExt;
@@ -155,20 +154,14 @@ async fn seed_downstream_state(
     })
     .to_string();
 
-    let mut conn = ctx
-        ._app_state
-        .redis_manager
-        .get()
-        .await
-        .expect("failed to get Redis connection for downstream state seed");
-    let _: () = conn
-        .set_ex(
-            format!("oauth:state:{downstream_state}"),
-            state_value,
-            OAUTH_STATE_TTL_SECONDS,
-        )
-        .await
-        .expect("failed to seed downstream oauth state");
+    let conn = &ctx._app_state.cache;
+    conn.set_ex(
+        &format!("oauth:state:{downstream_state}"),
+        state_value.into_bytes(),
+        OAUTH_STATE_TTL_SECONDS,
+    )
+    .await
+    .expect("failed to seed downstream oauth state");
     code_verifier
 }
 

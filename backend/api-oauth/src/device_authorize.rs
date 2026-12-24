@@ -2,7 +2,6 @@ use axum::{
     Form, Json,
     extract::{Path, State},
 };
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -153,22 +152,17 @@ pub async fn device_authorize(
         ));
     }
 
-    let mut conn = state
-        .redis_manager
-        .get()
-        .await
-        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
     // device_code is the secret the device polls with — use the fully random
     // UUIDv4 rather than the time-ordered v7.
     let device_code = uuid::Uuid::new_v4().to_string();
     let mut user_code = generate_user_code();
     for _ in 0..5 {
-        let exists: bool = conn
-            .exists(format!("deviceUserCode:{}", user_code))
+        let exists = state
+            .cache
+            .exists(&format!("deviceUserCode:{}", user_code))
             .await
             .map_err(|e| {
-                tracing::error!(error = %e, "Redis EXISTS failed: user code collision check");
+                tracing::error!(error = %e, "EXISTS failed: user code collision check");
                 ApiError::internal("Internal server error".to_string())
             })?;
         if !exists {
@@ -178,8 +172,8 @@ pub async fn device_authorize(
     }
 
     let user_code_key = format!("deviceUserCode:{}", user_code);
-    let exists: bool = conn.exists(&user_code_key).await.map_err(|e| {
-        tracing::error!(error = %e, "Redis EXISTS failed: final user code collision check");
+    let exists = state.cache.exists(&user_code_key).await.map_err(|e| {
+        tracing::error!(error = %e, "EXISTS failed: final user code collision check");
         ApiError::internal("Internal server error".to_string())
     })?;
     if exists {
@@ -201,22 +195,23 @@ pub async fn device_authorize(
     })
     .to_string();
 
-    let _: Vec<()> = redis::pipe()
-        .atomic()
-        .cmd("SET")
-        .arg(format!("device:{}", device_code))
-        .arg(&state_json)
-        .arg("EX")
-        .arg(DEVICE_CODE_TTL_SECONDS)
-        .cmd("SET")
-        .arg(user_code_key)
-        .arg(&device_code)
-        .arg("EX")
-        .arg(DEVICE_CODE_TTL_SECONDS)
-        .query_async(&mut conn)
+    state
+        .cache
+        .set_batch_ex(&[
+            (
+                format!("device:{}", device_code),
+                state_json.into_bytes(),
+                DEVICE_CODE_TTL_SECONDS,
+            ),
+            (
+                user_code_key,
+                device_code.as_bytes().to_vec(),
+                DEVICE_CODE_TTL_SECONDS,
+            ),
+        ])
         .await
         .map_err(|e| {
-            tracing::error!(error = %e, "Redis pipeline failed: device code storage");
+            tracing::error!(error = %e, "Device code storage failed");
             ApiError::internal("Internal server error".to_string())
         })?;
 

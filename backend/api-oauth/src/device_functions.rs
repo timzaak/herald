@@ -15,6 +15,8 @@
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::security_constants::DEVICE_CODE_SLOW_DOWN_INCREMENT_SECONDS;
+use herald_core::infrastructure::cache::CacheBackend;
+use herald_core::infrastructure::redis::RedisConnectionManager;
 
 const DEVICE_FUNCTION_LIBRARY: &str = "herald_device";
 
@@ -214,16 +216,17 @@ end\n\
 redis.register_function('device_token_poll', device_token_poll)\n\
 ";
 
-// ---------------------------------------------------------------------------
-// Initialization
-// ---------------------------------------------------------------------------
-
 /// Load the device-flow Redis Function library (verify/confirm/token poll).
 ///
 /// Idempotent -- safe to call multiple times (REPLACE semantics).
 pub async fn init_device_functions(state: &AppState) -> Result<(), ApiError> {
-    let mut conn = state
-        .redis_manager
+    // Memory mode has no Redis: the Lua library has nothing to load into and
+    // the transitions run the in-process state machine instead.
+    let Some(manager) = state.cache.redis_manager() else {
+        tracing::info!("Cache backend is memory; skipping device-flow Redis Function load");
+        return Ok(());
+    };
+    let mut conn = manager
         .get()
         .await
         .map_err(|_| ApiError::internal("Internal server error"))?;
@@ -252,4 +255,312 @@ pub async fn init_device_functions(state: &AppState) -> Result<(), ApiError> {
     tracing::info!("Redis Function library '{DEVICE_FUNCTION_LIBRARY}' loaded successfully");
 
     Ok(())
+}
+
+//
+// The Lua functions above are the Redis implementation of the device-flow
+// state machine. These wrappers dispatch to them on the Redis backend and
+// re-implement the same decision trees in-process on the memory backend,
+// under the store's flow lock (the single-instance equivalent of Redis
+// single-threaded function execution). Both return the same JSON shapes,
+// so the Lua contracts above stay authoritative for both backends.
+
+/// Run a device-flow Redis Function over its single key and parse the
+/// Lua-shaped JSON result.
+async fn device_fcall(
+    manager: &RedisConnectionManager,
+    function: &str,
+    device_key: &str,
+    args: &[&str],
+) -> Result<serde_json::Value, ApiError> {
+    let mut conn = manager
+        .get()
+        .await
+        .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
+    let result: String = redis::cmd("FCALL")
+        .arg(function)
+        .arg(1)
+        .arg(device_key)
+        .arg(args)
+        .query_async(&mut conn)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "Redis FCALL {function} failed");
+            ApiError::internal("Internal server error")
+        })?;
+    parse_device_result(&result)
+}
+
+/// Outcome of loading a device state record for a memory-backend transition.
+enum LoadedDeviceState {
+    /// Lua-shaped error response for this transition (missing record or
+    /// realm mismatch) — return it to the caller as-is.
+    Respond(serde_json::Value),
+    Ready(serde_json::Value),
+}
+
+/// Shared memory-branch preamble: read the record, parse it, and run the
+/// realm check FIRST (a wrong-realm caller never learns or advances the
+/// state, mirroring the Lua). Callers hold the store's flow guard. Each
+/// transition supplies its own Lua error names.
+async fn load_device_state(
+    store: &herald_core::infrastructure::cache::MemoryCacheStore,
+    device_key: &str,
+    realm_id: &str,
+    missing_error: &str,
+    realm_mismatch_error: &str,
+) -> Result<LoadedDeviceState, ApiError> {
+    let Some(data) = store.get(device_key).await.map_err(device_cache_err)? else {
+        return Ok(LoadedDeviceState::Respond(device_error(missing_error)));
+    };
+    let state: serde_json::Value = serde_json::from_str(&data).map_err(|e| {
+        tracing::error!(error = %e, "Failed to parse device state");
+        ApiError::internal("Internal server error")
+    })?;
+    if state.as_object().is_none() {
+        tracing::error!("Device state record is not a JSON object");
+        return Err(ApiError::internal("Internal server error"));
+    }
+    if state.get("realm_id").and_then(|v| v.as_str()) != Some(realm_id) {
+        return Ok(LoadedDeviceState::Respond(device_error(
+            realm_mismatch_error,
+        )));
+    }
+    Ok(LoadedDeviceState::Ready(state))
+}
+
+/// Atomic pending -> verified. Returns the Lua-shaped result JSON
+/// (`{ok:true, client_id}` or `{ok:false, error}`).
+pub async fn device_verify_transition(
+    cache: &CacheBackend,
+    device_key: &str,
+    realm_id: &str,
+    user_id: &str,
+) -> Result<serde_json::Value, ApiError> {
+    match cache {
+        CacheBackend::Redis(manager) => {
+            device_fcall(
+                manager,
+                "device_verify_transition",
+                device_key,
+                &[realm_id, user_id],
+            )
+            .await
+        }
+        CacheBackend::Memory(store) => {
+            let _guard = store.flow_guard().await;
+            let mut state =
+                match load_device_state(store, device_key, realm_id, "not_found", "realm_mismatch")
+                    .await?
+                {
+                    LoadedDeviceState::Respond(response) => return Ok(response),
+                    LoadedDeviceState::Ready(state) => state,
+                };
+            let obj = state.as_object_mut().ok_or_else(|| {
+                tracing::error!("Device state record is not a JSON object");
+                ApiError::internal("Internal server error")
+            })?;
+            let status = obj.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if matches!(status, "denied" | "consumed" | "authorized") {
+                return Ok(device_error("already_confirmed"));
+            }
+            if status == "verified" {
+                if obj.get("user_id").and_then(|v| v.as_str()) == Some(user_id) {
+                    return Ok(device_ok_client_id(&state));
+                }
+                return Ok(device_error("already_used"));
+            }
+            if status == "pending" {
+                obj.insert(
+                    "status".to_string(),
+                    serde_json::Value::String("verified".to_string()),
+                );
+                obj.insert(
+                    "user_id".to_string(),
+                    serde_json::Value::String(user_id.to_string()),
+                );
+                device_keepttl(store, device_key, &state).await?;
+                return Ok(device_ok_client_id(&state));
+            }
+            Ok(device_error("not_found"))
+        }
+    }
+}
+
+/// Atomic verified -> authorized/denied. Same contract as the Lua.
+pub async fn device_confirm_transition(
+    cache: &CacheBackend,
+    device_key: &str,
+    realm_id: &str,
+    user_id: &str,
+    approved: bool,
+) -> Result<serde_json::Value, ApiError> {
+    match cache {
+        CacheBackend::Redis(manager) => {
+            device_fcall(
+                manager,
+                "device_confirm_transition",
+                device_key,
+                &[realm_id, user_id, if approved { "1" } else { "0" }],
+            )
+            .await
+        }
+        CacheBackend::Memory(store) => {
+            let _guard = store.flow_guard().await;
+            let mut state =
+                match load_device_state(store, device_key, realm_id, "not_found", "realm_mismatch")
+                    .await?
+                {
+                    LoadedDeviceState::Respond(response) => return Ok(response),
+                    LoadedDeviceState::Ready(state) => state,
+                };
+            let obj = state.as_object_mut().ok_or_else(|| {
+                tracing::error!("Device state record is not a JSON object");
+                ApiError::internal("Internal server error")
+            })?;
+            let status = obj.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if status == "pending" {
+                return Ok(device_error("not_verified"));
+            }
+            if status != "verified" || obj.get("user_id").and_then(|v| v.as_str()) != Some(user_id)
+            {
+                return Ok(device_error("already_used"));
+            }
+            let new_status = if approved { "authorized" } else { "denied" };
+            obj.insert(
+                "status".to_string(),
+                serde_json::Value::String(new_status.to_string()),
+            );
+            device_keepttl(store, device_key, &state).await?;
+            Ok(serde_json::json!({ "ok": true, "status": new_status }))
+        }
+    }
+}
+
+/// Atomic poll state machine + interval enforcement. Same contract as the
+/// Lua (error names, consume-once, slow-down increments).
+pub async fn device_token_poll(
+    cache: &CacheBackend,
+    device_key: &str,
+    now: i64,
+    realm_id: &str,
+) -> Result<serde_json::Value, ApiError> {
+    match cache {
+        CacheBackend::Redis(manager) => {
+            device_fcall(
+                manager,
+                "device_token_poll",
+                device_key,
+                &[&now.to_string(), realm_id],
+            )
+            .await
+        }
+        CacheBackend::Memory(store) => {
+            let _guard = store.flow_guard().await;
+            // Realm check BEFORE any state handling (PRD device-code.md 4.2),
+            // enforced first by `load_device_state`.
+            let mut state = match load_device_state(
+                store,
+                device_key,
+                realm_id,
+                "expired_token",
+                "invalid_request",
+            )
+            .await?
+            {
+                LoadedDeviceState::Respond(response) => return Ok(response),
+                LoadedDeviceState::Ready(state) => state,
+            };
+            let obj = state.as_object_mut().ok_or_else(|| {
+                tracing::error!("Device state record is not a JSON object");
+                ApiError::internal("Internal server error")
+            })?;
+            let status = obj.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if status == "consumed" {
+                return Ok(device_error("invalid_request"));
+            }
+            if status == "denied" {
+                return Ok(device_error("access_denied"));
+            }
+            if status == "authorized" {
+                let (user_id_v, realm_v, client_v) = (
+                    obj.get("user_id")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null),
+                    obj.get("realm_id")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null),
+                    obj.get("client_id")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null),
+                );
+                obj.insert(
+                    "status".to_string(),
+                    serde_json::Value::String("consumed".to_string()),
+                );
+                obj.insert("last_poll_at".to_string(), serde_json::Value::from(now));
+                device_keepttl(store, device_key, &state).await?;
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "user_id": user_id_v,
+                    "realm_id": realm_v,
+                    "client_id": client_v,
+                }));
+            }
+            let interval = obj.get("interval").and_then(|v| v.as_i64()).unwrap_or(0);
+            let last_poll_at = obj
+                .get("last_poll_at")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if last_poll_at > 0 {
+                let elapsed = now.saturating_sub(last_poll_at);
+                if elapsed < interval {
+                    obj.insert(
+                        "interval".to_string(),
+                        serde_json::Value::from(
+                            interval.saturating_add(DEVICE_CODE_SLOW_DOWN_INCREMENT_SECONDS),
+                        ),
+                    );
+                    obj.insert("last_poll_at".to_string(), serde_json::Value::from(now));
+                    device_keepttl(store, device_key, &state).await?;
+                    return Ok(device_error("slow_down"));
+                }
+            }
+            obj.insert("last_poll_at".to_string(), serde_json::Value::from(now));
+            device_keepttl(store, device_key, &state).await?;
+            Ok(device_error("authorization_pending"))
+        }
+    }
+}
+
+fn device_cache_err(e: herald_core::infrastructure::redis::RedisError) -> ApiError {
+    tracing::error!(error = %e, "Memory device-flow cache error");
+    ApiError::internal("Internal server error")
+}
+
+fn parse_device_result(result: &str) -> Result<serde_json::Value, ApiError> {
+    serde_json::from_str(result).map_err(|e| {
+        tracing::error!(error = %e, "Failed to parse device flow function result");
+        ApiError::internal("Internal server error")
+    })
+}
+
+fn device_error(error: &str) -> serde_json::Value {
+    serde_json::json!({ "ok": false, "error": error })
+}
+
+fn device_ok_client_id(state: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "ok": true, "client_id": state["client_id"].clone() })
+}
+
+/// Rewrite the state record preserving its remaining TTL (Lua SET KEEPTTL).
+async fn device_keepttl(
+    store: &herald_core::infrastructure::cache::MemoryCacheStore,
+    key: &str,
+    state: &serde_json::Value,
+) -> Result<(), ApiError> {
+    store
+        .set_keepttl(key, state.to_string().into_bytes())
+        .await
+        .map_err(device_cache_err)
 }

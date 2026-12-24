@@ -4,12 +4,11 @@
 // authentication performance. The cache uses a TTL-based strategy with
 // an expected hit rate of ~90%.
 
-use crate::redis::{RedisConnectionManager, RedisError};
+use crate::cache::CacheBackend;
+use crate::redis::RedisError;
 use chrono::{DateTime, Utc};
 use herald_domain::client_api_keys::entities::ClientApiKey;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use uuid;
 
 /// Cached API Key value (stored in Redis)
@@ -146,7 +145,7 @@ impl ApiKeyCacheValue {
 /// ```
 #[derive(Clone)]
 pub struct ApiKeyCache {
-    redis: Arc<RedisConnectionManager>,
+    cache: CacheBackend,
 }
 
 /// TTL with the anti-stampede jitter shared by every cache write path.
@@ -162,9 +161,9 @@ impl ApiKeyCache {
     /// Create a new API key cache service
     ///
     /// # Arguments
-    /// * `redis` - Redis connection manager
-    pub fn new(redis: Arc<RedisConnectionManager>) -> Self {
-        Self { redis }
+    /// * `cache` - cache backend (Redis or in-process memory)
+    pub fn new(cache: CacheBackend) -> Self {
+        Self { cache }
     }
 
     /// Get API key from cache
@@ -189,9 +188,7 @@ impl ApiKeyCache {
         api_key_plaintext: &str,
     ) -> Result<Option<ApiKeyCacheValue>, RedisError> {
         let key = format!("api_key:{}", api_key_plaintext);
-        let mut conn = self.redis.get().await?;
-
-        let value: Option<String> = conn.get(&key).await?;
+        let value: Option<String> = self.cache.get(&key).await?;
 
         match value {
             Some(v) => {
@@ -225,7 +222,6 @@ impl ApiKeyCache {
         ttl: u64,
     ) -> Result<(), RedisError> {
         let key = format!("api_key:{}", api_key_plaintext);
-        let mut conn = self.redis.get().await?;
 
         // Add randomization to TTL (±10 seconds) to prevent cache stampede
         let ttl_with_jitter = jittered_ttl(ttl);
@@ -233,7 +229,9 @@ impl ApiKeyCache {
         let json = serde_json::to_string(value)
             .map_err(|e| RedisError::CommandFailed(format!("JSON stringify error: {}", e)))?;
 
-        let _: () = conn.set_ex(&key, json, ttl_with_jitter).await?;
+        self.cache
+            .set_ex(&key, json.into_bytes(), ttl_with_jitter)
+            .await?;
 
         Ok(())
     }
@@ -255,26 +253,14 @@ impl ApiKeyCache {
         ttl: u64,
     ) -> Result<(), RedisError> {
         let key = format!("api_key:{}", api_key_plaintext);
-        let mut conn = self.redis.get().await?;
 
         let ttl_with_jitter = jittered_ttl(ttl);
         let json = serde_json::to_string(value)
             .map_err(|e| RedisError::CommandFailed(format!("JSON stringify error: {}", e)))?;
 
-        let script = redis::Script::new(
-            r#"
-            if redis.call('EXISTS', KEYS[1]) == 0 then
-                redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
-                return 1
-            end
-            return 0
-            "#,
-        );
-        let _: () = script
-            .key(&key)
-            .arg(json)
-            .arg(ttl_with_jitter)
-            .invoke_async(&mut conn)
+        let _: bool = self
+            .cache
+            .set_if_absent(&key, json.into_bytes(), ttl_with_jitter)
             .await?;
 
         Ok(())
@@ -295,18 +281,16 @@ impl ApiKeyCache {
     /// ```
     pub async fn delete(&self, api_key_plaintext: &str) -> Result<(), RedisError> {
         let key = format!("api_key:{}", api_key_plaintext);
-        let mut conn = self.redis.get().await?;
 
         tracing::debug!(
             key = %key,
             "Deleting API key from cache"
         );
 
-        let deleted: i32 = conn.del(&key).await?;
+        self.cache.del(&key).await?;
 
         tracing::debug!(
             key = %key,
-            deleted_count = deleted,
             "API key deletion result"
         );
 
@@ -331,16 +315,9 @@ impl ApiKeyCache {
     /// ```
     pub async fn delete_by_realm(&self, realm_id: &str) -> Result<usize, RedisError> {
         let pattern = "api_key:*";
-        let mut conn = self.redis.get().await?;
-
-        // Use SCAN to avoid blocking
-        let keys: Vec<String> = redis::cmd("SCAN")
-            .arg(0)
-            .arg("MATCH")
-            .arg(pattern)
-            .arg("COUNT")
-            .arg(100)
-            .query_async(&mut conn)
+        let keys = self
+            .cache
+            .scan_keys(pattern)
             .await
             .map_err(|e| RedisError::CommandFailed(format!("SCAN error: {}", e)))?;
 
@@ -348,13 +325,13 @@ impl ApiKeyCache {
         let mut deleted_count: usize = 0;
         for key in keys {
             // Get cached value to check realm_id
-            let value_bytes: Option<Vec<u8>> = conn.get(&key).await?;
+            let value_bytes: Option<Vec<u8>> = self.cache.get_bytes(&key).await?;
             let should_delete = value_bytes
                 .and_then(|bytes| serde_json::from_slice::<ApiKeyCacheValue>(&bytes).ok())
                 .is_some_and(|cached| cached.realm_id == realm_id);
 
             if should_delete {
-                let _: () = conn.del(&key).await?;
+                self.cache.del(&key).await?;
                 deleted_count = deleted_count.saturating_add(1);
             }
         }

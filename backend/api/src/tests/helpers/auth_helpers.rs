@@ -1,6 +1,3 @@
-// =============================================================================
-// 通用认证辅助函数
-// =============================================================================
 //
 // ## 权限授予方式（基于 RBAC 角色）
 //
@@ -25,7 +22,6 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::authorization::principal_types;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::user::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use totp_lite::Sha256;
 
 /// Generate the current TOTP code for a base32-encoded secret — 30s period,
@@ -120,9 +116,6 @@ pub async fn enable_totp_for_session(
     (secret, backup_codes)
 }
 
-/// ============================================================================
-/// 会话管理
-/// ============================================================================
 ///
 /// 创建管理员会话并在数据库中创建对应的测试用户
 ///
@@ -185,7 +178,9 @@ pub async fn create_admin_session_with_user(
         .get_client_app_by_client_id(&ctx._realm_id, &ctx._client_id)
         .await
         .unwrap();
-    let token = RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone())
+    let token = ctx
+        ._app_state
+        .browser_token_service
         .create_first_party_token_family(&user, &client_app, None, None)
         .await
         .unwrap()
@@ -218,16 +213,14 @@ pub async fn mint_first_party_session(ctx: &TestContext, user_id: uuid::Uuid) ->
         .get_client_app_by_client_id(&user.realm_id, &ctx._client_id)
         .await
         .unwrap();
-    RedisBrowserTokenService::new(ctx._app_state.redis_manager.clone())
+    ctx._app_state
+        .browser_token_service
         .create_first_party_token_family(&user, &client_app, None, None)
         .await
         .unwrap()
         .access_token
 }
 
-/// ============================================================================
-/// 基于 RBAC 角色系统的权限授予
-/// ============================================================================
 ///
 /// 创建管理员会话（简化版）
 ///
@@ -498,9 +491,6 @@ pub async fn grant_points_view_role(ctx: &TestContext, user_id: &str) {
     );
 }
 
-/// ============================================================================
-/// 权限检查辅助函数
-/// ============================================================================
 /// 简化版权限检查请求
 ///
 /// 向 `/api/permission/check` 端点发送请求，自动添加 client_id
@@ -560,9 +550,6 @@ pub async fn check_permission(
     body.get("data").cloned().unwrap_or(body)
 }
 
-/// ============================================================================
-/// Reauth 票据（高风险自助操作二次认证）
-/// ============================================================================
 ///
 /// 高风险自助端点（删除账号、TOTP/passkey 管理、换邮箱、改密码）不接受明文
 /// 密码，而是要求携带一次性 reauth ticket（由 `/api/user/reauth/verify`

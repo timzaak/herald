@@ -14,7 +14,6 @@ use axum::{
     response::IntoResponse,
 };
 use axum_valid::Valid;
-use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -37,7 +36,6 @@ use herald_core::domain::security_constants::{
 use herald_core::domain::user::ports::UserService;
 use herald_core::domain::user::value_objects::LoginRequest as DomainLoginRequest;
 use herald_core::domain::user_totp::UserTotpRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
 
 use crate::browser_token::BrowserTokenResponse;
@@ -401,14 +399,9 @@ pub async fn login(
             temp_session_data["state"] = serde_json::json!(oauth_state);
         }
 
-        let mut conn = state
-            .redis_manager
-            .get()
-            .await
-            .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
-        let _: () = conn
-            .set_ex(&temp_key, temp_session_data.to_string(), 300) // 5 minutes
+        state
+            .cache
+            .set_ex(&temp_key, temp_session_data.to_string().into_bytes(), 300) // 5 minutes
             .await
             .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
 
@@ -511,20 +504,15 @@ pub async fn login(
 
         // Validate Redis state (atomic GET+DELETE for one-time use)
         let state_key = format!("oauth:state:{}", state_param);
-        let mut conn = state
-            .redis_manager
-            .get()
-            .await
-            .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
-
-        let state_json: Option<String> = redis::cmd("GETDEL")
-            .arg(&state_key)
-            .query_async(&mut conn)
+        let state_json: Option<String> = state
+            .cache
+            .get_del(&state_key)
             .await
             .map_err(|e| {
-                tracing::error!(error = %e, "Redis GETDEL failed for OAuth state");
+                tracing::error!(error = %e, "GETDEL failed for OAuth state");
                 ApiError::internal("Internal server error".to_string())
-            })?;
+            })?
+            .and_then(|bytes| String::from_utf8(bytes).ok());
 
         let state_json = state_json.ok_or_else(|| {
             ApiError::bad_request(
@@ -583,8 +571,13 @@ pub async fn login(
             &state_data,
         );
 
-        let _: () = conn
-            .set_ex(&code_key, code_value, DEFAULT_OAUTH_CODE_TTL_SECONDS)
+        state
+            .cache
+            .set_ex(
+                &code_key,
+                code_value.into_bytes(),
+                DEFAULT_OAUTH_CODE_TTL_SECONDS,
+            )
             .await
             .map_err(|_| ApiError::internal("Internal server error".to_string()))?;
 
@@ -641,7 +634,8 @@ pub async fn login(
         .into_response());
     }
 
-    let tokens = RedisBrowserTokenService::new(state.redis_manager.clone())
+    let tokens = state
+        .browser_token_service
         .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
         .await?;
 

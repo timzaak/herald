@@ -23,7 +23,6 @@ use herald_core::domain::security_constants::{
     RESET_PASSWORD_REQUEST_IP_RATE_LIMIT,
 };
 use herald_core::domain::user::ports::UserService;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::third::email::{EmailService, EmailTemplateKind};
 
 use crate::mailflow::{self, MailflowType};
@@ -225,7 +224,7 @@ pub async fn confirm(
     // reset, so any potentially compromised session is invalidated. This is a
     // best-effort post-reset security action: the password has already been
     // changed, so a revocation failure is logged but does not undo the reset.
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     if let Err(e) = token_service
         .revoke_user_families(&user_id.to_string())
         .await

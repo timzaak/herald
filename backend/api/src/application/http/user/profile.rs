@@ -20,7 +20,6 @@ use herald_core::domain::security_constants::DEFAULT_BCRYPT_COST;
 use herald_core::domain::user::UserStatus;
 use herald_core::domain::user::entities::Profile;
 use herald_core::domain::user::ports::UserRepository;
-use herald_core::infrastructure::authentication::RedisBrowserTokenService;
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -232,7 +231,7 @@ pub async fn change_password(
     // session is preserved so the user stays logged in. Best-effort: the
     // password has already been changed, so a revocation failure is logged but
     // does not block the response.
-    let token_service = RedisBrowserTokenService::new(state.redis_manager.clone());
+    let token_service = &state.browser_token_service;
     let current_family_id = context.family_id;
     match token_service.list_user_sessions(&identity.user_id()).await {
         Ok(sessions) => {
