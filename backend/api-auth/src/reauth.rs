@@ -23,7 +23,7 @@ use herald_core::domain::user_passkey::{
 use herald_core::domain::user_totp::{TotpVerificationResult, UserTotpRepository, UserTotpService};
 use herald_core::infrastructure::authentication::{REAUTH_TTL_SECONDS, ReauthConsumeError};
 use herald_core::infrastructure::user_passkey::{
-    PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository, RedisPasskeyChallengeStore,
+    CachedPasskeyChallengeStore, PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository,
 };
 use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
 use serde::{Deserialize, Serialize};
@@ -416,14 +416,14 @@ fn passkey_service(
 ) -> Result<
     UserPasskeyService<
         PostgresUserPasskeyRepository,
-        RedisPasskeyChallengeStore,
+        CachedPasskeyChallengeStore,
         PostgresPasskeyRealmConfigReader,
     >,
     ApiError,
 > {
     UserPasskeyService::new(
         repo,
-        Arc::new(RedisPasskeyChallengeStore::new(state.cache.clone())),
+        Arc::new(CachedPasskeyChallengeStore::new(state.cache.clone())),
         Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone())),
     )
     .map_err(|_| ApiError::internal("Failed to initialize Passkey reauthentication"))

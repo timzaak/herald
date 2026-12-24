@@ -533,7 +533,7 @@ pub async fn device_token_poll(
     }
 }
 
-fn device_cache_err(e: herald_core::infrastructure::redis::RedisError) -> ApiError {
+fn device_cache_err(e: herald_core::infrastructure::cache::CacheError) -> ApiError {
     tracing::error!(error = %e, "Memory device-flow cache error");
     ApiError::internal("Internal server error")
 }

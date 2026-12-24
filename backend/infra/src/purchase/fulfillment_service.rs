@@ -43,7 +43,7 @@ fn billing_period_to_days(period: Option<&str>) -> i64 {
 /// - `C`: permission service — invoked solely for `invalidate_user_role_cache`
 ///   after a grant so subsequent permission checks see the new role. Injecting
 ///   this port keeps the fulfillment service free of any direct Redis
-///   dependency (the concrete `RedisPermissionChecker` lives in infra).
+///   dependency (the concrete `CachedPermissionChecker` lives in infra).
 pub struct PostgresFulfillmentService<P, B, PA, U, C>
 where
     P: PointsRepository,

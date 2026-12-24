@@ -2583,7 +2583,7 @@ impl MemoryBrowserTokenService {
     }
 }
 
-fn cache_err(error: crate::cache::RedisError) -> CoreError {
+fn cache_err(error: crate::cache::CacheError) -> CoreError {
     CoreError::InternalServerError(format!("memory cache error: {error}"))
 }
 

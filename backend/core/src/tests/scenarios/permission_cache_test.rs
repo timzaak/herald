@@ -2,7 +2,7 @@
 // GWT: Given-When-Then test for permission caching using Redis
 //
 
-use crate::infrastructure::authorization::cache::RedisCache;
+use crate::infrastructure::authorization::cache::PermissionCache;
 use crate::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
 use serde_json;
 
@@ -10,7 +10,7 @@ use serde_json;
 ///
 /// Given:
 ///   - Redis connection manager created
-///   - RedisCache instance created
+///   - PermissionCache instance created
 ///   - Test permission data prepared
 ///
 /// When:
@@ -41,8 +41,8 @@ async fn scenario_permission_cache_operations() {
 
     let manager = manager.unwrap();
 
-    // Given: RedisCache instance created
-    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+    // Given: PermissionCache instance created
+    let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
 
@@ -81,7 +81,7 @@ async fn scenario_permission_cache_operations() {
 /// Scenario: Permission cache with complex data structures
 ///
 /// Given:
-///   - RedisCache instance created
+///   - PermissionCache instance created
 ///   - Complex permission data with roles and policies
 ///
 /// When:
@@ -109,7 +109,7 @@ async fn scenario_permission_cache_complex_data() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+    let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
 
@@ -164,7 +164,7 @@ async fn scenario_permission_cache_complex_data() {
 /// Scenario: Permission cache TTL expiration
 ///
 /// Given:
-///   - RedisCache instance created
+///   - PermissionCache instance created
 ///   - Permission data with short TTL
 ///
 /// When:
@@ -177,7 +177,7 @@ async fn scenario_permission_cache_complex_data() {
 ///   - Data returns None after expiration
 #[tokio::test]
 async fn scenario_permission_cache_ttl_expiration() {
-    // Given: RedisCache instance created
+    // Given: PermissionCache instance created
     let config = ManagerConfig {
         url: "redis://127.0.0.1:6379/0".to_string(),
         default_db: 0,
@@ -193,7 +193,7 @@ async fn scenario_permission_cache_ttl_expiration() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+    let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
 
@@ -222,7 +222,7 @@ async fn scenario_permission_cache_ttl_expiration() {
 /// Scenario: Batch permission cache operations
 ///
 /// Given:
-///   - RedisCache instance created
+///   - PermissionCache instance created
 ///   - Multiple permission entries for same user
 ///
 /// When:
@@ -236,7 +236,7 @@ async fn scenario_permission_cache_ttl_expiration() {
 ///   - No orphaned data remains
 #[tokio::test]
 async fn scenario_batch_permission_cache_operations() {
-    // Given: RedisCache instance created
+    // Given: PermissionCache instance created
     let config = ManagerConfig {
         url: "redis://127.0.0.1:6379/0".to_string(),
         default_db: 0,
@@ -252,7 +252,7 @@ async fn scenario_batch_permission_cache_operations() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+    let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
 
@@ -303,7 +303,7 @@ async fn scenario_batch_permission_cache_operations() {
 /// Scenario: Cache update and overwrite
 ///
 /// Given:
-///   - RedisCache instance created
+///   - PermissionCache instance created
 ///   - Existing cached permission
 ///
 /// When:
@@ -316,7 +316,7 @@ async fn scenario_batch_permission_cache_operations() {
 ///   - Old value is completely replaced
 #[tokio::test]
 async fn scenario_cache_update_and_overwrite() {
-    // Given: RedisCache instance created
+    // Given: PermissionCache instance created
     let config = ManagerConfig {
         url: "redis://127.0.0.1:6379/0".to_string(),
         default_db: 0,
@@ -332,7 +332,7 @@ async fn scenario_cache_update_and_overwrite() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+    let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
 
@@ -371,7 +371,7 @@ async fn scenario_cache_update_and_overwrite() {
 /// Scenario: Cache miss handling
 ///
 /// Given:
-///   - RedisCache instance created
+///   - PermissionCache instance created
 ///   - No cached data
 ///
 /// When:
@@ -382,7 +382,7 @@ async fn scenario_cache_update_and_overwrite() {
 ///   - No exception thrown
 #[tokio::test]
 async fn scenario_cache_miss_handling() {
-    // Given: RedisCache instance created
+    // Given: PermissionCache instance created
     let config = ManagerConfig {
         url: "redis://127.0.0.1:6379/0".to_string(),
         default_db: 0,
@@ -398,7 +398,7 @@ async fn scenario_cache_miss_handling() {
     }
 
     let manager = manager.unwrap();
-    let cache = RedisCache::new(crate::infrastructure::cache::CacheBackend::redis(
+    let cache = PermissionCache::new(crate::infrastructure::cache::CacheBackend::redis(
         manager.clone(),
     ));
 

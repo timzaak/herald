@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, error, info, warn};
 
-use super::cache::RedisCache;
+use super::cache::PermissionCache;
 
 /// Cache key builder for consistent key formatting
 struct CacheKey;
@@ -91,19 +91,19 @@ mod cache_ttl {
 
 /// Permission Checker - Infrastructure implementation
 #[derive(Debug)]
-pub struct RedisPermissionChecker {
+pub struct CachedPermissionChecker {
     db: Arc<DatabaseConnection>,
-    cache: Arc<RwLock<RedisCache>>,
+    cache: Arc<RwLock<PermissionCache>>,
 }
 
-impl RedisPermissionChecker {
-    /// Create a new RedisPermissionChecker instance
-    pub fn new(db: Arc<DatabaseConnection>, cache: Arc<RwLock<RedisCache>>) -> Self {
+impl CachedPermissionChecker {
+    /// Create a new CachedPermissionChecker instance
+    pub fn new(db: Arc<DatabaseConnection>, cache: Arc<RwLock<PermissionCache>>) -> Self {
         Self { db, cache }
     }
 }
 
-impl PermissionService for RedisPermissionChecker {
+impl PermissionService for CachedPermissionChecker {
     /// Check if a user has permission to access a resource.
     ///
     /// Delegates to `check_principal_permission` with `principal_type = "user"`.
@@ -490,7 +490,7 @@ impl PermissionService for RedisPermissionChecker {
     }
 }
 
-impl RedisPermissionChecker {
+impl CachedPermissionChecker {
     /// Batch-delete cache entries matching multiple patterns under a single write lock.
     ///
     /// Acquires the write lock once, collects all matching keys, and deletes them
@@ -761,7 +761,7 @@ mod hierarchy_expansion_tests {
 // immediately-preceding `#[tracing::instrument(...)]`.
 #[cfg(test)]
 mod instrument_skip_tests {
-    const SRC: &str = include_str!("redis_permission_checker.rs");
+    const SRC: &str = include_str!("cached_permission_checker.rs");
 
     fn instrument_body_preceding(fn_name: &str) -> String {
         let needle = format!("fn {fn_name}");

@@ -7,7 +7,7 @@
 use herald_core::admin::init_admin_realm_rbac;
 use herald_core::admin::user::init_admin_user;
 use herald_core::application::{ApplicationServiceBuilder, WebhookService};
-use herald_core::infrastructure::authorization::{RedisCache, RedisPermissionChecker};
+use herald_core::infrastructure::authorization::{CachedPermissionChecker, PermissionCache};
 use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
@@ -38,7 +38,7 @@ pub struct AuthSchemaTestContext {
     /// Redis 管理器
     pub redis_manager: Arc<RedisConnectionManager>,
     /// 权限检查器
-    pub permission_checker: Arc<RedisPermissionChecker>,
+    pub permission_checker: Arc<CachedPermissionChecker>,
     /// 应用服务
     pub application_service: herald_core::application::ApplicationService,
     /// 用户存储库
@@ -106,9 +106,9 @@ impl AsyncTestContext for AuthSchemaTestContext {
                 .expect("Failed to create RedisConnectionManager"),
         );
 
-        // 6. 创建 RedisPermissionChecker
-        let redis_cache = RedisCache::new(CacheBackend::redis((*redis_manager).clone()));
-        let permission_checker = Arc::new(RedisPermissionChecker::new(
+        // 6. 创建 CachedPermissionChecker
+        let redis_cache = PermissionCache::new(CacheBackend::redis((*redis_manager).clone()));
+        let permission_checker = Arc::new(CachedPermissionChecker::new(
             Arc::new(sea_conn.clone()),
             Arc::new(tokio::sync::RwLock::new(redis_cache)),
         ));

@@ -9,7 +9,7 @@ use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::client::entities::ClientApp;
 use herald_core::domain::ldap::{LdapDirectorySettings, LdapLoginConfig};
 use herald_core::infrastructure::cache::CacheBackend;
-use herald_core::infrastructure::redis::RedisError;
+use herald_core::infrastructure::cache::CacheError;
 
 // Re-export rate limiting functions from the dedicated module
 pub use crate::application::http::rate_limit::rate_limit_hit;
@@ -985,7 +985,7 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
     code: &str,
     app_env: &str,
 ) -> Result<Result<T, SmsOtpFailure>, ApiError> {
-    let cache_err = |e: RedisError| {
+    let cache_err = |e: CacheError| {
         tracing::error!(error = %e, "Cache operation error in SMS OTP claim");
         ApiError::internal("Redis operation error")
     };

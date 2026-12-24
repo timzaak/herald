@@ -10,9 +10,9 @@ use herald_core::admin::user::init_admin_user;
 use herald_core::application::{ApplicationServiceBuilder, WebhookService};
 use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
 use herald_core::infrastructure::authentication::init_authentication_functions;
-use herald_core::infrastructure::authorization::{RedisCache, RedisPermissionChecker};
+use herald_core::infrastructure::authorization::{CachedPermissionChecker, PermissionCache};
 use herald_core::infrastructure::cache::CacheBackend;
-use herald_core::infrastructure::points::RedisIdempotencyStore;
+use herald_core::infrastructure::points::CachedIdempotencyStore;
 use herald_core::infrastructure::points::init_idempotency_function;
 use herald_core::infrastructure::realm_config::PostgresRealmConfigRepository;
 use herald_core::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
@@ -131,10 +131,10 @@ impl AsyncTestContext for SchemaTestContext {
                 .expect("Failed to create RedisConnectionManager"),
         );
 
-        // 7. 创建 RedisPermissionChecker（使用新的 RedisCache）
+        // 7. 创建 CachedPermissionChecker（使用新的 PermissionCache）
         let cache = CacheBackend::redis((*redis_manager).clone());
-        let redis_cache = RedisCache::new(cache.clone());
-        let permission_checker = Arc::new(RedisPermissionChecker::new(
+        let redis_cache = PermissionCache::new(cache.clone());
+        let permission_checker = Arc::new(CachedPermissionChecker::new(
             Arc::new(sea_conn.clone()),
             Arc::new(tokio::sync::RwLock::new(redis_cache)),
         ));
@@ -423,7 +423,7 @@ impl AsyncTestContext for SchemaTestContext {
                 ),
             ),
             idempotency_service: Arc::new(herald_core::domain::points::IdempotencyService::new(
-                Arc::new(RedisIdempotencyStore::new(cache.clone())),
+                Arc::new(CachedIdempotencyStore::new(cache.clone())),
             )), // 测试环境配置幂等性服务
             webhook_service: Arc::new(WebhookService::new(Arc::new(WebhookEventRepository::new(
                 pool_with_schema.clone(),

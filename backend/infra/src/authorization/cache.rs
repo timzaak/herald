@@ -9,11 +9,11 @@ use crate::cache::CacheBackend;
 
 /// Cache for permission checking system
 #[derive(Debug)]
-pub struct RedisCache {
+pub struct PermissionCache {
     cache: CacheBackend,
 }
 
-impl RedisCache {
+impl PermissionCache {
     /// Create a new cache instance
     ///
     /// # Arguments
@@ -157,6 +157,6 @@ impl RedisCache {
 }
 
 // Note: Comprehensive tests for this cache are in:
-// - backend/core/src/tests/scenarios/redis_permission_cache_test.rs
+// - backend/core/src/tests/scenarios/permission_cache_test.rs
 //
 // The old inline tests have been removed in favor of scenario-based testing

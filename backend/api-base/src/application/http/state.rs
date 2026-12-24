@@ -14,9 +14,9 @@ use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
 use herald_core::infrastructure::audit::PostgresAuditEventRepository;
 
 use herald_core::infrastructure::authentication::{BrowserTokenStore, ReauthStore};
+use herald_core::infrastructure::authorization::CachedPermissionChecker;
+use herald_core::infrastructure::authorization::PermissionCache;
 use herald_core::infrastructure::authorization::PostgresRoleRepository;
-use herald_core::infrastructure::authorization::RedisCache;
-use herald_core::infrastructure::authorization::RedisPermissionChecker;
 use herald_core::infrastructure::authorization::policies::{
     PermissionBasedBillingPolicy, PermissionBasedPointsPolicy,
 };
@@ -30,7 +30,7 @@ use herald_core::infrastructure::legal::{
     PostgresLegalAgreementRepository, PostgresUserConsentRepository,
 };
 use herald_core::infrastructure::organization::{
-    PostgresOrgMembershipRepository, PostgresOrganizationRepository, RedisOrgAuthorizationChecker,
+    CachedOrgAuthorizationChecker, PostgresOrgMembershipRepository, PostgresOrganizationRepository,
 };
 use herald_core::infrastructure::payment_attempt::PostgresPaymentAttemptRepository;
 use herald_core::infrastructure::points::PostgresPointsRepository;
@@ -71,7 +71,7 @@ type PurchaseServiceImpl = PurchaseService<
         PostgresBillingRepository,
         PostgresPaymentAttemptRepository,
         PostgresUserRoleRepository,
-        RedisPermissionChecker,
+        CachedPermissionChecker,
     >,
     PostgresUserRoleRepository,
 >;
@@ -88,7 +88,7 @@ pub type AppOrganizationService = OrganizationServiceImpl<
     PostgresOrganizationRepository,
     PostgresOrgMembershipRepository,
     PostgresRoleRepository,
-    RedisOrgAuthorizationChecker,
+    CachedOrgAuthorizationChecker,
     PostgresAuditEventRepository,
     PostgresUserRepository,
 >;
@@ -109,8 +109,11 @@ pub fn build_org_service(
     let org_membership_repository =
         Arc::new(PostgresOrgMembershipRepository::new(Arc::new(db.clone())));
     let org_role_repository = Arc::new(PostgresRoleRepository::new(Arc::new(db)));
-    let org_cache = RedisCache::new(cache);
-    let org_checker = Arc::new(RedisOrgAuthorizationChecker::new(pool, Arc::new(org_cache)));
+    let org_cache = PermissionCache::new(cache);
+    let org_checker = Arc::new(CachedOrgAuthorizationChecker::new(
+        pool,
+        Arc::new(org_cache),
+    ));
     Ok(Arc::new(AppOrganizationService::new(
         org_repository,
         org_membership_repository,
@@ -188,7 +191,7 @@ pub struct AppState {
             PostgresPointsRepository,
             PermissionBasedPointsPolicy,
             PostgresUserRoleRepository,
-            RedisPermissionChecker,
+            CachedPermissionChecker,
         >,
     >,
 
@@ -200,7 +203,7 @@ pub struct AppState {
     pub public_base_url: String,
 
     /// Permission checker using custom RBAC implementation
-    pub permission_checker: Arc<RedisPermissionChecker>,
+    pub permission_checker: Arc<CachedPermissionChecker>,
 
     /// Application environment (dev/prod/test)
     pub app_env: String,
@@ -218,7 +221,7 @@ pub struct AppState {
     /// Idempotency service
     pub idempotency_service: Arc<
         herald_core::domain::points::IdempotencyService<
-            herald_core::infrastructure::points::RedisIdempotencyStore,
+            herald_core::infrastructure::points::CachedIdempotencyStore,
         >,
     >,
 
@@ -234,7 +237,7 @@ pub struct AppState {
             PostgresAdminUserRepository,
             PostgresUserRoleRepository,
             PostgresRolePolicyRepository,
-            RedisPermissionChecker,
+            CachedPermissionChecker,
             PostgresAuditEventRepository,
             BrowserTokenStore,
         >,
@@ -245,7 +248,7 @@ pub struct AppState {
         RoleAssignmentServiceImpl<
             PostgresUserRoleRepository,
             PostgresRolePolicyRepository,
-            RedisPermissionChecker,
+            CachedPermissionChecker,
         >,
     >,
 
@@ -254,7 +257,7 @@ pub struct AppState {
         UserPermissionServiceImpl<
             PostgresUserRoleRepository,
             PostgresRolePolicyRepository,
-            RedisPermissionChecker,
+            CachedPermissionChecker,
         >,
     >,
 
@@ -271,7 +274,7 @@ pub struct AppState {
             PostgresBillingRepository,
             PostgresPaymentAttemptRepository,
             PostgresUserRoleRepository,
-            RedisPermissionChecker,
+            CachedPermissionChecker,
         >,
     >,
 

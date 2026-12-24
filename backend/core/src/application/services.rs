@@ -12,9 +12,9 @@ use crate::domain::{
 use crate::infrastructure::{
     audit::PostgresAuditEventRepository,
     authorization::{
-        PermissionCheckerAuthorizationRepository, PostgresPermissionRepository,
-        PostgresRolePermissionRepository, PostgresRoleRepository, PostgresUserRoleRepository,
-        RedisPermissionChecker,
+        CachedPermissionChecker, PermissionCheckerAuthorizationRepository,
+        PostgresPermissionRepository, PostgresRolePermissionRepository, PostgresRoleRepository,
+        PostgresUserRoleRepository,
     },
     client::PostgresClientRepository,
     oauth::{PostgresOAuthConfigRepository, PostgresOAuthRepository},
@@ -23,10 +23,6 @@ use crate::infrastructure::{
     user::repositories::{PostgresUserRepository, PostgresVerificationRepository},
 };
 use std::sync::Arc;
-
-// ============================================================================
-// Type Aliases - Simplify complex types
-// ============================================================================
 
 // Repository type aliases
 type UserRepo = PostgresUserRepository;
@@ -81,11 +77,7 @@ pub type OAuthConfigServiceType = OAuthConfigService<
 >;
 
 // Permission checker type alias
-pub type PermissionCheckerType = RedisPermissionChecker;
-
-// ============================================================================
-// Application Service
-// ============================================================================
+pub type PermissionCheckerType = CachedPermissionChecker;
 
 #[derive(Clone, Debug)]
 pub struct ApplicationService {

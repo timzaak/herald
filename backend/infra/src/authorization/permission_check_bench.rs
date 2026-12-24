@@ -1,6 +1,3 @@
-// =============================================================================
-// Permission Check Performance Benchmarks
-// =============================================================================
 //
 // Performance tests for the RBAC permission system
 // Validates performance requirements:
@@ -8,7 +5,6 @@
 // - Support 1000+ QPS
 // - Cache hit rate > 90%
 //
-// =============================================================================
 
 #[cfg(test)]
 mod performance_tests {
@@ -20,9 +16,9 @@ mod performance_tests {
     /// Helper to create a test permission checker
     /// Note: This requires actual DB and Redis connections
     /// In a real benchmark, you'd use a dedicated test database
-    async fn setup_test_checker() -> RedisPermissionChecker {
+    async fn setup_test_checker() -> CachedPermissionChecker {
         let cache = Arc::new(RwLock::new(
-            RedisCache::new("redis://localhost:6379/1")
+            PermissionCache::new("redis://localhost:6379/1")
                 .expect("Failed to create Redis cache")
         ));
         let db = Arc::new(
@@ -30,7 +26,7 @@ mod performance_tests {
                 .await
                 .expect("Failed to connect to database")
         );
-        RedisPermissionChecker::new(db, cache)
+        CachedPermissionChecker::new(db, cache)
     }
 
     /// Benchmark 1: Permission Check P95 Latency

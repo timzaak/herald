@@ -32,7 +32,7 @@ use herald_core::domain::user_passkey::{
 };
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
 use herald_core::infrastructure::user_passkey::{
-    PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository, RedisPasskeyChallengeStore,
+    CachedPasskeyChallengeStore, PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository,
 };
 
 use crate::passkey_rp::{ensure_passkey_enabled, resolve_passkey_rp};
@@ -557,12 +557,12 @@ fn passkey_service(
 ) -> Result<
     UserPasskeyService<
         PostgresUserPasskeyRepository,
-        RedisPasskeyChallengeStore,
+        CachedPasskeyChallengeStore,
         PostgresPasskeyRealmConfigReader,
     >,
     ApiError,
 > {
-    let challenge_store = Arc::new(RedisPasskeyChallengeStore::new(state.cache.clone()));
+    let challenge_store = Arc::new(CachedPasskeyChallengeStore::new(state.cache.clone()));
     let config_reader = Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone()));
 
     UserPasskeyService::new(repo, challenge_store, config_reader).map_err(map_passkey_error)

@@ -4,17 +4,17 @@ use herald_domain::user_passkey::ports::PasskeyChallengeStore;
 
 /// Passkey challenge store over the [`CacheBackend`] abstraction (Redis by
 /// default; in-process moka in memory mode).
-pub struct RedisPasskeyChallengeStore {
+pub struct CachedPasskeyChallengeStore {
     cache: CacheBackend,
 }
 
-impl RedisPasskeyChallengeStore {
+impl CachedPasskeyChallengeStore {
     pub fn new(cache: CacheBackend) -> Self {
         Self { cache }
     }
 }
 
-impl PasskeyChallengeStore for RedisPasskeyChallengeStore {
+impl PasskeyChallengeStore for CachedPasskeyChallengeStore {
     async fn store(&self, token: &str, payload: &[u8], ttl_secs: u64) -> Result<(), CoreError> {
         self.cache
             .set_ex(token, payload.to_vec(), ttl_secs)

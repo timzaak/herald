@@ -12,26 +12,26 @@ use herald_entity::{permissions, role_permissions, roles, user_roles};
 
 // Infrastructure implementations
 pub mod cache;
+pub mod cached_permission_checker;
 pub mod policies;
-pub mod redis_permission_checker;
 pub mod role_policy_repository;
 
-pub use cache::RedisCache;
+pub use cache::PermissionCache;
+pub use cached_permission_checker::CachedPermissionChecker;
 pub use policies::{
     PermissionBasedBillingPolicy, PermissionBasedClientPolicy, PermissionBasedOAuthConfigPolicy,
     PermissionBasedPointsPolicy, PermissionBasedRealmConfigPolicy, PermissionBasedRealmPolicy,
 };
-pub use redis_permission_checker::RedisPermissionChecker;
 pub use role_policy_repository::PostgresRolePolicyRepository;
 
 pub struct PermissionCheckerAuthorizationRepository {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
     db: Arc<sea_orm::DatabaseConnection>,
 }
 
 impl PermissionCheckerAuthorizationRepository {
     pub fn new(
-        permission_checker: Arc<RedisPermissionChecker>,
+        permission_checker: Arc<CachedPermissionChecker>,
         db: Arc<sea_orm::DatabaseConnection>,
     ) -> Self {
         Self {
@@ -327,13 +327,13 @@ impl PostgresPermissionRepository {
 
 pub struct PostgresRolePermissionRepository {
     db: Arc<sea_orm::DatabaseConnection>,
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PostgresRolePermissionRepository {
     pub fn new(
         db: Arc<sea_orm::DatabaseConnection>,
-        permission_checker: Arc<RedisPermissionChecker>,
+        permission_checker: Arc<CachedPermissionChecker>,
     ) -> Self {
         Self {
             db,
@@ -351,13 +351,13 @@ impl PostgresRolePermissionRepository {
 
 pub struct PostgresUserRoleRepository {
     db: Arc<sea_orm::DatabaseConnection>,
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PostgresUserRoleRepository {
     pub fn new(
         db: Arc<sea_orm::DatabaseConnection>,
-        permission_checker: Arc<RedisPermissionChecker>,
+        permission_checker: Arc<CachedPermissionChecker>,
     ) -> Self {
         Self {
             db,

@@ -1,5 +1,5 @@
 //! Single source of the `resource.action` policy-matching semantics shared by
-//! the flat RBAC check path (infra `RedisPermissionChecker`) and the
+//! the flat RBAC check path (infra `CachedPermissionChecker`) and the
 //! organization authorization layer (tier evaluation and in-org self-hold
 //! comparison). Both consumers must read these items so the two surfaces can
 //! never drift apart.

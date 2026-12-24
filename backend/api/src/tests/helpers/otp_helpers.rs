@@ -13,8 +13,8 @@
 // `expires_at_ms`).
 //
 // These helpers MUST stay mechanically in sync with
-// `backend/api-auth/src/email_otp.rs` (`otp_redis_key`,
-// `otp_attempts_redis_key`, `StoredOtp`, and the `OTP_*` constants). They do
+// `backend/api-auth/src/email_otp.rs` (`otp_cache_key`,
+// `otp_attempts_cache_key`, `StoredOtp`, and the `OTP_*` constants). They do
 // NOT modify production code.
 
 #![allow(dead_code)]
@@ -31,18 +31,18 @@ fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 
-/// Reproduce `email_otp::otp_redis_key`:
+/// Reproduce `email_otp::otp_cache_key`:
 /// `emailotp:{realm_id}:{sha256(normalize_email(email))}` (hex digest).
-pub fn otp_redis_key(realm_id: &str, email: &str) -> String {
+pub fn otp_cache_key(realm_id: &str, email: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(normalize_email(email).as_bytes());
     let digest = hex::encode(hasher.finalize());
     format!("emailotp:{realm_id}:{digest}")
 }
 
-/// Reproduce `email_otp::otp_attempts_redis_key`:
+/// Reproduce `email_otp::otp_attempts_cache_key`:
 /// `emailotp:attempts:{realm_id}:{digest}` (plain INCR counter).
-pub fn otp_attempts_redis_key(realm_id: &str, email: &str) -> String {
+pub fn otp_attempts_cache_key(realm_id: &str, email: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(normalize_email(email).as_bytes());
     let digest = hex::encode(hasher.finalize());
@@ -94,8 +94,8 @@ pub async fn inject_otp_code(
         expires_at_ms: Some(now_epoch_ms() + ttl_secs * 1000),
     };
     let stored_json = serde_json::to_string(&stored).expect("failed to serialize StoredOtp");
-    let key = otp_redis_key(realm_id, email);
-    let attempts_key = otp_attempts_redis_key(realm_id, email);
+    let key = otp_cache_key(realm_id, email);
+    let attempts_key = otp_attempts_cache_key(realm_id, email);
 
     let conn = &ctx._app_state.cache;
     conn.set_ex(&key, stored_json.into_bytes(), ttl_secs)
@@ -117,7 +117,7 @@ pub async fn inject_otp_code(
 /// — no failed verify yet, or the code was consumed/invalidated, which deletes
 /// the counter).
 pub async fn read_otp_attempts(ctx: &TestContext, realm_id: &str, email: &str) -> Option<i64> {
-    let key = otp_attempts_redis_key(realm_id, email);
+    let key = otp_attempts_cache_key(realm_id, email);
     let conn = &ctx._app_state.cache;
     conn.get(&key)
         .await
@@ -131,14 +131,14 @@ pub async fn read_otp_attempts(ctx: &TestContext, realm_id: &str, email: &str) -
 /// present, so absence-proofs of "no code was issued" must assert on this
 /// key, not on the counter.
 pub async fn read_otp_code(ctx: &TestContext, realm_id: &str, email: &str) -> Option<String> {
-    let key = otp_redis_key(realm_id, email);
+    let key = otp_cache_key(realm_id, email);
     let conn = &ctx._app_state.cache;
     conn.get(&key).await.expect("failed to read OTP code key")
 }
 
 /// Delete the stored OTP key for an email (test cleanup / explicit invalidation).
 pub async fn delete_otp_code(ctx: &TestContext, realm_id: &str, email: &str) {
-    let key = otp_redis_key(realm_id, email);
+    let key = otp_cache_key(realm_id, email);
     let conn = &ctx._app_state.cache;
     conn.del(&key).await.expect("failed to delete OTP key");
 }
@@ -197,7 +197,7 @@ fn sms_phone_digest(e164: &str) -> String {
 }
 
 /// Reproduce `sms_otp::login_otp_key`.
-pub fn sms_otp_redis_key(realm_id: &str, e164: &str) -> String {
+pub fn sms_otp_cache_key(realm_id: &str, e164: &str) -> String {
     format!("smsotp:{}:{}", realm_id, sms_phone_digest(e164))
 }
 
@@ -259,7 +259,7 @@ pub async fn inject_sms_otp_code(
 ) {
     inject_sms_code_at_key(
         ctx,
-        &sms_otp_redis_key(realm_id, e164),
+        &sms_otp_cache_key(realm_id, e164),
         &sms_otp_attempts_key(realm_id, e164),
         code,
         attempts,
@@ -332,7 +332,7 @@ async fn inject_sms_code_at_key(
 /// `None` = no code stored — the key for "no code was issued" absence proofs.
 pub async fn read_sms_otp_code(ctx: &TestContext, realm_id: &str, e164: &str) -> Option<String> {
     let conn = &ctx._app_state.cache;
-    conn.get(&sms_otp_redis_key(realm_id, e164))
+    conn.get(&sms_otp_cache_key(realm_id, e164))
         .await
         .expect("failed to read SMS code key")
 }

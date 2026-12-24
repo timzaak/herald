@@ -10,10 +10,10 @@ use herald_core::domain::points::PointsService;
 use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
 use herald_core::infrastructure::authentication::init_authentication_functions;
 use herald_core::infrastructure::authorization::policies::PermissionBasedPointsPolicy;
-use herald_core::infrastructure::authorization::{RedisCache, RedisPermissionChecker};
+use herald_core::infrastructure::authorization::{CachedPermissionChecker, PermissionCache};
 use herald_core::infrastructure::cache::CacheBackend;
 use herald_core::infrastructure::points::init_idempotency_function;
-use herald_core::infrastructure::points::{PostgresPointsRepository, RedisIdempotencyStore};
+use herald_core::infrastructure::points::{CachedIdempotencyStore, PostgresPointsRepository};
 use herald_core::infrastructure::realm_config::PostgresRealmConfigRepository;
 use herald_core::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
@@ -118,9 +118,9 @@ impl AsyncTestContext for SchemaTestContext {
             .expect("Failed to create RedisConnectionManager");
         let cache = CacheBackend::redis(redis_manager.clone());
 
-        // 7. 创建 RedisPermissionChecker（使用新的 RedisCache）
-        let redis_cache = RedisCache::new(cache.clone());
-        let permission_checker = Arc::new(RedisPermissionChecker::new(
+        // 7. 创建 CachedPermissionChecker（使用新的 PermissionCache）
+        let redis_cache = PermissionCache::new(cache.clone());
+        let permission_checker = Arc::new(CachedPermissionChecker::new(
             Arc::new(sea_conn.clone()),
             Arc::new(tokio::sync::RwLock::new(redis_cache)),
         ));
@@ -395,7 +395,7 @@ impl AsyncTestContext for SchemaTestContext {
             subscription_service,
             registration_service,
             idempotency_service: Arc::new(herald_core::domain::points::IdempotencyService::new(
-                Arc::new(RedisIdempotencyStore::new(cache.clone())),
+                Arc::new(CachedIdempotencyStore::new(cache.clone())),
             )),
             webhook_service: Arc::new(WebhookService::new(Arc::new(WebhookEventRepository::new(
                 pool_with_schema.clone(),

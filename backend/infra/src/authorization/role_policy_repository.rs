@@ -1,7 +1,7 @@
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use std::sync::Arc;
 
-use crate::authorization::RedisPermissionChecker;
+use crate::authorization::CachedPermissionChecker;
 use herald_domain::authorization::permission_service::PermissionService;
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::rbac_init::{CreateRolePolicyRequest, RolePolicyRepository};
@@ -10,13 +10,13 @@ use herald_entity::role_policies;
 /// PostgreSQL implementation of RolePolicyRepository
 pub struct PostgresRolePolicyRepository {
     db: Arc<DatabaseConnection>,
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PostgresRolePolicyRepository {
     pub fn new(
         db: Arc<DatabaseConnection>,
-        permission_checker: Arc<RedisPermissionChecker>,
+        permission_checker: Arc<CachedPermissionChecker>,
     ) -> Self {
         Self {
             db,

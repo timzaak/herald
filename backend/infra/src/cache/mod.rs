@@ -16,6 +16,11 @@ use std::time::{Duration, Instant};
 use crate::redis::RedisConnectionManager;
 pub use crate::redis::RedisError;
 
+/// The cache abstraction's error type, named for the layer rather than the
+/// default backend; aliased so Redis-native and cache-layer code share one
+/// error type.
+pub type CacheError = RedisError;
+
 /// Cache backend selector, built once at startup from `[cache] backend`.
 ///
 /// Cheap to clone; both variants are internally shared handles.
@@ -49,7 +54,7 @@ impl CacheBackend {
     }
 
     /// GET a string value. `Ok(None)` = key missing (Redis TTL -2 case).
-    pub async fn get(&self, key: &str) -> Result<Option<String>, RedisError> {
+    pub async fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -61,7 +66,7 @@ impl CacheBackend {
     }
 
     /// GET raw bytes (binary-safe values).
-    pub async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, RedisError> {
+    pub async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -79,7 +84,7 @@ impl CacheBackend {
         key: &str,
         value: impl Into<Vec<u8>>,
         ttl_secs: u64,
-    ) -> Result<(), RedisError> {
+    ) -> Result<(), CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -90,7 +95,7 @@ impl CacheBackend {
         }
     }
 
-    pub async fn del(&self, key: &str) -> Result<(), RedisError> {
+    pub async fn del(&self, key: &str) -> Result<(), CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -103,7 +108,7 @@ impl CacheBackend {
 
     /// Atomic read-and-delete (Redis GETDEL): two racing readers can never
     /// both observe the value.
-    pub async fn get_del(&self, key: &str) -> Result<Option<Vec<u8>>, RedisError> {
+    pub async fn get_del(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -117,7 +122,7 @@ impl CacheBackend {
 
     /// INCR by delta. A missing key starts at 0 (Redis INCR semantics);
     /// the key's remaining TTL is preserved.
-    pub async fn incr(&self, key: &str, delta: i64) -> Result<i64, RedisError> {
+    pub async fn incr(&self, key: &str, delta: i64) -> Result<i64, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -130,7 +135,7 @@ impl CacheBackend {
 
     /// EXPIRE — set a TTL on an existing key. Returns whether the key existed
     /// (Redis EXPIRE return: 1/0).
-    pub async fn expire(&self, key: &str, ttl_secs: u64) -> Result<bool, RedisError> {
+    pub async fn expire(&self, key: &str, ttl_secs: u64) -> Result<bool, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -143,7 +148,7 @@ impl CacheBackend {
 
     /// TTL in seconds with Redis semantics: -2 = key missing, -1 = no expiry,
     /// otherwise remaining seconds.
-    pub async fn ttl(&self, key: &str) -> Result<i64, RedisError> {
+    pub async fn ttl(&self, key: &str) -> Result<i64, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -154,7 +159,7 @@ impl CacheBackend {
         }
     }
 
-    pub async fn exists(&self, key: &str) -> Result<bool, RedisError> {
+    pub async fn exists(&self, key: &str) -> Result<bool, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -175,7 +180,7 @@ impl CacheBackend {
         key: &str,
         limit: i64,
         window_secs: usize,
-    ) -> Result<(i64, i64), RedisError> {
+    ) -> Result<(i64, i64), CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -200,7 +205,7 @@ impl CacheBackend {
         key: &str,
         value: impl Into<Vec<u8>>,
         ttl_secs: u64,
-    ) -> Result<bool, RedisError> {
+    ) -> Result<bool, CacheError> {
         self.set_if_absent_ms(key, value, ttl_secs.saturating_mul(1000))
             .await
     }
@@ -212,9 +217,9 @@ impl CacheBackend {
         key: &str,
         value: impl Into<Vec<u8>>,
         ttl_ms: u64,
-    ) -> Result<bool, RedisError> {
+    ) -> Result<bool, CacheError> {
         if ttl_ms == 0 {
-            return Err(RedisError::CommandFailed(
+            return Err(CacheError::CommandFailed(
                 "invalid expire time in 'set' command".to_string(),
             ));
         }
@@ -252,7 +257,7 @@ impl CacheBackend {
         key: &str,
         code: &str,
         ttl_secs: u64,
-    ) -> Result<bool, RedisError> {
+    ) -> Result<bool, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -281,7 +286,7 @@ return 'OK'
                 match result.as_str() {
                     "OK" => Ok(true),
                     "REPLAY" => Ok(false),
-                    other => Err(RedisError::CommandFailed(format!(
+                    other => Err(CacheError::CommandFailed(format!(
                         "Unexpected replay-guard script result: {other}"
                     ))),
                 }
@@ -290,7 +295,7 @@ return 'OK'
         }
     }
 
-    pub async fn sadd(&self, key: &str, member: &str) -> Result<(), RedisError> {
+    pub async fn sadd(&self, key: &str, member: &str) -> Result<(), CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -301,7 +306,7 @@ return 'OK'
         }
     }
 
-    pub async fn srem(&self, key: &str, member: &str) -> Result<(), RedisError> {
+    pub async fn srem(&self, key: &str, member: &str) -> Result<(), CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -312,7 +317,7 @@ return 'OK'
         }
     }
 
-    pub async fn smembers(&self, key: &str) -> Result<Vec<String>, RedisError> {
+    pub async fn smembers(&self, key: &str) -> Result<Vec<String>, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -325,7 +330,7 @@ return 'OK'
 
     /// SCAN keys matching a glob pattern (only the `*` wildcard is
     /// supported). Cursor-based on Redis, a full iteration on memory.
-    pub async fn scan_keys(&self, pattern: &str) -> Result<Vec<String>, RedisError> {
+    pub async fn scan_keys(&self, pattern: &str) -> Result<Vec<String>, CacheError> {
         match self {
             Self::Redis(m) => {
                 let mut conn = m.get().await?;
@@ -363,7 +368,7 @@ return 'OK'
     /// group on Redis (MULTI/EXEC) and sequentially in memory (each write
     /// is per-key atomic; the group is unconditional, so no cross-key
     /// invariant is observable).
-    pub async fn set_batch_ex(&self, entries: &[(String, Vec<u8>, u64)]) -> Result<(), RedisError> {
+    pub async fn set_batch_ex(&self, entries: &[(String, Vec<u8>, u64)]) -> Result<(), CacheError> {
         if entries.is_empty() {
             return Ok(());
         }
@@ -387,7 +392,7 @@ return 'OK'
         }
     }
 
-    pub async fn delete_keys(&self, keys: &[String]) -> Result<(), RedisError> {
+    pub async fn delete_keys(&self, keys: &[String]) -> Result<(), CacheError> {
         if keys.is_empty() {
             return Ok(());
         }
@@ -402,7 +407,7 @@ return 'OK'
     }
 
     /// Health probe. Memory always succeeds; Redis PINGs.
-    pub async fn health_check(&self) -> Result<(), RedisError> {
+    pub async fn health_check(&self) -> Result<(), CacheError> {
         match self {
             Self::Redis(m) => m.health_check().await,
             Self::Memory(_) => Ok(()),
@@ -529,7 +534,7 @@ impl MemoryCacheStore {
         self.flow_lock.lock().await
     }
 
-    pub async fn get(&self, key: &str) -> Result<Option<String>, RedisError> {
+    pub async fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
         Ok(self
             .kv
             .get(key)
@@ -537,17 +542,17 @@ impl MemoryCacheStore {
             .and_then(|v| String::from_utf8(v.data).ok()))
     }
 
-    pub async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, RedisError> {
+    pub async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         Ok(self.kv.get(key).await.map(|v| v.data))
     }
 
     /// SETEX via the awaited entry API: plain `insert` only enqueues the
     /// write on the future cache and is not immediately visible to reads.
-    pub async fn set_ex(&self, key: &str, data: Vec<u8>, ttl_secs: u64) -> Result<(), RedisError> {
+    pub async fn set_ex(&self, key: &str, data: Vec<u8>, ttl_secs: u64) -> Result<(), CacheError> {
         // Match Redis SETEX: ttl 0 is an invalid expire time, not a silent
         // write-and-vanish (the arms must not diverge on the same input).
         if ttl_secs == 0 {
-            return Err(RedisError::CommandFailed(
+            return Err(CacheError::CommandFailed(
                 "invalid expire time in 'setex' command".to_string(),
             ));
         }
@@ -561,7 +566,7 @@ impl MemoryCacheStore {
     /// KEEPTTL-style rewrite (Redis `SET key value KEEPTTL`): replace the
     /// value while the entry keeps its exact remaining TTL — one atomic
     /// entry compute, no separate TTL read. A missing entry is not revived.
-    pub async fn set_keepttl(&self, key: &str, data: Vec<u8>) -> Result<(), RedisError> {
+    pub async fn set_keepttl(&self, key: &str, data: Vec<u8>) -> Result<(), CacheError> {
         self.kv
             .entry(key.to_string())
             .and_compute_with(|maybe| async move {
@@ -580,7 +585,7 @@ impl MemoryCacheStore {
         Ok(())
     }
 
-    pub async fn del(&self, key: &str) -> Result<(), RedisError> {
+    pub async fn del(&self, key: &str) -> Result<(), CacheError> {
         self.kv
             .entry(key.to_string())
             .and_compute_with(|_| async move { Op::Remove })
@@ -588,12 +593,12 @@ impl MemoryCacheStore {
         Ok(())
     }
 
-    pub async fn get_del(&self, key: &str) -> Result<Option<Vec<u8>>, RedisError> {
+    pub async fn get_del(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         Ok(self.kv.remove(key).await.map(|v| v.data))
     }
 
     /// INCR preserving the key's remaining TTL, atomic per key.
-    pub async fn incr(&self, key: &str, delta: i64) -> Result<i64, RedisError> {
+    pub async fn incr(&self, key: &str, delta: i64) -> Result<i64, CacheError> {
         let entry = self
             .kv
             .entry(key.to_string())
@@ -617,17 +622,17 @@ impl MemoryCacheStore {
             | CompResult::ReplacedWith(entry)
             | CompResult::Unchanged(entry) => Ok(parse_counter(&entry.into_value().data) as i64),
             CompResult::StillNone(_) => {
-                Err(RedisError::CommandFailed("INCR entry vanished".to_string()))
+                Err(CacheError::CommandFailed("INCR entry vanished".to_string()))
             }
             CompResult::Removed(_) => {
-                Err(RedisError::CommandFailed("INCR entry removed".to_string()))
+                Err(CacheError::CommandFailed("INCR entry removed".to_string()))
             }
         }
     }
 
     /// EXPIRE with the rewrite done inside the atomic compute (never from a
     /// pre-read value, so a racing writer's data cannot be clobbered).
-    pub async fn expire(&self, key: &str, ttl_secs: u64) -> Result<bool, RedisError> {
+    pub async fn expire(&self, key: &str, ttl_secs: u64) -> Result<bool, CacheError> {
         let entry = self
             .kv
             .entry(key.to_string())
@@ -651,7 +656,7 @@ impl MemoryCacheStore {
         Ok(matches!(entry, CompResult::ReplacedWith(_)))
     }
 
-    pub async fn ttl(&self, key: &str) -> Result<i64, RedisError> {
+    pub async fn ttl(&self, key: &str) -> Result<i64, CacheError> {
         let now = Instant::now();
         Ok(self
             .kv
@@ -661,7 +666,7 @@ impl MemoryCacheStore {
             .unwrap_or(-2))
     }
 
-    pub async fn exists(&self, key: &str) -> Result<bool, RedisError> {
+    pub async fn exists(&self, key: &str) -> Result<bool, CacheError> {
         Ok(self.kv.contains_key(key))
     }
 
@@ -708,7 +713,7 @@ impl MemoryCacheStore {
         key: &str,
         code: &str,
         ttl_secs: u64,
-    ) -> Result<bool, RedisError> {
+    ) -> Result<bool, CacheError> {
         let entry = self
             .kv
             .entry(key.to_string())
@@ -743,7 +748,7 @@ impl MemoryCacheStore {
         key: &str,
         data: Vec<u8>,
         ttl_ms: u64,
-    ) -> Result<bool, RedisError> {
+    ) -> Result<bool, CacheError> {
         let entry = self
             .kv
             .entry(key.to_string())
@@ -764,7 +769,7 @@ impl MemoryCacheStore {
         Ok(matches!(entry, CompResult::Inserted(_)))
     }
 
-    pub fn sadd(&self, key: &str, member: &str) -> Result<(), RedisError> {
+    pub fn sadd(&self, key: &str, member: &str) -> Result<(), CacheError> {
         self.sets
             .lock()
             .expect("sets lock poisoned")
@@ -774,7 +779,7 @@ impl MemoryCacheStore {
         Ok(())
     }
 
-    pub fn srem(&self, key: &str, member: &str) -> Result<(), RedisError> {
+    pub fn srem(&self, key: &str, member: &str) -> Result<(), CacheError> {
         let mut sets = self.sets.lock().expect("sets lock poisoned");
         if let Some(set) = sets.get_mut(key) {
             set.remove(member);
@@ -786,7 +791,7 @@ impl MemoryCacheStore {
         Ok(())
     }
 
-    pub fn smembers(&self, key: &str) -> Result<Vec<String>, RedisError> {
+    pub fn smembers(&self, key: &str) -> Result<Vec<String>, CacheError> {
         Ok(self
             .sets
             .lock()
@@ -805,7 +810,7 @@ impl MemoryCacheStore {
             .collect()
     }
 
-    pub async fn delete_keys(&self, keys: &[String]) -> Result<(), RedisError> {
+    pub async fn delete_keys(&self, keys: &[String]) -> Result<(), CacheError> {
         for key in keys {
             self.kv
                 .entry(key.clone())

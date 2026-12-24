@@ -24,9 +24,9 @@ use crate::domain::{
 };
 use crate::infrastructure::{
     authorization::{
-        PermissionCheckerAuthorizationRepository, PostgresPermissionRepository,
-        PostgresRolePermissionRepository, PostgresRolePolicyRepository, PostgresRoleRepository,
-        PostgresUserRoleRepository, RedisPermissionChecker,
+        CachedPermissionChecker, PermissionCheckerAuthorizationRepository,
+        PostgresPermissionRepository, PostgresRolePermissionRepository,
+        PostgresRolePolicyRepository, PostgresRoleRepository, PostgresUserRoleRepository,
     },
     client::PostgresClientRepository,
     oauth::PostgresOAuthConfigRepository,
@@ -37,7 +37,7 @@ use crate::infrastructure::{
 
 pub struct ApplicationServiceBuilder {
     db: Option<Arc<DatabaseConnection>>,
-    permission_checker: Option<Arc<RedisPermissionChecker>>,
+    permission_checker: Option<Arc<CachedPermissionChecker>>,
 }
 
 impl ApplicationServiceBuilder {
@@ -53,7 +53,7 @@ impl ApplicationServiceBuilder {
         self
     }
 
-    pub fn with_permission_checker(mut self, checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn with_permission_checker(mut self, checker: Arc<CachedPermissionChecker>) -> Self {
         self.permission_checker = Some(checker);
         self
     }
@@ -198,7 +198,7 @@ impl Default for ApplicationServiceBuilder {
 /// Create application service with all dependencies injected
 pub async fn create_service(
     db: Arc<DatabaseConnection>,
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 ) -> Result<ApplicationService, String> {
     ApplicationServiceBuilder::new()
         .with_database(db)

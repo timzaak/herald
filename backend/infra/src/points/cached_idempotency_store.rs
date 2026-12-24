@@ -1,7 +1,6 @@
-// Redis Idempotency Store - Infrastructure Layer
-//
-// Redis implementation of the IdempotencyStore trait.
-// This provides the concrete storage backend for idempotency keys.
+// Cached idempotency store — the IdempotencyStore trait's storage backend
+// over the CacheBackend abstraction (Redis by default, in-process moka in
+// memory mode).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,12 +90,12 @@ pub async fn init_idempotency_function(redis: &RedisConnectionManager) -> Result
 /// [`init_idempotency_function`]) for cross-key atomicity; the memory path
 /// serializes the conditional write-pairs with an in-process flow lock,
 /// the single-instance equivalent of Redis's single-threaded execution.
-pub struct RedisIdempotencyStore {
+pub struct CachedIdempotencyStore {
     cache: CacheBackend,
     flow_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-impl RedisIdempotencyStore {
+impl CachedIdempotencyStore {
     pub fn new(cache: CacheBackend) -> Self {
         Self {
             cache,
@@ -105,7 +104,7 @@ impl RedisIdempotencyStore {
     }
 }
 
-impl IdempotencyStore for RedisIdempotencyStore {
+impl IdempotencyStore for CachedIdempotencyStore {
     fn get_from_cache(
         &self,
         cache_key: &str,

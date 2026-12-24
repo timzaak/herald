@@ -9,7 +9,7 @@ use herald_domain::user::entities::UserStatus;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::authorization::cache::RedisCache;
+use crate::authorization::cache::PermissionCache;
 
 /// Cache TTL for both organization cache families. Deliberately short and
 /// independent from the flat `principal_perm:*` parameters: membership
@@ -19,7 +19,7 @@ use crate::authorization::cache::RedisCache;
 const CACHE_TTL_SECS: u64 = 60;
 
 /// Organization permission checker with its own short-lived Redis caches,
-/// fully isolated from the flat `RedisPermissionChecker` key family.
+/// fully isolated from the flat `CachedPermissionChecker` key family.
 ///
 /// - `org_membership:{realmId}:{orgId}:{userId}` → [`OrgMemberRole`]
 /// - `org_role_policies:{realmId}:{roleId}` → `Vec<OrgPolicy>`
@@ -28,18 +28,18 @@ const CACHE_TTL_SECS: u64 = 60;
 /// and organization scoping are read from the database on every request —
 /// correctness first on the security-critical paths.
 ///
-/// Unlike the flat checker, the cache is shared as `Arc<RedisCache>` rather
-/// than wrapped in an `RwLock`: every `RedisCache` method takes `&self`
+/// Unlike the flat checker, the cache is shared as `Arc<PermissionCache>` rather
+/// than wrapped in an `RwLock`: every `PermissionCache` method takes `&self`
 /// (connections come from the pooled manager), so a lock would only
 /// serialize concurrent checks behind each Redis roundtrip.
 #[derive(Debug)]
-pub struct RedisOrgAuthorizationChecker {
+pub struct CachedOrgAuthorizationChecker {
     pool: PgPool,
-    cache: Arc<RedisCache>,
+    cache: Arc<PermissionCache>,
 }
 
-impl RedisOrgAuthorizationChecker {
-    pub fn new(pool: PgPool, cache: Arc<RedisCache>) -> Self {
+impl CachedOrgAuthorizationChecker {
+    pub fn new(pool: PgPool, cache: Arc<PermissionCache>) -> Self {
         Self { pool, cache }
     }
 
@@ -167,7 +167,7 @@ impl RedisOrgAuthorizationChecker {
     }
 }
 
-impl OrgAuthorizationChecker for RedisOrgAuthorizationChecker {
+impl OrgAuthorizationChecker for CachedOrgAuthorizationChecker {
     async fn check(
         &self,
         org: &Organization,

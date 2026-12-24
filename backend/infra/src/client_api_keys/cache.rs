@@ -5,7 +5,7 @@
 // an expected hit rate of ~90%.
 
 use crate::cache::CacheBackend;
-use crate::redis::RedisError;
+use crate::cache::CacheError;
 use chrono::{DateTime, Utc};
 use herald_domain::client_api_keys::entities::ClientApiKey;
 use serde::{Deserialize, Serialize};
@@ -174,7 +174,7 @@ impl ApiKeyCache {
     /// # Returns
     /// * `Ok(Some(cached_value))` if found in cache
     /// * `Ok(None)` if not found
-    /// * `Err(RedisError)` if Redis operation fails
+    /// * `Err(CacheError)` if a cache operation fails
     ///
     /// # Example
     /// ```rust,no_run
@@ -186,14 +186,14 @@ impl ApiKeyCache {
     pub async fn get(
         &self,
         api_key_plaintext: &str,
-    ) -> Result<Option<ApiKeyCacheValue>, RedisError> {
+    ) -> Result<Option<ApiKeyCacheValue>, CacheError> {
         let key = format!("api_key:{}", api_key_plaintext);
         let value: Option<String> = self.cache.get(&key).await?;
 
         match value {
             Some(v) => {
                 let cached = serde_json::from_str(&v)
-                    .map_err(|e| RedisError::CommandFailed(format!("JSON parse error: {}", e)))?;
+                    .map_err(|e| CacheError::CommandFailed(format!("JSON parse error: {}", e)))?;
                 Ok(Some(cached))
             }
             None => Ok(None),
@@ -209,7 +209,7 @@ impl ApiKeyCache {
     ///
     /// # Returns
     /// * `Ok(())` if successful
-    /// * `Err(RedisError)` if Redis operation fails
+    /// * `Err(CacheError)` if a cache operation fails
     ///
     /// # Example
     /// ```rust,no_run
@@ -220,14 +220,14 @@ impl ApiKeyCache {
         api_key_plaintext: &str,
         value: &ApiKeyCacheValue,
         ttl: u64,
-    ) -> Result<(), RedisError> {
+    ) -> Result<(), CacheError> {
         let key = format!("api_key:{}", api_key_plaintext);
 
         // Add randomization to TTL (±10 seconds) to prevent cache stampede
         let ttl_with_jitter = jittered_ttl(ttl);
 
         let json = serde_json::to_string(value)
-            .map_err(|e| RedisError::CommandFailed(format!("JSON stringify error: {}", e)))?;
+            .map_err(|e| CacheError::CommandFailed(format!("JSON stringify error: {}", e)))?;
 
         self.cache
             .set_ex(&key, json.into_bytes(), ttl_with_jitter)
@@ -251,12 +251,12 @@ impl ApiKeyCache {
         api_key_plaintext: &str,
         value: &ApiKeyCacheValue,
         ttl: u64,
-    ) -> Result<(), RedisError> {
+    ) -> Result<(), CacheError> {
         let key = format!("api_key:{}", api_key_plaintext);
 
         let ttl_with_jitter = jittered_ttl(ttl);
         let json = serde_json::to_string(value)
-            .map_err(|e| RedisError::CommandFailed(format!("JSON stringify error: {}", e)))?;
+            .map_err(|e| CacheError::CommandFailed(format!("JSON stringify error: {}", e)))?;
 
         let _: bool = self
             .cache
@@ -273,13 +273,13 @@ impl ApiKeyCache {
     ///
     /// # Returns
     /// * `Ok(())` if successful
-    /// * `Err(RedisError)` if Redis operation fails
+    /// * `Err(CacheError)` if a cache operation fails
     ///
     /// # Example
     /// ```rust,no_run
     /// cache.delete(&api_key_plaintext).await?;
     /// ```
-    pub async fn delete(&self, api_key_plaintext: &str) -> Result<(), RedisError> {
+    pub async fn delete(&self, api_key_plaintext: &str) -> Result<(), CacheError> {
         let key = format!("api_key:{}", api_key_plaintext);
 
         tracing::debug!(
@@ -306,20 +306,20 @@ impl ApiKeyCache {
     ///
     /// # Returns
     /// * `Ok(count)` - Number of keys deleted
-    /// * `Err(RedisError)` if Redis operation fails
+    /// * `Err(CacheError)` if a cache operation fails
     ///
     /// # Example
     /// ```rust,no_run
     /// let count = cache.delete_by_realm("realm-123").await?;
     /// println!("Deleted {} cached keys", count);
     /// ```
-    pub async fn delete_by_realm(&self, realm_id: &str) -> Result<usize, RedisError> {
+    pub async fn delete_by_realm(&self, realm_id: &str) -> Result<usize, CacheError> {
         let pattern = "api_key:*";
         let keys = self
             .cache
             .scan_keys(pattern)
             .await
-            .map_err(|e| RedisError::CommandFailed(format!("SCAN error: {}", e)))?;
+            .map_err(|e| CacheError::CommandFailed(format!("SCAN error: {}", e)))?;
 
         // Check and delete matching keys
         let mut deleted_count: usize = 0;

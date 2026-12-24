@@ -142,7 +142,7 @@ pub async fn assign_permission_to_role(
         }
     })?;
 
-    // Sync to role_policies so RedisPermissionChecker can find the permission
+    // Sync to role_policies so CachedPermissionChecker can find the permission
     sqlx::query(
         r#"
         INSERT INTO role_policies (id, realm_id, role_id, resource, action)

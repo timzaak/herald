@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::authorization::redis_permission_checker::RedisPermissionChecker;
+use crate::authorization::cached_permission_checker::CachedPermissionChecker;
 use herald_domain::authentication::Identity;
 use herald_domain::authorization::permission_service::PermissionService;
 use herald_domain::billing::policies::BillingPolicy;
@@ -13,16 +13,16 @@ use herald_domain::points::policies::PointsPolicy;
 
 use uuid::Uuid;
 
-/// NOTE: Uses concrete RedisPermissionChecker type instead of trait object
+/// NOTE: Uses concrete CachedPermissionChecker type instead of trait object
 /// because PermissionService trait has `impl Future` return types which are
 /// not dyn-compatible (cannot be used as `dyn PermissionService`).
 #[derive(Debug, Clone)]
 pub struct PermissionBasedRealmPolicy {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PermissionBasedRealmPolicy {
-    pub fn new(permission_checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn new(permission_checker: Arc<CachedPermissionChecker>) -> Self {
         Self { permission_checker }
     }
 }
@@ -102,16 +102,16 @@ impl RealmPolicy for PermissionBasedRealmPolicy {
     }
 }
 
-/// NOTE: Uses concrete RedisPermissionChecker type instead of trait object
+/// NOTE: Uses concrete CachedPermissionChecker type instead of trait object
 /// because PermissionService trait has `impl Future` return types which are
 /// not dyn-compatible (cannot be used as `dyn PermissionService`).
 #[derive(Debug, Clone)]
 pub struct PermissionBasedClientPolicy {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PermissionBasedClientPolicy {
-    pub fn new(permission_checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn new(permission_checker: Arc<CachedPermissionChecker>) -> Self {
         Self { permission_checker }
     }
 }
@@ -205,11 +205,11 @@ impl ClientPolicy for PermissionBasedClientPolicy {
 
 #[derive(Debug, Clone)]
 pub struct PermissionBasedRealmConfigPolicy {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PermissionBasedRealmConfigPolicy {
-    pub fn new(permission_checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn new(permission_checker: Arc<CachedPermissionChecker>) -> Self {
         Self { permission_checker }
     }
 }
@@ -266,11 +266,11 @@ impl RealmConfigPolicy for PermissionBasedRealmConfigPolicy {
 
 #[derive(Debug, Clone)]
 pub struct PermissionBasedOAuthConfigPolicy {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PermissionBasedOAuthConfigPolicy {
-    pub fn new(permission_checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn new(permission_checker: Arc<CachedPermissionChecker>) -> Self {
         Self { permission_checker }
     }
 }
@@ -337,16 +337,16 @@ impl OAuthConfigPolicy for PermissionBasedOAuthConfigPolicy {
     }
 }
 
-/// NOTE: Uses concrete RedisPermissionChecker type instead of trait object
+/// NOTE: Uses concrete CachedPermissionChecker type instead of trait object
 /// because PermissionService trait has `impl Future` return types which are
 /// not dyn-compatible (cannot be used as `dyn PermissionService`).
 #[derive(Debug, Clone)]
 pub struct PermissionBasedBillingPolicy {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PermissionBasedBillingPolicy {
-    pub fn new(permission_checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn new(permission_checker: Arc<CachedPermissionChecker>) -> Self {
         Self { permission_checker }
     }
 }
@@ -400,16 +400,16 @@ impl BillingPolicy for PermissionBasedBillingPolicy {
     }
 }
 
-/// NOTE: Uses concrete RedisPermissionChecker type instead of trait object
+/// NOTE: Uses concrete CachedPermissionChecker type instead of trait object
 /// because PermissionService trait has `impl Future` return types which are
 /// not dyn-compatible (cannot be used as `dyn PermissionService`).
 #[derive(Debug, Clone)]
 pub struct PermissionBasedPointsPolicy {
-    permission_checker: Arc<RedisPermissionChecker>,
+    permission_checker: Arc<CachedPermissionChecker>,
 }
 
 impl PermissionBasedPointsPolicy {
-    pub fn new(permission_checker: Arc<RedisPermissionChecker>) -> Self {
+    pub fn new(permission_checker: Arc<CachedPermissionChecker>) -> Self {
         Self { permission_checker }
     }
 

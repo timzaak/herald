@@ -145,10 +145,10 @@ pub struct EmailOtpStatusResponse {
     pub enabled: bool,
 }
 
-/// Stored OTP payload (JSON in Redis). `code` holds the sha256 digest
-/// (`hash_otp_code`) so a Redis leak yields nothing redeemable; the raw code
+/// Stored OTP payload (JSON in the cache). `code` holds the sha256 digest
+/// (`hash_otp_code`) so a cache leak yields nothing redeemable; the raw code
 /// lives only in the non-production debug echo (`otp_debug_key`). Attempts
-/// are counted in a SEPARATE Redis key (see [`otp_attempts_redis_key`]) via
+/// are counted in a SEPARATE cache key (see [`otp_attempts_cache_key`]) via
 /// atomic INCR — a GET/SET counter inside this JSON would let concurrent
 /// guesses each read the same snapshot and never reach `max_attempts`.
 #[derive(Serialize, Deserialize)]
@@ -182,13 +182,13 @@ fn now_epoch_ms() -> u64 {
 /// `emailotp:{realm_id}:{sha256(email trim+lowercase)}`. The email is normalized
 /// (trimmed + lowercased) before hashing so casing/whitespace variations collapse
 /// to the same key (and thus the same code / attempt counter).
-fn otp_redis_key(realm_id: &str, email: &str) -> String {
+fn otp_cache_key(realm_id: &str, email: &str) -> String {
     format!("emailotp:{realm_id}:{}", otp_email_digest(email))
 }
 
-/// Atomic INCR-backed attempt counter companion to [`otp_redis_key`]. Deleted
+/// Atomic INCR-backed attempt counter companion to [`otp_cache_key`]. Deleted
 /// together with the code key on success/exhaustion/re-send.
-fn otp_attempts_redis_key(realm_id: &str, email: &str) -> String {
+fn otp_attempts_cache_key(realm_id: &str, email: &str) -> String {
     format!("emailotp:attempts:{realm_id}:{}", otp_email_digest(email))
 }
 
@@ -394,8 +394,8 @@ pub async fn send(
     };
     let stored_json = serde_json::to_string(&stored)
         .map_err(|_| ApiError::internal("Failed to serialize OTP state".to_string()))?;
-    let key = otp_redis_key(&realm_id, &email);
-    let attempts_key = otp_attempts_redis_key(&realm_id, &email);
+    let key = otp_cache_key(&realm_id, &email);
+    let attempts_key = otp_attempts_cache_key(&realm_id, &email);
     {
         state
             .cache
@@ -521,8 +521,8 @@ pub async fn verify(
     // same (stolen) code cannot both read it. On a mismatch the code is
     // restored below (unless attempts ran out), preserving the multi-attempt
     // contract.
-    let key = otp_redis_key(&realm_id, &email);
-    let attempts_key = otp_attempts_redis_key(&realm_id, &email);
+    let key = otp_cache_key(&realm_id, &email);
+    let attempts_key = otp_attempts_cache_key(&realm_id, &email);
     let stored_raw: Option<String> = state
         .cache
         .get_del(&key)
@@ -1147,11 +1147,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn otp_redis_key_normalizes_case_and_whitespace() {
+    fn otp_cache_key_normalizes_case_and_whitespace() {
         // Same logical email must collapse to one key so casing/whitespace
         // variations cannot fragment the code store or the attempt counter.
-        let upper = otp_redis_key("realm-1", "  Alice@Example.COM ");
-        let lower = otp_redis_key("realm-1", "alice@example.com");
+        let upper = otp_cache_key("realm-1", "  Alice@Example.COM ");
+        let lower = otp_cache_key("realm-1", "alice@example.com");
         assert_eq!(upper, lower);
         assert!(
             upper.starts_with("emailotp:realm-1:"),
@@ -1164,9 +1164,9 @@ mod tests {
     }
 
     #[test]
-    fn otp_redis_key_is_realm_scoped() {
-        let a = otp_redis_key("realm-a", "alice@example.com");
-        let b = otp_redis_key("realm-b", "alice@example.com");
+    fn otp_cache_key_is_realm_scoped() {
+        let a = otp_cache_key("realm-a", "alice@example.com");
+        let b = otp_cache_key("realm-b", "alice@example.com");
         assert_ne!(a, b, "different realms must not share OTP keys");
     }
 
@@ -1174,8 +1174,8 @@ mod tests {
     fn otp_attempts_key_shares_digest_with_code_key() {
         // The counter key must address the same (realm, normalized email) as
         // the code key so send/verify keep them in lockstep.
-        let code_key = otp_redis_key("realm-1", "  Alice@Example.COM ");
-        let attempts_key = otp_attempts_redis_key("realm-1", "alice@example.com");
+        let code_key = otp_cache_key("realm-1", "  Alice@Example.COM ");
+        let attempts_key = otp_attempts_cache_key("realm-1", "alice@example.com");
         assert_eq!(
             code_key.trim_start_matches("emailotp:realm-1:"),
             attempts_key.trim_start_matches("emailotp:attempts:realm-1:")

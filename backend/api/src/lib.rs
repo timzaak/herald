@@ -63,7 +63,7 @@ use herald_core::infrastructure::authentication::{
     RedisBrowserTokenService, RedisReauthStore, init_authentication_functions,
 };
 use herald_core::infrastructure::authorization::{
-    RedisCache, RedisPermissionChecker,
+    CachedPermissionChecker, PermissionCache,
     policies::{PermissionBasedBillingPolicy, PermissionBasedPointsPolicy},
 };
 use herald_core::infrastructure::billing::{
@@ -295,8 +295,8 @@ pub async fn build_app_state_with_migrations(
     };
 
     // Initialize PermissionChecker with Redis cache
-    let redis_cache = RedisCache::new(cache.clone());
-    let permission_checker = Arc::new(RedisPermissionChecker::new(
+    let redis_cache = PermissionCache::new(cache.clone());
+    let permission_checker = Arc::new(CachedPermissionChecker::new(
         Arc::new(db.clone()),
         Arc::new(tokio::sync::RwLock::new(redis_cache)),
     ));
@@ -584,7 +584,7 @@ pub async fn build_app_state_with_migrations(
     let api_key_cache = ApiKeyCache::new(cache.clone());
     let api_key_repo = Arc::new(ClientApiKeyRepository::new(db.clone().into()));
     let idempotency_service = Arc::new(points::IdempotencyService::new(Arc::new(
-        herald_core::infrastructure::points::RedisIdempotencyStore::new(cache.clone()),
+        herald_core::infrastructure::points::CachedIdempotencyStore::new(cache.clone()),
     )));
     let webhook_event_repository = Arc::new(WebhookEventRepository::new(pg_pool.clone()));
     let webhook_service = Arc::new(WebhookService::new(webhook_event_repository));

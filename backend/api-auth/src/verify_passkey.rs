@@ -39,7 +39,7 @@ use herald_core::domain::security_constants::{
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_passkey::{PasskeyError, PasskeyLoginState, UserPasskeyService};
 use herald_core::infrastructure::user_passkey::{
-    PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository, RedisPasskeyChallengeStore,
+    CachedPasskeyChallengeStore, PostgresPasskeyRealmConfigReader, PostgresUserPasskeyRepository,
 };
 
 use crate::browser_token::BrowserTokenResponse;
@@ -868,13 +868,13 @@ fn passkey_service(
 ) -> Result<
     UserPasskeyService<
         PostgresUserPasskeyRepository,
-        RedisPasskeyChallengeStore,
+        CachedPasskeyChallengeStore,
         PostgresPasskeyRealmConfigReader,
     >,
     ApiError,
 > {
     let repo = Arc::new(PostgresUserPasskeyRepository::new(state.db.clone()));
-    let challenge_store = Arc::new(RedisPasskeyChallengeStore::new(state.cache.clone()));
+    let challenge_store = Arc::new(CachedPasskeyChallengeStore::new(state.cache.clone()));
     let config_reader = Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone()));
 
     UserPasskeyService::new(repo, challenge_store, config_reader).map_err(map_passkey_setup_error)
