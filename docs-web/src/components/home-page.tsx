@@ -116,8 +116,9 @@ export function HomePage({
                   <ArrowUpRight size={16} />
                 </Link>
               </div>
+              <SkillPrompt text={texts.skillPrompt} zh={zh} />
             </div>
-            <AccountFlow />
+            <AccountFlow zh={zh} />
             <button
               className="motion-reduce:hidden absolute right-5 bottom-20 z-10 rounded-[3px] border border-(--edge) p-2 hover:bg-(--panel-raised) cursor-pointer"
               type="button"
@@ -348,17 +349,102 @@ function QuickStart({ texts }: { texts: HomeTexts }) {
   );
 }
 
-function AccountFlow() {
+function SkillPrompt({ text, zh }: { text: string; zh: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 inline-flex max-w-full items-center gap-2 rounded-[3px] border border-(--edge) bg-(--ink)/65 px-3 py-2 font-mono text-xs text-(--panel-text)">
+      <span className="text-(--gold)" aria-hidden="true">
+        $
+      </span>
+      <a
+        href="/SKILL.md"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="truncate hover:text-(--gold) hover:underline underline-offset-4"
+        title={zh ? "查看 SKILL.md" : "Open SKILL.md"}
+      >
+        {text}
+      </a>
+      <button
+        type="button"
+        onClick={handleCopy}
+        aria-live="polite"
+        aria-label={
+          copied
+            ? zh
+              ? "已复制"
+              : "Copied"
+            : zh
+              ? "复制提示词"
+              : "Copy prompt"
+        }
+        className="ml-1 inline-flex shrink-0 cursor-pointer items-center gap-1 border-l border-(--edge) pl-2 text-(--panel-muted) hover:text-(--gold)"
+      >
+        {copied ? (
+          <Check size={14} className="text-(--gold)" />
+        ) : (
+          <Copy size={14} />
+        )}
+        <span className="hidden sm:inline">
+          {copied ? (zh ? "已复制" : "Copied") : zh ? "复制" : "Copy prompt"}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function AccountFlow({ zh }: { zh: boolean }) {
+  const hubRim = 62;
+  const nodePad = 36;
+  const rawNodes = zh
+    ? [
+        { id: "auth", Icon: Fingerprint, label: "认证登录", x: -190, y: -76, left: true },
+        { id: "roles", Icon: Users, label: "角色组织", x: -116, y: 120, left: true },
+        { id: "billing", Icon: CreditCard, label: "订阅计费", x: 126, y: -112, left: false },
+        { id: "credits", Icon: Coins, label: "用量积分", x: 196, y: 66, left: false },
+      ]
+    : [
+        { id: "auth", Icon: Fingerprint, label: "Auth", x: -190, y: -76, left: true },
+        { id: "roles", Icon: Users, label: "Roles", x: -116, y: 120, left: true },
+        { id: "billing", Icon: CreditCard, label: "Billing", x: 126, y: -112, left: false },
+        { id: "credits", Icon: Coins, label: "Credits", x: 196, y: 66, left: false },
+      ];
+
+  const nodes = rawNodes.map((n) => {
+    const dist = Math.hypot(n.x, n.y);
+    const ux = n.x / dist;
+    const uy = n.y / dist;
+    const x1 = ux * hubRim;
+    const y1 = uy * hubRim;
+    const x2 = n.x - ux * nodePad;
+    const y2 = n.y - uy * nodePad;
+    const path = n.left
+      ? `M${x2.toFixed(1)} ${y2.toFixed(1)} L${x1.toFixed(1)} ${y1.toFixed(1)}`
+      : `M${x1.toFixed(1)} ${y1.toFixed(1)} L${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    return { ...n, path };
+  });
+
   return (
     <svg
       className="account-flow"
       aria-hidden="true"
-      viewBox="-270 -215 540 430"
+      viewBox="-270 -205 540 410"
       fill="none"
     >
       <defs>
         <radialGradient id="halo">
-          <stop stopColor="var(--gold)" stopOpacity=".22" />
+          <stop stopColor="var(--gold)" stopOpacity=".16" />
           <stop offset="1" stopColor="var(--gold-rich)" stopOpacity="0" />
         </radialGradient>
         <linearGradient id="foil" x2=".85" y2="1">
@@ -382,7 +468,19 @@ function AccountFlow() {
           <stop offset="1" stopColor="var(--gold)" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <circle r="206" fill="url(#halo)" className="aura" />
+      <circle r="138" fill="url(#halo)" className="aura" />
+      <circle
+        r="168"
+        stroke="var(--gold-rich)"
+        strokeOpacity=".12"
+        strokeDasharray="2 7"
+      />
+      <circle
+        r="206"
+        stroke="var(--gold-rich)"
+        strokeOpacity=".08"
+        strokeDasharray="1 9"
+      />
       {Array.from({ length: 32 }, (_, i) => (
         <path
           key={i}
@@ -391,7 +489,7 @@ function AccountFlow() {
           d={`M-1120 ${175 + i * 3} C-350 ${420 - i * 5} -285 ${-210 + i * 8} 0 0 S250 ${-250 + i * 5} 520 -175`}
           stroke="url(#filament)"
           strokeWidth=".7"
-          opacity=".26"
+          opacity=".22"
         />
       ))}
       {Array.from({ length: 40 }, (_, i) => (
@@ -409,73 +507,77 @@ function AccountFlow() {
           }}
         />
       ))}
-      {[Fingerprint, Users, CreditCard, Coins].map((Icon, i) => {
-        const x = i < 2 ? -185 : 185;
-        const y = i % 2 === 0 ? -116 : 116;
-        const path =
-          i < 2
-            ? `M${x} ${y} C-110 ${y} -155 0 0 0`
-            : `M0 0 C155 0 110 ${y} ${x} ${y}`;
+      {nodes.map((node, i) => {
+        const { Icon, x, y, label, id, path, left } = node;
         return (
-          <g key={Icon.displayName}>
-            <path d={path} stroke="var(--gold-rich)" opacity=".5" />
+          <g key={id}>
+            <path d={path} stroke="var(--gold-rich)" strokeOpacity=".42" />
             <path
               className="signal"
               d={path}
               pathLength="100"
               stroke="var(--gold)"
-              strokeWidth="2.5"
+              strokeWidth="2.2"
               strokeLinecap="round"
-              strokeDasharray="10 100"
-              style={{ animationDelay: `${(i % 2) * 3 + (i < 2 ? 0 : 1.2)}s` }}
+              strokeDasharray="18 100"
+              style={{ animationDelay: `${(i % 2) * 3 + (left ? 0 : 1.2)}s` }}
             />
             <g transform={`translate(${x} ${y})`}>
               <g
                 className="endpoint"
                 style={{
-                  animationDelay: `${(i % 2) * 3 + (i < 2 ? 0 : 2.1)}s`,
+                  animationDelay: `${(i % 2) * 3 + (left ? 0 : 2.1)}s`,
                 }}
               >
                 <rect
-                  x="-34"
-                  y="-34"
-                  width="68"
-                  height="68"
-                  rx="6"
+                  x="-29"
+                  y="-29"
+                  width="58"
+                  height="58"
+                  rx="8"
                   fill="url(#enamel)"
                   stroke="var(--gold-rich)"
-                  strokeOpacity=".7"
+                  strokeOpacity=".65"
                 />
                 <Icon
-                  x="-16"
-                  y="-16"
-                  size={32}
-                  strokeWidth={1.5}
+                  x="-13"
+                  y="-13"
+                  size={26}
+                  strokeWidth={1.6}
                   color="var(--gold-rich)"
                 />
               </g>
+              <text
+                y="49"
+                textAnchor="middle"
+                fill="var(--panel-muted)"
+                fontSize="12.5"
+                fontFamily="var(--font-mono)"
+              >
+                {label}
+              </text>
             </g>
           </g>
         );
       })}
-      <circle r="112" stroke="var(--gold-rich)" strokeOpacity=".35" />
+      <circle r="62" stroke="var(--gold-rich)" strokeOpacity=".32" />
       <circle
         className="dial"
-        r="102"
+        r="56"
         stroke="var(--gold-rich)"
-        strokeWidth="6"
-        strokeDasharray="1 7"
-        opacity=".8"
+        strokeWidth="4"
+        strokeDasharray="1 6"
+        opacity=".7"
       />
-      <circle r="91" fill="var(--ink)" stroke="url(#foil)" />
+      <circle r="48" fill="var(--ink)" stroke="url(#foil)" />
       <circle
-        r="83"
+        r="43"
         fill="url(#enamel)"
         stroke="var(--gold-rich)"
-        strokeOpacity=".55"
+        strokeOpacity=".5"
       />
       <g className="seal">
-        <g transform="translate(-68 -68) scale(2.125)" fill="url(#foil)">
+        <g transform="translate(-28.8 -28.8) scale(0.9)" fill="url(#foil)">
           <path
             id="mark"
             d="M16 8H48L50.5 10.5 41 20H20V41L10.5 50.5 8 48V16Z"
@@ -483,6 +585,17 @@ function AccountFlow() {
           <use href="#mark" transform="rotate(180 32 32)" />
         </g>
       </g>
+      <text
+        y="80"
+        textAnchor="middle"
+        fill="var(--panel-text)"
+        fontSize="12"
+        letterSpacing="0.08em"
+        fontFamily="var(--font-mono)"
+        opacity=".85"
+      >
+        HERALD
+      </text>
     </svg>
   );
 }

@@ -5,6 +5,7 @@ export interface HomeTexts {
   getStarted: string;
   liveDemo: string;
   accent: string;
+  skillPrompt: string;
   local: string;
   requirements: string;
   copy: string;
@@ -52,6 +53,7 @@ export const en: HomeTexts = {
   accent: "login and billing.",
   heroDesc:
     "Self-hosted authentication, subscriptions and usage credits for every tenant.",
+  skillPrompt: "Add Herald auth to my app: fornetcode.com/SKILL.md",
   liveDemo: "Try live demo",
   local: "Run locally",
   requirements:
@@ -235,6 +237,7 @@ export const zh: HomeTexts = {
   heroTitle: "从登录到计费，",
   accent: "共用一套账户",
   heroDesc: "多租户认证、订阅与积分，部署在自己的服务器上。",
+  skillPrompt: "为我的应用接入 Herald 认证: fornetcode.com/SKILL.md",
   liveDemo: "在线体验",
   local: "本地启动",
   requirements:
