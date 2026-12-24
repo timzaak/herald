@@ -50,6 +50,15 @@ pub trait UserRepository: Send + Sync {
         phone: Option<String>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Overwrites `account.locale` with no IS-NULL guard (the signup-time seed
+    /// guard lives in mailflow); handlers validate the BCP 47 tag themselves.
+    fn set_user_locale(
+        &self,
+        realm_id: &str,
+        user_id: Uuid,
+        locale: Option<String>,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     fn change_password(
         &self,
         realm_id: &str,

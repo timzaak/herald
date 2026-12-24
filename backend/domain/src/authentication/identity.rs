@@ -29,6 +29,9 @@ pub enum CredentialScope {
     /// Self-service user-attribute writes. Dedicated scope: reusing ProfileWriteNickname would weld
     /// the capabilities and smuggle writes into CustomUserUi consents that never approved them.
     ProfileWriteAttributes,
+    /// Self-service preferred-locale writes (email language). Dedicated scope for the same
+    /// reason as ProfileWriteAttributes: consents must choose this capability on its own.
+    ProfileWriteLocale,
     ChangePassword,
     ChangeEmail,
     DeleteAccount,

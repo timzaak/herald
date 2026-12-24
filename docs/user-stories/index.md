@@ -10,7 +10,7 @@
 |-------|----------|--------------|
 | 租户与运营 | 创建 Realm / 自助开通（含入口指引）→ 首登引导 → 配置 → Dashboard 运营 → 审计 | [Admin Realm](core/admin-realm.md)、[自助开通 Realm](core/realm-create.md)、[Welcome 邮件](core/welcome-email.md)、[自助开通指引与首登引导](core/realm-onboarding-guidance.md)、[Realm Admin](core/realm-admin.md)、[审计](core/audit.md)、[内置保护](core/builtin-protection.md) |
 | 用户生命周期与合规 | 注册/登录 → 资料维护 → 协议确认 → 账户注销 | [普通用户](core/regular-user.md)、[用户属性](core/user-attributes.md)、[合规适配](core/legal-consent-account-deletion.md) |
-| 登录体验与品牌 | 第三方登录 → 品牌页面 → 自定义域名 → 多语言 | [OAuth 应用](auth/third-party-app.md)、[OpenID Connect](auth/openid-connect.md)、[OAuth 扩展](auth/oauth-extension.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/white-label.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md) |
+| 登录体验与品牌 | 第三方登录 → 品牌页面 → 自定义域名 → 多语言 | [OAuth 应用](auth/third-party-app.md)、[OpenID Connect](auth/openid-connect.md)、[OAuth 扩展](auth/oauth-extension.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/white-label.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md)、[邮件本地化](core/email-enhance.md) |
 | 强认证 | 管理员配置 → 用户绑定 → 登录/恢复 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
 | 授权与应用接入 | RBAC 配置 → Client App/API Key → 组织级成员托管 → SDK 调用 → 自建用户 UI → 线上对接本地联调 → Webhook 事件推送 | [Realm Admin](core/realm-admin.md)、[Client App 设置](auth/client-app-settings.md)、[组织授权](auth/org-authorization.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[线上对接本地开发测试](integration/local-dev-against-online-herald.md)、[MCP Server](integration/mcp-server.md)、[外部 MCP server 授权](integration/mcp-server-auth.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
 | 商品、支付与权益履约 | Provider 配置/同步 → 下单 → 支付 → 订阅或权益生效 → 补偿 | [支付平台](billing/payment-provider.md)、[Entitlement Mapping](billing/entitlement-mapping.md)、[支付尝试](billing/payment-attempt.md)、[订阅](billing/subscription.md)、[履约模型扩展（买断/非续期订阅）](billing/pay_model.md)、[Paywall](billing/support-paywall.md)、[Webhook 补偿](billing/webhook-compensation.md)、[IAP](billing/support-iap.md)、[WeChat Pay](billing/wechat-support.md)、[多货币](billing/multiple-currency.md)、[计费统计](billing/billing-statistics.md) |
@@ -45,6 +45,8 @@
 | US-SR-005 | 自助开通邮箱验证 | Admin Realm | P0 | [core/realm-create](core/realm-create.md#故事-5自助开通邮箱验证-us-sr-005) |
 | US-WE-001 | 自助开通成功后收到可回复的 welcome 邮件 | 新 realm-admin | P0 | [core/welcome-email](core/welcome-email.md#故事-1自助开通成功后收到可回复的-welcome-邮件-us-we-001) |
 | US-WE-002 | 管理员配置 welcome 邮件开关与回复邮箱 | Admin Realm | P0 | [core/welcome-email](core/welcome-email.md#故事-2管理员配置-welcome-邮件开关与回复邮箱-us-we-002) |
+| US-EE-001 | 认证邮件跟随界面语言 | Regular User | P1 | [core/email-enhance](core/email-enhance.md#故事-1认证邮件跟随界面语言-us-ee-001) |
+| US-EE-002 | 自助开通邮件跟随界面语言 | SaaS 自助注册访客 | P1 | [core/email-enhance](core/email-enhance.md#故事-2自助开通邮件跟随界面语言-us-ee-002) |
 | US-OG-001 | 访客在平台门面登录页看到自助开通强指引 | SaaS 自助注册访客 | P0 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-1访客在平台门面登录页看到自助开通强指引-us-og-001) |
 | US-OG-002 | 新 realm 管理员首登获得价值引导 | 新 realm-admin | P0 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-2新-realm-管理员首登获得价值引导-us-og-002) |
 | US-OG-003 | 既有 realm 管理员首次进入控制台获得同等引导 | Realm Admin | P1 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-3既有-realm-管理员首次进入控制台获得同等引导-us-og-003) |
@@ -292,6 +294,7 @@
 | US-I18N-001 | 切换界面语言 | All Users | P0 | [core/i18n](core/i18n.md#故事-1切换界面语言-us-i18n-001) |
 | US-I18N-002 | 查看翻译后的错误消息 | All Users | P0 | [core/i18n](core/i18n.md#故事-2查看翻译后的错误消息-us-i18n-002) |
 | US-I18N-003 | 所有 UI 文本完成翻译 | All Users | P1 | [core/i18n](core/i18n.md#故事-3所有-ui-文本完成翻译-us-i18n-003) |
+| US-I18N-004 | 认证邮件语言跟随界面语言 | Regular User | P1 | [core/i18n](core/i18n.md#故事-4认证邮件语言跟随界面语言-us-i18n-004) |
 | US-WL-001 | 配置 Realm 品牌资产 | Realm Admin | P0 | [core/white-label](core/white-label.md#故事-1配置-realm-品牌资产-us-wl-001) |
 | US-WL-002 | 终端用户看到品牌化 auth 流页面 | Regular User | P0 | [core/white-label](core/white-label.md#故事-2终端用户看到品牌化-auth-流页面-us-wl-002) |
 | US-WL-003 | 主色对比度安全提示 | Realm Admin | P1 | [core/white-label](core/white-label.md#故事-3主色对比度安全提示-us-wl-003) |

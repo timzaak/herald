@@ -10,6 +10,7 @@ import type { Client, ResolvedRequestOptions } from './generated/client/types.ge
 import { refresh } from './generated/sdk.gen'
 import type { BrowserTokenResponse } from './generated/types.gen'
 import { toHeraldError } from './errors'
+import type { LocaleSetting } from './config'
 import type { AccessTokenHolder, SessionStore } from './session'
 import type { TokenStorage } from './storage'
 
@@ -23,6 +24,8 @@ export interface TransportDeps {
   accessTokenHolder: AccessTokenHolder
   storage: TokenStorage
   session: SessionStore
+  /** Optional preferred language (static or getter) → `Accept-Language`. */
+  locale?: LocaleSetting
 }
 
 export interface Transport {
@@ -122,6 +125,25 @@ async function replayRequest(client: Client, options: Record<string, unknown>): 
   return new Response(body, { status: result.response.status, headers })
 }
 
+/** Characters legal and meaningful in an `Accept-Language` value (ASCII langtags, q-weights). */
+const LOCALE_VALUE_UNSAFE = /[^a-z0-9\-.,;=* ]/gi
+
+/**
+ * Normalize a caller-supplied locale to a safe `Accept-Language` value, or
+ * `undefined` when unusable: header values are ByteStrings (`Headers.set`
+ * throws on chars > 0xFF / controls) — degrade to the legacy header-free
+ * request instead of failing; strip (not reject) so zero-width contaminants
+ * don't silently break backend matching; cap at 128 bytes to stay inside the
+ * CORS safelist (over-long values flip cross-origin requests into preflights).
+ */
+export function localeHeaderValue(locale: unknown): string | undefined {
+  if (typeof locale !== 'string') {
+    return undefined
+  }
+  const safe = locale.replace(LOCALE_VALUE_UNSAFE, '').trim()
+  return safe !== '' && safe.length <= 128 ? safe : undefined
+}
+
 /** Create a per-instance generated client with the Bearer + silent-refresh interceptors. */
 export function createTransport(deps: TransportDeps): Transport {
   const client = createClient({ baseUrl: deps.baseUrl })
@@ -131,12 +153,32 @@ export function createTransport(deps: TransportDeps): Transport {
     if (options.url === REFRESH_PATH) {
       return request
     }
+    // Per-request UI language for backend-rendered emails; anonymous register /
+    // reset / email-OTP send carry it too; never override a pre-set header; a
+    // throwing getter means no preference. Twin: frontend/src/lib/api-client.ts.
+    let configured: unknown
+    try {
+      configured = typeof deps.locale === 'function' ? deps.locale() : deps.locale
+    } catch {
+      configured = undefined
+    }
+    const locale = localeHeaderValue(configured) ?? ''
     const accessToken = deps.accessTokenHolder.get()
-    if (!accessToken) {
+    if (!accessToken && !locale) {
+      return request
+    }
+    // Rebuild the Request only when a header would actually change; the
+    // legacy path (no locale, anonymous) keeps its zero-allocation early return.
+    const injectLocale = locale !== '' && !request.headers.has('Accept-Language')
+    const injectAuth = Boolean(accessToken) && !request.headers.has('Authorization')
+    if (!injectLocale && !injectAuth) {
       return request
     }
     const headers = new Headers(request.headers)
-    if (!headers.has('Authorization')) {
+    if (injectLocale) {
+      headers.set('Accept-Language', locale)
+    }
+    if (injectAuth) {
       headers.set('Authorization', `Bearer ${accessToken}`)
     }
     return new Request(request, { headers })

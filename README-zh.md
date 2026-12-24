@@ -87,7 +87,7 @@ cd herald
 uv run scripts/demo-start.py
 ```
 
-启动后前端在 http://localhost:3000，后端 API 在 http://localhost:8080。手动安装和后续配置见[快速开始文档](https://www.fornetcode.com/zh/docs/getting-started)。
+启动后前端在 http://localhost:3000 ，后端 API 在 http://localhost:8080 。手动安装和后续配置见[快速开始文档](https://www.fornetcode.com/zh/docs/getting-started)。
 
 部署卡住，或在评估 Herald？可以直接发邮件到 [zsy.evan@gmail.com](mailto:zsy.evan@gmail.com)。
 

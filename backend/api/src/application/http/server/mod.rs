@@ -308,6 +308,7 @@ pub struct HealthCheckResponse {
         user::change_password,
         user::get_my_attributes,
         user::set_my_attributes,
+        user::update_my_locale,
         user::delete_account::delete_account,
         realm::totp_config::handle_update_realm_totp_config,
         realm::totp_config::handle_get_realm_totp_config,

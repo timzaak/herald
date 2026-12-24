@@ -133,3 +133,142 @@ describe('transport (US-JS-005 / DEC-007)', () => {
     expect(refreshCalls).toBe(0) // not attempted without an RT
   })
 })
+
+describe('client-level locale → Accept-Language (US-EE-001 / DEC-email-enhance-007)', () => {
+  function registerCapturing(seen: Array<string | null>) {
+    return http.post(urls.register, ({ request }) => {
+      seen.push(request.headers.get('accept-language'))
+      return HttpResponse.json({ message: 'registered', verificationRequired: true })
+    })
+  }
+
+  it('omitted_locale_adds_no_accept_language', async () => {
+    // WHY: integrations that never opt in must see byte-identical requests —
+    // the backend then falls back to English exactly as before this feature.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient()
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual([null])
+  })
+
+  it('static_locale_injected_on_anonymous_request', async () => {
+    // WHY: register / reset / email-OTP send happen before any token exists;
+    // the language must ride along anyway or the email renders in English.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient({ locale: 'zh-CN' })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual(['zh-CN'])
+  })
+
+  it('getter_locale_updates_next_request', async () => {
+    // WHY: a UI language switch must apply to the very next email-triggering
+    // call — a snapshot taken at client creation would keep the old language.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    let current: string | undefined = 'zh-CN'
+    const { client } = makeClient({ locale: () => current })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    current = 'en'
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual(['zh-CN', 'en'])
+  })
+
+  it('locale_injected_on_authenticated_request_too', async () => {
+    let seen: string | null = 'unset'
+    server.use(
+      http.get(urls.status, ({ request }) => {
+        seen = request.headers.get('accept-language')
+        return HttpResponse.json(makeStatus())
+      }),
+    )
+    const { client } = makeClient({ locale: 'zh-CN' })
+    client.tokens.setTokens({ accessToken: 'at-1', refreshToken: 'rt-1' })
+    await client.getStatus()
+    expect(seen).toBe('zh-CN')
+  })
+
+  it('request_level_accept_language_not_overridden', async () => {
+    // WHY: a per-call locale is an explicit choice for that specific email;
+    // the client-level default must not silently rewrite it.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient({ locale: 'en' })
+    await client.register({ email: 'a@b.c', password: 'pw', locale: 'zh-CN' })
+    expect(seen).toEqual(['zh-CN'])
+  })
+
+  it('blank_locale_values_add_no_header', async () => {
+    // WHY: undefined (getter before UI init) and whitespace-only strings are
+    // "no preference" — injecting an empty header would be a protocol error.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    let current: string | undefined = undefined
+    const { client } = makeClient({ locale: () => current })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    current = '   '
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual([null, null])
+  })
+
+  it('throwing_locale_getter_degrades_to_header_free_request', async () => {
+    // WHY: no optional config may fail the request itself — a broken getter
+    // must keep the pre-locale invariant (requests work, header omitted) and
+    // must not escape the HeraldError contract as a raw rejection.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient({
+      locale: () => {
+        throw new Error('i18n not initialized')
+      },
+    })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual([null])
+  })
+
+  it('non_string_getter_return_degrades_to_header_free_request', async () => {
+    // WHY: JS integrators bypass the types — an async getter (Promise return)
+    // is the natural mistake and must not crash every request inside the
+    // interceptor.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const asyncGetter = (async () => 'zh-CN') as unknown as () => string | undefined
+    const { client } = makeClient({ locale: asyncGetter })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual([null])
+  })
+
+  it('non_ascii_locale_adds_no_header', async () => {
+    // WHY: header values are ByteStrings — a display name like '简体中文' would
+    // throw TypeError inside Headers.set and brick the whole client; the
+    // legacy no-header request (backend language fallback) is the safe shape.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient({ locale: '简体中文' })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual([null])
+  })
+
+  it('copy_paste_contaminants_are_stripped_not_sent', async () => {
+    // WHY: zero-width characters and soft hyphens survive trim() and would be
+    // sent byte-for-byte, silently breaking backend language matching; after
+    // stripping, the caller's actual tag still applies.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient({ locale: '\u200Bzh\u00AD-CN' })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual(['zh-CN'])
+  })
+
+  it('overlong_locale_adds_no_header', async () => {
+    // WHY: Accept-Language values over 128 bytes leave the CORS safelist and
+    // flip cross-origin requests into preflights; a longer string is not a
+    // meaningful single tag, so degrade to the legacy no-header form.
+    const seen: Array<string | null> = []
+    server.use(registerCapturing(seen))
+    const { client } = makeClient({ locale: `zh-CN,${'en;q=0.888,'.repeat(12)}fr` })
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    expect(seen).toEqual([null])
+  })
+})

@@ -1,7 +1,13 @@
 /** Shared test constants + factories for the Herald SDK suite. */
 
 import { createHeraldClient, memoryStorage } from '../src'
-import type { HeraldClient, HeraldSession, SessionEvent, TokenStorage } from '../src'
+import type {
+  HeraldClient,
+  HeraldSession,
+  LocaleSetting,
+  SessionEvent,
+  TokenStorage,
+} from '../src'
 
 export const BASE_URL = 'http://localhost:3000'
 export const REALM = 'realm-1'
@@ -24,6 +30,7 @@ export const urls = {
   status: `${BASE_URL}/api/auth/status`,
   logout: `${BASE_URL}/api/auth/logout`,
   refresh: `${BASE_URL}/api/auth/browser-token/refresh`,
+  updateMyLocale: `${BASE_URL}/api/user/profile/locale`,
 } as const
 
 export interface FakeTokens {
@@ -65,7 +72,11 @@ export interface TestClient {
 }
 
 export function makeClient(
-  opts: { storage?: TokenStorage; onSessionChange?: (e: SessionEvent) => void } = {},
+  opts: {
+    storage?: TokenStorage
+    onSessionChange?: (e: SessionEvent) => void
+    locale?: LocaleSetting
+  } = {},
 ): TestClient {
   const events: SessionEvent[] = []
   const client = createHeraldClient({
@@ -73,6 +84,7 @@ export function makeClient(
     realmId: REALM,
     clientId: CLIENT,
     storage: opts.storage ?? memoryStorage(),
+    locale: opts.locale,
     onSessionChange: opts.onSessionChange ?? ((e) => events.push(e)),
   })
   return { client, events }

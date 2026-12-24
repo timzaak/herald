@@ -8,6 +8,7 @@
  */
 
 import { createHeraldClient, type HeraldClient, type SessionEvent } from 'herald-auth-web'
+import { getLocale } from '@/paraglide/runtime'
 import { useAuthStore } from '@/stores/auth-store'
 import { FIRST_PARTY_CLIENT_ID } from '@/lib/constants/auth-constants'
 
@@ -56,6 +57,15 @@ export async function waitForTokenSwitch(): Promise<void> {
 }
 
 function handleSessionEvent(event: SessionEvent, client: HeraldClient): void {
+  if (event.type === 'authenticated' && active?.client === client) {
+    // US-I18N-004: converge account.locale to the UI language on login and
+    // session restore (covers a login-page switch made while anonymous).
+    // Lazy import: an eager api-generated import would bypass the tests' vi.mock.
+    void import('@/lib/locale-sync')
+      .then(({ syncAccountLocale }) => syncAccountLocale(getLocale()))
+      .catch((error) => console.warn('[locale-sync] failed to sync account locale', error))
+    return
+  }
   if (event.type === 'session-expired' && active?.client === client) {
     // Clear the stale family so it is not retried; reset UI auth state.
     // Navigation stays with the route loaders.
@@ -70,8 +80,9 @@ function handleSessionEvent(event: SessionEvent, client: HeraldClient): void {
     // (e.g. network blip) may still be valid, so it never purges.
     client.tokens.clear()
   }
-  // 'authenticated' → hydration stays with initializeAuth (login-success
-  // session is a placeholder); 'logged-out' → logoutFlow owns reset + navigation.
+  // 'authenticated' handles only the locale sync (above) — session hydration
+  // stays with initializeAuth (login-success session is a placeholder);
+  // 'logged-out' → logoutFlow owns reset + navigation.
 }
 
 /**
@@ -102,6 +113,9 @@ export function ensureHeraldClient(
       baseUrl: baseUrlOverride ?? window.location.origin,
       realmId,
       clientId,
+      // Getter, not a snapshot: the client survives a UI language switch —
+      // the next SDK-triggered email picks up the new language.
+      locale: () => getLocale(),
       storageKey: heraldRefreshTokenStorageKey(realmId),
       onSessionChange: (event) => handleSessionEvent(event, client),
     })

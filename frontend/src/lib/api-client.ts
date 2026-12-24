@@ -9,6 +9,8 @@
 import { client } from '@/lib/api-generated/client.gen'
 import type { ResolvedRequestOptions } from '@/lib/api-generated/client/types.gen'
 import type { HeraldClient } from 'herald-auth-web'
+import { localeHeaderValue } from 'herald-auth-web'
+import { getLocale } from '@/paraglide/runtime'
 import {
   getActiveHeraldClient,
   getHeraldAccessToken,
@@ -105,13 +107,29 @@ export function initBearerClient(): void {
     if (url === REFRESH_PATH) {
       return request
     }
+    // Per-request UI language for backend-rendered emails — anonymous signup
+    // / email-code requests too; never override a pre-set header; getLocale
+    // throws in storage-blocked docs → no header. Twin: sdk/web/src/transport.ts.
+    let locale = ''
+    try {
+      locale = localeHeaderValue(getLocale()) ?? ''
+    } catch {
+      // No readable UI language → legacy header-free request.
+    }
     const accessToken = getHeraldAccessToken()
-    if (!accessToken) {
+    if (!accessToken && !locale) {
       return request
     }
-    // Request headers are immutable — clone with the authorization set.
+    const injectLocale = Boolean(locale) && !request.headers.has('Accept-Language')
+    const injectAuth = Boolean(accessToken) && !request.headers.has('Authorization')
+    if (!injectLocale && !injectAuth) {
+      return request
+    }
     const headers = new Headers(request.headers)
-    if (!headers.has('Authorization')) {
+    if (injectLocale) {
+      headers.set('Accept-Language', locale)
+    }
+    if (injectAuth) {
       headers.set('Authorization', `Bearer ${accessToken}`)
     }
     const authenticatedRequest = new Request(request, { headers })

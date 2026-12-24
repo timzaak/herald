@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { setLocale, baseLocale, locales, type Locale } from '@/paraglide/runtime'
+import { useAuthStore } from '@/stores/auth-store'
+import { syncAccountLocale } from '@/lib/locale-sync'
 
 type LocaleContextValue = {
   locale: Locale
@@ -52,6 +54,12 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       // so every m.* call site re-evaluates (context consumers alone would not).
       setLocale(newLocale, { reload: false })
       setLocalState(newLocale)
+      // US-I18N-004: an explicit signed-in switch is a preferred-language
+      // statement — mirror it to account.locale. Only this callback syncs;
+      // the mount-effect setLocale restores a prior choice (restore syncs it).
+      if (useAuthStore.getState().isAuthenticated) {
+        void syncAccountLocale(newLocale)
+      }
     },
     [locale]
   )

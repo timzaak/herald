@@ -175,6 +175,42 @@ if (sent.kind === 'conflict' && sent.code === 'consent_required') {
 const result = await client.loginWithEmailOtp.verify({ email: 'user@example.com', code: '123456' })
 ```
 
+## Email request language
+
+Auth emails (login codes, verification and reset links, email change,
+signup) render in the request's language. Set it at the client level with
+a static value or a getter, or per call on the four email-triggering
+methods (`register`, `triggerVerifyEmail`, `requestPasswordReset`,
+`loginWithEmailOtp.send`) — the per-call value wins:
+
+```ts
+const client = createHeraldClient({
+  // re-read per request; anonymous requests carry it too
+  locale: () => document.documentElement.lang || undefined,
+})
+
+// per call, overriding the client-level setting:
+await client.register({ email, password, locale: 'zh-CN' })
+```
+
+Omitting `locale` everywhere keeps requests byte-identical to previous
+SDK versions: no header is sent and the backend falls back to English.
+An explicitly set `Accept-Language` header is never overridden.
+
+## Preferred locale (email language)
+
+A signed-in user's UI-language switch can be mirrored into the server-side
+preferred locale — the value backend-rendered auth emails follow once
+stored (otherwise frozen at the registration-time seed):
+
+```ts
+await client.setPreferredLocale('zh-CN')
+```
+
+The SDK never auto-syncs: the host app decides when a switch is a
+preference statement (typically its language switcher, or right after
+login).
+
 ## Error handling
 
 Every method rejects with a `HeraldError`. Branch on the stable `kind`:

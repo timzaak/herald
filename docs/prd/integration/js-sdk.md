@@ -39,6 +39,7 @@
 - **会话状态与登出**：查询当前登录状态；登出终止当前会话及其刷新凭证族。
 - **可配置凭证存储**：访问凭证仅内存持有；刷新凭证经可插拔存储接口管理，提供安全默认值与仅内存选项；非浏览器/SSR 环境提供安全守卫。
 - **可区分的错误反馈**：对网络、鉴权、需要二因素、需要同意协议、需要重登等返回类型化、可编程判别的错误；浏览器 CORS 拒绝无法与网络故障可靠区分。
+- **邮件请求语言与账号语言偏好**：客户端级 `locale` 配置（静态值或逐请求读取的 getter）与邮件触发类方法（注册、补发邮箱验证、找回密码、邮箱验证码发送）的单次调用 `locale` 参数，为发信请求携带 `Accept-Language`，认证邮件随请求语言渲染；`setPreferredLocale` 更新已登录用户的账号语言偏好（偏好优先于请求语言）。语言规则唯一定义点见 [docs/prd/core/email-enhance.md](/docs/prd/core/email-enhance.md) §4.1。
 - **框架无关核心**：零前端框架依赖，React / Vue / 原生页面均可消费（本轮不交付框架适配层）。
 - **零运行时依赖**：SDK 产物仅基于原生浏览器能力，不引入运行时第三方包。
 
@@ -46,7 +47,7 @@
 
 - **Node 服务端 SDK**：镜像 Rust SDK（`X-API-Key` + 服务端资源管理）的 `herald-sdk` 位于 `sdk/node/`（DEC-js-sdk-016），不属于本浏览器 SDK 的接口范围。
 - **框架适配层**：React / Vue 等专用适配层本轮不交付，作为后续可选项（DEC-js-sdk-002）。
-- **个人中心其余能力**：资料查看/昵称编辑、积分与交易、充值/购买、发票/订阅等不在本轮 SDK 范围；这些能力仍由 [docs/prd/integration/custom-user-ui.md](/docs/prd/integration/custom-user-ui.md) 承接，集成方可按需自行调用。
+- **个人中心其余能力**：资料查看/昵称编辑、积分与交易、充值/购买、发票/订阅等不在本轮 SDK 范围；这些能力仍由 [docs/prd/integration/custom-user-ui.md](/docs/prd/integration/custom-user-ui.md) 承接，集成方可按需自行调用（例外：账号语言偏好写入 `setPreferredLocale` 已纳入，见 §2.1）。
 - **高危操作与统一重新认证辅助**：改密码、绑定/移除认证器、注销账号及其重新认证编排不在本轮 SDK 范围（DEC-js-sdk-001 认证生命周期范围内未列入）。
 - **OAuth/PKCE 换取 FirstParty 凭证**：浏览器 SDK 只封装 `/login` 直签的 `CustomUserUi` 凭证类别；不经 PKCE 换取 `FirstParty`，后者仅 Herald 自有前端使用（DEC-js-sdk-008）。
 - **OIDC / 标准化协议接入**：不含 discovery / JWKS / userinfo / id_token。
@@ -79,6 +80,7 @@
 - **安全回跳继承**：邮箱验证与密码重置只回跳到 Client App 预登记目标；该约束由服务端强制，SDK 如实呈现结果，不接受任意外部回跳地址。
 - **Passkey RP 隔离继承**：Passkey 凭证按当前 Client App 来源对应 RP 隔离；来自其他来源或 Herald 原 RP 的凭证不可见、不可用。
 - **Client App 禁用联动**：Client App 被禁用后，其浏览器 token 家族联动失效，SDK 会话随之失效。
+- **语言参数语义**：`locale` 逐请求解析（getter 每次调用重新读取，可拾取运行时语言切换）；无效或不可用的值降级为不携带 `Accept-Language`，绝不使请求失败；调用级 `locale` 与调用方显式设置的 `Accept-Language` 头不被客户端级配置覆盖；省略全部语言参数的既有调用与旧版本字节级一致（无请求头）。SDK 不自动同步账号语言偏好：何时把界面语言切换视为偏好声明由宿主应用决定（通常是语言切换器回调或登录成功后）。
 - **框架无关与零运行时依赖**：SDK 核心不绑定特定前端框架；产物仅基于原生浏览器能力。
 
 ### 4.2 关键状态与异常
@@ -159,3 +161,4 @@
 ## 8. 参考资料
 
 - 用户故事来源见 §1 表格
+- 语言规则唯一定义点：[docs/prd/core/email-enhance.md](/docs/prd/core/email-enhance.md) §4.1（SDK 兼容）与 DEC-email-enhance-007

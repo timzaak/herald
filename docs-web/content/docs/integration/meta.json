@@ -4,6 +4,7 @@
   "pages": [
     "third-party-backend",
     "user-attributes",
+    "email-language",
     "python",
     "custom-user-ui",
     "mcp",

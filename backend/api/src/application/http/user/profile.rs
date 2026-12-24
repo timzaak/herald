@@ -19,6 +19,7 @@ use herald_core::domain::authentication::{
 use herald_core::domain::security_constants::DEFAULT_BCRYPT_COST;
 use herald_core::domain::user::UserStatus;
 use herald_core::domain::user::entities::Profile;
+use herald_core::domain::user::entities::User;
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
 
@@ -27,6 +28,9 @@ pub struct UserProfile {
     pub id: Uuid,
     pub email: String,
     pub nickname: Option<String>,
+    /// Preferred BCP 47 tag for auth emails (e.g. `en`, `zh-CN`); null = follow
+    /// Accept-Language. Written by the self-service locale endpoint.
+    pub locale: Option<String>,
     pub status: UserStatus,
 }
 
@@ -34,6 +38,34 @@ pub struct UserProfile {
 pub struct UpdateProfileRequest {
     #[validate(length(max = 50))]
     pub nickname: Option<String>,
+}
+
+pub(crate) fn parse_user_id(identity: &Identity) -> Result<Uuid, ApiError> {
+    uuid::Uuid::parse_str(&identity.user_id()).map_err(|e| {
+        tracing::error!("Invalid user_id format: {}", e);
+        ApiError::internal("Invalid user_id format")
+    })
+}
+
+pub(crate) fn profile_response(user: User, nickname: Option<String>) -> UserProfile {
+    UserProfile {
+        id: user.id,
+        email: user.email,
+        nickname,
+        locale: user.locale,
+        status: user.status,
+    }
+}
+
+pub(crate) async fn resolve_nickname(
+    repo: &PostgresUserRepository,
+    user_id: Uuid,
+    user: &User,
+) -> Option<String> {
+    match repo.get_profile(user_id).await {
+        Ok(profile) => profile.nickname,
+        Err(_) => user.nickname.clone(),
+    }
 }
 
 /// Get current user profile
@@ -55,28 +87,15 @@ pub async fn get_profile(
     require_token_scope(&identity, &context, CredentialScope::ProfileRead)?;
 
     let user_repo = PostgresUserRepository::new(state.db.clone());
-
-    let user_id = uuid::Uuid::parse_str(&identity.user_id()).map_err(|e| {
-        tracing::error!("Invalid user_id format: {}", e);
-        ApiError::internal("Invalid user_id format")
-    })?;
+    let user_id = parse_user_id(&identity)?;
 
     let user = user_repo.get_user_by_id(user_id).await.map_err(|e| {
         tracing::error!("Failed to get user profile: {}", e);
         ApiError::internal("Failed to get user profile")
     })?;
+    let nickname = resolve_nickname(&user_repo, user_id, &user).await;
 
-    let nickname = match user_repo.get_profile(user_id).await {
-        Ok(profile) => profile.nickname,
-        Err(_) => user.nickname.clone(), // Fallback to user.nickname if profile doesn't exist
-    };
-
-    Ok(ApiResult::ok(UserProfile {
-        id: user.id,
-        email: user.email,
-        nickname,
-        status: user.status,
-    }))
+    Ok(ApiResult::ok(profile_response(user, nickname)))
 }
 
 /// Update current user profile
@@ -101,11 +120,7 @@ pub async fn update_profile(
     require_token_scope(&identity, &context, CredentialScope::ProfileWriteNickname)?;
 
     let user_repo = PostgresUserRepository::new(state.db.clone());
-
-    let user_id = uuid::Uuid::parse_str(&identity.user_id()).map_err(|e| {
-        tracing::error!("Invalid user_id format: {}", e);
-        ApiError::internal("Invalid user_id format")
-    })?;
+    let user_id = parse_user_id(&identity)?;
 
     let mut updated_profile: Option<Profile> = None;
     if payload.nickname.is_some() {
@@ -142,18 +157,10 @@ pub async fn update_profile(
 
     let nickname = match updated_profile {
         Some(profile) => profile.nickname,
-        None => match user_repo.get_profile(user_id).await {
-            Ok(profile) => profile.nickname,
-            Err(_) => user.nickname.clone(),
-        },
+        None => resolve_nickname(&user_repo, user_id, &user).await,
     };
 
-    Ok(ApiResult::ok(UserProfile {
-        id: user.id,
-        email: user.email,
-        nickname,
-        status: user.status,
-    }))
+    Ok(ApiResult::ok(profile_response(user, nickname)))
 }
 
 /// Change password for current user

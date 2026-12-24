@@ -14,6 +14,7 @@ pub mod dashboard_audit_permission_scenarios;
 pub mod dashboard_stats_scenarios;
 pub mod delegated_admin_escalation_scenarios;
 pub mod device_code_scenarios;
+pub mod locale_update_scenarios;
 pub mod login_flow_scenarios;
 pub mod oauth_consent_scenarios;
 pub mod oauth_pkce_scenarios;

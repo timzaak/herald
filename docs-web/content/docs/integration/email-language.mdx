@@ -1,0 +1,58 @@
+---
+title: "Email Language"
+description: "Auth and welcome emails render in the user's language: how Herald picks it, how your app declares it, and how a user's preferred locale overrides the request language."
+---
+
+Emails Herald sends on your behalf — login codes, verification and password-reset links, email-change confirmations, the self-service signup welcome email — are rendered in a language, not fixed English. This page explains where that language comes from and how your integration controls it.
+
+## Language selection
+
+Each email picks its language with this priority:
+
+1. **Account preferred locale** — a per-user setting stored server-side (see below). When set, it wins over everything else.
+2. **Request language** — the standard `Accept-Language` header of the request that triggered the email. Herald's own admin console sends the current UI language automatically; the official browser SDK can send it for you (below); server-side integrations can send the header directly.
+3. **English** — the fallback when neither is set or usable.
+
+Supported languages are English and Simplified Chinese. Chinese variants (`zh`, `zh-CN`, `zh-Hans`, `zh-SG`) resolve to Simplified Chinese; Traditional Chinese tags (`zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO`) resolve to Traditional Chinese templates when the realm provides them and otherwise fall back to English rather than silently sending Simplified. Zero-weighted entries are skipped. An unknown or unsupported language never fails the request — the email simply falls back to English, and the action it carries (code, link) works as usual.
+
+## Account preferred locale
+
+Every account has an optional preferred locale — the BCP 47 tag (e.g. `en`, `zh-CN`) that auth emails follow once stored. Two things write it:
+
+- **Signup seed**: when the first signup/verification email goes out and the account has no preference yet, the language resolved from that request is stored as the initial preference. It is never overwritten by a later seed.
+- **Explicit updates**: `PUT /api/user/profile/locale` (see the [OpenAPI reference](/docs/openapi)), wrapped by the browser SDK's `setPreferredLocale`. An update requires the signed-in user's self-service profile-locale scope.
+
+In Herald's own frontends no UI is needed: switching the console language while signed in mirrors it to the preferred locale immediately; switching the language on the login page converges after a successful login; restoring a session re-converges it, so the last device to switch wins.
+
+**The SDK never auto-syncs.** Your app decides when a UI-language switch is a preference statement — typically the language-switcher callback while signed in, and right after login (to cover switches made on the login page):
+
+```ts
+await client.setPreferredLocale('zh-CN')
+```
+
+## Declaring the request language in the SDK
+
+The official browser SDK can attach `Accept-Language` to outgoing requests, including anonymous ones (register, password reset, email-OTP send):
+
+```ts
+const client = createHeraldClient({
+  // re-read per request, so a runtime language switch applies to the next call
+  locale: () => document.documentElement.lang || undefined,
+})
+
+// per call, overriding the client-level setting:
+await client.register({ email, password, locale: 'zh-CN' })
+```
+
+- The client-level `locale` accepts a static tag or a getter; the per-call value on `register`, `triggerVerifyEmail`, `requestPasswordReset` and `loginWithEmailOtp.send` wins.
+- Unusable values degrade to "no header" instead of failing the request, and an `Accept-Language` you set yourself is never overridden.
+- Omitting `locale` everywhere keeps requests identical to previous SDK versions.
+
+## Realm templates
+
+All of the above picks the *target* language; what renders is still resolved through the normal template lookup — tenant template for that language (e.g. key `verify_email:zh-CN`) → tenant's legacy unsuffixed template → global template for that language → global unsuffixed template → built-in template for that language (English fallback). Realms with existing unsuffixed templates keep their current copy until they add language-suffixed ones; nothing is migrated.
+
+## Further reading
+
+- [Realm Setup](/docs/realm-setup) — welcome-email switch and Reply-To address
+- [OpenAPI reference](/docs/openapi) — `/api/user/profile/locale` endpoint details

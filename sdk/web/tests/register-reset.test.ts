@@ -49,3 +49,120 @@ describe('register / reset (US-JS-002 / US-JS-003)', () => {
     expect((client as Record<string, unknown>)['confirmPasswordReset']).toBeUndefined()
   })
 })
+
+describe('method-level locale → Accept-Language (US-EE-001 / DEC-email-enhance-007)', () => {
+  function emailEndpointsCapturing(seen: Record<string, string | null>) {
+    const ok = (message: string, extra: Record<string, unknown> = {}) =>
+      HttpResponse.json({ message, ...extra })
+    return [
+      http.post(urls.register, ({ request }) => {
+        seen['register'] = request.headers.get('accept-language')
+        return ok('registered', { verificationRequired: true })
+      }),
+      http.post(urls.verifyEmailTrigger, ({ request }) => {
+        seen['verifyEmail'] = request.headers.get('accept-language')
+        return ok('sent')
+      }),
+      http.post(urls.resetPasswordRequest, ({ request }) => {
+        seen['resetPassword'] = request.headers.get('accept-language')
+        return ok('ok')
+      }),
+      http.post(urls.emailOtpSend, ({ request }) => {
+        seen['emailOtpSend'] = request.headers.get('accept-language')
+        return ok('code sent', { expiresInSeconds: 300 })
+      }),
+    ]
+  }
+
+  it('locale_on_each_email_method_sends_accept_language', async () => {
+    // WHY: the email a method triggers must follow the caller's language for
+    // THAT call — a per-call override, independent of any client default.
+    const seen: Record<string, string | null> = {}
+    server.use(...emailEndpointsCapturing(seen))
+
+    const { client } = makeClient()
+    await client.register({ email: 'a@b.c', password: 'pw', locale: 'zh-CN' })
+    await client.triggerVerifyEmail({ email: 'a@b.c', locale: 'zh-CN' })
+    await client.requestPasswordReset({ email: 'a@b.c', locale: 'zh-CN' })
+    await client.loginWithEmailOtp.send({ email: 'a@b.c', locale: 'zh-CN' })
+
+    expect(seen).toEqual({
+      register: 'zh-CN',
+      verifyEmail: 'zh-CN',
+      resetPassword: 'zh-CN',
+      emailOtpSend: 'zh-CN',
+    })
+  })
+
+  it('omitted_locale_keeps_legacy_header_free_requests', async () => {
+    // WHY: existing integrations pass no locale; their requests must stay
+    // byte-identical (no header) so the backend's English fallback — and any
+    // intermediary header-sensitive behavior — is unchanged.
+    const seen: Record<string, string | null> = {}
+    server.use(...emailEndpointsCapturing(seen))
+
+    const { client } = makeClient()
+    await client.register({ email: 'a@b.c', password: 'pw' })
+    await client.triggerVerifyEmail({ email: 'a@b.c' })
+    await client.requestPasswordReset({ email: 'a@b.c' })
+    await client.loginWithEmailOtp.send({ email: 'a@b.c' })
+
+    expect(seen).toEqual({
+      register: null,
+      verifyEmail: null,
+      resetPassword: null,
+      emailOtpSend: null,
+    })
+  })
+
+  it('unusable_method_locale_degrades_to_legacy_request', async () => {
+    // WHY: non-ASCII display names cannot be header bytes — degrade to the
+    // legacy header-free request instead of a raw TypeError breaking the
+    // HeraldError contract.
+    const seen: Record<string, string | null> = {}
+    server.use(...emailEndpointsCapturing(seen))
+
+    const { client } = makeClient()
+    await client.register({ email: 'a@b.c', password: 'pw', locale: '简体中文' })
+
+    expect(seen['register']).toBeNull()
+  })
+})
+
+describe('setPreferredLocale (US-I18N-004)', () => {
+  it('sends_the_put_with_body_and_bearer', async () => {
+    // WHY: a UI-language switch in the host app must reach account.locale —
+    // once stored, auth emails follow it regardless of later request headers.
+    let receivedBody: Record<string, unknown> | undefined
+    let authorization: string | null = null
+    server.use(
+      http.put(urls.updateMyLocale, async ({ request }) => {
+        receivedBody = (await request.json()) as Record<string, unknown>
+        authorization = request.headers.get('authorization')
+        return HttpResponse.json({
+          id: 'u-1',
+          email: 'a@b.c',
+          nickname: null,
+          locale: 'zh-CN',
+          status: 1,
+        })
+      }),
+    )
+
+    const { client } = makeClient()
+    client.tokens.setTokens({ accessToken: 'at-1', refreshToken: 'rt-1' })
+    await client.setPreferredLocale('zh-CN')
+
+    expect(receivedBody).toEqual({ locale: 'zh-CN' })
+    expect(authorization).toBe('Bearer at-1')
+  })
+
+  it('blank_locale_is_rejected_before_any_request', async () => {
+    // WHY: a blank tag would ride into the stored column (and into
+    // "{email kind}:{locale}" template keys) — reject it client-side.
+    const { client } = makeClient()
+    await expect(client.setPreferredLocale('   ')).rejects.toThrow(
+      'locale must not be blank'
+    )
+  })
+})

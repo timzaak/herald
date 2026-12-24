@@ -190,7 +190,7 @@ And 请求提供的任意外部回跳地址不生效
 ```gherkin
 Given 用户已登录并持有 CustomUserUi 浏览器 token
 When 集成方前端跨域携带 token 查看资料
-Then Herald 返回当前登录用户的资料（邮箱、昵称、状态）
+Then Herald 返回当前登录用户的资料（邮箱、昵称、状态、语言偏好）
 ```
 
 **场景 2：用浏览器 token 修改自己的昵称**
@@ -200,14 +200,21 @@ When 集成方前端提交新的昵称
 Then Herald 更新并返回当前登录用户的资料
 ```
 
-**场景 3：未登录或 token 失效时访问资料被拒绝（失败场景）**
+**场景 3：修改自己的语言偏好**
+```gherkin
+Given 用户已登录并持有 CustomUserUi 浏览器 token
+When 集成方前端提交新的语言偏好（如 zh-CN）
+Then Herald 更新并返回当前登录用户的语言偏好
+```
+
+**场景 4：未登录或 token 失效时访问资料被拒绝（失败场景）**
 ```gherkin
 Given 请求未携带有效浏览器 token
 When 集成方前端尝试查看资料
 Then Herald 拒绝并提示未授权
 ```
 
-> 备注：头像上传或编辑不在本故事范围。
+> 备注：头像上传或编辑不在本故事范围；语言偏好的业务意义（认证邮件语言）见 [core/email-enhance.md](email-enhance.md) 与 [core/i18n.md](../core/i18n.md)。
 
 ---
 

@@ -338,6 +338,8 @@ fn custom_user_ui_scopes() -> HashSet<CredentialScope> {
         // Self-service user-attribute writes share the third-party portal
         // face; consent-restricted sessions never hold it.
         ProfileWriteAttributes,
+        // Preferred-locale (email language) writes ride the same face.
+        ProfileWriteLocale,
         ChangePassword,
         DeleteAccount,
         TotpManage,
@@ -364,6 +366,7 @@ fn first_party_scopes() -> HashSet<CredentialScope> {
         ProfileRead,
         ProfileWriteNickname,
         ProfileWriteAttributes,
+        ProfileWriteLocale,
         ChangePassword,
         ChangeEmail,
         DeleteAccount,

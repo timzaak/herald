@@ -4,13 +4,23 @@
  */
 
 export { createHeraldClient } from './config'
-export type { HeraldClient, HeraldClientConfig, SetTokensPayload, TokenBridge } from './config'
+export type {
+  HeraldClient,
+  HeraldClientConfig,
+  LocaleSetting,
+  SetTokensPayload,
+  TokenBridge,
+} from './config'
 
 export { HeraldError } from './errors'
 export type { HeraldErrorKind, HeraldErrorInit } from './errors'
 
 export { localStorageStorage, memoryStorage } from './storage'
 export type { TokenStorage } from './storage'
+
+// Accept-Language normalization, shared with host apps that inject their own
+// auth headers (the frontend api-client mirrors the transport interceptor).
+export { localeHeaderValue } from './transport'
 
 // Call between passkey loginBegin and loginFinish.
 export { performPasskeyAssertion } from './webauthn'

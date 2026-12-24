@@ -56,7 +56,7 @@
 
 **登录后个人中心（浏览器 token 跨域调用，完整用户自服务权限）**：
 
-- **资料查看与昵称编辑**：查看当前用户资料（邮箱/昵称/状态），并复用现有能力修改昵称；头像编辑不在本轮范围。
+- **资料查看与昵称编辑**：查看当前用户资料（邮箱/昵称/状态/语言偏好），并复用现有能力修改昵称与语言偏好（认证邮件语言，更新入口由 [i18n PRD](/docs/prd/core/i18n.md) US-I18N-004 定义）；头像编辑不在本轮范围。
 - **高危安全操作**：改密码、启用/禁用/验证 TOTP、注册/删除/重命名 Passkey、注销账号（不可逆）。修改密码、绑定或移除认证器、注销账号必须先完成独立的重新认证；仅重命名 Passkey 不要求重新认证。
 - **登出**：吊销当前浏览器 token 及其 refresh token 家族。
 - **积分/交易**：查看当前用户积分余额（按账户分组）、交易历史。
@@ -108,7 +108,7 @@
 
 - **凭证类区分**：浏览器 token 分 `FirstParty` 与 `CustomUserUi` 两类，互不混用。`FirstParty` 只能由内置保留 Client App 经 Authorization Code + PKCE 换取；`CustomUserUi` 由 `/login` 直接签发。**例外（switch-client 直签发）**：`POST /api/auth/browser-token/switch-client` 在满足全部前置条件时直接签发 FirstParty family，不走 PKCE——调用方当前须已持 FirstParty 凭据（CustomUserUi 会话不可直跳）、目标限定两个内置 client（admin-web-console / user-account-center）且须与当前 client 不同、切往管理台还须持至少一项管理权限（RBAC 资格校验）；签发后吊销源 family 并记录审计。普通 Client App 即便完成 PKCE 也不升级为 FirstParty。
 - **用户绑定**：两类浏览器 token 都必须绑定单一登录用户，不可为 realm/client 级凭证。
-- **权限控制**：`CustomUserUi` token 的权限上限为明确归类的用户自服务能力（资料/改密码/TOTP/Passkey/注销账号/登出/积分/交易/购买/发票/订阅/订阅取消）；管理员能力和未知能力默认拒绝。`FirstParty` token 执行完整 RBAC，不受该上限约束。该规则由授权层执行，不依赖路由名称。
+- **权限控制**：`CustomUserUi` token 的权限上限为明确归类的用户自服务能力（资料/语言偏好/改密码/TOTP/Passkey/注销账号/登出/积分/交易/购买/发票/订阅/订阅取消）；管理员能力和未知能力默认拒绝。`FirstParty` token 执行完整 RBAC，不受该上限约束。该规则由授权层执行，不依赖路由名称。
 - **数据边界**：浏览器 token 只能访问当前登录用户自己的数据；跨用户访问拒绝。
 - **未认证身份端点**：注册/登录/找回密码/重置密码/邮箱验证为公开端点，跨域开放后人机验证（Turnstile）按当前请求绑定的 Client App 的配置执行，维持限流防护，不新增 client 维度限流。
 - **origin 精确匹配**：Client App 允许 origin 必须精确、可信，禁止通配或不安全形式；服务端授权读取最新配置，跨域 CORS 白名单使用最长 30 秒的进程内快照。

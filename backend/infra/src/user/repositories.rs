@@ -228,6 +228,31 @@ impl UserRepository for PostgresUserRepository {
         }
     }
 
+    async fn set_user_locale(
+        &self,
+        realm_id: &str,
+        user_id: Uuid,
+        locale: Option<String>,
+    ) -> Result<(), CoreError> {
+        let update = account::ActiveModel {
+            locale: sea_orm::Set(locale),
+            updated_at: sea_orm::Set(chrono::Utc::now().into()),
+            ..Default::default()
+        };
+        let result = account::Entity::update_many()
+            .set(update)
+            .filter(account::Column::RealmId.eq(realm_id))
+            .filter(account::Column::Id.eq(user_id))
+            .exec(&*self.db)
+            .await;
+
+        match result {
+            Ok(res) if res.rows_affected == 0 => Err(CoreError::NotFound),
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     async fn find_deleted_user_by_email_hash(
         &self,
         realm_id: &str,

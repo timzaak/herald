@@ -19,13 +19,14 @@ import {
   smsOtpSend,
   smsOtpVerify,
   status,
+  updateMyLocale,
   verify,
   verifyEmailTrigger,
 } from './generated/sdk.gen'
 import type { Client } from './generated/client/types.gen'
 import type { BrowserTokenResponse, StatusResponse } from './generated/types.gen'
 import { HeraldError, toHeraldError } from './errors'
-import { resolveOp } from './transport'
+import { localeHeaderValue, resolveOp } from './transport'
 import type { AccessTokenHolder, SessionStore } from './session'
 import type { TokenStorage } from './storage'
 import type {
@@ -47,16 +48,26 @@ export interface RegisterPayload {
   username?: string
   nickname?: string
   turnstileToken?: string
+  /**
+   * Preferred language for the verification email this call triggers, sent as
+   * `Accept-Language` (overrides the client-level `locale`). Omitted → legacy
+   * behavior (no header from this call).
+   */
+  locale?: string
 }
 
 export interface TriggerVerifyEmailPayload {
   email: string
   turnstileToken?: string
+  /** Per-call `Accept-Language` for the triggered email (see `RegisterPayload.locale`). */
+  locale?: string
 }
 
 export interface RequestPasswordResetPayload {
   email: string
   turnstileToken?: string
+  /** Per-call `Accept-Language` for the triggered email (see `RegisterPayload.locale`). */
+  locale?: string
 }
 
 export interface LoginPayload {
@@ -125,6 +136,8 @@ export interface EmailOtpSendPayload {
   turnstileToken?: string
   /** Agreements to satisfy a prior `consent_required` conflict on re-send. */
   agreements?: ConsentAgreement[]
+  /** Per-call `Accept-Language` for the triggered email (see `RegisterPayload.locale`). */
+  locale?: string
 }
 
 export interface EmailOtpVerifyPayload {
@@ -144,6 +157,16 @@ export interface SmsOtpVerifyPayload {
   phone: string
   code: string
   turnstileToken?: string
+}
+
+/**
+ * Per-call `Accept-Language`: rides the request headers so the transport
+ * interceptor's never-override rule yields to it. Unusable values →
+ * `undefined`, keeping the request byte-identical to legacy.
+ */
+function localeHeaders(locale?: string): Record<string, string> | undefined {
+  const value = localeHeaderValue(locale)
+  return value ? { 'Accept-Language': value } : undefined
 }
 
 export interface AuthDeps {
@@ -246,6 +269,7 @@ export function createAuth(deps: AuthDeps) {
         register({
           client,
           path: { realmId },
+          headers: localeHeaders(payload.locale),
           body: {
             clientId: deps.clientId,
             email: payload.email,
@@ -264,6 +288,7 @@ export function createAuth(deps: AuthDeps) {
         verifyEmailTrigger({
           client,
           path: { realmId },
+          headers: localeHeaders(payload.locale),
           body: {
             clientId: deps.clientId,
             email: payload.email,
@@ -279,6 +304,7 @@ export function createAuth(deps: AuthDeps) {
         resetPasswordRequest({
           client,
           path: { realmId },
+          headers: localeHeaders(payload.locale),
           body: {
             clientId: deps.clientId,
             email: payload.email,
@@ -412,6 +438,7 @@ export function createAuth(deps: AuthDeps) {
         const { data, error, response } = await send({
           client,
           path: { realmId },
+          headers: localeHeaders(payload.locale),
           body: {
             clientId: deps.clientId,
             email: payload.email,
@@ -526,6 +553,23 @@ export function createAuth(deps: AuthDeps) {
       const data = await resolveOp(status({ client }))
       deps.session.emit({ type: 'authenticated', session: sessionFromStatus(data, deps) })
       return data
+    },
+
+    /**
+     * Update the signed-in user's preferred locale — the language that
+     * backend-rendered auth emails (verification / reset) follow once stored.
+     * Host apps mirror a UI-language switch here; `locale` is a BCP 47 tag
+     * (e.g. `'zh-CN'`). The SDK never auto-syncs: the app decides when a
+     * language switch is a preference statement.
+     *
+     * @throws {HeraldError} on blank input, validation failure or transport error.
+     */
+    async setPreferredLocale(locale: string): Promise<void> {
+      const trimmed = locale.trim()
+      if (!trimmed) {
+        throw new HeraldError({ kind: 'api', message: 'locale must not be blank' })
+      }
+      await resolveOp(updateMyLocale({ client, body: { locale: trimmed } }))
     },
 
     /**

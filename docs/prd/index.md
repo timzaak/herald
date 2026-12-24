@@ -10,7 +10,7 @@ PRD 文件保留独立主题，便于评审和追踪；规划、排期和端到�
 |-------|------|------------------|
 | 租户与运营 | 创建、配置和运营 Realm | [Realm](core/realm.md)、[SaaS 自助注册开通 Realm](core/realm-create.md)、[Onboarding Guidance（自助开通强指引与首登引导）](core/realm-onboarding-guidance.md)、[Realm Settings](core/realm-settings.md)、[Realm 入口与会话隔离](core/frontend-realm-isolation.md)、[Dashboard](core/dashboard.md)、[Audit](core/audit.md) |
 | 用户生命周期与合规 | 用户从注册、资料维护到协议确认和注销 | [Users](core/users.md)、[用户属性](core/user-attributes.md)、[会话管理/强制下线](core/kickoff-user.md)、[合规适配](core/legal-consent-account-deletion.md) |
-| 登录体验与品牌 | 提供统一、可品牌化且可本地化的认证入口 | [OAuth](auth/oauth.md)、[OpenID Connect](auth/openid-connect.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/ui-custom.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md) |
+| 登录体验与品牌 | 提供统一、可品牌化且可本地化的认证入口 | [OAuth](auth/oauth.md)、[OpenID Connect](auth/openid-connect.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/ui-custom.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md)、[邮件本地化](core/email-enhance.md) |
 | 强认证 | 配置并完成多因素或无密码认证 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
 | 授权与应用接入 | 管理 RBAC、Client App、API Key、组织级成员托管、SDK 与 Webhook 事件接入 | [权限管理](auth/permissions.md)、[组织授权](auth/org-authorization.md)、[Client App](integration/client-app.md)、[API Key 角色](integration/api-key-roles.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[线上环境对接本地开发测试](integration/local-dev-against-online-herald.md)、[MCP Server](integration/mcp-server.md)、[外部 MCP server 授权](integration/mcp-server-auth.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
 | 商品、支付与权益履约 | 从商品同步、购买到订阅/权益生效和异常补偿 | [Subscription（含多价格、产品同步与 Webhook 补偿）](billing/subscription.md)、[履约模型扩展（买断与非续期订阅）](billing/pay_model.md)、[Stripe / Creem 支付](billing/stripe-payment.md)、[Paywall](billing/support-paywall.md)、[App Store / Google Play 内购(IAP)](billing/support-iap.md)、[WeChat Pay 支持](billing/wechat-support.md)、[Google Pay / Apple Pay 钱包支付](billing/support-googlepay-applepay.md)、[多货币购买体验](billing/multiple-currency.md)、[计费统计（支付与积分消耗）](billing/billing-statistics.md)、[退款回收规则](billing/refund-clawback.md) |
@@ -55,6 +55,7 @@ docs/
 | [audit.md](core/audit.md) | Audit 审计日志 | Realm Admin, Admin Realm |
 | [dashboard.md](core/dashboard.md) | Dashboard | Realm Admin |
 | [i18n.md](core/i18n.md) | 国际化（i18n）支持 | All Users |
+| [email-enhance.md](core/email-enhance.md) | 邮件本地化（认证与开通邮件跟随界面语言与账号语言偏好） | Regular User, SaaS 自助注册访客 |
 | [legal-consent-account-deletion.md](core/legal-consent-account-deletion.md) | 合规适配（用户协议 / 隐私政策 / 账户注销） | Regular User, Realm Admin |
 
 ### Auth 认证与授权

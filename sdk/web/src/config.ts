@@ -11,6 +11,13 @@ import { localStorageStorage } from './storage'
 import type { TokenStorage } from './storage'
 import type { HeraldSession, SessionEvent } from './types'
 
+/**
+ * Preferred language for backend-rendered auth emails: a static tag
+ * (`'zh-CN'`) or a getter re-read per request, so runtime language switches
+ * apply to the next outgoing call.
+ */
+export type LocaleSetting = string | (() => string | undefined)
+
 export interface HeraldClientConfig {
   /** Herald API origin (e.g. `https://auth.example.com`). */
   baseUrl: string
@@ -26,6 +33,15 @@ export interface HeraldClientConfig {
    * never overwrite each other's slot. Override only for a deliberate shared slot.
    */
   storageKey?: string
+  /**
+   * Optional preferred language (e.g. `'zh-CN'`) sent via `Accept-Language`
+   * so backend-triggered emails match the caller's UI language. Pass a getter
+   * to pick up runtime switches. Omitted / empty → no header (legacy).
+   *
+   * Locale problems never fail the request: throwing getters and unusable
+   * values degrade to no header (see `localeHeaderValue`).
+   */
+  locale?: LocaleSetting
   /** Session lifecycle callback (`authenticated` / `session-expired` / `logged-out`). */
   onSessionChange?: (event: SessionEvent) => void
 }
@@ -102,6 +118,7 @@ export function createHeraldClient(config: HeraldClientConfig): HeraldClient {
     accessTokenHolder,
     storage,
     session,
+    locale: config.locale,
   })
 
   // Mutable: tokens.setTokens({ clientId }) rebinds the request-body clientId.
