@@ -250,16 +250,10 @@ pub async fn signup(
     )
     .await;
 
-<<<<<<< HEAD
-    // Best-effort; runs before the audit step, which consumes `email`.
-    dispatch_welcome_email(&state, &realm, &email).await;
-=======
     let locale = mailflow::request_email_locale(&headers);
     mailflow::persist_user_locale_if_absent(&state, admin_user.id, locale).await;
-    // 7.5 Best-effort welcome email: never blocks or fails the signup. Runs
-    //     before the audit step below because that step consumes `email`.
+    // Best-effort; runs before the audit step, which consumes `email`.
     dispatch_welcome_email(&state, &realm, &email, locale).await;
->>>>>>> f55b6df8 (feat(email): resolve and persist locale for auth emails)
 
     // Best-effort platform audit record (does not block the response).
     if let Err(e) = state
@@ -380,14 +374,8 @@ async fn dispatch_welcome_email(
     )
 )]
 #[tracing::instrument(
-<<<<<<< HEAD
     // Governance: email is PII — only the operation type is recorded.
-    skip(state, payload, realm_id, ip),
-=======
-    // Governance: payload carries email (PII); realm_id is low-cardinality;
-    // ip is client PII. Only the operation type is recorded.
     skip(state, payload, realm_id, ip, headers),
->>>>>>> f55b6df8 (feat(email): resolve and persist locale for auth emails)
     fields(db.system = "postgres", db.operation = "signup_email_code")
 )]
 pub async fn send_email_code(
