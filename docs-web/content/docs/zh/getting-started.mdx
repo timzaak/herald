@@ -2,6 +2,23 @@
 title: 快速上手
 ---
 
+## 直接在线体验
+
+打开 [Herald 在线演示](https://auth.fornetcode.com)，选择「开通自己的 Realm」，按提示创建独立租户。你可以用管理员身份试用用户管理和计费，无需安装。
+
+## 在本地运行 Demo
+
+准备好 Git 和下表中的工具，启动 Docker，然后在新目录中运行以下命令。脚本会停止已有的 Demo、清理旧日志并启动本地服务。
+
+```bash
+git clone https://github.com/timzaak/herald.git
+cd herald
+npm ci --prefix frontend
+uv run scripts/demo-start.py
+```
+
+启动成功后，打开 [本地控制台](http://localhost:3000)。在仓库根目录运行 `uv run scripts/demo-stop.py` 即可停止。下方是手动开发流程，运行 Demo 时无需再执行。
+
 ## 你需要先装好
 
 | 依赖 | 版本要求 | 用途 |

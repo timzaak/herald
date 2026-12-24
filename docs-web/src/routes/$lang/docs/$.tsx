@@ -162,10 +162,12 @@ function Page() {
   }
 
   return (
-    <DocsLayout {...baseOptions(data.locale)} tree={data.pageTree}>
-      {data.type === "docs" && <Link to={data.markdownUrl} hidden />}
-      <Suspense>{content}</Suspense>
+    <>
+      <DocsLayout {...baseOptions(data.locale)} tree={data.pageTree}>
+        {data.type === "docs" && <Link to={data.markdownUrl} hidden />}
+        <Suspense>{content}</Suspense>
+      </DocsLayout>
       <SiteFooter lang={data.locale} labels={footerLabels(data.locale)} />
-    </DocsLayout>
+    </>
   );
 }

@@ -4,30 +4,19 @@ export interface HomeTexts {
   heroDesc: string;
   getStarted: string;
   liveDemo: string;
-  terminal: {
-    label: string;
-    lines: {
-      prefix?: string;
-      text: string;
-      status?: "ok" | "info" | "command";
-    }[];
-  };
+  accent: string;
+  local: string;
+  requirements: string;
+  copy: string;
+  copied: string;
+  failed: string;
   featureSectionTitle: string;
-  featureSectionDesc: string;
   features: {
     title: string;
     desc: string;
     bullets: string[];
   }[];
-  stepsSectionTitle: string;
-  stepsSectionDesc: string;
-  steps: {
-    num: string;
-    title: string;
-    desc: string;
-  }[];
   compareSectionTitle: string;
-  compareSectionDesc: string;
   compareHeaders: {
     herald: string;
     auth0: string;
@@ -42,13 +31,11 @@ export interface HomeTexts {
     keycloak: string;
   }[];
   faqSectionTitle: string;
-  faqSectionDesc: string;
   faq: {
     question: string;
     answer: string;
   }[];
   ctaTitle: string;
-  ctaDesc: string;
   ctaContactHint: string;
   starGithub: string;
   footer: {
@@ -60,40 +47,24 @@ export interface HomeTexts {
 }
 
 export const en: HomeTexts = {
-  badge: "Open source · Self-hosted · Rust + React",
-  heroTitle: "Your AI tool builds the product. Herald runs the accounts.",
+  badge: "Open source · Self-hosted",
+  heroTitle: "One account for",
+  accent: "login and billing.",
   heroDesc:
-    "Multi-tenant auth done the standard way — isolated realms, RBAC, passkeys, TOTP 2FA, audit trails — self-hosted, so every user record sits in your own Postgres and the security-relevant code is there to read. Billing, payments, and credits come wired to the same accounts. Docs ship as llms.txt, the API as OpenAPI, and an MCP server lets your AI coding tool integrate from real interfaces instead of guessing.",
-  getStarted: "Get Started",
-  liveDemo: "Live Demo",
-  terminal: {
-    label: "terminal",
-    lines: [
-      {
-        prefix: "$",
-        text: "git clone https://github.com/timzaak/herald.git",
-        status: "command",
-      },
-      { prefix: "$", text: "cd herald", status: "command" },
-      { prefix: "$", text: "uv run scripts/demo-start.py", status: "command" },
-      { text: "→ Starting PostgreSQL + Redis ...", status: "info" },
-      { text: "✓ Database migrated", status: "ok" },
-      { text: "✓ Multi-tenant auth  (RBAC, OAuth, OIDC, TOTP)", status: "ok" },
-      {
-        text: "✓ Billing & payments (Stripe, Creem, WeChat Pay)",
-        status: "ok",
-      },
-      { text: "✓ Credits, quotas & usage ledgers", status: "ok" },
-      { text: "✓ Admin console @ http://localhost:3000", status: "ok" },
-    ],
-  },
-  featureSectionTitle: "What you get",
-  featureSectionDesc:
-    'Identity, payments, entitlements, and usage live in one codebase. Wiring like "a purchase grants credits, a refund revokes them" is code you can read and change.',
+    "Self-hosted authentication, subscriptions and usage credits for every tenant.",
+  liveDemo: "Try live demo",
+  local: "Run locally",
+  requirements:
+    "Requires Git, Docker, uv, Rust and Node.js with npm. Restarting stops the previous demo and clears its logs.",
+  copy: "Copy",
+  copied: "Copied",
+  failed: "Select and copy manually",
+  getStarted: "Setup guide",
+  featureSectionTitle: "One account, six capabilities",
   features: [
     {
-      title: "Multi-tenant auth",
-      desc: "Isolated realms, each with its own users, roles, apps, and branding.",
+      title: "Tenant isolation",
+      desc: "Give each tenant its own users and branding.",
       bullets: [
         "Email/password and one-time-code login",
         "Google, GitHub, Apple, WeChat, Discord, LDAP",
@@ -101,8 +72,8 @@ export const en: HomeTexts = {
       ],
     },
     {
-      title: "RBAC, orgs & client apps",
-      desc: "Realm-level roles, organizations with their own membership, and app registration with scoped credentials.",
+      title: "Roles & teams",
+      desc: "Set access by role, team and app.",
       bullets: [
         "Per-realm roles and org tiers",
         "Client App registration",
@@ -110,8 +81,8 @@ export const en: HomeTexts = {
       ],
     },
     {
-      title: "Billing & payments",
-      desc: "Subscriptions, one-time purchases, and invoices, mapped to entitlements per client app.",
+      title: "Payments",
+      desc: "Turn purchases into access.",
       bullets: [
         "Stripe, Creem (merchant of record), WeChat Pay",
         "App Store / Google Play in-app purchases",
@@ -119,8 +90,8 @@ export const en: HomeTexts = {
       ],
     },
     {
-      title: "Points & credits",
-      desc: "Prepaid balances that meter product usage, per user.",
+      title: "Usage credits",
+      desc: "Meter usage against prepaid balances.",
       bullets: [
         "Top-ups, refunds, expiry",
         "Per-user ledgers & grants",
@@ -128,8 +99,8 @@ export const en: HomeTexts = {
       ],
     },
     {
-      title: "Consent & compliance",
-      desc: "Versioned terms and privacy policies per realm, hosted or external.",
+      title: "Consent",
+      desc: "Track agreement versions by tenant.",
       bullets: [
         "Version-bound re-consent",
         "Hosted or external pages",
@@ -137,8 +108,8 @@ export const en: HomeTexts = {
       ],
     },
     {
-      title: "MCP server for AI agents",
-      desc: "Agents query your realm through permission-gated tools instead of hand-written REST calls.",
+      title: "AI agents",
+      desc: "Query your tenant through MCP.",
       bullets: [
         "Nine read-only tools",
         "Browser OAuth + per-user RBAC",
@@ -146,29 +117,7 @@ export const en: HomeTexts = {
       ],
     },
   ],
-  stepsSectionTitle: "From repository to AI product in three steps",
-  stepsSectionDesc:
-    "Deploy the foundation, shape it with AI, build your product logic.",
-  steps: [
-    {
-      num: "01",
-      title: "Deploy with Docker",
-      desc: "Copy the deploy files from docker/deploy/, edit three configs, and run docker compose up -d. Herald ships as a single Alpine-based image (~50 MiB compressed) with PostgreSQL and Redis on one machine; add Caddy when you want HTTPS.",
-    },
-    {
-      num: "02",
-      title: "Shape it with AI",
-      desc: "Point an AI coding tool at the repo. The docs ship as llms.txt, the API as OpenAPI, and an MCP server exposes admin tools, so the agent works from real interfaces instead of guesses.",
-    },
-    {
-      num: "03",
-      title: "Build your product logic",
-      desc: "Your app integrates through the Node, Rust, and browser SDKs and OAuth 2.0 endpoints, then keeps iterating on the product.",
-    },
-  ],
   compareSectionTitle: "Herald vs. the alternatives",
-  compareSectionDesc:
-    "Auth services stop at login. The table shows what else ships in the same Herald codebase.",
   compareHeaders: {
     herald: "Herald",
     auth0: "Auth0",
@@ -213,7 +162,6 @@ export const en: HomeTexts = {
     },
   ],
   faqSectionTitle: "Frequently asked questions",
-  faqSectionDesc: "What people usually ask before starting.",
   faq: [
     {
       question: "What is Herald?",
@@ -271,9 +219,7 @@ export const en: HomeTexts = {
         "Yes. Email zsy.evan@gmail.com and tell us about your product; we can help with deployment, payment-provider setup, and architecture questions. Bugs and feature requests can go to the GitHub issue tracker.",
     },
   ],
-  ctaTitle: "Give your AI-built product a safer account system",
-  ctaDesc:
-    "Create a realm on the live demo and look around first, or clone the repo and run it yourself. Apache-2.0, no per-user fee, user data in your own database.",
+  ctaTitle: "Ready to try Herald?",
   ctaContactHint: "Questions, or building something with Herald? Email us:",
   starGithub: "Star on GitHub",
   footer: {
@@ -285,37 +231,23 @@ export const en: HomeTexts = {
 };
 
 export const zh: HomeTexts = {
-  badge: "开源 · 自托管 · Rust + React",
-  heroTitle: "产品让 AI 做，账户交给 Herald",
-  heroDesc:
-    "多租户认证按标准方式做——Realm 隔离、RBAC、Passkey、TOTP 双因素、审计轨迹；自己部署，用户数据都在你自己的 Postgres 里，安全相关代码读得到。计费、支付和积分接到同一套账户上。文档以 llms.txt 提供，API 有 OpenAPI 描述，MCP 服务让 AI 编程工具对着真实接口接入，不用猜。",
-  getStarted: "快速开始",
-  liveDemo: "在线演示",
-  terminal: {
-    label: "terminal",
-    lines: [
-      {
-        prefix: "$",
-        text: "git clone https://github.com/timzaak/herald.git",
-        status: "command",
-      },
-      { prefix: "$", text: "cd herald", status: "command" },
-      { prefix: "$", text: "uv run scripts/demo-start.py", status: "command" },
-      { text: "→ 正在启动 PostgreSQL + Redis ...", status: "info" },
-      { text: "✓ 数据库迁移完成", status: "ok" },
-      { text: "✓ 多租户认证 (RBAC, OAuth, OIDC, TOTP)", status: "ok" },
-      { text: "✓ 计费与支付 (Stripe, Creem, 微信支付)", status: "ok" },
-      { text: "✓ 积分、配额与用量账本", status: "ok" },
-      { text: "✓ 管理后台 @ http://localhost:3000", status: "ok" },
-    ],
-  },
-  featureSectionTitle: "开箱即用的能力",
-  featureSectionDesc:
-    "身份、支付、权益和用量在同一套代码里。「购买发放积分、退款收回权益」这类接线是你读得到、改得动的代码。",
+  badge: "开源 · 自托管",
+  heroTitle: "从登录到计费，",
+  accent: "共用一套账户",
+  heroDesc: "多租户认证、订阅与积分，部署在自己的服务器上。",
+  liveDemo: "在线体验",
+  local: "本地启动",
+  requirements:
+    "需要 Git、Docker、uv、Rust 和 Node.js（含 npm）\n重新启动会停止旧 Demo 并清理其日志",
+  copy: "复制命令",
+  copied: "已复制",
+  failed: "请手动选择并复制",
+  getStarted: "查看安装指南",
+  featureSectionTitle: "一个账户，六种能力",
   features: [
     {
-      title: "多租户认证",
-      desc: "相互隔离的 Realm，每个 Realm 有独立的用户、角色、应用和品牌。",
+      title: "租户隔离",
+      desc: "每个租户独立管理用户与品牌。",
       bullets: [
         "邮箱密码与邮箱验证码登录",
         "Google、GitHub、Apple、微信、Discord、LDAP",
@@ -323,8 +255,8 @@ export const zh: HomeTexts = {
       ],
     },
     {
-      title: "RBAC、组织与客户端应用",
-      desc: "Realm 级角色，带独立成员的组织，以及注册后获得受限凭证的应用。",
+      title: "角色与组织",
+      desc: "按角色、组织和应用分配权限。",
       bullets: [
         "Realm 级角色与组织层级",
         "客户端应用注册",
@@ -332,8 +264,8 @@ export const zh: HomeTexts = {
       ],
     },
     {
-      title: "计费与支付",
-      desc: "订阅、一次性购买和发票，按客户端应用映射到权益。",
+      title: "订阅支付",
+      desc: "用户完成支付，即可获得对应权益。",
       bullets: [
         "Stripe、Creem（Merchant of Record）、微信支付",
         "App Store / Google Play 内购",
@@ -341,18 +273,18 @@ export const zh: HomeTexts = {
       ],
     },
     {
-      title: "积分与信用点",
-      desc: "按用户计量产品用量的预付余额。",
+      title: "用量积分",
+      desc: "按实际用量扣减预付积分。",
       bullets: ["充值、退款、过期", "用户账本与积分发放", "多时间窗滚动配额"],
     },
     {
-      title: "知情同意与合规",
-      desc: "按 Realm 版本化的用户协议与隐私政策，可托管也可外链。",
+      title: "协议与合规",
+      desc: "记录用户同意的协议版本。",
       bullets: ["版本绑定的重新同意", "托管或外部页面", "可审计的账户注销"],
     },
     {
-      title: "面向 AI Agent 的 MCP 服务器",
-      desc: "Agent 通过受权限约束的工具查询你的租户，无需手写 REST 调用。",
+      title: "AI 助手",
+      desc: "通过 MCP 按权限查询租户数据。",
       bullets: [
         "九个只读工具",
         "浏览器 OAuth + 用户级 RBAC",
@@ -360,28 +292,7 @@ export const zh: HomeTexts = {
       ],
     },
   ],
-  stepsSectionTitle: "三步从代码仓库到 AI 产品",
-  stepsSectionDesc: "部署底座，用 AI 改造，构建产品逻辑。",
-  steps: [
-    {
-      num: "01",
-      title: "Docker 部署",
-      desc: "把 docker/deploy/ 下的部署文件拷到服务器，改三个配置，运行 docker compose up -d。Herald 基于 Alpine 打包为单镜像（压缩后约 50 MiB），与 PostgreSQL、Redis 在同一台机器上启动；需要 HTTPS 时再加 Caddy。",
-    },
-    {
-      num: "02",
-      title: "用 AI 改造",
-      desc: "把 AI 编程工具指向这个仓库。文档以 llms.txt 提供，API 有 OpenAPI 描述，MCP 服务暴露管理工具，agent 面对的是真实接口，不是猜测。",
-    },
-    {
-      num: "03",
-      title: "构建产品逻辑",
-      desc: "你的应用通过 Node、Rust 和浏览器 SDK 以及 OAuth 2.0 端点接入，然后持续迭代产品本身。",
-    },
-  ],
   compareSectionTitle: "Herald 与常见方案对比",
-  compareSectionDesc:
-    "认证服务止步于登录。这张表列出同一套 Herald 代码里还带了什么。",
   compareHeaders: {
     herald: "Herald",
     auth0: "Auth0",
@@ -426,7 +337,6 @@ export const zh: HomeTexts = {
     },
   ],
   faqSectionTitle: "常见问题",
-  faqSectionDesc: "开始之前大家通常会问的事。",
   faq: [
     {
       question: "Herald 是什么？",
@@ -484,9 +394,7 @@ export const zh: HomeTexts = {
         "可以。发邮件到 zsy.evan@gmail.com 说明你的产品场景，我们可以协助部署、支付提供商接入和架构问题。Bug 与功能需求也可以提交 GitHub Issue。",
     },
   ],
-  ctaTitle: "给 AI 做的产品配一套更安全的账户体系",
-  ctaDesc:
-    "先在在线演示开个 Realm 逛一圈，或者克隆仓库自己跑。Apache-2.0、不按用户数收费、用户数据在自己的数据库里。",
+  ctaTitle: "开始体验 Herald",
   ctaContactHint: "有疑问，或正在基于 Herald 构建产品？欢迎邮件联系：",
   starGithub: "Star on GitHub",
   footer: {

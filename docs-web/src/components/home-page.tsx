@@ -2,16 +2,25 @@ import { Link } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import {
   Bot,
+  Fingerprint,
+  Pause,
+  Play,
   ChevronDown,
   Coins,
   CreditCard,
-  Plug,
-  Rocket,
-  ScrollText,
+  ArrowRight,
+  ArrowUpRight,
+  ArrowDown,
+  Copy,
+  Check,
+  FileCheck,
+  KeyRound,
+  User,
   Shield,
-  Sparkles,
   Users,
 } from "lucide-react";
+import "./home.css";
+import { useState } from "react";
 import type { HomeTexts } from "@/lib/home-texts";
 import { baseOptions, SiteFooter } from "@/lib/layout.shared";
 import { contactEmail, gitConfig } from "@/lib/shared";
@@ -20,7 +29,14 @@ const GITHUB_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
 const DEMO_URL = "https://auth.fornetcode.com";
 
 // Order must match the features array in home-texts.ts
-const FEATURE_ICONS = [Shield, Users, CreditCard, Coins, ScrollText, Bot];
+const PREVIEWS = [
+  TenantPreview,
+  RolePreview,
+  PaymentPreview,
+  CreditPreview,
+  ConsentPreview,
+  AgentPreview,
+];
 
 function GitHubIcon({ className }: { className?: string }) {
   return (
@@ -35,6 +51,8 @@ function GitHubIcon({ className }: { className?: string }) {
   );
 }
 
+const FAQ_PREVIEW_COUNT = 4;
+
 export function HomePage({
   texts,
   docsLink,
@@ -42,234 +60,159 @@ export function HomePage({
   texts: HomeTexts;
   docsLink: { to: string; params: Record<string, string> };
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const zh = docsLink.params.lang === "zh";
+  const layout = baseOptions(docsLink.params.lang);
+  const docsLabel = zh ? "文档" : "Docs";
   return (
-    <HomeLayout {...baseOptions(docsLink.params.lang)}>
-      <div className="relative overflow-hidden selection:bg-amber-200 selection:text-amber-900 dark:selection:bg-amber-800 dark:selection:text-amber-100">
-        {/* Dot grid background */}
-        <div
-          className="absolute inset-0 pointer-events-none opacity-[0.035] dark:opacity-[0.06]"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle, currentColor 1px, transparent 1px)",
-            backgroundSize: "24px 24px",
-          }}
-        />
-
-        {/* Warm gradient glow */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[900px] h-[600px] bg-amber-100/50 dark:bg-amber-900/10 rounded-full blur-[140px] pointer-events-none" />
-
-        {/* Hero Section */}
-        <section className="relative z-10 pt-28 pb-16 px-4">
-          <div className="max-w-3xl mx-auto text-center">
-            {/* Badge */}
-            <div
-              className="inline-flex items-center gap-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-800/40 text-amber-800 dark:text-amber-300 px-4 py-1.5 rounded-full text-sm font-medium mb-8"
-              style={{
-                animation: "fade-up 0.6s ease-out both",
-                animationDelay: "0ms",
-              }}
-            >
-              <span className="w-1.5 h-1.5 bg-amber-500 rounded-full animate-pulse" />
-              {texts.badge}
-            </div>
-
-            <h1
-              className="text-4xl md:text-5xl lg:text-6xl font-serif font-bold text-stone-900 dark:text-stone-100 leading-[1.1] mb-6 tracking-tight"
-              style={{
-                animation: "fade-up 0.6s ease-out both",
-                animationDelay: "80ms",
-              }}
-            >
-              {texts.heroTitle}
-            </h1>
-
-            <p
-              className="text-lg md:text-xl text-stone-500 dark:text-stone-400 mb-10 max-w-2xl mx-auto leading-relaxed"
-              style={{
-                animation: "fade-up 0.6s ease-out both",
-                animationDelay: "160ms",
-              }}
-            >
-              {texts.heroDesc}
-            </p>
-
-            <div
-              className="flex flex-col sm:flex-row items-center justify-center gap-3 flex-wrap"
-              style={{
-                animation: "fade-up 0.6s ease-out both",
-                animationDelay: "240ms",
-              }}
-            >
-              <Link
-                {...docsLink}
-                className="flex items-center gap-2 bg-amber-600 hover:bg-amber-700 text-white px-6 py-3 rounded-full font-medium transition-all duration-200 shadow-lg shadow-amber-600/20 dark:shadow-amber-900/40 justify-center"
-              >
-                {texts.getStarted}
-              </Link>
-              <a
-                href={GITHUB_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 bg-white/70 dark:bg-stone-800/70 hover:bg-white dark:hover:bg-stone-800 backdrop-blur-md text-stone-700 dark:text-stone-300 px-6 py-3 rounded-full border border-stone-200 dark:border-stone-700 font-medium transition-all duration-200 shadow-sm justify-center"
-              >
-                <GitHubIcon className="w-5 h-5" />
-                {texts.starGithub}
-              </a>
-              <a
-                href={DEMO_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-stone-600 dark:text-stone-400 hover:text-amber-700 dark:hover:text-amber-400 px-6 py-3 rounded-full font-medium transition-colors justify-center"
-              >
-                {texts.liveDemo}
-              </a>
-            </div>
-          </div>
-
-          {/* Terminal Block */}
-          <div
-            className="relative mt-20 max-w-2xl mx-auto"
-            style={{
-              animation: "fade-up 0.7s ease-out both",
-              animationDelay: "350ms",
-            }}
-          >
-            <div className="absolute inset-0 bg-gradient-to-r from-amber-300/20 via-orange-200/20 to-amber-300/20 blur-2xl rounded-3xl transform scale-y-75 translate-y-4" />
-
-            <div className="relative bg-stone-900 dark:bg-stone-950 border border-stone-800 dark:border-stone-800 shadow-[0_24px_60px_rgba(0,0,0,0.15)] rounded-2xl overflow-hidden z-10">
-              <div className="flex items-center gap-2 px-4 py-3 border-b border-stone-800/60">
-                <div className="w-3 h-3 rounded-full bg-red-400/70" />
-                <div className="w-3 h-3 rounded-full bg-yellow-400/70" />
-                <div className="w-3 h-3 rounded-full bg-green-400/70" />
-                <span className="ml-3 text-stone-500 text-xs font-mono">
-                  {texts.terminal.label}
-                </span>
+    <HomeLayout
+      {...layout}
+      links={[
+        {
+          text: docsLabel,
+          url: `/${docsLink.params.lang}/docs/${docsLink.params._splat}`,
+        },
+        ...(layout.links ?? []),
+      ]}
+    >
+      <div data-paused={paused} className="herald-home">
+        <section className="herald-sky relative overflow-hidden text-(--panel-text)">
+          <div className="relative mx-auto max-w-6xl px-6 grid items-center md:grid-cols-[1.1fr_1fr] pt-12 pb-16 md:py-20 md:pb-32">
+            <div className="herald-intro relative z-10">
+              <div className="flex items-center gap-3 font-mono text-sm text-(--panel-text)">
+                <span aria-hidden="true" className="w-8 h-px bg-(--gold)" />
+                {texts.badge}
               </div>
-              <div className="px-5 py-5 md:py-6 bg-stone-900/50 font-mono text-sm md:text-base overflow-x-auto space-y-1">
-                {texts.terminal.lines.map((line) => (
-                  <div key={line.text} className="whitespace-nowrap">
-                    {line.prefix && (
-                      <span className="text-amber-400 select-none mr-2 font-semibold">
-                        {line.prefix}
-                      </span>
-                    )}
-                    <span className={lineColor(line.status)}>{line.text}</span>
-                  </div>
-                ))}
-                <span className="inline-block w-[7px] h-[18px] bg-amber-400/90 mt-1 animate-pulse rounded-[1px]" />
+              <h1 className="mt-7 text-[clamp(2.25rem,5.3vw,4.5rem)] leading-[1.12] font-bold tracking-tight">
+                {texts.heroTitle}{" "}
+                <span className="block text-(--gold)">{texts.accent}</span>
+              </h1>
+              <p className="mt-6 max-w-lg text-lg leading-relaxed text-(--panel-text)">
+                {texts.heroDesc}
+              </p>
+              <div className="mt-8 flex gap-3 flex-wrap font-semibold text-sm lg:text-base">
+                <a
+                  href={DEMO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-[3px] px-3 lg:px-5 py-3 herald-primary"
+                >
+                  {texts.liveDemo}
+                  <ArrowRight size={18} />
+                </a>
+                <a
+                  href="#quick-start"
+                  className="inline-flex items-center gap-1.5 rounded-[3px] px-3 lg:px-5 py-3 border border-(--edge) hover:bg-(--panel-raised)"
+                >
+                  {texts.local}
+                  <ArrowDown size={16} />
+                </a>
+                <Link
+                  {...docsLink}
+                  className="inline-flex items-center gap-1 py-3 lg:ml-2 hover:text-(--gold)"
+                >
+                  {docsLabel}
+                  <ArrowUpRight size={16} />
+                </Link>
               </div>
             </div>
+            <AccountFlow />
+            <button
+              className="motion-reduce:hidden absolute right-5 bottom-20 z-10 rounded-[3px] border border-(--edge) p-2 hover:bg-(--panel-raised) cursor-pointer"
+              type="button"
+              aria-label={
+                paused
+                  ? zh
+                    ? "继续动画"
+                    : "Play animation"
+                  : zh
+                    ? "暂停动画"
+                    : "Pause animation"
+              }
+              onClick={() => setPaused(!paused)}
+            >
+              {paused ? <Play size={15} /> : <Pause size={15} />}
+            </button>
           </div>
         </section>
-
-        <Divider />
-
+        <section
+          id="quick-start"
+          className="relative mx-auto max-w-6xl px-5 -mt-14 scroll-mt-24"
+        >
+          <div className="bg-(--inset) dark:bg-(--surface) border border-(--rule) p-5 md:p-8 grid lg:grid-cols-[5fr_6fr] gap-6 items-center">
+            <div>
+              <h2 className="text-2xl font-bold">{texts.local}</h2>
+              <p className="mt-3 whitespace-pre-line text-(--muted) dark:text-(--panel-text) leading-relaxed">
+                {texts.requirements}
+              </p>
+              <Link
+                {...docsLink}
+                className="inline-flex items-center gap-2 mt-4 font-semibold text-(--heading) hover:underline"
+              >
+                {texts.getStarted}
+                <ArrowRight size={16} />
+              </Link>
+            </div>
+            <QuickStart texts={texts} />
+          </div>
+        </section>
         {/* Features Section */}
         <section
           id="features"
-          className="relative z-10 py-20 max-w-5xl mx-auto px-4 scroll-mt-24"
+          className="relative mt-20 scroll-mt-14 bg-(--ink) text-(--panel-text) py-20 px-5"
         >
-          <div className="text-center mb-14">
-            <h2 className="text-3xl md:text-4xl font-serif font-bold text-stone-900 dark:text-stone-100 tracking-tight">
+          <div className="relative mx-auto max-w-6xl">
+            <h2 className="text-center text-3xl md:text-4xl font-bold tracking-tight mb-12">
               {texts.featureSectionTitle}
             </h2>
-            <p className="mt-3 text-stone-500 dark:text-stone-400 max-w-2xl mx-auto">
-              {texts.featureSectionDesc}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 cursor-default">
-            {texts.features.map((feature, i) => {
-              const Icon = FEATURE_ICONS[i];
-              return (
-                <FeatureModule
-                  key={feature.title}
-                  icon={<Icon className="w-6 h-6" />}
-                  title={feature.title}
-                  desc={feature.desc}
-                  bullets={feature.bullets}
-                />
-              );
-            })}
-          </div>
-        </section>
-
-        <Divider />
-
-        {/* How it works */}
-        <section className="relative z-10 py-20 px-4">
-          <div className="max-w-xl mx-auto">
-            <div className="text-center mb-16">
-              <h2 className="text-3xl md:text-4xl font-serif font-bold text-stone-900 dark:text-stone-100 tracking-tight">
-                {texts.stepsSectionTitle}
-              </h2>
-              <p className="mt-3 text-stone-500 dark:text-stone-400">
-                {texts.stepsSectionDesc}
-              </p>
-            </div>
-
-            <div className="relative space-y-10">
-              <div className="absolute top-7 left-[1.75rem] bottom-7 w-px bg-stone-200 dark:bg-stone-700 hidden sm:block pointer-events-none" />
-
-              <Step
-                icon={<Rocket className="w-7 h-7" strokeWidth={1.5} />}
-                num={texts.steps[0].num}
-                title={texts.steps[0].title}
-                desc={texts.steps[0].desc}
-              />
-              <Step
-                icon={<Sparkles className="w-7 h-7" strokeWidth={1.5} />}
-                num={texts.steps[1].num}
-                title={texts.steps[1].title}
-                desc={texts.steps[1].desc}
-              />
-              <Step
-                icon={<Plug className="w-7 h-7" strokeWidth={1.5} />}
-                num={texts.steps[2].num}
-                title={texts.steps[2].title}
-                desc={texts.steps[2].desc}
-              />
+            <div className="capabilities grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {texts.features.map((feature, i) => {
+                const Preview = PREVIEWS[i];
+                return (
+                  <FeatureModule
+                    key={feature.title}
+                    {...feature}
+                    preview={<Preview zh={zh} />}
+                  />
+                );
+              })}
             </div>
           </div>
         </section>
-
-        <Divider />
 
         {/* Comparison */}
         <section className="relative z-10 py-20 px-4">
           <div className="max-w-4xl mx-auto">
             <div className="text-center mb-14">
-              <h2 className="text-3xl md:text-4xl font-serif font-bold text-stone-900 dark:text-stone-100 tracking-tight">
+              <h2 className="text-3xl md:text-4xl font-bold text-(--heading) tracking-tight">
                 {texts.compareSectionTitle}
               </h2>
-              <p className="mt-3 text-stone-500 dark:text-stone-400">
-                {texts.compareSectionDesc}
-              </p>
             </div>
 
-            <div className="bg-white dark:bg-stone-900 rounded-2xl shadow-[0_8px_40px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_40px_rgb(0,0,0,0.3)] border border-stone-100 dark:border-stone-800 overflow-hidden">
+            <div className="bg-(--surface) border border-(--rule) overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse min-w-[600px]">
                   <thead>
-                    <tr className="border-b border-stone-100 dark:border-stone-800">
-                      <th className="px-6 py-5 font-medium text-stone-400 dark:text-stone-500 w-1/4" />
+                    <tr className="border-b border-(--rule)">
+                      <th className="px-6 py-5 font-medium text-(--muted) w-1/4" />
                       <th className="px-6 py-5 w-1/4">
-                        <span className="text-lg font-bold text-amber-700 dark:text-amber-400">
+                        <span className="text-lg font-bold text-(--heading)">
                           {texts.compareHeaders.herald}
                         </span>
                       </th>
-                      <th className="px-6 py-5 font-bold text-stone-500 dark:text-stone-500 w-1/4 text-lg">
+                      <th className="px-6 py-5 font-bold text-(--muted) w-1/4 text-lg">
                         {texts.compareHeaders.auth0}
                       </th>
-                      <th className="px-6 py-5 font-bold text-stone-500 dark:text-stone-500 w-1/4 text-lg">
+                      <th className="px-6 py-5 font-bold text-(--muted) w-1/4 text-lg">
                         {texts.compareHeaders.supabase}
                       </th>
-                      <th className="px-6 py-5 font-bold text-stone-500 dark:text-stone-500 w-1/4 text-lg">
+                      <th className="px-6 py-5 font-bold text-(--muted) w-1/4 text-lg">
                         {texts.compareHeaders.keycloak}
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-stone-50 dark:divide-stone-800/60 text-stone-600 dark:text-stone-400">
+                  <tbody className="divide-y divide-(--rule) text-(--muted)">
                     {texts.compareRows.map((row) => (
                       <CompareRow key={row.label} {...row} />
                     ))}
@@ -286,23 +229,43 @@ export function HomePage({
         <section className="relative z-10 py-20 px-4">
           <div className="max-w-3xl mx-auto">
             <div className="text-center mb-14">
-              <h2 className="text-3xl md:text-4xl font-serif font-bold text-stone-900 dark:text-stone-100 tracking-tight">
+              <h2 className="text-3xl md:text-4xl font-bold text-(--heading) tracking-tight">
                 {texts.faqSectionTitle}
               </h2>
-              <p className="mt-3 text-stone-500 dark:text-stone-400">
-                {texts.faqSectionDesc}
-              </p>
             </div>
 
-            <div className="space-y-3">
-              {texts.faq.map((item) => (
-                <FAQItem
-                  key={item.question}
-                  question={item.question}
-                  answer={item.answer}
-                />
-              ))}
+            <div id="home-faq" className="border-t border-(--rule)">
+              {texts.faq
+                .slice(0, showAll ? undefined : FAQ_PREVIEW_COUNT)
+                .map((item) => (
+                  <FAQItem
+                    key={item.question}
+                    question={item.question}
+                    answer={item.answer}
+                  />
+                ))}
             </div>
+            {texts.faq.length > FAQ_PREVIEW_COUNT && (
+              <button
+                type="button"
+                aria-controls="home-faq"
+                aria-expanded={showAll}
+                onClick={() => setShowAll(!showAll)}
+                className="mt-3 mx-auto flex items-center gap-1 px-2 py-3 text-sm text-(--muted) cursor-pointer hover:text-(--heading) hover:underline underline-offset-4"
+              >
+                {showAll
+                  ? zh
+                    ? "收起"
+                    : "Show less"
+                  : zh
+                    ? "显示更多"
+                    : "Show more"}
+                <ChevronDown
+                  size={14}
+                  className={showAll ? "rotate-180" : undefined}
+                />
+              </button>
+            )}
           </div>
         </section>
 
@@ -310,17 +273,14 @@ export function HomePage({
 
         {/* Bottom CTA */}
         <section className="relative z-10 py-20 px-4 text-center">
-          <h2 className="text-3xl md:text-4xl font-serif font-bold text-stone-900 dark:text-stone-100 mb-3 tracking-tight max-w-3xl mx-auto">
+          <h2 className="text-3xl md:text-4xl font-bold text-(--heading) mb-8 tracking-tight max-w-3xl mx-auto">
             {texts.ctaTitle}
           </h2>
-          <p className="text-xl text-stone-500 dark:text-stone-400 mb-10 max-w-2xl mx-auto">
-            {texts.ctaDesc}
-          </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 flex-wrap">
             <Link
               {...docsLink}
-              className="flex items-center gap-2 bg-amber-600 hover:bg-amber-700 text-white px-8 py-3.5 rounded-full font-medium transition-all duration-200 shadow-lg shadow-amber-600/20 dark:shadow-amber-900/40 justify-center"
+              className="flex items-center gap-2 herald-primary px-8 py-3.5 rounded-[3px] font-medium transition-all duration-200 justify-center"
             >
               {texts.getStarted}
             </Link>
@@ -328,18 +288,18 @@ export function HomePage({
               href={GITHUB_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2 bg-white/70 dark:bg-stone-800/70 hover:bg-white dark:hover:bg-stone-800 backdrop-blur-md text-stone-700 dark:text-stone-300 px-8 py-3.5 rounded-full border border-stone-200 dark:border-stone-700 font-medium transition-all duration-200 shadow-sm justify-center"
+              className="flex items-center gap-2 hover:bg-(--inset) text-(--heading) px-8 py-3.5 rounded-[3px] border border-(--rule) font-medium transition-all duration-200 justify-center"
             >
               <GitHubIcon className="w-5 h-5" />
               {texts.starGithub}
             </a>
           </div>
 
-          <p className="mt-8 text-sm text-stone-500 dark:text-stone-400">
+          <p className="mt-8 text-sm text-(--muted)">
             {texts.ctaContactHint}{" "}
             <a
               href={`mailto:${contactEmail}`}
-              className="font-medium text-amber-700 dark:text-amber-400 hover:underline"
+              className="font-medium text-(--heading) hover:underline"
             >
               {contactEmail}
             </a>
@@ -352,97 +312,373 @@ export function HomePage({
   );
 }
 
-function lineColor(status?: "command" | "ok" | "info") {
-  switch (status) {
-    case "command":
-      return "text-stone-200";
-    case "ok":
-      return "text-green-400";
-    case "info":
-      return "text-stone-400";
-    default:
-      return "text-stone-300";
+const commands = `git clone ${GITHUB_URL}.git
+cd herald
+npm ci --prefix frontend
+uv run scripts/demo-start.py`;
+
+function QuickStart({ texts }: { texts: HomeTexts }) {
+  const [status, setStatus] = useState<"copy" | "copied" | "failed">("copy");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(commands);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
   }
+  return (
+    <div className="min-w-0 rounded-[3px] bg-(--panel) text-(--panel-text)">
+      <div className="flex items-center justify-between border-b border-(--edge) px-4 py-2 text-sm">
+        <span className="font-mono text-(--panel-muted)">Terminal</span>
+        <button
+          type="button"
+          onClick={copy}
+          aria-live="polite"
+          className="inline-flex items-center gap-2 text-(--gold) cursor-pointer hover:text-(--panel-text) py-1"
+        >
+          {status === "copied" ? <Check size={15} /> : <Copy size={15} />}
+          {texts[status]}
+        </button>
+      </div>
+      <pre className="p-4 text-sm leading-6 whitespace-pre-wrap break-all">
+        <code>{commands}</code>
+      </pre>
+    </div>
+  );
+}
+
+function AccountFlow() {
+  return (
+    <svg
+      className="account-flow"
+      aria-hidden="true"
+      viewBox="-270 -215 540 430"
+      fill="none"
+    >
+      <defs>
+        <radialGradient id="halo">
+          <stop stopColor="var(--gold)" stopOpacity=".22" />
+          <stop offset="1" stopColor="var(--gold-rich)" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="foil" x2=".85" y2="1">
+          <stop stopColor="var(--gold-rich)" />
+          <stop offset=".35" stopColor="var(--gold)" />
+          <stop
+            offset=".48"
+            stopColor="color-mix(in oklch, var(--gold), var(--paper) 35%)"
+          />
+          <stop offset=".65" stopColor="var(--gold)" />
+          <stop offset="1" stopColor="var(--gold-rich)" />
+        </linearGradient>
+        <linearGradient id="enamel" x2=".35" y2="1">
+          <stop stopColor="var(--panel-raised)" />
+          <stop offset="1" stopColor="var(--ink)" />
+        </linearGradient>
+        <linearGradient id="filament">
+          <stop stopColor="var(--gold-rich)" stopOpacity="0" />
+          <stop offset=".32" stopColor="var(--gold-rich)" stopOpacity=".45" />
+          <stop offset=".7" stopColor="var(--gold)" />
+          <stop offset="1" stopColor="var(--gold)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <circle r="206" fill="url(#halo)" className="aura" />
+      {Array.from({ length: 32 }, (_, i) => (
+        <path
+          key={i}
+          className="thread"
+          style={{ animationDelay: `-${i * 0.09}s` }}
+          d={`M-1120 ${175 + i * 3} C-350 ${420 - i * 5} -285 ${-210 + i * 8} 0 0 S250 ${-250 + i * 5} 520 -175`}
+          stroke="url(#filament)"
+          strokeWidth=".7"
+          opacity=".26"
+        />
+      ))}
+      {Array.from({ length: 40 }, (_, i) => (
+        <circle
+          key={i}
+          className="spark"
+          cx={((i * 137) % 530) - 265}
+          cy={((i * i * 7 + 23 * i) % 380) - 190}
+          r={i % 4 === 0 ? 1.7 : 0.85}
+          fill="var(--gold-rich)"
+          opacity=".6"
+          style={{
+            animationDelay: `-${i * 0.63}s`,
+            animationDuration: `${5 + (i % 5)}s`,
+          }}
+        />
+      ))}
+      {[Fingerprint, Users, CreditCard, Coins].map((Icon, i) => {
+        const x = i < 2 ? -185 : 185;
+        const y = i % 2 === 0 ? -116 : 116;
+        const path =
+          i < 2
+            ? `M${x} ${y} C-110 ${y} -155 0 0 0`
+            : `M0 0 C155 0 110 ${y} ${x} ${y}`;
+        return (
+          <g key={Icon.displayName}>
+            <path d={path} stroke="var(--gold-rich)" opacity=".5" />
+            <path
+              className="signal"
+              d={path}
+              pathLength="100"
+              stroke="var(--gold)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray="10 100"
+              style={{ animationDelay: `${(i % 2) * 3 + (i < 2 ? 0 : 1.2)}s` }}
+            />
+            <g transform={`translate(${x} ${y})`}>
+              <g
+                className="endpoint"
+                style={{
+                  animationDelay: `${(i % 2) * 3 + (i < 2 ? 0 : 2.1)}s`,
+                }}
+              >
+                <rect
+                  x="-34"
+                  y="-34"
+                  width="68"
+                  height="68"
+                  rx="6"
+                  fill="url(#enamel)"
+                  stroke="var(--gold-rich)"
+                  strokeOpacity=".7"
+                />
+                <Icon
+                  x="-16"
+                  y="-16"
+                  size={32}
+                  strokeWidth={1.5}
+                  color="var(--gold-rich)"
+                />
+              </g>
+            </g>
+          </g>
+        );
+      })}
+      <circle r="112" stroke="var(--gold-rich)" strokeOpacity=".35" />
+      <circle
+        className="dial"
+        r="102"
+        stroke="var(--gold-rich)"
+        strokeWidth="6"
+        strokeDasharray="1 7"
+        opacity=".8"
+      />
+      <circle r="91" fill="var(--ink)" stroke="url(#foil)" />
+      <circle
+        r="83"
+        fill="url(#enamel)"
+        stroke="var(--gold-rich)"
+        strokeOpacity=".55"
+      />
+      <g className="seal">
+        <g transform="translate(-68 -68) scale(2.125)" fill="url(#foil)">
+          <path
+            id="mark"
+            d="M16 8H48L50.5 10.5 41 20H20V41L10.5 50.5 8 48V16Z"
+          />
+          <use href="#mark" transform="rotate(180 32 32)" />
+        </g>
+      </g>
+    </svg>
+  );
 }
 
 function Divider() {
   return (
     <div className="flex items-center justify-center py-1 max-w-4xl mx-auto px-4">
-      <div className="h-px flex-1 max-w-12 bg-stone-200 dark:bg-stone-800" />
-      <div className="mx-3 w-1.5 h-1.5 bg-amber-400/60 dark:bg-amber-600/40 rotate-45" />
-      <div className="h-px flex-1 max-w-12 bg-stone-200 dark:bg-stone-800" />
+      <div className="h-px flex-1 max-w-12 bg-(--rule)" />
+      <div className="mx-3 w-1.5 h-1.5 bg-(--gold-rich) rotate-45" />
+      <div className="h-px flex-1 max-w-12 bg-(--rule)" />
     </div>
   );
 }
 
+function TenantPreview({ zh }: { zh: boolean }) {
+  return (
+    <span className="grid gap-3">
+      <span className="flex items-center justify-between text-xs">
+        <span className="flex gap-2 items-center">
+          <Shield size={15} className="text-(--gold)" />
+          Atlas
+          <span className="border-l border-(--edge) pl-2 text-(--panel-muted)">
+            Orbit
+          </span>
+        </span>
+        {zh ? "邮箱验证码" : "Email code"}
+      </span>
+      <span className="flex gap-1.5">
+        {Array.from("729403", (digit, i) => (
+          <span
+            key={digit}
+            className="demo-tile w-8 h-11 overflow-hidden font-mono text-lg"
+          >
+            <span
+              className="otp-digit"
+              style={{ animationDelay: `${i * 0.18}s` }}
+            >
+              {digit}
+            </span>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function RolePreview({ zh }: { zh: boolean }) {
+  return (
+    <span className="relative grid justify-items-center gap-7">
+      <span className="demo-tile px-4 h-9">
+        <Users size={16} />
+        {zh ? "项目组" : "Project team"}
+      </span>
+      <svg
+        width="162"
+        height="28"
+        className="absolute top-9"
+        fill="none"
+        stroke="var(--edge)"
+      >
+        <path d="M81 0V28M1 28V14H161V28" />
+        <path
+          className="permission-path"
+          d="M81 0V14H161V28"
+          stroke="var(--gold)"
+          pathLength="1"
+        />
+      </svg>
+      <span className="flex gap-2">
+        {[User, KeyRound, Shield].map((Icon, i) => (
+          <span key={Icon.displayName} className="demo-tile w-18 h-10">
+            <Icon size={15} />
+            {(zh ? ["成员", "编辑", "管理"] : ["User", "Edit", "Admin"])[i]}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function PaymentPreview({ zh }: { zh: boolean }) {
+  return (
+    <span className="relative w-50">
+      <span className="demo-tile h-26 flex-col !items-start !justify-between p-4 -rotate-6 font-mono">
+        <span className="flex w-full justify-between items-center">
+          <CreditCard size={22} className="text-(--gold)" />
+          PRO
+        </span>
+        <span className="text-sm tracking-widest">•••• 2048</span>
+      </span>
+      <span className="demo-tile demo-verified absolute -right-4 -bottom-1 px-3 py-2">
+        <Check size={15} />
+        {zh ? "订阅已生效" : "Plan active"}
+      </span>
+    </span>
+  );
+}
+
+function CreditPreview({ zh }: { zh: boolean }) {
+  return (
+    <span className="grid gap-4 w-56">
+      <span className="flex justify-between items-center text-xs">
+        <span className="flex items-center gap-2">
+          <Coins size={16} className="text-(--gold)" />
+          {zh ? "积分用量" : "Credits used"}
+        </span>
+        <span className="font-mono">740 / 1,000</span>
+      </span>
+      <span className="flex items-end gap-1 h-16">
+        {[
+          25, 32, 14, 39, 51, 34, 48, 63, 50, 75, 62, 49, 58, 70, 86, 65, 93,
+          100,
+        ].map((v, i) => (
+          <span
+            key={v}
+            className="credit-bar flex-1 bg-(--gold-rich)"
+            style={{ height: v + "%", animationDelay: `${i * 0.07}s` }}
+          />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function ConsentPreview({ zh }: { zh: boolean }) {
+  return (
+    <span className="relative grid gap-2 w-48">
+      {["v1.0", "v2.0"].map((version) => (
+        <span key={version} className="demo-tile px-3 h-11 first:opacity-50">
+          <FileCheck size={17} />
+          {zh ? "用户协议" : "Terms of service"}
+          <span className="ml-auto font-mono">{version}</span>
+        </span>
+      ))}
+      <span className="demo-tile demo-verified absolute -right-6 -bottom-3 size-8">
+        <Check size={18} />
+      </span>
+    </span>
+  );
+}
+
+function AgentPreview({ zh }: { zh: boolean }) {
+  return (
+    <span className="grid gap-3 w-56 font-mono text-xs">
+      <span className="flex gap-2 items-center">
+        <Bot size={20} className="text-(--gold)" /> MCP{" "}
+        <span className="ml-auto text-(--panel-muted)">
+          {zh ? "只读" : "READ ONLY"}
+        </span>
+      </span>
+      <span className="demo-tile !block p-3">
+        <span className="agent-query block whitespace-nowrap overflow-hidden">
+          {zh ? "› 查询我的角色" : "› Show my roles"}
+        </span>
+        <span className="agent-reply block mt-2 text-(--gold)">
+          → [ "editor" ]
+        </span>
+      </span>
+    </span>
+  );
+}
+
 function FeatureModule({
-  icon,
+  preview,
   title,
   desc,
   bullets,
 }: {
-  icon: React.ReactNode;
+  preview: React.ReactNode;
   title: string;
   desc: string;
   bullets: string[];
 }) {
   return (
-    <div className="group bg-white dark:bg-stone-900 rounded-2xl py-7 px-6 flex flex-col items-start gap-4 border border-stone-100 dark:border-stone-800 hover:border-amber-200/80 dark:hover:border-amber-800/50 hover:shadow-lg hover:shadow-amber-50/50 dark:hover:shadow-none transition-all duration-300">
-      <div className="text-amber-600 dark:text-amber-400 p-2.5 bg-amber-50/80 dark:bg-amber-900/20 rounded-lg">
-        {icon}
-      </div>
-      <h3 className="font-semibold text-stone-900 dark:text-stone-100 tracking-tight text-lg">
-        {title}
-      </h3>
-      <p className="text-sm text-stone-500 dark:text-stone-400 leading-relaxed">
-        {desc}
-      </p>
-      <ul className="space-y-2 mt-1">
-        {bullets.map((b) => (
-          <li
-            key={b}
-            className="flex items-start gap-2 text-sm text-stone-600 dark:text-stone-400"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-1.5" />
-            <span>{b}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Step({
-  icon,
-  num,
-  title,
-  desc,
-}: {
-  icon: React.ReactNode;
-  num: string;
-  title: string;
-  desc: string;
-}) {
-  return (
-    <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6 relative z-10 group">
-      <div className="bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 p-3.5 rounded-xl shadow-sm group-hover:border-amber-200 dark:group-hover:border-amber-800/50 transition-colors text-amber-600 dark:text-amber-400 relative z-10">
-        {icon}
-      </div>
-
-      <div className="flex-1 text-center sm:text-left mt-1 sm:mt-1.5">
-        <div className="flex items-center gap-2.5 justify-center sm:justify-start mb-1.5">
-          <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 font-mono tracking-wider">
-            {num}
-          </span>
-          <h3 className="text-lg font-bold text-stone-900 dark:text-stone-100 font-serif tracking-tight">
-            {title}
-          </h3>
-        </div>
-        <p className="text-stone-600 dark:text-stone-400 leading-relaxed text-sm max-w-sm mx-auto sm:mx-0">
+    <article className="capability bg-(--panel) border border-white/5">
+      <div className="capability-copy">
+        <h3 className="text-xl font-semibold tracking-tight">{title}</h3>
+        <p className="mt-2 text-(--panel-muted) text-sm leading-relaxed">
           {desc}
         </p>
+        <ul className="mt-5 space-y-2 text-sm">
+          {bullets.map((item) => (
+            <li key={item} className="flex gap-3 items-start">
+              <span
+                aria-hidden="true"
+                className="mt-2.5 w-2 h-px shrink-0 bg-(--gold-rich)"
+              />
+              {item}
+            </li>
+          ))}
+        </ul>
       </div>
-    </div>
+      <div className="feature-preview" aria-hidden="true">
+        {preview}
+      </div>
+    </article>
   );
 }
 
@@ -460,41 +696,35 @@ function CompareRow({
   keycloak: string;
 }) {
   return (
-    <tr className="hover:bg-amber-50/30 dark:hover:bg-amber-950/10 transition-colors">
-      <td className="px-6 py-5 font-semibold text-stone-900 dark:text-stone-200 border-r border-stone-50 dark:border-stone-800/60">
+    <tr className="hover:bg-(--inset) transition-colors">
+      <td className="px-6 py-5 font-semibold text-(--heading) border-r border-(--rule)">
         {label}
       </td>
-      <td className="px-6 py-5 border-r border-stone-50 dark:border-stone-800/60">
+      <td className="px-6 py-5 border-r border-(--rule)">
         <div className="flex items-center gap-2.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-          <span className="text-stone-800 dark:text-stone-200 font-medium">
-            {herald}
-          </span>
+          <span className="w-1.5 h-1.5 rounded-full bg-(--gold-rich) shrink-0" />
+          <span className="text-(--heading) font-medium">{herald}</span>
         </div>
       </td>
-      <td className="px-6 py-5 border-r border-stone-50 dark:border-stone-800/60 text-stone-500 dark:text-stone-500">
+      <td className="px-6 py-5 border-r border-(--rule) text-(--muted)">
         {auth0}
       </td>
-      <td className="px-6 py-5 border-r border-stone-50 dark:border-stone-800/60 text-stone-500 dark:text-stone-500">
+      <td className="px-6 py-5 border-r border-(--rule) text-(--muted)">
         {supabase}
       </td>
-      <td className="px-6 py-5 text-stone-500 dark:text-stone-500">
-        {keycloak}
-      </td>
+      <td className="px-6 py-5 text-(--muted)">{keycloak}</td>
     </tr>
   );
 }
 
 function FAQItem({ question, answer }: { question: string; answer: string }) {
   return (
-    <details className="group bg-white dark:bg-stone-900 rounded-xl border border-stone-100 dark:border-stone-800 open:border-amber-200/80 dark:open:border-amber-800/50 transition-colors">
-      <summary className="flex items-center justify-between gap-4 px-5 py-4 cursor-pointer list-none select-none">
-        <span className="font-semibold text-stone-900 dark:text-stone-100">
-          {question}
-        </span>
-        <ChevronDown className="w-5 h-5 text-stone-400 group-open:rotate-180 transition-transform shrink-0" />
+    <details className="group border-b border-(--rule) open:border-(--gold-rich) transition-colors">
+      <summary className="flex items-center justify-between gap-4 py-5 cursor-pointer list-none select-none">
+        <span className="font-semibold text-(--heading)">{question}</span>
+        <ChevronDown className="w-5 h-5 text-(--muted) group-open:rotate-180 transition-transform shrink-0" />
       </summary>
-      <div className="px-5 pb-5 text-stone-600 dark:text-stone-400 leading-relaxed text-sm">
+      <div className="pr-6 pb-5 text-(--muted) leading-relaxed text-sm">
         {answer}
       </div>
     </details>

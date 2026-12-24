@@ -1,0 +1,370 @@
+.herald-home {
+  --surface: oklch(99.5% 0 0);
+  --inset: oklch(95% 0 0);
+  --heading: var(--ink);
+  --muted: oklch(46% 0 0);
+  --rule: oklch(13% 0 0 / 0.08);
+  background: var(--paper);
+  color: oklch(22% 0 0);
+}
+.dark .herald-home {
+  --surface: var(--panel);
+  --inset: var(--panel-raised);
+  --heading: var(--panel-text);
+  --muted: var(--panel-muted);
+  --rule: oklch(100% 0 0 / 0.12);
+  background: oklch(17% 0 0);
+  color: var(--panel-text);
+}
+.herald-home :focus-visible {
+  outline: 2px solid oklch(45% 0.1 190);
+  outline-offset: 3px;
+}
+.herald-sky {
+  background: var(--panel);
+}
+.herald-primary {
+  background: var(--ink);
+  color: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: inset 0 -2px var(--gold);
+}
+.herald-primary:hover {
+  background: var(--panel-raised);
+}
+.account-flow {
+  width: 100%;
+  max-width: 530px;
+  margin: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+.herald-home summary::-webkit-details-marker {
+  display: none;
+}
+#features::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 12rem;
+  background: repeating-linear-gradient(
+    115deg,
+    transparent 0 14px,
+    var(--panel) 14px 15px
+  );
+  mask-image: linear-gradient(black, transparent);
+}
+.capability {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+.capability-copy {
+  padding: clamp(1.25rem, 2.6vw, 2.25rem);
+  overflow-wrap: anywhere;
+}
+.capability:nth-child(3n) .feature-preview {
+  order: -1;
+}
+@media (min-width: 64rem) {
+  /* Alternate the tall panel between the right and left edges. */
+  .capability:is(:nth-child(2), :nth-child(4)) {
+    grid-row: span 2;
+    justify-content: center;
+  }
+  .capability:is(:nth-child(2), :nth-child(4)) .feature-preview > span {
+    scale: 1.15;
+  }
+  .capability:nth-child(2) {
+    grid-column: 3;
+  }
+  .capability:nth-child(4) {
+    grid-column: 1;
+  }
+  .capability:nth-child(4) .feature-preview {
+    order: -1;
+  }
+  .capability:not(:nth-child(2), :nth-child(4)) {
+    grid-column: span 2;
+    flex-direction: row;
+    align-items: center;
+    > .capability-copy {
+      flex: 1;
+    }
+    > .feature-preview {
+      flex: 0 0 max(16rem, 42%);
+      align-self: stretch;
+    }
+  }
+  .capability:nth-child(1) .feature-preview,
+  .capability:nth-child(6) .feature-preview {
+    background-color: oklch(17% 0 0);
+  }
+}
+.feature-preview {
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-height: 168px;
+  font-size: 12px;
+  background: radial-gradient(
+    ellipse at center,
+    oklch(84% 0.19 80.46 / 0.055),
+    transparent 70%
+  );
+}
+.demo-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--panel-raised);
+  border-radius: 4px;
+  background: var(--ink);
+  box-shadow: 0 3px 8px var(--rule);
+}
+.demo-verified {
+  color: var(--gold);
+  border-color: var(--gold-rich);
+}
+@media (max-width: 767px) {
+  .account-flow {
+    width: min(92%, 340px);
+    margin-top: 18px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .herald-intro > * {
+    animation: herald-rise 0.75s cubic-bezier(0.2, 0.85, 0.25, 1.12) backwards;
+  }
+  .herald-intro h1 {
+    animation-delay: 0.09s;
+  }
+  .herald-intro p {
+    animation-delay: 0.17s;
+  }
+  .herald-intro > :last-child {
+    animation-delay: 0.25s;
+  }
+  .account-flow .thread {
+    animation: herald-wave 5s ease-in-out infinite alternate;
+  }
+  .account-flow .dial {
+    animation: herald-spin 46s linear infinite;
+  }
+  .account-flow .signal {
+    animation: herald-send 6s ease-in-out infinite backwards;
+    filter: drop-shadow(0 0 4px var(--gold));
+  }
+  .account-flow .endpoint {
+    animation: herald-light 6s ease-out infinite backwards;
+  }
+  .account-flow .seal {
+    animation: herald-light 3s 0.95s ease-out infinite backwards;
+  }
+  .account-flow .aura {
+    animation: herald-breathe 1.5s ease-in-out infinite alternate;
+  }
+  .account-flow .spark {
+    animation: herald-spark 6s ease-in-out infinite;
+  }
+  .herald-home .herald-primary {
+    transition: transform 200ms ease-out;
+  }
+  .herald-primary:active {
+    transform: translateY(1px);
+  }
+  .otp-digit {
+    animation: enter-digit 6s ease-in-out infinite;
+  }
+  .permission-path {
+    stroke-dasharray: 1;
+    animation: grant-role 2.6s ease-in-out infinite;
+  }
+  .demo-verified {
+    animation: confirm-action 6s ease-in-out infinite;
+  }
+  :where(.capability:nth-child(5)) .demo-verified {
+    animation: consent-check 2.4s ease-in-out infinite;
+  }
+  .credit-bar {
+    transform-origin: bottom;
+    animation: usage 6s ease-in-out infinite;
+  }
+  .agent-query,
+  .agent-reply {
+    animation: confirm-action 3.2s ease-in-out infinite;
+  }
+  .agent-query {
+    animation-name: type-query;
+    animation-timing-function: steps(15);
+  }
+  .herald-home details[open] > :last-child {
+    animation: herald-rise 0.35s ease-out;
+  }
+  @supports (animation-timeline: view()) {
+    .herald-home section:not(:first-child),
+    .capability {
+      animation: herald-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 24%;
+    }
+    .capability:nth-child(3n + 2) {
+      animation-range: entry 4% entry 32%;
+    }
+    .capability:nth-child(3n) {
+      animation-range: entry 8% entry 40%;
+    }
+  }
+  .herald-home[data-paused="true"] *,
+  .herald-home[data-paused="true"] *::before {
+    animation-play-state: paused;
+  }
+  .herald-home[data-paused="true"]
+    :is(section, .capability, .herald-intro > *, details > :last-child) {
+    animation: none;
+  }
+}
+@keyframes herald-rise {
+  from {
+    opacity: 0;
+    translate: 0 24px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes herald-send {
+  0% {
+    stroke-dashoffset: 10;
+  }
+  22%,
+  100% {
+    stroke-dashoffset: -100;
+  }
+}
+@keyframes herald-light {
+  0%,
+  24%,
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 0 transparent);
+  }
+  7% {
+    transform: scale(1.06);
+    filter: drop-shadow(0 0 9px oklch(84% 0.19 80.46 / 0.48));
+  }
+}
+@keyframes herald-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes herald-breathe {
+  from {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+@keyframes herald-wave {
+  from {
+    transform: skewY(-2deg) scaleY(1.04);
+  }
+  to {
+    transform: skewY(1deg) scaleY(0.91);
+  }
+}
+@keyframes herald-spark {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  45% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(45px, -80px);
+  }
+}
+@keyframes enter-digit {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translateY(110%);
+  }
+  18%,
+  73% {
+    opacity: 1;
+    transform: none;
+  }
+  81%,
+  100% {
+    opacity: 0;
+    transform: translateY(-110%);
+  }
+}
+@keyframes grant-role {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  44%,
+  56% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes consent-check {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.8);
+  }
+  24%,
+  66% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes confirm-action {
+  0%,
+  30%,
+  100% {
+    opacity: 0;
+    translate: 0 7px;
+  }
+  40%,
+  87% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes usage {
+  0%,
+  100% {
+    transform: scaleY(0.2);
+    opacity: 0.4;
+  }
+  30%,
+  70% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+@keyframes type-query {
+  0%,
+  100% {
+    width: 0;
+  }
+  30%,
+  90% {
+    width: 100%;
+  }
+}

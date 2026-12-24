@@ -45,7 +45,7 @@ export default function RWikiChatWidget({ locale }: { locale: string }) {
       w.RWikiChat?.init?.({
         apiUrl,
         channelId: "herald",
-        primaryColor: "#7c3aed",
+        primaryColor: "#006662",
         locale: localeRef.current,
       });
     };

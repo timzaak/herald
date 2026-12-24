@@ -2,6 +2,23 @@
 title: Getting Started
 ---
 
+## Try Herald online
+
+Open the [live demo](https://auth.fornetcode.com) and choose **Create Your Realm**. As the administrator of your own tenant, you can explore users and billing without installing anything.
+
+## Run the local demo
+
+Install Git and the tools listed below, start Docker, then run these commands from a fresh directory. The script stops any previous demo, clears its logs and starts the local services.
+
+```bash
+git clone https://github.com/timzaak/herald.git
+cd herald
+npm ci --prefix frontend
+uv run scripts/demo-start.py
+```
+
+Once startup completes, open the [local console](http://localhost:3000). Run `uv run scripts/demo-stop.py` from the repository root to stop it. Skip the manual development steps below while the demo is running.
+
 ## Prerequisites
 
 | Dependency | Version | Purpose |
