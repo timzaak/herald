@@ -28,6 +28,7 @@ import {
   phoneLoginStatus,
   userPhoneStatus,
   smsStatus,
+  getSmsRoutingConfig,
   getRealmPhoneLoginConfig,
   ldapStatus,
   listRealmConfigsByType,
@@ -207,9 +208,13 @@ export const queryKeys = {
   turnstileStatus: (realmId: string, clientId: string) =>
     [QUERY_KEYS.TURNSTILE_STATUS, realmId, clientId] as const,
   emailOtpStatus: (realmId: string) => [QUERY_KEYS.EMAIL_OTP_STATUS, realmId] as const,
-  phoneLoginStatus: (realmId: string) => [QUERY_KEYS.PHONE_LOGIN_STATUS, realmId] as const,
+  phoneLoginStatus: (realmId: string, clientId?: string) =>
+    clientId
+      ? ([QUERY_KEYS.PHONE_LOGIN_STATUS, realmId, clientId] as const)
+      : ([QUERY_KEYS.PHONE_LOGIN_STATUS, realmId] as const),
   userPhoneStatus: () => [QUERY_KEYS.USER_PHONE_STATUS] as const,
   smsStatus: (realmId: string) => [QUERY_KEYS.SMS_STATUS, realmId] as const,
+  smsRouting: (realmId: string) => [QUERY_KEYS.SMS_ROUTING, realmId] as const,
   phoneLoginRealmConfig: (realmId: string) =>
     [QUERY_KEYS.PHONE_LOGIN_REALM_CONFIG, realmId] as const,
   passkeyStatus: (realmId: string) => [QUERY_KEYS.PASSKEY_STATUS, realmId] as const,
@@ -733,13 +738,17 @@ export const emailOtpStatusQueryOptions = (realmId: string) =>
     gcTime: GC_TIME_5_MIN,
   })
 
-// Fail-closed: the login entry renders only on an explicit `enabled === true`
-// (mirrors emailOtp/passkey status gating).
-export const phoneLoginStatusQueryOptions = (realmId: string) =>
+// Fail-closed: the login entries render only on explicit `=== true` fields
+// (mirrors emailOtp/passkey status gating). `clientId` scopes the status to the
+// target client app's phone policy (OAuth flows pass `oauthClientId` first).
+export const phoneLoginStatusQueryOptions = (realmId: string, clientId?: string) =>
   queryOptions({
-    queryKey: queryKeys.phoneLoginStatus(realmId),
+    queryKey: queryKeys.phoneLoginStatus(realmId, clientId),
     queryFn: async () => {
-      const response = await phoneLoginStatus({ path: { realmId } })
+      const response = await phoneLoginStatus({
+        path: { realmId },
+        ...(clientId ? { query: { clientId } } : {}),
+      })
       if (response.error) throw response.error
       return response.data
     },
@@ -748,19 +757,41 @@ export const phoneLoginStatusQueryOptions = (realmId: string) =>
     gcTime: GC_TIME_5_MIN,
   })
 
-// Security-page phone binding state; `staleTime: 0` so the gating matrix
-// (`phoneLoginEnabled`/`smsConfigured`) never serves a stale entry decision.
+// Security-page phone binding state. `staleTime: 0`: never a stale entry
+// decision. A deterministic 403 `phone_disabled_for_client` resolves to `null`
+// without retrying — every phone surface then hides fail-closed.
 export const userPhoneStatusQueryOptions = queryOptions({
   queryKey: queryKeys.userPhoneStatus(),
   queryFn: async () => {
     const response = await userPhoneStatus({})
-    if (response.error) throw response.error
+    if (response.error) {
+      const resolved = resolveApiError(response.error)
+      if (resolved.status === 403 || resolved.code === 'phone_disabled_for_client') return null
+      throw response.error
+    }
     return response.data
   },
   retry: RETRY_COUNT,
   staleTime: 0,
   gcTime: GC_TIME_5_MIN,
 })
+
+// Requires `settings.view`; legacy single-channel tenants return
+// `mode: 'legacy'` with empty lists. Focus refetches stay off: the routing
+// panel's unsaved draft would be discarded by a remount — invalidation refreshes.
+export const smsRoutingQueryOptions = (realmId: string) =>
+  queryOptions({
+    queryKey: queryKeys.smsRouting(realmId),
+    queryFn: async () => {
+      const response = await getSmsRoutingConfig({})
+      if (response.error) throw response.error
+      return response.data
+    },
+    retry: clientErrorRetry,
+    refetchOnWindowFocus: false,
+    staleTime: STALE_TIME_2_MIN,
+    gcTime: GC_TIME_5_MIN,
+  })
 
 // Requires the `settings.view` permission.
 export const smsStatusQueryOptions = (realmId: string) =>

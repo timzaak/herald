@@ -123,6 +123,7 @@ export const QUERY_KEYS = {
   LEGAL_DRAFT: 'legal-draft',
   CONSENT_STATUS: 'consent-status',
   EMAIL_TEMPLATES: 'email-templates',
+  SMS_ROUTING: 'sms-routing',
 } as const
 
 /**

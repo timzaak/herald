@@ -1732,4 +1732,190 @@ export class SettingsPage extends BasePage {
   async getPreviewHtmlSource(): Promise<string> {
     return (await this.emailTemplateEditorPreviewHtml.getAttribute('srcdoc')) ?? ''
   }
+
+  // US-SP-005/US-SP-006 — multi-channel SMS region routing (sms-routing-panel).
+  // Row testids embed dynamic indices; helpers below count exact-match rows to
+  // derive the index of a freshly appended channel/route/template.
+
+  readonly smsRoutingPanel: Locator = this.page.locator(SELECTORS.smsRouting.panel)
+  readonly smsRoutingModeBadge: Locator = this.page.locator(SELECTORS.smsRouting.modeBadge)
+  readonly smsRoutingWhitelistNotice: Locator = this.page.locator(SELECTORS.smsRouting.whitelistNotice)
+  readonly smsRoutingChannelsSection: Locator = this.page.locator(SELECTORS.smsRouting.channelsSection)
+  readonly smsRoutingRoutesSection: Locator = this.page.locator(SELECTORS.smsRouting.routesSection)
+  readonly smsRoutingOverlapError: Locator = this.page.locator(SELECTORS.smsRouting.overlapError)
+  readonly smsRoutingSaveButton: Locator = this.page.locator(SELECTORS.smsRouting.saveButton)
+  readonly smsRoutingSaveError: Locator = this.page.locator(SELECTORS.smsRouting.saveError)
+  readonly smsRoutingClearButton: Locator = this.page.locator(SELECTORS.smsRouting.clearButton)
+  readonly smsRoutingClearDialog: Locator = this.page.locator(SELECTORS.smsRouting.clearDialog)
+  readonly smsRoutingClearConfirmButton: Locator = this.page.locator(SELECTORS.smsRouting.clearConfirmButton)
+  readonly smsRoutingAllowedRegions: Locator = this.page.locator(SELECTORS.phoneOtp.smsAllowedRegions)
+
+  private smsRoutingChannel(index: number): Locator {
+    return this.page.locator(SELECTORS.smsRouting.channel(index))
+  }
+
+  // Locator accessors for test-layer assertions (secret masking, template
+  // mapping persistence) that the high-level methods don't own.
+  smsRoutingChannelHasSecretBadge(index: number): Locator {
+    return this.page.locator(SELECTORS.smsRouting.channelHasSecretBadge(index))
+  }
+
+  smsRoutingChannelSecretInput(index: number): Locator {
+    return this.page.locator(SELECTORS.smsRouting.channelSecretInput(index))
+  }
+
+  smsRoutingChannelTemplateLocaleInput(channelIndex: number, templateIndex: number): Locator {
+    return this.page.locator(SELECTORS.smsRouting.channelTemplateLocaleInput(channelIndex, templateIndex))
+  }
+
+  smsRoutingChannelTemplateIdInput(channelIndex: number, templateIndex: number): Locator {
+    return this.page.locator(SELECTORS.smsRouting.channelTemplateIdInput(channelIndex, templateIndex))
+  }
+
+  async renameSmsChannel(index: number, name: string): Promise<void> {
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.channelNameInput(index)), name)
+  }
+
+  private smsRoutingRoute(index: number): Locator {
+    return this.page.locator(SELECTORS.smsRouting.route(index))
+  }
+
+  private async countExactRows(makeLocator: (index: number) => Locator, limit = 20): Promise<number> {
+    let count = 0
+    while (count < limit && (await makeLocator(count).count()) > 0) {
+      count++
+    }
+    return count
+  }
+
+  // Radix Select items carry no testid here; role=option with a locale-stable
+  // regex (provider labels embed the brand) is the semantic locator.
+  private async pickRoutingOption(trigger: Locator, nameRegex: RegExp): Promise<void> {
+    await this.smartClick(trigger)
+    const option = this.page.getByRole('option', { name: nameRegex }).first()
+    await expect(option).toBeVisible()
+    await option.click()
+    await expect(option).toBeHidden()
+  }
+
+  async openSmsRouting(): Promise<void> {
+    await this.switchToSmsTab()
+    await expect(this.smsRoutingPanel).toBeVisible({ timeout: 10000 })
+  }
+
+  async addSmsChannel(input: {
+    channelId: string
+    name: string
+    provider: 'aliyun' | 'twilio'
+    accessKeyId?: string
+    signName?: string
+    accountSid?: string
+    from?: string
+    secret: string
+    defaultLocale: string
+    defaultTemplateId: string
+  }): Promise<void> {
+    // The appended row takes the current count as its index — count BEFORE the
+    // click so a slow re-render can't shift the index.
+    const index = await this.countExactRows(n => this.smsRoutingChannel(n))
+    await this.smartClick(this.page.locator(SELECTORS.smsRouting.addChannelButton))
+    const channel = this.smsRoutingChannel(index)
+    await expect(channel).toBeVisible()
+
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.channelIdInput(index)), input.channelId)
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.channelNameInput(index)), input.name)
+    await this.pickRoutingOption(
+      this.page.locator(SELECTORS.smsRouting.channelProviderSelect(index)),
+      input.provider === 'aliyun' ? /alibaba/i : /twilio/i
+    )
+
+    if (input.provider === 'aliyun') {
+      await this.fillField(this.page.locator(SELECTORS.smsRouting.channelAliyunAccessKeyIdInput(index)), input.accessKeyId!)
+      await this.fillField(this.page.locator(SELECTORS.smsRouting.channelAliyunSignNameInput(index)), input.signName!)
+    } else {
+      await this.fillField(this.page.locator(SELECTORS.smsRouting.channelTwilioAccountSidInput(index)), input.accountSid!)
+      await this.fillField(this.page.locator(SELECTORS.smsRouting.channelTwilioFromInput(index)), input.from!)
+    }
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.channelSecretInput(index)), input.secret)
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.channelDefaultLocaleInput(index)), input.defaultLocale)
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.channelDefaultTemplateInput(index)), input.defaultTemplateId)
+  }
+
+  async addSmsChannelTemplate(channelIndex: number, locale: string, templateId: string): Promise<void> {
+    const templateIndex = await this.countExactRows(n =>
+      this.page.locator(SELECTORS.smsRouting.channelTemplateLocaleInput(channelIndex, n))
+    )
+    await this.smartClick(this.page.locator(SELECTORS.smsRouting.channelAddTemplateButton(channelIndex)))
+    await this.fillField(
+      this.page.locator(SELECTORS.smsRouting.channelTemplateLocaleInput(channelIndex, templateIndex)),
+      locale
+    )
+    await this.fillField(
+      this.page.locator(SELECTORS.smsRouting.channelTemplateIdInput(channelIndex, templateIndex)),
+      templateId
+    )
+  }
+
+  async addSmsRoute(input: { name: string; regions: string; channelName?: string }): Promise<void> {
+    const index = await this.countExactRows(n => this.smsRoutingRoute(n))
+    await this.smartClick(this.page.locator(SELECTORS.smsRouting.addRouteButton))
+    const route = this.smsRoutingRoute(index)
+    await expect(route).toBeVisible()
+
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.routeNameInput(index)), input.name)
+    if (input.channelName) {
+      await this.pickRoutingOption(
+        this.page.locator(SELECTORS.smsRouting.routeChannelSelect(index)),
+        new RegExp(input.channelName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+      )
+    }
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.routeRegionsInput(index)), input.regions)
+  }
+
+  async updateSmsRouteRegions(routeIndex: number, regions: string): Promise<void> {
+    await this.fillField(this.page.locator(SELECTORS.smsRouting.routeRegionsInput(routeIndex)), regions)
+  }
+
+  // Real PUT /api/configs/sms/routing — the server stays the authority for
+  // overlap/region validation even when the UI's instant checks are satisfied.
+  async saveSmsRouting(): Promise<Response> {
+    const saved = this.page.waitForResponse(
+      response =>
+        response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === '/api/configs/sms/routing',
+      { timeout: 15000 }
+    )
+    await this.smartClick(this.smsRoutingSaveButton)
+    return await saved
+  }
+
+  async clearSmsRouting(): Promise<Response> {
+    const deleted = this.page.waitForResponse(
+      response =>
+        response.request().method() === 'DELETE'
+        && new URL(response.url()).pathname === '/api/configs/sms/routing',
+      { timeout: 15000 }
+    )
+    await this.smartClick(this.smsRoutingClearButton)
+    await expect(this.smsRoutingClearDialog).toBeVisible()
+    await this.smartClick(this.smsRoutingClearConfirmButton)
+    return await deleted
+  }
+
+  // Test send with optional locale; the caller decides whether the response is
+  // intercepted (dispatch meta) or real (region whitelist rejection).
+  async sendTestSmsWithOptions(options: { phone: string; locale?: string }): Promise<Response> {
+    const sent = this.page.waitForResponse(
+      response =>
+        response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/configs/sms/test',
+      { timeout: 15000 }
+    )
+    await this.fillField(this.smsTestPhoneInput, options.phone)
+    if (options.locale !== undefined) {
+      await this.fillField(this.page.locator(SELECTORS.phoneOtp.smsTestLocaleInput), options.locale)
+    }
+    await this.smartClick(this.smsTestSendButton)
+    return await sent
+  }
 }

@@ -19,6 +19,13 @@ import {
   USER_ACCOUNT_CENTER_CLIENT_ID,
 } from '@/lib/constants/auth-constants'
 import { useAuthStore, useIsAuthenticated } from '@/stores/auth-store'
+import type { FirstPartyClientId } from '@/lib/constants/auth-constants'
+import {
+  ClientSwitchHydrationError,
+  completeFirstPartyClientSwitchWithReauth,
+  resolveReauthTicketError,
+} from '@/lib/auth-utils'
+import { SsoReauthDialog } from '@/components/auth/sso-reauth-panel'
 import { ReconsentDialog } from '@/components/legal/ReconsentDialog'
 import { RootRouteError } from '@/components/route-error'
 import {
@@ -27,7 +34,7 @@ import {
   toRecordConsentRequestFromStatus,
   queryKeys,
 } from '@/data/query-options'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
   realmPath,
   resolveRealmContext,
@@ -40,6 +47,7 @@ import {
 } from '@/lib/realm-routing'
 import { realmSessionChangedError } from '@/lib/herald-client'
 import { isPlaceholderEmail } from '@/lib/placeholder-email'
+import { m } from '@/paraglide/messages'
 
 const Devtools = import.meta.env.DEV
   ? lazy(() => import('@/components/devtools').then((m) => ({ default: m.Devtools })))
@@ -136,6 +144,24 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         if (useAuthStore.getState().realmId !== session.realmId) throw realmSessionChangedError()
         context.queryClient.clear()
         queryScopes.set(context.queryClient, scope)
+      }
+
+      // SSO re-auth interception (US-SP-008): 403 `reauth_required` leaves the
+      // source session intact. Fall back to the source home BEFORE the target
+      // loaders run (they would 403 with the source token); the dialog follows.
+      if (authenticated && result.reauthRequiredForClientId) {
+        useAuthStore.getState().setPendingSsoReauth({
+          realmId,
+          targetClientId: result.reauthRequiredForClientId,
+          targetPath: `${pathname}${location.searchStr ?? ''}${location.hash ? `#${location.hash}` : ''}`,
+        })
+        throw redirect({
+          to: realmPath(
+            realmContext,
+            result.clientId === ADMIN_WEB_CONSOLE_CLIENT_ID ? '/manage' : '/user/profile'
+          ),
+          replace: true,
+        })
       }
 
       // Placeholder-email completion gate (non-skippable): placeholder-mailbox
@@ -276,6 +302,41 @@ function RootComponent() {
     },
   })
 
+  // SSO re-auth dialog (US-SP-008): completing the switch navigates to the
+  // originally requested path (queryScopes flushes the cache on the clientId
+  // change); cancelling keeps the source session untouched.
+  const pendingSsoReauth = useAuthStore((s) => s.pendingSsoReauth)
+  const [reauthAttempt, setReauthAttempt] = useState(0)
+  const [reauthError, setReauthError] = useState<string | null>(null)
+  const [switching, setSwitching] = useState(false)
+  const ssoReauthActive = pendingSsoReauth !== null && pendingSsoReauth.realmId === realmId
+
+  const handleSsoReauthVerified = async (reauthToken: string) => {
+    if (!pendingSsoReauth || pendingSsoReauth.realmId !== realmId) return
+    setSwitching(true)
+    setReauthError(null)
+    try {
+      await completeFirstPartyClientSwitchWithReauth(
+        realmId,
+        pendingSsoReauth.targetClientId as FirstPartyClientId,
+        reauthToken
+      )
+      const targetPath = pendingSsoReauth.targetPath
+      useAuthStore.getState().setPendingSsoReauth(null)
+      setSwitching(false)
+      await router.navigate({ href: targetPath })
+    } catch (err) {
+      setSwitching(false)
+      if (err instanceof ClientSwitchHydrationError) {
+        useAuthStore.getState().setPendingSsoReauth(null)
+        await router.navigate({ href: pendingSsoReauth.targetPath })
+        return
+      }
+      setReauthError(resolveReauthTicketError(err) ?? m['reauth.failed']())
+      setReauthAttempt((n) => n + 1)
+    }
+  }
+
   return (
     <>
       <div className="min-h-screen bg-background font-sans">
@@ -293,6 +354,21 @@ function RootComponent() {
           isPending={consentMutation.isPending}
           onAgree={() => consentMutation.mutate()}
           onLogout={() => logoutFlow(realmId)}
+        />
+      )}
+      {ssoReauthActive && (
+        <SsoReauthDialog
+          open={true}
+          targetTitle={m['reauth.sso_title']()}
+          targetDescription={m['reauth.sso_switch_description']()}
+          onVerified={(reauthToken) => void handleSsoReauthVerified(reauthToken)}
+          onCancel={() => {
+            useAuthStore.getState().setPendingSsoReauth(null)
+            setReauthError(null)
+          }}
+          externalError={reauthError}
+          isPending={switching}
+          key={reauthAttempt}
         />
       )}
     </>

@@ -312,6 +312,13 @@ export const SELECTORS = {
     sessionRenewalTtlInput: '[data-testid="session-renewal-ttl-input"]',
     deviceCodeGrantSwitch: '[data-testid="device-code-grant-switch"]',
     regenerateSecretSwitch: '[data-testid="regenerate-secret-switch"]',
+    // US-SP-007 phone policy block (client-app-form-page.tsx Security tab)
+    phonePolicySection: '[data-testid="client-app-phone-policy-section"]',
+    phonePolicySelect: '[data-testid="client-app-phone-policy-select"]',
+    phonePolicyOption: (policy: string) =>
+      `[data-testid="client-app-phone-policy-option-${policy}"]`,
+    allowPhoneReadSwitch: '[data-testid="client-app-allow-phone-read-switch"]',
+    defaultLocaleInput: '[data-testid="client-app-default-locale-input"]',
     iconUrlInput: '[data-testid="icon-url-input"]',
     cancelButton: '[data-testid="cancel-button"]',
     submitButton: '[data-testid="submit-button"]',
@@ -1289,12 +1296,12 @@ export const SELECTORS = {
     backButton: '[data-testid="phone-otp-back-button"]',
     backToPhoneButton: '[data-testid="phone-otp-back-to-phone-button"]',
     errorMessage: '[data-testid="phone-otp-error-message"]',
-    // 409 phone_not_registered guidance (no auto-register, no consent branch)
-    notRegisteredMessage: '[data-testid="phone-otp-not-registered-message"]',
-    registerLink: '[data-testid="phone-otp-register-link"]',
-    backAfterConflictButton: '[data-testid="phone-otp-back-after-conflict-button"]',
+    // Uniform anti-enumeration surface: shown for every send outcome —
+    // registered and unregistered numbers render identically.
+    neutralHint: '[data-testid="phone-otp-neutral-hint"]',
 
     securityTab: '[data-testid="phone-security-tab"]',
+    statusCard: '[data-testid="phone-status-card"]',
     boundValue: '[data-testid="phone-bound-value"]',
     verifiedBadge: '[data-testid="phone-verified-badge"]',
     bindButton: '[data-testid="phone-bind-button"]',
@@ -1333,11 +1340,81 @@ export const SELECTORS = {
     smsTestSendButton: '[data-testid="sms-test-send-button"]',
     smsTestSuccess: '[data-testid="sms-test-success"]',
     smsTestError: '[data-testid="sms-test-error"]',
+    smsTestLocaleInput: '[data-testid="sms-test-locale-input"]',
+    smsTestDispatchMeta: '[data-testid="sms-test-dispatch-meta"]',
+    smsAllowedRegions: '[data-testid="sms-config-allowed-regions"]',
     phoneLoginSwitch: '[data-testid="phone-login-enabled-switch"]',
     phoneLoginSwitchTooltip: '[data-testid="phone-login-enabled-switch-tooltip"]',
     phoneLoginSwitchTooltipTrigger: '[data-testid="phone-login-enabled-switch-tooltip-trigger"]',
     defaultCountryCodeInput: '[data-testid="default-country-code-input"]',
     phoneLoginSaveButton: '[data-testid="phone-login-save-button"]',
+  },
+
+  // US-SP-005/US-SP-006 multi-channel region routing (sms-routing-panel.tsx).
+  // Channel/route inputs are parameterized by their dynamic row index.
+  smsRouting: {
+    panel: '[data-testid="sms-routing-panel"]',
+    modeBadge: '[data-testid="sms-routing-mode-badge"]',
+    whitelistNotice: '[data-testid="sms-routing-whitelist-notice"]',
+    channelsSection: '[data-testid="sms-routing-channels-section"]',
+    addChannelButton: '[data-testid="sms-routing-add-channel-button"]',
+    channel: (index: number) => `[data-testid="sms-routing-channel-${index}"]`,
+    channelIdInput: (index: number) => `[data-testid="sms-routing-channel-${index}-id-input"]`,
+    channelNameInput: (index: number) => `[data-testid="sms-routing-channel-${index}-name-input"]`,
+    channelProviderSelect: (index: number) => `[data-testid="sms-routing-channel-${index}-provider-select"]`,
+    channelAliyunAccessKeyIdInput: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-aliyun-access-key-id-input"]`,
+    channelAliyunSignNameInput: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-aliyun-sign-name-input"]`,
+    channelTwilioAccountSidInput: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-twilio-account-sid-input"]`,
+    channelTwilioFromInput: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-twilio-from-input"]`,
+    channelSecretInput: (index: number) => `[data-testid="sms-routing-channel-${index}-secret-input"]`,
+    channelHasSecretBadge: (index: number) => `[data-testid="sms-routing-channel-${index}-has-secret-badge"]`,
+    channelDefaultLocaleInput: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-default-locale-input"]`,
+    channelDefaultTemplateInput: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-default-template-input"]`,
+    channelAddTemplateButton: (index: number) =>
+      `[data-testid="sms-routing-channel-${index}-add-template-button"]`,
+    channelTemplateLocaleInput: (index: number, templateIndex: number) =>
+      `[data-testid="sms-routing-channel-${index}-template-${templateIndex}-locale-input"]`,
+    channelTemplateIdInput: (index: number, templateIndex: number) =>
+      `[data-testid="sms-routing-channel-${index}-template-${templateIndex}-id-input"]`,
+    routesSection: '[data-testid="sms-routing-routes-section"]',
+    addRouteButton: '[data-testid="sms-routing-add-route-button"]',
+    route: (index: number) => `[data-testid="sms-routing-route-${index}"]`,
+    routeNameInput: (index: number) => `[data-testid="sms-routing-route-${index}-name-input"]`,
+    routeChannelSelect: (index: number) => `[data-testid="sms-routing-route-${index}-channel-select"]`,
+    routeRegionsInput: (index: number) => `[data-testid="sms-routing-route-${index}-regions-input"]`,
+    overlapError: '[data-testid="sms-routing-overlap-error"]',
+    saveButton: '[data-testid="sms-routing-save-button"]',
+    saveError: '[data-testid="sms-routing-save-error"]',
+    clearButton: '[data-testid="sms-routing-clear-button"]',
+    clearDialog: '[data-testid="sms-routing-clear-dialog"]',
+    clearConfirmButton: '[data-testid="sms-routing-clear-confirm-button"]',
+    clearCancelButton: '[data-testid="sms-routing-clear-cancel-button"]',
+  },
+
+  // US-SP-008 cross-app SSO re-auth (sso-reauth-panel.tsx + reauth-factor-form.tsx
+  // testIdPrefix="sso-reauth"). The panel is inlined on /auth/consent; the dialog
+  // wraps the same panel for the first-party switch-client interception.
+  ssoReauth: {
+    panel: '[data-testid="sso-reauth-panel"]',
+    dialog: '[data-testid="sso-reauth-dialog"]',
+    factorRadio: (factor: string) => `[data-testid="sso-reauth-factor-${factor}-radio"]`,
+    passwordInput: '[data-testid="sso-reauth-password-input"]',
+    verifyButton: '[data-testid="sso-reauth-verify-button"]',
+    cancelButton: '[data-testid="sso-reauth-cancel-button"]',
+    errorMessage: '[data-testid="sso-reauth-error-message"]',
+  },
+
+  // OAuth consent page (consent.tsx) — the authorize button testid comes from
+  // the shared device authorize-confirm component.
+  oauthConsent: {
+    card: '[data-testid="oauth-consent-card"]',
+    authorizeButton: '[data-testid="device-authorize-button"]',
   },
 
   // US-UA-001 (definition CRUD), US-UA-002 (admin maintenance), US-UA-005 (self-service).

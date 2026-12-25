@@ -24,6 +24,8 @@ export const urls = {
   passkey2faVerify: realmPath('/login/passkey/2fa/verify'),
   emailOtpSend: realmPath('/login/email-otp/send'),
   emailOtpVerify: realmPath('/login/email-otp/verify'),
+  smsOtpSend: realmPath('/login/sms-otp/send'),
+  smsOtpVerify: realmPath('/login/sms-otp/verify'),
   register: realmPath('/register'),
   verifyEmailTrigger: realmPath('/verify_email/trigger'),
   resetPasswordRequest: realmPath('/reset_password/request'),

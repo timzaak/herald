@@ -105,6 +105,8 @@ export function ensureHeraldClient(
       roles: [],
       refreshClientId: null,
       pkceState: store.pkceState?.realmId === realmId ? store.pkceState : null,
+      // A pending switch belongs to the realm session being left behind.
+      pendingSsoReauth: null,
     })
     // Drop the pre-per-realm shared key: nothing reads it and its token
     // family can no longer be revoked through the UI.

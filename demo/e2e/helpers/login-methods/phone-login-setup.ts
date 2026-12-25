@@ -153,11 +153,43 @@ async function deleteAllSmsKeys(api: APIRequestContext, realmId: string): Promis
   return deleteGuarded
 }
 
+/**
+ * Deletes the multi-channel region-routing config. Returns true when the delete
+ * was guarded (400 — enabled-switch delete protection, retry after disabling).
+ * The generic single-channel DELETE never touches `routing_v2` (backend.md §4.7.2),
+ * so a leftover routing config from an interrupted routing demo would otherwise
+ * keep every later `ensureSmsChannelNotConfigured` failing forever.
+ */
+export async function clearSmsRoutingConfig(api: APIRequestContext): Promise<boolean> {
+  const response = await api.delete(`${BASE_URL}/api/configs/sms/routing`)
+  if (response.ok() || response.status() === 404) return false
+  if (response.status() === 400) return true
+  const body = await response.text().catch(() => '')
+  throw new Error(
+    `[PhoneLogin Setup] Failed to delete SMS routing config: ${response.status()} ${body}`
+  )
+}
+
 export async function ensureSmsChannelNotConfigured(
   api: APIRequestContext,
   demoLogger: UnifiedLogger,
   realmId: string
 ): Promise<void> {
+  // Routing config must go first: it is invisible to the single-channel list
+  // read below, so a leftover routing_v2 would survive the fast path.
+  const routingGuarded = await clearSmsRoutingConfig(api)
+  if (routingGuarded) {
+    demoLogger.testCode.log(
+      `[PhoneLogin Setup] Routing delete guarded by an enabled switch; disabling switch and retrying`
+    )
+    await putPhoneLoginConfig(api, realmId, false)
+    if (await clearSmsRoutingConfig(api)) {
+      throw new Error(
+        `[PhoneLogin Setup] SMS routing config for realm "${realmId}" still delete-guarded after disabling the switch`
+      )
+    }
+  }
+
   // No-op fast path: the authoritative list is the cleanup's own final assertion.
   const existing = await api.get(`${BASE_URL}/api/configs/sms`)
   if (!existing.ok()) {

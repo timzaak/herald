@@ -45,6 +45,9 @@ const defaults: CreateClientAppFormData = {
   turnstileEnabled: false,
   turnstileSiteKey: '',
   turnstileSecretKey: '',
+  phonePolicy: 'inherit',
+  allowPhoneRead: false,
+  defaultLocale: '',
 }
 
 function toUriItems(uris: string[]): UriItem[] {

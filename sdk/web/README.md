@@ -5,8 +5,8 @@ Official Herald browser JavaScript SDK for **third-party web integration**.
 Framework-agnostic (React, Vue, or plain HTML), **zero runtime dependencies**
 (native `fetch` + `WebCrypto` + `localStorage`). Wraps Herald's browser Bearer
 authentication lifecycle — register, email verification, password reset, login
-(with TOTP / passkey second factors and passwordless email-OTP), silent access
-token refresh, logout, and status.
+(with TOTP / passkey second factors and passwordless email-OTP / SMS-OTP),
+silent access token refresh, logout, and status.
 
 ## Install
 
@@ -175,13 +175,56 @@ if (sent.kind === 'conflict' && sent.code === 'consent_required') {
 const result = await client.loginWithEmailOtp.verify({ email: 'user@example.com', code: '123456' })
 ```
 
+## Passwordless SMS-OTP login
+
+SMS-OTP is an independent **passwordless first factor** (not a second factor).
+`send` always resolves `{ kind: 'sent', message, expiresInSeconds, maskedPhone }`
+— registered and unregistered/inactive numbers return the identical uniform 200
+(anti-enumeration, DEC-support-phone-001); there is no 409 conflict branch. A
+client app with phone login disabled throws
+`HeraldError { kind: 'forbidden', code: 'phone_login_disabled_for_client' }`
+instead of faking success:
+
+```ts
+const sent = await client.loginWithSmsOtp.send({ phone: '+8613800138000' })
+
+// Verify normalizes through the same multi-branch `LoginResult` as `login`
+// (`requires-second-factor` / `consent-required` / `oauth-redirect` supported).
+const result = await client.loginWithSmsOtp.verify({ phone: '+8613800138000', code: '123456' })
+```
+
+`verify` rejects unknown numbers, expired/wrong/exhausted codes and invalidated
+contexts with the backend's uniform
+`HeraldError { kind: 'validation', status: 400 }` — the failure never reveals
+whether the number is registered. `send` also accepts an optional per-call
+`locale` (see [Email request language](#email-request-language)) which the
+backend uses to pick the SMS template language.
+
+A legal-consent gate answers `consent-required` **after** consuming the
+one-time code, so re-submitting `verify` with `agreements` cannot pass it.
+Record the consent through the gate's `restrictedSession` instead (scoped
+`consent-record` family, same contract as the One-Tap gate), then start a fresh
+send + verify to mint the full session:
+
+```ts
+if (result.kind === 'consent-required' && result.restrictedSession) {
+  // Authenticate the consent-record request with the scoped family
+  // (host apps inject it via client.tokens.setTokens / their transport).
+  await recordUserConsent(result.agreements, result.restrictedSession)
+  const fresh = await client.loginWithSmsOtp.send({ phone })
+  // ... verify again — the satisfied gate lets the full session through.
+}
+```
+
 ## Email request language
 
 Auth emails (login codes, verification and reset links, email change,
 signup) render in the request's language. Set it at the client level with
-a static value or a getter, or per call on the four email-triggering
+a static value or a getter, or per call on the email-triggering
 methods (`register`, `triggerVerifyEmail`, `requestPasswordReset`,
-`loginWithEmailOtp.send`) — the per-call value wins:
+`loginWithEmailOtp.send`) and the SMS login code send
+(`loginWithSmsOtp.send`, used for SMS template selection) — the per-call
+value wins:
 
 ```ts
 const client = createHeraldClient({
@@ -250,10 +293,11 @@ first-party bridge:
   switch-client, which stay in the host per the scope decision above);
 - `client.refresh()` — the public single-flight refresh (shares its in-flight
   promise with the 401 interceptor);
-- `login` / `passkey.loginBegin` accept an optional OAuth context
-  (`oauthClientId`/`redirectUri`/`state`, or the `oauth` object) which is
-  passed through untouched; the backend answers with `redirectTo` and the
-  caller completes the exchange itself;
+- `login` / `passkey.loginBegin` / `loginWithLdap` / `loginWithSmsOtp.verify`
+  accept an optional OAuth context (`oauthClientId`/`redirectUri`/`state`, or
+  the `oauth` object where available) which is passed through untouched; the
+  backend answers with `redirectTo` and the caller completes the exchange
+  itself. The backend enforces the three fields all-or-nothing;
 - `consent-required` results carry the raw agreement summary on each entry's
   `raw` field for host apps that render the consent list.
 

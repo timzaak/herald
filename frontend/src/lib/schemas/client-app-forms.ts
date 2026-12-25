@@ -51,6 +51,35 @@ const turnstileSiteKeySchema = z.string().trim().optional().or(z.literal(''))
 /** Default browser refresh token family absolute TTL: 30 days (design §4.3.2). */
 export const DEFAULT_BROWSER_REFRESH_TTL_SECONDS = 2592000
 
+/**
+ * Client App phone policy (US-SP-007): narrows the Realm switch per app; it can
+ * never widen it. `inherit` follows the Realm setting; the others pin behavior.
+ */
+export const clientPhonePolicySchema = z.enum([
+  'inherit',
+  'disabled',
+  'bind_only',
+  'sms_otp_only',
+  'password_only',
+])
+
+/**
+ * Optional per-app default SMS template language (priority 3 of 4, US-SP-006):
+ * empty string = unset (backend clears to NULL); otherwise a BCP 47 tag.
+ */
+export const clientDefaultLocaleSchema = z
+  .string()
+  .trim()
+  .max(35, { error: () => m['client_apps.validation_default_locale_invalid']() })
+  .refine(
+    (tag) => {
+      if (tag === '') return true
+      // BCP 47 shape: language subtag plus optional script/region/variants.
+      return /^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$/.test(tag)
+    },
+    { error: () => m['client_apps.validation_default_locale_invalid']() }
+  )
+
 export const createClientAppSchema = z.object({
   clientId: z
     .string()
@@ -84,6 +113,11 @@ export const createClientAppSchema = z.object({
   turnstileEnabled: z.boolean().default(false),
   turnstileSiteKey: turnstileSiteKeySchema,
   turnstileSecretKey: z.string().optional(),
+  // Phone capabilities (US-SP-007): default to the widest policy (inherit) and
+  // no number-read grant, matching the backend column defaults.
+  phonePolicy: clientPhonePolicySchema.default('inherit'),
+  allowPhoneRead: z.boolean().default(false),
+  defaultLocale: clientDefaultLocaleSchema.default(''),
 })
 
 export const updateClientAppSchema = z.object({
@@ -116,6 +150,9 @@ export const updateClientAppSchema = z.object({
   turnstileEnabled: z.boolean().default(false),
   turnstileSiteKey: turnstileSiteKeySchema,
   turnstileSecretKey: z.string().optional(),
+  phonePolicy: clientPhonePolicySchema,
+  allowPhoneRead: z.boolean(),
+  defaultLocale: clientDefaultLocaleSchema,
 })
 
 export type CreateClientAppFormData = z.infer<typeof createClientAppSchema>

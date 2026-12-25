@@ -2,24 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-/**
- * SMS-OTP entry gating on the login route by the public phone-login flag.
- *
- * Contract this protects:
- *  The SMS entry's only gate is `phoneLoginStatus.enabled` from
- *  `GET /api/auth/{realmId}/phone-login/status`. The entry must render ONLY on
- *  an explicit `enabled === true`: a mistimed or over-eager render hands the
- *  user an entry that 400s on submit (realm has phone login off), which is
- *  worse than no entry at all (fail-closed security posture). The
- *  same flag also drives the password-form identifier label: while the realm
- *  accepts a phone number in the username field the label must say so
- *  (zero-payload transport, DEC-phone-login-009), and must NOT promise phone
- *  support when the flag is off.
- *
- *  This is a gating test: we mock the heavy card bodies to stable markers and
- *  assert only the route's render decisions, not the SMS form internals
- *  (covered in components/auth/__tests__/sms-otp-login-form.test.tsx).
- */
+// Login-page phone gating by the target client app's policy (US-SP-007):
+// `phone-login/status?clientId=...` flags are scoped to the TARGET app (OAuth
+// flows pass `oauthClientId` FIRST). Both entries render ONLY on explicit
+// `=== true` — a mistimed render hands the user an entry that 403s on submit,
+// worse than no entry at all (fail-closed; `bind_only`/`disabled` hide both).
 
 const mockNavigate = vi.fn()
 
@@ -59,6 +46,8 @@ vi.mock('@tanstack/react-router', async () => {
   }
 })
 
+let mockOauthParams: { oauthClientId: string; redirectUri: string; state: string } | null = null
+
 vi.mock('@/lib/auth-utils', () => ({
   loginFlow: vi.fn(),
   completeLoginAfterTotp: vi.fn(),
@@ -68,7 +57,7 @@ vi.mock('@/lib/auth-utils', () => ({
   isConsentRequired: (response: { consentRequired?: boolean | null }) => !!response.consentRequired,
   getSafeRedirect: (path: string | undefined) => path ?? '/user/profile',
   checkAdminPermission: () => false,
-  validateOAuthParams: () => ({ oauthParams: null, hasPartialOAuth: false }),
+  validateOAuthParams: () => ({ oauthParams: mockOauthParams, hasPartialOAuth: false }),
   FIRST_PARTY_CLIENT_ID: 'admin-web-console',
 }))
 
@@ -94,11 +83,10 @@ vi.mock('@/components/auth/sms-otp-login-form', () => ({
   SmsOtpLoginForm: () => <div data-testid="sms-otp-form-mounted" />,
 }))
 
-/**
- * The phone-login flag under test: `undefined` models the query still loading
- * (the queryFn resolving late), so the route sees `data === undefined`.
- */
-let mockPhoneLoginEnabled: boolean | 'loading' = false
+let mockSmsOtpEnabled: boolean | 'loading' = false
+let mockPhonePasswordEnabled = false
+/** Captured query-option invocations: asserts clientId scoping + OAuth priority. */
+const phoneStatusCalls: Array<string | undefined> = []
 
 vi.mock('@/data/query-options', () => ({
   publicConfigQueryOptions: () => ({
@@ -126,15 +114,23 @@ vi.mock('@/data/query-options', () => ({
     queryKey: ['passkey-status', 'test-realm'],
     queryFn: () => Promise.resolve({ enabled: false }),
   }),
-  // THE flag under test. `loading` never resolves: the gate must hold while
+  // THE flags under test. `loading` never resolves: the gates must hold while
   // the status query is in flight (fail-closed beats optimistic).
-  phoneLoginStatusQueryOptions: () => ({
-    queryKey: ['phone-login-status', 'test-realm'],
-    queryFn: () =>
-      mockPhoneLoginEnabled === 'loading'
-        ? new Promise<boolean>(() => {})
-        : Promise.resolve({ enabled: mockPhoneLoginEnabled }),
-  }),
+  phoneLoginStatusQueryOptions: (realmId: string, clientId?: string) => {
+    phoneStatusCalls.push(clientId)
+    return {
+      queryKey: ['phone-login-status', realmId, clientId ?? null],
+      queryFn: () =>
+        mockSmsOtpEnabled === 'loading'
+          ? new Promise<boolean>(() => {})
+          : Promise.resolve({
+              enabled: mockSmsOtpEnabled || mockPhonePasswordEnabled,
+              smsOtpEnabled: mockSmsOtpEnabled,
+              phonePasswordEnabled: mockPhonePasswordEnabled,
+              bindAllowed: false,
+            }),
+    }
+  },
   toAuthConsentAgreements: () => [],
 }))
 
@@ -154,54 +150,87 @@ function renderLoginPage() {
   )
 }
 
-describe('LoginPage SMS entry gating by phone-login status flag', () => {
+describe('LoginPage phone entry gating by target client app phone policy', () => {
   beforeEach(() => {
-    mockPhoneLoginEnabled = false
+    mockSmsOtpEnabled = false
+    mockPhonePasswordEnabled = false
+    mockOauthParams = null
+    phoneStatusCalls.length = 0
   })
 
   afterEach(() => {
     vi.clearAllMocks()
   })
 
-  it('does NOT render the SMS entry when the realm has phone login disabled', async () => {
-    mockPhoneLoginEnabled = false
+  it('queries the status with the resolved first-party client id when no OAuth context exists', async () => {
     renderLoginPage()
-
-    // Wait for the settled state (password form visible) so the gate decision
-    // is final, not merely pending.
     await screen.findByTestId('login-form')
-    expect(screen.queryByTestId('phone-otp-toggle')).not.toBeInTheDocument()
+    expect(phoneStatusCalls).toContain('user-account-center')
   })
 
-  it('does NOT render the SMS entry while the status query is in flight', async () => {
-    mockPhoneLoginEnabled = 'loading'
+  it('passes the downstream oauthClientId to the status query when an OAuth context exists', async () => {
+    // WHY: a third-party authorize is governed by the TARGET app's policy —
+    // not the first-party product this page resolves to.
+    mockOauthParams = {
+      oauthClientId: 'downstream-app',
+      redirectUri: 'https://downstream/callback',
+      state: 'st-1',
+    }
     renderLoginPage()
-
     await screen.findByTestId('login-form')
-    expect(screen.queryByTestId('phone-otp-toggle')).not.toBeInTheDocument()
+    expect(phoneStatusCalls).toContain('downstream-app')
+    expect(phoneStatusCalls).not.toContain('user-account-center')
   })
 
-  it('renders the SMS entry only on an explicit enabled === true', async () => {
-    mockPhoneLoginEnabled = true
+  it('sms_otp_only: renders the SMS entry but keeps the default identifier label', async () => {
+    mockSmsOtpEnabled = true
+    mockPhonePasswordEnabled = false
     renderLoginPage()
 
     expect(await screen.findByTestId('phone-otp-toggle')).toBeInTheDocument()
-  })
-
-  it('switches the password identifier label to include phone only while the flag is on', async () => {
-    mockPhoneLoginEnabled = true
-    renderLoginPage()
-    await screen.findByTestId('phone-otp-toggle')
-
-    expect(screen.getByTestId('login-form')).toHaveTextContent('Email / phone / username')
-  })
-
-  it('keeps the default identifier label when the flag is off', async () => {
-    mockPhoneLoginEnabled = false
-    renderLoginPage()
-    await screen.findByTestId('login-form')
-
     expect(screen.getByTestId('login-form')).toHaveTextContent(/username or email/i)
     expect(screen.getByTestId('login-form')).not.toHaveTextContent(/phone/i)
+  })
+
+  it('password_only: no SMS entry but the identifier label promises phone support', async () => {
+    mockSmsOtpEnabled = false
+    mockPhonePasswordEnabled = true
+    renderLoginPage()
+
+    await screen.findByTestId('login-form')
+    expect(screen.queryByTestId('phone-otp-toggle')).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByTestId('login-form')).toHaveTextContent('Email / phone / username')
+    })
+  })
+
+  it('disabled/bind_only policy (both false): both entries hidden', async () => {
+    renderLoginPage()
+
+    await screen.findByTestId('login-form')
+    expect(screen.queryByTestId('phone-otp-toggle')).not.toBeInTheDocument()
+    expect(screen.getByTestId('login-form')).toHaveTextContent(/username or email/i)
+    expect(screen.getByTestId('login-form')).not.toHaveTextContent(/phone/i)
+  })
+
+  it('loading status query keeps both gates closed (fail-closed)', async () => {
+    mockSmsOtpEnabled = 'loading'
+    mockPhonePasswordEnabled = true
+    renderLoginPage()
+
+    await screen.findByTestId('login-form')
+    // The password label must NOT promise phone support on an unresolved query.
+    expect(screen.getByTestId('login-form')).toHaveTextContent(/username or email/i)
+    expect(screen.getByTestId('login-form')).not.toHaveTextContent(/phone/i)
+    expect(screen.queryByTestId('phone-otp-toggle')).not.toBeInTheDocument()
+  })
+
+  it('renders the SMS entry only on an explicit smsOtpEnabled === true', async () => {
+    mockSmsOtpEnabled = true
+    mockPhonePasswordEnabled = true
+    renderLoginPage()
+
+    expect(await screen.findByTestId('phone-otp-toggle')).toBeInTheDocument()
+    expect(screen.getByTestId('login-form')).toHaveTextContent('Email / phone / username')
   })
 })

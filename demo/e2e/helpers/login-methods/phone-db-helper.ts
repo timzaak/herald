@@ -13,6 +13,7 @@ export interface AccountPhoneRow {
   id: string
   email: string
   phone: string | null
+  phone_version: number
 }
 
 async function queryAccountByEmail(
@@ -22,7 +23,7 @@ async function queryAccountByEmail(
   const client = await pool.connect()
   try {
     const result: QueryResult<AccountPhoneRow> = await client.query(
-      `SELECT id, email, phone FROM account WHERE email = $1 AND realm_id = $2`,
+      `SELECT id, email, phone, phone_version FROM account WHERE email = $1 AND realm_id = $2`,
       [email, realmId]
     )
     return result.rowCount === 0 ? null : result.rows[0]
@@ -37,6 +38,19 @@ export async function getUserIdByEmail(
 ): Promise<string | null> {
   const row = await queryAccountByEmail(email, realmId)
   return row?.id ?? null
+}
+
+/**
+ * The SMS-OTP verify re-derives the OTP scope from the live account row
+ * (`record.user_id` fetch + `phone_version` equality), so Redis injections
+ * must carry the real values, not placeholders.
+ */
+export async function getPhoneVersionByEmail(
+  email: string,
+  realmId: string
+): Promise<number | null> {
+  const row = await queryAccountByEmail(email, realmId)
+  return row ? Number(row.phone_version) : null
 }
 
 export async function getUserPhoneByEmail(
@@ -60,7 +74,12 @@ export async function bindUserPhoneByEmail(
   const e164 = toE164(bareCnPhone)
   const client = await pool.connect()
   try {
-    await client.query(`UPDATE account SET phone = $1 WHERE id = $2`, [e164, userId])
+    // Mirrors the backend bind-confirm write semantics (backend.md §4.2): every
+    // binding change invalidates outstanding OTPs by bumping phone_version.
+    await client.query(
+      `UPDATE account SET phone = $1, phone_version = phone_version + 1 WHERE id = $2`,
+      [e164, userId]
+    )
     console.log(`[Phone DB Helper] Bound ${e164} to ${email} (${userId})`)
     return userId
   } finally {
@@ -72,7 +91,8 @@ export async function clearUserPhoneByEmail(email: string, realmId: string): Pro
   const client = await pool.connect()
   try {
     await client.query(
-      `UPDATE account SET phone = NULL WHERE email = $1 AND realm_id = $2`,
+      `UPDATE account SET phone = NULL, phone_version = phone_version + 1
+       WHERE email = $1 AND realm_id = $2`,
       [email, realmId]
     )
     console.log(`[Phone DB Helper] Cleared phone binding for ${email} in realm ${realmId}`)

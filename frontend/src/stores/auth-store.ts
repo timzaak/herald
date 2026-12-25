@@ -29,6 +29,16 @@ export interface PersistedPkceState {
   state: string
 }
 
+// A switch intercepted by the target app's phone policy (403 `reauth_required`,
+// US-SP-008): the source session stays intact; the root SsoReauthDialog
+// completes it after a non-phone factor verifies. Memory-only — reload drops it.
+export interface PendingSsoReauth {
+  realmId: string
+  targetClientId: string
+  /** The originally requested path; navigated after the switch succeeds. */
+  targetPath: string
+}
+
 export interface AuthState {
   isAuthenticated: boolean
   isLoading: boolean
@@ -47,6 +57,7 @@ export interface AuthState {
   refreshClientId: string | null
   /** Transient PKCE + pending-auth state — persisted across reloads. */
   pkceState: PersistedPkceState | null
+  pendingSsoReauth: PendingSsoReauth | null
 }
 
 export interface AuthActions {
@@ -69,6 +80,8 @@ export interface AuthActions {
   /** Read the pending PKCE state — null when no unexpired flow is in progress. */
   getPkceState: () => PersistedPkceState | null
 
+  setPendingSsoReauth: (pending: PendingSsoReauth | null) => void
+
   reset: () => void
   clearStorage: () => void
 }
@@ -83,6 +96,7 @@ const initialState: AuthState = {
   roles: [],
   refreshClientId: null,
   pkceState: null,
+  pendingSsoReauth: null,
 }
 
 export const useAuthStore = create<AuthState & AuthActions>()(
@@ -122,12 +136,15 @@ export const useAuthStore = create<AuthState & AuthActions>()(
             roles: [],
             refreshClientId: null,
             pkceState: null,
+            pendingSsoReauth: null,
           })
         },
 
         setRefreshClientId: (refreshClientId) => set({ refreshClientId }),
 
         setPkceState: (pkceState) => set({ pkceState }),
+
+        setPendingSsoReauth: (pendingSsoReauth) => set({ pendingSsoReauth }),
 
         /** Read the pending PKCE state — null when no unexpired flow is in
          * progress (expired transactions are dead and must not be reused). */

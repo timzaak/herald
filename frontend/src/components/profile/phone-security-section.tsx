@@ -14,13 +14,15 @@ export function PhoneSecuritySection() {
   // unmount the dialog mid-flow when unbind invalidates the status query.
   const [unbindTarget, setUnbindTarget] = useState('')
 
-  const { data: status } = useQuery(userPhoneStatusQueryOptions)
+  const { data: status, isError } = useQuery(userPhoneStatusQueryOptions)
 
-  // Fail-closed while loading: render nothing rather than a half-gated card.
-  if (!status) return null
+  // Fail-closed: nothing renders while loading, on errors, or when the query
+  // resolved a 403 `phone_disabled_for_client` to `null` — no card skeleton,
+  // masked number or binding state may leak.
+  if (isError || !status) return null
 
   const bound = status.bound
-  const canManage = status.phoneLoginEnabled && status.smsConfigured
+  const canManage = status.bindAllowed && status.smsConfigured
 
   return (
     <div className="space-y-4">

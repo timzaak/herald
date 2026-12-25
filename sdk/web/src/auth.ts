@@ -36,7 +36,6 @@ import type {
   LoginResult,
   PasskeyLoginBeginResult,
   SecondFactor,
-  SmsOtpConflict,
   SmsOtpSendResult,
 } from './types'
 import type { AssertionResultJSON } from './webauthn'
@@ -150,6 +149,12 @@ export interface SmsOtpSendPayload {
   /** Any writing form (bare / +86 / 0086 / separators); the server normalizes. */
   phone: string
   turnstileToken?: string
+  /**
+   * Per-call `Accept-Language` for SMS template selection (overrides the
+   * client-level `locale`). Omitted → inherits client-level `locale` or
+   * sends no header when unset.
+   */
+  locale?: string
 }
 
 export interface SmsOtpVerifyPayload {
@@ -157,6 +162,16 @@ export interface SmsOtpVerifyPayload {
   phone: string
   code: string
   turnstileToken?: string
+  /** Agreements to satisfy a prior `consent-required` gate. */
+  agreements?: ConsentAgreement[]
+  /**
+   * Optional OAuth/PKCE context (identical to `LoginPayload`); the backend
+   * answers with `redirectTo` or issues a first-party code — the SDK does NOT
+   * perform the token exchange (DEC-js-sdk-008).
+   */
+  oauthClientId?: string
+  redirectUri?: string
+  state?: string
 }
 
 /**
@@ -242,7 +257,15 @@ function toLoginResult(body: unknown, deps: AuthDeps): LoginResult {
     return { kind: 'success', session }
   }
   if (b && b['consentRequired'] === true) {
-    return { kind: 'consent-required', agreements: normalizeAgreements(b['agreements']) }
+    return {
+      kind: 'consent-required',
+      agreements: normalizeAgreements(b['agreements']),
+      // Scoped family for recording the consent when the login credential was
+      // single-use (the gate mints it; absent on older backends).
+      ...(b['restrictedSession'] && typeof b['restrictedSession'] === 'object'
+        ? { restrictedSession: b['restrictedSession'] as BrowserTokenResponse }
+        : {}),
+    }
   }
   if (b && Array.isArray(b['secondFactors']) && (b['secondFactors'] as unknown[]).length > 0) {
     return {
@@ -485,67 +508,58 @@ export function createAuth(deps: AuthDeps) {
 
     loginWithSmsOtp: {
       /**
-       * Send a passwordless SMS login code. The 409 `phone_not_registered`
-       * outcome (no code sent/created, DEC-phone-login-001) resolves as
-       * `{ kind: 'conflict' }`; SMS OTP has no auto-register consent branch.
+       * Send a passwordless SMS login code. Registered and unregistered/inactive
+       * numbers resolve to the identical `{ kind: 'sent', ... }` structure
+       * (uniform 200, DEC-support-phone-001 — no 409 conflict branch); a client
+       * app with phone login disabled throws `HeraldError { kind: 'forbidden' }`;
+       * other failures throw `HeraldError`.
        */
       async send(payload: SmsOtpSendPayload): Promise<SmsOtpSendResult> {
-        const { data, error, response } = await smsOtpSend({
-          client,
-          path: { realmId },
-          body: {
-            clientId: deps.clientId,
-            phone: payload.phone,
-            ...(payload.turnstileToken ? { turnstileToken: payload.turnstileToken } : {}),
-          },
-        })
-        if (data) {
-          return {
-            kind: 'sent',
-            message: data.message,
-            expiresInSeconds: data.expiresInSeconds,
-            maskedPhone: data.maskedPhone,
-          }
+        const data = await resolveOp(
+          smsOtpSend({
+            client,
+            path: { realmId },
+            headers: localeHeaders(payload.locale),
+            body: {
+              clientId: deps.clientId,
+              phone: payload.phone,
+              ...(payload.turnstileToken ? { turnstileToken: payload.turnstileToken } : {}),
+            },
+          }),
+        )
+        return {
+          kind: 'sent',
+          message: data.message,
+          expiresInSeconds: data.expiresInSeconds,
+          maskedPhone: data.maskedPhone,
         }
-        const body = (error ?? {}) as Record<string, unknown>
-        if (response?.status === 409 && body['code'] === 'phone_not_registered') {
-          return {
-            kind: 'conflict',
-            code: String(body['code']),
-            message: String(body['message'] ?? ''),
-          }
-        }
-        throw toHeraldError(error, response)
       },
 
       /**
-       * Verify an SMS login code. The 409 `phone_not_registered` (account
-       * anonymized between send and verify, backend `sms_otp.rs`) resolves as
-       * `{ kind: 'conflict' }` instead of throwing; other failures throw `HeraldError`.
+       * Verify an SMS login code. Unknown numbers, expired/wrong/exhausted codes
+       * and invalidated contexts all reject with the backend's uniform 400
+       * (`HeraldError { kind: 'validation' }`, DEC-support-phone-001); success
+       * normalizes through the same `toLoginResult` multi-branch handling as
+       * `login()`.
        */
-      async verify(payload: SmsOtpVerifyPayload): Promise<LoginResult | SmsOtpConflict> {
-        const { data, error, response } = await smsOtpVerify({
-          client,
-          path: { realmId },
-          body: {
-            clientId: deps.clientId,
-            phone: payload.phone,
-            code: payload.code,
-            ...(payload.turnstileToken ? { turnstileToken: payload.turnstileToken } : {}),
-          },
-        })
-        if (data) {
-          return toLoginResult(data, deps)
-        }
-        const errBody = (error ?? {}) as Record<string, unknown>
-        if (response?.status === 409 && errBody['code'] === 'phone_not_registered') {
-          return {
-            kind: 'conflict',
-            code: String(errBody['code']),
-            message: String(errBody['message'] ?? ''),
-          }
-        }
-        throw toHeraldError(error, response)
+      async verify(payload: SmsOtpVerifyPayload): Promise<LoginResult> {
+        const body = await resolveOp<unknown>(
+          smsOtpVerify({
+            client,
+            path: { realmId },
+            body: {
+              clientId: deps.clientId,
+              phone: payload.phone,
+              code: payload.code,
+              ...(payload.turnstileToken ? { turnstileToken: payload.turnstileToken } : {}),
+              ...(payload.agreements ? { agreements: payload.agreements } : {}),
+              ...(payload.oauthClientId ? { oauthClientId: payload.oauthClientId } : {}),
+              ...(payload.redirectUri ? { redirectUri: payload.redirectUri } : {}),
+              ...(payload.state ? { state: payload.state } : {}),
+            },
+          }),
+        )
+        return toLoginResult(body, deps)
       },
     },
 

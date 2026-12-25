@@ -150,4 +150,138 @@ describe('SmsConfigForm', () => {
     expect(screen.getByTestId('sms-twilio-account-sid-input')).toBeInTheDocument()
     expect(screen.queryByTestId('sms-aliyun-access-key-id-input')).not.toBeInTheDocument()
   })
+
+  it('GIVEN routed mode WHEN rendering THEN the mode badge and allowed-regions summary show', () => {
+    // US-SP-005: the admin must see at a glance that multi-channel routing is
+    // active and which regions the whitelist currently admits.
+    renderWithProviders(
+      <SmsConfigForm
+        {...defaultProps}
+        initialConfig={aliyunConfig}
+        smsStatus={{
+          configured: true,
+          provider: null,
+          missingFields: [],
+          mode: 'routed',
+          channelCount: 2,
+          routeCount: 3,
+          allowedRegions: ['CN', 'US', 'CA'],
+        }}
+      />
+    )
+
+    expect(screen.getByTestId('sms-config-mode-badge')).toHaveTextContent(/2/)
+    expect(screen.getByTestId('sms-config-mode-badge')).toHaveTextContent(/3/)
+    expect(screen.getByTestId('sms-config-allowed-regions')).toHaveTextContent('CN, US, CA')
+  })
+
+  it('GIVEN legacy mode WHEN rendering THEN no routed badge or region summary appears', () => {
+    renderWithProviders(
+      <SmsConfigForm
+        {...defaultProps}
+        initialConfig={aliyunConfig}
+        smsStatus={{
+          configured: true,
+          provider: 'aliyun',
+          missingFields: [],
+          mode: 'legacy',
+          channelCount: 0,
+          routeCount: 0,
+          allowedRegions: [],
+        }}
+      />
+    )
+
+    expect(screen.queryByTestId('sms-config-mode-badge')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('sms-config-allowed-regions')).not.toBeInTheDocument()
+  })
+
+  it('GIVEN an optional test language WHEN sending the test SMS THEN locale rides the request and dispatch metadata renders', async () => {
+    const user = userEvent.setup()
+    const { smsTest } = await import('@/lib/api-generated/sdk.gen')
+    vi.mocked(smsTest).mockResolvedValue({
+      data: {
+        message: 'sent',
+        maskedPhone: '138****8000',
+        channelId: 'twilio-intl',
+        provider: 'twilio',
+        resolvedLocale: 'zh-CN',
+        templateId: 'HX999',
+      },
+    } as never)
+
+    renderWithProviders(
+      <SmsConfigForm
+        {...defaultProps}
+        initialConfig={aliyunConfig}
+        smsStatus={{ configured: true, provider: 'aliyun', missingFields: [] }}
+      />
+    )
+
+    await user.type(screen.getByTestId('sms-test-phone-input'), '+8613800138000')
+    await user.type(screen.getByTestId('sms-test-locale-input'), 'zh-CN')
+    await user.click(screen.getByTestId('sms-test-send-button'))
+
+    await waitFor(() => {
+      expect(smsTest).toHaveBeenCalledWith({
+        body: { phone: '+8613800138000', locale: 'zh-CN' },
+      })
+    })
+    const meta = await screen.findByTestId('sms-test-dispatch-meta')
+    expect(meta).toHaveTextContent('twilio-intl')
+    expect(meta).toHaveTextContent('zh-CN')
+    expect(meta).toHaveTextContent('HX999')
+  })
+
+  it('GIVEN a legacy single-channel dispatch WHEN the test SMS hits no route THEN the meta names the single channel', async () => {
+    const user = userEvent.setup()
+    const { smsTest } = await import('@/lib/api-generated/sdk.gen')
+    vi.mocked(smsTest).mockResolvedValue({
+      data: {
+        message: 'sent',
+        maskedPhone: '138****8000',
+        channelId: null,
+        provider: 'aliyun',
+        resolvedLocale: 'en',
+        templateId: 'SMS_123',
+      },
+    } as never)
+
+    renderWithProviders(
+      <SmsConfigForm
+        {...defaultProps}
+        initialConfig={aliyunConfig}
+        smsStatus={{ configured: true, provider: 'aliyun', missingFields: [] }}
+      />
+    )
+
+    await user.type(screen.getByTestId('sms-test-phone-input'), '+8613800138000')
+    await user.click(screen.getByTestId('sms-test-send-button'))
+
+    const meta = await screen.findByTestId('sms-test-dispatch-meta')
+    expect(meta).toHaveTextContent(/single channel|单通道/i)
+  })
+
+  it('renders no per-region or per-tenant cost/quota inputs anywhere (DEC-support-phone-007)', () => {
+    // WHY: quota management was explicitly deferred; its UI must not leak in.
+    renderWithProviders(
+      <SmsConfigForm
+        {...defaultProps}
+        initialConfig={aliyunConfig}
+        smsStatus={{
+          configured: true,
+          provider: null,
+          missingFields: [],
+          mode: 'routed',
+          channelCount: 1,
+          routeCount: 1,
+          allowedRegions: ['CN'],
+        }}
+      />
+    )
+
+    expect(screen.queryByTestId(/quota/i)).not.toBeInTheDocument()
+    expect(screen.queryByTestId(/cost/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/quota/i)).not.toBeInTheDocument()
+  })
 })

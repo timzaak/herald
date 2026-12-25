@@ -60,7 +60,14 @@
     "wrong_password": "The password you entered is incorrect.",
     "password_required": "Please enter your current password to confirm.",
     "password_label": "Current Password",
-    "submitting": "Verifying..."
+    "submitting": "Verifying...",
+    "sso_title": "Re-verify your identity",
+    "sso_description": "This application requires sign-in with a method other than SMS. Verify your password or another factor to continue.",
+    "sso_switch_description": "Opening this application requires re-verification with a non-phone factor. Your current session stays signed in.",
+    "sso_verify_button": "Verify",
+    "sso_verifying": "Verifying…",
+    "sso_no_factors": "No re-verification factor (password / TOTP / passkey) is available on this account. Contact your administrator to regain access.",
+    "sso_begin_error": "Could not start re-verification. Please try again."
   },
   "legal": {
     "terms_of_service": "Terms of Service",
@@ -308,9 +315,6 @@
       "sending": "Sending…",
       "send_success": "Code sent",
       "send_failed": "SMS sending failed. Please try again later or use another sign-in method.",
-      "not_registered_guidance": "This phone number is not registered.",
-      "try_different_phone": "Try a different phone number",
-      "register_link": "Create a new account",
       "code_title": "Enter verification code",
       "code_description": "Code sent to {maskedPhone}",
       "code_label": "6-digit code",
@@ -320,7 +324,9 @@
       "resend_in": "Resend in {countdown}s",
       "back_to_phone": "Back to phone number",
       "use_password_instead": "Use password sign-in instead",
-      "rate_limited": "Too many attempts. Please try again later."
+      "rate_limited": "Too many attempts. Please try again later.",
+      "neutral_hint": "If you did not receive an SMS, please check the phone number and try again.",
+      "disabled_for_client": "Phone sign-in is not available for this application."
     }
   },
   "device": {
@@ -621,7 +627,8 @@
     "phone_unbind_dialog_description": "This phone number will no longer be usable for signing in to this account.",
     "phone_unbind_warning": "Unbind {maskedPhone}? After unbinding it cannot be used to sign in to this account.",
     "phone_unbind_confirm": "Unbind",
-    "phone_unbind_done": "Phone number unbound."
+    "phone_unbind_done": "Phone number unbound.",
+    "phone_error_disabled_for_client": "Phone sign-in is disabled for this application. The change was not applied."
   },
   "security": {
     "delete_account": {
@@ -1029,7 +1036,22 @@
     "mcp_protected_description": "This is the realm's built-in MCP client; its configuration is managed by the system.",
     "mcp_protection_only_toggle": "It cannot be edited or deleted here. Only enable/disable from the client apps list is supported.",
     "status_unconfirmed": "Status unconfirmed",
-    "delete_disabled_builtin_title": "Built-in client apps cannot be deleted"
+    "delete_disabled_builtin_title": "Built-in client apps cannot be deleted",
+    "phone_policy_section_title": "Phone capabilities",
+    "phone_policy_section_description": "The application policy can only narrow the realm-level phone switch — it can never widen it. Disabling here does not affect bindings users keep in other apps.",
+    "form_phone_policy_label": "Phone policy",
+    "form_phone_policy_hint": "Inherit follows the realm setting; the other options pin this app: disabled = no phone usage, bind_only = binding only, sms_otp_only = SMS-code login only, password_only = phone as login identifier only.",
+    "phone_policy_inherit": "Inherit realm setting",
+    "phone_policy_disabled": "Disabled",
+    "phone_policy_bind_only": "Binding only",
+    "phone_policy_sms_otp_only": "SMS code login only",
+    "phone_policy_password_only": "Password identifier only",
+    "form_allow_phone_read_label": "Allow phone number reading (OIDC)",
+    "form_allow_phone_read_hint": "Independent of phone login: only when an OIDC request includes the `phone` scope are phone_number and phone_number_verified returned in id_token and userinfo.",
+    "form_default_locale_label": "Default SMS language",
+    "form_default_locale_placeholder": "e.g. en or zh-CN",
+    "form_default_locale_hint": "Optional. Used to match the SMS template (priority 3 of 4) when the user has no language preference and the login page language is unavailable.",
+    "validation_default_locale_invalid": "Use a valid BCP 47 language tag (e.g. en, zh-CN), or leave it empty."
   },
   "realms": {
     "page_title": "Realms",
@@ -1366,7 +1388,51 @@
       "status_unconfirmed": "Status unconfirmed"
     },
     "tab_sms": "SMS",
-    "tab_user_attributes": "User Attributes"
+    "tab_user_attributes": "User Attributes",
+    "sms_routing": {
+      "title": "Multi-channel region routing",
+      "description": "Configure multiple SMS channels and route each region to one channel. After saving, only the listed regions can receive SMS.",
+      "loading": "Loading routing configuration…",
+      "error": "Failed to load the routing configuration.",
+      "readonly_note": "You have view-only access; routing changes require settings management permission.",
+      "empty_channels": "No channels configured yet. Routing stays in single-channel mode until you add one.",
+      "channels_title": "Channels",
+      "add_channel": "Add channel",
+      "channel_id_label": "Channel ID",
+      "channel_name_label": "Display name",
+      "channel_provider_label": "Provider",
+      "channel_secret_label": "Provider secret",
+      "channel_secret_saved_badge": "Saved",
+      "channel_secret_keep_placeholder": "Saved — leave blank to keep",
+      "channel_default_locale_label": "Default language",
+      "channel_default_template_label": "Default template ID",
+      "channel_templates_title": "Language → template mapping",
+      "channel_add_template": "Add mapping",
+      "channel_template_locale_placeholder": "Language (e.g. zh-CN)",
+      "channel_template_id_placeholder": "Template ID",
+      "channel_template_remove": "Remove",
+      "channel_remove": "Remove channel",
+      "channel_in_use_hint": "This channel is referenced by a region route; remove the route first.",
+      "channel_duplicate_locale_error": "Duplicate language tags: {locales}",
+      "routes_title": "Region routes",
+      "whitelist_notice": "After saving, ONLY the regions listed below may receive SMS; other regions are rejected without falling back to another channel.",
+      "add_route": "Add route",
+      "route_name_label": "Route name",
+      "route_regions_label": "Regions (comma or space separated, ISO 3166-1 alpha-2)",
+      "route_regions_placeholder": "e.g. CN, US, CA",
+      "route_channel_label": "Target channel",
+      "route_remove": "Remove route",
+      "overlap_error": "A region may map to only one route. Conflicting regions: {regions}",
+      "save_button": "Save routing",
+      "saving": "Saving…",
+      "save_success": "SMS routing saved.",
+      "clear_button": "Clear routing",
+      "clear_dialog_title": "Clear region routing?",
+      "clear_dialog_description": "All channels and routes are removed and the realm falls back to single-channel SMS mode.{guarded}",
+      "clear_dialog_guarded": " Phone login stays on: the single-channel configuration must be complete, otherwise saving the fallback is rejected.",
+      "clear_confirm": "Clear routing",
+      "clear_success": "Region routing cleared. Single-channel mode restored."
+    }
   },
   "realm_config": {
     "totp_title": "TOTP Configuration",
@@ -1455,7 +1521,13 @@
       "switch_label": "Enable phone login",
       "switch_enable_description": "Requires the SMS channel to be configured first (fail-closed).",
       "default_country_code_label": "Default country code",
-      "default_country_code_invalid": "Use a two-letter uppercase country code (e.g. CN)."
+      "default_country_code_invalid": "Use a two-letter uppercase country code (e.g. CN).",
+      "mode_routed_badge": "Region routing: {channels} channels / {routes} routes",
+      "mode_legacy_badge": "Single channel",
+      "allowed_regions_label": "Regions open for SMS (routing whitelist): {regions}",
+      "test_locale_placeholder": "Language (e.g. en)",
+      "test_dispatch_meta": "Dispatched via {channel}, language {locale}, template {template}",
+      "test_dispatch_legacy_channel": "single channel"
     }
   },
   "audit": {

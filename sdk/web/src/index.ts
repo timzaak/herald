@@ -42,7 +42,6 @@ export type {
   PasskeyLoginBeginResult,
   SecondFactor,
   SessionEvent,
-  SmsOtpConflict,
   SmsOtpSendResult,
   SmsOtpSent,
   StatusResponse,

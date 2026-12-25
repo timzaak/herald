@@ -21,6 +21,7 @@ import type {
 } from '@/lib/api-generated'
 import type { ConsentAgreement, HeraldClient, LoginResult } from 'herald-auth-web'
 import { ensureHeraldClient, assertActiveHeraldClient } from '@/lib/herald-client'
+import { resolveApiError } from '@/lib/error-utils'
 
 export interface ExtendedStatusResponse extends StatusResponse {
   permissions?: string[]
@@ -158,6 +159,8 @@ export async function performLogout(herald: HeraldClient): Promise<void> {
 export class ClientSwitchError extends Error {
   constructor(
     public readonly status: number,
+    /** Backend error code; `'reauth_required'` marks the SSO policy interception (US-SP-008). */
+    public readonly code?: string,
     cause?: unknown
   ) {
     super('Client switch failed', { cause })
@@ -166,15 +169,19 @@ export class ClientSwitchError extends Error {
 
 export async function switchFirstPartyClient(
   targetClientId: string,
-  herald: HeraldClient
+  herald: HeraldClient,
+  reauthToken?: string
 ): Promise<SwitchClientResponse> {
   const { data, error, response } = await switchClient({
-    body: { targetClientId },
+    body: {
+      targetClientId,
+      ...(reauthToken ? { reauthToken } : {}),
+    },
     headers: authHeaders(herald),
   })
   assertActiveHeraldClient(herald)
   if (!data) {
-    throw new ClientSwitchError(response.status, error)
+    throw new ClientSwitchError(response.status, resolveApiError(error).code, error)
   }
   return data
 }

@@ -94,6 +94,27 @@ export function resolveLdapLoginError(error: unknown): string {
   return getErrorMessage(error)
 }
 
+// Map an SMS-OTP failure to user-facing copy: 403 client-disabled and 429 get
+// dedicated localized keys (plus 502 on send — its body is a generic English
+// sentence); other failures surface the backend message verbatim.
+export function resolveSmsOtpError(error: unknown, step: 'send' | 'verify'): string {
+  const resolved = resolveApiError(error)
+  if (resolved.status === 403 && resolved.code === 'phone_login_disabled_for_client')
+    return m['auth.phone_otp.disabled_for_client']()
+  if (resolved.status === 429) return m['auth.phone_otp.rate_limited']()
+  if (step === 'send' && resolved.status === 502) return m['auth.phone_otp.send_failed']()
+  return getErrorMessage(error)
+}
+
+// Ticket-class sso-reauth failure (401/409 — the single-use ticket expired or
+// was consumed) gets the expiry copy; other failures return `null` so the
+// caller applies its own fallback.
+export function resolveReauthTicketError(error: unknown): string | null {
+  const resolved = resolveApiError(error)
+  if (resolved.status === 401 || resolved.status === 409) return m['reauth.expired']()
+  return null
+}
+
 /** Realm whose auth data is initialized this session: survives in-app navigation, resets on full reload. */
 let initializedRealm: string | null = null
 let initializedClientId: string | null = null
@@ -203,11 +224,12 @@ export async function beginFirstPartyPkceFlow(
 
 /**
  * Complete the PKCE exchange for a `redirectTo` of the form
- * `{redirect_uri}?code=...&state=...` (AT in memory, RT in store). Returns
- * `false` — caller keeps treating the redirect as external — when there is no
- * PKCE state, no code, or a state mismatch (CSRF).
+ * `{redirect_uri}?code=...&state=...` (AT in memory, RT in store; hydration
+ * stays with the caller). Returns `false` — the caller keeps treating the
+ * redirect as external — when there is no PKCE state, no code, or a
+ * state mismatch (CSRF).
  */
-async function tryCompletePkceExchange(
+export async function tryCompletePkceExchange(
   realmId: string,
   redirectTo: string | null | undefined
 ): Promise<boolean> {
@@ -272,6 +294,8 @@ export async function initializeAuth(
   authenticated: boolean
   redirectPath: string
   clientId: string | null
+  /** Set when the target product's phone policy demands SSO re-auth (US-SP-008); the source session stays hydrated. */
+  reauthRequiredForClientId?: FirstPartyClientId
 }> {
   const store = useAuthStore.getState()
 
@@ -327,6 +351,7 @@ export async function initializeAuth(
     }
 
     let { authStatus, userPermissions, userProfile } = await fetchAuthData(herald, realmId)
+    let reauthRequiredForClientId: FirstPartyClientId | undefined
 
     if (authStatus.authenticated && targetClientId && authStatus.clientId !== targetClientId) {
       try {
@@ -346,9 +371,18 @@ export async function initializeAuth(
         })
         ;({ authStatus, userPermissions, userProfile } = await fetchAuthData(herald, realmId))
       } catch (error) {
-        // A denied admin switch is an authorization outcome, not a logout:
-        // keep the source product session.
+        // SSO policy interception (US-SP-008): the auth method fails the target
+        // app's phone policy; the switch failed before any rotation, so keep
+        // the intact source family and report the pending target for the dialog.
         if (
+          error instanceof ClientSwitchError &&
+          error.status === 403 &&
+          error.code === 'reauth_required'
+        ) {
+          reauthRequiredForClientId = targetClientId
+        } else if (
+          // A denied admin switch is an authorization outcome, not a logout:
+          // keep the source product session.
           targetClientId !== ADMIN_WEB_CONSOLE_CLIENT_ID ||
           !(error instanceof ClientSwitchError) ||
           error.status !== 403
@@ -382,6 +416,7 @@ export async function initializeAuth(
       authenticated: authStatus.authenticated,
       redirectPath,
       clientId: authStatus.clientId,
+      ...(reauthRequiredForClientId ? { reauthRequiredForClientId } : {}),
     }
   } catch {
     assertActiveHeraldClient(herald)
@@ -423,6 +458,46 @@ async function hydrateAuthenticatedSession(
   initializedRealm = realmId
   initializedClientId = fetched.authStatus.clientId
   return fetched
+}
+
+// The switch applied and persisted but the post-switch hydration failed
+// transiently: the session is valid and re-running the switch is rejected
+// (`target client is already active`) — navigate and let the target retry.
+export class ClientSwitchHydrationError extends Error {
+  constructor(cause: unknown) {
+    super('Client switch completed but session hydration failed; retry the navigation.')
+    this.name = 'ClientSwitchHydrationError'
+    this.cause = cause
+  }
+}
+
+// Complete a switch intercepted by the SSO phone-policy gate (US-SP-008):
+// re-run it with the one-time `sso_reauth` ticket inside the token-switch
+// critical section, then hydrate. On failure the caller keeps the source
+// session; post-switch failures throw ClientSwitchHydrationError.
+export async function completeFirstPartyClientSwitchWithReauth(
+  realmId: string,
+  targetClientId: FirstPartyClientId,
+  reauthToken: string
+): Promise<void> {
+  const herald = ensureHeraldClient(realmId, targetClientId)
+  const store = useAuthStore.getState()
+  await runTokenSwitch(async () => {
+    const tokenSet = await switchFirstPartyClient(targetClientId, herald, reauthToken)
+    applyTokenSet(
+      {
+        accessToken: tokenSet.accessToken,
+        refreshToken: tokenSet.refreshToken,
+        clientId: tokenSet.clientId,
+      },
+      herald
+    )
+  })
+  try {
+    await hydrateAuthenticatedSession(store, realmId)
+  } catch (err) {
+    throw new ClientSwitchHydrationError(err)
+  }
 }
 
 /** First-factor performer contract: password uses the default `performLogin`, LDAP injects `performLdapLogin`; PKCE/consent/hydration are shared. */

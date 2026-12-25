@@ -229,3 +229,101 @@ describe('ClientAppFormPage — Turnstile fields (FE-D03)', () => {
     expect(body.turnstileSecretKey).toBe('new-secret-123')
   })
 })
+
+describe('ClientAppFormPage — phone policy section (US-SP-007 / DEC-006/008)', () => {
+  const user = userEvent.setup({ delay: null })
+
+  beforeEach(() => {
+    createClientAppMock.mockReset()
+    updateClientAppMock.mockReset()
+    createClientAppMock.mockResolvedValue({ data: { id: 'new-id' }, error: undefined })
+    updateClientAppMock.mockResolvedValue({ data: { id: 'app-uuid-1' }, error: undefined })
+  })
+
+  it('create mode defaults to inherit / no number-read grant / empty default language', async () => {
+    renderForm({ mode: 'create' })
+    await openSecurityTab(user)
+
+    expect(await screen.findByTestId('client-app-phone-policy-section')).toBeInTheDocument()
+    // Radix Select renders the selected value into its trigger.
+    expect(screen.getByTestId('client-app-phone-policy-select')).toHaveTextContent(/inherit/i)
+    expect(screen.getByTestId('client-app-allow-phone-read-switch')).not.toBeChecked()
+    expect((screen.getByTestId('client-app-default-locale-input') as HTMLInputElement).value).toBe(
+      ''
+    )
+  })
+
+  it('edit mode pre-fills the stored phone policy fields', async () => {
+    renderForm({
+      mode: 'edit',
+      clientApp: makeClientApp({
+        phonePolicy: 'bind_only',
+        allowPhoneRead: true,
+        defaultLocale: 'zh-CN',
+      }),
+    })
+    await openSecurityTab(user)
+
+    await screen.findByTestId('client-app-phone-policy-section')
+    expect(screen.getByTestId('client-app-phone-policy-select')).toHaveTextContent(/binding only/i)
+    expect(screen.getByTestId('client-app-allow-phone-read-switch')).toBeChecked()
+    expect((screen.getByTestId('client-app-default-locale-input') as HTMLInputElement).value).toBe(
+      'zh-CN'
+    )
+  })
+
+  it('create: picking bind_only + enabling number read submits the composed payload', async () => {
+    renderForm({ mode: 'create' })
+    await fillRequiredCreateFields(user)
+    await openSecurityTab(user)
+
+    await screen.findByTestId('client-app-phone-policy-section')
+    await user.click(screen.getByTestId('client-app-phone-policy-select'))
+    await user.click(await screen.findByTestId('client-app-phone-policy-option-bind_only'))
+    await user.click(screen.getByTestId('client-app-allow-phone-read-switch'))
+    await user.type(screen.getByTestId('client-app-default-locale-input'), 'en')
+
+    await user.click(screen.getByTestId('submit-button'))
+    await waitFor(() => {
+      expect(createClientAppMock).toHaveBeenCalledTimes(1)
+    })
+    const body = (createClientAppMock.mock.calls[0][0] as { body: Record<string, unknown> }).body
+    expect(body.phonePolicy).toBe('bind_only')
+    expect(body.allowPhoneRead).toBe(true)
+    expect(body.defaultLocale).toBe('en')
+  })
+
+  it('edit: clearing the default language submits "" so the backend clears the stored value', async () => {
+    renderForm({
+      mode: 'edit',
+      clientApp: makeClientApp({ defaultLocale: 'zh-CN' }),
+    })
+    await openSecurityTab(user)
+
+    const localeInput = (await screen.findByTestId(
+      'client-app-default-locale-input'
+    )) as HTMLInputElement
+    await user.clear(localeInput)
+    await user.click(screen.getByTestId('submit-button'))
+
+    await waitFor(() => {
+      expect(updateClientAppMock).toHaveBeenCalledTimes(1)
+    })
+    const body = (updateClientAppMock.mock.calls[0][0] as { body: Record<string, unknown> }).body
+    expect(body.defaultLocale).toBe('')
+  })
+
+  it('an invalid BCP 47 tag blocks the submit with the localized validation error', async () => {
+    renderForm({
+      mode: 'edit',
+      clientApp: makeClientApp({ defaultLocale: '中文' }),
+    })
+    await openSecurityTab(user)
+
+    await screen.findByTestId('client-app-phone-policy-section')
+    await user.click(screen.getByTestId('submit-button'))
+
+    expect(updateClientAppMock).not.toHaveBeenCalled()
+    expect(await screen.findByText(/BCP 47/i)).toBeInTheDocument()
+  })
+})

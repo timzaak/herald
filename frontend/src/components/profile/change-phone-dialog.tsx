@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Dialog,
@@ -10,64 +10,30 @@ import {
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
-import { PasswordInput } from '@/components/ui/password-input'
 import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { OtpCodeInput } from '@/components/shared'
 import { useCountdown } from '@/hooks/use-countdown'
-import {
-  handleBeginReauth,
-  handleVerifyReauth,
-  userPhoneBindConfirm,
-  userPhoneBindSend,
-  type ReauthFactor,
-} from '@/lib/api-generated'
-import { prepareRequestOptions, serializeAssertion } from '@/lib/passkey-utils'
+import { userPhoneBindConfirm, userPhoneBindSend } from '@/lib/api-generated'
 import { resolveApiError, getErrorMessage } from '@/lib/error-utils'
 import { queryKeys } from '@/data/query-options'
+import { phoneDisabledForClientMessage } from '@/components/profile/phone-disabled-for-client'
+import { PHONE_FACTOR_LABELS, useReauthFactors } from '@/components/auth/use-reauth-factors'
+import { ReauthFactorForm } from '@/components/auth/reauth-factor-form'
 import { m } from '@/paraglide/messages'
-
-interface PasskeyChallenge {
-  challengeToken: string
-  options: unknown
-}
-
-const FACTOR_LABELS: Record<ReauthFactor, () => string> = {
-  password: m['profile.phone_factor_password'],
-  totp: m['profile.phone_factor_totp'],
-  passkey: m['profile.phone_factor_passkey'],
-}
 
 const CODE_LENGTH = 6
 
-type DialogStep = 'loading' | 'no-factors' | 'begin-error' | 'reauth' | 'phone' | 'code' | 'done'
+type DialogStage = 'reauth' | 'phone' | 'code' | 'done'
 
 interface ChangePhoneDialogProps {
   currentMaskedPhone: string | null
   onClose: () => void
 }
 
-function verifyFailureMessage(factor: ReauthFactor, status: number | undefined): string {
-  switch (status) {
-    case 401:
-      return factor === 'password'
-        ? m['reauth.wrong_password']()
-        : m['profile.phone_error_verify_failed']()
-    case 409:
-      return m['reauth.expired']()
-    default:
-      return m['reauth.failed']()
-  }
-}
-
 export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDialogProps) {
   const queryClient = useQueryClient()
-  const [step, setStep] = useState<DialogStep>('loading')
+  const [stage, setStage] = useState<DialogStage>('reauth')
   const [phone, setPhone] = useState('')
-  const [factors, setFactors] = useState<ReauthFactor[]>([])
-  const [passkeyChallenge, setPasskeyChallenge] = useState<PasskeyChallenge | undefined>()
-  const [selectedFactor, setSelectedFactor] = useState<ReauthFactor>('password')
-  const [credential, setCredential] = useState('')
   const [reauthToken, setReauthToken] = useState<string | null>(null)
   const [stepError, setStepError] = useState<string | null>(null)
   // Backend-derived masked number shown on the code step; never computed here.
@@ -77,36 +43,25 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
   const [code, setCode] = useState('')
   const { countdown, startCountdown, clearCountdown } = useCountdown()
 
-  const beginMutation = useMutation({
-    mutationFn: () => handleBeginReauth({ body: { targetOperation: 'change_phone' } }),
-    onSuccess: (response) => {
-      if (response.error) {
-        setStep('begin-error')
-        return
-      }
-      const available = response.data?.availableFactors ?? []
-      setFactors(available)
-      setPasskeyChallenge(
-        (response.data?.challenge as PasskeyChallenge | undefined | null) ?? undefined
-      )
-      if (available.length === 0) {
-        setStep('no-factors')
-        return
-      }
-      setSelectedFactor(available[0])
-      setStep('reauth')
+  const reauth = useReauthFactors({
+    targetOperation: 'change_phone',
+    onVerified: (token) => {
+      setReauthToken(token)
+      setStepError(null)
+      setStage('phone')
     },
-    onError: () => setStep('begin-error'),
+    copy: {
+      verifyFailed: m['profile.phone_error_verify_failed'],
+      totpRequired: m['profile.phone_totp_required'],
+    },
   })
-  const beginReauth = beginMutation.mutate
 
   // Every restart needs a fresh begin: challenge/factors are per-attempt and the previous ticket is consumed.
   const restartReauth = () => {
-    setCredential('')
     setCode('')
     clearCountdown()
-    setStep('reauth')
-    beginReauth()
+    setStage('reauth')
+    reauth.restart()
   }
 
   const sendMutation = useMutation({
@@ -115,6 +70,11 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
     onSuccess: (response, phone) => {
       if (response.error) {
         const failure = resolveApiError(response.error)
+        const disabled = phoneDisabledForClientMessage(failure, queryClient)
+        if (disabled !== null) {
+          setStepError(disabled)
+          return
+        }
         if (failure.status === 401 || failure.status === 409) {
           // Both 409 variants burn the single-use ticket (consumed before the occupancy precheck),
           // so every 401/409 restarts the reauth; the message distinguishes occupancy from ticket-class.
@@ -138,7 +98,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
       setMaskedPhone(response.data?.maskedPhone ?? null)
       setStepError(null)
       setCode('')
-      setStep('code')
+      setStage('code')
       startCountdown(response.data?.expiresInSeconds ?? 0)
     },
     onError: () => setStepError(m['profile.phone_error_send_failed']()),
@@ -149,13 +109,18 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
       userPhoneBindConfirm({ body: { phone: payload.phone, code: payload.code } }),
     onSuccess: (response) => {
       if (response.error) {
-        const { status } = resolveApiError(response.error)
-        if (status === 409) {
+        const failure = resolveApiError(response.error)
+        const disabled = phoneDisabledForClientMessage(failure, queryClient)
+        if (disabled !== null) {
+          setStepError(disabled)
+          return
+        }
+        if (failure.status === 409) {
           // Occupancy conflict: a concurrent bind race landed first; retry with a different number.
           setStepError(m['profile.phone_error_in_use']())
           return
         }
-        if (status === 429) {
+        if (failure.status === 429) {
           setStepError(m['profile.phone_error_rate_limited']())
           return
         }
@@ -167,105 +132,14 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
       clearCountdown()
       // Binding changed: refresh the Security-page gating matrix immediately.
       void queryClient.invalidateQueries({ queryKey: queryKeys.userPhoneStatus() })
-      setStep('done')
+      setStage('done')
     },
     // Confirm sends no code; onError is only client-side faults (HTTP errors arrive via response.error).
     onError: () => setStepError(m['error.generic']()),
   })
 
-  const verifyMutation = useMutation({
-    mutationFn: (payload: {
-      factor: ReauthFactor
-      password?: string
-      totpCode?: string
-      passkeyAssertion?: { assertion: unknown; challengeToken: string }
-    }) =>
-      handleVerifyReauth({
-        body: {
-          targetOperation: 'change_phone',
-          factor: payload.factor,
-          password: payload.password ?? null,
-          totpCode: payload.totpCode ?? null,
-          passkeyAssertion: payload.passkeyAssertion ?? null,
-        },
-      }),
-    onSuccess: (response, payload) => {
-      if (response.error) {
-        setStepError(verifyFailureMessage(payload.factor, resolveApiError(response.error).status))
-        return
-      }
-      const token = response.data?.reauthToken
-      if (!token) {
-        setStepError(m['reauth.failed']())
-        return
-      }
-      setReauthToken(token)
-      setCredential('')
-      setStepError(null)
-      setStep('phone')
-    },
-    onError: () => setStepError(m['reauth.failed']()),
-  })
-
-  // Parent remounts this dialog per open, so every open restarts from the initial step state.
-  useEffect(() => {
-    beginReauth()
-  }, [beginReauth])
-
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) onClose()
-  }
-
-  const handlePasskeyVerify = async () => {
-    setStepError(null)
-    if (!passkeyChallenge) {
-      setStepError(m['profile.phone_error_verify_failed']())
-      return
-    }
-    try {
-      const credential = await navigator.credentials.get(
-        prepareRequestOptions(passkeyChallenge.options, 'optional')
-      )
-      if (!credential) return
-      const assertion = serializeAssertion(credential as PublicKeyCredential)
-      verifyMutation.mutate({
-        factor: 'passkey',
-        passkeyAssertion: {
-          assertion,
-          challengeToken: passkeyChallenge.challengeToken,
-        },
-      })
-    } catch {
-      // Dismissed native prompt = silent cancellation; verify failures surface via verifyMutation.
-      return
-    }
-  }
-
-  const handleVerify = () => {
-    setStepError(null)
-    if (selectedFactor === 'passkey') {
-      void handlePasskeyVerify()
-      return
-    }
-    if (credential.length === 0) {
-      setStepError(
-        selectedFactor === 'password'
-          ? m['reauth.password_required']()
-          : m['profile.phone_totp_required']()
-      )
-      return
-    }
-    if (selectedFactor === 'totp') {
-      verifyMutation.mutate({ factor: 'totp', totpCode: credential })
-    } else {
-      verifyMutation.mutate({ factor: 'password', password: credential })
-    }
-  }
-
-  const handleSelectFactor = (factor: string) => {
-    setSelectedFactor(factor as ReauthFactor)
-    setCredential('')
-    setStepError(null)
   }
 
   const handleSendCode = () => {
@@ -279,6 +153,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
     confirmMutation.mutate({ phone: lastPhone, code })
   }
 
+  const shownError = stepError ?? reauth.error
   const isRebind = currentMaskedPhone !== null
 
   return (
@@ -294,27 +169,27 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
         </DialogHeader>
 
         <div className="space-y-4">
-          {stepError && (
+          {shownError && (
             <Alert variant="destructive">
               <AlertDescription data-testid="phone-bind-error-message">
-                {stepError}
+                {shownError}
               </AlertDescription>
             </Alert>
           )}
 
-          {step === 'loading' && (
+          {stage === 'reauth' && (reauth.phase === 'idle' || reauth.phase === 'loading') && (
             <p className="text-sm text-muted-foreground" data-testid="phone-bind-factor-loading">
               {m['profile.change_email_factor_loading']()}
             </p>
           )}
 
-          {step === 'no-factors' && (
+          {stage === 'reauth' && reauth.phase === 'no-factors' && (
             <p className="text-sm text-muted-foreground" data-testid="phone-bind-no-factors">
               {m['profile.change_email_no_factors']()}
             </p>
           )}
 
-          {step === 'begin-error' && (
+          {stage === 'reauth' && reauth.phase === 'begin-error' && (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground" data-testid="phone-bind-begin-error">
                 {m['profile.change_email_begin_error']()}
@@ -326,101 +201,43 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
                 data-testid="phone-bind-retry-button"
                 onClick={() => {
                   setStepError(null)
-                  beginReauth()
+                  reauth.begin()
                 }}
-                disabled={beginMutation.isPending}
+                disabled={reauth.beginPending}
               >
                 {m['common.retry']()}
               </Button>
             </div>
           )}
 
-          {step === 'reauth' && (
+          {stage === 'reauth' && reauth.phase === 'ready' && (
             <div className="space-y-4">
-              {factors.length > 1 && (
-                <RadioGroup
-                  value={selectedFactor}
-                  onValueChange={handleSelectFactor}
-                  className="gap-2"
-                >
-                  {factors.map((factor) => (
-                    <div key={factor} className="flex items-center gap-2">
-                      <RadioGroupItem
-                        value={factor}
-                        id={`phone-bind-factor-${factor}`}
-                        data-testid={`phone-bind-factor-${factor}-radio`}
-                      />
-                      <Label htmlFor={`phone-bind-factor-${factor}`}>
-                        {FACTOR_LABELS[factor]()}
-                      </Label>
-                    </div>
-                  ))}
-                </RadioGroup>
-              )}
-
-              {selectedFactor === 'password' && (
-                <div className="space-y-2">
-                  <Label htmlFor="phone-bind-password-input">
-                    {m['profile.phone_factor_password']()}
-                  </Label>
-                  <PasswordInput
-                    id="phone-bind-password-input"
-                    autoComplete="current-password"
-                    value={credential}
-                    onChange={(e) => setCredential(e.target.value)}
-                    data-testid="phone-bind-password-input"
-                  />
-                </div>
-              )}
-
-              {selectedFactor === 'totp' && (
-                <div className="space-y-2">
-                  <Label htmlFor="phone-bind-totp-input">{m['profile.phone_factor_totp']()}</Label>
-                  <Input
-                    id="phone-bind-totp-input"
-                    inputMode="numeric"
-                    maxLength={6}
-                    autoComplete="one-time-code"
-                    value={credential}
-                    onChange={(e) => setCredential(e.target.value)}
-                    data-testid="phone-bind-totp-input"
-                  />
-                </div>
-              )}
-
-              {selectedFactor === 'passkey' ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid="phone-bind-passkey-button"
-                  onClick={() => void handlePasskeyVerify()}
-                  disabled={verifyMutation.isPending}
-                >
-                  {m['profile.phone_factor_passkey']()}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  data-testid="phone-bind-verify-button"
-                  onClick={handleVerify}
-                  disabled={verifyMutation.isPending}
-                  loading={verifyMutation.isPending}
-                >
-                  {verifyMutation.isPending
-                    ? m['profile.phone_verifying_factor']()
-                    : m['profile.phone_verify_factor_button']()}
-                </Button>
-              )}
+              <ReauthFactorForm
+                reauth={reauth}
+                testIdPrefix="phone-bind"
+                labels={{
+                  factors: PHONE_FACTOR_LABELS,
+                  passwordInput: m['profile.phone_factor_password'],
+                  totpInput: m['profile.phone_factor_totp'],
+                }}
+                verifyButton={{
+                  idle: m['profile.phone_verify_factor_button'],
+                  pending: m['profile.phone_verifying_factor'],
+                  spinner: true,
+                }}
+              />
             </div>
           )}
 
-          {step === 'phone' && (
+          {stage === 'phone' && (
             <div className="space-y-4">
               <div
                 className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
                 data-testid="phone-bind-verified-banner"
               >
-                {m['profile.phone_verified_as']({ factor: FACTOR_LABELS[selectedFactor]() })}
+                {m['profile.phone_verified_as']({
+                  factor: PHONE_FACTOR_LABELS[reauth.selectedFactor](),
+                })}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="phone-bind-phone-input">
@@ -451,7 +268,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
             </div>
           )}
 
-          {step === 'code' && (
+          {stage === 'code' && (
             <div className="space-y-4" data-testid="phone-bind-code-step">
               <div>
                 <p className="text-sm text-muted-foreground">
@@ -511,7 +328,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
                   setCode('')
                   setStepError(null)
                   clearCountdown()
-                  setStep('phone')
+                  setStage('phone')
                 }}
               >
                 {m['profile.phone_back_to_phone']()}
@@ -519,7 +336,7 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
             </div>
           )}
 
-          {step === 'done' && (
+          {stage === 'done' && (
             <div className="space-y-3" data-testid="phone-bind-done-panel">
               <p className="text-sm">
                 {m['profile.phone_bind_done']({ maskedPhone: maskedPhone ?? '' })}
@@ -535,16 +352,14 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
           )}
         </div>
 
-        {step !== 'done' && (
+        {stage !== 'done' && (
           <div>
             <Button
               type="button"
               variant="outline"
               data-testid="phone-bind-cancel-button"
               onClick={() => handleOpenChange(false)}
-              disabled={
-                sendMutation.isPending || confirmMutation.isPending || verifyMutation.isPending
-              }
+              disabled={sendMutation.isPending || confirmMutation.isPending || reauth.verifyPending}
             >
               {m['common.cancel']()}
             </Button>

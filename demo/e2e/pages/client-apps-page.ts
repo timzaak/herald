@@ -10,6 +10,8 @@ import type { UnifiedLogger } from 'playwright-unified-logger'
 // across demo batches, so the migration-seeded herald-mcp client can fall beyond page 1.
 const CLIENT_APPS_FULL_PAGE_SIZE = 100
 
+export type ClientPhonePolicy = 'inherit' | 'disabled' | 'bind_only' | 'sms_otp_only' | 'password_only'
+
 export interface ClientAppData {
   id?: string
   clientId?: string
@@ -21,6 +23,10 @@ export interface ClientAppData {
   renewalTtl?: number | null
   iconUrl?: string
   deviceCodeGrantEnabled?: boolean
+  // US-SP-007 phone policy block (Security tab); phonePolicy is the backend enum value
+  phonePolicy?: ClientPhonePolicy
+  allowPhoneRead?: boolean
+  defaultLocale?: string
 }
 
 export type DialogTabName = 'basic' | 'redirect-uris' | 'security' | 'appearance'
@@ -51,6 +57,11 @@ export class ClientAppsPage extends BasePage {
   readonly sessionRenewalTtlInput: Locator
   readonly deviceCodeGrantSwitch: Locator
   readonly regenerateSecretSwitch: Locator
+
+  readonly phonePolicySection: Locator
+  readonly phonePolicySelect: Locator
+  readonly allowPhoneReadSwitch: Locator
+  readonly defaultLocaleInput: Locator
 
   readonly iconUrlInput: Locator
 
@@ -97,6 +108,12 @@ export class ClientAppsPage extends BasePage {
     this.sessionRenewalTtlInput = this.page.locator(SELECTORS.clientAppForm.sessionRenewalTtlInput)
     this.deviceCodeGrantSwitch = this.page.locator(SELECTORS.clientAppForm.deviceCodeGrantSwitch)
     this.regenerateSecretSwitch = this.page.locator(SELECTORS.clientAppForm.regenerateSecretSwitch)
+
+    // US-SP-007 phone policy block (Security tab)
+    this.phonePolicySection = this.page.locator(SELECTORS.clientAppForm.phonePolicySection)
+    this.phonePolicySelect = this.page.locator(SELECTORS.clientAppForm.phonePolicySelect)
+    this.allowPhoneReadSwitch = this.page.locator(SELECTORS.clientAppForm.allowPhoneReadSwitch)
+    this.defaultLocaleInput = this.page.locator(SELECTORS.clientAppForm.defaultLocaleInput)
 
     this.iconUrlInput = this.page.locator(SELECTORS.clientAppForm.iconUrlInput)
 
@@ -241,6 +258,9 @@ export class ClientAppsPage extends BasePage {
     sessionTtlSeconds?: number
     sessionRenewalTtlSeconds?: number | null
     deviceCodeGrantEnabled?: boolean
+    phonePolicy?: ClientPhonePolicy
+    allowPhoneRead?: boolean
+    defaultLocale?: string
   }): Promise<void> {
     await this.switchTab('security')
 
@@ -283,6 +303,70 @@ export class ClientAppsPage extends BasePage {
     if (data.deviceCodeGrantEnabled !== undefined) {
       await this.toggleSwitch(this.deviceCodeGrantSwitch, data.deviceCodeGrantEnabled, 'Device Code Grant')
     }
+
+    // US-SP-007: phone policy narrowing (never widens the realm switch)
+    if (data.phonePolicy !== undefined) {
+      await expect(this.phonePolicySection).toBeVisible()
+      await this.smartClick(this.phonePolicySelect)
+      const option = this.page.locator(SELECTORS.clientAppForm.phonePolicyOption(data.phonePolicy))
+      await expect(option).toBeVisible()
+      await option.click()
+      await expect(option).toBeHidden()
+      this.logger?.testCode.log(`Selected phone policy: ${data.phonePolicy}`)
+    }
+
+    if (data.allowPhoneRead !== undefined) {
+      await this.toggleSwitch(this.allowPhoneReadSwitch, data.allowPhoneRead, 'Allow Phone Read')
+    }
+
+    if (data.defaultLocale !== undefined) {
+      await this.fillField(this.defaultLocaleInput, data.defaultLocale)
+    }
+  }
+
+  // Edit-page read-back for US-SP-007 persistence assertions. The Radix select
+  // renders the i18n label (en console, same coupling as the email-template
+  // source badges), so the label maps back to the enum value deterministically.
+  async getPhonePolicyFormValues(): Promise<{
+    phonePolicy: ClientPhonePolicy
+    allowPhoneRead: boolean
+    defaultLocale: string
+  }> {
+    await this.switchTab('security')
+    await expect(this.phonePolicySection).toBeVisible()
+
+    const label = ((await this.phonePolicySelect.textContent()) ?? '').trim()
+    const labelToPolicy: Array<[string, ClientPhonePolicy]> = [
+      ['Inherit realm setting', 'inherit'],
+      ['Disabled', 'disabled'],
+      ['Binding only', 'bind_only'],
+      ['SMS code login only', 'sms_otp_only'],
+      ['Password identifier only', 'password_only'],
+    ]
+    const matched = labelToPolicy.find(([text]) => label.includes(text))
+    if (!matched) {
+      throw new Error(`Unrecognized phone policy select label: "${label}"`)
+    }
+
+    const state = (await this.allowPhoneReadSwitch.getAttribute('data-state')) ?? 'unchecked'
+    return {
+      phonePolicy: matched[1],
+      allowPhoneRead: state === 'checked',
+      defaultLocale: await this.defaultLocaleInput.inputValue(),
+    }
+  }
+
+  // Opens the edit form of an app located by its OAuth client_id (required for
+  // the migration-seeded first-party apps, which never appear by display name).
+  async gotoEditPageByClientId(clientId: string, realmId: string): Promise<void> {
+    await this.gotoFullList(realmId)
+    const row = this.page.locator(SELECTORS.clientApps.rowByClientId(clientId))
+    await expect(row).toBeVisible({ timeout: 10000 })
+    const appId = await row.getAttribute('data-app-id')
+    if (!appId) {
+      throw new Error(`Client App row for client_id "${clientId}" has no data-app-id`)
+    }
+    await this.gotoEditPageById(appId)
   }
 
   async fillAppearanceTab(iconUrl?: string): Promise<void> {
@@ -371,12 +455,18 @@ export class ClientAppsPage extends BasePage {
       await this.fillRedirectUrisTab(data.redirectUris)
     }
 
-    if (data.enabled !== undefined || data.sessionTtl !== undefined || data.deviceCodeGrantEnabled !== undefined) {
+    if (
+      data.enabled !== undefined || data.sessionTtl !== undefined || data.deviceCodeGrantEnabled !== undefined ||
+      data.phonePolicy !== undefined || data.allowPhoneRead !== undefined || data.defaultLocale !== undefined
+    ) {
       await this.fillSecurityTab({
         enabled: data.enabled,
         sessionTtlSeconds: data.sessionTtl,
         sessionRenewalTtlSeconds: data.renewalTtl,
         deviceCodeGrantEnabled: data.deviceCodeGrantEnabled,
+        phonePolicy: data.phonePolicy,
+        allowPhoneRead: data.allowPhoneRead,
+        defaultLocale: data.defaultLocale,
       })
     }
 

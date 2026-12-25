@@ -43,16 +43,24 @@ vi.mock('@/components/profile/passkey/passkey-register-form', () => ({
   PasskeyRegisterForm: () => <div data-testid="passkey-register-form">Passkey Register Form</div>,
 }))
 
+vi.mock('@/components/profile/phone-security-section', () => ({
+  PhoneSecuritySection: () => <div data-testid="phone-security-section-mounted" />,
+}))
+
 vi.mock('@/components/ui/tabs', () => ({
   Tabs: ({ children }: { children: React.ReactNode }) => <div data-testid="tabs">{children}</div>,
   TabsList: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="tabs-list">{children}</div>
   ),
-  TabsTrigger: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="tabs-trigger">{children}</div>
+  TabsTrigger: ({ children, ...props }: { children: React.ReactNode }) => (
+    <div data-testid="tabs-trigger" {...props}>
+      {children}
+    </div>
   ),
-  TabsContent: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="tabs-content">{children}</div>
+  TabsContent: ({ children, ...props }: { children: React.ReactNode }) => (
+    <div data-testid="tabs-content" {...props}>
+      {children}
+    </div>
   ),
 }))
 
@@ -68,6 +76,16 @@ vi.mock('@/lib/api-generated/sdk.gen', async (importOriginal) => {
 // network call. Each test seeds its desired feature flags via the module
 // override below.
 let mockFeatureFlags = { passkeyEnabled: true, totpEnabled: true }
+// The phone-status query under test (US-SP-007): `null` models the backend
+// 403 `phone_disabled_for_client` resolution (zero exposure); a full body
+// models the allowed states.
+let mockUserPhoneStatus: {
+  bound: boolean
+  maskedPhone?: string | null
+  phoneLoginEnabled: boolean
+  smsConfigured: boolean
+  bindAllowed: boolean
+} | null = null
 vi.mock('@/data/query-options', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/data/query-options')>()
   return {
@@ -83,6 +101,10 @@ vi.mock('@/data/query-options', async (importOriginal) => {
         },
         invoiceEligibility: {},
       }),
+    },
+    userPhoneStatusQueryOptions: {
+      queryKey: ['user-phone-status'],
+      queryFn: async () => mockUserPhoneStatus,
     },
   }
 })
@@ -151,5 +173,43 @@ describe('ProfileSecurity', () => {
     renderSecurityPage({ totpEnabled: true, passkeyEnabled: false })
 
     expect(await screen.findByTestId('tabs-list')).toBeInTheDocument()
+  })
+
+  it('GIVEN the client app disables phone (403 → null status) THEN the phone tab is not rendered at all (zero exposure)', async () => {
+    // WHY: a disabled app must not leak even the masked number or binding
+    // state — no tab, no card skeleton.
+    mockUserPhoneStatus = null
+    renderSecurityPage({ totpEnabled: false, passkeyEnabled: false })
+
+    await screen.findByTestId('change-password-form')
+    expect(screen.queryByTestId('phone-security-tab')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('phone-security-section-mounted')).not.toBeInTheDocument()
+  })
+
+  it('GIVEN bind_only with SMS configured THEN the phone tab renders with the management section', async () => {
+    mockUserPhoneStatus = {
+      bound: false,
+      phoneLoginEnabled: false,
+      smsConfigured: true,
+      bindAllowed: true,
+    }
+    renderSecurityPage({ totpEnabled: false, passkeyEnabled: false })
+
+    expect(await screen.findByTestId('phone-security-tab')).toBeInTheDocument()
+    expect(screen.getByTestId('phone-security-section-mounted')).toBeInTheDocument()
+  })
+
+  it('GIVEN a bound number with management unavailable THEN the tab stays as a read-only retained card', async () => {
+    mockUserPhoneStatus = {
+      bound: true,
+      maskedPhone: '138****8000',
+      phoneLoginEnabled: false,
+      smsConfigured: false,
+      bindAllowed: false,
+    }
+    renderSecurityPage({ totpEnabled: false, passkeyEnabled: false })
+
+    expect(await screen.findByTestId('phone-security-tab')).toBeInTheDocument()
+    expect(screen.getByTestId('phone-security-section-mounted')).toBeInTheDocument()
   })
 })

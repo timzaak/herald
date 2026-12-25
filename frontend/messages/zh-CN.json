@@ -60,7 +60,14 @@
     "wrong_password": "您输入的密码不正确。",
     "password_required": "请输入当前密码以确认。",
     "password_label": "当前密码",
-    "submitting": "验证中..."
+    "submitting": "验证中...",
+    "sso_title": "重新验证身份",
+    "sso_description": "该应用要求使用短信以外的方式登录。请验证密码或其他因子后继续。",
+    "sso_switch_description": "打开该应用需要以非手机因子重新验证。当前会话保持登录状态。",
+    "sso_verify_button": "验证",
+    "sso_verifying": "验证中…",
+    "sso_no_factors": "该账户没有可用的重新验证因子（密码 / TOTP / Passkey）。请联系管理员恢复访问。",
+    "sso_begin_error": "无法开始重新验证，请重试。"
   },
   "legal": {
     "terms_of_service": "用户协议",
@@ -308,9 +315,6 @@
       "sending": "发送中…",
       "send_success": "验证码已发送",
       "send_failed": "短信发送失败，请稍后重试或使用其他登录方式。",
-      "not_registered_guidance": "该手机号未注册。",
-      "try_different_phone": "换个手机号",
-      "register_link": "注册新账号",
       "code_title": "输入验证码",
       "code_description": "验证码已发送至 {maskedPhone}",
       "code_label": "6 位验证码",
@@ -320,7 +324,9 @@
       "resend_in": "{countdown} 秒后可重发",
       "back_to_phone": "返回修改手机号",
       "use_password_instead": "返回密码登录",
-      "rate_limited": "操作过于频繁，请稍后再试。"
+      "rate_limited": "操作过于频繁，请稍后再试。",
+      "neutral_hint": "若未收到短信，请检查手机号后重试。",
+      "disabled_for_client": "当前应用已禁用手机号登录。"
     }
   },
   "device": {
@@ -621,7 +627,8 @@
     "phone_unbind_dialog_description": "解绑后该手机号将不能用于登录本账号。",
     "phone_unbind_warning": "确定解绑 {maskedPhone}？解绑后该手机号将不能用于登录本账号。",
     "phone_unbind_confirm": "确认解绑",
-    "phone_unbind_done": "手机号已解绑。"
+    "phone_unbind_done": "手机号已解绑。",
+    "phone_error_disabled_for_client": "当前应用已禁用手机号登录，变更未生效。"
   },
   "security": {
     "delete_account": {
@@ -1029,7 +1036,22 @@
     "mcp_protected_description": "这是本租户的内置 MCP 客户端，配置由系统管理。",
     "mcp_protection_only_toggle": "此处不可编辑、不可删除，仅支持在客户端应用列表启用或停用。",
     "status_unconfirmed": "状态未确认",
-    "delete_disabled_builtin_title": "系统内置客户端应用不可删除"
+    "delete_disabled_builtin_title": "系统内置客户端应用不可删除",
+    "phone_policy_section_title": "手机号能力",
+    "phone_policy_section_description": "应用策略只能收窄租户级手机号开关，不能放宽。此处关闭不影响用户在其他应用保留的共享绑定。",
+    "form_phone_policy_label": "手机号策略",
+    "form_phone_policy_hint": "继承表示跟随租户设置；其余选项固定本应用行为：禁用 = 完全不可用，仅绑定 = 只能绑定，仅短信登录 = 只能短信验证码登录，仅密码标识 = 手机号只能作为密码登录标识。",
+    "phone_policy_inherit": "继承租户设置",
+    "phone_policy_disabled": "禁用",
+    "phone_policy_bind_only": "仅绑定",
+    "phone_policy_sms_otp_only": "仅短信验证码登录",
+    "phone_policy_password_only": "仅密码登录标识",
+    "form_allow_phone_read_label": "允许读取手机号（OIDC）",
+    "form_allow_phone_read_hint": "独立于手机号登录授权：仅当 OIDC 请求包含 phone scope 时，才在 id_token 与 userinfo 中返回 phone_number 与 phone_number_verified。",
+    "form_default_locale_label": "默认短信语言",
+    "form_default_locale_placeholder": "如 en 或 zh-CN",
+    "form_default_locale_hint": "可选。当用户无语言偏好且登录页语言不可用时，用于短信模板匹配（优先级第 3 级）。",
+    "validation_default_locale_invalid": "请输入合法的 BCP 47 语言标签（如 en、zh-CN），或留空。"
   },
   "realms": {
     "page_title": "域",
@@ -1366,7 +1388,51 @@
       "status_unconfirmed": "状态未确认"
     },
     "tab_sms": "短信",
-    "tab_user_attributes": "用户属性"
+    "tab_user_attributes": "用户属性",
+    "sms_routing": {
+      "title": "多通道地区路由",
+      "description": "配置多个短信通道并将每个地区路由到其中一个通道。保存后，仅所列地区允许发送短信。",
+      "loading": "正在加载路由配置…",
+      "error": "路由配置加载失败。",
+      "readonly_note": "您只有查看权限；修改路由需要设置管理权限。",
+      "empty_channels": "尚未配置通道。在添加通道之前，路由保持单通道模式。",
+      "channels_title": "通道",
+      "add_channel": "添加通道",
+      "channel_id_label": "通道 ID",
+      "channel_name_label": "显示名称",
+      "channel_provider_label": "服务商",
+      "channel_secret_label": "服务商密钥",
+      "channel_secret_saved_badge": "已保存",
+      "channel_secret_keep_placeholder": "已保存，留空保持不变",
+      "channel_default_locale_label": "默认语言",
+      "channel_default_template_label": "默认模板 ID",
+      "channel_templates_title": "语言 → 模板映射",
+      "channel_add_template": "添加映射",
+      "channel_template_locale_placeholder": "语言（如 zh-CN）",
+      "channel_template_id_placeholder": "模板 ID",
+      "channel_template_remove": "移除",
+      "channel_remove": "移除通道",
+      "channel_in_use_hint": "该通道仍被某条地区路由引用，请先移除该路由。",
+      "channel_duplicate_locale_error": "语言标签重复：{locales}",
+      "routes_title": "地区路由",
+      "whitelist_notice": "保存后，仅下方所列地区允许发送短信；未列入地区将被拒绝发送，且不会回退到其他通道。",
+      "add_route": "添加路由",
+      "route_name_label": "路由名称",
+      "route_regions_label": "地区（逗号或空格分隔，ISO 3166-1 alpha-2）",
+      "route_regions_placeholder": "如 CN, US, CA",
+      "route_channel_label": "目标通道",
+      "route_remove": "移除路由",
+      "overlap_error": "每个地区只能归属一条路由。冲突地区：{regions}",
+      "save_button": "保存路由",
+      "saving": "保存中…",
+      "save_success": "短信路由已保存。",
+      "clear_button": "清除路由",
+      "clear_dialog_title": "确认清除地区路由？",
+      "clear_dialog_description": "将删除全部通道与路由，该租户回退为单通道短信模式。{guarded}",
+      "clear_dialog_guarded": "手机号登录仍开启：单通道配置必须完整，否则回退保存将被拒绝。",
+      "clear_confirm": "清除路由",
+      "clear_success": "地区路由已清除，已回退为单通道模式。"
+    }
   },
   "realm_config": {
     "totp_title": "TOTP 配置",
@@ -1455,7 +1521,13 @@
       "switch_label": "开启手机号登录",
       "switch_enable_description": "需先配置短信通道（fail-closed）。",
       "default_country_code_label": "默认国家码",
-      "default_country_code_invalid": "请输入两位大写国家码（如 CN）。"
+      "default_country_code_invalid": "请输入两位大写国家码（如 CN）。",
+      "mode_routed_badge": "地区路由：{channels} 通道 / {routes} 路由",
+      "mode_legacy_badge": "单通道",
+      "allowed_regions_label": "允许发送短信的地区（路由白名单）：{regions}",
+      "test_locale_placeholder": "语言（如 en）",
+      "test_dispatch_meta": "经 {channel} 发送，语言 {locale}，模板 {template}",
+      "test_dispatch_legacy_channel": "单通道"
     }
   },
   "audit": {

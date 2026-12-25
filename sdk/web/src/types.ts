@@ -65,8 +65,16 @@ export interface LoginRequiresSecondFactor {
 
 export interface LoginConsentRequired {
   kind: 'consent-required'
-  /** Agreements the integrator must render + re-submit via `login`/`verify` `agreements`. */
+  /** Agreements the integrator must render + record (see `restrictedSession`). */
   agreements: ConsentAgreement[]
+  /**
+   * Scoped token family (consent-record / profile-read / logout scopes only)
+   * minted by the gate: authenticate the consent-record request when the
+   * triggering credential is single-use (the SMS-OTP code is consumed before the
+   * gate evaluates, so re-submitting `verify` would fail). Absent on backends
+   * without gate support; the full session still needs a fresh login attempt.
+   */
+  restrictedSession?: BrowserTokenResponse | null
 }
 
 export interface LoginOauthRedirect {
@@ -98,7 +106,12 @@ export interface EmailOtpConflict {
 
 export type EmailOtpSendResult = EmailOtpSent | EmailOtpConflict
 
-/** A real send: the code was issued and is valid for `expiresInSeconds`. */
+/**
+ * A real send: the code was issued and is valid for `expiresInSeconds`.
+ * Registered and unregistered/inactive numbers resolve to this identical
+ * structure (uniform 200, DEC-support-phone-001) — there is no conflict
+ * branch, so send outcomes never leak registration state.
+ */
 export interface SmsOtpSent {
   kind: 'sent'
   message: string
@@ -107,19 +120,7 @@ export interface SmsOtpSent {
   maskedPhone: string
 }
 
-/**
- * A 409 control-flow outcome — NOT an error. `phone_not_registered` means no
- * account in the realm matches the number: no code is sent and none is created
- * (DEC-phone-login-001). SMS OTP has no auto-register consent branch.
- */
-export interface SmsOtpConflict {
-  kind: 'conflict'
-  /** `phone_not_registered` (backend `sms_otp.rs`). */
-  code: string
-  message: string
-}
-
-export type SmsOtpSendResult = SmsOtpSent | SmsOtpConflict
+export type SmsOtpSendResult = SmsOtpSent
 
 export type LoginResult =
   | LoginSuccess

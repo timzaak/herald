@@ -21,7 +21,7 @@ export interface EmailOtpSendResult {
 }
 
 /** Restore the raw snake_case summaries the consent UI renders (DEC-js-sdk-013 raw passthrough). */
-function conflictAgreements(agreements: ConsentAgreement[]): LegalAgreementSummary[] {
+export function conflictAgreements(agreements: ConsentAgreement[]): LegalAgreementSummary[] {
   return agreements.map(
     (a) =>
       (a.raw ?? {

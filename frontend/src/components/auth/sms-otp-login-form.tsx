@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { useForm } from '@tanstack/react-form'
+import { useMutation } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -7,15 +9,21 @@ import { Label } from '@/components/ui/label'
 import { TurnstileWidget } from '@/components/auth/turnstile-widget'
 import { OtpCodeInput } from '@/components/shared'
 import { useCountdown } from '@/hooks/use-countdown'
-import { Link } from '@tanstack/react-router'
 import { m } from '@/paraglide/messages'
 import { getFieldErrorMessage } from '@/lib/form-utils'
-import { getErrorMessage, resolveApiError } from '@/lib/error-utils'
+import { resolveSmsOtpError } from '@/lib/auth-utils'
+import { getErrorMessage } from '@/lib/error-utils'
+import { toAuthConsentAgreements } from '@/data/query-options'
+import { recordConsent } from '@/lib/api-generated'
+import { applyTokenSet } from '@/lib/herald-client'
 import {
   useSmsOtpSendMutation,
   useSmsOtpVerifyMutation,
-  type SmsOtpSendConflict,
+  type SmsOtpVerifyOAuthParams,
 } from '@/components/auth/sms-otp-mutations'
+import type { AuthConsentAgreement, LegalAgreementSummary } from '@/lib/api-generated'
+import type { BrowserTokenResponse } from 'herald-auth-web'
+import { ConsentAgreementsPanel } from '@/components/legal/ConsentAgreementsPanel'
 
 // Non-empty only: the server is the phone format authority (DEC-phone-login-004).
 const phoneSchema = z.string().min(1, 'Phone number is required')
@@ -32,9 +40,11 @@ export interface SmsOtpLoginFormProps {
   clientId: string
   /** Turnstile status for `clientId`; omitted = Turnstile not configured (skipped). */
   turnstileStatus?: TurnstileStatus | null
+  /** Downstream OAuth context (third-party authorize flow); absent = first-party PKCE login. */
+  oauthParams?: SmsOtpVerifyOAuthParams | null
   /**
-   * The SDK applied the issued token set itself; the route owns token-family
-   * binding + navigation.
+   * The token family is established (SDK-applied or first-party PKCE-exchanged);
+   * the route owns binding + hydration + navigation.
    */
   onSuccess: () => void
   /**
@@ -42,25 +52,34 @@ export interface SmsOtpLoginFormProps {
    * the login; the route swaps in the second-factor step keyed by the temp token.
    */
   onSecondFactorRequired?: (tempToken: string, secondFactors: string[]) => void
+  /**
+   * Verify answered `oauth-redirect`: the route performs the top-level
+   * navigation; the form never touches `window.location`.
+   */
+  onOAuthRedirect?: (redirectTo: string) => void
   onBack: () => void
-  registerPath: string
 }
 
 export function SmsOtpLoginForm({
   realmId,
   clientId,
   turnstileStatus,
+  oauthParams,
   onSuccess,
   onSecondFactorRequired,
+  onOAuthRedirect,
   onBack,
-  registerPath,
 }: SmsOtpLoginFormProps) {
   const [code, setCode] = useState('')
   const [codeSent, setCodeSent] = useState(false)
   // Backend-derived masked number; the frontend never computes or stores the raw number.
   const [maskedPhone, setMaskedPhone] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [conflict, setConflict] = useState<SmsOtpSendConflict | null>(null)
+  // Legal-consent gate: the code was right but the login needs agreements.
+  const [consentGate, setConsentGate] = useState<{
+    agreements: LegalAgreementSummary[]
+    restrictedSession: BrowserTokenResponse | null
+  } | null>(null)
   const [turnstileToken, setTurnstileToken] = useState<string>('')
   // Turnstile tokens are single-use with no widget reset channel: every attempt
   // that consumes a token bumps this counter to remount a fresh widget.
@@ -81,30 +100,51 @@ export function SmsOtpLoginForm({
   const sendMutation = useSmsOtpSendMutation({
     realmId,
     onSuccess: (result) => {
-      if (result.conflict) {
-        setConflict(result.conflict)
-        // Branching into the conflict UI: drop the countdown and consumed token.
-        clearCountdown()
-        setTurnstileToken('')
-        return
-      }
-      setConflict(null)
+      // Uniform anti-enumeration feedback: registered and unregistered
+      // numbers both land here — advance to the code step; never branch on
+      // registration state.
       setCodeSent(true)
       setCode('')
       setError(null)
-      setMaskedPhone(result.data?.maskedPhone ?? null)
+      setMaskedPhone(result.maskedPhone)
       setTurnstileToken('')
       setSendAttempt((n) => n + 1)
-      startCountdown(result.data?.expiresInSeconds ?? 0)
+      startCountdown(result.expiresInSeconds)
     },
     onError: (err) => {
-      // 502 (channel/upstream failure) gets a bespoke message; all other errors
-      // surface the backend message verbatim. The failed request still consumed
-      // this step's Turnstile token (siteverify runs before any business check).
-      const status = resolveApiError(err).status
-      setError(status === 502 ? m['auth.phone_otp.send_failed']() : getErrorMessage(err))
+      // The failed send still consumed this step's Turnstile token (siteverify
+      // runs before any business check): remount a fresh widget.
+      setError(resolveSmsOtpError(err, 'send'))
       setTurnstileToken('')
       setSendAttempt((n) => n + 1)
+    },
+  })
+
+  // Records the consent through the gate's restricted session; on success the
+  // user re-sends a fresh code — the next verify passes the satisfied gate.
+  const consentRecord = useMutation({
+    mutationFn: async (agreements: LegalAgreementSummary[]) => {
+      const response = await recordConsent({
+        body: {
+          agreements: agreements.map((a) => ({
+            agreement_type: a.agreement_type,
+            version_id: a.version_id,
+          })),
+        },
+      })
+      if (response.error) throw response.error
+    },
+    onSuccess: () => {
+      setConsentGate(null)
+      setError(null)
+      // Back to the code step with a spent code cleared: the user re-sends and
+      // verifies to mint the full session (the restricted family stays bound
+      // until the successful verify replaces it).
+      setCode('')
+      toast.success(m['auth.login.reconsent_recorded']())
+    },
+    onError: (err: unknown) => {
+      setError(getErrorMessage(err))
     },
   })
 
@@ -118,16 +158,15 @@ export function SmsOtpLoginForm({
       clearCountdown()
       onSecondFactorRequired?.(tempToken, secondFactors)
     },
-    onConflict: (result) => {
+    onConsentRequired: (agreements: LegalAgreementSummary[], restrictedSession) => {
       clearCountdown()
       setTurnstileToken('')
-      setConflict(result)
+      setConsentGate({ agreements, restrictedSession })
     },
+    onOAuthRedirect: (redirectTo) => onOAuthRedirect?.(redirectTo),
     onError: (err) => {
-      const status = resolveApiError(err).status
-      // 429 is the only bespoke status; other failures surface the backend
-      // message verbatim (distinguishes retry-able wrong-code from exhaustion).
-      setError(status === 429 ? m['auth.phone_otp.rate_limited']() : getErrorMessage(err))
+      setError(resolveSmsOtpError(err, 'verify'))
+      setConsentGate(null)
       // Backend consumes codes one-time and verifies the token before reading
       // the code: clear both so a retry re-enters the code and gets a fresh token.
       setCode('')
@@ -138,7 +177,7 @@ export function SmsOtpLoginForm({
 
   function handleSend(phone: string) {
     setError(null)
-    setConflict(null)
+    setConsentGate(null)
     sendMutation.mutate({
       phone: phone.trim(),
       clientId,
@@ -146,7 +185,7 @@ export function SmsOtpLoginForm({
     })
   }
 
-  function handleVerify() {
+  function handleVerify(agreements?: AuthConsentAgreement[]) {
     if (code.length !== CODE_LENGTH) return
     setError(null)
     verifyMutation.mutate({
@@ -154,6 +193,8 @@ export function SmsOtpLoginForm({
       code,
       clientId,
       turnstileToken: turnstileToken || undefined,
+      agreements,
+      oauthParams,
     })
   }
 
@@ -162,44 +203,48 @@ export function SmsOtpLoginForm({
     handleSend(form.getFieldValue('phone'))
   }
 
-  const isNotRegisteredConflict = conflict?.code === 'phone_not_registered'
+  function handleConsentAgree() {
+    if (!consentGate) return
+    // Preferred path (backend minted the gate's restricted session): record
+    // the consent through it — the one-time code this session's verify
+    // consumed is spent, so re-verifying with agreements can only 400.
+    if (consentGate.restrictedSession) {
+      applyTokenSet({
+        realmId,
+        accessToken: consentGate.restrictedSession.accessToken,
+        refreshToken: consentGate.restrictedSession.refreshToken,
+        clientId,
+      })
+      consentRecord.mutate(consentGate.agreements)
+      return
+    }
+    // Older backend without the scoped family: fall back to re-submitting the
+    // verify with the agreements attached (best effort).
+    const agreements = toAuthConsentAgreements(consentGate.agreements)
+    setConsentGate(null)
+    handleVerify(agreements)
+  }
 
-  if (isNotRegisteredConflict) {
+  function handleConsentDecline() {
+    setConsentGate(null)
+    setError(null)
+  }
+
+  if (consentGate) {
     return (
       <div className="space-y-4" data-testid="phone-otp-login-form">
-        <div
-          className="p-3 bg-warning/10 border border-warning/20 rounded text-warning text-sm"
-          data-testid="phone-otp-not-registered-message"
-        >
-          {conflict?.message ?? m['auth.phone_otp.not_registered_guidance']()}
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          data-testid="phone-otp-back-after-conflict-button"
-          onClick={() => {
-            // Full reset to the phone step — landing on the old number's code step would loop failing verifies.
-            setConflict(null)
-            setError(null)
-            setCodeSent(false)
-            setCode('')
-            setMaskedPhone(null)
-            setTurnstileToken('')
-            clearCountdown()
-          }}
-        >
-          {m['auth.phone_otp.try_different_phone']()}
-        </Button>
-        <div className="text-sm">
-          <Link
-            to={registerPath}
-            className="font-medium text-primary hover:text-primary/80"
-            data-testid="phone-otp-register-link"
-          >
-            {m['auth.phone_otp.register_link']()}
-          </Link>
-        </div>
+        <ConsentAgreementsPanel
+          realmId={realmId}
+          agreements={consentGate.agreements}
+          isPending={consentRecord.isPending || verifyMutation.isPending}
+          title={m['auth.login.reconsent_title']()}
+          description={m['auth.login.reconsent_description']()}
+          agreeLabel={m['auth.login.agree_and_continue']()}
+          declineLabel={m['auth.email_otp.decline_back']()}
+          onAgree={handleConsentAgree}
+          onDecline={handleConsentDecline}
+          testIdPrefix="phone-otp"
+        />
       </div>
     )
   }
@@ -214,6 +259,11 @@ export function SmsOtpLoginForm({
             {m['auth.phone_otp.code_description']({
               maskedPhone: maskedPhone ?? '',
             })}
+          </p>
+          {/* Neutral anti-enumeration hint: shown for every send outcome — it
+          must not differ between registered and unregistered numbers. */}
+          <p className="mt-1 text-sm text-muted-foreground" data-testid="phone-otp-neutral-hint">
+            {m['auth.phone_otp.neutral_hint']()}
           </p>
         </div>
 
@@ -252,7 +302,7 @@ export function SmsOtpLoginForm({
           className="w-full"
           disabled={code.length !== CODE_LENGTH || verifyMutation.isPending}
           data-testid="phone-otp-verify-btn"
-          onClick={handleVerify}
+          onClick={() => handleVerify()}
         >
           {verifyMutation.isPending
             ? m['auth.phone_otp.verifying']()

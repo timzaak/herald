@@ -3,13 +3,23 @@ import { BasePage } from './base-page'
 import { SELECTORS } from '../selectors'
 
 export class PhoneSecurityPage extends BasePage {
+  readonly securityTab = this.page.locator(SELECTORS.phoneOtp.securityTab)
+  readonly statusCard = this.page.locator(SELECTORS.phoneOtp.statusCard)
   readonly boundValue = this.page.locator(SELECTORS.phoneOtp.boundValue)
   readonly bindButton = this.page.locator(SELECTORS.phoneOtp.bindButton)
 
   async open(realmId: string): Promise<void> {
     await this.goto(`/${realmId}/user/security`)
-    await this.smartClick(this.page.locator(SELECTORS.phoneOtp.securityTab))
+    await this.smartClick(this.securityTab)
     await expect(this.bindButton).toBeVisible()
+  }
+
+  // Read-only navigation for visibility gating (US-SP-007): waits for the page
+  // shell only — no tab click, no bindButton requirement — so tests can assert
+  // the phone UI is absent under a `disabled` client policy.
+  async gotoSecurity(realmId: string): Promise<void> {
+    await this.goto(`/${realmId}/user/security`)
+    await expect(this.page.locator(SELECTORS.security.pageTitle)).toBeVisible()
   }
 
   async beginBinding(password: string, phone: string): Promise<void> {

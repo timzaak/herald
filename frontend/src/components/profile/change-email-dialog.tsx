@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { z } from 'zod'
 import {
@@ -10,53 +10,27 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Input } from '@/components/ui/input'
-import { PasswordInput } from '@/components/ui/password-input'
-import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { TextField } from '@/components/shared/form-fields/text-field'
-import {
-  changeEmailRequest,
-  handleBeginReauth,
-  handleVerifyReauth,
-  type ReauthFactor,
-} from '@/lib/api-generated'
-import { prepareRequestOptions, serializeAssertion } from '@/lib/passkey-utils'
+import { changeEmailRequest, type ReauthFactor } from '@/lib/api-generated'
 import { resolveApiError } from '@/lib/error-utils'
 import { useResolvedRealmId } from '@/lib/realm-routing'
 import { emailSchema } from '@/lib/schemas/common'
+import { useReauthFactors } from '@/components/auth/use-reauth-factors'
+import { ReauthFactorForm } from '@/components/auth/reauth-factor-form'
 import { m } from '@/paraglide/messages'
 
-interface PasskeyChallenge {
-  challengeToken: string
-  options: unknown
-}
-
-const FACTOR_LABELS: Record<ReauthFactor, () => string> = {
+const EMAIL_FACTOR_LABELS: Record<ReauthFactor, () => string> = {
   password: m['profile.change_email_factor_password'],
   totp: m['profile.change_email_factor_totp'],
   passkey: m['profile.change_email_factor_passkey'],
 }
 
-type DialogStep = 'loading' | 'no-factors' | 'begin-error' | 'reauth' | 'email' | 'sent'
+type DialogStage = 'reauth' | 'email' | 'sent'
 
 interface ChangeEmailDialogProps {
   currentEmail: string
   onClose: () => void
-}
-
-function verifyFailureMessage(factor: ReauthFactor, status: number | undefined): string {
-  switch (status) {
-    case 401:
-      return factor === 'password'
-        ? m['reauth.wrong_password']()
-        : m['profile.change_email_error_verify_failed']()
-    case 409:
-      return m['reauth.expired']()
-    default:
-      return m['reauth.failed']()
-  }
 }
 
 function requestFailureMessage(status: number | undefined): string {
@@ -72,45 +46,30 @@ function requestFailureMessage(status: number | undefined): string {
 
 export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogProps) {
   const realmId = useResolvedRealmId()
-  const [step, setStep] = useState<DialogStep>('loading')
-  const [factors, setFactors] = useState<ReauthFactor[]>([])
-  const [passkeyChallenge, setPasskeyChallenge] = useState<PasskeyChallenge | undefined>()
-  const [selectedFactor, setSelectedFactor] = useState<ReauthFactor>('password')
-  const [credential, setCredential] = useState('')
+  const [stage, setStage] = useState<DialogStage>('reauth')
   const [reauthToken, setReauthToken] = useState<string | null>(null)
   const [stepError, setStepError] = useState<string | null>(null)
   const [sentTo, setSentTo] = useState<string | null>(null)
   // Last submitted address: a resend restart re-opens the email step pre-filled with it.
   const [lastEmail, setLastEmail] = useState('')
 
-  const beginMutation = useMutation({
-    mutationFn: () => handleBeginReauth({ body: { targetOperation: 'change_email' } }),
-    onSuccess: (response) => {
-      if (response.error) {
-        setStep('begin-error')
-        return
-      }
-      const available = response.data?.availableFactors ?? []
-      setFactors(available)
-      setPasskeyChallenge(
-        (response.data?.challenge as PasskeyChallenge | undefined | null) ?? undefined
-      )
-      if (available.length === 0) {
-        setStep('no-factors')
-        return
-      }
-      setSelectedFactor(available[0])
-      setStep('reauth')
+  const reauth = useReauthFactors({
+    targetOperation: 'change_email',
+    onVerified: (token) => {
+      setReauthToken(token)
+      setStepError(null)
+      setStage('email')
     },
-    onError: () => setStep('begin-error'),
+    copy: {
+      verifyFailed: m['profile.change_email_error_verify_failed'],
+      totpRequired: m['profile.change_email_totp_required'],
+    },
   })
-  const beginReauth = beginMutation.mutate
 
   // Every restart needs a fresh begin: challenge/factors are per-attempt and the previous ticket is consumed.
   const restartReauth = () => {
-    setCredential('')
-    setStep('reauth')
-    beginReauth()
+    setStage('reauth')
+    reauth.restart()
   }
 
   const requestMutation = useMutation({
@@ -135,105 +94,16 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
       setLastEmail(newEmail)
       setSentTo(newEmail)
       setStepError(null)
-      setStep('sent')
+      setStage('sent')
     },
     onError: () => setStepError(m['profile.change_email_error_send_failed']()),
   })
-
-  const verifyMutation = useMutation({
-    mutationFn: (payload: {
-      factor: ReauthFactor
-      password?: string
-      totpCode?: string
-      passkeyAssertion?: { assertion: unknown; challengeToken: string }
-    }) =>
-      handleVerifyReauth({
-        body: {
-          targetOperation: 'change_email',
-          factor: payload.factor,
-          password: payload.password ?? null,
-          totpCode: payload.totpCode ?? null,
-          passkeyAssertion: payload.passkeyAssertion ?? null,
-        },
-      }),
-    onSuccess: (response, payload) => {
-      if (response.error) {
-        setStepError(verifyFailureMessage(payload.factor, resolveApiError(response.error).status))
-        return
-      }
-      const token = response.data?.reauthToken
-      if (!token) {
-        setStepError(m['reauth.failed']())
-        return
-      }
-      setReauthToken(token)
-      setCredential('')
-      setStepError(null)
-      setStep('email')
-    },
-    onError: () => setStepError(m['reauth.failed']()),
-  })
-
-  // Parent remounts this dialog per open, so every open restarts from the initial step state.
-  useEffect(() => {
-    beginReauth()
-  }, [beginReauth])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) onClose()
   }
 
-  const handlePasskeyVerify = async () => {
-    setStepError(null)
-    if (!passkeyChallenge) {
-      setStepError(m['profile.change_email_error_verify_failed']())
-      return
-    }
-    try {
-      const credential = await navigator.credentials.get(
-        prepareRequestOptions(passkeyChallenge.options, 'optional')
-      )
-      if (!credential) return
-      const assertion = serializeAssertion(credential as PublicKeyCredential)
-      verifyMutation.mutate({
-        factor: 'passkey',
-        passkeyAssertion: {
-          assertion,
-          challengeToken: passkeyChallenge.challengeToken,
-        },
-      })
-    } catch {
-      // Dismissed native prompt = silent cancellation; verify failures surface via verifyMutation.
-      return
-    }
-  }
-
-  const handleVerify = () => {
-    setStepError(null)
-    if (selectedFactor === 'passkey') {
-      void handlePasskeyVerify()
-      return
-    }
-    if (credential.length === 0) {
-      setStepError(
-        selectedFactor === 'password'
-          ? m['reauth.password_required']()
-          : m['profile.change_email_totp_required']()
-      )
-      return
-    }
-    if (selectedFactor === 'totp') {
-      verifyMutation.mutate({ factor: 'totp', totpCode: credential })
-    } else {
-      verifyMutation.mutate({ factor: 'password', password: credential })
-    }
-  }
-
-  const handleSelectFactor = (factor: string) => {
-    setSelectedFactor(factor as ReauthFactor)
-    setCredential('')
-    setStepError(null)
-  }
+  const shownError = stepError ?? reauth.error
 
   return (
     <Dialog open onOpenChange={handleOpenChange}>
@@ -246,27 +116,27 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
         </DialogHeader>
 
         <div className="space-y-4">
-          {stepError && (
+          {shownError && (
             <Alert variant="destructive">
               <AlertDescription data-testid="change-email-error-message">
-                {stepError}
+                {shownError}
               </AlertDescription>
             </Alert>
           )}
 
-          {step === 'loading' && (
+          {stage === 'reauth' && (reauth.phase === 'idle' || reauth.phase === 'loading') && (
             <p className="text-sm text-muted-foreground" data-testid="change-email-factor-loading">
               {m['profile.change_email_factor_loading']()}
             </p>
           )}
 
-          {step === 'no-factors' && (
+          {stage === 'reauth' && reauth.phase === 'no-factors' && (
             <p className="text-sm text-muted-foreground" data-testid="change-email-no-factors">
               {m['profile.change_email_no_factors']()}
             </p>
           )}
 
-          {step === 'begin-error' && (
+          {stage === 'reauth' && reauth.phase === 'begin-error' && (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground" data-testid="change-email-begin-error">
                 {m['profile.change_email_begin_error']()}
@@ -278,104 +148,42 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
                 data-testid="change-email-retry-button"
                 onClick={() => {
                   setStepError(null)
-                  beginReauth()
+                  reauth.begin()
                 }}
-                disabled={beginMutation.isPending}
+                disabled={reauth.beginPending}
               >
                 {m['common.retry']()}
               </Button>
             </div>
           )}
 
-          {step === 'reauth' && (
+          {stage === 'reauth' && reauth.phase === 'ready' && (
             <div className="space-y-4">
-              {factors.length > 1 && (
-                <RadioGroup
-                  value={selectedFactor}
-                  onValueChange={handleSelectFactor}
-                  className="gap-2"
-                >
-                  {factors.map((factor) => (
-                    <div key={factor} className="flex items-center gap-2">
-                      <RadioGroupItem
-                        value={factor}
-                        id={`change-email-factor-${factor}`}
-                        data-testid={`change-email-factor-${factor}-radio`}
-                      />
-                      <Label htmlFor={`change-email-factor-${factor}`}>
-                        {FACTOR_LABELS[factor]()}
-                      </Label>
-                    </div>
-                  ))}
-                </RadioGroup>
-              )}
-
-              {selectedFactor === 'password' && (
-                <div className="space-y-2">
-                  <Label htmlFor="change-email-password-input">
-                    {m['profile.change_email_factor_password']()}
-                  </Label>
-                  <PasswordInput
-                    id="change-email-password-input"
-                    autoComplete="current-password"
-                    value={credential}
-                    onChange={(e) => setCredential(e.target.value)}
-                    data-testid="change-email-password-input"
-                  />
-                </div>
-              )}
-
-              {selectedFactor === 'totp' && (
-                <div className="space-y-2">
-                  <Label htmlFor="change-email-totp-input">
-                    {m['profile.change_email_factor_totp']()}
-                  </Label>
-                  <Input
-                    id="change-email-totp-input"
-                    inputMode="numeric"
-                    maxLength={6}
-                    autoComplete="one-time-code"
-                    value={credential}
-                    onChange={(e) => setCredential(e.target.value)}
-                    data-testid="change-email-totp-input"
-                  />
-                </div>
-              )}
-
-              {selectedFactor === 'passkey' ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid="change-email-passkey-button"
-                  onClick={() => void handlePasskeyVerify()}
-                  disabled={verifyMutation.isPending}
-                >
-                  {m['profile.change_email_factor_passkey']()}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  data-testid="change-email-verify-button"
-                  onClick={handleVerify}
-                  disabled={verifyMutation.isPending}
-                  loading={verifyMutation.isPending}
-                >
-                  {verifyMutation.isPending
-                    ? m['profile.change_email_verifying']()
-                    : m['profile.change_email_verify_button']()}
-                </Button>
-              )}
+              <ReauthFactorForm
+                reauth={reauth}
+                testIdPrefix="change-email"
+                labels={{
+                  factors: EMAIL_FACTOR_LABELS,
+                  passwordInput: m['profile.change_email_factor_password'],
+                  totpInput: m['profile.change_email_factor_totp'],
+                }}
+                verifyButton={{
+                  idle: m['profile.change_email_verify_button'],
+                  pending: m['profile.change_email_verifying'],
+                  spinner: true,
+                }}
+              />
             </div>
           )}
 
-          {step === 'email' && (
+          {stage === 'email' && (
             <div className="space-y-4">
               <div
                 className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
                 data-testid="change-email-verified-banner"
               >
                 {m['profile.change_email_verified_as']({
-                  factor: FACTOR_LABELS[selectedFactor](),
+                  factor: EMAIL_FACTOR_LABELS[reauth.selectedFactor](),
                 })}
               </div>
               {/* Re-mounts per step entry: pre-fill via defaultValues (form.reset would race the next render). */}
@@ -391,7 +199,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
             </div>
           )}
 
-          {step === 'sent' && (
+          {stage === 'sent' && (
             <div className="space-y-3" data-testid="change-email-sent-panel">
               <p className="text-sm">
                 {m['profile.change_email_sent_notice']({ email: sentTo ?? '' })}
@@ -429,7 +237,7 @@ export function ChangeEmailDialog({ currentEmail, onClose }: ChangeEmailDialogPr
             variant="outline"
             data-testid="change-email-cancel-button"
             onClick={() => handleOpenChange(false)}
-            disabled={requestMutation.isPending || verifyMutation.isPending}
+            disabled={requestMutation.isPending || reauth.verifyPending}
           >
             {m['common.cancel']()}
           </Button>

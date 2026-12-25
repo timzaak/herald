@@ -181,6 +181,11 @@ export function LoginPage() {
   // and (when OTP mode is active) the OTP form. The Turnstile status endpoint
   // is clientId-keyed.
   const resolvedClientId = search.clientId || firstPartyClientForPath(search.redirect)
+  // Downstream OAuth context decides whose phone policy applies: a third-party
+  // authorize targets ITS client app (backend sms_otp.rs resolves oauthClientId
+  // first, then clientId).
+  const { oauthParams, hasPartialOAuth } = validateOAuthParams(search)
+  const phonePolicyClientId = oauthParams?.oauthClientId || resolvedClientId
   const { data: turnstileStatus, isLoading: loadingTurnstile } = useQuery(
     turnstileStatusQueryOptions(realmId, resolvedClientId)
   )
@@ -188,13 +193,14 @@ export function LoginPage() {
   const { data: emailOtpStatus } = useQuery(emailOtpStatusQueryOptions(realmId))
   const emailOtpEnabled = emailOtpStatus?.enabled === true
 
-  // Public SMS-OTP (phone login) enablement flag. Gates the "SMS code" entry
-  // visibility AND the password-form identifier label (the server accepts a
-  // phone number in the username field only while this is on, DEC-009).
-  // Strictly `=== true` — loading and failed queries must NOT surface the
-  // entry (fail-closed). Anonymous; safe to query unconditionally.
-  const { data: phoneLoginStatus } = useQuery(phoneLoginStatusQueryOptions(realmId))
-  const phoneLoginEnabled = phoneLoginStatus?.enabled === true
+  // Phone-login flags scoped to the target app's policy; both entries render
+  // only on strict `=== true` (fail-closed). The server accepts a phone number
+  // in the username field only while that app allows phone-password login.
+  const { data: phoneLoginStatus } = useQuery(
+    phoneLoginStatusQueryOptions(realmId, phonePolicyClientId)
+  )
+  const smsOtpEnabled = phoneLoginStatus?.smsOtpEnabled === true
+  const phonePasswordEnabled = phoneLoginStatus?.phonePasswordEnabled === true
 
   // Public corporate-directory (LDAP) login enablement flag. Gates the
   // "corporate account" entry visibility. Strictly `=== true` — loading and
@@ -222,8 +228,6 @@ export function LoginPage() {
   const oauthProviders = publicConfig?.oauthProviders ?? []
   const isRegistrationAllowed = publicConfig?.registration?.enabled === true
   const legalConsentEnabled = publicConfig?.legalConsentEnabled ?? true
-
-  const { oauthParams, hasPartialOAuth } = validateOAuthParams(search)
 
   // Google One Tap is offered only when the realm has the Google provider
   // enabled with a client_id exposed via publicConfig (the GIS init client_id),
@@ -758,6 +762,7 @@ export function LoginPage() {
               realmId={realmId}
               clientId={resolvedClientId}
               turnstileStatus={turnstileStatus}
+              oauthParams={oauthParams}
               onSuccess={handleEmailOtpSuccess}
               // OTP verified but the user has an enabled TOTP/passkey: hand
               // the temp token to the SAME second-factor step the password
@@ -766,8 +771,8 @@ export function LoginPage() {
                 setPhoneOtpMode(false)
                 routeSecondFactor(tempToken, secondFactors)
               }}
+              onOAuthRedirect={navigateExternally}
               onBack={() => setPhoneOtpMode(false)}
-              registerPath={realmPath(realmContext, '/auth/register')}
             />
           ) : ldapMode ? (
             <LdapLoginForm
@@ -795,8 +800,8 @@ export function LoginPage() {
                       <Label htmlFor="username">
                         {/* A phone number is submitted in the same `username`
                         field (no payload change, DEC-009); only the label
-                        follows the realm's phone-login switch. */}
-                        {phoneLoginEnabled
+                        follows the target app's phone-password policy. */}
+                        {phonePasswordEnabled
                           ? m['auth.login.identifier_with_phone']()
                           : m['auth.login.username_or_email']()}
                       </Label>
@@ -1015,7 +1020,7 @@ export function LoginPage() {
                 </div>
               )}
 
-              {(emailOtpEnabled || phoneLoginEnabled || ldapEnabled) && (
+              {(emailOtpEnabled || smsOtpEnabled || ldapEnabled) && (
                 <div className="mt-4 space-y-2">
                   {emailOtpEnabled && (
                     <button
@@ -1028,7 +1033,7 @@ export function LoginPage() {
                       {m['auth.email_otp.toggle_entry']()}
                     </button>
                   )}
-                  {phoneLoginEnabled && (
+                  {smsOtpEnabled && (
                     <button
                       type="button"
                       onClick={() => setPhoneOtpMode(true)}

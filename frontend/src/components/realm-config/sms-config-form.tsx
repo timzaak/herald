@@ -54,6 +54,9 @@ export function SmsConfigForm({
 }: SmsConfigFormProps) {
   const [saveError, setSaveError] = React.useState<string | null>(null)
   const [testPhone, setTestPhone] = React.useState('')
+  // Optional template-language probe (US-SP-006): empty = channel default.
+  // The backend never reads the admin's UI language — only this input decides.
+  const [testLocale, setTestLocale] = React.useState('')
 
   const { handleSubmit, isSubmitting } = useFormSubmit(onSave)
 
@@ -92,9 +95,12 @@ export function SmsConfigForm({
     smsConfigured || phoneLoginEnabled ? undefined : m['realm_config.sms.not_configured']()
 
   const testSmsMutation = useMutation({
-    mutationFn: async (phone: string) => {
+    mutationFn: async (input: { phone: string; locale?: string }) => {
       const response = await smsTest({
-        body: { phone },
+        body: {
+          phone: input.phone,
+          ...(input.locale ? { locale: input.locale } : {}),
+        },
       })
       return handleApiResponse(response)
     },
@@ -103,7 +109,8 @@ export function SmsConfigForm({
   const handleSendTestSms = () => {
     // Non-empty only: the server is the phone format authority (DEC-phone-login-004).
     if (!testPhone.trim()) return
-    testSmsMutation.mutate(testPhone.trim())
+    const locale = testLocale.trim()
+    testSmsMutation.mutate({ phone: testPhone.trim(), ...(locale ? { locale } : {}) })
   }
 
   return (
@@ -115,19 +122,33 @@ export function SmsConfigForm({
             <CardDescription>{m['realm_config.sms.description']()}</CardDescription>
           </div>
           {smsStatus && (
-            <Badge
-              variant={smsStatus.configured ? 'default' : 'outline'}
-              className={
-                smsStatus.configured
-                  ? 'bg-success/10 text-success border-success/20'
-                  : 'bg-warning/10 text-warning border-warning/20'
-              }
-              data-testid="sms-config-status-badge"
-            >
-              {smsStatus.configured
-                ? m['realm_config.sms.configured']()
-                : m['realm_config.sms.not_configured']()}
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge
+                variant={smsStatus.configured ? 'default' : 'outline'}
+                className={
+                  smsStatus.configured
+                    ? 'bg-success/10 text-success border-success/20'
+                    : 'bg-warning/10 text-warning border-warning/20'
+                }
+                data-testid="sms-config-status-badge"
+              >
+                {smsStatus.configured
+                  ? m['realm_config.sms.configured']()
+                  : m['realm_config.sms.not_configured']()}
+              </Badge>
+              {smsStatus.mode === 'routed' && (
+                <Badge
+                  variant="outline"
+                  className="bg-info/10 text-info border-info/20"
+                  data-testid="sms-config-mode-badge"
+                >
+                  {m['realm_config.sms.mode_routed_badge']({
+                    channels: smsStatus.channelCount,
+                    routes: smsStatus.routeCount,
+                  })}
+                </Badge>
+              )}
+            </div>
           )}
         </div>
       </CardHeader>
@@ -143,6 +164,15 @@ export function SmsConfigForm({
           <p className="text-sm text-muted-foreground" data-testid="sms-missing-fields">
             {m['realm_config.sms.missing_fields']({
               fields: smsStatus.missingFields.join(', '),
+            })}
+          </p>
+        </div>
+      )}
+      {smsStatus?.mode === 'routed' && smsStatus.allowedRegions.length > 0 && (
+        <div className="px-6 pb-2">
+          <p className="text-sm text-muted-foreground" data-testid="sms-config-allowed-regions">
+            {m['realm_config.sms.allowed_regions_label']({
+              regions: smsStatus.allowedRegions.join(', '),
             })}
           </p>
         </div>
@@ -289,6 +319,14 @@ export function SmsConfigForm({
                   className="max-w-[260px]"
                   data-testid="sms-test-phone-input"
                 />
+                <Input
+                  placeholder={m['realm_config.sms.test_locale_placeholder']()}
+                  value={testLocale}
+                  onChange={(e) => setTestLocale(e.target.value)}
+                  disabled={disabled}
+                  className="max-w-[120px]"
+                  data-testid="sms-test-locale-input"
+                />
                 <Button
                   type="button"
                   variant="outline"
@@ -318,9 +356,22 @@ export function SmsConfigForm({
             )}
 
             {testSmsMutation.isSuccess && (
-              <p className="text-sm text-success" data-testid="sms-test-success">
-                {testSmsMutation.data?.message || m['realm_config.sms.test_success']()}
-              </p>
+              <div className="space-y-1">
+                <p className="text-sm text-success" data-testid="sms-test-success">
+                  {testSmsMutation.data?.message || m['realm_config.sms.test_success']()}
+                </p>
+                {testSmsMutation.data && (
+                  <p className="text-xs text-muted-foreground" data-testid="sms-test-dispatch-meta">
+                    {m['realm_config.sms.test_dispatch_meta']({
+                      channel: testSmsMutation.data.channelId
+                        ? `${testSmsMutation.data.channelId} (${testSmsMutation.data.provider})`
+                        : m['realm_config.sms.test_dispatch_legacy_channel'](),
+                      locale: testSmsMutation.data.resolvedLocale,
+                      template: testSmsMutation.data.templateId,
+                    })}
+                  </p>
+                )}
+              </div>
             )}
 
             {onSavePhoneLogin && phoneLoginLoading && !phoneLoginInitialConfig && (

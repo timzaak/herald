@@ -1,5 +1,6 @@
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import {
+  clientPhonePolicySchema,
   createClientAppSchema,
   updateClientAppSchema,
   DEFAULT_BROWSER_REFRESH_TTL_SECONDS,
@@ -17,6 +18,13 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { RedirectUrisInput, type UriItem } from '@/components/client-apps/redirect-uris-input'
 import { getFieldErrorMessage } from '@/lib/form-utils'
 import { queryKeys } from '@/data/query-options'
@@ -25,6 +33,15 @@ import { ArrowLeft, Info } from 'lucide-react'
 import type { ClientAppItem } from '@/lib/api-generated'
 import { m } from '@/paraglide/messages'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
+
+// Derived from the schema so the dropdown can never drift from the accepted values.
+const PHONE_POLICY_OPTIONS = clientPhonePolicySchema.options
+
+type PhonePolicyOption = (typeof PHONE_POLICY_OPTIONS)[number]
+
+function phonePolicyLabel(policy: PhonePolicyOption): string {
+  return m[`client_apps.phone_policy_${policy}`]()
+}
 
 function transformToUriItems(uris: string[]): UriItem[] {
   return uris.map((uri, index) => ({
@@ -100,7 +117,14 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
         return response.data
       })
     },
-    invalidateQueries: [queryKeys.clientAppsList(realmId)],
+    invalidateQueries: [
+      queryKeys.clientAppsList(realmId),
+      // Phone-policy changes must reach the login page gating and the
+      // Security page immediately.
+      queryKeys.phoneLoginStatus(realmId),
+      queryKeys.userPhoneStatus(),
+      ...(isCreate ? [] : [queryKeys.clientApp(realmId, clientApp!.id)]),
+    ],
     onSuccess: (data) => {
       if (isCreate && data?.clientSecret) {
         toast.success(m['client_apps.created_with_secret'](), {
@@ -132,6 +156,9 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           turnstileEnabled: false,
           turnstileSiteKey: '',
           turnstileSecretKey: '',
+          phonePolicy: 'inherit',
+          allowPhoneRead: false,
+          defaultLocale: '',
         } as CreateClientAppFormData)
       : ({
           name: clientApp?.name ?? '',
@@ -148,6 +175,10 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           turnstileSiteKey: clientApp?.turnstileSiteKey ?? '',
           // Never pre-fill the write-only secret; empty = leave stored secret untouched.
           turnstileSecretKey: '',
+          phonePolicy: clientApp?.phonePolicy ?? 'inherit',
+          allowPhoneRead: clientApp?.allowPhoneRead ?? false,
+          // Empty string = unset; sending "" on save clears the stored value.
+          defaultLocale: clientApp?.defaultLocale ?? '',
         } as UpdateClientAppFormData),
     onSubmit: async ({ value }) => {
       await mutate(value)
@@ -529,6 +560,107 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                   )}
                 />
               )}
+              {/* Phone capabilities (US-SP-007): the number-read grant only
+                  matters when an OIDC request carries the `phone` scope. */}
+              <div
+                className="space-y-4 pt-4 border-t"
+                data-testid="client-app-phone-policy-section"
+              >
+                <div className="space-y-1">
+                  <h4 className="text-base font-medium">
+                    {m['client_apps.phone_policy_section_title']()}
+                  </h4>
+                  <p className="text-xs text-muted-foreground">
+                    {m['client_apps.phone_policy_section_description']()}
+                  </p>
+                </div>
+
+                <form.Field
+                  name="phonePolicy"
+                  children={(field) => (
+                    <div className="space-y-2">
+                      <Label htmlFor="client-app-phone-policy">
+                        {m['client_apps.form_phone_policy_label']()}
+                      </Label>
+                      <Select
+                        value={field.state.value}
+                        onValueChange={(value) => field.handleChange(value as PhonePolicyOption)}
+                      >
+                        <SelectTrigger
+                          id="client-app-phone-policy"
+                          className="max-w-[260px]"
+                          data-testid="client-app-phone-policy-select"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PHONE_POLICY_OPTIONS.map((policy) => (
+                            <SelectItem
+                              key={policy}
+                              value={policy}
+                              data-testid={`client-app-phone-policy-option-${policy}`}
+                            >
+                              {phonePolicyLabel(policy)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        {m['client_apps.form_phone_policy_hint']()}
+                      </p>
+                    </div>
+                  )}
+                />
+
+                <form.Field
+                  name="allowPhoneRead"
+                  children={(field) => (
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <Label htmlFor="client-app-allow-phone-read">
+                          {m['client_apps.form_allow_phone_read_label']()}
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          {m['client_apps.form_allow_phone_read_hint']()}
+                        </p>
+                      </div>
+                      <Switch
+                        id="client-app-allow-phone-read"
+                        checked={field.state.value ?? false}
+                        onCheckedChange={field.handleChange}
+                        data-testid="client-app-allow-phone-read-switch"
+                      />
+                    </div>
+                  )}
+                />
+
+                <form.Field
+                  name="defaultLocale"
+                  children={(field) => (
+                    <div className="space-y-2">
+                      <Label htmlFor="client-app-default-locale">
+                        {m['client_apps.form_default_locale_label']()}
+                      </Label>
+                      <Input
+                        id="client-app-default-locale"
+                        value={field.state.value ?? ''}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                        placeholder={m['client_apps.form_default_locale_placeholder']()}
+                        data-testid="client-app-default-locale-input"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {m['client_apps.form_default_locale_hint']()}
+                      </p>
+                      {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                        field.state.meta.errors.length > 0 && (
+                          <p className="text-sm text-destructive">
+                            {getFieldErrorMessage(field.state.meta)}
+                          </p>
+                        )}
+                    </div>
+                  )}
+                />
+              </div>
             </TabsContent>
 
             <TabsContent value="appearance" className="space-y-4 mt-4">

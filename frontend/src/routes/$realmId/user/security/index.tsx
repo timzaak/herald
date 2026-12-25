@@ -47,14 +47,12 @@ export function ProfileSecurity() {
   const totpEnabled = userFeatureAvailability?.user.totpEnabled ?? false
   const totpForceEnabled = userFeatureAvailability?.user.totpForceEnabled ?? false
 
-  // Phone tab visibility: full management when the realm has
-  // phone login on AND the SMS channel configured; a bound number stays
-  // visible as a read-only retained card after the realm turns the feature
-  // off; unbound + unavailable → no tab at all (mirrors the change-email
-  // entry gating).
+  // Phone tab visibility: full management needs `bindAllowed` (app phone
+  // policy + first-party PhoneManage scope) AND SMS configured; a bound number
+  // stays as a read-only card when management is off; unbound + off → no tab.
   const { data: userPhoneStatus } = useQuery(userPhoneStatusQueryOptions)
   const phoneCanManage =
-    (userPhoneStatus?.phoneLoginEnabled ?? false) && (userPhoneStatus?.smsConfigured ?? false)
+    (userPhoneStatus?.bindAllowed ?? false) && (userPhoneStatus?.smsConfigured ?? false)
   const phoneTabVisible = phoneCanManage || (userPhoneStatus?.bound ?? false)
 
   // With TOTP and Passkey both disabled the password tab would switch nothing

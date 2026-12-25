@@ -30,6 +30,7 @@ import { LegalAgreementTab } from '@/components/settings/LegalAgreementTab'
 import { UserAttributesPanel } from '@/components/settings/user-attributes-panel'
 import { ExternalMcpResourcesTab } from '@/components/settings/external-mcp-resources-tab'
 import { EmailTemplatesPanel } from '@/components/settings/email-templates-panel'
+import { SmsRoutingPanel } from '@/components/settings/sms-routing-panel'
 import { useAuth } from '@/hooks/use-auth'
 import { ADMIN_REALM_ID, PERMISSION } from '@/lib/constants/auth-constants'
 import { toast } from 'sonner'
@@ -882,23 +883,35 @@ export function SettingsPage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="sms">
-          <SmsConfigFormComponent
-            initialConfig={smsConfig}
-            onSave={saveSmsConfig}
-            isLoading={isLoading}
-            disabled={!canUpdateConfig}
-            smsStatus={smsStatusData ?? null}
-            smsStatusError={
-              smsStatusQueryError instanceof Error ? smsStatusQueryError.message : null
-            }
-            phoneLoginInitialConfig={phoneLoginConfigData ?? undefined}
-            phoneLoginLoading={isPhoneLoginLoading}
-            phoneLoginError={
-              phoneLoginQueryError instanceof Error ? phoneLoginQueryError.message : null
-            }
-            onSavePhoneLogin={savePhoneLoginConfig}
-          />
+        {/* forceMount: Radix unmounts inactive TabsContent by default, which
+            would discard the routing editor's unsaved draft on every tab
+            switch; its query is focus-refetch-free and refreshes via
+            invalidation only. */}
+        <TabsContent value="sms" forceMount className="data-[state=inactive]:hidden">
+          <div className="space-y-6">
+            <SmsConfigFormComponent
+              initialConfig={smsConfig}
+              onSave={saveSmsConfig}
+              isLoading={isLoading}
+              disabled={!canUpdateConfig}
+              smsStatus={smsStatusData ?? null}
+              smsStatusError={
+                smsStatusQueryError instanceof Error ? smsStatusQueryError.message : null
+              }
+              phoneLoginInitialConfig={phoneLoginConfigData ?? undefined}
+              phoneLoginLoading={isPhoneLoginLoading}
+              phoneLoginError={
+                phoneLoginQueryError instanceof Error ? phoneLoginQueryError.message : null
+              }
+              onSavePhoneLogin={savePhoneLoginConfig}
+            />
+            <SmsRoutingPanel
+              realmId={realmId}
+              canManage={canUpdateConfig}
+              smsStatus={smsStatusData ?? null}
+              phoneLoginEnabled={phoneLoginConfigData?.enabled ?? false}
+            />
+          </div>
         </TabsContent>
 
         <TabsContent value="ldap">

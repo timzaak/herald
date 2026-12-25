@@ -5,11 +5,12 @@ import { oauthConsentDecision, oauthConsentProbe, recordConsent } from '@/lib/ap
 import type { LegalAgreementSummary } from '@/lib/api-generated'
 import { consentSearchSchema, type ConsentSearchParams } from '@/lib/schemas/search-params'
 import { getErrorMessage } from '@/lib/error-utils'
-import { validateOAuthParams } from '@/lib/auth-utils'
+import { resolveReauthTicketError, validateOAuthParams } from '@/lib/auth-utils'
 import { useIsAuthenticated, useRealmId } from '@/stores/auth-store'
 import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
 import { AuthorizeConfirm } from '@/components/device/authorize-confirm'
 import { ConsentAgreementsPanel } from '@/components/legal/ConsentAgreementsPanel'
+import { SsoReauthPanel } from '@/components/auth/sso-reauth-panel'
 import { publicConfigQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import {
@@ -76,6 +77,16 @@ export function OAuthConsentPage() {
   // the decision completes the flow.
   const [consentAgreements, setConsentAgreements] = useState<LegalAgreementSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Cross-app SSO re-auth (US-SP-008): the auth method fails the target app's
+  // phone policy; the OAuth state is NOT consumed while pending, so a verified
+  // ticket re-submits the same decision. `reauthAttempt` remounts the panel.
+  const [reauthStep, setReauthStep] = useState(false)
+  const [reauthAttempt, setReauthAttempt] = useState(0)
+  const [reauthError, setReauthError] = useState<string | null>(null)
+  // The verified ticket, kept across the legal-consent detour: on
+  // consent_required the backend only stashes it (not consumed), so the
+  // post-consent resubmit must carry it again — else a second factor prompt.
+  const [verifiedReauthToken, setVerifiedReauthToken] = useState<string | null>(null)
 
   // Anonymous or cross-realm visitors: forward to the login page with every
   // continuation param preserved — the login form's post-login redirect
@@ -122,7 +133,7 @@ export function OAuthConsentPage() {
   })
 
   const decisionMutation = useMutation({
-    mutationFn: async (approved: boolean) => {
+    mutationFn: async (input: { approved: boolean; reauthToken?: string }) => {
       if (!oauthParams) throw new Error('missing OAuth params')
       const response = await oauthConsentDecision({
         path: { realmId },
@@ -130,7 +141,8 @@ export function OAuthConsentPage() {
           oauth_client_id: oauthParams.oauthClientId,
           redirect_uri: oauthParams.redirectUri,
           state: oauthParams.state,
-          approved,
+          approved: input.approved,
+          ...(input.reauthToken ? { reauth_token: input.reauthToken } : {}),
         },
       })
       if (response.error) throw response.error
@@ -138,7 +150,18 @@ export function OAuthConsentPage() {
     },
     onSuccess: (data) => {
       if (data.status === 'consent_required' && data.agreements && data.agreements.length > 0) {
+        setReauthStep(false)
         setConsentAgreements(data.agreements)
+        return
+      }
+      if (data.status === 'reauth_required') {
+        // Defensive backstop (probe race): a ticket-less approval is NOT
+        // consumed — retry in the reauth step; denials are policy-free.
+        setVerifiedReauthToken(null)
+        setConsentAgreements(null)
+        setReauthError(null)
+        setReauthStep(true)
+        setReauthAttempt((n) => n + 1)
         return
       }
       setConsentAgreements(null)
@@ -149,6 +172,14 @@ export function OAuthConsentPage() {
       }
     },
     onError: (err: unknown) => {
+      // Ticket-class rejection (expired/consumed ticket): the OAuth state is
+      // intact — stay in the reauth step with the expiry copy and a fresh panel.
+      const ticketError = reauthStep ? resolveReauthTicketError(err) : null
+      if (ticketError) {
+        setReauthError(ticketError)
+        setReauthAttempt((n) => n + 1)
+        return
+      }
       setError(getErrorMessage(err))
     },
   })
@@ -167,21 +198,31 @@ export function OAuthConsentPage() {
     },
     onSuccess: () => {
       setConsentAgreements(null)
-      decisionMutation.mutate(true)
+      decisionMutation.mutate({
+        approved: true,
+        ...(verifiedReauthToken ? { reauthToken: verifiedReauthToken } : {}),
+      })
     },
     onError: (err: unknown) => {
       setError(getErrorMessage(err))
     },
   })
 
-  // Remembered grant (or first-party client): the probe says no consent is
-  // needed, so complete the flow without any interaction. The ref guards
-  // against a double submission (React StrictMode re-runs effects).
+  // Auto-approve a remembered grant — UNLESS `reauthRequired`: silent approval
+  // is forbidden until a non-phone factor re-verifies (US-SP-008). The ref
+  // guards the double submission under React StrictMode re-runs.
   const autoApprovedRef = useRef(false)
   useEffect(() => {
-    if (probeQuery.data && !probeQuery.data.consent_required && !autoApprovedRef.current) {
+    const probe = probeQuery.data
+    if (!probe || autoApprovedRef.current) return
+    if (!probe.consent_required && probe.reauthRequired) {
       autoApprovedRef.current = true
-      decisionMutation.mutate(true)
+      setReauthStep(true)
+      return
+    }
+    if (!probe.consent_required) {
+      autoApprovedRef.current = true
+      decisionMutation.mutate({ approved: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [probeQuery.data])
@@ -246,22 +287,75 @@ export function OAuthConsentPage() {
             />
           )}
 
-          {!invalidLink && flowAuthenticated && probeQuery.data && !consentAgreements && (
-            <AuthorizeConfirm
-              clientAppName={probeQuery.data.client_app_name}
-              clientAppIconUrl={probeQuery.data.client_app_icon_url}
-              // Optional increments: an older backend (or un-regenerated
-              // SDK) leaves these undefined and the card degrades to the
-              // legacy rendering.
-              clientKind={probeQuery.data.clientKind}
-              clientIdentifier={oauthParams.oauthClientId}
-              resourceUri={probeQuery.data.resourceUri}
-              requestedScopes={probeQuery.data.requestedScopes}
-              grantedScopes={probeQuery.data.grantedScopes}
-              onConfirm={(approved) => decisionMutation.mutate(approved)}
-              isLoading={decisionMutation.isPending}
-            />
-          )}
+          {!invalidLink &&
+            flowAuthenticated &&
+            reauthStep &&
+            !consentAgreements &&
+            probeQuery.data && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="font-semibold" data-testid="sso-reauth-title">
+                    {m['reauth.sso_title']()}
+                  </h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {m['reauth.sso_description']()}
+                  </p>
+                </div>
+                <SsoReauthPanel
+                  key={reauthAttempt}
+                  externalError={reauthError}
+                  onVerified={(reauthToken) => {
+                    setReauthError(null)
+                    setVerifiedReauthToken(reauthToken)
+                    decisionMutation.mutate({ approved: true, reauthToken })
+                  }}
+                  // Cancel backs out to the consent card when present; otherwise
+                  // deny directly (denials are policy-free).
+                  onCancel={() => {
+                    setReauthError(null)
+                    if (probeQuery.data?.consent_required) {
+                      setReauthStep(false)
+                    } else {
+                      decisionMutation.mutate({ approved: false })
+                    }
+                  }}
+                  isPending={decisionMutation.isPending}
+                />
+              </div>
+            )}
+
+          {!invalidLink &&
+            flowAuthenticated &&
+            probeQuery.data &&
+            !consentAgreements &&
+            !reauthStep && (
+              <AuthorizeConfirm
+                clientAppName={probeQuery.data.client_app_name}
+                clientAppIconUrl={probeQuery.data.client_app_icon_url}
+                // Optional increments: an older backend (or un-regenerated
+                // SDK) leaves these undefined and the card degrades to the
+                // legacy rendering.
+                clientKind={probeQuery.data.clientKind}
+                clientIdentifier={oauthParams.oauthClientId}
+                resourceUri={probeQuery.data.resourceUri}
+                requestedScopes={probeQuery.data.requestedScopes}
+                grantedScopes={probeQuery.data.grantedScopes}
+                onConfirm={(approved) => {
+                  // Approving a policy-failing session must not fire
+                  // ticket-less: enter the reauth step first. Drop any stale
+                  // retained token — the fresh challenge defines the next one.
+                  if (approved && probeQuery.data?.reauthRequired) {
+                    setReauthError(null)
+                    setVerifiedReauthToken(null)
+                    setReauthStep(true)
+                    setReauthAttempt((n) => n + 1)
+                    return
+                  }
+                  decisionMutation.mutate({ approved })
+                }}
+                isLoading={decisionMutation.isPending}
+              />
+            )}
         </div>
       </div>
     </AuthPageWrapper>

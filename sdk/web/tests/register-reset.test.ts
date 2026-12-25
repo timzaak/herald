@@ -129,6 +129,55 @@ describe('method-level locale → Accept-Language (US-EE-001 / DEC-email-enhance
   })
 })
 
+describe('sms-otp send locale → Accept-Language (US-SP-006 / DEC-support-phone-001)', () => {
+  function smsSendCapturing(seen: { header: string | null }) {
+    return http.post(urls.smsOtpSend, ({ request }) => {
+      seen.header = request.headers.get('accept-language')
+      return HttpResponse.json({ message: 'code sent', expiresInSeconds: 300, maskedPhone: '138****8000' })
+    })
+  }
+
+  it('per_call_locale_rides_sms_send', async () => {
+    // WHY: the SMS template language follows the caller's language for THAT call.
+    const seen = { header: null as string | null }
+    server.use(smsSendCapturing(seen))
+    const { client } = makeClient()
+    await client.loginWithSmsOtp.send({ phone: '+8613800138000', locale: 'zh-CN' })
+    expect(seen.header).toBe('zh-CN')
+  })
+
+  it('omitted_locale_sends_no_header', async () => {
+    const seen = { header: null as string | null }
+    server.use(smsSendCapturing(seen))
+    const { client } = makeClient()
+    await client.loginWithSmsOtp.send({ phone: '+8613800138000' })
+    expect(seen.header).toBeNull()
+  })
+
+  it('per_call_locale_wins_over_client_level_setting', async () => {
+    const seen = { header: null as string | null }
+    server.use(smsSendCapturing(seen))
+    const dynamic = makeClient({ locale: () => 'fr' })
+    await dynamic.client.loginWithSmsOtp.send({ phone: '+8613800138000', locale: 'de' })
+    expect(seen.header).toBe('de')
+    const clientLevel = makeClient({ locale: 'fr' })
+    await clientLevel.client.loginWithSmsOtp.send({ phone: '+8613800138000' })
+    expect(seen.header).toBe('fr')
+  })
+
+  it('unusable_locale_degrades_to_header_free_request_without_throwing', async () => {
+    const seen = { header: null as string | null }
+    server.use(smsSendCapturing(seen))
+    const { client } = makeClient()
+    const result = await client.loginWithSmsOtp.send({
+      phone: '+8613800138000',
+      locale: '简体中文',
+    })
+    expect(seen.header).toBeNull()
+    expect(result.kind).toBe('sent')
+  })
+})
+
 describe('setPreferredLocale (US-I18N-004)', () => {
   it('sends_the_put_with_body_and_bearer', async () => {
     // WHY: a UI-language switch in the host app must reach account.locale —

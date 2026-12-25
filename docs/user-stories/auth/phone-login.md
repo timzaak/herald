@@ -118,7 +118,7 @@ And 不发送新的验证码
 Given 用户输入的手机号在当前 Realm 不匹配任何账号
 When 用户发起短信验证码登录
 Then 系统不创建任何账户，也不发送验证码
-And 用户得到该手机号未注册的提示，或被引导到注册入口/其他登录方式
+And 发送反馈与已注册号码完全一致，不暴露该手机号是否注册（防枚举）
 ```
 
 **场景 5：账号被禁用**
@@ -304,6 +304,7 @@ Then 系统提示权限不足并拒绝访问
 ## 相关文档
 
 - PRD：[docs/prd/auth/phone-login.md](/docs/prd/auth/phone-login.md)
+- 未注册统一反馈与验证码场景绑定语义：[docs/user-stories/auth/support-phone.md](/docs/user-stories/auth/support-phone.md)（US-SP-003 取代本故事场景 4 的旧提示语义）
 - 既有可引用用户故事：
   - [docs/user-stories/core/regular-user.md](/docs/user-stories/core/regular-user.md)（US-RU-001 注册、US-RU-002 登录、US-RU-016 修改邮箱）
   - [docs/user-stories/auth/email-otp-login.md](/docs/user-stories/auth/email-otp-login.md)（邮箱验证码登录对应故事）

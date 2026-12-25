@@ -67,9 +67,16 @@ test.describe('[Realm Admin] SMS channel and phone-login configuration', () => {
     await test.step('Test SMS: display persistent delivery feedback (synthetic delivery only)', async () => {
       await page.route('**/api/configs/sms/test', async route => {
         expect(route.request().postDataJSON().phone).toBe('13800138000')
+        // Response shape per the routing contract (backend.md §4.7.4): the
+        // legacy single-channel mode reports no channelId but still names
+        // provider/locale/template so the dispatch meta renders identically.
         await route.fulfill({
           status: 200, contentType: 'application/json',
-          body: JSON.stringify({ message: 'ok', maskedPhone: '138****8000' }),
+          body: JSON.stringify({
+            message: 'ok', maskedPhone: '138****8000',
+            channelId: null, provider: 'aliyun',
+            resolvedLocale: 'zh-CN', templateId: 'SMS_demo_config_template',
+          }),
         })
       })
       await settings.sendTestSms('13800138000')
