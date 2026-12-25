@@ -1,4 +1,4 @@
-import { Page, Locator, expect } from '@playwright/test'
+import { Page, Locator, expect, type Response } from '@playwright/test'
 import { SELECTORS } from '../selectors'
 import { BasePage } from './base-page'
 import type { UnifiedLogger } from 'playwright-unified-logger'
@@ -1539,5 +1539,197 @@ export class SettingsPage extends BasePage {
     await expect(this.page.getByTestId('delete-confirmation-dialog')).toBeVisible()
     await this.page.getByTestId('confirm-delete-button').click()
     await this.expectExternalMcpRowAbsent(resourceUri)
+  }
+
+  // US-ET-001..004 — tenant email-template management
+
+  readonly emailTemplatesPanel: Locator = this.page.getByTestId('email-templates-panel')
+  readonly emailTemplateEditorDialog: Locator = this.page.getByTestId('email-template-editor-dialog')
+  readonly emailTemplateEditorLocaleSelect: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-locale-select'
+  )
+  readonly emailTemplateEditorSubjectInput: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-subject-input'
+  )
+  readonly emailTemplateEditorTextInput: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-text-input'
+  )
+  readonly emailTemplateEditorHtmlInput: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-html-input'
+  )
+  readonly emailTemplateEditorSaveButton: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-save-button'
+  )
+  readonly emailTemplateEditorPreviewButton: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-preview-button'
+  )
+  readonly emailTemplateEditorPreviewSubject: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-preview-subject'
+  )
+  readonly emailTemplateEditorPreviewText: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-preview-text'
+  )
+  readonly emailTemplateEditorPreviewHtml: Locator = this.page.getByTestId(
+    'email-template-editor-dialog-preview-html'
+  )
+  readonly emailTemplateDeleteDialog: Locator = this.page.getByTestId('email-template-delete-dialog')
+  readonly emailTemplateDeleteConfirmButton: Locator = this.page.getByTestId(
+    'email-template-delete-dialog-confirm-button'
+  )
+  readonly emailTemplateDeleteDialogFallbackSource: Locator = this.page.getByTestId(
+    'email-template-delete-dialog-fallback-source'
+  )
+  readonly emailTemplateDeleteDialogFallbackSubject: Locator = this.page.getByTestId(
+    'email-template-delete-dialog-fallback-subject'
+  )
+
+  emailTemplateCard(kind: string): Locator {
+    return this.page.getByTestId(`email-template-card-${kind}`)
+  }
+
+  emailTemplateSlot(templateType: string): Locator {
+    return this.page.getByTestId(`email-template-slot-${templateType}`)
+  }
+
+  emailTemplateSlotDeleteButton(templateType: string): Locator {
+    return this.page.getByTestId(`email-template-slot-${templateType}-delete-button`)
+  }
+
+  emailTemplateEditorFieldError(field: string): Locator {
+    return this.page.getByTestId(`email-template-editor-dialog-field-error-${field}`)
+  }
+
+  // Badge texts mirror frontend/messages/en.json settings.email_templates.source_*
+  // (the demo console locale is en — the same coupling as the 'Save' assertions).
+  private async readSourceBadge(badge: Locator): Promise<'tenant' | 'global' | 'builtin'> {
+    const text = (await badge.textContent())?.trim() ?? ''
+    if (text.includes('Custom')) return 'tenant'
+    if (text.includes('Global')) return 'global'
+    if (text.includes('Built-in')) return 'builtin'
+    throw new Error(`Unrecognized email-template source badge text: "${text}"`)
+  }
+
+  // The first type card doubles as the data-loaded readiness signal.
+  async openEmailTemplates(): Promise<void> {
+    await this.switchToEmailTab()
+    await expect(this.emailTemplatesPanel).toBeVisible({ timeout: 10000 })
+    await expect(this.emailTemplateCard('verify_email')).toBeVisible({ timeout: 10000 })
+  }
+
+  async expectSlotVisible(templateType: string): Promise<void> {
+    await expect(this.emailTemplateSlot(templateType)).toBeVisible({ timeout: 10000 })
+  }
+
+  async expectSlotAbsent(templateType: string): Promise<void> {
+    await expect(this.emailTemplateSlot(templateType)).toHaveCount(0, { timeout: 10000 })
+  }
+
+  async getSlotSource(templateType: string): Promise<'tenant' | 'global' | 'builtin'> {
+    await expect(this.emailTemplateSlot(templateType)).toBeVisible({ timeout: 10000 })
+    return await this.readSourceBadge(
+      this.emailTemplateSlot(templateType).getByTestId(`email-template-slot-${templateType}-source`)
+    )
+  }
+
+  async openSlotEditor(templateType: string): Promise<void> {
+    await this.smartClick(
+      this.emailTemplateSlot(templateType).getByTestId(`email-template-slot-${templateType}-edit-button`)
+    )
+    await expect(this.emailTemplateEditorDialog).toBeVisible({ timeout: 5000 })
+  }
+
+  async openNewVariantEditor(kind: string, localeTag: 'en' | 'zh-CN'): Promise<void> {
+    await this.smartClick(this.page.getByTestId(`email-template-card-${kind}-add-variant-button`))
+    await expect(this.emailTemplateEditorDialog).toBeVisible({ timeout: 5000 })
+    await this.selectRadixOption(this.emailTemplateEditorLocaleSelect, localeTag)
+  }
+
+  async fillTemplateDraft(draft: { subject?: string; text?: string; html?: string }): Promise<void> {
+    if (draft.subject !== undefined) {
+      await this.fillField(this.emailTemplateEditorSubjectInput, draft.subject)
+    }
+    if (draft.text !== undefined) {
+      await this.fillField(this.emailTemplateEditorTextInput, draft.text)
+    }
+    if (draft.html !== undefined) {
+      await this.fillField(this.emailTemplateEditorHtmlInput, draft.html)
+    }
+  }
+
+  async getTemplateDraft(): Promise<{ subject: string; text: string; html: string }> {
+    const [subject, text, html] = await Promise.all([
+      this.emailTemplateEditorSubjectInput.inputValue(),
+      this.emailTemplateEditorTextInput.inputValue(),
+      this.emailTemplateEditorHtmlInput.inputValue(),
+    ])
+    return { subject, text, html }
+  }
+
+  async closeTemplateEditor(): Promise<void> {
+    await this.page.keyboard.press('Escape')
+    await expect(this.emailTemplateEditorDialog).toBeHidden({ timeout: 5000 })
+  }
+
+  // `:` in the slot path travels percent-encoded (`kind%3Alocale`) — one path segment.
+  async saveTemplate(): Promise<void> {
+    const saved = this.waitForTemplatePut()
+    await this.smartClick(this.emailTemplateEditorSaveButton)
+    const response = await saved
+    expect(response.ok(), `email-template save must succeed (${response.status()})`).toBeTruthy()
+    await expect(this.emailTemplateEditorDialog).toBeHidden({ timeout: 15000 })
+  }
+
+  async attemptSaveExpectingError(): Promise<void> {
+    const answered = this.waitForTemplatePut()
+    await this.smartClick(this.emailTemplateEditorSaveButton)
+    const response = await answered
+    expect(response.status(), 'invalid draft must be rejected with 400').toBe(400)
+    await expect(this.emailTemplateEditorDialog).toBeVisible({ timeout: 5000 })
+  }
+
+  private waitForTemplatePut(): Promise<Response> {
+    return this.page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        /^\/api\/configs\/email\/templates\/[^/]+$/.test(new URL(response.url()).pathname),
+      { timeout: 15000 }
+    )
+  }
+
+  // Two-phase delete (US-ET-003): confirm copy states the fallback consequence first.
+  async deleteSlot(templateType: string): Promise<void> {
+    await this.smartClick(this.emailTemplateSlotDeleteButton(templateType))
+    await expect(this.emailTemplateDeleteDialog).toBeVisible({ timeout: 5000 })
+    // en.json delete_dialog_*_description both state the fallback order ("fall back")
+    await expect(this.emailTemplateDeleteDialog).toContainText('fall back')
+    await this.smartClick(this.emailTemplateDeleteConfirmButton)
+    await expect(this.emailTemplateDeleteDialogFallbackSource).toBeVisible({ timeout: 15000 })
+  }
+
+  async getDeleteFallbackSource(): Promise<'tenant' | 'global' | 'builtin'> {
+    return await this.readSourceBadge(this.emailTemplateDeleteDialogFallbackSource)
+  }
+
+  async closeDeleteDialog(): Promise<void> {
+    await this.page.keyboard.press('Escape')
+    await expect(this.emailTemplateDeleteDialog).toBeHidden({ timeout: 5000 })
+  }
+
+  // Returns the actual POST /preview response so callers assert status themselves
+  async openPreview(): Promise<Response> {
+    const answered = this.page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/configs/email/templates/preview',
+      { timeout: 15000 }
+    )
+    await this.smartClick(this.emailTemplateEditorPreviewButton)
+    return await answered
+  }
+
+  // iframe is sandbox="" (opaque origin): the server-rendered HTML is read from the
+  // srcDoc attribute instead of frame content
+  async getPreviewHtmlSource(): Promise<string> {
+    return (await this.emailTemplateEditorPreviewHtml.getAttribute('srcdoc')) ?? ''
   }
 }

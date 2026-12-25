@@ -1,61 +1,38 @@
 ---
-title: "Why Vibe Coders Pick Herald Over Piecing Together Five Services"
-description: Building an AI app is fun. Wiring up login, subscriptions, credits, refunds, and hosting is where most projects stall. Here is why Herald puts them in one place you own.
+title: "Why does Herald handle refunds if it’s an auth server?"
+description: "A customer buys 100 image credits, spends 70 and asks for a refund. What happens to the 10 credits you gave them for free?"
 date: "2026-12-25"
 author: timzaak
 ---
 
-If you build AI apps with coding assistants, the fun part moves fast. You describe the idea, refine the UI, hook up a model, and by Sunday night you have something real you can show friends.
+Say you’re building an image generator. You sell a $20 pack of 100 credits. A customer uses 70 of them, runs into a bug, and writes in. You give them 10 extra credits while you work on a fix.
 
-Then you decide to charge $9 a month for it.
+The fix takes too long. They ask for their money back. You agree.
 
-Suddenly you aren't building your product anymore. You're signing up for a login service, setting up a payment provider, figuring out how to store who has how many credits left, wondering what happens when someone asks for a refund, and begging your AI assistant to glue three dashboards together. None of that is what your users came for, yet one mistake means people either get locked out after paying or burn through your API bill for free.
+How many credits should they have left?
 
-That is the whole reason Herald exists. Instead of stitching together separate tools for accounts, payments, and credits — or spending months building them yourself — you start with one open-source piece that already handles them together.
+I’d expect to see 10. If I opened the admin console and saw zero, I’d be annoyed. I’d just promised this person ten more tries.
 
-## It actually gets along with AI tools
+## What you lose with a single balance
 
-When you're vibe coding, the difference between a smooth afternoon and a stuck weekend is whether your AI assistant understands the tool you picked.
+Ask a coding assistant to add credits to your app and you might end up with a column called `users.credits`. It’ll do fine for a while. At refund time it tells you the customer has 40 credits. Subtract 100 and clamp the result to zero, and you’ve just taken back the apology, too.
 
-A lot of platforms hide everything behind sprawling dashboards and docs written only for humans who already know the jargon. When you ask an assistant to integrate them, it guesses field names, invents settings that don't exist, and sends you in circles.
+You could look up the original purchase. That gives you the 100 again. The number you actually need is 30, the unspent part of that particular purchase.
 
-Herald is set up so AI tools can read it cleanly from the start:
+Herald keeps track of which grant each credit came from. When Herald processes the full refund, it takes back the 30 still attached to that payment. The manual grant has its own entry in the ledger.
 
-- Its docs have plain, structured versions made for AI tools, and its API description stays in sync with the real app — so your assistant copies facts instead of guessing.
-- It also includes a built-in read-only connection for AI agents. Once you connect it, you can ask plain questions like "how many credits does this user have left?" or "what happened in my workspace today?" without digging through admin pages or worrying that an agent will accidentally break something or touch someone else's data.
+Try a $10 refund instead. Half the pack would be 50 credits. There are only 30 left in the pack, so Herald takes those 30. In this example the customer ends up with the same balance either way.
 
-## You don't have to be an ops engineer to start
+## Where auth comes in
 
-Self-hosted tools often have a reputation for needing a whole team just to boot them up. Herald keeps the starting line deliberately small.
+Now suppose the same $20 purchase also gives the buyer permanent access to high-resolution exports. In Herald you’d give the buyer a role, say `hd_export`, as part of that one-time purchase.
 
-You can try it in your browser first on the [live demo](https://auth.fornetcode.com) — create your own workspace, click around the console, and see how users and plans fit together before installing anything.
+Here the two refunds give different answers. The customer who got $10 back can still export in high resolution. If you refund the other $10 next week, Herald revokes the role granted by the purchase.
 
-When you do run it for real, you aren't babysitting half a dozen moving parts. You start with one app and one database, and it handles both the backend and the admin screens for you. You can add extra pieces later if traffic ever demands it, not on day one.
+What if you’d already given this customer the same role by hand as a beta tester? They can still export. You’d have to end their beta access separately.
 
-## Billing and credits speak the same language
+That’s why we keep the payment reference around on both sides. Otherwise, a refund handler has to reconstruct why someone had permission to do something, possibly months after you granted it.
 
-This is where DIY setups quietly fall apart. A login tool knows who signed in. A payment tool knows who paid. Neither one knows how many AI generations a user should get this week, or how to take them back if a subscription is canceled or refunded.
+There’s a catch with WeChat Pay. Herald doesn’t get a refund event from that channel. If you issue a refund in the merchant dashboard, you’ll need to handle the access change yourself. The [paywall guide](/docs/points/paywall) covers that case.
 
-In Herald, payments, access, and credits are connected out of the box:
-
-- Sell a monthly subscription, a one-time credit pack, or offer free starter credits — they all flow into the same user balance.
-- When someone buys a plan, they get the right access and credits automatically. When they cancel or get a refund, the access and paid credits wind back without wiping out anything you gave them by hand.
-- You can even support different payment options (like cards, regional wallets, and mobile app store purchases) without rewriting how your app checks whether a user is allowed to use a feature.
-
-Your app only needs to ask two simple questions: "Can this person use this feature?" and "Do they have enough credits left?"
-
-## Self-hosted means no surprise bills and no lock-in
-
-Managed services feel easy until your app gets a burst of curious free users and the monthly bill jumps before your revenue does. Or until you need to change one small rule and realize the platform won't let you.
-
-Because Herald is open source and self-hosted:
-
-- **Your costs stay predictable.** It runs comfortably on a modest, low-cost server, so a spike in free signups doesn't turn into a scary invoice.
-- **Your data stays yours.** Your user list, payment records, and credit history live in your own database, not inside a vendor you have to migrate away from later.
-- **You can actually change things.** Since the code is open source under Apache-2.0, if you ever need a custom tweak, your AI assistant can inspect how it really works and help you adjust it.
-
-## It works for internal tools, too
-
-Not every vibe-coded project charges money. Once a team starts spinning up multiple internal apps with AI tools, every new app still needs user accounts and permissions. Teams are already using Herald as the single place to manage users and access across those internal tools, so each new app doesn't have to rebuild login from scratch.
-
-When you want to poke around, start with the [live demo](https://auth.fornetcode.com) or skim [Getting Started](/docs/getting-started).
+If you’re trying Herald in a small app, I’d start with the [credit ledger](/docs/points/consumption). Try refunding a pack on a test account that also has a manual grant. Look at which entries changed. A balance of 10 by itself still won’t tell you whether you got it right.
