@@ -1,13 +1,13 @@
 ---
 title: Phone-number (SMS code) login
-description: "Herald's phone login lets a user sign in with a one-time SMS code, or type their phone number into the password box. Phone numbers are bound and verified by the user after registration; email stays the mandatory account identity. A Realm Admin configures an SMS channel (Aliyun or Twilio) and turns the single switch on under Settings; the switch refuses to turn on until the channel is configured. Sends are Turnstile-gated and rate-limited per IP and per phone, tighter than email because every SMS costs money."
+description: "Herald's phone login lets a user sign in with a one-time SMS code, or type their phone number into the password box. Phone numbers are bound and verified by the user after registration; email stays the mandatory account identity. A Realm Admin configures an SMS channel (Aliyun or Twilio) and turns the single switch on under Settings; the switch refuses to turn on until the channel is configured. Sends are Turnstile-gated and rate-limited per IP and per phone, tighter than email because every SMS costs money. A realm can route SMS by destination region across Aliyun and Twilio channels with per-language templates, and each Client App can narrow phone login further — bind-only or off."
 ---
 
 Herald's phone login gives a realm two entrances for a phone number: a one-time SMS code that replaces the password step, and the password box itself, which accepts a bound phone number as the identifier. Phone numbers are bound and verified by the user after registration; email stays the mandatory account identity. A Realm Admin configures an SMS channel (Aliyun or Twilio) and turns the single *Phone login* switch on under *Settings*. The switch refuses to turn on until the channel is configured.
 
 This is a first-factor login method, not a second factor. TOTP and Passkey remain the second-factor options. SMS-code login reuses the password-login completion chain, so an account with TOTP or Passkey enabled still goes through its second factor, and stale legal consent still gates the token.
 
-It exists for realms whose users live on their phones, mainly in China: a phone number is what those users remember, and SMS reaches them where email does not.
+It exists for realms whose users live on their phones, mainly in China: a phone number is what those users remember, and SMS reaches them where email does not. Realms serving several markets at once can route mainland numbers over Aliyun and international ones over Twilio, each recipient getting the message in their own language.
 
 ## Who this is for
 
@@ -24,9 +24,9 @@ The SMS-code flow is two unauthenticated steps:
 1. **Send.** The user enters their phone number, in any writing form (bare 11 digits, `+86`/`0086` prefix, separators). The frontend posts `{ clientId, phone, turnstileToken }` to `/api/auth/{realmId}/login/sms-otp/send`. If the number matches a bound phone, Herald texts a 6-digit code. The response carries `expiresInSeconds` for the countdown.
 2. **Verify.** The user types the code. The frontend posts `{ clientId, phone, code, turnstileToken }` to `/api/auth/{realmId}/login/sms-otp/verify`. On success the response is a `BrowserTokenResponse` (the same shape password login returns), and the frontend stores the tokens the same way.
 
-The public endpoint `GET /api/auth/{realmId}/phone-login/status` returns `{ enabled }` so a frontend can hide or show the SMS entry without admin permissions. It fails closed: a missing or malformed switch reads as disabled.
+The public endpoint `GET /api/auth/{realmId}/phone-login/status` returns the entrance availability — `enabled` plus the per-entrance flags (`smsOtpEnabled`, `phonePasswordEnabled`, `bindAllowed`) — so a frontend can hide or show the SMS entry without admin permissions. It fails closed: a missing or malformed switch reads as disabled. Pass the login's `clientId` and the flags reflect that app's phone policy: an app with SMS login narrowed off reports the entrance closed even when the realm switch is on.
 
-A number that matches no account gets a 409 `phone_not_registered` — no account is created and no SMS is sent; phone login has no auto-register branch. A registered-but-disabled account gets a byte-identical 200 with no code stored or sent, so send responses cannot be used to enumerate numbers.
+A number that matches no account gets the same 200 a bound number gets: no account is created, no code is stored or sent — phone login has no auto-register branch. The response carries `maskedPhone` (a masked echo of the number typed), `expiresInSeconds`, and a message, identical in shape whether or not the number is bound. Verify answers any code for such a number with the same generic 400 a wrong code gets, so neither stage reveals whether a number is registered. Registered-but-disabled accounts get the same uniform 200 with nothing stored or sent.
 
 ```mermaid
 flowchart LR
@@ -53,13 +53,32 @@ flowchart LR
     VERIFY -->|on success| TOK
 ```
 
-The `clientId` in both calls is the Client App the login belongs to. It determines the Turnstile site key, the rate-limit bucket, and which browser token family is issued.
+The `clientId` in both calls is the Client App the login belongs to. It determines the Turnstile site key, the rate-limit bucket, which browser token family is issued, and which app's phone policy governs the request: an app that disables phone login gets a 403 `phone_login_disabled_for_client` on send and verify — an explicit rejection, not a fake success. The stored code is scoped to that app and to the purpose it was issued for, so a code requested at app A's login cannot be verified anywhere else.
 
-The browser SDK `herald-auth-web` wraps both steps: `loginWithSmsOtp.send({ phone, turnstileToken })` and `loginWithSmsOtp.verify({ phone, code, turnstileToken })`. The 409 `phone_not_registered` outcome resolves as `{ kind: 'conflict' }` instead of throwing, so a Custom User UI can guide the user to register.
+The browser SDK `herald-auth-web` wraps both steps: `loginWithSmsOtp.send({ phone, turnstileToken })` and `loginWithSmsOtp.verify({ phone, code, turnstileToken })`. Send resolves a single `SmsOtpSent` shape — `{ message, expiresInSeconds, maskedPhone }` — whether or not the number is bound, so a Custom User UI cannot tell registered from unregistered and should not branch on it; `send` also accepts a `locale` to pin the message language. A disabled-app rejection surfaces as `{ kind: 'forbidden' }` with code `phone_login_disabled_for_client`.
 
 ### Phone as a password-login identifier
 
-With the switch on, the existing password endpoint also accepts a phone number: the user types it into the `username` field of `POST /api/auth/{realmId}/login`, and the server looks identifiers up in the order email → phone → username. The number is normalized to E.164 first, and the raw `username` value stays in the lookup as a fallback, so a purely numeric username that is not a valid phone number still matches exactly. No request field changed, so existing clients and SDKs get the capability without any change. The LDAP entrance is a separate endpoint and is untouched.
+With the switch on, the existing password endpoint also accepts a phone number: the user types it into the `username` field of `POST /api/auth/{realmId}/login`, and the server looks identifiers up in the order email → phone → username. The number is normalized to E.164 first, and the raw `username` value stays in the lookup as a fallback, so a purely numeric username that is not a valid phone number still matches exactly. No request field changed, so existing clients and SDKs get the capability without any change. The LDAP entrance is a separate endpoint and is untouched. An app whose policy narrows the phone identifier off stops resolving phone numbers for that app's password logins; the plain email/username path is unaffected.
+
+## Where an SMS goes: region routing and language
+
+A realm runs one SMS channel or several. With several, routes map a group of destination regions to a channel — say Aliyun for mainland China and Twilio for the markets you serve abroad. The rules:
+
+- Routes may not overlap; the console rejects an overlapping region group as you type it.
+- A region listed in some route is whitelisted. A region in no route is closed: a send aimed at it is rejected with a clear error, as are sends to an unparseable region or a route whose channel is unavailable. Herald never silently reroutes to another channel.
+- Countries sharing a dialing prefix are told apart by the parsed number: `+1` splits into US, CA, and the rest, so a Canadian number does not ride the US route by accident.
+- A realm with a single channel and no routes keeps exactly the behavior it had before routing existed.
+
+Inside a channel, each language maps to a template identifier registered with the provider. The template is picked in order: the recipient account's preferred locale, the login page's current language, the app's default language, the channel's default template. A missing translation falls back down this chain — the send still goes out on the same provider. Admin-triggered sends (rebind, test SMS) choose by the recipient's preference, never the admin's UI language; the test-SMS form takes an explicit language. Login, self-service binding, admin rebind, and test SMS all use these same rules.
+
+## Per-app phone policy and phone data
+
+Every Client App starts by inheriting the realm switch. An admin can narrow an app, never widen it: turn phone login off entirely, keep binding while disabling SMS-code login, or disable the phone-as-password-identifier entrance. The policy governs what that app's requests see — the login entry, password-identifier resolution, SMS send and verify, binding, session issuance, and cross-app session reuse, device-code approvals included. An existing session that falls short of a stricter app's policy is not silently accepted: the user re-authenticates with a factor that app allows (password, TOTP), through the same reauth flow as other high-risk actions.
+
+An app with phone login disabled gets explicit rejections — 403 `phone_login_disabled_for_client` on send and verify — and zero disclosure: no phone number in its user-info surfaces, not even the masked form or the binding status.
+
+Reading the number is a separate authorization from logging in with it. By default an app sees no number in its tokens, userinfo, or SDK responses. Grant the app phone-read authorization and send the OIDC `phone` scope, and the `id_token` and `userinfo` carry `phone_number` (E.164) and `phone_number_verified` — the standard claims, and the only surface; the general profile endpoint never returns the raw number. Turning an app's phone capability off does not delete the realm-wide binding, which stays intact for the account center and other apps. See [OpenID Connect](/docs/integration/oidc).
 
 ## Binding, changing, and unbinding
 
@@ -69,9 +88,11 @@ Registration never collects a phone number. A signed-in user binds one under *Se
 2. **Code.** The user enters the new number, the frontend requests a code (`POST /api/user/phone/bind/send`, which consumes the ticket), and confirms it (`POST /api/user/phone/bind/confirm`). Possession of the code is the proof — confirm consumes no reauth ticket.
 3. **Done.** A bound phone equals a verified phone; there is no separate "verified" flag. Changing to a new number keeps the old binding until the new number's code verifies, in one write.
 
+Every code is scoped at issuance: to the realm, the app, the account, the number, the purpose, and the binding's version. Rebinding or unbinding bumps that version and invalidates every outstanding code for the old number at once — a leaked SMS stops working the moment the binding changes. A code asked for at a login cannot confirm a binding, and vice versa; admin rebind and test SMS follow the same rule.
+
 Unbinding (`POST /api/user/phone/unbind`, reauth required) leaves email/username + password login working. Another account in the same realm cannot bind the same number — uniqueness is enforced on the normalized E.164 form, so different writing forms of one number conflict too. Phones are always shown masked (`138****8000`), derived server-side; the frontend never sees the raw number.
 
-Realm Admins get after-the-fact tools in user management: masked display in list and detail, search by the full number, unbind (confirm dialog + audit), and rebind. An admin rebind sends a code to the new number and only takes effect once that code verifies, preserving "bound = possession verified" even against a careless or malicious admin. All of it is audited with masked values only, and none of it is limited by the realm switch — it is account-data maintenance.
+Realm Admins get after-the-fact tools in user management: masked display in list and detail, search by the full number, unbind (confirm dialog + audit), and rebind. An admin rebind sends a code to the new number and only takes effect once that code verifies, preserving "bound = possession verified" even against a careless or malicious admin. All of it is audited with masked values only, and none of it is limited by the realm switch — it is account-data maintenance. Disposal also checks permission levels: an unbind or rebind by an operator ranked below the target account is rejected and audited, so a low-privilege admin cannot take over a high-privilege account's phone identifier. When a change lands, the account is notified through its existing trusted channel (email) on a best-effort basis — if the realm has no mail channel configured, the change still stands.
 
 Account deletion anonymizes the phone column along with email, after which the number reads as unregistered at every login entrance.
 
@@ -79,7 +100,7 @@ Account deletion anonymizes the phone column along with email, after which the n
 
 Two things live under *Settings*: the SMS channel and the switch. Permissions match the rest of Settings: reading needs `settings.view`, saving needs `settings.manage`.
 
-The **SMS channel** is per realm: provider (Aliyun for domestic China, Twilio for international), provider credentials, sign name / template identifiers, and a default country code used to normalize numbers typed without one. Credential fields are masked on read and only accepted in plaintext while editing, like the email provider. Changes are audited. *Test SMS* sends a real login-path code to a number you choose, at 1 per minute per admin, so a channel can be verified before it is trusted. The SMS body itself — wording, sign name, template — is registered with the provider; Herald passes the code as a template variable and does not store or edit message text.
+The **SMS channel** is per realm: provider (Aliyun for domestic China, Twilio for international), provider credentials, sign name / template identifiers, and a default country code used to normalize numbers typed without one. Credential fields are masked on read and only accepted in plaintext while editing, like the email provider. Changes are audited. *Test SMS* sends a real login-path code to a number you choose, at 1 per minute per admin, so a channel can be verified before it is trusted. The SMS body itself — wording, sign name, template — is registered with the provider; Herald passes the code as a template variable and does not store or edit message text. Realms serving several markets add a routing panel in the same area: channel management (provider, default language, a language→template mapping per channel), region routes (region group → channel, overlap rejected as you type, the union of listed regions shown as the send whitelist), and a test-SMS box that follows the same routing and language rules and reports which channel, provider, and resolved language it used. Deleting the routes returns the realm to plain single-channel behavior.
 
 The **switch** is a single *Phone login* toggle covering both entrances (SMS-code login and the phone identifier in password login), plus the default country code. Enabling it requires a fully configured channel: the console shows the switch disabled with a tooltip until then, and the API rejects the enable call with a 400 `Cannot enable phone login without SMS configuration`. Disabling is always allowed. While the switch is on, the channel's config rows cannot be deleted, so an enabled realm cannot end up with a dead channel. Turning the switch off degrades smoothly: the login entrances disappear, bound users keep signing in with password / TOTP / Passkey, the binding stays visible read-only under *Security*, and nothing is lost — turning the switch back on needs no re-binding.
 
@@ -119,6 +140,7 @@ Both send and verify are Turnstile-gated when the Client App has `turnstile_enab
 ## Related docs
 
 - [Email code login](/docs/auth/email-otp) — the email twin of this flow, including its auto-register branch
+- [OpenID Connect](/docs/integration/oidc) — the `phone` scope and `phone_number` claims for apps granted phone-read
 - [Custom User UI](/docs/integration/custom-user-ui) — the self-built frontend path, including Turnstile and token storage
 - [White-label](/docs/customization/branding) — branding the hosted auth pages where the SMS entry also appears
 - [Configuration](/docs/configuration) — Realm security settings
