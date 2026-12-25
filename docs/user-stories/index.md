@@ -47,6 +47,10 @@
 | US-WE-002 | 管理员配置 welcome 邮件开关与回复邮箱 | Admin Realm | P0 | [core/welcome-email](core/welcome-email.md#故事-2管理员配置-welcome-邮件开关与回复邮箱-us-we-002) |
 | US-EE-001 | 认证邮件跟随界面语言 | Regular User | P1 | [core/email-enhance](core/email-enhance.md#故事-1认证邮件跟随界面语言-us-ee-001) |
 | US-EE-002 | 自助开通邮件跟随界面语言 | SaaS 自助注册访客 | P1 | [core/email-enhance](core/email-enhance.md#故事-2自助开通邮件跟随界面语言-us-ee-002) |
+| US-ET-001 | 查看租户邮件模板与生效来源 | Realm Admin | P0 | [core/email-template](core/email-template.md#故事-1查看租户邮件模板与生效来源-us-et-001) |
+| US-ET-002 | 自定义租户邮件模板并保存校验 | Realm Admin | P0 | [core/email-template](core/email-template.md#故事-2自定义租户邮件模板并保存校验-us-et-002) |
+| US-ET-003 | 删除自定义模板回落默认 | Realm Admin | P0 | [core/email-template](core/email-template.md#故事-3删除自定义模板回落默认-us-et-003) |
+| US-ET-004 | 预览渲染编辑中的模板 | Realm Admin | P1 | [core/email-template](core/email-template.md#故事-4预览渲染编辑中的模板-us-et-004) |
 | US-OG-001 | 访客在平台门面登录页看到自助开通强指引 | SaaS 自助注册访客 | P0 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-1访客在平台门面登录页看到自助开通强指引-us-og-001) |
 | US-OG-002 | 新 realm 管理员首登获得价值引导 | 新 realm-admin | P0 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-2新-realm-管理员首登获得价值引导-us-og-002) |
 | US-OG-003 | 既有 realm 管理员首次进入控制台获得同等引导 | Realm Admin | P1 | [core/realm-onboarding-guidance](core/realm-onboarding-guidance.md#故事-3既有-realm-管理员首次进入控制台获得同等引导-us-og-003) |
@@ -384,6 +388,7 @@
 | Audit | [core/audit.md](core/audit.md) | [Audit PRD](/docs/prd/core/audit.md) |
 | White-label | [core/white-label.md](core/white-label.md) | [White-label PRD](/docs/prd/core/ui-custom.md) |
 | Custom Domain | [core/realm-custom-domain.md](core/realm-custom-domain.md) | [Realm 自定义域名 PRD](/docs/prd/core/realm-custom-domain.md) |
+| 邮件模板管理 | [core/email-template.md](core/email-template.md) | [租户邮件模板管理 PRD](/docs/prd/core/email-template.md), [Realm Settings PRD](/docs/prd/core/realm-settings.md), [邮件本地化 PRD](/docs/prd/core/email-enhance.md) |
 
 ### Auth 认证与授权
 
