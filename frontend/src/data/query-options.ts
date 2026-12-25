@@ -17,6 +17,7 @@ import {
   getRealm2,
   listClientApps,
   getClientApp,
+  listEmailTemplates,
   listExternalMcpResources,
   listOauthConfigs,
   getOauthConfig,
@@ -239,6 +240,7 @@ export const queryKeys = {
   registrationRules: (realmId: string) => [QUERY_KEYS.REGISTRATION_RULES, realmId] as const,
   realmConfigs: (realmId: string) => [QUERY_KEYS.REALM_CONFIGS, realmId] as const,
   emailStatus: (realmId: string) => [QUERY_KEYS.EMAIL_STATUS, realmId] as const,
+  emailTemplates: (realmId: string) => [QUERY_KEYS.EMAIL_TEMPLATES, realmId] as const,
   userRoles: () => [QUERY_KEYS.USER_ROLES] as const,
   purchaseOptions: (realmId: string, clientAppId: string) =>
     [QUERY_KEYS.PURCHASE_OPTIONS, realmId, clientAppId] as const,
@@ -1343,6 +1345,20 @@ export const emailStatusQueryOptions = (realmId: string) =>
     queryKey: queryKeys.emailStatus(realmId),
     queryFn: async () => {
       const response = await emailStatus({})
+      if (response.error) throw response.error
+      return response.data
+    },
+    retry: RETRY_COUNT,
+    staleTime: STALE_TIME_2_MIN,
+  })
+
+// Requires the `settings.view` permission: the settings page's AccessDenied
+// gate renders the panel — and fires this query — only after that check.
+export const emailTemplatesQueryOptions = (realmId: string) =>
+  queryOptions({
+    queryKey: queryKeys.emailTemplates(realmId),
+    queryFn: async () => {
+      const response = await listEmailTemplates({})
       if (response.error) throw response.error
       return response.data
     },

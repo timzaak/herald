@@ -29,6 +29,7 @@ import { ProviderConfigPage } from '@/components/oauth-config/provider-config-pa
 import { LegalAgreementTab } from '@/components/settings/LegalAgreementTab'
 import { UserAttributesPanel } from '@/components/settings/user-attributes-panel'
 import { ExternalMcpResourcesTab } from '@/components/settings/external-mcp-resources-tab'
+import { EmailTemplatesPanel } from '@/components/settings/email-templates-panel'
 import { useAuth } from '@/hooks/use-auth'
 import { ADMIN_REALM_ID, PERMISSION } from '@/lib/constants/auth-constants'
 import { toast } from 'sonner'
@@ -862,18 +863,23 @@ export function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="email">
-          <EmailConfigFormComponent
-            initialConfig={emailConfig}
-            onSave={saveEmailConfig}
-            isLoading={isLoading}
-            disabled={!canUpdateConfig}
-            emailStatus={emailStatusData ?? null}
-            emailStatusError={
-              emailStatusQueryError instanceof Error ? emailStatusQueryError.message : null
-            }
-            emailOtpInitialConfig={emailOtpConfigData ?? undefined}
-            onSaveEmailOtp={saveEmailOtpConfig}
-          />
+          <div className="space-y-6">
+            <EmailConfigFormComponent
+              initialConfig={emailConfig}
+              onSave={saveEmailConfig}
+              isLoading={isLoading}
+              disabled={!canUpdateConfig}
+              emailStatus={emailStatusData ?? null}
+              emailStatusError={
+                emailStatusQueryError instanceof Error ? emailStatusQueryError.message : null
+              }
+              emailOtpInitialConfig={emailOtpConfigData ?? undefined}
+              onSaveEmailOtp={saveEmailOtpConfig}
+            />
+            {/* Self-contained panel (own query/mutations): the channel-config
+                form and template management are independent data surfaces. */}
+            <EmailTemplatesPanel realmId={realmId} canManage={canUpdateConfig} />
+          </div>
         </TabsContent>
 
         <TabsContent value="sms">

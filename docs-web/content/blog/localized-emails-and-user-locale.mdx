@@ -1,0 +1,88 @@
+---
+title: "Solving User Locale and Localized Emails in Herald"
+description: How Herald models per-user language preferences, normalizes Accept-Language without misrouting Traditional Chinese users, keeps multi-step email flows consistent, and lets tenants customize templates without migrations.
+date: "2026-12-25"
+author: timzaak
+---
+
+A user opens an app in Simplified Chinese, clicks "send login code", and receives an English email. The code works, the login succeeds, and the experience still feels broken.
+
+Most auth systems run into this gap for the same reason: the UI language lives in browser storage, while transactional emails are rendered on the backend by requests that may come from another browser, a mobile app, or a server-side call.
+
+In Herald, solving user language and email localization meant handling four distinct layers together:
+
+1. Where an email's target language comes from.
+2. How `Accept-Language` is normalized safely, including Traditional Chinese edge cases.
+3. How user preferences stay persistent and in sync across sessions and devices.
+4. How tenants customize templates per language without breaking existing overrides.
+
+## Language precedence
+
+Every auth or onboarding email resolves its target language in this order:
+
+1. **`account.locale`** — a nullable BCP 47 tag stored on the user's account (`backend/app/migrations/0012_account_locale.sql`). When non-empty, it wins over request headers.
+2. **`Accept-Language`** — the standard header on the request that triggered the email.
+3. **`"en"`** — the fallback when neither is set or usable.
+
+Herald ships built-in templates in both `en` and `zh-CN` for seven email types: `login_otp`, `signup_verify`, `verify_email`, `reset_password`, `change_email`, `email_changed`, and `welcome`. Subject, plain text, and HTML (including action button labels) all come from the same template so a single email never mixes two languages.
+
+When a user triggers their first signup or verification email and `account.locale` is still `NULL`, Herald seeds it with the resolved request language:
+
+```sql
+UPDATE account SET locale = $2 WHERE id = $1 AND locale IS NULL
+```
+
+Making the signup seed write-once avoids a subtle race: once a user has a stored preference, a later request from an unconfigured client or a different device won't silently flip it back.
+
+## Normalizing Accept-Language without misrouting Traditional Chinese
+
+`resolve_email_locale` in `backend/core/src/third/email.rs` parses `Accept-Language` case-insensitively with quality (`q`) weights. Entries with `q=0`, invalid `q` values, `*`, and unsupported tags are skipped. `zh`, `zh-CN`, `zh-Hans`, `zh-SG` (and their subtags) map to `zh-CN`; `en` and `en-*` map to `en`.
+
+One edge case breaks naive matchers. Browsers configured for Traditional Chinese frequently send headers like `zh-TW,zh;q=0.9` or `zh-Hant,zh;q=0.9`. A matcher that only checks for Simplified Chinese skips `zh-TW`, hits bare `zh`, and silently sends Simplified Chinese to a Traditional Chinese reader.
+
+Herald avoids that explicitly: `resolve_email_locale` tracks the highest quality weight of any explicit Traditional Chinese tag (`zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO`, and their subtags). If a bare `zh` entry has a quality weight less than or equal to that Traditional Chinese weight, the bare `zh` entry is dropped. The built-in fallback becomes `"en"` instead of the wrong script.
+
+Equally important, normalization only runs when falling back to built-in templates. When querying the database for custom templates, Herald preserves the explicit tag (such as `zh-TW` or `fr`) verbatim. If a tenant provides its own `verify_email:zh-TW` template, that user gets Traditional Chinese immediately.
+
+## Keeping two-step email flows consistent
+
+Changing an email address spans two separate HTTP requests: initiating the change (which emails the new address to confirm) and completing it (which notifies the old address).
+
+If the user has no stored `account.locale` yet, the second request might not carry the same `Accept-Language` header as the first. When the flow starts, `backend/api-auth/src/change_email.rs` stores the resolved locale in cache under `change_email_locale:{sha256(code)}`. When the change completes and notifies the old address, Herald checks the user's current `account.locale` first, falls back to the cached initiation locale, and defaults to `"en"`. As long as the user hasn't changed their preference mid-flow, both emails arrive in the same language.
+
+## Persistent preferences and UI sync
+
+A signup seed covers day one, but users switch languages later. Herald exposes `PUT /api/user/profile/locale` (`backend/api/src/application/http/user/profile_locale.rs`), gated by the dedicated `profile_write_locale` credential scope so third-party OAuth consents must grant it explicitly rather than inheriting it from nickname or attribute edits.
+
+Three small details keep the endpoint predictable in production:
+
+- **Strict tag validation.** After trimming, tags must be 2 to 35 characters and contain only ASCII letters, digits, and `-`, preventing arbitrary strings from entering `{kind}:{locale}` template or cache keys.
+- **Load-before-write idempotency.** Frontends re-sync locale on login and session restore. If `account.locale` already equals the submitted value, the handler skips both the `UPDATE` and the audit event.
+- **Minimal audit logs.** When a change happens, the audit entry records `{ "field": "locale" }` and the actor ID only — never the locale value, IP address, or user agent.
+
+In Herald's own console, `LocaleProvider` (`frontend/src/components/shared/locale-provider.tsx`) keeps the UI responsive: switching languages updates local state immediately and mirrors the change to `account.locale` via a fire-and-forget call. If the sync request fails, it logs a warning and never blocks the user.
+
+## Five-level template lookup without breaking legacy overrides
+
+Selecting a target language is separate from picking which template renders. Herald resolves templates in five steps:
+
+1. Tenant template for the target locale (e.g., `verify_email:zh-CN`)
+2. Tenant legacy unsuffixed template (`verify_email`)
+3. Global template for the target locale
+4. Global legacy unsuffixed template
+5. Built-in template for the normalized locale (falling back to English)
+
+Keeping unsuffixed tenant templates ahead of global localized templates means existing tenants keep their exact copy until they choose to add language-suffixed variants. Nothing needs to be migrated or rewritten.
+
+Tenants manage those overrides through four endpoints (`backend/api/src/application/http/realm_config/email_templates.rs`), reusing the existing `settings.view` and `settings.manage` permissions:
+
+- `GET /api/configs/email/templates`
+- `PUT /api/configs/email/templates/{templateType}`
+- `DELETE /api/configs/email/templates/{templateType}`
+- `POST /api/configs/email/templates/preview`
+
+The realm is derived from the admin token rather than a `{realmId}` path parameter, so cross-tenant access cannot be constructed at the routing layer. The API covers the five tenant-scoped kinds (`verify_email`, `reset_password`, `change_email`, `email_changed`, `login_otp`); platform-scoped templates (`signup_verify`, `welcome`) stay out of the tenant surface.
+
+## Further reading
+
+For API integration details, see the [Email Language guide](/docs/integration/email-language).

@@ -1,0 +1,61 @@
+---
+title: "Why Vibe Coders Pick Herald Over Piecing Together Five Services"
+description: Building an AI app is fun. Wiring up login, subscriptions, credits, refunds, and hosting is where most projects stall. Here is why Herald puts them in one place you own.
+date: "2026-12-25"
+author: timzaak
+---
+
+If you build AI apps with coding assistants, the fun part moves fast. You describe the idea, refine the UI, hook up a model, and by Sunday night you have something real you can show friends.
+
+Then you decide to charge $9 a month for it.
+
+Suddenly you aren't building your product anymore. You're signing up for a login service, setting up a payment provider, figuring out how to store who has how many credits left, wondering what happens when someone asks for a refund, and begging your AI assistant to glue three dashboards together. None of that is what your users came for, yet one mistake means people either get locked out after paying or burn through your API bill for free.
+
+That is the whole reason Herald exists. Instead of stitching together separate tools for accounts, payments, and credits — or spending months building them yourself — you start with one open-source piece that already handles them together.
+
+## It actually gets along with AI tools
+
+When you're vibe coding, the difference between a smooth afternoon and a stuck weekend is whether your AI assistant understands the tool you picked.
+
+A lot of platforms hide everything behind sprawling dashboards and docs written only for humans who already know the jargon. When you ask an assistant to integrate them, it guesses field names, invents settings that don't exist, and sends you in circles.
+
+Herald is set up so AI tools can read it cleanly from the start:
+
+- Its docs have plain, structured versions made for AI tools, and its API description stays in sync with the real app — so your assistant copies facts instead of guessing.
+- It also includes a built-in read-only connection for AI agents. Once you connect it, you can ask plain questions like "how many credits does this user have left?" or "what happened in my workspace today?" without digging through admin pages or worrying that an agent will accidentally break something or touch someone else's data.
+
+## You don't have to be an ops engineer to start
+
+Self-hosted tools often have a reputation for needing a whole team just to boot them up. Herald keeps the starting line deliberately small.
+
+You can try it in your browser first on the [live demo](https://auth.fornetcode.com) — create your own workspace, click around the console, and see how users and plans fit together before installing anything.
+
+When you do run it for real, you aren't babysitting half a dozen moving parts. You start with one app and one database, and it handles both the backend and the admin screens for you. You can add extra pieces later if traffic ever demands it, not on day one.
+
+## Billing and credits speak the same language
+
+This is where DIY setups quietly fall apart. A login tool knows who signed in. A payment tool knows who paid. Neither one knows how many AI generations a user should get this week, or how to take them back if a subscription is canceled or refunded.
+
+In Herald, payments, access, and credits are connected out of the box:
+
+- Sell a monthly subscription, a one-time credit pack, or offer free starter credits — they all flow into the same user balance.
+- When someone buys a plan, they get the right access and credits automatically. When they cancel or get a refund, the access and paid credits wind back without wiping out anything you gave them by hand.
+- You can even support different payment options (like cards, regional wallets, and mobile app store purchases) without rewriting how your app checks whether a user is allowed to use a feature.
+
+Your app only needs to ask two simple questions: "Can this person use this feature?" and "Do they have enough credits left?"
+
+## Self-hosted means no surprise bills and no lock-in
+
+Managed services feel easy until your app gets a burst of curious free users and the monthly bill jumps before your revenue does. Or until you need to change one small rule and realize the platform won't let you.
+
+Because Herald is open source and self-hosted:
+
+- **Your costs stay predictable.** It runs comfortably on a modest, low-cost server, so a spike in free signups doesn't turn into a scary invoice.
+- **Your data stays yours.** Your user list, payment records, and credit history live in your own database, not inside a vendor you have to migrate away from later.
+- **You can actually change things.** Since the code is open source under Apache-2.0, if you ever need a custom tweak, your AI assistant can inspect how it really works and help you adjust it.
+
+## It works for internal tools, too
+
+Not every vibe-coded project charges money. Once a team starts spinning up multiple internal apps with AI tools, every new app still needs user accounts and permissions. Teams are already using Herald as the single place to manage users and access across those internal tools, so each new app doesn't have to rebuild login from scratch.
+
+When you want to poke around, start with the [live demo](https://auth.fornetcode.com) or skim [Getting Started](/docs/getting-started).

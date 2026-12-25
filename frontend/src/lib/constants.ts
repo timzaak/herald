@@ -122,6 +122,7 @@ export const QUERY_KEYS = {
   LEGAL_ADMIN_AGREEMENTS: 'legal-admin-agreements',
   LEGAL_DRAFT: 'legal-draft',
   CONSENT_STATUS: 'consent-status',
+  EMAIL_TEMPLATES: 'email-templates',
 } as const
 
 /**
