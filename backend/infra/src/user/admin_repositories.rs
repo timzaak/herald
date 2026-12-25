@@ -397,22 +397,44 @@ impl AdminUserRepository for PostgresAdminUserRepository {
         realm_id: &str,
         user_id: Uuid,
         phone: Option<&str>,
+        expected_phone_version: Option<i64>,
     ) -> UserAdminResult<()> {
-        let result = sqlx::query(
-            "UPDATE account SET phone = $1, updated_at = CURRENT_TIMESTAMP
-             WHERE id = $2 AND realm_id = $3",
-        )
-        .bind(phone)
-        .bind(user_id)
-        .bind(realm_id)
-        .execute(&self.pool)
-        .await;
+        let result = match expected_phone_version {
+            Some(expected) => {
+                sqlx::query(
+                    "UPDATE account SET phone = $1, phone_version = phone_version + 1, updated_at = CURRENT_TIMESTAMP
+                     WHERE id = $2 AND realm_id = $3 AND phone_version = $4",
+                )
+                .bind(phone)
+                .bind(user_id)
+                .bind(realm_id)
+                .bind(expected)
+                .execute(&self.pool)
+                .await
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE account SET phone = $1, phone_version = phone_version + 1, updated_at = CURRENT_TIMESTAMP
+                     WHERE id = $2 AND realm_id = $3",
+                )
+                .bind(phone)
+                .bind(user_id)
+                .bind(realm_id)
+                .execute(&self.pool)
+                .await
+            }
+        };
 
         match result {
-            // 0 rows = the target vanished between the guards and this write;
-            // a silent Ok would audit success and 200 for a write that never happened.
+            // 0 rows = either stale phone_version (optimistic lock) or target vanished.
             Ok(res) if res.rows_affected() == 0 => {
-                Err(UserAdminError::UserNotFound(user_id.to_string()))
+                if expected_phone_version.is_some() {
+                    Err(UserAdminError::InvalidOperation(
+                        "Invalid or expired verification code".to_string(),
+                    ))
+                } else {
+                    Err(UserAdminError::UserNotFound(user_id.to_string()))
+                }
             }
             Ok(_) => Ok(()),
             Err(e) => {

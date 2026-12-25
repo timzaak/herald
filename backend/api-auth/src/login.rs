@@ -25,11 +25,12 @@ use herald_core::domain::audit::{
     ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
     NewAuditEvent,
 };
-use herald_core::domain::authentication::BrowserTokenService;
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
+use herald_core::domain::client::is_cimd_client_id;
 use herald_core::domain::security_constants::{
     DEFAULT_OAUTH_CODE_TTL_SECONDS, LOGIN_IDENTIFIER_RATE_LIMIT, LOGIN_IP_RATE_LIMIT,
 };
-use herald_core::domain::user::ports::UserService;
+use herald_core::domain::user::ports::{LoginIdentifierKind, UserService};
 use herald_core::domain::user::value_objects::LoginRequest as DomainLoginRequest;
 use herald_core::domain::user_totp::UserTotpRepository;
 use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
@@ -163,8 +164,61 @@ pub async fn login(
     let normalized_email = payload.email.as_ref().map(|e| normalize_email(e));
     let normalized_username = payload.username.clone();
 
-    // With the switch on and no email, the username is also tried as a phone (E.164); the raw
-    // username stays the fallback. A settings READ failure degrades to "switch off".
+    tracing::debug!(
+        realm_id = %realm_id,
+        client_id = %payload.client_id,
+        "Login attempt"
+    );
+
+    // Client App resolved before Turnstile so Turnstile config is readable (D-PROTECT-01).
+    let client_app =
+        mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
+
+    // Gate Turnstile and IP rate limit BEFORE looking up `oauth_client_id` so unauthenticated
+    // callers cannot enumerate `oauth_client_id` existence/status without passing bot/rate checks.
+    verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
+        .await?;
+
+    rate_limit_hit(
+        &state,
+        format!("rl:login:ip:{ip}"),
+        LOGIN_IP_RATE_LIMIT.0,
+        LOGIN_IP_RATE_LIMIT.1,
+    )
+    .await?;
+
+    // Non-destructive policy lookup for `oauth_client_id`: does not reject disabled clients
+    // with 400 here so `ensure_mcp_client_still_enabled` retains its 403/500 contract later.
+    let target_phone_policy = match payload.oauth_client_id.as_deref() {
+        Some(oid) if oid != payload.client_id && !is_cimd_client_id(oid) => {
+            use herald_core::domain::client::ports::ClientService;
+            match state
+                .service
+                .client_service()
+                .get_client_app_by_client_id(&realm_id, oid)
+                .await
+            {
+                Ok(oauth_client) => oauth_client.phone_policy,
+                Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {
+                    client_app.phone_policy
+                }
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        realm_id = %realm_id,
+                        client_id = %oid,
+                        "OAuth client lookup failed during login phone_policy resolution"
+                    );
+                    return Err(ApiError::internal("Internal server error".to_string()));
+                }
+            }
+        }
+        _ => client_app.phone_policy,
+    };
+
+    // With the realm switch on, target Client App allowing phone+password, and no email,
+    // the username is also tried as a phone (E.164); the raw username stays the fallback.
+    // A settings READ failure degrades to "switch off".
     let phone_identifier = if normalized_email.is_none() && normalized_username.is_some() {
         let settings = match load_phone_login_settings(&state, &realm_id).await {
             Ok(settings) => settings,
@@ -177,7 +231,7 @@ pub async fn login(
                 PhoneLoginSettings::disabled_default()
             }
         };
-        if settings.enabled {
+        if target_phone_policy.allows_phone_password(settings.enabled) {
             normalized_username
                 .as_deref()
                 .and_then(|raw| normalize_phone(raw, &settings.default_country_code))
@@ -187,27 +241,6 @@ pub async fn login(
     } else {
         None
     };
-
-    tracing::debug!(
-        realm_id = %realm_id,
-        client_id = %payload.client_id,
-        "Login attempt"
-    );
-
-    // Client App resolved before Turnstile so its Turnstile config is readable (D-PROTECT-01).
-    let client_app =
-        mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
-
-    verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
-        .await?;
-
-    rate_limit_hit(
-        &state,
-        format!("rl:login:ip:{ip}"),
-        LOGIN_IP_RATE_LIMIT.0,
-        LOGIN_IP_RATE_LIMIT.1,
-    )
-    .await?;
 
     // Rate limit every identifier (normalized): the lookup below ORs them, so limiting only the
     // first would let a throwaway email shield a victim-username brute force.
@@ -232,8 +265,13 @@ pub async fn login(
         password: payload.password,
     };
 
-    let user = match state.service.user_service().login(login_request).await {
-        Ok(u) => u,
+    let (user, matched_by) = match state
+        .service
+        .user_service()
+        .login_with_identifier_kind(login_request)
+        .await
+    {
+        Ok(found) => found,
         Err(e) => {
             tracing::debug!(
                 realm_id = %realm_id,
@@ -293,6 +331,12 @@ pub async fn login(
         }
     };
 
+    let auth_method = if matched_by == LoginIdentifierKind::Phone {
+        AuthMethod::PasswordPhone
+    } else {
+        AuthMethod::Password
+    };
+
     tracing::info!(
         user_id = %user.id,
         realm_id = %realm_id,
@@ -345,6 +389,7 @@ pub async fn login(
             "client_app_id": client_app.id,
             "client_ip": ip,
             "flow": "custom_user_ui",
+            "auth_method": auth_method.as_str(),
         });
         if let Some(ref oauth_client_id) = payload.oauth_client_id {
             temp_session_data["oauth_client_id"] = serde_json::json!(oauth_client_id);
@@ -411,6 +456,7 @@ pub async fn login(
                 &client_app,
                 user_agent.clone(),
                 Some(ip.clone()),
+                auth_method,
             )
             .await?;
             return Ok(Json(LoginResponse {
@@ -507,6 +553,7 @@ pub async fn login(
             &user.id.to_string(),
             &realm_id,
             &state_data,
+            Some(auth_method.as_str()),
         );
 
         state
@@ -573,7 +620,13 @@ pub async fn login(
 
     let tokens = state
         .browser_token_service
-        .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
+        .create_token_family_with_auth_method(
+            &user,
+            &client_app,
+            user_agent.clone(),
+            Some(ip.clone()),
+            auth_method,
+        )
         .await?;
 
     if let Err(audit_err) = state

@@ -518,6 +518,7 @@ mod tests {
             credential_class: CredentialClass::CustomUserUi,
             allowed_scopes: std::collections::HashSet::new(),
             audience: None,
+            auth_method: herald_core::domain::authentication::AuthMethod::Unknown,
         };
         let err = match get_my_invoice(
             State((*ctx.app_state).clone()),

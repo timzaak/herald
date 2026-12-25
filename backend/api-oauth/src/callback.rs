@@ -331,7 +331,13 @@ pub async fn issue_callback_token_response(
     }
     let token_service = &state.browser_token_service;
     let tokens = token_service
-        .create_first_party_token_family(&user, &client_app, user_agent.clone(), client_ip.clone())
+        .create_first_party_token_family_with_auth_method(
+            &user,
+            &client_app,
+            user_agent.clone(),
+            client_ip.clone(),
+            herald_core::domain::authentication::AuthMethod::Oauth,
+        )
         .await
         .map_err(|error| {
             tracing::error!(%error, "Failed to issue browser token family after OAuth callback");

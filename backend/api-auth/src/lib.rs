@@ -160,7 +160,6 @@ pub use verify_totp::__path_handle_verify_totp as __path_verify_totp;
         crate::sms_otp::SmsOtpSendRequest,
         crate::sms_otp::SmsOtpSendResponse,
         crate::sms_otp::SmsOtpVerifyRequest,
-        crate::sms_otp::SmsOtpConflictResponse,
         crate::sms_otp::PhoneLoginStatusResponse,
         crate::user_phone::UserPhoneStatusResponse,
         crate::user_phone::PhoneBindSendRequest,

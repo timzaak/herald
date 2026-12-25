@@ -56,7 +56,9 @@ pub(crate) fn normalized_scope_tokens(scope: &str) -> Vec<String> {
 }
 
 pub(crate) fn openid_plus_mcp_scopes() -> Vec<String> {
-    std::iter::once("openid".to_string())
+    ["openid", "phone"]
+        .into_iter()
+        .map(str::to_string)
         .chain(MCP_SCOPES_WIRE.iter().map(|scope| scope.to_string()))
         .collect()
 }

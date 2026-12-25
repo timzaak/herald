@@ -25,7 +25,7 @@ use herald_api_base::application::http::state::AppState;
 use herald_core::domain::audit::{
     AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType, NewAuditEvent,
 };
-use herald_core::domain::authentication::BrowserTokenService;
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::security_constants::{
     DEFAULT_OAUTH_CODE_TTL_SECONDS, LOGIN_IDENTIFIER_RATE_LIMIT, LOGIN_IP_RATE_LIMIT,
@@ -159,6 +159,8 @@ struct TempSessionData {
     state: Option<String>,
     #[serde(default)]
     pending_ldap_link: Option<crate::ldap_login::PendingLdapLink>,
+    #[serde(default)]
+    auth_method: Option<AuthMethod>,
 }
 
 /// Start a first-factor passkey login and get an assertion challenge
@@ -303,6 +305,7 @@ pub async fn handle_passkey_verify(
         user_id,
         login_state,
         None,
+        AuthMethod::Passkey,
         req.agreements.as_deref(),
         client_ip,
         user_agent,
@@ -433,11 +436,13 @@ pub async fn handle_passkey_2fa_verify(
             .await?;
     }
 
+    let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
     finish_login(
         &state,
         user_id,
         temp_session.to_login_state(),
         Some((temp_session.client_app_id, temp_session.flow.as_str())),
+        effective_auth_method,
         req.agreements.as_deref(),
         client_ip,
         user_agent,
@@ -484,11 +489,13 @@ impl TempSessionData {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_login(
     state: &AppState,
     user_id: Uuid,
     login_state: PasskeyLoginState,
     temp_binding: Option<(Uuid, &str)>,
+    effective_auth_method: AuthMethod,
     agreements: Option<&[AuthConsentAgreement]>,
     client_ip: String,
     user_agent: Option<String>,
@@ -527,6 +534,7 @@ async fn finish_login(
             &client_app,
             user_agent.clone(),
             Some(client_ip.clone()),
+            effective_auth_method,
         )
         .await?;
         return Ok(Json(PasskeyVerifyResponse {
@@ -549,6 +557,14 @@ async fn finish_login(
         let oauth_client_id = login_state.oauth_client_id.as_ref().expect("checked above");
         let redirect_uri = login_state.redirect_uri.as_ref().expect("checked above");
         let state_param = login_state.state.as_ref().expect("checked above");
+
+        crate::oauth_oidc::ensure_oauth_client_allows_auth_method(
+            state,
+            &login_state.realm_id,
+            oauth_client_id,
+            effective_auth_method,
+        )
+        .await?;
 
         let state_key = format!("oauth:state:{state_param}");
         let state_json: Option<String> = state
@@ -607,6 +623,7 @@ async fn finish_login(
             &user_id.to_string(),
             &login_state.realm_id,
             &state_data,
+            Some(effective_auth_method.as_str()),
         );
 
         state
@@ -669,6 +686,17 @@ async fn finish_login(
         .into_response());
     }
 
+    if !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+        state,
+        &login_state.realm_id,
+        client_app.phone_policy,
+        effective_auth_method,
+    )
+    .await?
+    {
+        return Err(crate::sms_otp::phone_login_disabled_for_client_error());
+    }
+
     if let Err(audit_err) = state
         .audit_event_repository
         .create(NewAuditEvent {
@@ -694,7 +722,13 @@ async fn finish_login(
 
     let tokens = state
         .browser_token_service
-        .create_token_family(&user, &client_app, user_agent, Some(client_ip.clone()))
+        .create_token_family_with_auth_method(
+            &user,
+            &client_app,
+            user_agent,
+            Some(client_ip.clone()),
+            effective_auth_method,
+        )
         .await?;
     Ok(Json(BrowserTokenResponse::from(tokens)).into_response())
 }

@@ -296,6 +296,7 @@ async fn require_target_privilege_parity<UR, RP, P>(
     identity: &Identity,
     realm_id: &str,
     target_user_id: Uuid,
+    denied_message: &str,
 ) -> UserAdminResult<()>
 where
     UR: UserRoleRepository,
@@ -319,9 +320,9 @@ where
         )
         .await
         .map_err(|err| match err {
-            UserAdminError::PermissionDenied(_) => UserAdminError::PermissionDenied(
-                "Cannot reset password for a user holding permissions you do not hold".to_string(),
-            ),
+            UserAdminError::PermissionDenied(_) => {
+                UserAdminError::PermissionDenied(denied_message.to_string())
+            }
             other => other,
         })?;
     }
@@ -337,7 +338,7 @@ where
             identity,
             realm_id,
             &direct_policies,
-            "Cannot reset password for a user holding permissions you do not hold",
+            denied_message,
             &mut cached_can_manage_custom,
         )
         .await?;
@@ -427,6 +428,59 @@ where
         {
             tracing::warn!(error = %e, "Failed to record audit event");
         }
+    }
+
+    async fn check_target_phone_privilege_parity(
+        &self,
+        identity: &Identity,
+        ctx: &AuditContext,
+        realm_id: &str,
+        user_id: Uuid,
+        audit_action: AuditAction,
+    ) -> UserAdminResult<()> {
+        require_permission(
+            &*self.permission_checker,
+            identity,
+            realm_id,
+            "users",
+            "manage",
+            "Insufficient permissions to manage users",
+        )
+        .await?;
+
+        if identity.realm_id() != realm_id {
+            return Err(UserAdminError::PermissionDenied(
+                "Cannot manage users in a different realm".to_string(),
+            ));
+        }
+
+        require_target_user_not_deleted(&*self.user_repository, realm_id, user_id).await?;
+
+        if let Err(e) = require_target_privilege_parity(
+            &*self.user_role_repository,
+            &*self.role_policy_repository,
+            &*self.permission_checker,
+            identity,
+            realm_id,
+            user_id,
+            "Cannot manage phone for a user holding permissions you do not hold",
+        )
+        .await
+        {
+            self.record_user_audit(
+                ctx,
+                realm_id,
+                audit_action,
+                user_id.to_string(),
+                None,
+                AuditResult::Failure,
+                Some("privilege_parity"),
+            )
+            .await;
+            return Err(e);
+        }
+
+        Ok(())
     }
 }
 
@@ -1183,6 +1237,7 @@ where
             &identity,
             realm_id,
             user_id,
+            "Cannot reset password for a user holding permissions you do not hold",
         )
         .await
         {
@@ -1316,6 +1371,18 @@ where
         Ok(new_password)
     }
 
+    async fn verify_target_privilege_parity(
+        &self,
+        identity: Identity,
+        ctx: AuditContext,
+        realm_id: &str,
+        user_id: Uuid,
+        audit_action: AuditAction,
+    ) -> UserAdminResult<()> {
+        self.check_target_phone_privilege_parity(&identity, &ctx, realm_id, user_id, audit_action)
+            .await
+    }
+
     async fn unbind_user_phone(
         &self,
         identity: Identity,
@@ -1323,23 +1390,15 @@ where
         realm_id: &str,
         user_id: Uuid,
     ) -> UserAdminResult<()> {
-        require_permission(
-            &*self.permission_checker,
+        // US-SP-002: prevent lower-privileged admins from unbinding a higher-privileged account's phone.
+        self.check_target_phone_privilege_parity(
             &identity,
+            &ctx,
             realm_id,
-            "users",
-            "manage",
-            "Insufficient permissions to manage users",
+            user_id,
+            AuditAction::PhoneAdminUnbind,
         )
         .await?;
-
-        if identity.realm_id() != realm_id {
-            return Err(UserAdminError::PermissionDenied(
-                "Cannot manage users in a different realm".to_string(),
-            ));
-        }
-
-        require_target_user_not_deleted(&*self.user_repository, realm_id, user_id).await?;
 
         let old_phone = self
             .user_repository
@@ -1350,7 +1409,7 @@ where
             })?;
 
         self.user_repository
-            .update_user_phone(realm_id, user_id, None)
+            .update_user_phone(realm_id, user_id, None, None)
             .await?;
 
         if let Err(e) = self
@@ -1387,52 +1446,21 @@ where
         realm_id: &str,
         user_id: Uuid,
         new_phone: &str,
+        expected_phone_version: Option<i64>,
     ) -> UserAdminResult<()> {
-        require_permission(
-            &*self.permission_checker,
-            &identity,
-            realm_id,
-            "users",
-            "manage",
-            "Insufficient permissions to manage users",
-        )
-        .await?;
-
-        if identity.realm_id() != realm_id {
-            return Err(UserAdminError::PermissionDenied(
-                "Cannot manage users in a different realm".to_string(),
-            ));
-        }
-
-        require_target_user_not_deleted(&*self.user_repository, realm_id, user_id).await?;
-
         // Privilege parity guard: the bound phone is a login credential (SMS
         // OTP resolves it to a full session), so rebinding is a
         // credential-takeover operation of the same class as password reset —
         // a delegated admin holding only `users.manage` must not take over a
         // higher-privileged account via phone rebind.
-        if let Err(e) = require_target_privilege_parity(
-            &*self.user_role_repository,
-            &*self.role_policy_repository,
-            &*self.permission_checker,
+        self.check_target_phone_privilege_parity(
             &identity,
+            &ctx,
             realm_id,
             user_id,
+            AuditAction::PhoneAdminRebind,
         )
-        .await
-        {
-            self.record_user_audit(
-                &ctx,
-                realm_id,
-                AuditAction::PhoneAdminRebind,
-                user_id.to_string(),
-                None,
-                AuditResult::Failure,
-                Some("privilege_parity"),
-            )
-            .await;
-            return Err(e);
-        }
+        .await?;
 
         let old_phone = self
             .user_repository
@@ -1442,7 +1470,7 @@ where
         // A concurrent bind of the same phone loses here with DuplicatePhone
         // (pending record already consumed — the admin must resend).
         self.user_repository
-            .update_user_phone(realm_id, user_id, Some(new_phone))
+            .update_user_phone(realm_id, user_id, Some(new_phone), expected_phone_version)
             .await?;
 
         if let Err(e) = self
@@ -2240,6 +2268,7 @@ mod tests {
             _realm_id: &str,
             _user_id: Uuid,
             _phone: Option<&str>,
+            _expected_phone_version: Option<i64>,
         ) -> UserAdminResult<()> {
             Ok(())
         }
@@ -2315,6 +2344,7 @@ mod tests {
     /// defaults.
     struct MockUserRoleRepo {
         user_realm: Option<String>,
+        role_ids: Vec<Uuid>,
         replace_calls: Arc<AtomicUsize>,
         add_calls: Arc<AtomicUsize>,
     }
@@ -2322,6 +2352,15 @@ mod tests {
         fn for_user_realm(realm: &str) -> Self {
             Self {
                 user_realm: Some(realm.to_string()),
+                role_ids: vec![],
+                replace_calls: Arc::new(AtomicUsize::new(0)),
+                add_calls: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+        fn for_user_realm_with_roles(realm: &str, role_ids: Vec<Uuid>) -> Self {
+            Self {
+                user_realm: Some(realm.to_string()),
+                role_ids,
                 replace_calls: Arc::new(AtomicUsize::new(0)),
                 add_calls: Arc::new(AtomicUsize::new(0)),
             }
@@ -2342,7 +2381,7 @@ mod tests {
             Ok(())
         }
         async fn get_user_role_ids(&self, _user_id: Uuid) -> UserAdminResult<Vec<Uuid>> {
-            Ok(vec![])
+            Ok(self.role_ids.clone())
         }
         async fn get_user_roles(
             &self,
@@ -2562,12 +2601,13 @@ mod tests {
         ) -> Result<Option<BrowserAccessTokenData>, CoreError> {
             Ok(None)
         }
-        async fn create_token_family(
+        async fn create_token_family_with_auth_method(
             &self,
             _user: &crate::user::entities::User,
             _client_app: &crate::client::entities::ClientApp,
             _user_agent: Option<String>,
             _client_ip: Option<String>,
+            _auth_method: crate::authentication::AuthMethod,
         ) -> Result<BrowserTokenSet, CoreError> {
             Ok(BrowserTokenSet {
                 access_token: String::new(),
@@ -2577,12 +2617,13 @@ mod tests {
                 token_type: "Bearer".to_string(),
             })
         }
-        async fn create_first_party_token_family(
+        async fn create_first_party_token_family_with_auth_method(
             &self,
             _user: &crate::user::entities::User,
             _client_app: &crate::client::entities::ClientApp,
             _user_agent: Option<String>,
             _client_ip: Option<String>,
+            _auth_method: crate::authentication::AuthMethod,
         ) -> Result<BrowserTokenSet, CoreError> {
             Ok(BrowserTokenSet {
                 access_token: String::new(),
@@ -2665,6 +2706,7 @@ mod tests {
             provider_ids: vec![],
             status: UserStatus::Normal,
             phone: None,
+            phone_version: 0,
             locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -3356,5 +3398,204 @@ mod tests {
             Err(UserAdminError::UserNotFound(_)) => {}
             other => panic!("expected UserNotFound, got {:?}", other),
         }
+    }
+
+    struct RecordingAuditRepo {
+        events: Arc<Mutex<Vec<NewAuditEvent>>>,
+    }
+    impl AuditEventRepository for RecordingAuditRepo {
+        async fn create(&self, event: NewAuditEvent) -> Result<AuditEvent, CoreError> {
+            self.events.lock().unwrap().push(event.clone());
+            Ok(AuditEvent {
+                id: Uuid::nil(),
+                realm_id: event.realm_id,
+                category: event.category,
+                action: event.action,
+                actor_id: event.actor_id,
+                actor_type: event.actor_type,
+                actor_name: event.actor_name,
+                target_type: event.target_type,
+                target_id: event.target_id,
+                target_name: event.target_name,
+                result: event.result,
+                details: event.details,
+                ip_address: event.ip_address,
+                user_agent: event.user_agent,
+                trace_id: event.trace_id,
+                created_at: Utc::now(),
+            })
+        }
+        async fn list_paginated(
+            &self,
+            _realm_id: &str,
+            _filters: AuditEventFilters,
+        ) -> Result<PaginatedAuditEvents, CoreError> {
+            Ok(PaginatedAuditEvents {
+                items: vec![],
+                page: 0,
+                page_size: 0,
+                total: 0,
+            })
+        }
+        async fn find_by_id(
+            &self,
+            _realm_id: &str,
+            _event_id: Uuid,
+        ) -> Result<Option<AuditEvent>, CoreError> {
+            Ok(None)
+        }
+    }
+
+    /// WHY: US-SP-002 — a lower-privileged admin (users.manage only) must not unbind
+    /// a higher-privileged account's phone, and the denial must emit a privilege_parity audit event.
+    #[tokio::test]
+    async fn unbind_user_phone_rejects_higher_privilege_target_and_audits() {
+        let target_id = Uuid::now_v7();
+        let role_id = Uuid::now_v7();
+        let mut realm_admin = role_entity(role_id, "r");
+        realm_admin.name = "realm-admin".to_string();
+
+        let target_row = AdminUserEntity {
+            id: target_id,
+            realm_id: "r".to_string(),
+            email: "higher@example.com".to_string(),
+            nickname: None,
+            status: 1,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let svc = AdminUserServiceImpl::new(
+            Arc::new(MockAdminUserRepo {
+                row: Arc::new(Mutex::new(Some(target_row))),
+                update_calls: Arc::new(AtomicUsize::new(0)),
+                delete_calls: Arc::new(AtomicUsize::new(0)),
+                password_calls: Arc::new(AtomicUsize::new(0)),
+                create_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(MockUserRoleRepo::for_user_realm_with_roles(
+                "r",
+                vec![role_id],
+            )),
+            Arc::new(MockRolePolicyRepo {
+                roles: vec![realm_admin],
+                policies: vec![(role_id, "settings".to_string(), "manage".to_string())],
+            }),
+            Arc::new(SelectivePermission {
+                allowed: vec![("users", "manage")],
+            }),
+            Arc::new(RecordingAuditRepo {
+                events: events.clone(),
+            }),
+            Arc::new(MockBrowserTokenService {
+                revoke_calls: Arc::new(AtomicUsize::new(0)),
+                revoke_err: None,
+            }),
+        );
+
+        let res = svc
+            .unbind_user_phone(admin_identity("r"), audit_ctx(), "r", target_id)
+            .await;
+        match res {
+            Err(UserAdminError::PermissionDenied(msg)) => {
+                assert!(
+                    msg.contains("Cannot manage phone"),
+                    "unexpected deny message: {msg}"
+                );
+            }
+            other => panic!("expected PermissionDenied, got {:?}", other),
+        }
+
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].action, AuditAction::PhoneAdminUnbind);
+        assert_eq!(recorded[0].result, AuditResult::Failure);
+        assert_eq!(
+            recorded[0]
+                .details
+                .as_ref()
+                .and_then(|d| d.get("reason"))
+                .and_then(|v| v.as_str()),
+            Some("privilege_parity")
+        );
+    }
+
+    /// WHY: US-SP-002 — pre-send privilege parity check must reject and audit before any SMS is sent.
+    #[tokio::test]
+    async fn verify_target_privilege_parity_rejects_and_audits() {
+        let target_id = Uuid::now_v7();
+        let role_id = Uuid::now_v7();
+        let mut realm_admin = role_entity(role_id, "r");
+        realm_admin.name = "realm-admin".to_string();
+
+        let target_row = AdminUserEntity {
+            id: target_id,
+            realm_id: "r".to_string(),
+            email: "higher@example.com".to_string(),
+            nickname: None,
+            status: 1,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let svc = AdminUserServiceImpl::new(
+            Arc::new(MockAdminUserRepo {
+                row: Arc::new(Mutex::new(Some(target_row))),
+                update_calls: Arc::new(AtomicUsize::new(0)),
+                delete_calls: Arc::new(AtomicUsize::new(0)),
+                password_calls: Arc::new(AtomicUsize::new(0)),
+                create_calls: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(MockUserRoleRepo::for_user_realm_with_roles(
+                "r",
+                vec![role_id],
+            )),
+            Arc::new(MockRolePolicyRepo {
+                roles: vec![realm_admin],
+                policies: vec![(role_id, "policies".to_string(), "manage".to_string())],
+            }),
+            Arc::new(SelectivePermission {
+                allowed: vec![("users", "manage")],
+            }),
+            Arc::new(RecordingAuditRepo {
+                events: events.clone(),
+            }),
+            Arc::new(MockBrowserTokenService {
+                revoke_calls: Arc::new(AtomicUsize::new(0)),
+                revoke_err: None,
+            }),
+        );
+
+        let res = svc
+            .verify_target_privilege_parity(
+                admin_identity("r"),
+                audit_ctx(),
+                "r",
+                target_id,
+                AuditAction::PhoneAdminRebind,
+            )
+            .await;
+        match res {
+            Err(UserAdminError::PermissionDenied(msg)) => {
+                assert!(
+                    msg.contains("Cannot manage phone"),
+                    "unexpected deny message: {msg}"
+                );
+            }
+            other => panic!("expected PermissionDenied, got {:?}", other),
+        }
+
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].action, AuditAction::PhoneAdminRebind);
+        assert_eq!(recorded[0].result, AuditResult::Failure);
+        assert_eq!(
+            recorded[0]
+                .details
+                .as_ref()
+                .and_then(|d| d.get("reason"))
+                .and_then(|v| v.as_str()),
+            Some("privilege_parity")
+        );
     }
 }

@@ -1019,6 +1019,7 @@ pub async fn issue_downstream_authorization_code(
             nonce: downstream.nonce.as_deref(),
             resource: downstream.resource.as_deref(),
             client_name: downstream.client_name.as_deref(),
+            auth_method: Some(herald_core::domain::authentication::AuthMethod::Oauth.as_str()),
         },
     );
     state

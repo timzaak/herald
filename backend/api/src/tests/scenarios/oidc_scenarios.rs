@@ -332,7 +332,8 @@ async fn test_scenario_oidc_discovery_returns_standard_configuration(ctx: &mut S
             "mcp:profile:read",
             "mcp:subscriptions:read",
             "mcp:transactions:read",
-            "openid"
+            "openid",
+            "phone"
         ])
     );
     assert_eq!(

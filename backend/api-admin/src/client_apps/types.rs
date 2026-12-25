@@ -1,4 +1,4 @@
-use herald_core::domain::client::ClientApp;
+use herald_core::domain::client::{ClientApp, ClientPhonePolicy};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use utoipa::ToSchema;
@@ -62,6 +62,13 @@ pub struct ClientAppCreateRequest {
     /// Cloudflare Turnstile secret key (server-side, sensitive). Write-only:
     /// never echoed back in responses.
     pub turnstile_secret_key: Option<String>,
+
+    /// Per-Client-App phone policy narrowing (`inherit`, `disabled`, `bind_only`, `sms_otp_only`, `password_only`).
+    pub phone_policy: Option<ClientPhonePolicy>,
+    /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
+    pub allow_phone_read: Option<bool>,
+    /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
+    pub default_locale: Option<String>,
 }
 
 // Client ID regex: alphanumeric only
@@ -111,6 +118,13 @@ pub struct ClientAppUpdateRequest {
     /// Update the Cloudflare Turnstile secret key (server-side, sensitive).
     /// Write-only: never echoed back in responses.
     pub turnstile_secret_key: Option<String>,
+
+    /// Per-Client-App phone policy narrowing (`inherit`, `disabled`, `bind_only`, `sms_otp_only`, `password_only`).
+    pub phone_policy: Option<ClientPhonePolicy>,
+    /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
+    pub allow_phone_read: Option<bool>,
+    /// Optional BCP 47 default locale fallback for SMS templates; empty string clears to NULL.
+    pub default_locale: Option<String>,
 }
 
 #[derive(Deserialize, sqlx::FromRow)]
@@ -139,6 +153,10 @@ pub struct ClientAppDbModel {
     pub turnstile_secret_key: Option<String>,
 
     pub mcp_token_generation: i64,
+
+    pub phone_policy: String,
+    pub allow_phone_read: bool,
+    pub default_locale: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -198,6 +216,13 @@ pub struct ClientAppItem {
     /// Read-only flag: true for the built-in UI/API-Key/MCP clients. Not a
     /// user permission — callers still need `clients.view`/`manage`.
     pub is_system_builtin: bool,
+
+    /// Per-Client-App phone policy narrowing (`inherit`, `disabled`, `bind_only`, `sms_otp_only`, `password_only`).
+    pub phone_policy: ClientPhonePolicy,
+    /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
+    pub allow_phone_read: bool,
+    /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
+    pub default_locale: Option<String>,
 }
 
 // `client_secret` defaults to None: write-only, never echoed unless a handler
@@ -224,6 +249,9 @@ impl From<ClientApp> for ClientAppItem {
             turnstile_enabled: app.turnstile_enabled,
             turnstile_site_key: app.turnstile_site_key,
             is_system_builtin: herald_core::domain::client::is_system_builtin_client(&client_id),
+            phone_policy: app.phone_policy,
+            allow_phone_read: app.allow_phone_read,
+            default_locale: app.default_locale,
         }
     }
 }
@@ -252,6 +280,10 @@ impl From<ClientAppDbModel> for ClientAppItem {
             turnstile_enabled: db_model.turnstile_enabled,
             turnstile_site_key: db_model.turnstile_site_key,
             is_system_builtin: herald_core::domain::client::is_system_builtin_client(&client_id),
+            phone_policy: ClientPhonePolicy::from_db_str(&db_model.phone_policy)
+                .unwrap_or(ClientPhonePolicy::Disabled),
+            allow_phone_read: db_model.allow_phone_read,
+            default_locale: db_model.default_locale,
         }
     }
 }

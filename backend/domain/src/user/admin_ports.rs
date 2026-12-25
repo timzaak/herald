@@ -17,7 +17,7 @@ use super::{
 };
 
 type ApiKeyRoleSummaries = Vec<(String, Vec<(Uuid, String)>)>;
-use crate::audit::AuditContext;
+use crate::audit::{AuditAction, AuditContext};
 use crate::authentication::Identity;
 
 /// Outcome of an idempotent payment-driven role grant.
@@ -100,11 +100,14 @@ pub trait AdminUserRepository: Send + Sync {
     ) -> impl Future<Output = UserAdminResult<Option<String>>> + Send;
 
     /// index) maps to [`UserAdminError::DuplicatePhone`].
+    /// When `expected_phone_version` is `Some(v)`, the SQL update requires `phone_version = v`
+    /// and returns [`UserAdminError::InvalidOperation`] on a stale version.
     fn update_user_phone(
         &self,
         realm_id: &str,
         user_id: Uuid,
         phone: Option<&str>,
+        expected_phone_version: Option<i64>,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 }
 
@@ -321,6 +324,19 @@ pub trait AdminUserService: Send + Sync {
         user_id: Uuid,
     ) -> impl Future<Output = UserAdminResult<String>> + Send;
 
+    /// Pre-send privilege parity guard for admin credential operations (e.g.
+    /// `admin_user_phone_rebind_send`). Verifies `users.manage`, same realm,
+    /// target not deleted, and caller holds every permission granted to target;
+    /// audits a `privilege_parity` failure under `audit_action` on denial.
+    fn verify_target_privilege_parity(
+        &self,
+        identity: Identity,
+        ctx: AuditContext,
+        realm_id: &str,
+        user_id: Uuid,
+        audit_action: AuditAction,
+    ) -> impl Future<Output = UserAdminResult<()>> + Send;
+
     /// Admin-side phone unbind — not gated by the realm phone-login switch.
     /// Audits `phone.admin_unbind` with the masked old number; no bound phone
     /// ⇒ [`UserAdminError::InvalidOperation`].
@@ -341,6 +357,7 @@ pub trait AdminUserService: Send + Sync {
         realm_id: &str,
         user_id: Uuid,
         new_phone: &str,
+        expected_phone_version: Option<i64>,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 }
 

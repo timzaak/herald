@@ -1,3 +1,4 @@
+use crate::client::entities::ClientPhonePolicy;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
@@ -26,6 +27,11 @@ pub struct CreateClientAppRequest {
     pub turnstile_enabled: Option<bool>,
     pub turnstile_site_key: Option<String>,
     pub turnstile_secret_key: Option<String>,
+
+    // Phone policy & OIDC phone-read authorization (US-SP-007)
+    pub phone_policy: Option<ClientPhonePolicy>,
+    pub allow_phone_read: Option<bool>,
+    pub default_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, Validate)]
@@ -49,4 +55,9 @@ pub struct UpdateClientAppRequest {
     pub turnstile_enabled: Option<bool>,
     pub turnstile_site_key: Option<String>,
     pub turnstile_secret_key: Option<String>,
+
+    // Phone policy & OIDC phone-read authorization (US-SP-007)
+    pub phone_policy: Option<ClientPhonePolicy>,
+    pub allow_phone_read: Option<bool>,
+    pub default_locale: Option<String>,
 }

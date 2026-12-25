@@ -94,21 +94,26 @@ pub async fn get_user(
         })?;
 
     // Detail columns absent from the AdminUser DTO; realm predicate keeps the row in-realm.
-    let (provider_ids, phone, updated_at): (Vec<Uuid>, Option<String>, DateTime<Utc>) =
-        sqlx::query_as(
-            "SELECT provider_ids, phone, updated_at FROM account WHERE id = $1 AND realm_id = $2",
-        )
-        .bind(target_user_id)
-        .bind(&realm_id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to fetch user detail columns: {e}");
-            ApiError::internal("Failed to fetch user details")
-        })?
-        .ok_or_else(|| ApiError::not_found("User not found"))?;
+    let (provider_ids, phone, phone_version, updated_at): (
+        Vec<Uuid>,
+        Option<String>,
+        i64,
+        DateTime<Utc>,
+    ) = sqlx::query_as(
+        "SELECT provider_ids, phone, phone_version, updated_at FROM account WHERE id = $1 AND realm_id = $2",
+    )
+    .bind(target_user_id)
+    .bind(&realm_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!("Failed to fetch user detail columns: {e}");
+        ApiError::internal("Failed to fetch user details")
+    })?
+    .ok_or_else(|| ApiError::not_found("User not found"))?;
 
-    let pending_phone_masked = read_pending_rebind_phone(&state, &realm_id, target_user_id).await;
+    let pending_phone_masked =
+        read_pending_rebind_phone(&state, &realm_id, target_user_id, phone_version).await;
 
     Ok(ApiResult::ok(UserDetailResponse {
         id: admin_user.id,

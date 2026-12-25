@@ -6,7 +6,7 @@ pub mod cimd_fetcher;
 
 use herald_domain::client::{
     MCP_CLIENT_ID,
-    entities::ClientApp,
+    entities::{ClientApp, ClientPhonePolicy},
     is_builtin_first_party_client,
     ports::ClientRepository,
     value_objects::{CreateClientAppRequest, UpdateClientAppRequest},
@@ -39,6 +39,14 @@ impl PostgresClientRepository {
         let allowed_origins: Vec<String> = serde_json::from_value(model.allowed_origins.clone())
             .map_err(|e| CoreError::DatabaseError(format!("Invalid allowed_origins JSON: {e}")))?;
 
+        let phone_policy =
+            ClientPhonePolicy::from_db_str(&model.phone_policy).ok_or_else(|| {
+                CoreError::DatabaseError(format!(
+                    "Invalid client_app.phone_policy value: {}",
+                    model.phone_policy
+                ))
+            })?;
+
         Ok(ClientApp {
             id: model.id,
             realm_id: model.realm_id.clone(),
@@ -59,6 +67,9 @@ impl PostgresClientRepository {
             turnstile_site_key: model.turnstile_site_key.clone(),
             turnstile_secret_key: model.turnstile_secret_key.clone(),
             mcp_token_generation: model.mcp_token_generation,
+            phone_policy,
+            allow_phone_read: model.allow_phone_read,
+            default_locale: model.default_locale.clone(),
             created_at: model.created_at.into(),
             updated_at: model.updated_at.into(),
         })
@@ -109,6 +120,15 @@ impl ClientRepository for PostgresClientRepository {
             turnstile_site_key: sea_orm::Set(request.turnstile_site_key),
             turnstile_secret_key: sea_orm::Set(request.turnstile_secret_key),
             mcp_token_generation: sea_orm::Set(0),
+            phone_policy: sea_orm::Set(
+                request
+                    .phone_policy
+                    .unwrap_or_default()
+                    .as_str()
+                    .to_string(),
+            ),
+            allow_phone_read: sea_orm::Set(request.allow_phone_read.unwrap_or(false)),
+            default_locale: sea_orm::Set(request.default_locale.filter(|s| !s.is_empty())),
             created_at: sea_orm::Set(now.into()),
             updated_at: sea_orm::Set(now.into()),
         };
@@ -259,6 +279,16 @@ impl ClientRepository for PostgresClientRepository {
             active_model.turnstile_secret_key = sea_orm::Set(Some(v).filter(|s| !s.is_empty()));
         }
 
+        if let Some(policy) = request.phone_policy {
+            active_model.phone_policy = sea_orm::Set(policy.as_str().to_string());
+        }
+        if let Some(v) = request.allow_phone_read {
+            active_model.allow_phone_read = sea_orm::Set(v);
+        }
+        if let Some(v) = request.default_locale {
+            active_model.default_locale = sea_orm::Set(Some(v).filter(|s| !s.is_empty()));
+        }
+
         if request.regenerate_secret.unwrap_or(false) {
             let new_secret = herald_domain::common::entities::generate_uuid_v7().to_string();
             active_model.client_secret = sea_orm::Set(Some(new_secret));
@@ -390,6 +420,9 @@ impl ClientRepository for PostgresClientRepository {
             turnstile_site_key: sea_orm::Set(None),
             turnstile_secret_key: sea_orm::Set(None),
             mcp_token_generation: sea_orm::Set(0),
+            phone_policy: sea_orm::Set(ClientPhonePolicy::Inherit.as_str().to_string()),
+            allow_phone_read: sea_orm::Set(false),
+            default_locale: sea_orm::Set(None),
             created_at: sea_orm::Set(now.into()),
             updated_at: sea_orm::Set(now.into()),
         };

@@ -22,8 +22,9 @@
 
 | 用途 | 命令 | cwd | 前置条件 | 健康检查(Doctor) | 结果/证据位置 | 清理边界 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 后端格式检查 | `uv run scripts/backend-format-check.py` | 项目根 | uv、Rust | 命令退出码 | 终端 | 无产物 |
-| 前端格式检查 | `uv run scripts/frontend-format-check.py` | 项目根 | uv、Node | 命令退出码 | 终端 | 无产物 |
+| 后端格式检查 | `cd backend && cargo fmt --all -- --check` | 项目根 | Rust、rustfmt | 命令退出码 | 终端 | 无产物 |
+| 前端静态检查 | `npm run lint` | `frontend/` | Node、npm | 命令退出码 | 终端 | 无产物 |
+| 前端格式检查 | `npm run format:check` | `frontend/` | Node、npm | 命令退出码 | 终端 | 无产物 |
 | Markdown 死链检查 | `uv run scripts/check-markdown-links.py [--report <path>]` | 项目根 | uv | 命令退出码 | 终端（`--report` 时另写文件） | 自行删除报告 |
 | 任务 DAG 环检测 | `uv run scripts/check-task-dag.py` | 项目根 | uv | 命令退出码 | 终端 | 无产物 |
 | scripts 自身单测 | `uv run python -m unittest discover -s scripts/tests` | 项目根 | uv | 命令退出码 | 终端 | 无产物 |
@@ -35,7 +36,7 @@
 | Demo 单次日志清理 | `uv run scripts/cleanup-test-logs.py --run-id <id> --test-name <name> [--what-if]` | 项目根 | uv | — | 终端 | 仅清理指定 run-id 日志（验收留证前勿清） |
 | 后端测试容器启/停 | `uv run scripts/test-start.py` / `uv run scripts/test-stop.py` | 项目根 | uv、Docker | `test-start.py` 内置 PgDog SQL / Redis / LDAP 探针 | 容器 `cas-test-*` | `test-stop.py` 移除容器，保留 `backend-test-output.log` |
 | ngrok 隧道（第三方回调调试） | `uv run scripts/ngrok-tunnel.py` | 项目根 | uv、Docker | 终端公网 URL 输出 | 终端 | 手动停止 |
-| 后端全量验收 | `uv run scripts/accept-backend.py` | 项目根 | uv、Rust、cargo-nextest、Docker | 委托 `backend-test.py`（含 DDL guard 与容器探针） | `backend-test-output.log` | 结束后自动停容器；日志随下次运行覆盖 |
+| 后端全量验收 | `uv run scripts/backend-test.py` | 项目根 | uv、Rust、cargo-nextest、Docker | DDL guard 与容器探针 | `backend-test-output.log` | 结束后自动停容器；日志随下次运行覆盖 |
 | t-push 门禁+提交推送 | `uv run scripts/push.py -m "<message>" --ci-session <id> [--force-checks] [--verbose]` | 项目根 | uv、git、按改动区域所需工具链 | 各区域单测/构建/格式检查 | 终端（每步一行状态，失败附失败步骤日志尾部与路径）；每步 CI 日志在系统临时目录 `t-tools-push-ci/<repo>-<session>.logs/`，区域 CI 缓存同目录；`--verbose` 输出全量 | 无仓库产物（临时缓存/日志随系统清理） |
 | 发布版本 | `uv run scripts/release.py [X.Y.Z] [--dry-run] [--yes] [--no-push]` | 项目根 | uv、git | 命令退出码 | release commit 与 `vX.Y.Z` tag | — |
 | Docker 镜像构建 | `uv run scripts/docker-build.py` | 项目根 | uv、Docker | 镜像构建退出码 | 本地镜像 | 自行删除镜像 |

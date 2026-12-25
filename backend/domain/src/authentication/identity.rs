@@ -1,4 +1,5 @@
 use crate::{
+    authentication::entities::AuthMethod,
     authorization::{PrincipalRef, principal::principal_types},
     client::entities::ClientApp,
     client_api_keys::entities::ClientApiKey,
@@ -50,6 +51,8 @@ pub enum CredentialScope {
     SubscriptionRead,
     SubscriptionCancel,
     Openid,
+    /// OIDC `phone` scope granted only when `client_app.allow_phone_read == true` and requested in OAuth scope.
+    PhoneRead,
     /// MCP self-face read scopes, requested as the wire tokens `mcp:*` (explicit match in OAuth
     /// handlers — the serde names are storage-only).
     McpProfileRead,
@@ -110,6 +113,8 @@ pub struct TokenCredentialContext {
     pub family_id: Uuid,
     pub credential_class: CredentialClass,
     pub allowed_scopes: HashSet<CredentialScope>,
+    /// Authentication method that established this browser session family.
+    pub auth_method: AuthMethod,
     /// RFC 8707 audience; `Some` only for `CredentialClass::Mcp`, `None` for browser credentials
     pub audience: Option<String>,
 }
@@ -260,6 +265,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             phone: None,
+            phone_version: 0,
             locale: None,
         };
 
@@ -297,6 +303,9 @@ mod tests {
             turnstile_site_key: None,
             turnstile_secret_key: None,
             mcp_token_generation: 0,
+            phone_policy: crate::client::entities::ClientPhonePolicy::Inherit,
+            allow_phone_read: false,
+            default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };

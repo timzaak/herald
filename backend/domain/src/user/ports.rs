@@ -7,6 +7,23 @@ use crate::user::{
 use std::future::Future;
 use uuid::Uuid;
 
+/// Which login identifier column matched the password-login lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginIdentifierKind {
+    Email,
+    Phone,
+    Username,
+}
+
+/// Result of the prioritized login-identifier lookup (email -> phone -> username).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginIdentifierLookup {
+    pub user_id: Uuid,
+    pub password_hash: Option<String>,
+    pub status: i16,
+    pub matched_by: LoginIdentifierKind,
+}
+
 #[cfg_attr(test, mockall::automock)]
 pub trait UserRepository: Send + Sync {
     fn create_user(
@@ -32,7 +49,7 @@ pub trait UserRepository: Send + Sync {
         email: Option<String>,
         phone: Option<String>,
         username: Option<String>,
-    ) -> impl Future<Output = Result<Option<(Uuid, Option<String>, i16)>, CoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<LoginIdentifierLookup>, CoreError>> + Send;
 
     /// Look up a user by bound E.164 phone within a realm; `Ok(None)` when
     /// no account in the realm holds that phone.
@@ -49,6 +66,19 @@ pub trait UserRepository: Send + Sync {
         user_id: Uuid,
         phone: Option<String>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Optimistic-concurrency phone update: only commits if `account.phone_version == expected_phone_version`.
+    /// Stale version maps to `CoreError::BadRequest("Invalid or expired verification code")`.
+    fn set_user_phone_if_version(
+        &self,
+        realm_id: &str,
+        user_id: Uuid,
+        phone: Option<String>,
+        expected_phone_version: i64,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send {
+        let _ = expected_phone_version;
+        self.set_user_phone(realm_id, user_id, phone)
+    }
 
     /// Overwrites `account.locale` with no IS-NULL guard (the signup-time seed
     /// guard lives in mailflow); handlers validate the BCP 47 tag themselves.
@@ -229,6 +259,11 @@ pub trait UserService: Send + Sync {
     ) -> impl Future<Output = Result<String, CoreError>> + Send;
 
     fn login(&self, request: LoginRequest) -> impl Future<Output = Result<User, CoreError>> + Send;
+
+    fn login_with_identifier_kind(
+        &self,
+        request: LoginRequest,
+    ) -> impl Future<Output = Result<(User, LoginIdentifierKind), CoreError>> + Send;
 
     fn register(
         &self,

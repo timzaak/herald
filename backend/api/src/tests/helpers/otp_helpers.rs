@@ -168,30 +168,52 @@ fn sms_phone_digest(e164: &str) -> String {
 }
 
 /// Reproduce `sms_otp::login_otp_key`.
-pub fn sms_otp_cache_key(realm_id: &str, e164: &str) -> String {
-    format!("smsotp:{}:{}", realm_id, sms_phone_digest(e164))
+pub fn sms_otp_cache_key(realm_id: &str, client_id: &str, e164: &str) -> String {
+    format!(
+        "smsotp:login:{}:{}:{}",
+        realm_id,
+        client_id,
+        sms_phone_digest(e164)
+    )
 }
 
 /// Reproduce `sms_otp::login_attempts_key`.
-pub fn sms_otp_attempts_key(realm_id: &str, e164: &str) -> String {
-    format!("smsotp:attempts:{}:{}", realm_id, sms_phone_digest(e164))
+pub fn sms_otp_attempts_key(realm_id: &str, client_id: &str, e164: &str) -> String {
+    format!(
+        "smsotp:login:attempts:{}:{}:{}",
+        realm_id,
+        client_id,
+        sms_phone_digest(e164)
+    )
 }
 
 /// Reproduce `user_phone::bind_otp_key`.
-pub fn sms_bind_otp_key(realm_id: &str, user_id: uuid::Uuid, e164: &str) -> String {
+pub fn sms_bind_otp_key(
+    realm_id: &str,
+    client_id: &str,
+    user_id: uuid::Uuid,
+    e164: &str,
+) -> String {
     format!(
-        "smsotp:bind:{}:{}:{}",
+        "smsotp:bind:{}:{}:{}:{}",
         realm_id,
+        client_id,
         user_id,
         sms_phone_digest(e164)
     )
 }
 
 /// Reproduce `user_phone::bind_attempts_key`.
-pub fn sms_bind_attempts_key(realm_id: &str, user_id: uuid::Uuid, e164: &str) -> String {
+pub fn sms_bind_attempts_key(
+    realm_id: &str,
+    client_id: &str,
+    user_id: uuid::Uuid,
+    e164: &str,
+) -> String {
     format!(
-        "smsotp:bind:attempts:{}:{}:{}",
+        "smsotp:bind:attempts:{}:{}:{}:{}",
         realm_id,
+        client_id,
         user_id,
         sms_phone_digest(e164)
     )
@@ -215,23 +237,71 @@ pub async fn read_sms_admin_rebind_code(
         .expect("failed to read admin rebind debug code")
 }
 
-/// Inject a known SMS login-OTP code (see `inject_otp_code`; attempts 0 = fresh counter).
+/// Raw login OTP code from the non-production debug companion key.
+pub async fn read_sms_login_debug_code(
+    ctx: &TestContext,
+    realm_id: &str,
+    client_id: &str,
+    e164: &str,
+) -> Option<String> {
+    let conn = &ctx._app_state.cache;
+    conn.get(&otp_debug_key(&sms_otp_cache_key(
+        realm_id, client_id, e164,
+    )))
+    .await
+    .expect("failed to read login OTP debug code")
+}
+
+/// Raw bind OTP code from the non-production debug companion key.
+pub async fn read_sms_bind_debug_code(
+    ctx: &TestContext,
+    realm_id: &str,
+    client_id: &str,
+    user_id: uuid::Uuid,
+    e164: &str,
+) -> Option<String> {
+    let conn = &ctx._app_state.cache;
+    conn.get(&otp_debug_key(&sms_bind_otp_key(
+        realm_id, client_id, user_id, e164,
+    )))
+    .await
+    .expect("failed to read bind OTP debug code")
+}
+
+/// Inject a known SMS login-OTP code scoped to `(realm_id, client_id, user_id, phone_version)`.
 pub async fn inject_sms_otp_code(
     ctx: &TestContext,
     realm_id: &str,
+    client_id: &str,
     e164: &str,
     code: &str,
     attempts: i64,
     max_attempts: i64,
     ttl_secs: u64,
 ) {
-    inject_sms_code_at_key(
+    let (user_id, phone_version): (uuid::Uuid, i64) =
+        sqlx::query_as("SELECT id, phone_version FROM account WHERE realm_id = $1 AND phone = $2")
+            .bind(realm_id)
+            .bind(e164)
+            .fetch_one(&ctx._app_state.pool)
+            .await
+            .expect("inject_sms_otp_code requires an account bound to the phone");
+    inject_scoped_sms_code_at_key(
         ctx,
-        &sms_otp_cache_key(realm_id, e164),
-        &sms_otp_attempts_key(realm_id, e164),
-        code,
+        &sms_otp_cache_key(realm_id, client_id, e164),
+        &sms_otp_attempts_key(realm_id, client_id, e164),
+        herald_api_base::application::http::auth::util::ScopedSmsOtp {
+            code: hash_otp_code(code),
+            realm_id: realm_id.to_string(),
+            client_id: client_id.to_string(),
+            user_id,
+            phone_e164: e164.to_string(),
+            purpose: herald_api_base::application::http::auth::util::SmsOtpPurpose::Login,
+            phone_version,
+            max_attempts,
+            expires_at_ms: now_epoch_ms() + ttl_secs * 1000,
+        },
         attempts,
-        max_attempts,
         ttl_secs,
     )
     .await;
@@ -240,6 +310,7 @@ pub async fn inject_sms_otp_code(
 pub async fn inject_sms_bind_code(
     ctx: &TestContext,
     realm_id: &str,
+    client_id: &str,
     user_id: uuid::Uuid,
     e164: &str,
     code: &str,
@@ -247,41 +318,43 @@ pub async fn inject_sms_bind_code(
     max_attempts: i64,
     ttl_secs: u64,
 ) {
-    inject_sms_code_at_key(
+    let phone_version: i64 =
+        sqlx::query_scalar("SELECT phone_version FROM account WHERE realm_id = $1 AND id = $2")
+            .bind(realm_id)
+            .bind(user_id)
+            .fetch_one(&ctx._app_state.pool)
+            .await
+            .expect("inject_sms_bind_code requires the target account");
+    inject_scoped_sms_code_at_key(
         ctx,
-        &sms_bind_otp_key(realm_id, user_id, e164),
-        &sms_bind_attempts_key(realm_id, user_id, e164),
-        code,
+        &sms_bind_otp_key(realm_id, client_id, user_id, e164),
+        &sms_bind_attempts_key(realm_id, client_id, user_id, e164),
+        herald_api_base::application::http::auth::util::ScopedSmsOtp {
+            code: hash_otp_code(code),
+            realm_id: realm_id.to_string(),
+            client_id: client_id.to_string(),
+            user_id,
+            phone_e164: e164.to_string(),
+            purpose: herald_api_base::application::http::auth::util::SmsOtpPurpose::Bind,
+            phone_version,
+            max_attempts,
+            expires_at_ms: now_epoch_ms() + ttl_secs * 1000,
+        },
         attempts,
-        max_attempts,
         ttl_secs,
     )
     .await;
 }
 
-/// Matches production `store_sms_otp_code` semantics (`expires_at_ms` is NOT
-/// optional in the SMS family).
-async fn inject_sms_code_at_key(
+async fn inject_scoped_sms_code_at_key(
     ctx: &TestContext,
     key: &str,
     attempts_key: &str,
-    code: &str,
+    stored: herald_api_base::application::http::auth::util::ScopedSmsOtp,
     attempts: i64,
-    max_attempts: i64,
     ttl_secs: u64,
 ) {
-    #[derive(serde::Serialize)]
-    struct SmsStoredOtp {
-        code: String,
-        max_attempts: i64,
-        expires_at_ms: u64,
-    }
-    let stored = SmsStoredOtp {
-        code: hash_otp_code(code),
-        max_attempts,
-        expires_at_ms: now_epoch_ms() + ttl_secs * 1000,
-    };
-    let stored_json = serde_json::to_string(&stored).expect("failed to serialize SmsStoredOtp");
+    let stored_json = serde_json::to_string(&stored).expect("failed to serialize ScopedSmsOtp");
     let conn = &ctx._app_state.cache;
     conn.set_ex(key, stored_json.into_bytes(), ttl_secs)
         .await
@@ -298,16 +371,26 @@ async fn inject_sms_code_at_key(
 }
 
 /// The key for "no code was issued" absence proofs.
-pub async fn read_sms_otp_code(ctx: &TestContext, realm_id: &str, e164: &str) -> Option<String> {
+pub async fn read_sms_otp_code(
+    ctx: &TestContext,
+    realm_id: &str,
+    client_id: &str,
+    e164: &str,
+) -> Option<String> {
     let conn = &ctx._app_state.cache;
-    conn.get(&sms_otp_cache_key(realm_id, e164))
+    conn.get(&sms_otp_cache_key(realm_id, client_id, e164))
         .await
         .expect("failed to read SMS code key")
 }
 
-pub async fn read_sms_otp_attempts(ctx: &TestContext, realm_id: &str, e164: &str) -> Option<i64> {
+pub async fn read_sms_otp_attempts(
+    ctx: &TestContext,
+    realm_id: &str,
+    client_id: &str,
+    e164: &str,
+) -> Option<i64> {
     let conn = &ctx._app_state.cache;
-    conn.get(&sms_otp_attempts_key(realm_id, e164))
+    conn.get(&sms_otp_attempts_key(realm_id, client_id, e164))
         .await
         .expect("failed to read SMS attempt counter")
         .and_then(|v| v.parse().ok())

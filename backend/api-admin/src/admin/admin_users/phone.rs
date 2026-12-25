@@ -11,27 +11,29 @@ use validator::Validate;
 
 use crate::admin::admin_users::types::ErrorResponse;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, OtpRecord, SmsOtpFailure, claim_sms_otp_code, hash_otp_code, is_sms_configured,
-    load_phone_login_settings, map_sms_send_error, mask_phone, normalize_phone, now_epoch_ms,
-    phone_in_use_conflict, rate_limit_hit, store_otp_debug_echo, store_otp_record,
-    user_agent_from_headers,
+    ClientIp, ScopedSmsOtp, SmsOtpFailure, SmsOtpPurpose, claim_sms_otp_code,
+    load_phone_login_settings, map_sms_send_error, mask_phone, parse_phone, phone_in_use_conflict,
+    rate_limit_hit, store_otp_debug_echo, store_scoped_sms_otp_code, user_agent_from_headers,
 };
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::audit::AuditContext;
+use herald_core::domain::audit::{AuditAction, AuditContext};
 use herald_core::domain::authentication::Identity;
+use herald_core::domain::client::ADMIN_WEB_CONSOLE_CLIENT_ID;
 use herald_core::domain::common::entities::app_errors::CoreError;
+use herald_core::domain::oauth::is_placeholder_email;
 use herald_core::domain::security_constants::{
     SMS_ADMIN_REBIND_CONFIRM_IP_RATE_LIMIT, SMS_ADMIN_REBIND_SEND_IP_RATE_LIMIT,
-    SMS_OTP_CODE_TTL_SECONDS, SMS_OTP_MAX_ATTEMPTS, SMS_OTP_SEND_PHONE_RATE_LIMIT,
-    unified_sms_budget_key,
+    SMS_OTP_CODE_TTL_SECONDS, SMS_OTP_SEND_PHONE_RATE_LIMIT, unified_sms_budget_key,
 };
 use herald_core::domain::user::AdminUserService;
 use herald_core::domain::user::UserStatus;
 use herald_core::domain::user::admin_errors::UserAdminError;
+use herald_core::domain::user::entities::User;
 use herald_core::domain::user::ports::UserRepository;
-use herald_core::third::sms::SmsService;
+use herald_core::third::email::{AdminPhoneChangeKind, EmailService};
+use herald_core::third::sms::{SmsLocalePreference, SmsService};
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
@@ -59,31 +61,6 @@ pub struct AdminPhoneRebindConfirmResponse {
     pub masked_phone: String,
 }
 
-/// Pending rebind record (Redis, TTL ≤ 300s, newest-wins per target user);
-/// losing it costs a resend, never data.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct AdminRebindPending {
-    #[serde(rename = "newPhone")]
-    pub(crate) new_phone: String,
-    code: String,
-    #[serde(rename = "maxAttempts")]
-    max_attempts: i64,
-    #[serde(rename = "expiresAtMs")]
-    expires_at_ms: u64,
-}
-
-impl OtpRecord for AdminRebindPending {
-    fn code(&self) -> &str {
-        &self.code
-    }
-    fn max_attempts(&self) -> i64 {
-        self.max_attempts
-    }
-    fn expires_at_ms(&self) -> u64 {
-        self.expires_at_ms
-    }
-}
-
 pub(crate) fn pending_key(realm_id: &str, user_id: Uuid) -> String {
     format!("smsotp:adminrebind:{realm_id}:{user_id}")
 }
@@ -92,11 +69,13 @@ fn pending_attempts_key(realm_id: &str, user_id: Uuid) -> String {
     format!("smsotp:adminrebind:attempts:{realm_id}:{user_id}")
 }
 
-/// Masked NEW phone of the pending rebind; absent/expired reads as None.
+/// Masked NEW phone of the pending rebind; absent, expired, or invalidated by a
+/// newer `phone_version` reads as `None` (US-SP-001).
 pub(crate) async fn read_pending_rebind_phone(
     state: &AppState,
     realm_id: &str,
     user_id: Uuid,
+    current_phone_version: i64,
 ) -> Option<String> {
     let raw: Option<String> = state
         .cache
@@ -104,8 +83,18 @@ pub(crate) async fn read_pending_rebind_phone(
         .await
         .ok()
         .flatten();
-    raw.and_then(|json| serde_json::from_str::<AdminRebindPending>(&json).ok())
-        .and_then(|pending| mask_phone(&pending.new_phone))
+    raw.and_then(|json| serde_json::from_str::<ScopedSmsOtp>(&json).ok())
+        .filter(|pending| {
+            pending.matches_context(
+                realm_id,
+                ADMIN_WEB_CONSOLE_CLIENT_ID,
+                Some(user_id),
+                None,
+                SmsOtpPurpose::AdminRebind,
+                Some(current_phone_version),
+            )
+        })
+        .and_then(|pending| mask_phone(&pending.phone_e164))
 }
 
 fn map_user_admin_error(e: UserAdminError) -> ApiError {
@@ -128,16 +117,49 @@ async fn require_target_in_realm(
     state: &AppState,
     realm_id: &str,
     user_id: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<User, ApiError> {
     match state.user_repository.get_user_by_id(user_id).await {
-        Ok(user) if user.realm_id == realm_id && user.status != UserStatus::Deleted => Ok(()),
+        Ok(user) if user.realm_id == realm_id && user.status != UserStatus::Deleted => Ok(user),
         Ok(_) => Err(ApiError::not_found("User not found")),
         Err(CoreError::NotFound) => Err(ApiError::not_found("User not found")),
         Err(e) => Err(ApiError::from(e)),
     }
 }
 
-/// Remove a user's phone binding (admin disposition; audit recorded).
+/// Best-effort localized security email notice to the target user after an admin
+/// phone unbind or rebind succeeds (US-SP-002). Uses target user's `account.locale`
+/// only (never the admin's `Accept-Language`), skips placeholder emails, and never
+/// rolls back the committed change on mail delivery failure.
+async fn notify_user_admin_phone_changed(
+    state: &AppState,
+    realm_id: &str,
+    target: &User,
+    kind: AdminPhoneChangeKind,
+    masked_new_phone: Option<&str>,
+) {
+    if target.email.trim().is_empty() || is_placeholder_email(&target.email) {
+        return;
+    }
+    if let Err(error) = EmailService::send_admin_phone_changed_notice(
+        &state.pool,
+        realm_id,
+        &target.email,
+        kind,
+        masked_new_phone,
+        target.locale.as_deref(),
+    )
+    .await
+    {
+        tracing::warn!(
+            %error,
+            realm_id = %realm_id,
+            user_id = %target.id,
+            "Failed to send best-effort admin phone-change email notice"
+        );
+    }
+}
+
+/// Remove a user's phone binding (admin disposition; privilege parity + audit + email notice).
 #[utoipa::path(
     delete,
     path = "/api/users/{userId}/phone",
@@ -150,7 +172,7 @@ async fn require_target_in_realm(
         (status = 204, description = "Phone unbound"),
         (status = 400, description = "No phone bound to the account", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden - Insufficient permissions (users.manage)", body = ErrorResponse),
+        (status = 403, description = "Forbidden - Insufficient permissions or target privilege parity", body = ErrorResponse),
         (status = 404, description = "User not found (including cross-realm targets)", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse),
     ),
@@ -174,6 +196,19 @@ pub async fn admin_user_phone_unbind(
         .await
         .map_err(map_user_admin_error)?;
 
+    if let Ok(target) = state.user_repository.get_user_by_id(user_id).await
+        && target.realm_id == realm_id
+    {
+        notify_user_admin_phone_changed(
+            &state,
+            &realm_id,
+            &target,
+            AdminPhoneChangeKind::Unbound,
+            None,
+        )
+        .await;
+    }
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -189,9 +224,9 @@ pub async fn admin_user_phone_unbind(
     request_body = AdminPhoneRebindSendRequest,
     responses(
         (status = 200, description = "Code sent to the new phone; pending rebind registered", body = AdminPhoneRebindSendResponse),
-        (status = 400, description = "SMS channel not configured / invalid phone", body = ErrorResponse),
+        (status = 400, description = "SMS channel not configured / region not allowed / invalid phone", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden - Insufficient permissions (users.manage)", body = ErrorResponse),
+        (status = 403, description = "Forbidden - Insufficient permissions or target privilege parity", body = ErrorResponse),
         (status = 404, description = "User not found (including cross-realm targets)", body = ErrorResponse),
         (status = 409, description = "Phone already in use (or already the target's binding)", body = ErrorResponse),
         (status = 429, description = "Rate limited", body = ErrorResponse),
@@ -204,20 +239,32 @@ pub async fn admin_user_phone_rebind_send(
     Extension(identity): Extension<Identity>,
     Path(user_id): Path<Uuid>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<AdminPhoneRebindSendRequest>>,
 ) -> Result<ApiResult<AdminPhoneRebindSendResponse>, ApiError> {
-    let admin = AdminIdentity::require(identity, "user phone management")?;
+    let admin = AdminIdentity::require(identity.clone(), "user phone management")?;
     admin.require_permission(&state, "users", "manage").await?;
     let realm_id = admin.realm_id().to_string();
 
-    require_target_in_realm(&state, &realm_id, user_id).await?;
+    let target = require_target_in_realm(&state, &realm_id, user_id).await?;
 
-    // Channel gate, NOT the phone-login switch (account-data operation).
-    if !is_sms_configured(&state, &realm_id).await? {
-        return Err(ApiError::bad_request(
-            "SMS channel is not configured for this realm".to_string(),
-        ));
-    }
+    // US-SP-002: enforce target privilege parity BEFORE any SMS channel/uniqueness check or send.
+    let ctx = AuditContext::admin(
+        admin.identity(),
+        ip.clone(),
+        user_agent_from_headers(&headers),
+    );
+    state
+        .admin_user_service
+        .verify_target_privilege_parity(
+            identity,
+            ctx,
+            &realm_id,
+            user_id,
+            AuditAction::PhoneAdminRebind,
+        )
+        .await
+        .map_err(map_user_admin_error)?;
 
     rate_limit_hit(
         &state,
@@ -228,8 +275,14 @@ pub async fn admin_user_phone_rebind_send(
     .await?;
 
     let settings = load_phone_login_settings(&state, &realm_id).await?;
-    let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
+    let parsed = parse_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
+    let e164 = parsed.e164;
+
+    // Channel & region-routing gate (NOT the phone-login switch — account-data operation).
+    let route = SmsService::resolve_route(&state.pool, &realm_id, &e164, &parsed.region)
+        .await
+        .map_err(map_sms_send_error)?;
 
     // 409 pre-check: another account's binding or the target's own (no-op rebind is a client error).
     match state
@@ -252,39 +305,44 @@ pub async fn admin_user_phone_rebind_send(
     )
     .await?;
 
-    // Newest-wins record + cleared attempt counter; payload rides the extra `newPhone` field.
     let code = herald_core::third::sms::generate_sms_code();
-    {
-        let pending = AdminRebindPending {
-            new_phone: e164.clone(),
-            code: hash_otp_code(&code),
-            max_attempts: SMS_OTP_MAX_ATTEMPTS,
-            // Saturating: a pinned-far-future expiry beats a wrapped one.
-            expires_at_ms: now_epoch_ms()
-                .saturating_add(SMS_OTP_CODE_TTL_SECONDS.saturating_mul(1000)),
-        };
-        let key = pending_key(&realm_id, user_id);
-        store_otp_record(
-            &state.cache,
-            &key,
-            &pending_attempts_key(&realm_id, user_id),
-            &pending,
-            SMS_OTP_CODE_TTL_SECONDS,
-        )
-        .await?;
-        store_otp_debug_echo(
-            &state.cache,
-            &key,
-            &code,
-            SMS_OTP_CODE_TTL_SECONDS,
-            &state.app_env,
-        )
-        .await?;
-    }
+    let key = pending_key(&realm_id, user_id);
+    store_scoped_sms_otp_code(
+        &state.cache,
+        &key,
+        &pending_attempts_key(&realm_id, user_id),
+        &code,
+        &realm_id,
+        ADMIN_WEB_CONSOLE_CLIENT_ID,
+        user_id,
+        &e164,
+        SmsOtpPurpose::AdminRebind,
+        target.phone_version,
+    )
+    .await?;
+    store_otp_debug_echo(
+        &state.cache,
+        &key,
+        &code,
+        SMS_OTP_CODE_TTL_SECONDS,
+        &state.app_env,
+    )
+    .await?;
 
-    SmsService::send_otp(&state.pool, &realm_id, &e164, &code)
-        .await
-        .map_err(map_sms_send_error)?;
+    // US-SP-006: admin rebind selects template strictly from target user's `account.locale`,
+    // never from the administrator's `Accept-Language` header.
+    SmsService::send_otp_with_route(
+        &route,
+        &e164,
+        &code,
+        SmsLocalePreference {
+            user_locale: target.locale.as_deref(),
+            request_accept_language: None,
+            client_default_locale: None,
+        },
+    )
+    .await
+    .map_err(map_sms_send_error)?;
 
     Ok(ApiResult::ok(AdminPhoneRebindSendResponse {
         masked_new_phone: mask_phone(&e164).unwrap_or_else(|| "****".to_string()),
@@ -306,7 +364,7 @@ pub async fn admin_user_phone_rebind_send(
         (status = 200, description = "Rebind applied", body = AdminPhoneRebindConfirmResponse),
         (status = 400, description = "No pending rebind / code wrong, expired or exhausted", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden - Insufficient permissions (users.manage)", body = ErrorResponse),
+        (status = 403, description = "Forbidden - Insufficient permissions or target privilege parity", body = ErrorResponse),
         (status = 404, description = "User not found (including cross-realm targets)", body = ErrorResponse),
         (status = 409, description = "Phone already in use (concurrent race; resend required)", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse),
@@ -325,7 +383,27 @@ pub async fn admin_user_phone_rebind_confirm(
     admin.require_permission(&state, "users", "manage").await?;
     let realm_id = admin.realm_id().to_string();
 
-    require_target_in_realm(&state, &realm_id, user_id).await?;
+    let target = require_target_in_realm(&state, &realm_id, user_id).await?;
+
+    // Check target privilege parity BEFORE touching the rate-limit bucket or consuming
+    // the pending OTP so a lower-privileged admin cannot exhaust/destroy or probe
+    // another admin's pending rebind.
+    let ctx = AuditContext::admin(
+        admin.identity(),
+        ip.clone(),
+        user_agent_from_headers(&headers),
+    );
+    state
+        .admin_user_service
+        .verify_target_privilege_parity(
+            identity.clone(),
+            ctx.clone(),
+            &realm_id,
+            user_id,
+            AuditAction::PhoneAdminRebind,
+        )
+        .await
+        .map_err(map_user_admin_error)?;
 
     // Bounds code guessing independent of the resend budget.
     rate_limit_hit(
@@ -337,7 +415,7 @@ pub async fn admin_user_phone_rebind_confirm(
     .await?;
 
     // Failure wording is family-specific ("rebind"), so the variants map here.
-    let pending: AdminRebindPending = match claim_sms_otp_code(
+    let pending: ScopedSmsOtp = match claim_sms_otp_code(
         &state.cache,
         &pending_key(&realm_id, user_id),
         &pending_attempts_key(&realm_id, user_id),
@@ -364,15 +442,44 @@ pub async fn admin_user_phone_rebind_confirm(
         }
     };
 
-    let ctx = AuditContext::admin(admin.identity(), ip, user_agent_from_headers(&headers));
+    if !pending.matches_context(
+        &realm_id,
+        ADMIN_WEB_CONSOLE_CLIENT_ID,
+        Some(user_id),
+        None,
+        SmsOtpPurpose::AdminRebind,
+        Some(target.phone_version),
+    ) {
+        return Err(ApiError::bad_request(
+            "Invalid or expired verification code",
+        ));
+    }
+
     state
         .admin_user_service
-        .rebind_user_phone(identity, ctx, &realm_id, user_id, &pending.new_phone)
+        .rebind_user_phone(
+            identity,
+            ctx,
+            &realm_id,
+            user_id,
+            &pending.phone_e164,
+            Some(pending.phone_version),
+        )
         .await
         .map_err(map_user_admin_error)?;
 
+    let masked = mask_phone(&pending.phone_e164).unwrap_or_else(|| "****".to_string());
+    notify_user_admin_phone_changed(
+        &state,
+        &realm_id,
+        &target,
+        AdminPhoneChangeKind::Rebound,
+        Some(&masked),
+    )
+    .await;
+
     Ok(ApiResult::ok(AdminPhoneRebindConfirmResponse {
-        masked_phone: mask_phone(&pending.new_phone).unwrap_or_else(|| "****".to_string()),
+        masked_phone: masked,
     }))
 }
 
@@ -388,26 +495,5 @@ mod tests {
             "smsotp:adminrebind:r1:00000000-0000-0000-0000-000000000000"
         );
         assert!(pending_attempts_key("r1", user).starts_with("smsotp:adminrebind:attempts:r1:"));
-    }
-
-    #[test]
-    fn pending_record_round_trips_camel_case_fields() {
-        // Pin the Redis wire names — changing a field name would silently
-        // invalidate stored records.
-        let pending = AdminRebindPending {
-            new_phone: "+8613800138000".to_string(),
-            code: "123456".to_string(),
-            max_attempts: SMS_OTP_MAX_ATTEMPTS,
-            expires_at_ms: 1_700_000_000_000,
-        };
-        let json = serde_json::to_string(&pending).unwrap();
-        assert!(
-            json.contains("\"newPhone\":\"+8613800138000\""),
-            "got {json}"
-        );
-        assert!(json.contains("\"maxAttempts\":5"), "got {json}");
-        assert!(json.contains("\"expiresAtMs\":1700000000000"), "got {json}");
-        let back: AdminRebindPending = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.new_phone, "+8613800138000");
     }
 }

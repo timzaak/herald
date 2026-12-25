@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Extension, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -15,7 +15,8 @@ use herald_core::domain::audit::{
     NewAuditEvent,
 };
 use herald_core::domain::authentication::{
-    BrowserTokenService, Identity, RefreshError, TokenCredentialContext,
+    AuthMethod, BrowserTokenService, Identity, RefreshError, TargetOperation,
+    TokenCredentialContext,
 };
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::client::{
@@ -54,6 +55,11 @@ pub struct RefreshBrowserTokenRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchClientRequest {
     pub target_client_id: String,
+    /// Optional one-time `sso_reauth` ticket required when the current session's `auth_method`
+    /// does not satisfy the target Client App's `phone_policy` (US-SP-008).
+    #[serde(default)]
+    #[schema(required = false)]
+    pub reauth_token: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -167,13 +173,51 @@ pub async fn switch_client(
         return Err(ApiError::bad_request("target client is unavailable"));
     }
 
+    // US-SP-008: check whether the current session's auth_method satisfies the target
+    // app's phone_policy. If not, require a valid `sso_reauth` ticket without revoking
+    // the source session.
+    let reauth_required =
+        !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+            &state,
+            &user.realm_id,
+            target.phone_policy,
+            context.auth_method,
+        )
+        .await?;
+    let next_auth_method = if reauth_required {
+        let Some(token) = request
+            .reauth_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(ApiError::with_error_code(
+                StatusCode::FORBIDDEN,
+                "reauth_required",
+                "Re-authentication is required to access this client application",
+            ));
+        };
+        crate::reauth::consume_reauth(
+            &state,
+            &identity,
+            &context,
+            token,
+            TargetOperation::SsoReauth,
+        )
+        .await?;
+        AuthMethod::Reauth
+    } else {
+        context.auth_method
+    };
+
     let token_service = &state.browser_token_service;
     let tokens = token_service
-        .create_first_party_token_family(
+        .create_first_party_token_family_with_auth_method(
             user,
             &target,
             user_agent_from_headers(&headers),
             Some(ip.clone()),
+            next_auth_method,
         )
         .await
         .map_err(|error| {
@@ -272,6 +316,7 @@ mod tests {
             family_id: Uuid::now_v7(),
             credential_class,
             allowed_scopes: HashSet::new(),
+            auth_method: AuthMethod::Unknown,
             audience: None,
         }
     }

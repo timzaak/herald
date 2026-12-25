@@ -25,7 +25,7 @@ use herald_core::domain::audit::{
     ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
     NewAuditEvent,
 };
-use herald_core::domain::authentication::BrowserTokenService;
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::legal::{AgreementType, ConsentSource};
 use herald_core::domain::security_constants::{
@@ -743,6 +743,7 @@ pub async fn verify(
             "client_app_id": client_app.id,
             "client_ip": ip.clone(),
             "flow": "custom_user_ui",
+            "auth_method": AuthMethod::EmailOtp.as_str(),
         });
         state
             .cache
@@ -812,6 +813,7 @@ pub async fn verify(
             &client_app,
             user_agent.clone(),
             Some(ip.clone()),
+            herald_core::domain::authentication::entities::AuthMethod::EmailOtp,
         )
         .await?;
         let body = serde_json::json!({
@@ -825,7 +827,13 @@ pub async fn verify(
 
     let tokens = state
         .browser_token_service
-        .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
+        .create_token_family_with_auth_method(
+            &user,
+            &client_app,
+            user_agent.clone(),
+            Some(ip.clone()),
+            AuthMethod::EmailOtp,
+        )
         .await?;
 
     if let Err(audit_err) = state

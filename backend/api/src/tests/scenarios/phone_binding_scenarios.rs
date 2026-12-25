@@ -203,6 +203,7 @@ async fn test_scenario_phone_bind_send_then_confirm_success(ctx: &mut TestContex
     inject_sms_bind_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         user_id,
         &e164,
         known_code,
@@ -373,6 +374,7 @@ async fn test_scenario_phone_rebind_old_value_unchanged_until_confirm(ctx: &mut 
     inject_sms_bind_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         user_id,
         &new_e164,
         known_code,
@@ -714,12 +716,34 @@ async fn test_scenario_anonymization_clears_phone_and_login_reports_unregistered
         .oneshot(request)
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value = crate::tests::response_json(resp).await;
-    assert_eq!(body["code"], "phone_not_registered");
+    assert_eq!(body["message"], "ok");
     assert_eq!(
         wiremock.received_requests().await.unwrap().len(),
         0,
         "anonymized numbers must not receive SMS"
+    );
+
+    let verify_resp = ctx
+        .create_unified_test_router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/auth/{}/login/sms-otp/verify", ctx._realm_id))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"clientId": ctx._client_id, "phone": e164, "code": "123456"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(verify_resp.status(), StatusCode::BAD_REQUEST);
+    let verify_body: serde_json::Value = crate::tests::response_json(verify_resp).await;
+    assert_eq!(
+        verify_body["message"],
+        "Invalid or expired verification code"
     );
 }

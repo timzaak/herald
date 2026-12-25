@@ -52,6 +52,7 @@ mod realm_admin_tests {
             provider_ids: vec![],
             status: UserStatus::Normal,
             phone: None,
+            phone_version: 0,
             locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -92,6 +93,9 @@ mod realm_admin_tests {
             turnstile_site_key: None,
             turnstile_secret_key: None,
             mcp_token_generation: 0,
+            phone_policy: crate::client::entities::ClientPhonePolicy::Inherit,
+            allow_phone_read: false,
+            default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

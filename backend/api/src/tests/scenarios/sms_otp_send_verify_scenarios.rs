@@ -1,4 +1,4 @@
-// SMS OTP login scenarios (US-PL-002): bound-user login, no-auto-register 409, anti-enumeration, normalization, code lifecycle, disabled-account and consent gates.
+// SMS OTP login scenarios (US-PL-002, US-SP-003): bound-user login, anti-enumeration uniform 200/400 (no auto-register, no 409), normalization, code lifecycle, disabled-account and consent gates.
 // Harness: the SMS channel fails loud when unconfigured (real wiremock dispatch asserted); enforce_in_dev defaults false — rate-limit branches assert non-429 and MUST NOT be strengthened to 429.
 
 use crate::tests::helpers::otp_helpers::{
@@ -115,6 +115,7 @@ async fn test_scenario_sms_otp_send_then_verify_login_success(ctx: &mut TestCont
     inject_sms_otp_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         &e164,
         known_code,
         0,
@@ -132,22 +133,27 @@ async fn test_scenario_sms_otp_send_then_verify_login_success(ctx: &mut TestCont
     assert!(verify_body["refreshToken"].as_str().is_some());
 }
 
-/// US-PL-002 (scenario 4)
+/// US-PL-002 / US-SP-003: unregistered phone gets a uniform 200 fake success
+/// without sending SMS, creating an account, storing an OTP, or debiting the
+/// shared SMS budget; verifying any code returns the uniform 400.
 #[test_context(TestContext)]
 #[tokio::test]
-async fn test_scenario_sms_otp_send_unregistered_rejected_without_account_creation(
+async fn test_scenario_sms_otp_send_unregistered_uniform_200_without_account_creation(
     ctx: &mut TestContext,
 ) {
     let wiremock = enable_phone_login(ctx).await;
 
     let unknown = format!("+86{}", unique_cn_phone("137"));
     let resp = send_otp(ctx, &unknown).await;
-    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value = crate::tests::response_json(resp).await;
-    assert_eq!(body["code"], "phone_not_registered");
+    assert_eq!(body["message"], "ok");
+    assert_eq!(body["expiresInSeconds"], SMS_OTP_CODE_TTL_SECONDS);
     assert!(
-        body.get("agreements").is_none() || body["agreements"].is_null(),
-        "the SMS 409 must NOT carry an agreements payload (no auto-register)"
+        body["maskedPhone"]
+            .as_str()
+            .is_some_and(|m| m.contains("****")),
+        "unregistered fake-success response must mirror the maskedPhone shape"
     );
 
     let created: i64 =
@@ -159,7 +165,7 @@ async fn test_scenario_sms_otp_send_unregistered_rejected_without_account_creati
             .unwrap();
     assert_eq!(created, 0, "unregistered phone must not create an account");
     assert!(
-        read_sms_otp_code(ctx, &ctx._realm_id, &unknown)
+        read_sms_otp_code(ctx, &ctx._realm_id, &ctx._client_id, &unknown)
             .await
             .is_none(),
         "no code may be stored for an unregistered phone"
@@ -168,6 +174,14 @@ async fn test_scenario_sms_otp_send_unregistered_rejected_without_account_creati
         wiremock.received_requests().await.unwrap().len(),
         0,
         "no SMS may be dispatched for an unregistered phone"
+    );
+
+    let verify_resp = verify_otp(ctx, &unknown, "123456").await;
+    assert_eq!(verify_resp.status(), StatusCode::BAD_REQUEST);
+    let verify_body: serde_json::Value = crate::tests::response_json(verify_resp).await;
+    assert_eq!(
+        verify_body["message"],
+        "Invalid or expired verification code"
     );
 }
 
@@ -199,7 +213,7 @@ async fn test_scenario_sms_otp_send_disabled_account_fake_success_no_code(ctx: &
     let body: serde_json::Value = crate::tests::response_json(resp).await;
     assert_eq!(body["message"], "ok");
     assert!(
-        read_sms_otp_code(ctx, &ctx._realm_id, &e164)
+        read_sms_otp_code(ctx, &ctx._realm_id, &ctx._client_id, &e164)
             .await
             .is_none(),
         "no code may be stored for a non-active account"
@@ -235,7 +249,7 @@ async fn test_scenario_sms_otp_writing_forms_normalize_to_same_account(ctx: &mut
             "writing form {form:?} must resolve to the bound account"
         );
         assert!(
-            read_sms_otp_code(ctx, &ctx._realm_id, &e164)
+            read_sms_otp_code(ctx, &ctx._realm_id, &ctx._client_id, &e164)
                 .await
                 .is_some(),
             "form {form:?} must store its code under the normalized key"
@@ -293,8 +307,8 @@ async fn test_scenario_sms_otp_send_invalid_phone_uniform_400(ctx: &mut TestCont
 async fn test_scenario_sms_otp_dangling_channel_state_rejected(ctx: &mut TestContext) {
     seed_phone_login_config(&ctx._app_state.pool, &ctx._realm_id, true).await;
 
-    // The not-registered 409 fires before the channel gate, so the
-    // dangling-channel 400 is only observable for a registered active phone.
+    // Static channel/route check runs before user lookup, so a dangling
+    // channel fails explicitly with 400 regardless of registration state.
     let e164 = format!("+86{}", unique_cn_phone("138"));
     create_active_phone_user(ctx, "pl002-dangling@test.com", &e164, true).await;
 
@@ -319,6 +333,7 @@ async fn test_scenario_sms_otp_verify_wrong_code_attempts_then_exhaustion(ctx: &
     inject_sms_otp_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         &e164,
         "999999",
         0,
@@ -331,7 +346,7 @@ async fn test_scenario_sms_otp_verify_wrong_code_attempts_then_exhaustion(ctx: &
         let resp = verify_otp(ctx, &e164, "000000").await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
-            read_sms_otp_attempts(ctx, &ctx._realm_id, &e164).await,
+            read_sms_otp_attempts(ctx, &ctx._realm_id, &ctx._client_id, &e164).await,
             Some(i),
             "attempt counter must climb one per wrong submission"
         );
@@ -340,7 +355,7 @@ async fn test_scenario_sms_otp_verify_wrong_code_attempts_then_exhaustion(ctx: &
     let resp = verify_otp(ctx, &e164, "000000").await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     assert!(
-        read_sms_otp_code(ctx, &ctx._realm_id, &e164)
+        read_sms_otp_code(ctx, &ctx._realm_id, &ctx._client_id, &e164)
             .await
             .is_none(),
         "exhaustion must delete the code"
@@ -366,6 +381,7 @@ async fn test_scenario_sms_otp_verify_one_time_consumption_no_replay(ctx: &mut T
     inject_sms_otp_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         &e164,
         "111222",
         0,
@@ -410,6 +426,7 @@ async fn test_scenario_sms_otp_verify_disabled_account_rejected(ctx: &mut TestCo
     inject_sms_otp_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         &e164,
         "333444",
         0,
@@ -435,6 +452,7 @@ async fn test_scenario_sms_otp_verify_consent_gate_intercepts_token(ctx: &mut Te
     inject_sms_otp_code(
         ctx,
         &ctx._realm_id,
+        &ctx._client_id,
         &e164,
         "555666",
         0,

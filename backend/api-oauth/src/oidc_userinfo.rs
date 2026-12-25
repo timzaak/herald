@@ -23,6 +23,13 @@ pub struct OidcUserInfoResponse {
     pub email_verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// OIDC `phone` scope claims (OIDC Core §5.4); emitted only when the token carries
+    /// `CredentialScope::PhoneRead`, the client's live `allow_phone_read` is true, and
+    /// the user has a bound phone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_number_verified: Option<bool>,
     /// Same read, same values as the id_token (single shared lookup — the identity surfaces cannot drift).
     /// Only third-party-visible attributes with values enter; empty maps serialize to nothing.
     #[serde(flatten, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -82,6 +89,33 @@ pub async fn oidc_userinfo(
         crate::oidc_id_token::third_party_attribute_claims(&state, user)
     )?;
 
+    // Dual-authorization phone claim check (DEC-support-phone-006): token must hold
+    // `PhoneRead` AND the client's live `allow_phone_read` flag must still be true.
+    let (phone_number, phone_number_verified) = if credential
+        .allowed_scopes
+        .contains(&CredentialScope::PhoneRead)
+        && user.phone.is_some()
+    {
+        let live_allow_phone_read: Option<bool> = sqlx::query_scalar(
+            "SELECT allow_phone_read FROM client_app WHERE id = $1 AND realm_id = $2",
+        )
+        .bind(credential.client_app_id)
+        .bind(&realm_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Failed to recheck client_app.allow_phone_read for userinfo");
+            ApiError::internal("Internal server error")
+        })?;
+        if live_allow_phone_read == Some(true) {
+            (user.phone.clone(), Some(true))
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
     tracing::debug!(realm_id = %realm_id, user_id = %user.id, "OIDC userinfo served");
 
     // OIDC Core §5.3.2: userinfo responses carry PII and must never be stored by shared caches.
@@ -92,6 +126,8 @@ pub async fn oidc_userinfo(
             email: user.email.clone(),
             email_verified: crate::oidc_id_token::email_verified_from_status(&user.status),
             nickname,
+            phone_number,
+            phone_number_verified,
             attributes: attribute_claims,
         }),
     )

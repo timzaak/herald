@@ -30,6 +30,12 @@ pub struct OidcIdTokenClaims {
     pub nickname: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
+    /// OIDC `phone` scope claims (OIDC Core §5.4), emitted only when both
+    /// `client_app.allow_phone_read` and `scope` containing `phone` hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_number_verified: Option<bool>,
     /// Flat user-attribute claims: only third-party-visible attributes with values enter. An empty
     /// map is skipped at serialization (pre-attribute tokens stay byte-identical); names are
     /// reserved-screened at declaration so a flattened claim can never collide with a fixed claim.
@@ -85,11 +91,20 @@ pub(crate) fn issue_id_token(
     user: &User,
     nickname: Option<String>,
     nonce: Option<String>,
+    phone_scope_granted: bool,
     attribute_claims: BTreeMap<String, serde_json::Value>,
     active_key: &ActiveSigningKey,
     origin: &str,
 ) -> Result<String, ApiError> {
     let now = chrono::Utc::now().timestamp();
+    let (phone_number, phone_number_verified) = if phone_scope_granted {
+        match user.phone.as_ref() {
+            Some(e164) => (Some(e164.clone()), Some(true)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
     let claims = OidcIdTokenClaims {
         iss: build_issuer(origin, realm_id),
         sub: user.id.to_string(),
@@ -100,6 +115,8 @@ pub(crate) fn issue_id_token(
         email_verified: email_verified_from_status(&user.status),
         nickname,
         nonce,
+        phone_number,
+        phone_number_verified,
         attributes: attribute_claims,
     };
 
@@ -180,6 +197,8 @@ mod tests {
             email_verified: false,
             nickname: None,
             nonce: None,
+            phone_number: None,
+            phone_number_verified: None,
             attributes: BTreeMap::new(),
         };
         for name in [
@@ -192,6 +211,8 @@ mod tests {
             "email_verified",
             "nickname",
             "nonce",
+            "phone_number",
+            "phone_number_verified",
         ] {
             assert!(
                 is_reserved_attribute_name(name),
@@ -204,9 +225,18 @@ mod tests {
             email: String::new(),
             email_verified: false,
             nickname: None,
+            phone_number: None,
+            phone_number_verified: None,
             attributes: BTreeMap::new(),
         };
-        for name in ["sub", "email", "email_verified", "nickname"] {
+        for name in [
+            "sub",
+            "email",
+            "email_verified",
+            "nickname",
+            "phone_number",
+            "phone_number_verified",
+        ] {
             assert!(
                 is_reserved_attribute_name(name),
                 "fixed userinfo claim '{name}' is missing from RESERVED_ATTRIBUTE_NAMES"

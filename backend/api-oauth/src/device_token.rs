@@ -8,7 +8,7 @@ use utoipa::ToSchema;
 use crate::helper::{audit_oauth_login_failure, audit_oauth_login_success};
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::authentication::BrowserTokenService;
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::user::ports::UserRepository;
 
@@ -156,10 +156,41 @@ pub async fn device_token(
                 ApiError::bad_request("device code client is invalid")
             })?;
 
+        let effective_auth_method = parsed
+            .get("auth_method")
+            .and_then(|v| v.as_str())
+            .map(AuthMethod::from_str_or_unknown)
+            .unwrap_or(AuthMethod::DeviceCode);
+
+        // Defense-in-depth policy recheck at poll time (guards against TOCTOU tightening).
+        if !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+            &state,
+            &realm_id,
+            client_app.phone_policy,
+            effective_auth_method,
+        )
+        .await?
+        {
+            return Err(ApiError::with_json(
+                axum::http::StatusCode::FORBIDDEN,
+                DeviceTokenErrorResponse {
+                    error: "access_denied".to_string(),
+                    error_description: "Phone login is disabled for this client application"
+                        .to_string(),
+                },
+            ));
+        }
+
         let token_service = &state.browser_token_service;
         let tokens = if client_app.is_first_party {
             token_service
-                .create_first_party_token_family(&user, &client_app, None, None)
+                .create_first_party_token_family_with_auth_method(
+                    &user,
+                    &client_app,
+                    None,
+                    None,
+                    effective_auth_method,
+                )
                 .await
                 .map_err(|e| {
                     tracing::error!(error = %e, "Device token family creation failed");
@@ -167,7 +198,13 @@ pub async fn device_token(
                 })?
         } else {
             token_service
-                .create_token_family(&user, &client_app, None, None)
+                .create_token_family_with_auth_method(
+                    &user,
+                    &client_app,
+                    None,
+                    None,
+                    effective_auth_method,
+                )
                 .await
                 .map_err(|e| {
                     tracing::error!(error = %e, "Device token family creation failed");

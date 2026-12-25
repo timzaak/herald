@@ -31,6 +31,13 @@ pub struct Model {
     /// MCP disable generation (DEC-mcp-server-006): bumped by the atomic disable UPDATE on the built-in MCP client
     pub mcp_token_generation: i64,
 
+    /// Per-Client-App phone policy narrowing (`inherit`, `disabled`, `bind_only`, `sms_otp_only`, `password_only`).
+    pub phone_policy: String,
+    /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
+    pub allow_phone_read: bool,
+    /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
+    pub default_locale: Option<String>,
+
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

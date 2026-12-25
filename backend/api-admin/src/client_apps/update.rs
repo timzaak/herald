@@ -68,6 +68,9 @@ pub async fn update_client_app(
         turnstile_enabled: payload.turnstile_enabled,
         turnstile_site_key: payload.turnstile_site_key.clone(),
         turnstile_secret_key: payload.turnstile_secret_key.clone(),
+        phone_policy: payload.phone_policy,
+        allow_phone_read: payload.allow_phone_read,
+        default_locale: payload.default_locale.clone(),
     };
 
     // Service call first: realm-boundary and validation run inside, so a rejected

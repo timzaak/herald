@@ -12,6 +12,8 @@ pub struct Model {
     pub password: Option<String>,
     /// E.164-normalized phone number bound by the user (phone login); NULL = unbound.
     pub phone: Option<String>,
+    /// Monotonic counter incremented on every phone bind, rebind, unbind, or self-deletion.
+    pub phone_version: i64,
     /// User-preferred BCP 47 locale tag (e.g. `en`, `zh-CN`, `zh-TW`); NULL = use request header.
     pub locale: Option<String>,
     #[sea_orm(default_value = "ARRAY[]::UUID[]")]

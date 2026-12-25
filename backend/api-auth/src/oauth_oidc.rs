@@ -64,14 +64,20 @@ pub fn scope_requests_openid(scope: Option<&str>) -> bool {
     scope.is_some_and(|s| s.split_whitespace().any(|token| token == "openid"))
 }
 
+/// OIDC `phone` scope token detection (OIDC Core §5.4): exact case-sensitive token match.
+pub fn scope_requests_phone(scope: Option<&str>) -> bool {
+    scope.is_some_and(|s| s.split_whitespace().any(|token| token == "phone"))
+}
+
 /// Optional authorize-transaction parameters riding the state/code records: OIDC `scope`/`nonce`,
-/// MCP RFC 8707 `resource`, and the CIMD `client_name` label resolved once at authorize.
+/// MCP RFC 8707 `resource`, CIMD `client_name`, and the first-factor `auth_method` (US-SP-008).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OptionalAuthorizeParams<'a> {
     pub scope: Option<&'a str>,
     pub nonce: Option<&'a str>,
     pub resource: Option<&'a str>,
     pub client_name: Option<&'a str>,
+    pub auth_method: Option<&'a str>,
 }
 
 /// Keys added only when present, so a flow without them produces byte-identical records —
@@ -88,6 +94,7 @@ pub fn insert_optional_oidc_fields(
         ("nonce", params.nonce),
         ("resource", params.resource),
         ("client_name", params.client_name),
+        ("auth_method", params.auth_method),
     ] {
         if let Some(param) = param {
             object.insert(field.to_string(), serde_json::Value::from(param));
@@ -126,6 +133,7 @@ pub fn build_oauth_code_record_from_state(
     user_id: &str,
     realm_id: &str,
     state_data: &serde_json::Value,
+    auth_method: Option<&str>,
 ) -> String {
     build_oauth_code_record(
         code_challenge,
@@ -142,8 +150,59 @@ pub fn build_oauth_code_record_from_state(
             client_name: state_data
                 .get("client_name")
                 .and_then(serde_json::Value::as_str),
+            auth_method,
         },
     )
+}
+
+/// Defense-in-depth policy recheck before consuming OAuth state or minting a code
+/// (guards against TOCTOU policy tightening during 2FA/passkey completion; US-SP-008).
+/// Short-circuits with zero DB queries for non-phone `auth_method` or CIMD clients.
+pub async fn ensure_oauth_client_allows_auth_method(
+    state: &herald_api_base::application::http::state::AppState,
+    realm_id: &str,
+    oauth_client_id: &str,
+    auth_method: herald_core::domain::authentication::entities::AuthMethod,
+) -> Result<(), herald_api_base::application::http::server::api_entities::ApiError> {
+    use herald_core::domain::client::{is_cimd_client_id, ports::ClientService};
+    use herald_core::domain::common::entities::app_errors::CoreError;
+
+    if !auth_method.is_phone_auth() || is_cimd_client_id(oauth_client_id) {
+        return Ok(());
+    }
+    let oauth_client = match state
+        .service
+        .client_service()
+        .get_client_app_by_client_id(realm_id, oauth_client_id)
+        .await
+    {
+        Ok(client) => client,
+        Err(CoreError::NotFound) => return Ok(()),
+        Err(error) => {
+            tracing::error!(
+                %error,
+                realm_id = %realm_id,
+                client_id = %oauth_client_id,
+                "Client app lookup failed during OAuth phone_policy check"
+            );
+            return Err(
+                herald_api_base::application::http::server::api_entities::ApiError::internal(
+                    "Internal server error".to_string(),
+                ),
+            );
+        }
+    };
+    if !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+        state,
+        realm_id,
+        oauth_client.phone_policy,
+        auth_method,
+    )
+    .await?
+    {
+        return Err(crate::sms_otp::phone_login_disabled_for_client_error());
+    }
+    Ok(())
 }
 
 /// Re-verify at login completion that the pending transaction's MCP client is still enabled:
@@ -261,6 +320,19 @@ mod tests {
         assert!(!scope_requests_openid(Some("profile")));
     }
 
+    #[test]
+    fn scope_requests_phone_matches_only_literal_phone_token() {
+        assert!(!scope_requests_phone(None));
+        assert!(!scope_requests_phone(Some("")));
+        assert!(scope_requests_phone(Some("phone")));
+        assert!(scope_requests_phone(Some("openid phone")));
+        assert!(scope_requests_phone(Some(" openid  phone  profile ")));
+        assert!(!scope_requests_phone(Some("PHONE")));
+        assert!(!scope_requests_phone(Some("Phone")));
+        assert!(!scope_requests_phone(Some("phonenumber")));
+        assert!(!scope_requests_phone(Some("openid profile")));
+    }
+
     // The code record is the /token read contract: copy OIDC params verbatim, keep base fields intact.
     #[test]
     fn state_record_builder_copies_scope_and_nonce_when_present() {
@@ -276,6 +348,7 @@ mod tests {
             "u-1",
             "r-1",
             &state,
+            None,
         );
         let value: serde_json::Value = serde_json::from_str(&record).unwrap();
         assert_eq!(value["scope"], json!("openid profile"));
@@ -302,6 +375,7 @@ mod tests {
             "u-1",
             "r-1",
             &state,
+            None,
         );
         assert_eq!(
             record,
@@ -320,6 +394,7 @@ mod tests {
             "u-1",
             "r-1",
             &state,
+            None,
         );
         let value: serde_json::Value = serde_json::from_str(&record).unwrap();
         assert!(value.get("scope").is_none());
@@ -341,6 +416,7 @@ mod tests {
                 nonce: Some("n-1"),
                 resource: None,
                 client_name: None,
+                auth_method: None,
             },
         );
         assert_eq!(value["scope"], json!("openid"));
@@ -363,6 +439,7 @@ mod tests {
             "u-1",
             "acme",
             &state,
+            None,
         );
         let value: serde_json::Value = serde_json::from_str(&record).unwrap();
         assert_eq!(value["resource"], json!("https://herald.example/mcp/acme"));
@@ -375,6 +452,7 @@ mod tests {
             "u-1",
             "r-1",
             &null_resource,
+            None,
         );
         let value: serde_json::Value = serde_json::from_str(&record).unwrap();
         assert!(value.get("resource").is_none());

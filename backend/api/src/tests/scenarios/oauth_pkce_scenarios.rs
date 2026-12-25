@@ -1510,8 +1510,9 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
             "mcp:subscriptions:read",
             "mcp:transactions:read",
             "openid",
+            "phone",
         ],
-        "AS metadata must advertise openid plus the four MCP scopes"
+        "AS metadata must advertise openid, phone, plus the four MCP scopes"
     );
     assert_eq!(
         as_metadata["response_types_supported"],
@@ -1565,6 +1566,7 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
             "mcp:subscriptions:read",
             "mcp:transactions:read",
             "openid",
+            "phone",
         ],
         "OIDC discovery must advertise the same scope set as the AS metadata"
     );

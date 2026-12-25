@@ -1205,9 +1205,10 @@ async fn metadata_union_tracks_enabled_entries(ctx: &mut TestContext) {
             "mcp:subscriptions:read",
             "mcp:transactions:read",
             "notes:read",
-            "openid"
+            "openid",
+            "phone"
         ]),
-        "the union is deduped and stable-sorted across openid, self scopes and entries"
+        "the union is deduped and stable-sorted across openid, phone, self scopes and entries"
     );
 
     let discovery_response = fetch_oidc_discovery_document(ctx, &realm_id).await;

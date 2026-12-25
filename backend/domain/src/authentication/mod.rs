@@ -3,7 +3,7 @@ pub mod identity;
 pub mod ports;
 
 pub use entities::{
-    BrowserAccessTokenData, BrowserRefreshTokenData, BrowserTokenSet, FamilyLifecycle,
+    AuthMethod, BrowserAccessTokenData, BrowserRefreshTokenData, BrowserTokenSet, FamilyLifecycle,
     ReauthCredential, ReauthFactor, ReauthResult, RefreshBinding, RefreshError, TargetOperation,
 };
 pub use identity::{

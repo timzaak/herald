@@ -27,7 +27,7 @@ use herald_core::domain::audit::{
     ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
     NewAuditEvent,
 };
-use herald_core::domain::authentication::BrowserTokenService;
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::ldap::LdapAuthError;
 use herald_core::domain::legal::{AgreementType, ConsentSource, LegalAgreementSummary};
@@ -89,7 +89,7 @@ pub struct LdapStatusResponse {
 /// DN → email → JIT matching outcome (DEC-008); the match level lands on the
 /// login audit row so directory-email matches into local accounts stay reviewable.
 enum LdapUserResolution {
-    Resolved(User, LdapMatchLevel),
+    Resolved(Box<User>, LdapMatchLevel),
     /// JIT branch: consent before account creation (US-LD-002 scenario 5); no account row exists yet.
     ConsentRequired(Vec<LegalAgreementSummary>),
 }
@@ -256,7 +256,7 @@ pub async fn ldap_login(
             })
             .into_response());
         }
-        LdapUserResolution::Resolved(user, match_level) => (user, match_level),
+        LdapUserResolution::Resolved(user, match_level) => (*user, match_level),
     };
 
     // Account state takes precedence over valid directory credentials (PRD §4.1).
@@ -314,6 +314,7 @@ pub async fn ldap_login(
             "client_app_id": client_app.id,
             "client_ip": ip,
             "flow": "custom_user_ui",
+            "auth_method": AuthMethod::Ldap.as_str(),
         });
         if let Some(ref oauth_client_id) = payload.oauth_client_id {
             temp_session_data["oauth_client_id"] = serde_json::json!(oauth_client_id);
@@ -416,6 +417,7 @@ pub async fn ldap_login(
             &client_app,
             user_agent.clone(),
             Some(ip.clone()),
+            AuthMethod::Ldap,
         )
         .await?;
         return Ok(Json(LoginResponse {
@@ -513,6 +515,7 @@ pub async fn ldap_login(
             &user.id.to_string(),
             &realm_id,
             &state_data,
+            Some(AuthMethod::Ldap.as_str()),
         );
 
         state
@@ -578,7 +581,13 @@ pub async fn ldap_login(
 
     let tokens = state
         .browser_token_service
-        .create_token_family(&user, &client_app, user_agent.clone(), Some(ip.clone()))
+        .create_token_family_with_auth_method(
+            &user,
+            &client_app,
+            user_agent.clone(),
+            Some(ip.clone()),
+            AuthMethod::Ldap,
+        )
         .await?;
 
     if let Err(audit_err) = state
@@ -685,7 +694,7 @@ async fn find_or_provision_ldap_user(
                     return Err(ApiError::internal("Internal server error".to_string()));
                 }
                 return Ok((
-                    (LdapUserResolution::Resolved(user, LdapMatchLevel::DnLink)),
+                    (LdapUserResolution::Resolved(Box::new(user), LdapMatchLevel::DnLink)),
                     Some(link),
                 ));
             }
@@ -725,7 +734,7 @@ async fn resolve_by_email_or_provision(
         {
             Ok(user) => {
                 return Ok(LdapUserResolution::Resolved(
-                    user,
+                    Box::new(user),
                     LdapMatchLevel::DirectoryEmail,
                 ));
             }
@@ -853,7 +862,7 @@ async fn resolve_by_email_or_provision(
             ApiError::internal("Internal server error".to_string())
         })?;
     Ok(LdapUserResolution::Resolved(
-        user,
+        Box::new(user),
         LdapMatchLevel::JitProvisioned,
     ))
 }

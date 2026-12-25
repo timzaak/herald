@@ -25,7 +25,7 @@ use herald_core::domain::audit::{
     ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
     NewAuditEvent,
 };
-use herald_core::domain::authentication::BrowserTokenService;
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::security_constants::{
@@ -125,6 +125,8 @@ struct TempSessionData {
     state: Option<String>,
     #[serde(default)]
     pending_ldap_link: Option<crate::ldap_login::PendingLdapLink>,
+    #[serde(default)]
+    auth_method: Option<AuthMethod>,
 }
 
 async fn record_totp_login_audit(
@@ -467,6 +469,7 @@ pub async fn handle_verify_totp(
             &client_app,
             user_agent.clone(),
             Some(client_ip.clone()),
+            temp_session.auth_method.unwrap_or(AuthMethod::Password),
         )
         .await?;
         let response = Json(VerifyTotpResponse {
@@ -484,6 +487,8 @@ pub async fn handle_verify_totp(
         return Ok(response);
     }
 
+    let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
+
     let has_oauth = temp_session.oauth_client_id.is_some()
         && temp_session.redirect_uri.is_some()
         && temp_session.state.is_some();
@@ -495,6 +500,14 @@ pub async fn handle_verify_totp(
             .expect("checked above");
         let redirect_uri = temp_session.redirect_uri.as_ref().expect("checked above");
         let state_param = temp_session.state.as_ref().expect("checked above");
+
+        crate::oauth_oidc::ensure_oauth_client_allows_auth_method(
+            &state,
+            &temp_session.realm_id,
+            oauth_client_id,
+            effective_auth_method,
+        )
+        .await?;
 
         // Atomic GET+DEL: one-time use.
         let state_key = format!("oauth:state:{}", state_param);
@@ -562,6 +575,7 @@ pub async fn handle_verify_totp(
             &temp_session.user_id,
             &temp_session.realm_id,
             &state_data,
+            Some(effective_auth_method.as_str()),
         );
 
         state
@@ -611,13 +625,25 @@ pub async fn handle_verify_totp(
         return Ok(response);
     }
 
+    if !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+        &state,
+        &temp_session.realm_id,
+        client_app.phone_policy,
+        effective_auth_method,
+    )
+    .await?
+    {
+        return Err(crate::sms_otp::phone_login_disabled_for_client_error());
+    }
+
     let tokens = state
         .browser_token_service
-        .create_token_family(
+        .create_token_family_with_auth_method(
             &user,
             &client_app,
             user_agent.clone(),
             Some(client_ip.clone()),
+            effective_auth_method,
         )
         .await?;
     record_totp_login_audit(

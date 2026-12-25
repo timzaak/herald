@@ -10,7 +10,9 @@ use herald_domain::common::code_digest::hash_verification_code;
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::user::{
     entities::{Profile, User, UserStatus},
-    ports::{UserRepository, UserVerificationRepository},
+    ports::{
+        LoginIdentifierKind, LoginIdentifierLookup, UserRepository, UserVerificationRepository,
+    },
     value_objects::{CreateUserRequest, UpdateUserRequest},
 };
 use herald_entity::{
@@ -67,6 +69,7 @@ impl PostgresUserRepository {
             provider_ids: model.provider_ids.clone(),
             status: UserStatus::from(model.status),
             phone: model.phone.clone(),
+            phone_version: model.phone_version,
             locale: model.locale.clone(),
             created_at: model.created_at.into(),
             updated_at: model.updated_at.into(),
@@ -100,6 +103,7 @@ impl UserRepository for PostgresUserRepository {
             username: sea_orm::Set(None), // Explicitly set username to None
             password: sea_orm::Set(password_hash),
             phone: sea_orm::Set(None),
+            phone_version: sea_orm::Set(0),
             locale: sea_orm::Set(None),
             provider_ids: sea_orm::Set(request.provider_ids.unwrap_or_default()),
             status: sea_orm::Set(UserStatus::WaitVerified.into()),
@@ -151,7 +155,7 @@ impl UserRepository for PostgresUserRepository {
         email: Option<String>,
         phone: Option<String>,
         username: Option<String>,
-    ) -> Result<Option<(Uuid, Option<String>, i16)>, CoreError> {
+    ) -> Result<Option<LoginIdentifierLookup>, CoreError> {
         use sea_orm::{ConnectionTrait, Statement};
         if email.is_none() && phone.is_none() && username.is_none() {
             return Ok(None);
@@ -163,24 +167,37 @@ impl UserRepository for PostgresUserRepository {
             .query_one(Statement::from_sql_and_values(
                 sea_orm::DatabaseBackend::Postgres,
                 r#"
-                SELECT id, password, status FROM account
+                SELECT id, password, status,
+                       CASE WHEN $2::text IS NOT NULL AND email = $2 THEN 1
+                            WHEN $3::text IS NOT NULL AND phone = $3 THEN 2
+                            ELSE 3 END AS matched_kind
+                FROM account
                 WHERE realm_id = $1 AND status <> 3
                   AND (($2::text IS NOT NULL AND email = $2)
                     OR ($3::text IS NOT NULL AND phone = $3)
                     OR ($4::text IS NOT NULL AND username = $4))
-                ORDER BY CASE WHEN $2::text IS NOT NULL AND email = $2 THEN 1
-                              WHEN $3::text IS NOT NULL AND phone = $3 THEN 2
-                              ELSE 3 END
+                ORDER BY matched_kind
                 LIMIT 1
                 "#,
                 [realm_id.into(), email.into(), phone.into(), username.into()],
             ))
             .await?;
         row.map(|r| {
-            let id: Uuid = r.try_get("", "id")?;
-            let password: Option<String> = r.try_get("", "password")?;
+            let user_id: Uuid = r.try_get("", "id")?;
+            let password_hash: Option<String> = r.try_get("", "password")?;
             let status: i16 = r.try_get("", "status")?;
-            Ok((id, password, status))
+            let matched_kind: i32 = r.try_get("", "matched_kind")?;
+            let matched_by = match matched_kind {
+                1 => LoginIdentifierKind::Email,
+                2 => LoginIdentifierKind::Phone,
+                _ => LoginIdentifierKind::Username,
+            };
+            Ok(LoginIdentifierLookup {
+                user_id,
+                password_hash,
+                status,
+                matched_by,
+            })
         })
         .transpose()
     }
@@ -205,22 +222,54 @@ impl UserRepository for PostgresUserRepository {
         user_id: Uuid,
         phone: Option<String>,
     ) -> Result<(), CoreError> {
-        let update = account::ActiveModel {
-            phone: sea_orm::Set(phone),
-            updated_at: sea_orm::Set(chrono::Utc::now().into()),
-            ..Default::default()
-        };
-        let result = account::Entity::update_many()
-            .set(update)
-            .filter(account::Column::RealmId.eq(realm_id))
-            .filter(account::Column::Id.eq(user_id))
-            .exec(&*self.db)
+        use sea_orm::ConnectionTrait;
+        let result = self
+            .db
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "UPDATE account SET phone = $1, phone_version = phone_version + 1, updated_at = NOW() WHERE realm_id = $2 AND id = $3",
+                [phone.into(), realm_id.into(), user_id.into()],
+            ))
             .await;
 
         match result {
-            Ok(res) if res.rows_affected == 0 => Err(CoreError::NotFound),
+            Ok(res) if res.rows_affected() == 0 => Err(CoreError::NotFound),
             Ok(_) => Ok(()),
             // The partial unique index serializes phone binds that race past the 409 pre-check.
+            Err(e) if is_phone_unique_violation(&e) => Err(CoreError::Conflict(
+                "Phone number is already in use".to_string(),
+            )),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn set_user_phone_if_version(
+        &self,
+        realm_id: &str,
+        user_id: Uuid,
+        phone: Option<String>,
+        expected_phone_version: i64,
+    ) -> Result<(), CoreError> {
+        use sea_orm::ConnectionTrait;
+        let result = self
+            .db
+            .execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "UPDATE account SET phone = $1, phone_version = phone_version + 1, updated_at = NOW() WHERE realm_id = $2 AND id = $3 AND phone_version = $4",
+                [
+                    phone.into(),
+                    realm_id.into(),
+                    user_id.into(),
+                    expected_phone_version.into(),
+                ],
+            ))
+            .await;
+
+        match result {
+            Ok(res) if res.rows_affected() == 0 => Err(CoreError::BadRequest(
+                "Invalid or expired verification code".to_string(),
+            )),
+            Ok(_) => Ok(()),
             Err(e) if is_phone_unique_violation(&e) => Err(CoreError::Conflict(
                 "Phone number is already in use".to_string(),
             )),
@@ -424,10 +473,12 @@ impl UserRepository for PostgresUserRepository {
         let account_model = account::Entity::find()
             .filter(account::Column::RealmId.eq(realm_id))
             .filter(account::Column::Id.eq(user_id))
+            .lock_exclusive()
             .one(&txn)
             .await?
             .ok_or(CoreError::NotFound)?;
         let original_email = account_model.email.clone();
+        let next_phone_version = account_model.phone_version.saturating_add(1);
         let mut acc_model: account::ActiveModel = account_model.into();
         let mut hasher = sha2::Sha256::new();
         hasher.update(original_email.as_bytes());
@@ -438,6 +489,7 @@ impl UserRepository for PostgresUserRepository {
         acc_model.password = Set(None);
         acc_model.username = Set(None);
         acc_model.phone = Set(None);
+        acc_model.phone_version = Set(next_phone_version);
         acc_model.provider_ids = Set(Vec::new());
         acc_model.deleted_original_email_hash = Set(Some(email_hash));
         acc_model.updated_at = Set(now.into());

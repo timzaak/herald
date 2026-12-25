@@ -18,13 +18,14 @@ use crate::application::http::server::api_entities::{ApiError, ErrorResponse};
 use crate::application::http::state::AppState;
 use herald_api_base::application::http::auth::util::is_email_configured;
 use herald_api_base::application::http::auth::util::{
-    ClientIp, is_phone_login_enabled, is_sms_configured, load_phone_login_settings,
-    map_sms_send_error, mask_phone, normalize_phone, user_agent_from_headers,
+    ClientIp, is_phone_login_enabled, load_phone_login_settings, map_sms_send_error, mask_phone,
+    parse_phone, user_agent_from_headers,
 };
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::rate_limit::{rate_limit_hit, rate_limit_hit_forced};
 use herald_core::domain::authorization::PermissionService;
 use herald_core::domain::billing::ACCESS_GRANTING_SUBSCRIPTION_STATUSES_SQL;
+use herald_core::domain::common::locale::is_valid_locale_tag;
 use herald_core::domain::realm::ADMIN_REALM_ID;
 use herald_core::domain::realm_config::{
     BatchUpsertRealmConfigRequest, ConfigType, RealmConfig, RealmConfigService,
@@ -34,9 +35,10 @@ use herald_core::domain::security_constants::{
     SMS_OTP_SEND_PHONE_RATE_LIMIT, SMS_TEST_SEND_USER_RATE_LIMIT, unified_sms_budget_key,
 };
 use herald_core::third::email::EmailService;
-use herald_core::third::sms::SmsService;
+use herald_core::third::sms::{SmsLocalePreference, SmsService};
 
 pub mod email_templates;
+pub mod sms_routing;
 
 fn parse_config_type(value: String) -> Result<ConfigType, ApiError> {
     ConfigType::try_from_str(&value).map_err(ApiError::bad_request)
@@ -69,6 +71,21 @@ fn reject_phone_login_config(config_type: &ConfigType) -> Result<(), ApiError> {
     if matches!(config_type, ConfigType::PhoneLogin) {
         return Err(ApiError::bad_request(
             "phone_login configuration must be managed through the phone-login endpoint",
+        ));
+    }
+    Ok(())
+}
+
+/// Multi-channel SMS routing (`routing_v2`) and per-channel secrets (`channel_secret:*`)
+/// carry cross-row invariants (region overlap, secret sealing, orphan-channel pruning) that
+/// the generic config endpoints cannot enforce.
+fn reject_sms_routing_config(config_type: &ConfigType, config_key: &str) -> Result<(), ApiError> {
+    if *config_type == ConfigType::Sms
+        && (config_key == herald_core::SMS_ROUTING_CONFIG_KEY
+            || config_key.starts_with(herald_core::SMS_CHANNEL_SECRET_PREFIX))
+    {
+        return Err(ApiError::bad_request(
+            "SMS routing configuration must be managed through the /api/configs/sms/routing endpoint",
         ));
     }
     Ok(())
@@ -109,7 +126,10 @@ fn is_empty_secret_to_preserve(
         ConfigType::Google => config_key == "service_account_json",
         ConfigType::Wechat => matches!(config_key, "private_key" | "v3_key"),
         ConfigType::Ldap => config_key == "bind_password",
-        ConfigType::Sms => matches!(config_key, "aliyun_access_key_secret" | "twilio_auth_token"),
+        ConfigType::Sms => {
+            matches!(config_key, "aliyun_access_key_secret" | "twilio_auth_token")
+                || config_key.starts_with(herald_core::SMS_CHANNEL_SECRET_PREFIX)
+        }
         _ => false,
     };
     if !is_preservable_secret {
@@ -150,6 +170,7 @@ fn reject_production_provider_base_url(
                 | ConfigType::Google
                 | ConfigType::Wechat
                 | ConfigType::Sms
+                | ConfigType::Email
         )
     {
         return Err(ApiError::bad_request(
@@ -170,7 +191,10 @@ fn is_sensitive_config_key(config_type: &ConfigType, config_key: &str) -> bool {
         ConfigType::Wechat => matches!(config_key, "private_key" | "v3_key"),
         ConfigType::Turnstile => config_key == "secret_key",
         ConfigType::Email => matches!(config_key, "resend_api_key" | "smtp_password"),
-        ConfigType::Sms => matches!(config_key, "aliyun_access_key_secret" | "twilio_auth_token"),
+        ConfigType::Sms => {
+            matches!(config_key, "aliyun_access_key_secret" | "twilio_auth_token")
+                || config_key.starts_with(herald_core::SMS_CHANNEL_SECRET_PREFIX)
+        }
         ConfigType::Ldap => config_key == "bind_password",
         // Every totp_key row is a credential: force the flag so it can never be stored or echoed unmasked.
         ConfigType::TotpKey => true,
@@ -460,6 +484,10 @@ pub struct SmsStatusResponse {
     pub configured: bool,
     pub provider: Option<String>,
     pub missing_fields: Vec<String>,
+    pub mode: String,
+    pub channel_count: usize,
+    pub route_count: usize,
+    pub allowed_regions: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema, Validate)]
@@ -467,6 +495,9 @@ pub struct SmsStatusResponse {
 pub struct SmsTestRequest {
     #[validate(length(min = 1, max = 32))]
     pub phone: String,
+    #[serde(default)]
+    #[schema(required = false)]
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -474,6 +505,10 @@ pub struct SmsTestRequest {
 pub struct SmsTestResponse {
     pub message: String,
     pub masked_phone: String,
+    pub channel_id: Option<String>,
+    pub provider: String,
+    pub resolved_locale: String,
+    pub template_id: String,
 }
 
 fn to_response(config: RealmConfig) -> RealmConfigResponse {
@@ -695,6 +730,7 @@ pub async fn upsert_realm_config(
     reject_custom_domain_config(&config_type)?;
     reject_white_label_config(&config_type)?;
     reject_phone_login_config(&config_type)?;
+    reject_sms_routing_config(&config_type, &payload.config_key)?;
     reject_production_provider_base_url(&state.app_env, &config_type, &payload.config_key)?;
     if let Some(provider_type) =
         is_empty_secret_to_preserve(&config_type, &payload.config_key, &payload.config_value)
@@ -850,6 +886,7 @@ pub async fn batch_upsert_realm_configs(
         reject_custom_domain_config(&config_type)?;
         reject_white_label_config(&config_type)?;
         reject_phone_login_config(&config_type)?;
+        reject_sms_routing_config(&config_type, &r.config_key)?;
         reject_production_provider_base_url(&state.app_env, &config_type, &r.config_key)?;
         if let Some(provider_type) =
             is_empty_secret_to_preserve(&config_type, &r.config_key, &r.config_value)
@@ -1057,6 +1094,7 @@ pub async fn delete_realm_config(
     reject_non_admin_platform_config(&realm_id, &parsed_config_type)?;
     reject_custom_domain_config(&parsed_config_type)?;
     reject_white_label_config(&parsed_config_type)?;
+    reject_sms_routing_config(&parsed_config_type, &config_key)?;
     ensure_provider_config_deletable(&state, &realm_id, &parsed_config_type).await?;
 
     // Captured for the post-write audit (payment vs. generic action split).
@@ -1261,6 +1299,10 @@ pub async fn sms_status(
         configured: status.configured,
         provider: status.provider,
         missing_fields: status.missing_fields,
+        mode: status.mode,
+        channel_count: status.channel_count,
+        route_count: status.route_count,
+        allowed_regions: status.allowed_regions,
     }))
 }
 
@@ -1275,7 +1317,7 @@ pub async fn sms_status(
     request_body = SmsTestRequest,
     responses(
         (status = 200, description = "Test SMS sent", body = SmsTestResponse),
-        (status = 400, description = "SMS channel not configured / invalid phone", body = ErrorResponse),
+        (status = 400, description = "SMS channel not configured / invalid phone / region not allowed", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
         (status = 429, description = "Too many requests", body = ErrorResponse),
@@ -1299,15 +1341,28 @@ pub async fn sms_test(
         .validate()
         .map_err(|e| ApiError::bad_request(format!("Invalid phone: {e}")))?;
 
+    let requested_locale = payload
+        .locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(locale) = requested_locale
+        && !is_valid_locale_tag(locale)
+    {
+        return Err(ApiError::bad_request(format!(
+            "Invalid locale tag '{locale}'"
+        )));
+    }
+
     let settings = load_phone_login_settings(&state, &realm_id).await?;
-    let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
+    let parsed = parse_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
 
-    if !is_sms_configured(&state, &realm_id).await? {
-        return Err(ApiError::bad_request(
-            "SMS channel is not configured for this realm".to_string(),
-        ));
-    }
+    // Resolve routing before touching rate limits so unconfigured channels or
+    // unlisted regions fail fast without consuming SMS budget.
+    let route = SmsService::resolve_route(&state.pool, &realm_id, &parsed.e164, &parsed.region)
+        .await
+        .map_err(map_sms_send_error)?;
 
     // Forced limiter sits after validation so a free 400 does not burn the admin's test budget.
     rate_limit_hit_forced(
@@ -1320,20 +1375,34 @@ pub async fn sms_test(
 
     rate_limit_hit(
         &state,
-        unified_sms_budget_key(&realm_id, &e164),
+        unified_sms_budget_key(&realm_id, &parsed.e164),
         SMS_OTP_SEND_PHONE_RATE_LIMIT.0,
         SMS_OTP_SEND_PHONE_RATE_LIMIT.1,
     )
     .await?;
 
     let code = herald_core::third::sms::generate_sms_code();
-    SmsService::send_otp(&state.pool, &realm_id, &e164, &code)
-        .await
-        .map_err(map_sms_send_error)?;
+    // Test SMS never reads the admin's Accept-Language header; only explicit payload.locale.
+    let dispatch = SmsService::send_otp_with_route(
+        &route,
+        &parsed.e164,
+        &code,
+        SmsLocalePreference {
+            user_locale: requested_locale,
+            request_accept_language: None,
+            client_default_locale: None,
+        },
+    )
+    .await
+    .map_err(map_sms_send_error)?;
 
     Ok(Json(SmsTestResponse {
         message: "Test SMS sent".to_string(),
-        masked_phone: mask_phone(&e164).unwrap_or_else(|| "****".to_string()),
+        masked_phone: mask_phone(&parsed.e164).unwrap_or_else(|| "****".to_string()),
+        channel_id: dispatch.channel_id,
+        provider: dispatch.provider,
+        resolved_locale: dispatch.resolved_locale,
+        template_id: dispatch.template_id,
     }))
 }
 
@@ -1391,6 +1460,7 @@ mod tests {
             ConfigType::Google,
             ConfigType::Wechat,
             ConfigType::Sms,
+            ConfigType::Email,
         ] {
             assert!(
                 reject_production_provider_base_url("production", &provider, "base_url").is_err()

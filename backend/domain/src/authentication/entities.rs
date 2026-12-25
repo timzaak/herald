@@ -6,6 +6,63 @@ use thiserror::Error;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+/// Authentication method that established a browser session.
+/// Tracked across access/refresh rotation and OAuth/2FA handoffs so target
+/// Client Apps with stricter `phone_policy` can require `SsoReauth` (US-SP-008).
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMethod {
+    Password,
+    PasswordPhone,
+    SmsOtp,
+    EmailOtp,
+    Passkey,
+    Oauth,
+    Ldap,
+    DeviceCode,
+    /// Upgraded via `/api/user/reauth` (Password / TOTP / Passkey) for cross-app SSO.
+    Reauth,
+    #[default]
+    Unknown,
+}
+
+impl AuthMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::PasswordPhone => "password_phone",
+            Self::SmsOtp => "sms_otp",
+            Self::EmailOtp => "email_otp",
+            Self::Passkey => "passkey",
+            Self::Oauth => "oauth",
+            Self::Ldap => "ldap",
+            Self::DeviceCode => "device_code",
+            Self::Reauth => "reauth",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn from_str_or_unknown(raw: &str) -> Self {
+        match raw {
+            "password" => Self::Password,
+            "password_phone" => Self::PasswordPhone,
+            "sms_otp" => Self::SmsOtp,
+            "email_otp" => Self::EmailOtp,
+            "passkey" => Self::Passkey,
+            "oauth" => Self::Oauth,
+            "ldap" => Self::Ldap,
+            "device_code" => Self::DeviceCode,
+            "reauth" => Self::Reauth,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// True when the session was established via a phone-based authentication factor.
+    pub fn is_phone_auth(self) -> bool {
+        matches!(self, Self::SmsOtp | Self::PasswordPhone)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct BrowserAccessTokenData {
     pub realm_id: String,
@@ -15,6 +72,10 @@ pub struct BrowserAccessTokenData {
     pub credential_class: CredentialClass,
     /// Carries `Openid` when the minting exchange requested `openid` (id_token issued); gates the OIDC userinfo endpoint
     pub allowed_scopes: HashSet<CredentialScope>,
+    /// Authentication method that established this session family.
+    /// `#[serde(default)]` so pre-upgrade sessions deserialize as `AuthMethod::Unknown`.
+    #[serde(default)]
+    pub auth_method: AuthMethod,
     /// RFC 8707 audience (canonical MCP resource URI); `Some` only for `CredentialClass::Mcp`.
     /// `#[serde(default)]` so pre-MCP families keep parsing.
     #[serde(default)]
@@ -121,6 +182,8 @@ pub enum TargetOperation {
     /// Reauth ticket at the send step; SMS code at the confirm step.
     ChangePhone,
     RemovePhone,
+    /// Re-authentication to satisfy a stricter target Client App `phone_policy` on cross-app SSO.
+    SsoReauth,
 }
 
 impl TargetOperation {
@@ -133,6 +196,7 @@ impl TargetOperation {
             Self::DeleteAccount => "delete_account",
             Self::ChangePhone => "change_phone",
             Self::RemovePhone => "remove_phone",
+            Self::SsoReauth => "sso_reauth",
         }
     }
 }

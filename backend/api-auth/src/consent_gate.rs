@@ -160,10 +160,17 @@ pub async fn mint_consent_restricted_session(
     client_app: &ClientApp,
     user_agent: Option<String>,
     client_ip: Option<String>,
+    auth_method: herald_core::domain::authentication::entities::AuthMethod,
 ) -> Result<BrowserTokenSet, CoreError> {
     state
         .browser_token_service
-        .create_consent_restricted_token_family(user, client_app, user_agent, client_ip)
+        .create_consent_restricted_token_family_with_auth_method(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            auth_method,
+        )
         .await
 }
 

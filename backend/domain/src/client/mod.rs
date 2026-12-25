@@ -8,7 +8,7 @@ pub mod cimd;
 
 use crate::client_api_keys::constants::ADMIN_API_CLIENT_ID;
 
-pub use entities::ClientApp;
+pub use entities::{ClientApp, ClientPhonePolicy};
 pub use validation::{
     normalize_origins, validate_icon_url, validate_origin, validate_redirect_uri,
     validate_redirect_uris,

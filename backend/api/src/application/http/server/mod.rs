@@ -300,6 +300,9 @@ pub struct HealthCheckResponse {
         realm_config::email_templates::preview_email_template,
         realm_config::sms_status,
         realm_config::sms_test,
+        realm_config::sms_routing::get_sms_routing_config,
+        realm_config::sms_routing::upsert_sms_routing_config,
+        realm_config::sms_routing::delete_sms_routing_config,
         realm::crud::list_realms,
         realm::crud::list_realms_paginated,
         realm::crud::get_realm,
@@ -378,6 +381,11 @@ pub struct HealthCheckResponse {
             realm_config::SmsStatusResponse,
             realm_config::SmsTestRequest,
             realm_config::SmsTestResponse,
+            realm_config::sms_routing::SmsChannelResponse,
+            realm_config::sms_routing::SmsChannelInput,
+            realm_config::sms_routing::SmsRegionRouteDto,
+            realm_config::sms_routing::SmsRoutingConfigResponse,
+            realm_config::sms_routing::UpsertSmsRoutingConfigRequest,
             realm::ListRealmsResponse,
             realm::ListRealmsPaginatedQuery,
             realm::CreateRealmValidator,
@@ -830,9 +838,15 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                     axum::routing::put(realm_config::email_templates::upsert_email_template)
                         .delete(realm_config::email_templates::delete_email_template),
                 )
-                // SMS status/test (must equally precede {configType} routes)
+                // SMS status/test/routing (must equally precede {configType} routes)
                 .route("/sms/status", get(realm_config::sms_status))
                 .route("/sms/test", post(realm_config::sms_test))
+                .route(
+                    "/sms/routing",
+                    get(realm_config::sms_routing::get_sms_routing_config)
+                        .put(realm_config::sms_routing::upsert_sms_routing_config)
+                        .delete(realm_config::sms_routing::delete_sms_routing_config),
+                )
                 .route(
                     "/{configType}",
                     get(realm_config::list_realm_configs_by_type),

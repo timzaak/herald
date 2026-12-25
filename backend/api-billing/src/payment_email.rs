@@ -31,6 +31,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             phone: None,
+            phone_version: 0,
             locale: None,
         })
     }

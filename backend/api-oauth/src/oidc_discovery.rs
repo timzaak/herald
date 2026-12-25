@@ -146,6 +146,8 @@ pub async fn oidc_discovery(
             "email_verified",
             "nickname",
             "nonce",
+            "phone_number",
+            "phone_number_verified",
         ]
         .into_iter()
         .map(str::to_string)

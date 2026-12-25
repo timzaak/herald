@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::redis::RedisConnectionManager;
 use herald_domain::authentication::{
-    CredentialClass, CredentialScope,
+    AuthMethod, CredentialClass, CredentialScope,
     entities::{
         BrowserAccessTokenData, BrowserRefreshTokenData, BrowserTokenSet, ExternalFamilyIssuance,
         FamilyLifecycle, OpaqueRefreshRotation, ReauthResult, RefreshBinding, RefreshError,
@@ -281,6 +281,7 @@ pub struct McpFamilyContext {
     /// CIMD https identity restored onto every refreshed access record
     /// (the `/mcp` middleware reads it from there; no client_app row).
     pub cimd_client_id: Option<String>,
+    pub auth_method: AuthMethod,
 }
 
 fn browser_token_digest(token: &str) -> String {
@@ -485,6 +486,9 @@ struct BrowserTokenFamilyData {
     /// (OIDC Core §5.3.1 identity-claims gate).
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     allowed_scopes: HashSet<CredentialScope>,
+    /// Authentication method that established this session family (US-SP-008).
+    #[serde(default)]
+    auth_method: AuthMethod,
     /// RFC 8707 audience, MCP families only; `#[serde(default)]` for pre-MCP families.
     #[serde(default)]
     audience: Option<String>,
@@ -573,12 +577,31 @@ impl RedisBrowserTokenService {
         user_agent: Option<String>,
         client_ip: Option<String>,
     ) -> Result<BrowserTokenSet, CoreError> {
+        self.create_consent_restricted_token_family_with_auth_method(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            AuthMethod::Unknown,
+        )
+        .await
+    }
+
+    pub async fn create_consent_restricted_token_family_with_auth_method(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
+    ) -> Result<BrowserTokenSet, CoreError> {
         self.create_family(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
             CredentialClass::CustomUserUi,
             consent_restricted_scopes(),
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -590,6 +613,7 @@ impl RedisBrowserTokenService {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn create_family(
         &self,
         realm_id: String,
@@ -597,6 +621,7 @@ impl RedisBrowserTokenService {
         client_app_id: Uuid,
         credential_class: CredentialClass,
         allowed_scopes: HashSet<CredentialScope>,
+        auth_method: AuthMethod,
         audience: Option<String>,
         mcp_token_generation: Option<i64>,
         refresh_absolute_ttl_seconds: u64,
@@ -625,6 +650,7 @@ impl RedisBrowserTokenService {
             family_id,
             credential_class,
             allowed_scopes: allowed_scopes.clone(),
+            auth_method,
             audience: audience.clone(),
             mcp_token_generation,
             cimd_client_id: cimd_client_id.clone(),
@@ -647,6 +673,7 @@ impl RedisBrowserTokenService {
             user_id: user_id.clone(),
             credential_class,
             allowed_scopes,
+            auth_method,
             audience,
             mcp_token_generation,
             external_family: false,
@@ -734,8 +761,9 @@ impl RedisBrowserTokenService {
     }
 
     /// Unlike the login-side creators, the exchange knows whether the flow
-    /// carried `openid` — it rides the family and every refreshed token so
-    /// userinfo can enforce OIDC Core §5.3.1.
+    /// carried `openid` (and dual-authorized `phone`) — they ride the family
+    /// and every refreshed token so userinfo can enforce OIDC Core §5.3.1 & §5.4.
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_oauth_token_family(
         &self,
         user: &User,
@@ -743,6 +771,8 @@ impl RedisBrowserTokenService {
         user_agent: Option<String>,
         client_ip: Option<String>,
         openid_requested: bool,
+        phone_scope_granted: bool,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         let (credential_class, mut scopes) = if client_app.is_first_party {
             (CredentialClass::FirstParty, first_party_scopes())
@@ -752,12 +782,16 @@ impl RedisBrowserTokenService {
         if openid_requested {
             scopes.insert(CredentialScope::Openid);
         }
+        if phone_scope_granted {
+            scopes.insert(CredentialScope::PhoneRead);
+        }
         self.create_family(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
             credential_class,
             scopes,
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -788,6 +822,7 @@ impl RedisBrowserTokenService {
             client_app.id,
             CredentialClass::Mcp,
             scopes,
+            AuthMethod::Unknown,
             Some(audience.to_string()),
             Some(client_app.mcp_token_generation),
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -871,6 +906,7 @@ impl RedisBrowserTokenService {
                 }
                 scopes
             },
+            auth_method: family.auth_method,
             audience: family.audience,
             mcp_token_generation: family.mcp_token_generation,
             cimd_client_id: None,
@@ -956,6 +992,7 @@ impl RedisBrowserTokenService {
             external_scopes: family.external_scopes,
             client_generation: family.client_generation,
             cimd_client_id: family.cimd_client_id,
+            auth_method: family.auth_method,
         }))
     }
 
@@ -1004,6 +1041,7 @@ impl RedisBrowserTokenService {
             // MCP families never backfill — widening would hand browser
             // capabilities to a class that never holds them.
             allowed_scopes: family.allowed_scopes.clone(),
+            auth_method: family.auth_method,
             audience: Some(family_audience.clone()),
             mcp_token_generation: Some(family_generation),
             // Dropping the CIMD identity here would 401 every refreshed CIMD
@@ -1082,6 +1120,7 @@ impl RedisBrowserTokenService {
             client_app_id,
             CredentialClass::Mcp,
             scopes,
+            AuthMethod::Unknown,
             Some(audience.to_string()),
             Some(0),
             2_592_000,
@@ -1141,6 +1180,7 @@ impl RedisBrowserTokenService {
             user_id: user_id.clone(),
             credential_class: CredentialClass::Mcp,
             allowed_scopes: HashSet::new(),
+            auth_method: AuthMethod::Unknown,
             audience: Some(audience.to_string()),
             mcp_token_generation: Some(entry_generation),
             external_family: true,
@@ -1304,12 +1344,13 @@ impl BrowserTokenService for RedisBrowserTokenService {
         Ok(Some(data))
     }
 
-    async fn create_token_family(
+    async fn create_token_family_with_auth_method(
         &self,
         user: &User,
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         self.create_family(
             user.realm_id.clone(),
@@ -1317,6 +1358,7 @@ impl BrowserTokenService for RedisBrowserTokenService {
             client_app.id,
             CredentialClass::CustomUserUi,
             custom_user_ui_scopes(),
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -1328,12 +1370,13 @@ impl BrowserTokenService for RedisBrowserTokenService {
         .await
     }
 
-    async fn create_first_party_token_family(
+    async fn create_first_party_token_family_with_auth_method(
         &self,
         user: &User,
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         if !client_app.is_first_party {
             return Err(CoreError::Forbidden(
@@ -1346,6 +1389,7 @@ impl BrowserTokenService for RedisBrowserTokenService {
             client_app.id,
             CredentialClass::FirstParty,
             first_party_scopes(),
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -1592,6 +1636,7 @@ impl MemoryBrowserTokenService {
         client_app_id: Uuid,
         credential_class: CredentialClass,
         allowed_scopes: HashSet<CredentialScope>,
+        auth_method: AuthMethod,
         audience: Option<String>,
         mcp_token_generation: Option<i64>,
         refresh_absolute_ttl_seconds: u64,
@@ -1620,6 +1665,7 @@ impl MemoryBrowserTokenService {
             family_id,
             credential_class,
             allowed_scopes: allowed_scopes.clone(),
+            auth_method,
             audience: audience.clone(),
             mcp_token_generation,
             cimd_client_id: cimd_client_id.clone(),
@@ -1642,6 +1688,7 @@ impl MemoryBrowserTokenService {
             user_id: user_id.clone(),
             credential_class,
             allowed_scopes,
+            auth_method,
             audience,
             mcp_token_generation,
             external_family: false,
@@ -1835,6 +1882,7 @@ impl MemoryBrowserTokenService {
                 }
                 scopes
             },
+            auth_method: family.auth_method,
             audience: family.audience.clone(),
             mcp_token_generation: family.mcp_token_generation,
             cimd_client_id: None,
@@ -1948,6 +1996,7 @@ impl MemoryBrowserTokenService {
             credential_class: CredentialClass::Mcp,
             // MCP families never backfill (same rule as the Redis path).
             allowed_scopes: family.allowed_scopes.clone(),
+            auth_method: family.auth_method,
             audience: Some(family_audience.clone()),
             mcp_token_generation: Some(family_generation),
             cimd_client_id: family.cimd_client_id.clone(),
@@ -2167,11 +2216,13 @@ impl MemoryBrowserTokenService {
             external_scopes: family.external_scopes,
             client_generation: family.client_generation,
             cimd_client_id: family.cimd_client_id,
+            auth_method: family.auth_method,
         }))
     }
 
     /// Mint the browser-token family for the OAuth authorization-code
     /// exchange (same scope rules as the Redis impl).
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_oauth_token_family(
         &self,
         user: &User,
@@ -2179,6 +2230,8 @@ impl MemoryBrowserTokenService {
         user_agent: Option<String>,
         client_ip: Option<String>,
         openid_requested: bool,
+        phone_scope_granted: bool,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         let (credential_class, mut scopes) = if client_app.is_first_party {
             (CredentialClass::FirstParty, first_party_scopes())
@@ -2188,12 +2241,16 @@ impl MemoryBrowserTokenService {
         if openid_requested {
             scopes.insert(CredentialScope::Openid);
         }
+        if phone_scope_granted {
+            scopes.insert(CredentialScope::PhoneRead);
+        }
         self.create_family(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
             credential_class,
             scopes,
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -2214,12 +2271,31 @@ impl MemoryBrowserTokenService {
         user_agent: Option<String>,
         client_ip: Option<String>,
     ) -> Result<BrowserTokenSet, CoreError> {
+        self.create_consent_restricted_token_family_with_auth_method(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            AuthMethod::Unknown,
+        )
+        .await
+    }
+
+    pub async fn create_consent_restricted_token_family_with_auth_method(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
+    ) -> Result<BrowserTokenSet, CoreError> {
         self.create_family(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
             CredentialClass::CustomUserUi,
             consent_restricted_scopes(),
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -2248,6 +2324,7 @@ impl MemoryBrowserTokenService {
             client_app.id,
             CredentialClass::Mcp,
             scopes,
+            AuthMethod::Unknown,
             Some(audience.to_string()),
             Some(client_app.mcp_token_generation),
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -2279,6 +2356,7 @@ impl MemoryBrowserTokenService {
             client_app_id,
             CredentialClass::Mcp,
             scopes,
+            AuthMethod::Unknown,
             Some(audience.to_string()),
             Some(0),
             2_592_000,
@@ -2336,6 +2414,7 @@ impl MemoryBrowserTokenService {
             user_id: user_id.clone(),
             credential_class: CredentialClass::Mcp,
             allowed_scopes: HashSet::new(),
+            auth_method: AuthMethod::Unknown,
             audience: Some(audience.to_string()),
             mcp_token_generation: Some(entry_generation),
             external_family: true,
@@ -2465,12 +2544,13 @@ impl BrowserTokenService for MemoryBrowserTokenService {
         Ok(Some(data))
     }
 
-    async fn create_token_family(
+    async fn create_token_family_with_auth_method(
         &self,
         user: &User,
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         self.create_family(
             user.realm_id.clone(),
@@ -2478,6 +2558,7 @@ impl BrowserTokenService for MemoryBrowserTokenService {
             client_app.id,
             CredentialClass::CustomUserUi,
             custom_user_ui_scopes(),
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -2489,12 +2570,13 @@ impl BrowserTokenService for MemoryBrowserTokenService {
         .await
     }
 
-    async fn create_first_party_token_family(
+    async fn create_first_party_token_family_with_auth_method(
         &self,
         user: &User,
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         if !client_app.is_first_party {
             return Err(CoreError::Forbidden(
@@ -2507,6 +2589,7 @@ impl BrowserTokenService for MemoryBrowserTokenService {
             client_app.id,
             CredentialClass::FirstParty,
             first_party_scopes(),
+            auth_method,
             None,
             None,
             client_app.browser_refresh_absolute_ttl_seconds as u64,
@@ -2769,40 +2852,66 @@ impl BrowserTokenService for BrowserTokenStore {
         }
     }
 
-    async fn create_token_family(
+    async fn create_token_family_with_auth_method(
         &self,
         user: &User,
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         match self {
             Self::Redis(s) => {
-                s.create_token_family(user, client_app, user_agent, client_ip)
-                    .await
+                s.create_token_family_with_auth_method(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                )
+                .await
             }
             Self::Memory(s) => {
-                s.create_token_family(user, client_app, user_agent, client_ip)
-                    .await
+                s.create_token_family_with_auth_method(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                )
+                .await
             }
         }
     }
 
-    async fn create_first_party_token_family(
+    async fn create_first_party_token_family_with_auth_method(
         &self,
         user: &User,
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         match self {
             Self::Redis(s) => {
-                s.create_first_party_token_family(user, client_app, user_agent, client_ip)
-                    .await
+                s.create_first_party_token_family_with_auth_method(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                )
+                .await
             }
             Self::Memory(s) => {
-                s.create_first_party_token_family(user, client_app, user_agent, client_ip)
-                    .await
+                s.create_first_party_token_family_with_auth_method(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                )
+                .await
             }
         }
     }
@@ -2873,18 +2982,49 @@ impl BrowserTokenStore {
         user_agent: Option<String>,
         client_ip: Option<String>,
     ) -> Result<BrowserTokenSet, CoreError> {
+        self.create_consent_restricted_token_family_with_auth_method(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            AuthMethod::Unknown,
+        )
+        .await
+    }
+
+    pub async fn create_consent_restricted_token_family_with_auth_method(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
+    ) -> Result<BrowserTokenSet, CoreError> {
         match self {
             Self::Redis(s) => {
-                s.create_consent_restricted_token_family(user, client_app, user_agent, client_ip)
-                    .await
+                s.create_consent_restricted_token_family_with_auth_method(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                )
+                .await
             }
             Self::Memory(s) => {
-                s.create_consent_restricted_token_family(user, client_app, user_agent, client_ip)
-                    .await
+                s.create_consent_restricted_token_family_with_auth_method(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                )
+                .await
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_oauth_token_family(
         &self,
         user: &User,
@@ -2892,6 +3032,8 @@ impl BrowserTokenStore {
         user_agent: Option<String>,
         client_ip: Option<String>,
         openid_requested: bool,
+        phone_scope_granted: bool,
+        auth_method: AuthMethod,
     ) -> Result<BrowserTokenSet, CoreError> {
         match self {
             Self::Redis(s) => {
@@ -2901,6 +3043,8 @@ impl BrowserTokenStore {
                     user_agent,
                     client_ip,
                     openid_requested,
+                    phone_scope_granted,
+                    auth_method,
                 )
                 .await
             }
@@ -2911,6 +3055,8 @@ impl BrowserTokenStore {
                     user_agent,
                     client_ip,
                     openid_requested,
+                    phone_scope_granted,
+                    auth_method,
                 )
                 .await
             }
@@ -3289,6 +3435,7 @@ mod browser_token_tests {
                 client_app_id,
                 CredentialClass::CustomUserUi,
                 custom_user_ui_scopes(),
+                AuthMethod::Password,
                 None,
                 None,
                 absolute_ttl_seconds,
@@ -3339,6 +3486,7 @@ mod browser_token_tests {
                 Uuid::now_v7(),
                 CredentialClass::FirstParty,
                 first_party_scopes(),
+                AuthMethod::Password,
                 None,
                 None,
                 60,
@@ -3451,6 +3599,7 @@ mod browser_token_tests {
                 client_app_id,
                 CredentialClass::CustomUserUi,
                 custom_user_ui_scopes(),
+                AuthMethod::Password,
                 None,
                 None,
                 ttl_seconds,
@@ -3685,6 +3834,74 @@ mod browser_token_tests {
             "meta TTL must not exceed refresh_absolute_ttl_seconds ({ttl}), got {ttl_seconds}"
         );
     }
+
+    /// WHY: US-SP-008 — Redis backend must persist `auth_method` across creation, lookup, and
+    /// refresh rotation, and deserialize legacy JSON records without `auth_method` as `Unknown`.
+    #[tokio::test]
+    async fn auth_method_persists_across_create_lookup_and_refresh_redis() {
+        let service = browser_token_service().await;
+        for method in [
+            AuthMethod::SmsOtp,
+            AuthMethod::PasswordPhone,
+            AuthMethod::Reauth,
+        ] {
+            let client_app_id = Uuid::now_v7();
+            let tokens = service
+                .create_family(
+                    format!("auth-method-realm-{}", Uuid::now_v7()),
+                    Uuid::now_v7().to_string(),
+                    client_app_id,
+                    CredentialClass::FirstParty,
+                    first_party_scopes(),
+                    method,
+                    None,
+                    None,
+                    120,
+                    Some("App".to_string()),
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .expect("family creation must succeed");
+
+            let initial_access = service
+                .lookup_access_token(&tokens.access_token)
+                .await
+                .expect("lookup should succeed")
+                .expect("access token must exist");
+            assert_eq!(initial_access.auth_method, method);
+
+            let rotated = service
+                .refresh(&tokens.refresh_token)
+                .await
+                .expect("refresh should succeed");
+            let refreshed_access = service
+                .lookup_access_token(&rotated.access_token)
+                .await
+                .expect("refreshed lookup should succeed")
+                .expect("refreshed access token must exist");
+            assert_eq!(
+                refreshed_access.auth_method, method,
+                "refresh rotation must preserve original auth_method"
+            );
+        }
+
+        // Legacy access-token JSON missing `auth_method` must deserialize as `Unknown`.
+        let legacy_json = serde_json::json!({
+            "realm_id": "legacy-realm",
+            "client_app_id": Uuid::now_v7(),
+            "user_id": Uuid::now_v7().to_string(),
+            "family_id": Uuid::now_v7(),
+            "credential_class": "custom_user_ui",
+            "allowed_scopes": ["profile_read"],
+            "expires_at": (Utc::now() + Duration::seconds(60)).to_rfc3339()
+        })
+        .to_string();
+        let parsed: BrowserAccessTokenData =
+            serde_json::from_str(&legacy_json).expect("legacy access JSON must deserialize");
+        assert_eq!(parsed.auth_method, AuthMethod::Unknown);
+    }
 }
 
 #[cfg(test)]
@@ -3702,6 +3919,7 @@ mod memory_backend_tests {
             provider_ids: Vec::new(),
             status: UserStatus::Normal,
             phone: None,
+            phone_version: 0,
             locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -3729,6 +3947,9 @@ mod memory_backend_tests {
             turnstile_site_key: None,
             turnstile_secret_key: None,
             mcp_token_generation: 0,
+            phone_policy: herald_domain::client::entities::ClientPhonePolicy::Inherit,
+            allow_phone_read: false,
+            default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
@@ -3950,5 +4171,100 @@ mod memory_backend_tests {
             .unwrap()
             .expect("refreshed access token must resolve");
         assert_eq!(data.allowed_scopes, consent_restricted_scopes());
+    }
+
+    /// WHY: US-SP-008 — Memory backend must mirror Redis: `auth_method` persists across
+    /// create, lookup, and refresh rotation, and OAuth `PhoneRead` scope persists across refresh.
+    #[tokio::test]
+    async fn auth_method_persists_across_create_lookup_and_refresh_memory() {
+        let service = memory_service();
+        let user = fixture_user();
+        let client_app = fixture_client_app(true);
+
+        for method in [
+            AuthMethod::SmsOtp,
+            AuthMethod::PasswordPhone,
+            AuthMethod::Reauth,
+        ] {
+            let set = service
+                .create_first_party_token_family_with_auth_method(
+                    &user,
+                    &client_app,
+                    None,
+                    None,
+                    method,
+                )
+                .await
+                .unwrap();
+
+            let initial = service
+                .lookup_access_token(&set.access_token)
+                .await
+                .unwrap()
+                .expect("fresh token must resolve");
+            assert_eq!(initial.auth_method, method);
+
+            let rotated = service.refresh(&set.refresh_token).await.unwrap();
+            let after_refresh = service
+                .lookup_access_token(&rotated.access_token)
+                .await
+                .unwrap()
+                .expect("refreshed token must resolve");
+            assert_eq!(
+                after_refresh.auth_method, method,
+                "memory refresh rotation must preserve original auth_method"
+            );
+        }
+
+        // OAuth family with `phone_scope_granted = true` preserves `PhoneRead` across refresh;
+        // without it, refresh backfill must NOT add `PhoneRead`.
+        let with_phone = service
+            .create_oauth_token_family(
+                &user,
+                &client_app,
+                None,
+                None,
+                true,
+                true,
+                AuthMethod::SmsOtp,
+            )
+            .await
+            .unwrap();
+        let with_phone_refreshed = service.refresh(&with_phone.refresh_token).await.unwrap();
+        let with_phone_data = service
+            .lookup_access_token(&with_phone_refreshed.access_token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            with_phone_data
+                .allowed_scopes
+                .contains(&CredentialScope::PhoneRead)
+        );
+        assert_eq!(with_phone_data.auth_method, AuthMethod::SmsOtp);
+
+        let without_phone = service
+            .create_oauth_token_family(
+                &user,
+                &client_app,
+                None,
+                None,
+                true,
+                false,
+                AuthMethod::Password,
+            )
+            .await
+            .unwrap();
+        let without_phone_refreshed = service.refresh(&without_phone.refresh_token).await.unwrap();
+        let without_phone_data = service
+            .lookup_access_token(&without_phone_refreshed.access_token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !without_phone_data
+                .allowed_scopes
+                .contains(&CredentialScope::PhoneRead)
+        );
     }
 }

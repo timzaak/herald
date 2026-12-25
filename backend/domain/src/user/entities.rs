@@ -15,6 +15,9 @@ pub struct User {
     pub status: UserStatus,
     /// E.164-normalized bound phone (parallel login identifier); NULL = unbound.
     pub phone: Option<String>,
+    /// Monotonic counter incremented on every phone bind, rebind, unbind, or self-deletion.
+    #[serde(default)]
+    pub phone_version: i64,
     /// Preferred BCP 47 locale tag (e.g. `en`, `zh-CN`, `zh-TW`); NULL = unset.
     pub locale: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -89,6 +92,7 @@ impl User {
             provider_ids: config.provider_ids.unwrap_or_default(),
             status: UserStatus::Normal,
             phone: None,
+            phone_version: 0,
             locale: None,
             created_at: now,
             updated_at: now,

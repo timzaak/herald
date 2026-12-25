@@ -62,6 +62,7 @@ pub mod legal;
 pub mod welcome_email_scenarios;
 // US-RA-020, US-RA-021
 pub mod apple_native_scenarios;
+pub mod client_app_phone_policy_sso_scenarios;
 pub mod client_app_turnstile_scenarios;
 pub mod email_otp_send_verify_scenarios;
 pub mod google_one_tap_scenarios;
@@ -72,6 +73,8 @@ pub mod realm_email_otp_config_scenarios;
 pub mod realm_ldap_config_scenarios;
 pub mod realm_phone_login_config_scenarios;
 pub mod sms_otp_send_verify_scenarios;
+pub mod sms_routing_i18n_scenarios;
+pub mod support_phone_security_scenarios;
 pub mod user_sessions_scenarios;
 pub mod wechat_matching_scenarios;
 

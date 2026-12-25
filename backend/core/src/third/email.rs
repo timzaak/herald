@@ -21,47 +21,17 @@ pub fn resolve_email_locale(accept_language: Option<&str>) -> &'static str {
 
     let mut max_traditional_zh_q: Option<f32> = None;
     let mut candidates: Vec<(f32, usize, &'static str, bool)> = Vec::new();
-    for (order, part) in header.split(',').enumerate() {
-        let mut segments = part.split(';');
-        let tag = segments.next().unwrap_or("").trim().to_ascii_lowercase();
-        if tag.is_empty() {
-            continue;
-        }
-
-        let mut quality: f32 = 1.0;
-        let mut valid = true;
-        for param in segments {
-            let trimmed = param.trim();
-            if let Some((name, value)) = trimmed.split_once('=')
-                && name.trim().eq_ignore_ascii_case("q")
-            {
-                match value.trim().parse::<f32>() {
-                    Ok(q) if q.is_finite() && (0.0..=1.0).contains(&q) => {
-                        quality = q;
-                    }
-                    _ => {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-        }
-        if !valid || quality == 0.0 {
-            continue;
-        }
-
-        let is_traditional_zh = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"]
-            .iter()
-            .any(|trad| tag == *trad || tag.starts_with(&format!("{trad}-")));
-        if is_traditional_zh {
+    for (quality, order, raw_tag) in
+        herald_domain::common::locale::parse_accept_language_entries(header)
+    {
+        let tag = raw_tag.to_ascii_lowercase();
+        if herald_domain::common::locale::is_traditional_chinese_tag(&tag) {
             max_traditional_zh_q =
                 Some(max_traditional_zh_q.map_or(quality, |prev| prev.max(quality)));
             continue;
         }
 
-        let (matched, is_bare_zh) = if tag == "*" {
-            continue;
-        } else if tag == "zh" {
+        let (matched, is_bare_zh) = if tag == "zh" {
             (ZH_CN_EMAIL_LOCALE, true)
         } else if ["zh-cn", "zh-hans", "zh-sg"]
             .iter()
@@ -161,28 +131,120 @@ impl EmailTemplateKind {
     }
 }
 
-/// RFC 5646 canonical casing for a locale tag (language/variant lowercase, region
-/// uppercase, script Titlecase). The admin write path and the send-path lookup keys
-/// both pass through this one function, so a `zh-cn` save still meets a `zh-CN`
-/// lookup while DB matching stays exact-match. Total and idempotent on any input.
-pub fn canonical_locale_tag(tag: &str) -> String {
-    tag.split('-')
-        .enumerate()
-        .map(|(i, sub)| match sub.len() {
-            // Scripts (4 letters) are Titlecase; a 2-letter non-initial subtag is a
-            // region; everything else (language, singleton, extlang, variant) is lowercase.
-            4 => {
-                let mut cased = sub.to_ascii_lowercase();
-                if let Some(first) = cased.get_mut(0..1) {
-                    first.make_ascii_uppercase();
-                }
-                cased
+pub use herald_domain::common::canonical_locale_tag;
+
+/// Kind of admin-initiated phone change used to build the best-effort security
+/// notification email sent to the target user's trusted email address (US-SP-002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminPhoneChangeKind {
+    Unbound,
+    Rebound,
+}
+
+fn sanitize_header_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|&c| c != '\r' && c != '\n')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Pure renderer for the built-in localized admin phone-change security notice.
+/// Never includes raw phone numbers; brand name and masked phone are header-sanitized
+/// and HTML-escaped.
+pub fn render_admin_phone_changed_notice(
+    brand_name: &str,
+    kind: AdminPhoneChangeKind,
+    masked_new_phone: Option<&str>,
+    locale: Option<&str>,
+) -> EmailTemplateContent {
+    let resolved_locale = resolve_email_locale(locale);
+    let safe_brand = sanitize_header_text(brand_name);
+    let brand_display = if safe_brand.is_empty() {
+        "Herald".to_string()
+    } else {
+        safe_brand
+    };
+    let brand_html = escape_html(&brand_display);
+    let safe_masked = masked_new_phone
+        .map(sanitize_header_text)
+        .filter(|s| !s.is_empty());
+
+    match (resolved_locale, kind) {
+        (ZH_CN_EMAIL_LOCALE, AdminPhoneChangeKind::Unbound) => {
+            let subject = format!("[{brand_display}] 您的账号手机号已被管理员解绑");
+            let text = format!(
+                "您好，\n\n管理员已将您 {brand_display} 账号绑定的手机号解绑。\n如非本人知情或有疑问，请尽快联系管理员并检查您的账号安全。"
+            );
+            let html = format!(
+                "<p>您好，</p><p>管理员已将您 <strong>{brand_html}</strong> 账号绑定的手机号解绑。</p><p>如非本人知情或有疑问，请尽快联系管理员并检查您的账号安全。</p>"
+            );
+            EmailTemplateContent {
+                subject,
+                text,
+                html,
             }
-            2 if i > 0 => sub.to_ascii_uppercase(),
-            _ => sub.to_ascii_lowercase(),
-        })
-        .collect::<Vec<_>>()
-        .join("-")
+        }
+        (ZH_CN_EMAIL_LOCALE, AdminPhoneChangeKind::Rebound) => {
+            let subject = format!("[{brand_display}] 您的账号手机号已被管理员更换");
+            let phone_text = safe_masked
+                .as_deref()
+                .map(|m| format!("新手机号：{m}。"))
+                .unwrap_or_default();
+            let phone_html = safe_masked
+                .as_deref()
+                .map(|m| format!("新手机号：<strong>{}</strong>。", escape_html(m)))
+                .unwrap_or_default();
+            let text = format!(
+                "您好，\n\n管理员已更换您 {brand_display} 账号绑定的手机号。{phone_text}\n如非本人知情或有疑问，请尽快联系管理员并检查您的账号安全。"
+            );
+            let html = format!(
+                "<p>您好，</p><p>管理员已更换您 <strong>{brand_html}</strong> 账号绑定的手机号。{phone_html}</p><p>如非本人知情或有疑问，请尽快联系管理员并检查您的账号安全。</p>"
+            );
+            EmailTemplateContent {
+                subject,
+                text,
+                html,
+            }
+        }
+        (_, AdminPhoneChangeKind::Unbound) => {
+            let subject = format!("[{brand_display}] Your bound phone number was removed");
+            let text = format!(
+                "Hello,\n\nAn administrator has removed the phone number bound to your {brand_display} account.\nIf you did not expect this change, please contact your administrator immediately."
+            );
+            let html = format!(
+                "<p>Hello,</p><p>An administrator has removed the phone number bound to your <strong>{brand_html}</strong> account.</p><p>If you did not expect this change, please contact your administrator immediately.</p>"
+            );
+            EmailTemplateContent {
+                subject,
+                text,
+                html,
+            }
+        }
+        (_, AdminPhoneChangeKind::Rebound) => {
+            let subject = format!("[{brand_display}] Your bound phone number was updated");
+            let phone_text = safe_masked
+                .as_deref()
+                .map(|m| format!(" New phone number: {m}."))
+                .unwrap_or_default();
+            let phone_html = safe_masked
+                .as_deref()
+                .map(|m| format!(" New phone number: <strong>{}</strong>.", escape_html(m)))
+                .unwrap_or_default();
+            let text = format!(
+                "Hello,\n\nAn administrator has updated the phone number bound to your {brand_display} account.{phone_text}\nIf you did not expect this change, please contact your administrator immediately."
+            );
+            let html = format!(
+                "<p>Hello,</p><p>An administrator has updated the phone number bound to your <strong>{brand_html}</strong> account.{phone_html}</p><p>If you did not expect this change, please contact your administrator immediately.</p>"
+            );
+            EmailTemplateContent {
+                subject,
+                text,
+                html,
+            }
+        }
+    }
 }
 
 /// Storage and rendered-output shape of one email template: `{subject,text,html}` JSON.
@@ -238,6 +300,7 @@ const EMAIL_SEND_TIMEOUT_SECS: u64 = 30;
 pub struct ResendClient {
     token: String,
     from: String,
+    base_url: Option<String>,
     http: reqwest::Client,
 }
 
@@ -254,6 +317,14 @@ struct SendEmailRequest<'a> {
 
 impl ResendClient {
     pub fn new(token: String, from: String) -> anyhow::Result<Self> {
+        Self::new_with_base_url(token, from, None)
+    }
+
+    pub fn new_with_base_url(
+        token: String,
+        from: String,
+        base_url: Option<String>,
+    ) -> anyhow::Result<Self> {
         // Bounded send (audit run-2: unbounded-outbound-email-send-timeout): awaited inline in
         // request handlers. A builder failure must propagate, not fall back to unbounded Client::new().
         let http = reqwest::Client::builder()
@@ -263,7 +334,12 @@ impl ResendClient {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| anyhow::anyhow!("failed to build Resend HTTP client: {e}"))?;
-        Ok(Self { token, from, http })
+        Ok(Self {
+            token,
+            from,
+            base_url,
+            http,
+        })
     }
 }
 
@@ -287,12 +363,19 @@ impl EmailProvider for ResendClient {
 
         // Host-only span (no path, no bearer token, no email body) per governance.
         const RESEND_BASE: &str = "https://api.resend.com";
-        let timing = timed_external_http_span(RESEND_BASE, "POST");
+        let base = self
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(RESEND_BASE)
+            .trim_end_matches('/');
+        let timing = timed_external_http_span(base, "POST");
         let _span_enter = timing.span().enter();
 
         let resp = self
             .http
-            .post("https://api.resend.com/emails")
+            .post(format!("{base}/emails"))
             .bearer_auth(&self.token)
             .json(&body)
             .send()
@@ -435,6 +518,7 @@ pub struct EmailConfig {
     pub provider: String,
     pub from_address: String,
     pub resend_api_key: Option<String>,
+    pub base_url: Option<String>,
     pub smtp_host: Option<String>,
     pub smtp_port: Option<u16>,
     pub smtp_username: Option<String>,
@@ -449,9 +533,10 @@ impl EmailConfig {
                 let api_key = self.resend_api_key.as_deref().ok_or_else(|| {
                     anyhow::anyhow!("resend_api_key is required for Resend provider")
                 })?;
-                Ok(EmailProviderKind::Resend(ResendClient::new(
+                Ok(EmailProviderKind::Resend(ResendClient::new_with_base_url(
                     api_key.to_string(),
                     self.from_address.clone(),
+                    self.base_url.clone(),
                 )?))
             }
             "smtp" => {
@@ -756,6 +841,7 @@ impl EmailService {
             provider: String::new(),
             from_address: String::new(),
             resend_api_key: None,
+            base_url: None,
             smtp_host: None,
             smtp_port: None,
             smtp_username: None,
@@ -773,6 +859,7 @@ impl EmailService {
                         herald_infra::secret_sealing::unseal_secret_or_passthrough(&value),
                     )
                 }
+                "base_url" => cfg.base_url = Some(value),
                 "smtp_host" => cfg.smtp_host = Some(value),
                 "smtp_port" => {
                     cfg.smtp_port = value.parse::<u16>().ok();
@@ -872,6 +959,22 @@ impl EmailService {
         html: &str,
     ) -> anyhow::Result<()> {
         Self::send_email_with_reply_to(pool, realm_id, to, subject, text, html, None).await
+    }
+
+    /// Best-effort localized security notification sent to a user's email after an
+    /// admin unbinds or rebinds their phone (US-SP-002). Uses built-in zh-CN/en copy
+    /// without expanding the 5 tenant-customizable email template kinds.
+    pub async fn send_admin_phone_changed_notice(
+        pool: &PgPool,
+        realm_id: &str,
+        to: &str,
+        kind: AdminPhoneChangeKind,
+        masked_new_phone: Option<&str>,
+        locale: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let brand = resolve_realm_brand(pool, realm_id).await?;
+        let msg = render_admin_phone_changed_notice(&brand, kind, masked_new_phone, locale);
+        Self::send_email(pool, realm_id, to, &msg.subject, &msg.text, &msg.html).await
     }
 
     /// Same as [`Self::send_email`] plus an optional Reply-To header.
@@ -1250,6 +1353,43 @@ mod template_tests {
             validate_template_variables("{{code}}", EmailTemplateKind::VerifyEmail).is_err(),
             "action-URL templates must not use the code variable"
         );
+    }
+
+    /// WHY: US-SP-002 — admin phone-change notices must localize from the target user's
+    /// locale, strip CR/LF from headers, escape HTML in brand/masked phone, and never expose raw phones.
+    #[test]
+    fn admin_phone_changed_notice_renders_localized_and_escapes_html() {
+        let zh_unbind = render_admin_phone_changed_notice(
+            "Acme <Corp>\r\nInjected",
+            AdminPhoneChangeKind::Unbound,
+            None,
+            Some("zh-CN"),
+        );
+        assert!(!zh_unbind.subject.contains('\r'));
+        assert!(!zh_unbind.subject.contains('\n'));
+        assert!(zh_unbind.subject.contains("解绑"));
+        assert!(zh_unbind.html.contains("Acme &lt;Corp&gt;Injected"));
+        assert!(!zh_unbind.html.contains("<Corp>"));
+
+        let en_rebind = render_admin_phone_changed_notice(
+            "Herald & Co",
+            AdminPhoneChangeKind::Rebound,
+            Some("138****8000"),
+            Some("en-US"),
+        );
+        assert!(en_rebind.subject.contains("updated"));
+        assert!(en_rebind.text.contains("138****8000"));
+        assert!(en_rebind.html.contains("Herald &amp; Co"));
+        assert!(en_rebind.html.contains("138****8000"));
+
+        let fallback_rebind = render_admin_phone_changed_notice(
+            "Herald",
+            AdminPhoneChangeKind::Rebound,
+            Some("212****1234"),
+            None,
+        );
+        assert!(fallback_rebind.subject.contains("updated"));
+        assert!(fallback_rebind.text.contains("212****1234"));
     }
 
     #[test]

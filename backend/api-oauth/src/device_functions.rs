@@ -71,6 +71,7 @@ local function device_confirm_transition(keys, args)\n\
   local expected_realm = args[1]\n\
   local user_id = args[2]\n\
   local approved = args[3]\n\
+  local auth_method = args[4]\n\
 \n\
   local data = redis.call('GET', key)\n\
   if not data then\n\
@@ -98,6 +99,9 @@ local function device_confirm_transition(keys, args)\n\
   local new_status\n\
   if approved == '1' then\n\
     new_status = 'authorized'\n\
+    if auth_method and auth_method ~= '' then\n\
+      state.auth_method = auth_method\n\
+    end\n\
   else\n\
     new_status = 'denied'\n\
   end\n\
@@ -146,7 +150,8 @@ local function device_token_poll(keys, args)\n\
       ok=true,\n\
       user_id=state.user_id,\n\
       realm_id=state.realm_id,\n\
-      client_id=state.client_id\n\
+      client_id=state.client_id,\n\
+      auth_method=state.auth_method\n\
     })\n\
   end\n\
 \n\
@@ -345,14 +350,21 @@ pub async fn device_confirm_transition(
     realm_id: &str,
     user_id: &str,
     approved: bool,
+    auth_method: Option<&str>,
 ) -> Result<serde_json::Value, ApiError> {
+    let auth_method_arg = auth_method.unwrap_or("");
     match cache {
         CacheBackend::Redis(manager) => {
             device_fcall(
                 manager,
                 "device_confirm_transition",
                 device_key,
-                &[realm_id, user_id, if approved { "1" } else { "0" }],
+                &[
+                    realm_id,
+                    user_id,
+                    if approved { "1" } else { "0" },
+                    auth_method_arg,
+                ],
             )
             .await
         }
@@ -382,6 +394,12 @@ pub async fn device_confirm_transition(
                 "status".to_string(),
                 serde_json::Value::String(new_status.to_string()),
             );
+            if approved && !auth_method_arg.is_empty() {
+                obj.insert(
+                    "auth_method".to_string(),
+                    serde_json::Value::String(auth_method_arg.to_string()),
+                );
+            }
             device_keepttl(store, device_key, &state).await?;
             Ok(serde_json::json!({ "ok": true, "status": new_status }))
         }
@@ -434,7 +452,7 @@ pub async fn device_token_poll(
                 return Ok(device_error("access_denied"));
             }
             if status == "authorized" {
-                let (user_id_v, realm_v, client_v) = (
+                let (user_id_v, realm_v, client_v, auth_method_v) = (
                     obj.get("user_id")
                         .cloned()
                         .unwrap_or(serde_json::Value::Null),
@@ -442,6 +460,9 @@ pub async fn device_token_poll(
                         .cloned()
                         .unwrap_or(serde_json::Value::Null),
                     obj.get("client_id")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null),
+                    obj.get("auth_method")
                         .cloned()
                         .unwrap_or(serde_json::Value::Null),
                 );
@@ -456,6 +477,7 @@ pub async fn device_token_poll(
                     "user_id": user_id_v,
                     "realm_id": realm_v,
                     "client_id": client_v,
+                    "auth_method": auth_method_v,
                 }));
             }
             let interval = obj.get("interval").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -514,4 +536,82 @@ async fn device_keepttl(
         .set_keepttl(key, state.to_string().into_bytes())
         .await
         .map_err(device_cache_err)
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+
+    /// WHY: `backend/README.md` requires the Memory mirror of `device_functions` to lock
+    /// parity with the Redis Lua functions — specifically persisting non-empty `auth_method`
+    /// on approval, omitting empty `auth_method`, and returning + consuming it on poll.
+    #[tokio::test]
+    async fn device_confirm_and_poll_preserve_auth_method_in_memory_backend() {
+        let cache = CacheBackend::memory();
+        let device_key = "device:code:test-auth-method";
+        let initial = serde_json::json!({
+            "realm_id": "master",
+            "client_id": "cli-app",
+            "status": "verified",
+            "user_id": "user-1",
+            "interval": 5,
+            "last_poll_at": 0,
+        });
+        cache
+            .set_ex(device_key, initial.to_string().into_bytes(), 300)
+            .await
+            .unwrap();
+
+        let confirm =
+            device_confirm_transition(&cache, device_key, "master", "user-1", true, Some("reauth"))
+                .await
+                .unwrap();
+        assert_eq!(confirm["ok"], serde_json::json!(true));
+        assert_eq!(confirm["status"], serde_json::json!("authorized"));
+
+        let poll = device_token_poll(&cache, device_key, 1_700_000_000, "master")
+            .await
+            .unwrap();
+        assert_eq!(poll["ok"], serde_json::json!(true));
+        assert_eq!(poll["user_id"], serde_json::json!("user-1"));
+        assert_eq!(poll["client_id"], serde_json::json!("cli-app"));
+        assert_eq!(poll["auth_method"], serde_json::json!("reauth"));
+
+        // Second poll sees consumed state (one-time consumption invariant).
+        let replay = device_token_poll(&cache, device_key, 1_700_000_010, "master")
+            .await
+            .unwrap();
+        assert_eq!(replay["ok"], serde_json::json!(false));
+        assert_eq!(replay["error"], serde_json::json!("invalid_request"));
+    }
+
+    #[tokio::test]
+    async fn device_confirm_omits_empty_auth_method_in_memory_backend() {
+        let cache = CacheBackend::memory();
+        let device_key = "device:code:test-empty-auth-method";
+        let initial = serde_json::json!({
+            "realm_id": "master",
+            "client_id": "cli-app",
+            "status": "verified",
+            "user_id": "user-2",
+            "interval": 5,
+            "last_poll_at": 0,
+        });
+        cache
+            .set_ex(device_key, initial.to_string().into_bytes(), 300)
+            .await
+            .unwrap();
+
+        let confirm =
+            device_confirm_transition(&cache, device_key, "master", "user-2", true, Some(""))
+                .await
+                .unwrap();
+        assert_eq!(confirm["ok"], serde_json::json!(true));
+
+        let poll = device_token_poll(&cache, device_key, 1_700_000_000, "master")
+            .await
+            .unwrap();
+        assert_eq!(poll["ok"], serde_json::json!(true));
+        assert!(poll["auth_method"].is_null());
+    }
 }

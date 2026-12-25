@@ -234,6 +234,7 @@ pub fn build_admin_identity(ctx: &TestContext, user_id: Uuid) -> Identity {
         provider_ids: vec![],
         status: UserStatus::Normal,
         phone: None,
+        phone_version: 0,
         locale: None,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),

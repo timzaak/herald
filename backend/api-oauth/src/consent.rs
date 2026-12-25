@@ -26,7 +26,9 @@ use herald_core::domain::audit::{
     ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
     NewAuditEvent,
 };
-use herald_core::domain::authentication::Identity;
+use herald_core::domain::authentication::{
+    AuthMethod, Identity, TargetOperation, TokenCredentialContext,
+};
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::security_constants::DEFAULT_OAUTH_CODE_TTL_SECONDS;
@@ -58,6 +60,10 @@ pub struct ConsentProbeResponse {
     /// Remembered grant scopes; `null` when nothing is remembered yet (or for boolean-memory flows).
     #[serde(rename = "grantedScopes")]
     pub granted_scopes: Option<Vec<String>>,
+    /// True when the current session's `auth_method` does not satisfy the target Client App's
+    /// `phone_policy`; the client must complete `/api/user/reauth` (`sso_reauth`) before approval (US-SP-008).
+    #[serde(rename = "reauthRequired")]
+    pub reauth_required: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -66,12 +72,17 @@ pub struct ConsentDecisionRequest {
     pub redirect_uri: String,
     pub state: String,
     pub approved: bool,
+    /// Optional one-time `sso_reauth` ticket required when `reauthRequired` is true.
+    #[serde(default, alias = "reauthToken")]
+    #[schema(required = false)]
+    pub reauth_token: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConsentDecisionResponse {
-    /// "authorized" (code issued), "denied" (`error=access_denied`), or "consent_required"
-    /// (legal gate blocked; the state was NOT consumed — record consent and re-submit).
+    /// "authorized" (code issued), "denied" (`error=access_denied`), "consent_required"
+    /// (legal gate blocked), or "reauth_required" (target client phone policy requires reauth;
+    /// state NOT consumed).
     pub status: String,
     pub redirect_to: Option<String>,
     pub agreements: Option<Vec<LegalAgreementSummary>>,
@@ -178,6 +189,7 @@ pub async fn oauth_consent_probe(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
+    Extension(credential): Extension<TokenCredentialContext>,
     ClientIp(ip): ClientIp,
     Query(params): Query<ConsentProbeQueryParams>,
 ) -> Result<Json<ConsentProbeResponse>, ApiError> {
@@ -308,6 +320,19 @@ pub async fn oauth_consent_probe(
         )
     };
 
+    let reauth_required = match client_app.as_ref() {
+        Some(app) => {
+            !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+                &state,
+                &realm_id,
+                app.phone_policy,
+                credential.auth_method,
+            )
+            .await?
+        }
+        None => false,
+    };
+
     Ok(Json(ConsentProbeResponse {
         consent_required: !has_grant,
         client_app_name: client_name,
@@ -316,6 +341,7 @@ pub async fn oauth_consent_probe(
         resource_uri: stored_resource,
         requested_scopes,
         granted_scopes,
+        reauth_required,
     }))
 }
 
@@ -373,13 +399,87 @@ pub async fn oauth_consent_decision(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
+    Extension(credential): Extension<TokenCredentialContext>,
     Json(payload): Json<ConsentDecisionRequest>,
 ) -> Result<Json<ConsentDecisionResponse>, ApiError> {
     let user_id = consent_prelude(&state, &identity, &realm_id).await?;
 
-    // The legal consent gate runs BEFORE the state is consumed: a blocked approval must be
-    // retryable after the user records consent (mirrors device_confirm's "stays verified" contract).
+    // Validate OAuth state non-destructively BEFORE any client_app lookup, policy check,
+    // or legal consent check so an invalid/expired state always returns 400 (matching probe)
+    // and retryable gates leave the state pending.
+    let _precheck_state = herald_api_auth::oauth_oidc::load_and_match_state(
+        &state.cache,
+        &payload.oauth_client_id,
+        &payload.redirect_uri,
+        &payload.state,
+        &realm_id,
+        false,
+    )
+    .await?;
+
+    let mut code_auth_method = credential.auth_method;
+
+    // The reauth & legal consent gates run BEFORE the state is consumed: a blocked approval must
+    // be retryable without restarting /authorize (US-SP-008).
     if payload.approved {
+        let reauth_required = if herald_core::domain::client::is_cimd_client_id(
+            &payload.oauth_client_id,
+        ) {
+            false
+        } else {
+            let target_app = state
+                    .service
+                    .client_service()
+                    .get_client_app_by_client_id(&realm_id, &payload.oauth_client_id)
+                    .await
+                    .map_err(|e| match e {
+                        herald_core::domain::common::entities::app_errors::CoreError::NotFound => {
+                            ApiError::not_found(format!(
+                                "Client app with client_id '{}' not found in realm '{}'",
+                                payload.oauth_client_id, realm_id
+                            ))
+                        }
+                        error => {
+                            tracing::error!(error = %error, "Client app lookup failed: OAuth consent decision");
+                            ApiError::internal("Internal server error".to_string())
+                        }
+                    })?;
+            if !target_app.enabled {
+                return Err(ApiError::forbidden("Client app is disabled".to_string()));
+            }
+            !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+                &state,
+                &realm_id,
+                target_app.phone_policy,
+                credential.auth_method,
+            )
+            .await?
+        };
+
+        let pending_reauth_token = if reauth_required {
+            let Some(token) = payload
+                .reauth_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                tracing::info!(
+                    realm_id = %realm_id,
+                    %user_id,
+                    client_id = %payload.oauth_client_id,
+                    "OAuth consent approval requires SSO re-authentication; state left pending"
+                );
+                return Ok(Json(ConsentDecisionResponse {
+                    status: "reauth_required".to_string(),
+                    redirect_to: None,
+                    agreements: None,
+                }));
+            };
+            Some(token)
+        } else {
+            None
+        };
+
         let user = state
             .user_repository
             .get_user_by_id(user_id)
@@ -399,6 +499,18 @@ pub async fn oauth_consent_decision(
                 redirect_to: None,
                 agreements: Some(summaries),
             }));
+        }
+
+        if let Some(token) = pending_reauth_token {
+            herald_api_auth::reauth::consume_reauth(
+                &state,
+                &identity,
+                &credential,
+                token,
+                TargetOperation::SsoReauth,
+            )
+            .await?;
+            code_auth_method = AuthMethod::Reauth;
         }
     }
 
@@ -477,6 +589,7 @@ pub async fn oauth_consent_decision(
         &user_id.to_string(),
         &realm_id,
         &state_data,
+        Some(code_auth_method.as_str()),
     );
     let code_key = format!("oauth:code:{}", auth_code);
     state

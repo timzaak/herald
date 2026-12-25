@@ -24,6 +24,7 @@ fn validate_redirect_uris_if_needed(redirect_uris: &[String]) -> Result<(), Core
         .map_err(|e| CoreError::BadRequest(format!("Redirect URI validation failed: {}", e)))
 }
 use crate::common::entities::app_errors::CoreError;
+use crate::common::locale::{canonical_locale_tag, is_valid_locale_tag};
 use crate::common::policies::{ClientPolicy, ensure_policy};
 use crate::security_constants::{
     BROWSER_REFRESH_ABSOLUTE_TTL_MAX_SECONDS, BROWSER_REFRESH_ABSOLUTE_TTL_MIN_SECONDS,
@@ -137,6 +138,18 @@ where
                 "Browser refresh absolute TTL must be between {} and {} seconds",
                 BROWSER_REFRESH_ABSOLUTE_TTL_MIN_SECONDS, BROWSER_REFRESH_ABSOLUTE_TTL_MAX_SECONDS
             )));
+        }
+
+        if let Some(raw_locale) = request.default_locale.take() {
+            let trimmed = raw_locale.trim();
+            if !trimmed.is_empty() {
+                if !is_valid_locale_tag(trimmed) {
+                    return Err(CoreError::BadRequest(
+                        "Invalid default_locale: must be a valid BCP 47 tag (2-35 ASCII letters, digits, or '-')".to_string(),
+                    ));
+                }
+                request.default_locale = Some(canonical_locale_tag(trimmed));
+            }
         }
 
         self.client_repository.create_client_app(request).await
@@ -256,7 +269,10 @@ where
                 && request.device_code_grant_enabled.is_none()
                 && request.turnstile_enabled.is_none()
                 && request.turnstile_site_key.is_none()
-                && request.turnstile_secret_key.is_none();
+                && request.turnstile_secret_key.is_none()
+                && request.phone_policy.is_none()
+                && request.allow_phone_read.is_none()
+                && request.default_locale.is_none();
             if !only_enabled {
                 return Err(CoreError::BadRequest(
                     "Built-in MCP client only supports enabled updates".to_string(),
@@ -294,6 +310,21 @@ where
                 "Browser refresh absolute TTL must be between {} and {} seconds",
                 BROWSER_REFRESH_ABSOLUTE_TTL_MIN_SECONDS, BROWSER_REFRESH_ABSOLUTE_TTL_MAX_SECONDS
             )));
+        }
+
+        if let Some(raw_locale) = request.default_locale.take() {
+            let trimmed = raw_locale.trim();
+            if trimmed.is_empty() {
+                // Empty string clears stored default_locale to NULL (matches turnstile_site_key convention).
+                request.default_locale = Some(String::new());
+            } else {
+                if !is_valid_locale_tag(trimmed) {
+                    return Err(CoreError::BadRequest(
+                        "Invalid default_locale: must be a valid BCP 47 tag (2-35 ASCII letters, digits, or '-')".to_string(),
+                    ));
+                }
+                request.default_locale = Some(canonical_locale_tag(trimmed));
+            }
         }
 
         self.client_repository.update_client_app(id, request).await

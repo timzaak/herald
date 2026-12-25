@@ -1,6 +1,7 @@
 use axum::{
     Extension, Json,
     extract::{Path, State},
+    http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -9,7 +10,10 @@ use herald_api_auth::consent_gate::evaluate_login_consent_gate;
 use herald_api_base::application::http::rate_limit::rate_limit_hit;
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::authentication::Identity;
+use herald_core::domain::authentication::{
+    AuthMethod, Identity, TargetOperation, TokenCredentialContext,
+};
+use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::user::ports::UserRepository;
 
@@ -23,6 +27,11 @@ pub struct DeviceConfirmErrorResponse {
 pub struct DeviceConfirmRequest {
     pub user_code: String,
     pub approved: bool,
+    /// Optional one-time `sso_reauth` ticket required when the confirming session's `auth_method`
+    /// does not satisfy the target device Client App's `phone_policy` (US-SP-008).
+    #[serde(default, rename = "reauthToken", alias = "reauth_token")]
+    #[schema(required = false)]
+    pub reauth_token: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -54,6 +63,7 @@ pub async fn device_confirm(
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
+    Extension(credential): Extension<TokenCredentialContext>,
     Json(payload): Json<DeviceConfirmRequest>,
 ) -> Result<Json<DeviceConfirmResponse>, ApiError> {
     if identity.realm_id() != realm_id {
@@ -91,11 +101,75 @@ pub async fn device_confirm(
         ));
     };
 
-    // Legal consent gate (PRD §4.1 covers every login entrance, device code included): the poll
-    // endpoint mints a full token family, so a stale-consent session must not pass. The gate runs
-    // on the session identity only; the device state stays "verified" for retry. Denials issue
-    // nothing and are not gated.
+    let device_key = format!("device:{}", device_code);
+    let mut approved_auth_method = credential.auth_method;
+
+    // Legal consent gate + target Client App phone_policy SSO reauth gate (US-SP-008):
+    // both run BEFORE transitioning the device code so the device stays "verified" on retry
+    // and phone sessions cannot launder into DeviceCode.
     if payload.approved {
+        // Non-destructive read of the device record to check target client phone_policy.
+        // Non-phone sessions are always allowed by phone_policy, so skip the pre-read & DB lookups.
+        let mut reauth_required = false;
+        if credential.auth_method.is_phone_auth()
+            && let Some(raw) = state.cache.get(&device_key).await.map_err(|e| {
+                tracing::error!(error = %e, "GET failed: device state lookup");
+                ApiError::internal("Internal server error")
+            })?
+            && let Ok(state_val) = serde_json::from_str::<serde_json::Value>(&raw)
+            && state_val.get("realm_id").and_then(|v| v.as_str()) == Some(realm_id.as_str())
+            && state_val.get("status").and_then(|v| v.as_str()) == Some("verified")
+            && state_val.get("user_id").and_then(|v| v.as_str())
+                == Some(identity.user_id().as_str())
+            && let Some(target_client_id) = state_val.get("client_id").and_then(|v| v.as_str())
+        {
+            match state
+                .service
+                .client_service()
+                .get_client_app_by_client_id(&realm_id, target_client_id)
+                .await
+            {
+                Ok(target_client) => {
+                    reauth_required =
+                        !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+                            &state,
+                            &realm_id,
+                            target_client.phone_policy,
+                            credential.auth_method,
+                        )
+                        .await?;
+                }
+                Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {}
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        realm_id = %realm_id,
+                        client_id = %target_client_id,
+                        "Client app lookup failed during device confirm phone_policy check"
+                    );
+                    return Err(ApiError::internal("Internal server error"));
+                }
+            }
+        }
+
+        let pending_reauth_token = if reauth_required {
+            let Some(token) = payload
+                .reauth_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return Err(ApiError::with_error_code(
+                    StatusCode::FORBIDDEN,
+                    "reauth_required",
+                    "Re-authentication is required to authorize this device application",
+                ));
+            };
+            Some(token)
+        } else {
+            None
+        };
+
         let confirm_user_id = uuid::Uuid::parse_str(&identity.user_id())
             .map_err(|_| ApiError::unauthorized("Invalid session identity"))?;
         let user = state
@@ -118,18 +192,30 @@ pub async fn device_confirm(
                 agreements: Some(summaries),
             }));
         }
+
+        if let Some(token) = pending_reauth_token {
+            herald_api_auth::reauth::consume_reauth(
+                &state,
+                &identity,
+                &credential,
+                token,
+                TargetOperation::SsoReauth,
+            )
+            .await?;
+            approved_auth_method = AuthMethod::Reauth;
+        }
     }
 
     // The FCALL is the single validation authority: status/realm/user checked atomically with the
     // write, so a concurrent confirm cannot overwrite a terminal state (transitions are
     // irreversible) — the losing caller gets already_used.
-    let device_key = format!("device:{}", device_code);
     let parsed = crate::device_functions::device_confirm_transition(
         &state.cache,
         &device_key,
         &realm_id,
         &identity.user_id(),
         payload.approved,
+        payload.approved.then_some(approved_auth_method.as_str()),
     )
     .await?;
 

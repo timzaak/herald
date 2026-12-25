@@ -12,7 +12,7 @@ use crate::{
     security_constants::DEFAULT_BCRYPT_COST,
     user::{
         entities::User,
-        ports::{UserRepository, UserService, UserVerificationRepository},
+        ports::{LoginIdentifierKind, UserRepository, UserService, UserVerificationRepository},
         value_objects::{CreateUserRequest, LoginRequest, RegisterRequest, UpdateUserRequest},
     },
 };
@@ -269,6 +269,22 @@ where
         fields(db.system = "postgres", db.operation = "user_login")
     )]
     async fn login(&self, request: LoginRequest) -> Result<User, CoreError> {
+        self.login_with_identifier_kind(request)
+            .await
+            .map(|(user, _)| user)
+    }
+
+    #[tracing::instrument(
+        // Governance: request carries password (credential)
+        // + email/username (PII) + realm_id. self holds the user repo.
+        // Only the low-cardinality operation type is recorded.
+        skip(self, request),
+        fields(db.system = "postgres", db.operation = "user_login")
+    )]
+    async fn login_with_identifier_kind(
+        &self,
+        request: LoginRequest,
+    ) -> Result<(User, LoginIdentifierKind), CoreError> {
         let lookup = self
             .user_repository
             .get_user_by_login_identifier(
@@ -279,7 +295,7 @@ where
             )
             .await?;
 
-        let (user_id, password_hash, status) = match lookup {
+        let found = match lookup {
             Some(found) => found,
             None => {
                 // Burn a bcrypt verification so the unknown-identifier path
@@ -298,7 +314,7 @@ where
         // unauthenticated caller probe whether an email is registered (and in
         // which state) by error shape alone. Only a caller holding the correct
         // password may observe status differences.
-        let Some(stored_hash) = password_hash else {
+        let Some(stored_hash) = found.password_hash else {
             // OAuth-only account (no password set): equalize timing, then
             // stay indistinguishable from an unknown identifier.
             let _ = bcrypt::verify(
@@ -317,14 +333,15 @@ where
         }
 
         // Password proven — status differences may now surface.
-        if status != 1 {
+        if found.status != 1 {
             return Err(CoreError::Forbidden(
                 "User account is not active".to_string(),
             ));
         }
 
         // Get the full user object
-        self.user_repository.get_user_by_id(user_id).await
+        let user = self.user_repository.get_user_by_id(found.user_id).await?;
+        Ok((user, found.matched_by))
     }
 
     #[tracing::instrument(
@@ -549,6 +566,7 @@ mod tests {
             provider_ids: vec![],
             status: UserStatus::Normal,
             phone: None,
+            phone_version: 0,
             locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

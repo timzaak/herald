@@ -29,7 +29,13 @@ pub use infrastructure::purchase::PostgresFulfillmentService;
 pub use infrastructure::stripe::StripeClient;
 pub use infrastructure::webhook::{IdempotencyResult, WebhookEventRepository};
 pub use third::email::{
-    DEFAULT_EMAIL_LOCALE, EmailConfigStatus, EmailService, EmailTemplateContent, EmailTemplateKind,
-    EmailTemplateSource, ZH_CN_EMAIL_LOCALE, default_email_template, resolve_email_locale,
+    AdminPhoneChangeKind, DEFAULT_EMAIL_LOCALE, EmailConfigStatus, EmailService,
+    EmailTemplateContent, EmailTemplateKind, EmailTemplateSource, ZH_CN_EMAIL_LOCALE,
+    default_email_template, render_admin_phone_changed_notice, resolve_email_locale,
     validate_template_variables,
+};
+pub use third::sms::{
+    ResolvedSmsRoute, SMS_CHANNEL_SECRET_PREFIX, SMS_ROUTING_CONFIG_KEY, SmsChannelStored,
+    SmsConfigStatus, SmsDispatchResult, SmsError, SmsLocalePreference, SmsRegionRouteStored,
+    SmsRoutingConfigStored, SmsService, resolve_channel_template, sms_channel_secret_key,
 };

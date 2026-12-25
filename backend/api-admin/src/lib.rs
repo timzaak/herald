@@ -133,6 +133,7 @@ pub use admin::admin_router_with_middleware;
         crate::client_apps::types::ClientAppCreateRequest,
         crate::client_apps::types::ClientAppUpdateRequest,
         crate::client_apps::types::ClientAppItem,
+        herald_core::domain::client::ClientPhonePolicy,
         crate::api_keys::types::CreateApiKeyRequest,
         crate::api_keys::types::CreateApiKeyResponse,
         crate::api_keys::types::ApiKeyListItem,

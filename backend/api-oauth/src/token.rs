@@ -20,7 +20,7 @@ use herald_api_base::application::http::auth::util::{
 use herald_api_base::application::http::server::api_entities::{ApiError, ErrorResponse};
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::{
-    CredentialClass, CredentialScope, RefreshBinding, RefreshError,
+    AuthMethod, CredentialClass, CredentialScope, RefreshBinding, RefreshError,
 };
 use herald_core::domain::client::cimd::cimd_client_uuid;
 use herald_core::domain::client::ports::ClientService;
@@ -449,6 +449,26 @@ async fn token_authorization_code(
         ));
     }
 
+    let stored_auth_method = stored["auth_method"]
+        .as_str()
+        .map(AuthMethod::from_str_or_unknown)
+        .unwrap_or(AuthMethod::Unknown);
+
+    // Defense-in-depth policy recheck at code-exchange time for every registered client
+    // (both MCP resource and browser exchanges; guards against TOCTOU policy tightening
+    // between authorize/login and /token; US-SP-008).
+    if let Some(ref registered_client) = client_app
+        && !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+            state,
+            realm_id,
+            registered_client.phone_policy,
+            stored_auth_method,
+        )
+        .await?
+    {
+        return Err(herald_api_auth::sms_otp::phone_login_disabled_for_client_error());
+    }
+
     let token_service = &state.browser_token_service;
 
     if let Some(resource) = stored_resource {
@@ -657,6 +677,7 @@ async fn token_authorization_code(
     // authorization is remembered here (next /authorize skips the consent UI).
     // First-party clients skip the grant — their login IS the authorization.
     let client_app = client_app.expect("browser exchange requires a registered client");
+
     if !client_app.is_first_party {
         crate::consent::record_user_client_grant(state, realm_id, user.id, client_app.id).await;
     }
@@ -666,6 +687,8 @@ async fn token_authorization_code(
     // 500 burns the one-time code and strands an orphan family per retry.
     let stored_scope = stored["scope"].as_str();
     let openid_requested = herald_api_auth::oauth_oidc::scope_requests_openid(stored_scope);
+    let phone_scope_granted = client_app.allow_phone_read
+        && herald_api_auth::oauth_oidc::scope_requests_phone(stored_scope);
     let id_token = if openid_requested {
         // The code outlives the login by up to its TTL; a user disabled in
         // between must not receive an identity token.
@@ -687,6 +710,7 @@ async fn token_authorization_code(
             &user,
             nickname,
             nonce,
+            phone_scope_granted,
             attribute_claims,
             &active_key,
             &origin,
@@ -702,6 +726,8 @@ async fn token_authorization_code(
             user_agent,
             Some(ip.to_string()),
             openid_requested,
+            phone_scope_granted,
+            stored_auth_method,
         )
         .await
         .map_err(|error| {

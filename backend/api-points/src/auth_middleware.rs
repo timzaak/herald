@@ -82,6 +82,7 @@ pub async fn flexible_auth_middleware(
                 credential_class: CredentialClass::CustomUserUi,
                 allowed_scopes: HashSet::new(),
                 audience: None,
+                auth_method: herald_core::domain::authentication::AuthMethod::Unknown,
             });
             return next.run(req).await;
         }

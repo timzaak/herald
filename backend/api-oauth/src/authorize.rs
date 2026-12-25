@@ -449,6 +449,7 @@ pub async fn oauth_authorize(
             nonce: params.nonce.as_deref(),
             resource: stored_resource.as_deref(),
             client_name: cimd_display_name.as_deref(),
+            auth_method: None,
         },
     );
     state_value

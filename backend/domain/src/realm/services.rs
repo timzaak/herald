@@ -203,6 +203,9 @@ where
                         turnstile_enabled: None,
                         turnstile_site_key: None,
                         turnstile_secret_key: None,
+                        phone_policy: None,
+                        allow_phone_read: None,
+                        default_locale: None,
                     })
                     .await;
 
@@ -255,6 +258,9 @@ where
                     turnstile_enabled: None,
                     turnstile_site_key: None,
                     turnstile_secret_key: None,
+                    phone_policy: None,
+                    allow_phone_read: None,
+                    default_locale: None,
                 })
                 .await
                 .map_err(|e| {
@@ -333,6 +339,9 @@ where
                         turnstile_enabled: None,
                         turnstile_site_key: None,
                         turnstile_secret_key: None,
+                        phone_policy: None,
+                        allow_phone_read: None,
+                        default_locale: None,
                     })
                     .await
                 {

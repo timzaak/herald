@@ -14,7 +14,10 @@ pub mod value_objects;
 // Basic user exports
 pub use entities::{CreateUserConfig, Profile, User, UserStatus};
 pub use policies::UserPolicy;
-pub use ports::{UserRepository, UserService, UserVerificationRepository};
+pub use ports::{
+    LoginIdentifierKind, LoginIdentifierLookup, UserRepository, UserService,
+    UserVerificationRepository,
+};
 pub use services::UserServiceImpl;
 pub use value_objects::*;
 

@@ -1,5 +1,6 @@
 use crate::authentication::entities::{
-    BrowserAccessTokenData, BrowserTokenSet, FamilyLifecycle, RefreshError, UserSessionSummary,
+    AuthMethod, BrowserAccessTokenData, BrowserTokenSet, FamilyLifecycle, RefreshError,
+    UserSessionSummary,
 };
 use crate::client::entities::ClientApp;
 use crate::common::entities::app_errors::CoreError;
@@ -20,6 +21,23 @@ pub trait BrowserTokenService: Send + Sync {
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+    ) -> impl Future<Output = Result<BrowserTokenSet, CoreError>> + Send {
+        self.create_token_family_with_auth_method(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            AuthMethod::Unknown,
+        )
+    }
+
+    fn create_token_family_with_auth_method(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> impl Future<Output = Result<BrowserTokenSet, CoreError>> + Send;
 
     fn create_first_party_token_family(
@@ -28,6 +46,23 @@ pub trait BrowserTokenService: Send + Sync {
         client_app: &ClientApp,
         user_agent: Option<String>,
         client_ip: Option<String>,
+    ) -> impl Future<Output = Result<BrowserTokenSet, CoreError>> + Send {
+        self.create_first_party_token_family_with_auth_method(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            AuthMethod::Unknown,
+        )
+    }
+
+    fn create_first_party_token_family_with_auth_method(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
     ) -> impl Future<Output = Result<BrowserTokenSet, CoreError>> + Send;
 
     fn refresh(

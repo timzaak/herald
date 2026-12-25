@@ -1,6 +1,7 @@
 use axum::{
     Json,
     extract::{Extension, State},
+    http::{HeaderMap, StatusCode},
 };
 use axum_valid::Valid;
 use serde::{Deserialize, Serialize};
@@ -8,10 +9,10 @@ use utoipa::ToSchema;
 use validator::Validate;
 
 use herald_api_base::application::http::auth::util::{
-    ClientIp, StoredOtp, claim_sms_otp_code, is_phone_login_enabled, is_sms_configured,
-    load_phone_login_settings, map_sms_send_error, mask_phone, normalize_phone,
-    phone_in_use_conflict, rate_limit_hit, sms_otp_failure_error, store_otp_debug_echo,
-    store_sms_otp_code,
+    ClientIp, PhoneLoginSettings, ScopedSmsOtp, SmsOtpPurpose, claim_sms_otp_code,
+    is_phone_login_enabled, is_sms_configured, load_phone_login_settings, map_sms_send_error,
+    mask_phone, parse_phone, phone_in_use_conflict, rate_limit_hit, sms_otp_failure_error,
+    store_otp_debug_echo, store_scoped_sms_otp_code,
 };
 use herald_api_base::application::http::common::auth_utils::require_token_scope;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -21,7 +22,10 @@ use herald_core::domain::audit::{
     AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType, NewAuditEvent,
 };
 use herald_core::domain::authentication::{
-    CredentialScope, Identity, TargetOperation, TokenCredentialContext,
+    CredentialClass, CredentialScope, Identity, TargetOperation, TokenCredentialContext,
+};
+use herald_core::domain::client::{
+    ClientApp, ClientPhonePolicy, is_cimd_client_id, ports::ClientService,
 };
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::security_constants::{
@@ -29,7 +33,7 @@ use herald_core::domain::security_constants::{
     SMS_OTP_SEND_PHONE_RATE_LIMIT, unified_sms_budget_key,
 };
 use herald_core::domain::user::ports::UserRepository;
-use herald_core::third::sms::SmsService;
+use herald_core::third::sms::{SmsLocalePreference, SmsService};
 
 use crate::reauth::consume_reauth;
 use crate::sms_otp::phone_digest;
@@ -58,6 +62,8 @@ pub struct UserPhoneStatusResponse {
     pub phone_login_enabled: bool,
     /// SMS channel state, shown next to a disabled entry.
     pub sms_configured: bool,
+    /// Effective bind availability for this session (combines client policy, realm switch, and first-party `PhoneManage`).
+    pub bind_allowed: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema, Validate)]
@@ -103,28 +109,55 @@ pub struct PhoneUnbindResponse {
     pub message: String,
 }
 
-fn bind_otp_key(realm_id: &str, user_id: uuid::Uuid, e164: &str) -> String {
+/// `smsotp:bind:{realm_id}:{client_id}:{user_id}:{sha256(e164)}` — client- & user-scoped bind OTP (US-SP-001).
+fn bind_otp_key(realm_id: &str, client_id: &str, user_id: uuid::Uuid, e164: &str) -> String {
     format!(
-        "smsotp:bind:{}:{}:{}",
+        "smsotp:bind:{}:{}:{}:{}",
         realm_id,
+        client_id,
         user_id,
         phone_digest(e164)
     )
 }
 
-fn bind_attempts_key(realm_id: &str, user_id: uuid::Uuid, e164: &str) -> String {
+fn bind_attempts_key(realm_id: &str, client_id: &str, user_id: uuid::Uuid, e164: &str) -> String {
     format!(
-        "smsotp:bind:attempts:{}:{}:{}",
+        "smsotp:bind:attempts:{}:{}:{}:{}",
         realm_id,
+        client_id,
         user_id,
         phone_digest(e164)
     )
+}
+
+fn phone_disabled_for_client_error() -> ApiError {
+    ApiError::with_error_code(
+        StatusCode::FORBIDDEN,
+        "phone_disabled_for_client",
+        "Phone features are disabled for this client application",
+    )
+}
+
+async fn load_session_client_app(
+    state: &AppState,
+    realm_id: &str,
+    context: &TokenCredentialContext,
+) -> Result<ClientApp, ApiError> {
+    if is_cimd_client_id(&context.client_id) {
+        return Err(phone_disabled_for_client_error());
+    }
+    state
+        .service
+        .client_service()
+        .get_client_app_by_client_id(realm_id, &context.client_id)
+        .await
+        .map_err(|_| ApiError::forbidden("Client application not found"))
 }
 
 /// Phone binding status + entry gating info for the Security page.
 ///
-/// Deliberately NOT behind the realm switch: with the switch off the retained
-/// binding stays visible (read-only) — smooth degradation (US-PL-004).
+/// When the session's Client App has `phone_policy = disabled`, responds 403
+/// `phone_disabled_for_client` without exposing binding status or masked phone (US-SP-007).
 #[utoipa::path(
     get,
     path = "/api/user/phone",
@@ -133,7 +166,7 @@ fn bind_attempts_key(realm_id: &str, user_id: uuid::Uuid, e164: &str) -> String 
     responses(
         (status = 200, description = "Phone binding status", body = UserPhoneStatusResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden (scope)", body = ErrorResponse),
+        (status = 403, description = "Forbidden (scope or phone disabled for client)", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse),
     ),
     security(("bearer_auth" = []))
@@ -148,6 +181,11 @@ pub async fn user_phone_status(
         .as_user()
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
 
+    let client_app = load_session_client_app(&state, &user.realm_id, &context).await?;
+    if !client_app.phone_policy.exposes_phone_status() {
+        return Err(phone_disabled_for_client_error());
+    }
+
     // Read fresh: the identity snapshot predates any bind in this session.
     let current = state
         .user_repository
@@ -157,17 +195,48 @@ pub async fn user_phone_status(
 
     let phone_login_enabled = is_phone_login_enabled(&state, &current.realm_id).await?;
     let sms_configured = is_sms_configured(&state, &current.realm_id).await?;
+    let can_manage_phone = context.credential_class == CredentialClass::FirstParty
+        || context
+            .allowed_scopes
+            .contains(&CredentialScope::PhoneManage);
+    let bind_allowed = client_app.phone_policy.allows_bind(phone_login_enabled) && can_manage_phone;
 
     Ok(ApiResult::ok(UserPhoneStatusResponse {
         bound: current.phone.is_some(),
         masked_phone: current.phone.as_deref().and_then(mask_phone),
         phone_login_enabled,
         sms_configured,
+        bind_allowed,
     }))
 }
 
 /// Sends the code to a NEW phone (bind or rebind); the old binding stays
 /// until the confirm step succeeds.
+/// Verify both client `phone_policy` (403 when Disabled) and realm phone-login switch (400 when off).
+async fn require_phone_manage_enabled(
+    state: &AppState,
+    realm_id: &str,
+    context: &TokenCredentialContext,
+) -> Result<
+    (
+        herald_core::domain::client::entities::ClientApp,
+        PhoneLoginSettings,
+    ),
+    ApiError,
+> {
+    let client_app = load_session_client_app(state, realm_id, context).await?;
+    if client_app.phone_policy == ClientPhonePolicy::Disabled {
+        return Err(phone_disabled_for_client_error());
+    }
+    let settings = load_phone_login_settings(state, realm_id).await?;
+    if !settings.enabled {
+        return Err(ApiError::bad_request(
+            "Phone login is not enabled for this realm".to_string(),
+        ));
+    }
+    Ok((client_app, settings))
+}
+
 #[utoipa::path(
     post,
     path = "/api/user/phone/bind/send",
@@ -176,9 +245,9 @@ pub async fn user_phone_status(
     request_body = PhoneBindSendRequest,
     responses(
         (status = 200, description = "Code sent to the new phone", body = PhoneBindSendResponse),
-        (status = 400, description = "Switch off / invalid phone / SMS channel unusable", body = ErrorResponse),
+        (status = 400, description = "Switch off / invalid phone / region not allowed / SMS channel unusable", body = ErrorResponse),
         (status = 401, description = "Unauthorized / invalid reauth ticket", body = ErrorResponse),
-        (status = 403, description = "Forbidden (scope)", body = ErrorResponse),
+        (status = 403, description = "Forbidden (scope or phone disabled for client)", body = ErrorResponse),
         (status = 409, description = "Phone already in use / reauth ticket consumed or mismatched", body = ErrorResponse),
         (status = 429, description = "Rate limited", body = ErrorResponse),
         (status = 502, description = "SMS upstream send failed", body = ErrorResponse),
@@ -190,6 +259,7 @@ pub async fn user_phone_bind_send(
     Extension(identity): Extension<Identity>,
     Extension(context): Extension<TokenCredentialContext>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<PhoneBindSendRequest>>,
 ) -> Result<ApiResult<PhoneBindSendResponse>, ApiError> {
     require_token_scope(&identity, &context, CredentialScope::PhoneManage)?;
@@ -198,13 +268,7 @@ pub async fn user_phone_bind_send(
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
     let realm_id = user.realm_id.clone();
 
-    // A realm without phone login refuses self-service binding (US-PL-001).
-    let settings = load_phone_login_settings(&state, &realm_id).await?;
-    if !settings.enabled {
-        return Err(ApiError::bad_request(
-            "Phone login is not enabled for this realm".to_string(),
-        ));
-    }
+    let (client_app, settings) = require_phone_manage_enabled(&state, &realm_id, &context).await?;
 
     rate_limit_hit(
         &state,
@@ -214,15 +278,14 @@ pub async fn user_phone_bind_send(
     )
     .await?;
 
-    let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
+    let parsed = parse_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
+    let e164 = parsed.e164;
 
-    // Channel check BEFORE the reauth ticket is consumed: a dead end must not burn the ticket.
-    if !is_sms_configured(&state, &realm_id).await? {
-        return Err(ApiError::bad_request(
-            "SMS channel is not configured for this realm".to_string(),
-        ));
-    }
+    // Route & channel check BEFORE the reauth ticket is consumed: a dead end must not burn the ticket.
+    let route = SmsService::resolve_route(&state.pool, &realm_id, &e164, &parsed.region)
+        .await
+        .map_err(map_sms_send_error)?;
 
     consume_reauth(
         &state,
@@ -245,6 +308,13 @@ pub async fn user_phone_bind_send(
         Err(e) => return Err(ApiError::from(e)),
     }
 
+    // Reload fresh account to snapshot current `phone_version` and `locale`.
+    let current = state
+        .user_repository
+        .get_user_by_id(user.id)
+        .await
+        .map_err(ApiError::from)?;
+
     // Unified budget charged only once a paid SMS will be minted: free rejections must not
     // let an attacker occupy a victim's 1/min slot at zero cost.
     rate_limit_hit(
@@ -256,27 +326,44 @@ pub async fn user_phone_bind_send(
     .await?;
 
     let code = herald_core::third::sms::generate_sms_code();
-    {
-        let key = bind_otp_key(&realm_id, user.id, &e164);
-        store_sms_otp_code(
-            &state.cache,
-            &key,
-            &bind_attempts_key(&realm_id, user.id, &e164),
-            &code,
-        )
-        .await?;
-        store_otp_debug_echo(
-            &state.cache,
-            &key,
-            &code,
-            SMS_OTP_CODE_TTL_SECONDS,
-            &state.app_env,
-        )
-        .await?;
-    }
-    SmsService::send_otp(&state.pool, &realm_id, &e164, &code)
-        .await
-        .map_err(map_sms_send_error)?;
+    let key = bind_otp_key(&realm_id, &context.client_id, user.id, &e164);
+    store_scoped_sms_otp_code(
+        &state.cache,
+        &key,
+        &bind_attempts_key(&realm_id, &context.client_id, user.id, &e164),
+        &code,
+        &realm_id,
+        &context.client_id,
+        user.id,
+        &e164,
+        SmsOtpPurpose::Bind,
+        current.phone_version,
+    )
+    .await?;
+    store_otp_debug_echo(
+        &state.cache,
+        &key,
+        &code,
+        SMS_OTP_CODE_TTL_SECONDS,
+        &state.app_env,
+    )
+    .await?;
+
+    let accept_language = headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok());
+    SmsService::send_otp_with_route(
+        &route,
+        &e164,
+        &code,
+        SmsLocalePreference {
+            user_locale: current.locale.as_deref(),
+            request_accept_language: accept_language,
+            client_default_locale: client_app.default_locale.as_deref(),
+        },
+    )
+    .await
+    .map_err(map_sms_send_error)?;
 
     Ok(ApiResult::ok(PhoneBindSendResponse {
         message: "ok".to_string(),
@@ -285,10 +372,8 @@ pub async fn user_phone_bind_send(
     }))
 }
 
-/// Complete the bind/rebind: verify the SMS code, then write the phone in a
-/// single UPDATE. The rebind contract — "验证完成前旧绑定不变" — holds because
-/// the DB write happens ONLY here. No reauth is consumed: possession of the
-/// code IS the proof (mirrors change_email confirm).
+/// Complete the bind/rebind: verify the scoped SMS code and `phone_version`,
+/// then write the phone and atomically increment `phone_version`.
 #[utoipa::path(
     post,
     path = "/api/user/phone/bind/confirm",
@@ -299,7 +384,7 @@ pub async fn user_phone_bind_send(
         (status = 200, description = "Phone bound/rebound", body = PhoneBindConfirmResponse),
         (status = 400, description = "Switch off / invalid phone / code wrong, expired, consumed or exhausted", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden (scope)", body = ErrorResponse),
+        (status = 403, description = "Forbidden (scope or phone disabled for client)", body = ErrorResponse),
         (status = 409, description = "Phone already in use (concurrent bind race)", body = ErrorResponse),
         (status = 429, description = "Rate limited", body = ErrorResponse),
     ),
@@ -318,12 +403,7 @@ pub async fn user_phone_bind_confirm(
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
     let realm_id = user.realm_id.clone();
 
-    let settings = load_phone_login_settings(&state, &realm_id).await?;
-    if !settings.enabled {
-        return Err(ApiError::bad_request(
-            "Phone login is not enabled for this realm".to_string(),
-        ));
-    }
+    let (_client_app, settings) = require_phone_manage_enabled(&state, &realm_id, &context).await?;
 
     rate_limit_hit(
         &state,
@@ -333,13 +413,13 @@ pub async fn user_phone_bind_confirm(
     )
     .await?;
 
-    let e164 = normalize_phone(&payload.phone, &settings.default_country_code)
+    let parsed = parse_phone(&payload.phone, &settings.default_country_code)
         .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
+    let e164 = parsed.e164;
 
-    // Atomic claim + attempt accounting, same semantics as the login code.
-    let key = bind_otp_key(&realm_id, user.id, &e164);
-    let attempts_key = bind_attempts_key(&realm_id, user.id, &e164);
-    if let Err(failure) = claim_sms_otp_code::<StoredOtp>(
+    let key = bind_otp_key(&realm_id, &context.client_id, user.id, &e164);
+    let attempts_key = bind_attempts_key(&realm_id, &context.client_id, user.id, &e164);
+    let record = match claim_sms_otp_code::<ScopedSmsOtp>(
         &state.cache,
         &key,
         &attempts_key,
@@ -348,21 +428,38 @@ pub async fn user_phone_bind_confirm(
     )
     .await?
     {
-        return Err(sms_otp_failure_error(failure));
+        Ok(record) => record,
+        Err(failure) => return Err(sms_otp_failure_error(failure)),
+    };
+
+    if !record.matches_context(
+        &realm_id,
+        &context.client_id,
+        Some(user.id),
+        Some(&e164),
+        SmsOtpPurpose::Bind,
+        None,
+    ) {
+        return Err(ApiError::bad_request(
+            "Invalid or expired verification code",
+        ));
     }
 
-    // A concurrent same-phone bind loses here (409) via the partial unique index.
-    let had_previous = state
+    let current = state
         .user_repository
         .get_user_by_id(user.id)
         .await
-        .ok()
-        .and_then(|u| u.phone)
-        .is_some();
+        .map_err(ApiError::from)?;
+    if current.phone_version != record.phone_version {
+        return Err(ApiError::bad_request(
+            "Invalid or expired verification code",
+        ));
+    }
+    let had_previous = current.phone.is_some();
 
     state
         .user_repository
-        .set_user_phone(&realm_id, user.id, Some(e164.clone()))
+        .set_user_phone_if_version(&realm_id, user.id, Some(e164.clone()), record.phone_version)
         .await
         .map_err(|e| match e {
             CoreError::Conflict(_) => phone_in_use_conflict(),
@@ -403,8 +500,8 @@ pub async fn user_phone_bind_confirm(
     }))
 }
 
-/// Remove the binding. Consumes a reauth ticket (RemovePhone); the account
-/// keeps email/username + password login afterwards (US-PL-001 scenario 6).
+/// Remove the binding. Consumes a reauth ticket (RemovePhone); atomically
+/// increments `phone_version` so any in-flight SMS OTPs are invalidated immediately.
 #[utoipa::path(
     post,
     path = "/api/user/phone/unbind",
@@ -415,7 +512,7 @@ pub async fn user_phone_bind_confirm(
         (status = 200, description = "Phone unbound", body = PhoneUnbindResponse),
         (status = 400, description = "Switch off / no binding to remove", body = ErrorResponse),
         (status = 401, description = "Unauthorized / invalid reauth ticket", body = ErrorResponse),
-        (status = 403, description = "Forbidden (scope)", body = ErrorResponse),
+        (status = 403, description = "Forbidden (scope or phone disabled for client)", body = ErrorResponse),
         (status = 409, description = "Reauth ticket consumed or target mismatch", body = ErrorResponse),
     ),
     security(("bearer_auth" = []))
@@ -434,11 +531,7 @@ pub async fn user_phone_unbind(
     let realm_id = user.realm_id.clone();
 
     // Disabled realm: retained binding manageable only via an admin, not self-service (US-PL-004).
-    if !is_phone_login_enabled(&state, &realm_id).await? {
-        return Err(ApiError::bad_request(
-            "Phone login is not enabled for this realm".to_string(),
-        ));
-    }
+    let _ = require_phone_manage_enabled(&state, &realm_id, &context).await?;
 
     // Dead-end check BEFORE the reauth ticket is consumed: a "no binding" rejection must not burn the ticket.
     let current = state
@@ -500,13 +593,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bind_keys_are_user_and_phone_scoped() {
-        // Two users binding the SAME phone must not share code storage; one user binding two phones must not either.
-        let a = bind_otp_key("r1", uuid::Uuid::nil(), "+8613800138000");
-        let b = bind_attempts_key("r1", uuid::Uuid::nil(), "+8613800138000");
-        assert!(a.starts_with("smsotp:bind:r1:"));
-        assert!(b.starts_with("smsotp:bind:attempts:r1:"));
+    fn bind_keys_are_client_user_and_phone_scoped() {
+        let a = bind_otp_key(
+            "r1",
+            "user-account-center",
+            uuid::Uuid::nil(),
+            "+8613800138000",
+        );
+        let b = bind_attempts_key(
+            "r1",
+            "user-account-center",
+            uuid::Uuid::nil(),
+            "+8613800138000",
+        );
+        assert!(a.starts_with("smsotp:bind:r1:user-account-center:"));
+        assert!(b.starts_with("smsotp:bind:attempts:r1:user-account-center:"));
         assert!(a.ends_with(&phone_digest("+8613800138000")));
         assert!(b.ends_with(&phone_digest("+8613800138000")));
+        assert_ne!(
+            a,
+            bind_otp_key(
+                "r1",
+                "admin-web-console",
+                uuid::Uuid::nil(),
+                "+8613800138000"
+            )
+        );
     }
 }

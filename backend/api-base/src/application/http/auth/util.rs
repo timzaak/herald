@@ -215,7 +215,8 @@ pub fn normalize_email(email: &str) -> String {
 }
 
 pub use herald_core::domain::user::phone::{
-    is_supported_country_code, mask_phone, normalize_phone,
+    ParsedPhone, extract_phone_region, is_supported_country_code, mask_phone, normalize_phone,
+    parse_phone,
 };
 
 pub fn epoch_seconds() -> u64 {
@@ -571,16 +572,19 @@ impl PhoneLoginSettings {
 }
 
 /// Fail-closed: a missing, disabled, or malformed row yields the disabled default.
-pub async fn load_phone_login_settings(
-    state: &AppState,
+pub async fn load_phone_login_settings_with_executor<'e, E>(
+    executor: E,
     realm_id: &str,
-) -> Result<PhoneLoginSettings, ApiError> {
+) -> Result<PhoneLoginSettings, ApiError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     let row = sqlx::query_as::<_, (String,)>(
         "SELECT config_value FROM realm_config
          WHERE realm_id = $1 AND config_type = 'phone_login' AND config_key = 'settings' AND enabled = true",
     )
     .bind(realm_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(executor)
     .await
     .map_err(|e| {
         tracing::error!("Failed to query phone login config: {e}");
@@ -596,6 +600,13 @@ pub async fn load_phone_login_settings(
         PhoneLoginSettings::disabled_default()
     });
     Ok(settings)
+}
+
+pub async fn load_phone_login_settings(
+    state: &AppState,
+    realm_id: &str,
+) -> Result<PhoneLoginSettings, ApiError> {
+    load_phone_login_settings_with_executor(&state.pool, realm_id).await
 }
 
 pub async fn is_phone_login_enabled(state: &AppState, realm_id: &str) -> Result<bool, ApiError> {
@@ -674,17 +685,54 @@ pub async fn is_sms_configured(state: &AppState, realm_id: &str) -> Result<bool,
 // Shared by the login, bind and admin-rebind OTP families: the claim protocol and constant-time
 // comparison must exist exactly once.
 
-/// Stored SMS OTP payload (Redis JSON): `code` holds the sha256 digest so a Redis leak yields nothing
-/// redeemable; attempts live in a separate INCR key.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct StoredOtp {
+/// Purpose of a scoped SMS OTP challenge (US-SP-001): prevents cross-purpose reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmsOtpPurpose {
+    Login,
+    Bind,
+    AdminRebind,
+}
+
+/// Context-bound SMS OTP payload (US-SP-001): locks the code to `(realm_id, client_id,
+/// user_id, phone_e164, purpose, phone_version)` so cross-app, cross-purpose, and
+/// post-rebind/unbind/deletion submissions (including A -> B -> A) fail immediately.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedSmsOtp {
     pub code: String,
+    pub realm_id: String,
+    pub client_id: String,
+    pub user_id: uuid::Uuid,
+    pub phone_e164: String,
+    pub purpose: SmsOtpPurpose,
+    pub phone_version: i64,
     pub max_attempts: i64,
-    /// Absolute (epoch ms) so a mismatch-restore re-applies the original TTL.
     pub expires_at_ms: u64,
 }
 
-impl OtpRecord for StoredOtp {
+impl ScopedSmsOtp {
+    /// Verify the context-bound OTP invariants (US-SP-001). Optional dimensions
+    /// (`user_id`, `phone_e164`, `phone_version`) are checked when provided.
+    pub fn matches_context(
+        &self,
+        realm_id: &str,
+        client_id: &str,
+        user_id: Option<uuid::Uuid>,
+        phone_e164: Option<&str>,
+        purpose: SmsOtpPurpose,
+        phone_version: Option<i64>,
+    ) -> bool {
+        self.realm_id == realm_id
+            && self.client_id == client_id
+            && self.purpose == purpose
+            && user_id.is_none_or(|uid| self.user_id == uid)
+            && phone_e164.is_none_or(|p| self.phone_e164 == p)
+            && phone_version.is_none_or(|v| self.phone_version == v)
+    }
+}
+
+impl OtpRecord for ScopedSmsOtp {
     fn code(&self) -> &str {
         &self.code
     }
@@ -696,7 +744,7 @@ impl OtpRecord for StoredOtp {
     }
 }
 
-/// Lets OTP families with extra payload fields (admin-rebind's `new_phone`) share the claim/store primitives.
+/// Lets OTP families with extra payload fields share the claim/store primitives.
 pub trait OtpRecord: serde::Serialize + serde::de::DeserializeOwned {
     fn code(&self) -> &str;
     fn max_attempts(&self) -> i64;
@@ -905,14 +953,41 @@ pub async fn store_otp_record<T: OtpRecord>(
     Ok(())
 }
 
-pub async fn store_sms_otp_code(
+/// Short-circuiting policy check for session `auth_method`: non-phone auth methods
+/// are always allowed without querying `realm_config`.
+pub async fn client_allows_session_auth_method(
+    state: &AppState,
+    realm_id: &str,
+    phone_policy: herald_core::domain::client::entities::ClientPhonePolicy,
+    auth_method: herald_core::domain::authentication::entities::AuthMethod,
+) -> Result<bool, ApiError> {
+    if !auth_method.is_phone_auth() {
+        return Ok(true);
+    }
+    let realm_phone_enabled = is_phone_login_enabled(state, realm_id).await?;
+    Ok(phone_policy.allows_session_auth_method(realm_phone_enabled, auth_method))
+}
+
+pub async fn store_scoped_sms_otp_code(
     cache: &CacheBackend,
     key: &str,
     attempts_key: &str,
     code: &str,
+    realm_id: &str,
+    client_id: &str,
+    user_id: uuid::Uuid,
+    phone_e164: &str,
+    purpose: SmsOtpPurpose,
+    phone_version: i64,
 ) -> Result<(), ApiError> {
-    let record = StoredOtp {
+    let record = ScopedSmsOtp {
         code: hash_otp_code(code),
+        realm_id: realm_id.to_string(),
+        client_id: client_id.to_string(),
+        user_id,
+        phone_e164: phone_e164.to_string(),
+        purpose,
+        phone_version,
         max_attempts: herald_core::domain::security_constants::SMS_OTP_MAX_ATTEMPTS,
         expires_at_ms: now_epoch_ms().saturating_add(
             herald_core::domain::security_constants::SMS_OTP_CODE_TTL_SECONDS.saturating_mul(1000),
@@ -928,8 +1003,8 @@ pub async fn store_sms_otp_code(
     .await
 }
 
-/// Unconfigured channel → 400 (no fake success); upstream failure → 502. Shared so status codes cannot
-/// drift between send entrances.
+/// Unconfigured channel / unlisted region / unavailable channel → 400 (no fake success);
+/// upstream failure → 502. Shared so status codes cannot drift between send entrances.
 pub fn map_sms_send_error(e: herald_core::third::sms::SmsError) -> ApiError {
     match e {
         herald_core::third::sms::SmsError::NotConfigured => {
@@ -937,6 +1012,12 @@ pub fn map_sms_send_error(e: herald_core::third::sms::SmsError) -> ApiError {
         }
         herald_core::third::sms::SmsError::UnsupportedDestination => {
             ApiError::bad_request("Destination is not supported by the configured SMS provider")
+        }
+        herald_core::third::sms::SmsError::RegionNotAllowed(region) => ApiError::bad_request(
+            format!("SMS delivery to region {region} is not enabled for this realm"),
+        ),
+        herald_core::third::sms::SmsError::ChannelUnavailable(_) => {
+            ApiError::bad_request("Configured SMS channel for this region is unavailable")
         }
         herald_core::third::sms::SmsError::Upstream(_) => ApiError::new(
             axum::http::StatusCode::BAD_GATEWAY,
@@ -1096,9 +1177,16 @@ mod sms_otp_tests {
     // WHY: the stored JSON is a live wire format — changing a serde field
     // name would invalidate every in-flight stored code.
     #[test]
-    fn stored_otp_round_trips_code_field() {
-        let stored = StoredOtp {
+    fn scoped_sms_otp_round_trips_wire_fields() {
+        let user_id = uuid::Uuid::nil();
+        let stored = ScopedSmsOtp {
             code: "123456".to_string(),
+            realm_id: "master".to_string(),
+            client_id: "portal".to_string(),
+            user_id,
+            phone_e164: "+8613800138000".to_string(),
+            purpose: SmsOtpPurpose::Login,
+            phone_version: 2,
             max_attempts: 5,
             expires_at_ms: 1_700_000_000_000,
         };
@@ -1107,9 +1195,25 @@ mod sms_otp_tests {
             json.contains("\"code\":\"123456\""),
             "stored JSON must carry the code field verbatim; got {json}"
         );
-        let back: StoredOtp = serde_json::from_str(&json).unwrap();
+        let back: ScopedSmsOtp = serde_json::from_str(&json).unwrap();
         assert_eq!(back.code, "123456");
         assert_eq!(back.max_attempts, 5);
+        assert!(back.matches_context(
+            "master",
+            "portal",
+            Some(user_id),
+            Some("+8613800138000"),
+            SmsOtpPurpose::Login,
+            Some(2),
+        ));
+        assert!(!back.matches_context(
+            "master",
+            "other",
+            Some(user_id),
+            Some("+8613800138000"),
+            SmsOtpPurpose::Login,
+            Some(2),
+        ));
     }
 
     // WHY: must agree with plain equality while never short-circuiting (timing side-channel).
@@ -1131,6 +1235,20 @@ mod sms_otp_tests {
         );
         assert_eq!(
             map_sms_send_error(herald_core::third::sms::SmsError::UnsupportedDestination).status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            map_sms_send_error(herald_core::third::sms::SmsError::RegionNotAllowed(
+                "GB".into()
+            ))
+            .status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            map_sms_send_error(herald_core::third::sms::SmsError::ChannelUnavailable(
+                "ch-1".into()
+            ))
+            .status(),
             axum::http::StatusCode::BAD_REQUEST
         );
         assert_eq!(

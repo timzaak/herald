@@ -371,6 +371,7 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             phone: None,
+            phone_version: 0,
             locale: None,
         }
     }
@@ -396,6 +397,9 @@ mod tests {
             turnstile_site_key: None,
             turnstile_secret_key: None,
             mcp_token_generation: 0,
+            phone_policy: herald_core::domain::client::entities::ClientPhonePolicy::Inherit,
+            allow_phone_read: false,
+            default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
@@ -416,6 +420,7 @@ mod tests {
             family_id: generate_uuid_v7(),
             credential_class,
             allowed_scopes: HashSet::from_iter(allowed_scopes),
+            auth_method: herald_core::domain::authentication::AuthMethod::Unknown,
             audience: None,
         }
     }
