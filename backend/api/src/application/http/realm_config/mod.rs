@@ -36,6 +36,8 @@ use herald_core::domain::security_constants::{
 use herald_core::third::email::EmailService;
 use herald_core::third::sms::SmsService;
 
+pub mod email_templates;
+
 fn parse_config_type(value: String) -> Result<ConfigType, ApiError> {
     ConfigType::try_from_str(&value).map_err(ApiError::bad_request)
 }

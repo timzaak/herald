@@ -29,6 +29,7 @@ pub use infrastructure::purchase::PostgresFulfillmentService;
 pub use infrastructure::stripe::StripeClient;
 pub use infrastructure::webhook::{IdempotencyResult, WebhookEventRepository};
 pub use third::email::{
-    DEFAULT_EMAIL_LOCALE, EmailConfigStatus, EmailService, EmailTemplateKind, ZH_CN_EMAIL_LOCALE,
-    resolve_email_locale,
+    DEFAULT_EMAIL_LOCALE, EmailConfigStatus, EmailService, EmailTemplateContent, EmailTemplateKind,
+    EmailTemplateSource, ZH_CN_EMAIL_LOCALE, default_email_template, resolve_email_locale,
+    validate_template_variables,
 };

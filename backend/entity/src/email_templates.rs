@@ -10,7 +10,10 @@ pub struct Model {
     pub r#type: String,
     pub content: String,
     pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
+    // Naive on purpose: the column is `timestamp` (0001_core.sql), unlike every other
+    // table's timestamptz — DateTimeWithTimeZone here would fail sqlx decoding on the
+    // first real consumer.
+    pub updated_at: DateTime,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

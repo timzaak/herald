@@ -43,6 +43,7 @@ pub mod user_totp_scenarios;
 // US-WEP-001/002/003
 pub mod api_key_roles_scenarios;
 pub mod email_config_scenarios;
+pub mod email_template_admin_scenarios;
 pub mod mcp_external_resource_scenarios;
 pub mod mcp_scenarios;
 pub mod points;

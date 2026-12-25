@@ -115,7 +115,7 @@ pub enum EmailTemplateKind {
 }
 
 impl EmailTemplateKind {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::VerifyEmail => "verify_email",
             Self::ResetPassword => "reset_password",
@@ -127,23 +127,80 @@ impl EmailTemplateKind {
         }
     }
 
+    /// Parse an `email_templates.type` value: `kind` or `kind:locale`.
+    /// Returns `None` for unknown kinds or an empty locale segment (`kind:`).
+    pub fn from_type_str(value: &str) -> Option<(Self, Option<&str>)> {
+        let (kind, locale) = match value.split_once(':') {
+            Some((kind, locale)) => (kind, Some(locale)),
+            None => (value, None),
+        };
+        let kind = Self::from_kind_str(kind)?;
+        // An empty locale segment (`kind:`) is an unparseable dirty row, not a base slot.
+        if locale.is_some_and(|l| l.is_empty()) {
+            return None;
+        }
+        Some((kind, locale))
+    }
+
+    fn from_kind_str(value: &str) -> Option<Self> {
+        Some(match value {
+            "verify_email" => Self::VerifyEmail,
+            "reset_password" => Self::ResetPassword,
+            "change_email" => Self::ChangeEmail,
+            "email_changed" => Self::EmailChanged,
+            "login_otp" => Self::LoginOtp,
+            "signup_verify" => Self::SignupVerify,
+            "welcome" => Self::Welcome,
+            _ => return None,
+        })
+    }
+
     /// An action-URL template referencing `{{code}}` must fail validation, not render empty.
     fn allows_code(self) -> bool {
         matches!(self, Self::LoginOtp | Self::SignupVerify)
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct StoredEmailTemplate {
-    subject: String,
-    text: String,
-    html: String,
+/// RFC 5646 canonical casing for a locale tag (language/variant lowercase, region
+/// uppercase, script Titlecase). The admin write path and the send-path lookup keys
+/// both pass through this one function, so a `zh-cn` save still meets a `zh-CN`
+/// lookup while DB matching stays exact-match. Total and idempotent on any input.
+pub fn canonical_locale_tag(tag: &str) -> String {
+    tag.split('-')
+        .enumerate()
+        .map(|(i, sub)| match sub.len() {
+            // Scripts (4 letters) are Titlecase; a 2-letter non-initial subtag is a
+            // region; everything else (language, singleton, extlang, variant) is lowercase.
+            4 => {
+                let mut cased = sub.to_ascii_lowercase();
+                if let Some(first) = cased.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                cased
+            }
+            2 if i > 0 => sub.to_ascii_uppercase(),
+            _ => sub.to_ascii_lowercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
-struct RenderedEmail {
-    subject: String,
-    text: String,
-    html: String,
+/// Storage and rendered-output shape of one email template: `{subject,text,html}` JSON.
+/// The same type serializes admin-written rows and render results, so the write and read
+/// shapes cannot drift.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct EmailTemplateContent {
+    pub subject: String,
+    pub text: String,
+    pub html: String,
+}
+
+/// Where the effective template row of a tenant slot comes from (`builtin` is expressed
+/// by the absence of a DB row and stays a caller-side concern).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailTemplateSource {
+    Tenant,
+    Global,
 }
 
 /// Welcome-only template values; `contact_email` comes from the admin realm's
@@ -530,7 +587,7 @@ impl EmailService {
         locale: &str,
         code: Option<&str>,
         welcome: Option<&WelcomeTemplateVars>,
-    ) -> anyhow::Result<RenderedEmail> {
+    ) -> anyhow::Result<EmailTemplateContent> {
         // The welcome mail speaks for the platform, not the admin realm: the realm's seeded name
         // ("Admin") is an internal identifier, so the brand falls back straight to "Herald".
         let brand_name = if kind == EmailTemplateKind::Welcome {
@@ -552,59 +609,130 @@ impl EmailService {
                 trimmed
             }
         };
-        let localized_type = format!("{}:{lookup_locale}", kind.as_str());
-        let stored = sqlx::query_scalar::<_, String>(
-            "SELECT content FROM email_templates
-             WHERE (realm_id = $1 OR realm_id IS NULL) AND type IN ($2, $3)
-             ORDER BY COALESCE(realm_id = $1, false) DESC,
-                      (type = $2) DESC,
-                      updated_at DESC
-             LIMIT 1",
+        let template =
+            match EmailService::fetch_effective_template(pool, realm_id, kind, Some(lookup_locale))
+                .await?
+            {
+                Some((content, _source)) => content,
+                None => default_email_template(kind, resolve_email_locale(Some(lookup_locale))),
+            };
+        render_stored(&template, kind, &brand_name, action_url, code, welcome)
+    }
+
+    /// Five-level lookup levels 1-4 for (kind, Some(locale)); `locale = None` restricts to the
+    /// language-neutral levels (tenant base → global base). `None` result means builtin —
+    /// the caller falls back via `default_email_template` like the send path does.
+    pub async fn fetch_effective_template(
+        pool: &PgPool,
+        realm_id: &str,
+        kind: EmailTemplateKind,
+        locale: Option<&str>,
+    ) -> anyhow::Result<Option<(EmailTemplateContent, EmailTemplateSource)>> {
+        let base_type = kind.as_str();
+        let localized = locale.map(|l| format!("{base_type}:{}", canonical_locale_tag(l)));
+        let row = fetch_effective_row(
+            pool,
+            realm_id,
+            localized.as_deref().unwrap_or(base_type),
+            base_type,
+        )
+        .await?;
+        match row {
+            Some((content_json, is_tenant_row)) => {
+                let content = serde_json::from_str::<EmailTemplateContent>(&content_json).map_err(
+                    |error| anyhow::anyhow!("invalid {} email template: {error}", kind.as_str()),
+                )?;
+                let source = if is_tenant_row {
+                    EmailTemplateSource::Tenant
+                } else {
+                    EmailTemplateSource::Global
+                };
+                Ok(Some((content, source)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Last-write-wins upsert of one tenant row (partial unique index conflict target).
+    /// Returns the surviving row's `updated_at` as rfc3339 (read as UTC, like the list query)
+    /// so callers need no read-back. `clock_timestamp()` (not `now()`) so a writer that
+    /// waited on the row lock stamps its actual write time, keeping updatedAt monotone.
+    pub async fn upsert_realm_email_template(
+        pool: &PgPool,
+        realm_id: &str,
+        template_type: &str,
+        content: &EmailTemplateContent,
+    ) -> anyhow::Result<String> {
+        let content_json = serde_json::to_string(content)?;
+        let updated_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "INSERT INTO email_templates (realm_id, type, content) VALUES ($1, $2, $3)
+             ON CONFLICT (realm_id, type) WHERE realm_id IS NOT NULL
+             DO UPDATE SET content = EXCLUDED.content, updated_at = clock_timestamp()
+             RETURNING updated_at AT TIME ZONE 'UTC'",
         )
         .bind(realm_id)
-        .bind(&localized_type)
-        .bind(kind.as_str())
-        .fetch_optional(pool)
+        .bind(template_type)
+        .bind(content_json)
+        .fetch_one(pool)
         .await?;
+        Ok(updated_at.to_rfc3339())
+    }
 
-        let template = match stored {
-            Some(content) => {
-                serde_json::from_str::<StoredEmailTemplate>(&content).map_err(|error| {
-                    anyhow::anyhow!("invalid {} email template: {error}", kind.as_str())
-                })?
-            }
-            None => default_email_template(kind, resolve_email_locale(Some(lookup_locale))),
+    /// Deletes only this realm's row; `false` when no such row.
+    pub async fn delete_realm_email_template(
+        pool: &PgPool,
+        realm_id: &str,
+        template_type: &str,
+    ) -> anyhow::Result<bool> {
+        let result = sqlx::query("DELETE FROM email_templates WHERE realm_id = $1 AND type = $2")
+            .bind(realm_id)
+            .bind(template_type)
+            .execute(pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// (type, updated_at as rfc3339) of every tenant row; the list endpoint expands slots
+    /// and stamps `updatedAt` from this. `updated_at` is a plain timestamp, so it is read
+    /// as UTC before formatting.
+    pub async fn list_realm_email_template_rows(
+        pool: &PgPool,
+        realm_id: &str,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let rows: Vec<(String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT type, updated_at AT TIME ZONE 'UTC' FROM email_templates
+             WHERE realm_id = $1
+             ORDER BY updated_at DESC",
+        )
+        .bind(realm_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(template_type, updated_at)| (template_type, updated_at.to_rfc3339()))
+            .collect())
+    }
+
+    /// Renders admin draft content with sample variables; no DB write, no send. Same
+    /// `render_stored` treatment (validation, subject CR/LF scrub, html escaping) as a
+    /// real send, so preview problems are exactly the send-time problems.
+    pub async fn render_preview(
+        pool: &PgPool,
+        realm_id: &str,
+        kind: EmailTemplateKind,
+        content: &EmailTemplateContent,
+        sample_action_url: &str,
+        sample_code: &str,
+    ) -> anyhow::Result<EmailTemplateContent> {
+        let brand_name = resolve_realm_brand(pool, realm_id).await?;
+        // Parameter pairing mirrors `send_rendered_email`: code kinds carry no action URL,
+        // action kinds carry no code.
+        let (action_url, code) = if kind.allows_code() {
+            ("", Some(sample_code))
+        } else {
+            (sample_action_url, None)
         };
-        let code = code.unwrap_or("");
-        validate_template_variables(&template.subject, kind)?;
-        validate_template_variables(&template.text, kind)?;
-        validate_template_variables(&template.html, kind)?;
-
-        // Subject scrubs CR/LF (header injection), html escapes markup; text renders values raw.
-        let subject_welcome = map_welcome_vars(welcome, |value| value.replace(['\r', '\n'], " "));
-        let html_welcome = map_welcome_vars(welcome, escape_html);
-
-        let subject_brand = brand_name.replace(['\r', '\n'], " ");
-        let subject = render_template(
-            &template.subject,
-            &subject_brand,
-            action_url,
-            code,
-            subject_welcome.as_ref(),
-        );
-        let text = render_template(&template.text, &brand_name, action_url, code, welcome);
-        let html = render_template(
-            &template.html,
-            &escape_html(&brand_name),
-            &escape_html(action_url),
-            &escape_html(code),
-            html_welcome.as_ref(),
-        );
-        Ok(RenderedEmail {
-            subject,
-            text,
-            html,
-        })
+        render_stored(content, kind, &brand_name, action_url, code, None)
     }
 
     /// `Ok(None)` when no `config_type = 'email'` rows exist.
@@ -861,16 +989,16 @@ async fn resolve_platform_brand(pool: &PgPool, realm_id: &str) -> anyhow::Result
         .unwrap_or_else(|| "Herald".to_string()))
 }
 
-fn default_email_template(kind: EmailTemplateKind, locale: &str) -> StoredEmailTemplate {
+pub fn default_email_template(kind: EmailTemplateKind, locale: &str) -> EmailTemplateContent {
     if locale == ZH_CN_EMAIL_LOCALE {
         return match kind {
-            EmailTemplateKind::LoginOtp => StoredEmailTemplate {
+            EmailTemplateKind::LoginOtp => EmailTemplateContent {
                 subject: "{{brand_name}} 登录验证码".to_string(),
                 text: "{{brand_name}}\n\n您的登录验证码：{{code}}".to_string(),
                 html: "<p>{{brand_name}}</p><p>您的登录验证码：<strong>{{code}}</strong></p>"
                     .to_string(),
             },
-            EmailTemplateKind::SignupVerify => StoredEmailTemplate {
+            EmailTemplateKind::SignupVerify => EmailTemplateContent {
                 subject: "{{brand_name}} 注册验证码".to_string(),
                 text: "{{brand_name}}\n\n您的注册验证码：{{code}}".to_string(),
                 html: "<p>{{brand_name}}</p><p>您的注册验证码：<strong>{{code}}</strong></p>"
@@ -888,7 +1016,7 @@ fn default_email_template(kind: EmailTemplateKind, locale: &str) -> StoredEmailT
             EmailTemplateKind::EmailChanged => {
                 action_url_default("您的 {{brand_name}} 账号邮箱已更改", "登录")
             }
-            EmailTemplateKind::Welcome => StoredEmailTemplate {
+            EmailTemplateKind::Welcome => EmailTemplateContent {
                 subject: "欢迎使用 {{brand_name}} —— 您的租户 {{realm_name}} 已就绪".to_string(),
                 text: "{{brand_name}}\n\n您的租户已就绪，以下是常用入口：\n\n- 租户：{{realm_name}} ({{realm_id}})\n- 管理控制台：{{action_url}}\n- 快速上手指南：https://www.fornetcode.com/en/docs/getting-started\n\n需要帮助？直接回复此邮件即可联系我们（{{contact_email}}），我们会阅读每一封来信。".to_string(),
                 html: "<p>{{brand_name}}</p><p>您的租户已就绪，以下是常用入口：</p><ul><li>租户：{{realm_name}} ({{realm_id}})</li><li>管理控制台：<a href=\"{{action_url}}\">打开管理控制台</a></li><li>快速上手指南：<a href=\"https://www.fornetcode.com/en/docs/getting-started\">快速上手</a></li></ul><p>需要帮助？直接回复此邮件即可联系我们（{{contact_email}}），我们会阅读每一封来信。</p>".to_string(),
@@ -896,12 +1024,12 @@ fn default_email_template(kind: EmailTemplateKind, locale: &str) -> StoredEmailT
         };
     }
     match kind {
-        EmailTemplateKind::LoginOtp => StoredEmailTemplate {
+        EmailTemplateKind::LoginOtp => EmailTemplateContent {
             subject: "{{brand_name}} login verification code".to_string(),
             text: "{{brand_name}}\n\nYour login verification code: {{code}}".to_string(),
             html: "<p>{{brand_name}}</p><p>Your login verification code: <strong>{{code}}</strong></p>".to_string(),
         },
-        EmailTemplateKind::SignupVerify => StoredEmailTemplate {
+        EmailTemplateKind::SignupVerify => EmailTemplateContent {
             subject: "{{brand_name}} signup verification code".to_string(),
             text: "{{brand_name}}\n\nYour signup verification code: {{code}}".to_string(),
             html: "<p>{{brand_name}}</p><p>Your signup verification code: <strong>{{code}}</strong></p>".to_string(),
@@ -922,7 +1050,7 @@ fn default_email_template(kind: EmailTemplateKind, locale: &str) -> StoredEmailT
             "Your {{brand_name}} account email has been changed",
             "Sign in",
         ),
-        EmailTemplateKind::Welcome => StoredEmailTemplate {
+        EmailTemplateKind::Welcome => EmailTemplateContent {
             subject: "Welcome to {{brand_name}} — your realm {{realm_name}} is ready".to_string(),
             text: "{{brand_name}}\n\nYour realm is ready. Here is everything in one place:\n\n- Realm: {{realm_name}} ({{realm_id}})\n- Admin console: {{action_url}}\n- Quick start guide: https://www.fornetcode.com/en/docs/getting-started\n\nNeed a hand? Just reply to this email — it goes straight to us ({{contact_email}}). We read every message.".to_string(),
             html: "<p>{{brand_name}}</p><p>Your realm is ready. Here is everything in one place:</p><ul><li>Realm: {{realm_name}} ({{realm_id}})</li><li>Admin console: <a href=\"{{action_url}}\">Open your admin console</a></li><li>Quick start guide: <a href=\"https://www.fornetcode.com/en/docs/getting-started\">Getting started</a></li></ul><p>Need a hand? Just reply to this email — it goes straight to us ({{contact_email}}). We read every message.</p>".to_string(),
@@ -930,8 +1058,8 @@ fn default_email_template(kind: EmailTemplateKind, locale: &str) -> StoredEmailT
     }
 }
 
-fn action_url_default(subject: &str, action: &str) -> StoredEmailTemplate {
-    StoredEmailTemplate {
+fn action_url_default(subject: &str, action: &str) -> EmailTemplateContent {
+    EmailTemplateContent {
         subject: subject.to_string(),
         text: format!("{{{{brand_name}}}}\n\n{action}: {{{{action_url}}}}"),
         html: format!(
@@ -940,7 +1068,8 @@ fn action_url_default(subject: &str, action: &str) -> StoredEmailTemplate {
     }
 }
 
-fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyhow::Result<()> {
+/// Variable-legality check shared by the send path and the admin save/preview validation.
+pub fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyhow::Result<()> {
     let mut remainder = template;
     while let Some(start) = remainder.find("{{") {
         let after = remainder
@@ -965,6 +1094,70 @@ fn validate_template_variables(template: &str, kind: EmailTemplateKind) -> anyho
             .expect("find(\"}}\") keeps end+2 in bounds");
     }
     Ok(())
+}
+
+// The single five-level lookup row for a (localized, base) type pair, shared verbatim by
+// the send path and the admin effective-source computation.
+async fn fetch_effective_row(
+    pool: &PgPool,
+    realm_id: &str,
+    localized_type: &str,
+    base_type: &str,
+) -> anyhow::Result<Option<(String, bool)>> {
+    let row = sqlx::query_as::<_, (String, bool)>(
+        "SELECT content, COALESCE(realm_id = $1, false) FROM email_templates
+         WHERE (realm_id = $1 OR realm_id IS NULL) AND type IN ($2, $3)
+         ORDER BY COALESCE(realm_id = $1, false) DESC,
+                  (type = $2) DESC,
+                  updated_at DESC
+         LIMIT 1",
+    )
+    .bind(realm_id)
+    .bind(localized_type)
+    .bind(base_type)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+fn render_stored(
+    template: &EmailTemplateContent,
+    kind: EmailTemplateKind,
+    brand_name: &str,
+    action_url: &str,
+    code: Option<&str>,
+    welcome: Option<&WelcomeTemplateVars>,
+) -> anyhow::Result<EmailTemplateContent> {
+    let code = code.unwrap_or("");
+    validate_template_variables(&template.subject, kind)?;
+    validate_template_variables(&template.text, kind)?;
+    validate_template_variables(&template.html, kind)?;
+
+    // Subject scrubs CR/LF (header injection), html escapes markup; text renders values raw.
+    let subject_welcome = map_welcome_vars(welcome, |value| value.replace(['\r', '\n'], " "));
+    let html_welcome = map_welcome_vars(welcome, escape_html);
+
+    let subject_brand = brand_name.replace(['\r', '\n'], " ");
+    let subject = render_template(
+        &template.subject,
+        &subject_brand,
+        action_url,
+        code,
+        subject_welcome.as_ref(),
+    );
+    let text = render_template(&template.text, brand_name, action_url, code, welcome);
+    let html = render_template(
+        &template.html,
+        &escape_html(brand_name),
+        &escape_html(action_url),
+        &escape_html(code),
+        html_welcome.as_ref(),
+    );
+    Ok(EmailTemplateContent {
+        subject,
+        text,
+        html,
+    })
 }
 
 /// White-label `brandName` when set, else the realm's `name`, else "Herald". Shared source of
@@ -1690,6 +1883,362 @@ mod template_tests {
         .await
         .unwrap();
         assert_eq!(msg.subject, "realm-zh");
+
+        handle.teardown().await;
+    }
+
+    #[test]
+    fn template_type_from_type_str_parses_and_rejects() {
+        assert_eq!(
+            EmailTemplateKind::from_type_str("verify_email"),
+            Some((EmailTemplateKind::VerifyEmail, None))
+        );
+        assert_eq!(
+            EmailTemplateKind::from_type_str("verify_email:zh-CN"),
+            Some((EmailTemplateKind::VerifyEmail, Some("zh-CN")))
+        );
+        // Unknown kinds, empty locale segments and case mismatches are unparseable dirty
+        // rows: the admin surface must skip them, not guess.
+        assert_eq!(EmailTemplateKind::from_type_str("foo"), None);
+        assert_eq!(EmailTemplateKind::from_type_str("verify_email:"), None);
+        assert_eq!(EmailTemplateKind::from_type_str("SignupVerify"), None);
+    }
+
+    #[tokio::test]
+    async fn admin_upsert_replaces_existing_row_last_write_wins() {
+        // Two admins saving the same slot concurrently resolve to the later write;
+        // no merge, no duplicate rows.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "admin-upsert-realm";
+
+        let content = |subject: &str| EmailTemplateContent {
+            subject: subject.to_string(),
+            text: "{{brand_name}}\n\nYour login verification code: {{code}}".to_string(),
+            html: "<p>{{brand_name}}</p><p>{{code}}</p>".to_string(),
+        };
+        EmailService::upsert_realm_email_template(
+            &pool,
+            realm_id,
+            "login_otp:zh-CN",
+            &content("first"),
+        )
+        .await
+        .unwrap();
+        EmailService::upsert_realm_email_template(
+            &pool,
+            realm_id,
+            "login_otp:zh-CN",
+            &content("second"),
+        )
+        .await
+        .unwrap();
+
+        let row_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM email_templates WHERE realm_id = $1")
+                .bind(realm_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row_count, 1, "upsert must replace, not duplicate the row");
+        let (effective, source) = EmailService::fetch_effective_template(
+            &pool,
+            realm_id,
+            EmailTemplateKind::LoginOtp,
+            Some("zh-CN"),
+        )
+        .await
+        .unwrap()
+        .expect("row must be readable through the effective-template lookup");
+        assert_eq!(effective.subject, "second");
+        assert_eq!(source, EmailTemplateSource::Tenant);
+
+        handle.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn upserted_admin_template_is_what_render_email_sends() {
+        // The admin write path and the send path must consume the same row with the same
+        // storage shape — a serialized-JSON mismatch would silently send the old template.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "admin-send-realm";
+
+        EmailService::upsert_realm_email_template(
+            &pool,
+            realm_id,
+            "login_otp:zh-CN",
+            &EmailTemplateContent {
+                subject: "{{brand_name}} 自定义登录验证码".to_string(),
+                text: "您的验证码：{{code}}".to_string(),
+                html: "<p>您的验证码：<strong>{{code}}</strong></p>".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let message = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::LoginOtp,
+            "",
+            "zh-CN",
+            Some("654321"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(message.subject.contains("自定义登录验证码"));
+        assert!(message.text.contains("654321"));
+        assert!(message.html.contains("<strong>654321</strong>"));
+
+        handle.teardown().await;
+    }
+
+    #[test]
+    fn canonical_locale_tag_applies_rfc5646_casing() {
+        // WHY: DB matching is exact-match, so write and lookup keys must share one
+        // casing rule or a `zh-cn` save never meets a `zh-CN` lookup.
+        assert_eq!(canonical_locale_tag("zh-cn"), "zh-CN");
+        assert_eq!(canonical_locale_tag("ZH-CN"), "zh-CN");
+        assert_eq!(canonical_locale_tag("en"), "en");
+        assert_eq!(canonical_locale_tag("zh-HANS-cn"), "zh-Hans-CN");
+        assert_eq!(canonical_locale_tag("fr-LATN-419"), "fr-Latn-419");
+        // Idempotent on already-canonical input.
+        assert_eq!(canonical_locale_tag("zh-CN"), "zh-CN");
+    }
+
+    #[tokio::test]
+    async fn render_email_locale_lookup_is_case_insensitive() {
+        // A user's account.locale may carry a lowercase tag ("zh-cn" passes the profile
+        // grammar); the canonical row stored via the admin surface must still win.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "locale-case-realm";
+
+        EmailService::upsert_realm_email_template(
+            &pool,
+            realm_id,
+            "login_otp:zh-CN",
+            &EmailTemplateContent {
+                subject: "{{brand_name}} 规范键验证码".to_string(),
+                text: "您的验证码：{{code}}".to_string(),
+                html: "<p>您的验证码：<strong>{{code}}</strong></p>".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let message = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::LoginOtp,
+            "",
+            "zh-cn",
+            Some("654321"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            message.subject.contains("规范键验证码"),
+            "a lowercase lookup locale must hit the canonical-case row"
+        );
+
+        handle.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn delete_realm_email_template_only_removes_tenant_row() {
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "admin-delete-realm";
+
+        for (realm, template_type) in [(Some(realm_id), "login_otp"), (None, "login_otp")] {
+            sqlx::query(
+                "INSERT INTO email_templates (realm_id, type, content) VALUES ($1, $2, $3)",
+            )
+            .bind(realm)
+            .bind(template_type)
+            .bind(
+                serde_json::json!({
+                    "subject": "row",
+                    "text": "{{brand_name}} {{code}}",
+                    "html": "<p>{{brand_name}}</p>"
+                })
+                .to_string(),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert!(
+            EmailService::delete_realm_email_template(&pool, realm_id, "login_otp")
+                .await
+                .unwrap(),
+            "deleting the tenant row must report it existed"
+        );
+        // The global row serves other realms; deleting a tenant row must not touch it.
+        let global_rows: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM email_templates WHERE realm_id IS NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(global_rows, 1, "global row must survive the tenant delete");
+        assert!(
+            !EmailService::delete_realm_email_template(&pool, realm_id, "login_otp")
+                .await
+                .unwrap(),
+            "deleting again must report absence, not re-delete"
+        );
+
+        handle.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn fetch_effective_template_base_slot_ignores_variants() {
+        // The language-neutral slot shows what a no-locale lookup yields: variant rows
+        // (tenant or global) must not shadow the base slot's display, or the delete
+        // confirmation's fallback preview would lie.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "admin-base-slot-realm";
+
+        let content = |subject: &str| {
+            serde_json::json!({
+                "subject": subject,
+                "text": "{{brand_name}} {{action_url}}",
+                "html": "<p>{{brand_name}}</p>"
+            })
+            .to_string()
+        };
+        for (realm, template_type) in [
+            (Some(realm_id), "verify_email"),
+            (Some(realm_id), "verify_email:zh-CN"),
+            (None, "verify_email"),
+            (None, "verify_email:zh-CN"),
+        ] {
+            sqlx::query(
+                "INSERT INTO email_templates (realm_id, type, content) VALUES ($1, $2, $3)",
+            )
+            .bind(realm)
+            .bind(template_type)
+            .bind(content(template_type))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let (tenant_base, source) = EmailService::fetch_effective_template(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(tenant_base.subject, "verify_email");
+        assert_eq!(source, EmailTemplateSource::Tenant);
+
+        let (tenant_variant, _) = EmailService::fetch_effective_template(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            Some("zh-CN"),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(tenant_variant.subject, "verify_email:zh-CN");
+
+        sqlx::query("DELETE FROM email_templates WHERE realm_id = $1 AND type = 'verify_email'")
+            .bind(realm_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (global_base, source) = EmailService::fetch_effective_template(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(global_base.subject, "verify_email");
+        assert_eq!(source, EmailTemplateSource::Global);
+
+        handle.teardown().await;
+    }
+
+    #[tokio::test]
+    async fn render_preview_validates_and_escapes_like_send_path() {
+        // Preview must refuse invalid drafts loud (never render empty) and apply the exact
+        // send-path safety treatment — admin previews that differ from real mail are worse
+        // than no preview.
+        let (handle, pool, _sea) = herald_test_db::create_isolated_schema_database(1).await;
+        let realm_id = "admin-preview-realm";
+
+        for invalid in ["{{realm_name}}", "{{brand_name"] {
+            let result = EmailService::render_preview(
+                &pool,
+                realm_id,
+                EmailTemplateKind::VerifyEmail,
+                &EmailTemplateContent {
+                    subject: invalid.to_string(),
+                    text: invalid.to_string(),
+                    html: invalid.to_string(),
+                },
+                "https://preview.example.test/action",
+                "123456",
+            )
+            .await;
+            assert!(result.is_err(), "invalid draft {invalid} must fail preview");
+        }
+
+        sqlx::query(
+            "INSERT INTO realm_config
+             (realm_id, config_type, config_key, config_value, enabled)
+             VALUES ($1, 'white_label', 'settings', $2, true)",
+        )
+        .bind(realm_id)
+        .bind(r#"{"brandName":"Acme\r\nBcc: victim@example.test"}"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let draft = EmailTemplateContent {
+            subject: "Verify {{brand_name}}".to_string(),
+            text: "{{brand_name}}: {{action_url}}".to_string(),
+            html: "<p>{{brand_name}}</p><a href=\"{{action_url}}\">go</a>".to_string(),
+        };
+        let preview = EmailService::render_preview(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            &draft,
+            "https://preview.example.test/action",
+            "123456",
+        )
+        .await
+        .unwrap();
+        // Store the same draft through the admin write path so the send path consumes the
+        // identical row — that is the exact comparison an admin preview promises.
+        EmailService::upsert_realm_email_template(&pool, realm_id, "verify_email", &draft)
+            .await
+            .unwrap();
+        let sent = EmailService::render_email(
+            &pool,
+            realm_id,
+            EmailTemplateKind::VerifyEmail,
+            "https://preview.example.test/action",
+            "en",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview, sent, "preview and send must render identically");
+        // CR/LF become spaces (header line stays unfoldable) but the text itself remains.
+        assert!(!preview.subject.contains('\r') && !preview.subject.contains('\n'));
+        assert!(preview.subject.contains("Acme  Bcc: victim@example.test"));
 
         handle.teardown().await;
     }
