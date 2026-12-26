@@ -144,6 +144,13 @@ export function EmailTemplateEditorDialog({
     if (fieldError?.field === field) setFieldError(null)
   }
 
+  const fieldErrorId = (field: string) => `email-template-editor-dialog-field-error-${field}`
+
+  const fieldErrorAria = (field: string) =>
+    fieldError?.field === field
+      ? { 'aria-invalid': true, 'aria-describedby': fieldErrorId(field) }
+      : {}
+
   const resetPreview = () => {
     setPreviewResult(null)
     setPreviewError(null)
@@ -209,6 +216,7 @@ export function EmailTemplateEditorDialog({
                   <SelectTrigger
                     className="w-48"
                     data-testid="email-template-editor-dialog-locale-select"
+                    {...fieldErrorAria('templateType')}
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -242,7 +250,9 @@ export function EmailTemplateEditorDialog({
             )}
             {fieldError?.field === 'templateType' && (
               <p
+                id={fieldErrorId('templateType')}
                 className="text-sm text-destructive"
+                role="alert"
                 data-testid="email-template-editor-dialog-field-error-templateType"
               >
                 {fieldError.message}
@@ -263,10 +273,13 @@ export function EmailTemplateEditorDialog({
               }}
               disabled={readOnly}
               data-testid="email-template-editor-dialog-subject-input"
+              {...fieldErrorAria('subject')}
             />
             {fieldError?.field === 'subject' && (
               <p
+                id={fieldErrorId('subject')}
                 className="text-sm text-destructive"
+                role="alert"
                 data-testid="email-template-editor-dialog-field-error-subject"
               >
                 {fieldError.message}
@@ -288,10 +301,13 @@ export function EmailTemplateEditorDialog({
               rows={6}
               disabled={readOnly}
               data-testid="email-template-editor-dialog-text-input"
+              {...fieldErrorAria('text')}
             />
             {fieldError?.field === 'text' && (
               <p
+                id={fieldErrorId('text')}
                 className="text-sm text-destructive"
+                role="alert"
                 data-testid="email-template-editor-dialog-field-error-text"
               >
                 {fieldError.message}
@@ -314,10 +330,13 @@ export function EmailTemplateEditorDialog({
               disabled={readOnly}
               className="font-mono text-xs"
               data-testid="email-template-editor-dialog-html-input"
+              {...fieldErrorAria('html')}
             />
             {fieldError?.field === 'html' && (
               <p
+                id={fieldErrorId('html')}
                 className="text-sm text-destructive"
+                role="alert"
                 data-testid="email-template-editor-dialog-field-error-html"
               >
                 {fieldError.message}
@@ -373,6 +392,7 @@ export function EmailTemplateEditorDialog({
               {previewError && (
                 <p
                   className="text-sm text-destructive"
+                  role="alert"
                   data-testid="email-template-editor-dialog-preview-error"
                 >
                   {m['settings.email_templates.preview_error']()}: {previewError}

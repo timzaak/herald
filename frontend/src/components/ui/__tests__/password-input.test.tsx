@@ -46,6 +46,8 @@ describe('PasswordInput', () => {
     expect((screen.getByTestId('pw') as HTMLInputElement).value).toBe('hunter2')
   })
 
+  // Enforced product decision: Tab must skip the eye toggle so password → next
+  // field stays one keystroke; fails if the toggle re-enters the tab sequence.
   it('GIVEN focus in the password field WHEN pressing Tab THEN focus skips the eye toggle and lands on the next control', async () => {
     const user = userEvent.setup()
     render(

@@ -107,6 +107,11 @@ export function UserPhoneManageDialog({
         setStepError(m['users.phone_error_rate_limited']())
         return
       }
+      if (status === 502) {
+        // SMS upstream send failure: retrying is futile until the channel is fixed.
+        setStepError(m['users.phone_error_sms_unavailable']())
+        return
+      }
       setStepError(getErrorMessage(error) ?? m['users.phone_error_send_failed']())
     },
   })

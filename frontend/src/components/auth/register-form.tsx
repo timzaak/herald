@@ -16,6 +16,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Label } from '@/components/ui/label'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { emailSchema, passwordSchema } from '@/lib/schemas/common'
 import { TextField } from '@/components/shared/form-fields/text-field'
 import { PasswordField } from '@/components/shared/form-fields/password-field'
 import { useQuery } from '@tanstack/react-query'
@@ -23,8 +24,6 @@ import { useMemo } from 'react'
 import { queryKeys, turnstileStatusQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import { nicknameFieldSchema } from '@/lib/schemas/nickname'
-
-const PASSWORD_MIN_LENGTH = 8
 
 type RegisterFormData = {
   email: string
@@ -39,8 +38,8 @@ type RegisterFormData = {
 const buildRegisterSchema = (consentRequired: boolean) =>
   z
     .object({
-      email: z.string().email(m['auth.email_invalid']()),
-      password: z.string().min(PASSWORD_MIN_LENGTH, m['auth.password_min_length']()),
+      email: emailSchema,
+      password: passwordSchema,
       confirmPassword: z.string().min(1, m['auth.confirm_password_required']()),
       nickname: nicknameFieldSchema,
       turnstileToken: z.string().optional(),
@@ -167,28 +166,34 @@ export function RegisterForm({
         />
 
         <form.Field name="password">
-          {(field) => (
-            <div className="space-y-2">
-              <Label htmlFor="password">{m['auth.register.password_label']()}</Label>
-              <PasswordInput
-                id="password"
-                value={field.state.value ?? ''}
-                onChange={(e) => field.handleChange(e.target.value)}
-                disabled={isSubmitting}
-                data-testid="register-password-input"
-              />
-              {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                field.state.meta.errors.length > 0 && (
-                  <p className="text-sm text-destructive">
+          {(field) => {
+            const hasError =
+              (field.state.meta.isTouched || form.state.isSubmitted) &&
+              field.state.meta.errors.length > 0
+            return (
+              <div className="space-y-2">
+                <Label htmlFor="password">{m['auth.register.password_label']()}</Label>
+                <PasswordInput
+                  id="password"
+                  value={field.state.value ?? ''}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  disabled={isSubmitting}
+                  data-testid="register-password-input"
+                  aria-invalid={hasError || undefined}
+                  aria-describedby={hasError ? 'password-error' : undefined}
+                />
+                {hasError && (
+                  <p id="password-error" className="text-sm text-destructive" role="alert">
                     {getFieldErrorMessage(field.state.meta)}
                   </p>
                 )}
-              <PasswordStrengthMeter
-                password={field.state.value ?? ''}
-                config={DEFAULT_PASSWORD_CONFIG}
-              />
-            </div>
-          )}
+                <PasswordStrengthMeter
+                  password={field.state.value ?? ''}
+                  config={DEFAULT_PASSWORD_CONFIG}
+                />
+              </div>
+            )
+          }}
         </form.Field>
 
         <PasswordField
@@ -214,7 +219,7 @@ export function RegisterForm({
                 />
                 {(field.state.meta.isTouched || form.state.isSubmitted) &&
                   field.state.meta.errors.length > 0 && (
-                    <p className="text-sm text-destructive">
+                    <p className="text-sm text-destructive" role="alert">
                       {getFieldErrorMessage(field.state.meta)}
                     </p>
                   )}
@@ -225,33 +230,44 @@ export function RegisterForm({
 
         {legalConsentEnabled && (
           <form.Field name="consent">
-            {(field) => (
-              <div className="space-y-2">
-                <div className="flex items-start gap-2">
-                  <Checkbox
-                    id="consent"
-                    checked={field.state.value}
-                    onCheckedChange={(checked) => field.handleChange(checked === true)}
-                    disabled={isSubmitting}
-                    data-testid="register-consent-checkbox"
-                  />
-                  <Label htmlFor="consent" className="text-sm font-normal leading-relaxed">
-                    {m['auth.register.consent_label_prefix']()}
-                    <AgreementLinks
-                      realmId={realmId}
-                      beforeText=" "
-                      linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+            {(field) => {
+              const hasError =
+                (field.state.meta.isTouched || form.state.isSubmitted) &&
+                field.state.meta.errors.length > 0
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="consent"
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked === true)}
+                      disabled={isSubmitting}
+                      data-testid="register-consent-checkbox"
+                      aria-invalid={hasError || undefined}
+                      aria-describedby={hasError ? 'consent-error' : undefined}
                     />
-                  </Label>
-                </div>
-                {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                  field.state.meta.errors.length > 0 && (
-                    <p className="text-sm text-destructive" data-testid="register-consent-error">
+                    <Label htmlFor="consent" className="text-sm font-normal leading-relaxed">
+                      {m['auth.register.consent_label_prefix']()}
+                      <AgreementLinks
+                        realmId={realmId}
+                        beforeText=" "
+                        linkClassName="text-primary hover:text-primary/80 underline underline-offset-2"
+                      />
+                    </Label>
+                  </div>
+                  {hasError && (
+                    <p
+                      id="consent-error"
+                      className="text-sm text-destructive"
+                      role="alert"
+                      data-testid="register-consent-error"
+                    >
                       {getFieldErrorMessage(field.state.meta)}
                     </p>
                   )}
-              </div>
-            )}
+                </div>
+              )
+            }}
           </form.Field>
         )}
         <Button

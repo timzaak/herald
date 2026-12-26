@@ -65,6 +65,7 @@ test.describe('[Realm Admin] Legal Consent Switch (Internal Deployment) Demo Tes
         { timeout: 10000 }
       )
       await sw.click()
+      await page.locator(SELECTORS.legalConsent.legalConsentConfirmApply).click()
       const response = await responsePromise
       expect(response.ok()).toBe(true)
     }
@@ -96,6 +97,7 @@ test.describe('[Realm Admin] Legal Consent Switch (Internal Deployment) Demo Tes
         { timeout: 10000 }
       )
       await page.locator(SELECTORS.legalConsent.legalConsentSwitch).click()
+      await page.locator(SELECTORS.legalConsent.legalConsentConfirmApply).click()
       const response = await responsePromise
       expect(response.ok()).toBe(true)
       expect(await response.json()).toMatchObject({ enabled: false })

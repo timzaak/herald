@@ -814,9 +814,17 @@ export function LoginPage() {
                         onChange={(e) => field.handleChange(e.target.value)}
                         disabled={loginMutation.isPending}
                         data-testid="email-input"
+                        aria-invalid={field.state.meta.errors.length > 0 || undefined}
+                        aria-describedby={
+                          field.state.meta.errors.length > 0 ? 'username-error' : undefined
+                        }
                       />
                       {field.state.meta.errors.length > 0 && (
-                        <p className="text-sm text-destructive mt-1">
+                        <p
+                          id="username-error"
+                          className="text-sm text-destructive mt-1"
+                          role="alert"
+                        >
                           {getFieldErrorMessage(field.state.meta.errors[0])}
                         </p>
                       )}
@@ -846,6 +854,10 @@ export function LoginPage() {
                             onChange={(e) => field.handleChange(e.target.value)}
                             disabled={loginMutation.isPending}
                             data-testid="password-input"
+                            aria-invalid={field.state.meta.errors.length > 0 || undefined}
+                            aria-describedby={
+                              field.state.meta.errors.length > 0 ? 'password-error' : undefined
+                            }
                           />
                         </div>
                         <Link
@@ -857,7 +869,11 @@ export function LoginPage() {
                         </Link>
                       </div>
                       {field.state.meta.errors.length > 0 && (
-                        <p className="text-sm text-destructive mt-1">
+                        <p
+                          id="password-error"
+                          className="text-sm text-destructive mt-1"
+                          role="alert"
+                        >
                           {getFieldErrorMessage(field.state.meta.errors[0])}
                         </p>
                       )}

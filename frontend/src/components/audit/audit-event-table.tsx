@@ -3,7 +3,7 @@ import { DataTable } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import type { AuditEventResponse } from '@/lib/api-generated'
 import { formatDateTimeShort } from '@/lib/date-utils'
-import { formatAuditAction } from '@/lib/audit-utils'
+import { formatAuditAction, formatAuditCategory, formatAuditResult } from '@/lib/audit-utils'
 import { m } from '@/paraglide/messages'
 
 interface AuditEventTableProps {
@@ -40,7 +40,7 @@ const columns: ColumnDef<AuditEventResponse>[] = [
     accessorKey: 'category',
     header: () => m['audit.table_category'](),
     cell: ({ getValue }) => (
-      <span className="text-sm">{(getValue() as string).replace(/_/g, ' ')}</span>
+      <span className="text-sm">{formatAuditCategory(getValue() as string)}</span>
     ),
   },
   {
@@ -81,7 +81,7 @@ const columns: ColumnDef<AuditEventResponse>[] = [
           className="text-xs"
           data-testid={`audit-result-${result}`}
         >
-          {result}
+          {formatAuditResult(result)}
         </Badge>
       )
     },

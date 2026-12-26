@@ -9,6 +9,7 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart'
 import { m } from '@/paraglide/messages'
+import { getLocale } from '@/paraglide/runtime'
 
 interface AuthTrendChartProps {
   data: Array<{
@@ -21,7 +22,8 @@ interface AuthTrendChartProps {
 
 function formatShortDate(dateStr: string): string {
   const date = new Date(dateStr + 'T00:00:00')
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  // Follow the active paraglide locale so axis labels match the UI language.
+  return date.toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' })
 }
 
 export function AuthTrendChart({ data, testId }: AuthTrendChartProps) {

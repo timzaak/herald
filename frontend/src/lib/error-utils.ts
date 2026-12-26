@@ -96,12 +96,14 @@ export class ApiResponseError extends Error {
 
 export function getErrorMessage(error: unknown): string {
   const resolved = resolveApiError(error)
+  // Internal trace IDs stay out of user-facing copy: the requestId remains
+  // available in the API response body and backend logs for support lookup.
   const message =
     resolved.status !== undefined && resolved.status >= 500
       ? m['error.server_error']()
       : (resolved.message ?? m['error.generic']())
 
-  return resolved.requestId ? `${message} (${resolved.requestId})` : message
+  return message
 }
 
 export function handleApiError(error: unknown, defaultMessage?: string): string {

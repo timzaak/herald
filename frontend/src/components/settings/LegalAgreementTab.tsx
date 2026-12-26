@@ -31,6 +31,7 @@ import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { useStore } from '@tanstack/react-form'
 import { TextareaField } from '@/components/shared/form-fields/textarea-field'
 import { TextField } from '@/components/shared/form-fields/text-field'
+import { ConfirmDialog } from '@/components/shared'
 import { MarkdownContent } from '@/components/legal/MarkdownContent'
 import {
   legalAdminAgreementsQueryOptions,
@@ -630,6 +631,9 @@ function LegalConsentSwitchCard({ realmId, canManage }: { realmId: string; canMa
   const { data, error } = useQuery(legalSettingsQueryOptions(realmId))
   // Fail-open on read failure (mirrors the backend); the load-error hint keeps the failure visible.
   const enabled = data?.enabled ?? true
+  // Confirm intent before applying: this switch changes every registration and
+  // login entrance of the whole realm the moment it is saved.
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null)
 
   // Bare useMutation: the shared useFormMutation always toasts success, which the switch must not.
   const updateMutation = useMutation({
@@ -650,7 +654,7 @@ function LegalConsentSwitchCard({ realmId, canManage }: { realmId: string; canMa
         <div className="flex items-center gap-3">
           <Switch
             checked={enabled}
-            onCheckedChange={(checked) => updateMutation.mutate(checked)}
+            onCheckedChange={setPendingEnabled}
             disabled={!canManage || updateMutation.isPending}
             data-testid="legal-consent-switch"
           />
@@ -675,6 +679,30 @@ function LegalConsentSwitchCard({ realmId, canManage }: { realmId: string; canMa
           </Alert>
         )}
       </CardContent>
+
+      <ConfirmDialog
+        open={pendingEnabled !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingEnabled(null)
+        }}
+        title={m['settings.legal.switch_confirm_title']()}
+        description={
+          pendingEnabled
+            ? m['settings.legal.switch_confirm_body_enabled']()
+            : m['settings.legal.switch_confirm_body_disabled']()
+        }
+        confirmLabel={m['settings.legal.switch_confirm_apply']()}
+        cancelLabel={m['common.cancel']()}
+        isPending={updateMutation.isPending}
+        confirmClassName=""
+        contentTestId="legal-consent-confirm-dialog"
+        cancelTestId="legal-consent-confirm-cancel"
+        confirmTestId="legal-consent-confirm-apply"
+        onConfirm={() => {
+          if (pendingEnabled !== null) updateMutation.mutate(pendingEnabled)
+          setPendingEnabled(null)
+        }}
+      />
     </Card>
   )
 }

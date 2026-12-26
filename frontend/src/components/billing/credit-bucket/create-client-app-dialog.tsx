@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RedirectUrisInput, type UriItem } from '@/components/client-apps/redirect-uris-input'
+import { ClientSecretResultDialog } from '@/components/shared/client-secret-result-dialog'
 import { getFieldErrorMessage } from '@/lib/form-utils'
 import {
   createClientAppSchema,
@@ -65,6 +66,7 @@ export function CreateClientAppDialog({
   onCreated,
 }: CreateClientAppDialogProps) {
   const queryClient = useQueryClient()
+  const [createdSecret, setCreatedSecret] = useState<string | null>(null)
 
   const mutation = useMutation({
     mutationFn: async (data: CreateClientAppFormData) => {
@@ -80,15 +82,14 @@ export function CreateClientAppDialog({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.clientAppsList(realmId) })
-      if (data?.clientSecret) {
-        toast.success(m['client_apps.created_with_secret'](), {
-          description: data.clientSecret,
-          duration: 15000,
-        })
-      } else {
-        toast.success(m['client_apps.created_success']())
-      }
       onCreated(data?.id ?? '')
+      if (data?.clientSecret) {
+        // One-time secret: acknowledge it in a modal (stays open behind this
+        // dialog); closing the secret dialog closes this dialog.
+        setCreatedSecret(data.clientSecret)
+        return
+      }
+      toast.success(m['client_apps.created_success']())
       onOpenChange(false)
     },
     onError: (error) => {
@@ -218,6 +219,22 @@ export function CreateClientAppDialog({
           </form>
         </AppForm>
       </DialogContent>
+
+      {createdSecret && (
+        <ClientSecretResultDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setCreatedSecret(null)
+              onOpenChange(false)
+            }
+          }}
+          clientSecret={createdSecret}
+          dataTestId="bucket-client-app-secret-dialog"
+          secretTestId="bucket-client-app-secret-value"
+          copyTestId="bucket-client-app-secret-copy"
+        />
+      )}
     </Dialog>
   )
 }

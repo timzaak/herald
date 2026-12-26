@@ -54,3 +54,28 @@ export const AUDIT_ACTION_LABELS: Record<string, () => string> = {
 export function formatAuditAction(action: string): string {
   return AUDIT_ACTION_LABELS[action]?.() ?? action
 }
+
+/**
+ * Audit category → localized label. Keep in sync with the `AuditCategory`
+ * serde renames in `backend/domain/src/audit/event_types.rs`; unmapped
+ * categories render raw.
+ */
+const AUDIT_CATEGORY_LABELS: Record<string, () => string> = {
+  user_management: () => m['audit.category_user_management'](),
+  rbac: () => m['audit.category_rbac'](),
+  realm_management: () => m['audit.category_realm_management'](),
+  auth: () => m['audit.category_auth'](),
+  billing: () => m['audit.category_billing'](),
+  oauth: () => m['audit.category_oauth'](),
+  compliance: () => m['audit.category_compliance'](),
+}
+
+export function formatAuditCategory(category: string): string {
+  return AUDIT_CATEGORY_LABELS[category]?.() ?? category
+}
+
+export function formatAuditResult(result: string): string {
+  if (result === 'success') return m['audit.result_success']()
+  if (result === 'failure') return m['audit.result_failure']()
+  return result
+}

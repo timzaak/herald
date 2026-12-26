@@ -1,4 +1,5 @@
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
+import { useState } from 'react'
 import {
   clientPhonePolicySchema,
   createClientAppSchema,
@@ -26,6 +27,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { RedirectUrisInput, type UriItem } from '@/components/client-apps/redirect-uris-input'
+import { ClientSecretResultDialog } from '@/components/shared/client-secret-result-dialog'
 import { getFieldErrorMessage } from '@/lib/form-utils'
 import { queryKeys } from '@/data/query-options'
 import { toast } from 'sonner'
@@ -65,6 +67,17 @@ const BROWSER_REFRESH_TTL_PRESETS = [
   { label: '90d', value: 7776000 },
 ]
 
+// Field → owning tab: validation can fail on a field inside an inactive tab
+// (e.g. required redirect URIs while on Basic) and the submit handler jumps
+// there so the error renders. Fields not listed here belong to the Security tab.
+const FIELD_TABS: Record<string, string> = {
+  clientId: 'basic',
+  name: 'basic',
+  description: 'basic',
+  redirectUris: 'redirect-uris',
+  iconUrl: 'appearance',
+}
+
 interface ClientAppFormPageProps {
   mode: 'create' | 'edit'
   realmId: string
@@ -76,6 +89,8 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
   const navigate = useNavigate()
   const realmContext = useResolvedRealmContext()
   const clientAppsPath = realmPath({ ...realmContext, realmId }, '/manage/client-apps')
+  const [activeTab, setActiveTab] = useState('basic')
+  const [createdSecret, setCreatedSecret] = useState<string | null>(null)
 
   const handleCancel = () => {
     navigate({ to: clientAppsPath })
@@ -127,15 +142,14 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
     ],
     onSuccess: (data) => {
       if (isCreate && data?.clientSecret) {
-        toast.success(m['client_apps.created_with_secret'](), {
-          description: data.clientSecret,
-          duration: 15000,
-        })
-      } else {
-        toast.success(
-          isCreate ? m['client_apps.created_success']() : m['client_apps.updated_success']()
-        )
+        // One-time secret: keep the form open behind an acknowledgement modal
+        // instead of a self-dismissing toast, navigate after the dialog closes.
+        setCreatedSecret(data.clientSecret)
+        return
       }
+      toast.success(
+        isCreate ? m['client_apps.created_success']() : m['client_apps.updated_success']()
+      )
       navigate({ to: clientAppsPath })
     },
   })
@@ -185,6 +199,29 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
     },
   })
 
+  const handleSubmitSurfacingHiddenErrors = () => {
+    const result = (isCreate ? createClientAppSchema : updateClientAppSchema).safeParse(
+      form.state.values
+    )
+    if (!result.success) {
+      // Standard submit delivers errors to mounted fields; inactive-tab fields are
+      // unmounted and never receive them, so the first issue's meta is set directly
+      // and its tab becomes active — without this, Create fails silently.
+      void form.handleSubmit().then(() => {
+        const issue = result.error.issues[0]
+        const fieldName = String(issue.path[0] ?? '')
+        setActiveTab(FIELD_TABS[fieldName] ?? 'security')
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- dynamic field name from the zod issue path
+        form.setFieldMeta(fieldName as any, (meta: any) => ({
+          ...meta,
+          errorMap: { onSubmit: issue.message },
+        }))
+      })
+      return
+    }
+    form.handleSubmit()
+  }
+
   return (
     <div className="space-y-6" data-testid="client-app-form-page">
       <div className="flex items-center gap-4">
@@ -212,11 +249,11 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           onSubmit={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            form.handleSubmit()
+            handleSubmitSurfacingHiddenErrors()
           }}
           className="max-w-4xl space-y-6"
         >
-          <Tabs defaultValue="basic" className="w-full">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsList className="w-full">
               <TabsTrigger value="basic" data-testid="tab-basic">
                 {m['client_apps.tab_basic']()}
@@ -312,14 +349,26 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
               <form.Field
                 name="redirectUris"
                 children={(field) => (
-                  <RedirectUrisInput
-                    value={transformToUriItems(field.state.value ?? [])}
-                    onChange={(items) => field.handleChange(transformFromUriItems(items))}
-                    label={m['client_apps.form_redirect_uris_label']()}
-                    required
-                    helpText={m['client_apps.form_redirect_uris_help']()}
-                    dataTestId="redirect-uris-input"
-                  />
+                  <div className="space-y-2">
+                    <RedirectUrisInput
+                      value={transformToUriItems(field.state.value ?? [])}
+                      onChange={(items) => field.handleChange(transformFromUriItems(items))}
+                      label={m['client_apps.form_redirect_uris_label']()}
+                      required
+                      helpText={m['client_apps.form_redirect_uris_help']()}
+                      dataTestId="redirect-uris-input"
+                    />
+                    {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                      field.state.meta.errors.length > 0 && (
+                        <p
+                          className="text-sm text-destructive"
+                          role="alert"
+                          data-testid="redirect-uris-error"
+                        >
+                          {getFieldErrorMessage(field.state.meta)}
+                        </p>
+                      )}
+                  </div>
                 )}
               />
             </TabsContent>
@@ -703,6 +752,22 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           </div>
         </form>
       </AppForm>
+
+      {createdSecret && (
+        <ClientSecretResultDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setCreatedSecret(null)
+              navigate({ to: clientAppsPath })
+            }
+          }}
+          clientSecret={createdSecret}
+          dataTestId="client-app-secret-dialog"
+          secretTestId="client-app-secret-value"
+          copyTestId="client-app-secret-copy"
+        />
+      )}
     </div>
   )
 }

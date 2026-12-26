@@ -216,8 +216,8 @@ describe('LegalAgreementTab', () => {
     )
   })
 
-  // 切换即落库：一次点击丢失会留下"看似已关实际仍开"的合规缺口。
-  it('PUTs the next switch state when toggled with manage permission', async () => {
+  // 确认后即落库：开关一次翻转就改变全租户所有注册/登录入口，必须经确认才生效。
+  it('PUTs the next switch state after the confirmation step when toggled with manage permission', async () => {
     setupAdminAgreementsHandler({
       agreements: [makeAgreementView({ agreement_type: 'terms_of_service', source: 'custom' })],
     })
@@ -240,6 +240,9 @@ describe('LegalAgreementTab', () => {
     const user = userEvent.setup()
     const switchEl = await screen.findByTestId('legal-consent-switch')
     await user.click(switchEl)
+
+    expect(putBodies).toEqual([])
+    await user.click(await screen.findByTestId('legal-consent-confirm-apply'))
 
     await waitFor(() => {
       expect(putBodies).toEqual([false])

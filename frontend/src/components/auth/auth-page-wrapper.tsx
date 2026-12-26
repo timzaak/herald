@@ -200,7 +200,7 @@ export function AuthPageWrapper({ children, realmName, whiteLabel }: AuthPageWra
                 </a>
               )}
             </div>
-            <FooterLocaleSwitcher className="h-auto w-auto border-0 bg-transparent px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground focus:ring-0 focus:ring-offset-0" />
+            <FooterLocaleSwitcher className="h-6 w-auto border-0 bg-transparent px-1 text-xs text-muted-foreground hover:text-foreground focus:ring-0 focus:ring-offset-0" />
           </div>
         </div>
       </div>

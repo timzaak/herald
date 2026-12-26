@@ -32,6 +32,10 @@ export function PasswordField({
       children={(
         field: any // eslint-disable-line @typescript-eslint/no-explicit-any -- generic field component
       ) => {
+        const errorId = `${inputId ?? field.name}-error`
+        const hasError =
+          (field.state.meta.isTouched || form.state.isSubmitted) &&
+          field.state.meta.errors.length > 0
         const inputProps = {
           id: inputId ?? field.name,
           'data-testid': dataTestId,
@@ -40,6 +44,8 @@ export function PasswordField({
           onChange: (e: React.ChangeEvent<HTMLInputElement>) => field.handleChange(e.target.value),
           placeholder,
           disabled,
+          'aria-invalid': hasError || undefined,
+          'aria-describedby': hasError ? errorId : undefined,
         }
         return (
           <div className="space-y-2">
@@ -49,12 +55,11 @@ export function PasswordField({
             </Label>
             <PasswordInput {...inputProps} />
             {helpText ? <p className="text-xs text-muted-foreground">{helpText}</p> : null}
-            {(field.state.meta.isTouched || form.state.isSubmitted) &&
-              field.state.meta.errors.length > 0 && (
-                <p className="text-sm text-destructive" role="alert">
-                  {getFieldErrorMessage(field.state.meta)}
-                </p>
-              )}
+            {hasError && (
+              <p id={errorId} className="text-sm text-destructive" role="alert">
+                {getFieldErrorMessage(field.state.meta)}
+              </p>
+            )}
           </div>
         )
       }}

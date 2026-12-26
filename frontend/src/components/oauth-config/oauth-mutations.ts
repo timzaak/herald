@@ -7,6 +7,7 @@ import type {
   UpdateOAuthConfigRequest,
 } from '@/lib/api-generated'
 import type { OAuthConfigFormData } from '@/lib/schemas/oauth-config'
+import { PROVIDER_DISPLAY_NAMES, type ProviderType } from '@/lib/oauth-provider-constants'
 import { getErrorMessage } from '@/lib/error-utils'
 import { queryKeys } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
@@ -125,7 +126,7 @@ export function useOauthSaveMutation({
         return response.data
       }
     },
-    onSuccess: (data) => {
+    onSuccess: (data, values) => {
       const action = editingConfig
         ? m['oauth.save_action_updated']()
         : m['oauth.save_action_created']()
@@ -134,9 +135,10 @@ export function useOauthSaveMutation({
         providerType: editingConfig?.providerType,
         data,
       })
+      const providerType = editingConfig?.providerType ?? values.providerType
       toast.success(
         m['oauth.save_success']({
-          name: editingConfig?.providerType || 'new',
+          name: PROVIDER_DISPLAY_NAMES[providerType as ProviderType] ?? providerType,
           action,
         })
       )

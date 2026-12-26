@@ -4,6 +4,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -89,6 +90,12 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
         }
         if (failure.status === 429) {
           setStepError(m['profile.phone_error_rate_limited']())
+          return
+        }
+        if (failure.status === 502) {
+          // SMS upstream send failure: the channel is down/misconfigured, so
+          // "try again later" alone would send users into futile retries.
+          setStepError(m['profile.phone_error_sms_unavailable']())
           return
         }
         setStepError(getErrorMessage(response.error))
@@ -254,17 +261,6 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
                 />
                 <p className="text-xs text-muted-foreground">{m['profile.phone_input_hint']()}</p>
               </div>
-              <Button
-                type="button"
-                data-testid="phone-bind-send-btn"
-                onClick={handleSendCode}
-                disabled={sendMutation.isPending || phone.trim().length === 0}
-                loading={sendMutation.isPending}
-              >
-                {sendMutation.isPending
-                  ? m['profile.phone_sending']()
-                  : m['profile.phone_send_code']()}
-              </Button>
             </div>
           )}
 
@@ -285,18 +281,6 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
                   ariaLabel={m['profile.phone_code_label']()}
                 />
               </div>
-              <Button
-                type="button"
-                className="w-full"
-                disabled={code.length !== CODE_LENGTH || confirmMutation.isPending}
-                data-testid="phone-bind-confirm-btn"
-                onClick={handleConfirmCode}
-                loading={confirmMutation.isPending}
-              >
-                {confirmMutation.isPending
-                  ? m['profile.phone_verifying']()
-                  : m['profile.phone_confirm_bind']()}
-              </Button>
               <div className="flex items-center gap-2 text-sm">
                 {countdown !== null ? (
                   <span className="text-muted-foreground" data-testid="phone-bind-resend-countdown">
@@ -319,20 +303,6 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
                   </Button>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                className="w-full"
-                data-testid="phone-bind-back-to-phone-button"
-                onClick={() => {
-                  setCode('')
-                  setStepError(null)
-                  clearCountdown()
-                  setStage('phone')
-                }}
-              >
-                {m['profile.phone_back_to_phone']()}
-              </Button>
             </div>
           )}
 
@@ -341,30 +311,77 @@ export function ChangePhoneDialog({ currentMaskedPhone, onClose }: ChangePhoneDi
               <p className="text-sm">
                 {m['profile.phone_bind_done']({ maskedPhone: maskedPhone ?? '' })}
               </p>
-              <Button
-                type="button"
-                data-testid="phone-bind-done-button"
-                onClick={() => handleOpenChange(false)}
-              >
-                {m['profile.phone_done_button']()}
-              </Button>
             </div>
           )}
         </div>
 
-        {stage !== 'done' && (
-          <div>
+        {/* Footer actions follow the sitewide DialogFooter convention (right-aligned row).
+            Each pending flag can only be true in its own stage, so one cancel button with
+            the union of all three matches the per-stage disabled expressions. */}
+        <DialogFooter>
+          {stage === 'code' && (
+            <Button
+              type="button"
+              variant="ghost"
+              data-testid="phone-bind-back-to-phone-button"
+              onClick={() => {
+                setCode('')
+                setStepError(null)
+                clearCountdown()
+                setStage('phone')
+              }}
+              disabled={sendMutation.isPending || confirmMutation.isPending}
+            >
+              {m['profile.phone_back_to_phone']()}
+            </Button>
+          )}
+          {stage !== 'done' && (
             <Button
               type="button"
               variant="outline"
               data-testid="phone-bind-cancel-button"
               onClick={() => handleOpenChange(false)}
-              disabled={sendMutation.isPending || confirmMutation.isPending || reauth.verifyPending}
+              disabled={reauth.verifyPending || sendMutation.isPending || confirmMutation.isPending}
             >
               {m['common.cancel']()}
             </Button>
-          </div>
-        )}
+          )}
+          {stage === 'phone' && (
+            <Button
+              type="button"
+              data-testid="phone-bind-send-btn"
+              onClick={handleSendCode}
+              disabled={sendMutation.isPending || phone.trim().length === 0}
+              loading={sendMutation.isPending}
+            >
+              {sendMutation.isPending
+                ? m['profile.phone_sending']()
+                : m['profile.phone_send_code']()}
+            </Button>
+          )}
+          {stage === 'code' && (
+            <Button
+              type="button"
+              disabled={code.length !== CODE_LENGTH || confirmMutation.isPending}
+              data-testid="phone-bind-confirm-btn"
+              onClick={handleConfirmCode}
+              loading={confirmMutation.isPending}
+            >
+              {confirmMutation.isPending
+                ? m['profile.phone_verifying']()
+                : m['profile.phone_confirm_bind']()}
+            </Button>
+          )}
+          {stage === 'done' && (
+            <Button
+              type="button"
+              data-testid="phone-bind-done-button"
+              onClick={() => handleOpenChange(false)}
+            >
+              {m['profile.phone_done_button']()}
+            </Button>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

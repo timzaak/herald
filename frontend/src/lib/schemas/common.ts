@@ -9,7 +9,17 @@ export const passwordSchema = z.string().min(8, { error: () => m['auth.password_
 export const usernameSchema = z.string().min(3, { error: () => m['auth.username_min_length']() })
 
 export const loginSchema = z.object({
-  username: usernameSchema.or(emailSchema),
+  // min(1) first: the empty case must say "required". A bare union reports
+  // zod v4's hardcoded "Invalid input" default for every failure (non-i18n,
+  // misleading for empty input), so the union only handles format errors.
+  username: z
+    .string()
+    .min(1, { error: () => m['auth.username_or_email_required']() })
+    .pipe(
+      z.union([usernameSchema, emailSchema], {
+        error: () => m['auth.username_or_email_invalid'](),
+      })
+    ),
   password: passwordSchema,
 })
 
