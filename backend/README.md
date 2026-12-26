@@ -35,6 +35,15 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
 - **前端**：settings 白名单 Tab 与 consent 页 CIMD 标识（`frontend/`，见 frontend/README.md）
 - 场景测试：`api/src/tests/scenarios/mcp_external_resource_scenarios.rs`；demo 见 `demo/e2e/{realm-admin,regular-user}/external-mcp-*`
 
+## 短信区域路由：跨 crate 能力（support-phone）
+
+区域路由、多语言短信与发送预算分布在三处（PRD `docs/prd/auth/support-phone.md`）：
+
+- **路由决策与通道（core）**：`core/src/third/sms.rs` — 路由配置模型、地区→通道白名单匹配、模板语言优先选择与 Aliyun/Twilio Provider 发送
+- **管理面（api）**：`api/src/application/http/realm_config/sms_routing.rs` — 地区路由配置 CRUD 与重叠校验、测试短信；持久化复用通用 realm_config 仓储（`infra/src/realm_config/`）
+- **发送路径（api-auth）**：`api-auth/src/sms_otp.rs` — 验证码发送/验证经 `resolve_route` 解析目标通道；单号码发送预算按 `(realm, E.164)` 跨应用/用途/通道共享
+- 场景测试 `api/src/tests/scenarios/sms_routing_i18n_scenarios.rs`、`support_phone_security_scenarios.rs`；demo 见 `demo/e2e/realm-admin/realm-admin-sms-{routing,config}-demo.e2e.ts`
+
 ## 缓存后端：可选移除 Redis（`infra/src/cache/`）
 
 `CacheBackend`（`infra/src/cache/mod.rs`）是全部缓存/令牌存储的统一入口，两个变体：

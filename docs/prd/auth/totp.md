@@ -59,7 +59,7 @@
 - **验证码规则**：TOTP 验证码为 6 位数字，有效期 30 秒；Setup 阶段支持 -1/0/+1 周期容忍（verify_totp），登录验证阶段为防重放攻击仅支持 0/+1 周期（verify_totp_with_replay_protection，前一个周期的 code 返回 Expired）；连续错误 5 次后锁定 TOTP 验证 15 分钟
 - **备份恢复码规则**：启用 TOTP 时生成 10 个 6 位数字备份恢复码，使用后立即失效（不可重复使用），重新生成 TOTP 密钥时同步重新生成备份码
 - **强制 TOTP 模式规则**：Realm 管理员可开启强制模式；强制模式下已启用用户无法禁用 TOTP，未启用用户在登录后访问 Security 页面时看到设置引导。当前该模式不阻断登录，也不在登录完成后强制跳转
-- **安全规则**：TOTP 密钥使用 AES-256-GCM 加密存储，备份码使用 bcrypt hash；生产加解密当前统一使用进程环境变量 `TOTP_SECRET_KEY`，数据库 `key_version=1` 与 `totp_key` Realm 密钥仓库仅为未来轮换预留，尚未接入生产加解密路径。禁用 TOTP、重新生成 TOTP 密钥、启用 TOTP 均需通过重新认证（reauth：当前密码，或用户已绑定的其他强因子——TOTP/Passkey，与账户安全操作的统一 reauth 模型一致）；TOTP 验证失败不暴露具体错误（统一提示"验证码已过期或无效"）
+- **安全规则**：TOTP 密钥使用 AES-256-GCM 加密存储，备份码使用 bcrypt hash；生产加解密当前统一使用进程环境变量 `TOTP_SECRET_KEY`，数据库 `key_version=1` 与 `totp_key` Realm 密钥仓库仅为未来轮换预留，尚未接入生产加解密路径。禁用 TOTP、重新生成 TOTP 密钥、启用 TOTP 均需通过重新认证（reauth 机制唯一定义点见 [users.md](/docs/prd/core/users.md) §4.1）；TOTP 验证失败不暴露具体错误（统一提示"验证码已过期或无效"）
 - **启用/重新生成操作规则**：已启用状态下重复发起启用返回 409 Conflict（需先禁用再重新启用，不提供原地重启）；重新生成 TOTP 密钥时新密钥先暂存，必须输入新验证码验证成功后才替换旧密钥（验证失败或放弃时保留旧密钥）；启用/重新生成 TOTP 时生成 5 分钟有效期的临时 token，用于后续验证确认步骤，防止 CSRF 攻击
 - **速率限制**：用户级 5 次/60s + IP 级 10 次/60s 速率限制
 - **平滑降级**：Realm 禁用 TOTP 后，新用户无法启用 TOTP（`handle_enable_totp` 已检查 realm 的 TOTP enabled 状态），已启用用户仍需验证

@@ -394,7 +394,7 @@ Then Herald 返回当前支付状态
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
-**我希望**：登录后的用户能在集成方前端查看发票、申请开票、查看订阅
+**我希望**：登录后的用户能在集成方前端查看发票、申请开票、查看订阅并自助取消订阅
 **从而**：自建个人中心的发票与订阅模块
 
 **【验收标准】**
@@ -418,6 +418,14 @@ Then Herald 受理申请并返回处理状态
 Given 用户已登录并持有 CustomUserUi 浏览器 token，且 Realm 开启订阅可见
 When 集成方前端跨域携带 token 查看订阅
 Then Herald 返回当前登录用户的订阅信息
+```
+
+**场景 4：用浏览器 token 自助取消订阅**
+```gherkin
+Given 用户已登录并持有 CustomUserUi 浏览器 token，且存在生效中的订阅
+When 用户在集成方前端对某笔订阅发起取消
+Then Herald 受理取消并调用 Provider 取消接口，本地订阅状态经 webhook 回调更新
+And 管理端不直接执行取消（与 PRD §2.1 口径一致）
 ```
 
 ---

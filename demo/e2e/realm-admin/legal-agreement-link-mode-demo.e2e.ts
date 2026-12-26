@@ -1,3 +1,4 @@
+// US-RA-019 场景 8
 import { test, expect } from '../fixtures/demo-page.fixtures'
 import { AdminLegalHelper } from '../helpers/legal-consent'
 import { SELECTORS } from '../selectors'

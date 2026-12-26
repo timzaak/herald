@@ -180,8 +180,8 @@ Then 系统要求完成确认，阻止误操作
 ```gherkin
 Given 用户账户已注销
 When 用户使用原邮箱与密码尝试登录
-Then 系统提示账号已注销或凭证无效
-And 登录失败
+Then 登录被拒绝
+And 系统采用与密码错误/账号禁用相同的防枚举统一文案（"email not verified or account not active"），不单独暴露注销态（见 [docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md) §4.1、[docs/prd/core/users.md](/docs/prd/core/users.md) §4.1）
 ```
 
 **场景 4：注销不可逆**
@@ -320,6 +320,16 @@ Given 某 Realm 未自定义协议，使用平台默认模板
 And 平台默认模板更新为新版本
 When 该 Realm 用户下次登录或访问核心功能
 Then 被提示协议已更新，需重新同意
+```
+
+**场景 8：协议外部链接承载模式**
+```gherkin
+Given Realm Admin 在协议管理 Tab
+When 为用户协议或隐私政策选择「外部链接」模式，填入合法 HTTP(S) URL 并发布
+Then 该协议在注册、登录、重新同意与个人中心入口以新标签页打开配置 URL
+And 另一份协议可保持「站内全文」模式（两份协议允许混合使用不同模式）
+And 非法 URL 或超过 2048 字符的链接被拒绝保存
+And 模式切换构成版本变更并触发重新同意，发布沿用版本同意与审计机制
 ```
 
 ### 故事 22：内部部署——关闭与重新开启协议同意 [US-RA-022]
