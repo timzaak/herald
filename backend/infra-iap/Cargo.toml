@@ -24,7 +24,7 @@ urlencoding = { workspace = true }
 tokio = { workspace = true }
 wiremock = { workspace = true }
 rand = { workspace = true }
-rsa = "0.9"
+rsa = "0.10"
 url = { workspace = true }
 
 [lints]
