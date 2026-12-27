@@ -1,9 +1,5 @@
 {
   "title": "Customization",
   "defaultOpen": true,
-  "pages": [
-    "branding",
-    "custom-domain",
-    "email-templates"
-  ]
+  "pages": ["branding", "custom-domain", "email-templates"]
 }

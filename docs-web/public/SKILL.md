@@ -1,4 +1,5 @@
 ---
+
 name: herald-setup
 description: Integrate Herald self-hosted multi-tenant authentication, RBAC, billing, prepaid credits, webhooks, and MCP into a web or backend application.
 ---
@@ -19,12 +20,12 @@ Herald is an open-source (Apache-2.0), self-hosted multi-tenant account system b
 
 ## 1. Choose the Right SDK
 
-| Use case | Package | Runtime |
-| --- | --- | --- |
-| Browser login, register, Passkey, TOTP, Email OTP, token refresh | `herald-auth-web` | Browser (ESM / CDN IIFE) |
-| Server permission checks, orgs, billing, credits, user attributes, webhooks | `herald-sdk` (npm) | Node.js 18+ |
-| Server permission checks, orgs, billing, credits, user attributes | `herald-sdk` (crate) | Rust (`tokio` + `reqwest`) |
-| AI agent read-only tenant queries | MCP `/mcp/{realmId}` | Streamable HTTP |
+| Use case                                                                    | Package              | Runtime                    |
+| --------------------------------------------------------------------------- | -------------------- | -------------------------- |
+| Browser login, register, Passkey, TOTP, Email OTP, token refresh            | `herald-auth-web`    | Browser (ESM / CDN IIFE)   |
+| Server permission checks, orgs, billing, credits, user attributes, webhooks | `herald-sdk` (npm)   | Node.js 18+                |
+| Server permission checks, orgs, billing, credits, user attributes           | `herald-sdk` (crate) | Rust (`tokio` + `reqwest`) |
+| AI agent read-only tenant queries                                           | MCP `/mcp/{realmId}` | Streamable HTTP            |
 
 Do **not** invent custom JWT parsing, password hashing, refresh rotation, or session logic from scratch. Always call the Herald SDKs or documented HTTP APIs.
 
@@ -52,64 +53,64 @@ npm install herald-auth-web
 ```
 
 ```ts
-import { createHeraldClient, HeraldError } from 'herald-auth-web'
+import { createHeraldClient, HeraldError } from "herald-auth-web";
 
 export const herald = createHeraldClient({
   baseUrl: import.meta.env.VITE_HERALD_BASE_URL,
   realmId: import.meta.env.VITE_HERALD_REALM_ID,
   clientId: import.meta.env.VITE_HERALD_CLIENT_ID,
   onSessionChange: (event) => {
-    if (event.type === 'session-expired') {
+    if (event.type === "session-expired") {
       // Redirect user to your login screen
     }
   },
-})
+});
 ```
 
 ### Login (handle every discriminated branch)
 
 ```ts
-const result = await herald.login({ email, password })
+const result = await herald.login({ email, password });
 
 switch (result.kind) {
-  case 'success':
+  case "success":
     // Authenticated; access token stays in memory and refreshes silently
-    break
-  case 'requires-second-factor':
+    break;
+  case "requires-second-factor":
     // result.secondFactors contains 'totp' and/or 'passkey'
     // For TOTP: await herald.verifyTotp({ tempToken: result.tempToken, code })
     // For Passkey: pass { tempToken: result.tempToken } to herald.passkey.loginBegin(...)
-    break
-  case 'consent-required':
+    break;
+  case "consent-required":
     // Render result.agreements, then re-call login({ ..., agreements: result.agreements })
-    break
-  case 'oauth-redirect':
-    window.location.href = result.redirectTo
-    break
+    break;
+  case "oauth-redirect":
+    window.location.href = result.redirectTo;
+    break;
 }
 ```
 
 ### Passwordless Email OTP
 
 ```ts
-const sent = await herald.loginWithEmailOtp.send({ email })
-if (sent.kind === 'conflict' && sent.code === 'consent_required') {
+const sent = await herald.loginWithEmailOtp.send({ email });
+if (sent.kind === "conflict" && sent.code === "consent_required") {
   // Show sent.agreements to user, then re-send with accepted { agreementType, versionId } pairs
 }
-const result = await herald.loginWithEmailOtp.verify({ email, code })
+const result = await herald.loginWithEmailOtp.verify({ email, code });
 ```
 
 ### Passkey (WebAuthn)
 
 ```ts
-import { performPasskeyAssertion } from 'herald-auth-web'
+import { performPasskeyAssertion } from "herald-auth-web";
 
-const begin = await herald.passkey.loginBegin({}) // pass { tempToken } for 2FA
-const assertion = await performPasskeyAssertion(begin.options)
+const begin = await herald.passkey.loginBegin({}); // pass { tempToken } for 2FA
+const assertion = await performPasskeyAssertion(begin.options);
 const result = await herald.passkey.loginFinish({
   authToken: begin.authToken,
   assertion,
-})
+});
 ```
 
 ### Error Handling & SSR
@@ -129,63 +130,67 @@ npm install herald-sdk
 ```
 
 ```ts
-import { HeraldClient, verifyAndParseWebhookEvent } from 'herald-sdk'
+import { HeraldClient, verifyAndParseWebhookEvent } from "herald-sdk";
 
 const herald = new HeraldClient(
   process.env.HERALD_BASE_URL!,
   process.env.HERALD_API_KEY!,
   300, // permission cache TTL in seconds
-)
+);
 
 // 1. Permission check (cached for TTL)
 const perm = await herald.checkPermission({
   accessToken,
-  rules: [{ resource: 'document', action: 'read' }],
-})
+  rules: [{ resource: "document", action: "read" }],
+});
 if (!perm.allowed) {
   // perm.error distinguishes token_not_found / invalid_token from a denied rule
 }
 
 // 2. Subscriptions (requires realm admin key with billing.view)
-const subs = await herald.listUserSubscriptions(realmId, userId)
-const detail = await herald.getSubscription(realmId, subscriptionId)
+const subs = await herald.listUserSubscriptions(realmId, userId);
+const detail = await herald.getSubscription(realmId, subscriptionId);
 
 // 3. Credits / Points (use client app UUID `id`, NOT `clientId`)
-const balance = await herald.getBalance(realmId, userId)
+const balance = await herald.getBalance(realmId, userId);
 const consumed = await herald.consumePoints(
   realmId,
   userId,
   process.env.HERALD_CLIENT_APP_UUID!,
   100,
-  'API usage',
+  "API usage",
   idempotencyKey,
-)
+);
 
 // 4. Organizations
 const orgCheck = await herald.checkOrgPermission(realmId, orgId, {
   userId,
-  rules: [{ resource: 'project', action: 'delete' }],
-})
+  rules: [{ resource: "project", action: "delete" }],
+});
 
 // 5. User attributes (merge-write semantics; null or [] clears)
-const attrs = await herald.getUserAttributes(realmId, userId)
+const attrs = await herald.getUserAttributes(realmId, userId);
 await herald.setUserAttributes(realmId, userId, {
-  attributes: { plan: 'pro', tags: ['vip'] },
-})
+  attributes: { plan: "pro", tags: ["vip"] },
+});
 ```
 
 ### Webhook Verification (use raw request body)
 
 ```ts
-app.post('/webhooks/herald', express.raw({ type: 'application/json' }), (req, res) => {
-  const event = verifyAndParseWebhookEvent({
-    payload: req.body, // Buffer/raw bytes - NOT parsed JSON
-    headers: req.headers,
-    secret: process.env.HERALD_WEBHOOK_SECRET!, // or string[] during key rotation
-  })
-  // Handle event.type (e.g. 'role.granted', 'user.disabled')
-  res.sendStatus(200)
-})
+app.post(
+  "/webhooks/herald",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    const event = verifyAndParseWebhookEvent({
+      payload: req.body, // Buffer/raw bytes - NOT parsed JSON
+      headers: req.headers,
+      secret: process.env.HERALD_WEBHOOK_SECRET!, // or string[] during key rotation
+    });
+    // Handle event.type (e.g. 'role.granted', 'user.disabled')
+    res.sendStatus(200);
+  },
+);
 ```
 
 ### Rust

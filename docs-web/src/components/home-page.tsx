@@ -1,22 +1,22 @@
 import { Link } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import {
-  Bot,
-  Fingerprint,
-  Pause,
-  Play,
-  ChevronDown,
-  Coins,
-  CreditCard,
+  ArrowDown,
   ArrowRight,
   ArrowUpRight,
-  ArrowDown,
-  Copy,
+  Bot,
   Check,
+  ChevronDown,
+  Coins,
+  Copy,
+  CreditCard,
   FileCheck,
+  Fingerprint,
   KeyRound,
-  User,
+  Pause,
+  Play,
   Shield,
+  User,
   Users,
 } from "lucide-react";
 import "./home.css";
@@ -409,16 +409,72 @@ function AccountFlow({ zh }: { zh: boolean }) {
   const nodePad = 36;
   const rawNodes = zh
     ? [
-        { id: "auth", Icon: Fingerprint, label: "认证登录", x: -190, y: -76, left: true },
-        { id: "roles", Icon: Users, label: "角色组织", x: -116, y: 120, left: true },
-        { id: "billing", Icon: CreditCard, label: "订阅计费", x: 126, y: -112, left: false },
-        { id: "credits", Icon: Coins, label: "用量积分", x: 196, y: 66, left: false },
+        {
+          id: "auth",
+          Icon: Fingerprint,
+          label: "认证登录",
+          x: -190,
+          y: -76,
+          left: true,
+        },
+        {
+          id: "roles",
+          Icon: Users,
+          label: "角色组织",
+          x: -116,
+          y: 120,
+          left: true,
+        },
+        {
+          id: "billing",
+          Icon: CreditCard,
+          label: "订阅计费",
+          x: 126,
+          y: -112,
+          left: false,
+        },
+        {
+          id: "credits",
+          Icon: Coins,
+          label: "用量积分",
+          x: 196,
+          y: 66,
+          left: false,
+        },
       ]
     : [
-        { id: "auth", Icon: Fingerprint, label: "Auth", x: -190, y: -76, left: true },
-        { id: "roles", Icon: Users, label: "Roles", x: -116, y: 120, left: true },
-        { id: "billing", Icon: CreditCard, label: "Billing", x: 126, y: -112, left: false },
-        { id: "credits", Icon: Coins, label: "Credits", x: 196, y: 66, left: false },
+        {
+          id: "auth",
+          Icon: Fingerprint,
+          label: "Auth",
+          x: -190,
+          y: -76,
+          left: true,
+        },
+        {
+          id: "roles",
+          Icon: Users,
+          label: "Roles",
+          x: -116,
+          y: 120,
+          left: true,
+        },
+        {
+          id: "billing",
+          Icon: CreditCard,
+          label: "Billing",
+          x: 126,
+          y: -112,
+          left: false,
+        },
+        {
+          id: "credits",
+          Icon: Coins,
+          label: "Credits",
+          x: 196,
+          y: 66,
+          left: false,
+        },
       ];
 
   const nodes = rawNodes.map((n) => {
@@ -483,6 +539,7 @@ function AccountFlow({ zh }: { zh: boolean }) {
       />
       {Array.from({ length: 32 }, (_, i) => (
         <path
+          // biome-ignore lint/suspicious/noArrayIndexKey: static decorative list, never reordered
           key={i}
           className="thread"
           style={{ animationDelay: `-${i * 0.09}s` }}
@@ -494,6 +551,7 @@ function AccountFlow({ zh }: { zh: boolean }) {
       ))}
       {Array.from({ length: 40 }, (_, i) => (
         <circle
+          // biome-ignore lint/suspicious/noArrayIndexKey: static decorative list, never reordered
           key={i}
           className="spark"
           cx={((i * 137) % 530) - 265}
@@ -650,6 +708,7 @@ function RolePreview({ zh }: { zh: boolean }) {
         {zh ? "项目组" : "Project team"}
       </span>
       <svg
+        aria-hidden="true"
         width="162"
         height="28"
         className="absolute top-9"
@@ -712,7 +771,7 @@ function CreditPreview({ zh }: { zh: boolean }) {
           <span
             key={v}
             className="credit-bar flex-1 bg-(--gold-rich)"
-            style={{ height: v + "%", animationDelay: `${i * 0.07}s` }}
+            style={{ height: `${v}%`, animationDelay: `${i * 0.07}s` }}
           />
         ))}
       </span>

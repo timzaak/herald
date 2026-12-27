@@ -64,6 +64,21 @@
   padding: clamp(1.25rem, 2.6vw, 2.25rem);
   overflow-wrap: anywhere;
 }
+/* Declared before the more specific `.capability … .feature-preview` rules —
+   the shorthand `background` here would otherwise reset their
+   `background-color` (Biome noDescendingSpecificity). */
+.feature-preview {
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-height: 168px;
+  font-size: 12px;
+  background: radial-gradient(
+    ellipse at center,
+    oklch(84% 0.19 80.46 / 0.055),
+    transparent 70%
+  );
+}
 .capability:nth-child(3n) .feature-preview {
   order: -1;
 }
@@ -101,18 +116,6 @@
   .capability:nth-child(6) .feature-preview {
     background-color: oklch(17% 0 0);
   }
-}
-.feature-preview {
-  display: grid;
-  place-items: center;
-  position: relative;
-  min-height: 168px;
-  font-size: 12px;
-  background: radial-gradient(
-    ellipse at center,
-    oklch(84% 0.19 80.46 / 0.055),
-    transparent 70%
-  );
 }
 .demo-tile {
   display: flex;
