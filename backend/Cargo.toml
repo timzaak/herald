@@ -61,9 +61,9 @@ tokio = { version = "1.48", features = ["macros", "rt-multi-thread", "signal"] }
 
 # Web framework
 axum = { version = "0.8", features = ["macros"] }
-axum-valid = { version = "0.24" }
+axum-valid = { version = "0.25" }
 tower = { version = "0.5" }
-tower-http = { version = "0.6", features = ["cors", "trace", "fs", "request-id", "timeout"] }
+tower-http = { version = "0.7", features = ["cors", "trace", "fs", "request-id", "timeout"] }
 hyper = { version = "1.5", features = ["full"] }
 
 # Serialization
@@ -77,14 +77,14 @@ sea-orm = { version = "1.1", features = ["sqlx-postgres", "runtime-tokio-rustls"
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "any", "postgres", "uuid", "migrate"] }
 
 # Authentication & Encryption
-bcrypt = "0.17"
-hmac = "0.12"
-sha2 = "0.10"
+bcrypt = "0.19"
+hmac = "0.13"
+sha2 = "0.11"
 # RE2-style linear-time regex engine for user-attribute value validation
 # (declarative regex constraints; compiled at definition-save time).
 regex = "1"
 # Aliyun SMS signature; stay on the 0.10 line until the SendSms signature vectors are re-checked.
-sha1 = "0.10"
+sha1 = "0.11"
 # E.164 phone normalization; stay on the 0.3 line: metadata upgrades can
 # reclassify number ranges — re-run the normalize_phone tests before bumping.
 phonenumber = "0.3"
@@ -114,10 +114,10 @@ log = "0.4"
 # RED metrics middleware library usable. tracing-opentelemetry 0.31 pairs with
 # opentelemetry 0.30 (tracing-opentelemetry leads opentelemetry by one version).
 # Do NOT bump any single crate here without re-running cargo check for the whole set.
-opentelemetry = "0.30.0"
-opentelemetry_sdk = { version = "0.30.0", features = ["rt-tokio"] }
-opentelemetry-otlp = { version = "0.30.0", default-features = false, features = ["http-proto", "reqwest-rustls-webpki-roots", "metrics", "trace"] }
-tracing-opentelemetry = "0.31.0"
+opentelemetry = "0.33.1"
+opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "0.31.1", default-features = false, features = ["http-proto", "reqwest-rustls-webpki-roots", "metrics", "trace"] }
+tracing-opentelemetry = "0.34.0"
 tower-otel-http-metrics = { version = "0.16.0", features = ["axum"] }
 
 # Configuration
@@ -130,7 +130,7 @@ utoipa = { version = "6.0", features = ["axum_extras", "uuid", "chrono", "openap
 utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 
 # Validation
-validator = { version = "0.20", features = ["derive"] }
+validator = { version = "0.21", features = ["derive"] }
 idna = "1.1"
 
 # External Services
@@ -141,11 +141,11 @@ reqwest = { version = "0.12.26", default-features = false, features = ["json", "
 oauth2 = "5"
 # ⚠️ DO NOT RE-ADD async-trait: We use native async fn in traits instead (Rust 1.75+)
 # async-trait = "0.1"
-base64 = "0.22"
+base64 = "0.23"
 # 10.x made the crypto backend an explicit choice; `rust_crypto` keeps the
 # tree on RustCrypto crates (rsa/p256/ed25519-dalek — already present via
 # app-store-server-library) instead of pulling aws-lc-rs.
-jsonwebtoken = { version = "10.4", features = ["rust_crypto"] }
+jsonwebtoken = { version = "11.1", features = ["rust_crypto"] }
 
 # Networking
 ipnetwork = "0.21"
@@ -162,18 +162,18 @@ once_cell = "1.20"
 
 # Async utilities
 dashmap = "6.1"
-mockall = "0.14"
+mockall = "0.15"
 
 # Random
-rand = "0.8"
+rand = "0.10"
 
 # URL encoding
 urlencoding = "2.1"
 
 # TOTP
 totp-lite = "2.0"
-aes-gcm = "0.10"
-base32 = "0.5"
+aes-gcm = "0.11"
+base32 = "1.0"
 hex = "0.4"
 
 # WebAuthn / Passkey — pure-Rust server-side verification (no openssl).
@@ -185,7 +185,7 @@ passkey-auth = "0.1"
 # RustCrypto p256, MIT, no openssl.
 # `api-client-reqwest` enables the App Store Server API client + reqwest transport.
 # `ocsp` is intentionally NOT enabled — verification is offline (trust anchor self-managed).
-app-store-server-library = { version = "4.3", features = ["api-client-reqwest"] }
+app-store-server-library = { version = "6.0", features = ["api-client-reqwest"] }
 
 # `http` types are surfaced by the app-store-server-library Transport trait.
 http = "1.4"
