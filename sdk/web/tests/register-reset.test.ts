@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
-import { CLIENT, makeClient, urls } from './helpers'
+import { CLIENT, makeClient, observedAcceptLanguage, urls } from './helpers'
 
 describe('register / reset (US-JS-002 / US-JS-003)', () => {
   it('register_returns_verification_required', async () => {
@@ -56,19 +56,19 @@ describe('method-level locale → Accept-Language (US-EE-001 / DEC-email-enhance
       HttpResponse.json({ message, ...extra })
     return [
       http.post(urls.register, ({ request }) => {
-        seen['register'] = request.headers.get('accept-language')
+        seen['register'] = observedAcceptLanguage(request)
         return ok('registered', { verificationRequired: true })
       }),
       http.post(urls.verifyEmailTrigger, ({ request }) => {
-        seen['verifyEmail'] = request.headers.get('accept-language')
+        seen['verifyEmail'] = observedAcceptLanguage(request)
         return ok('sent')
       }),
       http.post(urls.resetPasswordRequest, ({ request }) => {
-        seen['resetPassword'] = request.headers.get('accept-language')
+        seen['resetPassword'] = observedAcceptLanguage(request)
         return ok('ok')
       }),
       http.post(urls.emailOtpSend, ({ request }) => {
-        seen['emailOtpSend'] = request.headers.get('accept-language')
+        seen['emailOtpSend'] = observedAcceptLanguage(request)
         return ok('code sent', { expiresInSeconds: 300 })
       }),
     ]
@@ -132,7 +132,7 @@ describe('method-level locale → Accept-Language (US-EE-001 / DEC-email-enhance
 describe('sms-otp send locale → Accept-Language (US-SP-006 / DEC-support-phone-001)', () => {
   function smsSendCapturing(seen: { header: string | null }) {
     return http.post(urls.smsOtpSend, ({ request }) => {
-      seen.header = request.headers.get('accept-language')
+      seen.header = observedAcceptLanguage(request)
       return HttpResponse.json({ message: 'code sent', expiresInSeconds: 300, maskedPhone: '138****8000' })
     })
   }

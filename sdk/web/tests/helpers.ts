@@ -126,3 +126,15 @@ export function disableLocalStorage(): () => void {
   }
 }
 
+/**
+ * msw 3 normalizes intercepted requests like a browser would, adding
+ * `accept-language: *` when the sender set none. A native header-less request
+ * therefore arrives at handlers with the synthetic default, so read the
+ * header through this helper and treat `*` as "SDK sent nothing". A value the
+ * SDK did set (e.g. `zh-CN`) passes through untouched.
+ */
+export function observedAcceptLanguage(request: Request): string | null {
+  const value = request.headers.get('accept-language')
+  return value === '*' ? null : value
+}
+
