@@ -32,10 +32,10 @@
     "test:run": "vitest run"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "msw": "^2.7.1",
-    "tsup": "^8.3.5",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.7"
+    "@types/node": "^26.6.12",
+    "msw": "^3.0.13",
+    "tsup": "^9.0.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }
