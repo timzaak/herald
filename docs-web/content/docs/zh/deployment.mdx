@@ -77,7 +77,7 @@ secret = "替换成你的 JWT 密钥"
 salt = "替换成你的 API Key salt"
 
 [custom_domain]
-# 必填，服务启动时会校验非占位值（backend/api/src/lib.rs:169）
+# 必填，服务启动时会校验非占位值（backend/api/src/config.rs:302-307）
 # 用上面 openssl rand -hex 32 生成的值
 ask_key = "替换成你的自定义域名密钥"
 cname_target = "custom.your-domain.com"
@@ -93,7 +93,7 @@ cname_target = "custom.your-domain.com"
 # 镜像地址。pin 版本可保证部署可复现，比如 ghcr.io/timzaak/herald:0.8.3
 HERALD_IMAGE=ghcr.io/timzaak/herald:latest
 
-# 生产模式下 ADMIN_PASSWORD 必填，否则启动直接 bail（backend/core/src/admin/user.rs:63）
+# 生产模式下 ADMIN_PASSWORD 必填，否则启动直接 bail（backend/core/src/admin/user.rs:63-77）
 ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD=替换成你的管理员密码
 ADMIN_REALM_ID=admin
@@ -103,7 +103,7 @@ ADMIN_REALM_ID=admin
 # 若在生产设置，必须是至少 32 字符的非占位密钥。
 # INTERNAL_API_KEY=
 
-# TOTP 的 HMAC 密钥，至少 32 字节（backend/domain/src/user_totp/service.rs:182）
+# TOTP 的 HMAC 密钥，至少 32 字节（backend/domain/src/user_totp/service.rs:172-177）
 TOTP_SECRET_KEY=替换成你的 TOTP 密钥
 ```
 

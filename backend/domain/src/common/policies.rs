@@ -46,6 +46,7 @@ impl Action {
 
 pub trait RealmPolicy: Send + Sync {
     fn can_create_realm(&self, identity: Identity) -> impl Future<Output = bool> + Send;
+    fn can_delete_realm(&self, identity: Identity) -> impl Future<Output = bool> + Send;
     fn can_update_own_realm_settings(
         &self,
         identity: Identity,
@@ -90,6 +91,9 @@ pub struct AllowAllRealmPolicy;
 
 impl RealmPolicy for AllowAllRealmPolicy {
     fn can_create_realm(&self, _identity: Identity) -> impl Future<Output = bool> + Send {
+        async move { true }
+    }
+    fn can_delete_realm(&self, _identity: Identity) -> impl Future<Output = bool> + Send {
         async move { true }
     }
     fn can_update_own_realm_settings(

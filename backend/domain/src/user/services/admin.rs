@@ -1080,8 +1080,7 @@ where
             return Err(e);
         }
 
-        // Delete user (transactional - profile and account)
-        let deleted = match self.user_repository.delete_user(user_id).await {
+        let deleted = match self.user_repository.delete_user(realm_id, user_id).await {
             Ok(deleted) => deleted,
             Err(e) => {
                 self.record_user_audit(
@@ -2324,7 +2323,7 @@ mod tests {
         ) -> UserAdminResult<Option<AdminUserEntity>> {
             Ok(None)
         }
-        async fn delete_user(&self, _user_id: Uuid) -> UserAdminResult<bool> {
+        async fn delete_user(&self, _realm_id: &str, _user_id: Uuid) -> UserAdminResult<bool> {
             self.delete_calls.fetch_add(1, Ordering::SeqCst);
             Ok(true)
         }

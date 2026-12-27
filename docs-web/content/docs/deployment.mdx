@@ -77,7 +77,7 @@ secret = "replace-with-your-jwt-secret"
 salt = "replace-with-your-api-key-salt"
 
 [custom_domain]
-# Required — a startup guard rejects the placeholder (backend/api/src/lib.rs:169).
+# Required — a startup guard rejects the placeholder (backend/api/src/config.rs:302-307).
 # Use the value from `openssl rand -hex 32` above.
 ask_key = "replace-with-your-custom-domain-key"
 cname_target = "custom.your-domain.com"
@@ -93,7 +93,7 @@ Leave the database and Redis addresses at their defaults (`db:5432`, `redis:6379
 # Image to run. Pin a version for reproducible deploys, e.g. ghcr.io/timzaak/herald:0.8.3
 HERALD_IMAGE=ghcr.io/timzaak/herald:latest
 
-# ADMIN_PASSWORD is required in production or startup bails (backend/core/src/admin/user.rs:63).
+# ADMIN_PASSWORD is required in production or startup bails (backend/core/src/admin/user.rs:63-77).
 ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD=replace-with-your-admin-password
 ADMIN_REALM_ID=admin
@@ -103,7 +103,7 @@ ADMIN_REALM_ID=admin
 # If set in production, it must be a non-placeholder secret of at least 32 chars.
 # INTERNAL_API_KEY=
 
-# TOTP HMAC key, at least 32 bytes (backend/domain/src/user_totp/service.rs:182).
+# TOTP HMAC key, at least 32 bytes (backend/domain/src/user_totp/service.rs:172-177).
 TOTP_SECRET_KEY=replace-with-your-totp-key
 ```
 

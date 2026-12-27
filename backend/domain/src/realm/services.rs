@@ -14,8 +14,8 @@ use crate::common::entities::app_errors::CoreError;
 use crate::common::policies::{RealmPolicy, ensure_policy};
 use crate::rbac_init::RealmInitializationService;
 use crate::realm::{
-    CreateRealmRequest, ListRealmsFilters, PaginatedRealmsResponse, Realm, RealmRepository,
-    RealmService, RealmSummary, UpdateRealmRequest,
+    ADMIN_REALM_ID, CreateRealmRequest, ListRealmsFilters, PaginatedRealmsResponse, Realm,
+    RealmRepository, RealmService, RealmSummary, UpdateRealmRequest,
 };
 use crate::realm_config::{ConfigType, RealmConfigRepository, UpsertRealmConfigRequest};
 use crate::user::ports::{UserRepository, UserService};
@@ -712,6 +712,65 @@ where
         self.realm_repository
             .update_realm(&id, name, request.description)
             .await
+    }
+
+    async fn delete_realm(
+        &self,
+        identity: Identity,
+        ctx: AuditContext,
+        id: String,
+    ) -> Result<(), CoreError> {
+        ensure_policy(
+            self.policy.can_delete_realm(identity.clone()).await,
+            "Insufficient permissions to delete realm",
+        )?;
+
+        // The admin realm hosts the platform operators and the seeded
+        // admin-web-console client — deleting it destroys the operator's own
+        // access (realm.manage holders are admin-realm users by design).
+        if id == ADMIN_REALM_ID {
+            return Err(CoreError::BadRequest(
+                "The admin realm cannot be deleted".to_string(),
+            ));
+        }
+
+        // Fetch first for the audit trail (name) and a clean 404 before the
+        // destructive transaction.
+        let realm = self.realm_repository.get_realm_by_id(&id).await?;
+
+        self.realm_repository.delete_realm(&id).await?;
+
+        // Record under the actor's realm so the event survives the realm's own
+        // audit wipe (mirrors create_realm scoping). Best-effort — the delete
+        // already committed and must not report failure.
+        if let Err(e) = self
+            .audit_event_repository
+            .create(NewAuditEvent {
+                realm_id: identity.realm_id().to_string(),
+                category: AuditCategory::RealmManagement,
+                action: AuditAction::RealmDelete,
+                actor_id: ctx.actor_id.clone(),
+                actor_type: ctx.actor_type,
+                actor_name: ctx.actor_name.clone(),
+                target_type: AuditTargetType::Realm,
+                target_id: realm.id.clone(),
+                target_name: Some(realm.name.clone()),
+                result: AuditResult::Success,
+                details: Some(serde_json::json!({
+                    "status": "deleted",
+                    "realm_id": realm.id,
+                    "realm_name": realm.name,
+                })),
+                ip_address: ctx.ip_address.clone(),
+                user_agent: ctx.user_agent.clone(),
+                trace_id: ctx.trace_id.clone(),
+            })
+            .await
+        {
+            tracing::warn!(error = %e, "Failed to record realm-delete audit event");
+        }
+
+        Ok(())
     }
 
     async fn get_public_realm_info(&self, id: String) -> Result<RealmSummary, CoreError> {

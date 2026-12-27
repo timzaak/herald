@@ -61,6 +61,39 @@ pub fn sign_jsapi_params(
     Ok(STANDARD.encode(sig))
 }
 
+/// Extracts the SPKI public-key PEM from an X.509 `BEGIN CERTIFICATE` PEM.
+///
+/// `/v3/certificates` delivers certs but `verify_callback_signature` parses
+/// bare public keys — without this extraction every auto-downloaded platform
+/// cert rejects all legitimate callbacks. The manual `platform_public_key`
+/// override already arrives as a bare key and is unaffected.
+pub fn extract_spki_public_key_pem(cert_pem: &str) -> Result<String, WechatPayError> {
+    use rsa::pkcs8::EncodePublicKey;
+    use x509_cert::certificate::Certificate;
+    use x509_cert::der::{DecodePem, Encode};
+
+    let cert = Certificate::from_pem(cert_pem.as_bytes()).map_err(|e| {
+        WechatPayError::ConfigInvalid(format!("invalid platform certificate PEM: {e}"))
+    })?;
+    let spki_der = cert
+        .tbs_certificate
+        .subject_public_key_info
+        .to_der()
+        .map_err(|e| {
+            WechatPayError::ConfigInvalid(format!("invalid platform certificate SPKI: {e}"))
+        })?;
+    let public_key = RsaPublicKey::from_public_key_der(&spki_der).map_err(|e| {
+        WechatPayError::ConfigInvalid(format!(
+            "platform certificate does not carry an RSA public key: {e}"
+        ))
+    })?;
+    public_key
+        .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
+        .map_err(|e| {
+            WechatPayError::ConfigInvalid(format!("failed to encode platform public key: {e}"))
+        })
+}
+
 /// Verification message is `{timestamp}\n{nonce}\n{body}\n` (raw request body);
 /// `signature_b64` is from the `Wechatpay-Signature` header.
 pub fn verify_callback_signature(
@@ -187,6 +220,56 @@ mod tests {
         let tampered = "POST\n/v3/pay/transactions/native\nts\nnn\nbody-b\n";
         let err = verify_callback_signature(&pub_pem, tampered, sig).unwrap_err();
         assert!(matches!(err, WechatPayError::SignatureInvalid));
+    }
+
+    // P1-1 regression: /v3/certificates delivers X.509 certificates; the SPKI
+    // public key extracted from one must verify a real callback signature —
+    // before the fix, a downloaded cert PEM could never parse and every
+    // callback without a manual override was rejected (fail-closed on legit traffic).
+    #[test]
+    fn spki_extracted_from_x509_cert_verifies_callback_signature() {
+        let cert_pem = include_str!("../tests/test_platform_cert.pem");
+        let spki_pem = extract_spki_public_key_pem(cert_pem).expect("SPKI extraction succeeds");
+
+        let message = "POST\n/v3/pay/notifications\n1700000000\nnonce-abc\n{\"resource\":{}}\n";
+        let signature = sign_message(
+            &test_key(),
+            "POST",
+            "/v3/pay/notifications",
+            "1700000000",
+            "nonce-abc",
+            "{\"resource\":{}}",
+        )
+        .unwrap();
+        verify_callback_signature(&spki_pem, message, &signature)
+            .expect("a signature made by the cert's key must verify against the extracted SPKI");
+    }
+
+    // The extracted SPKI is not a free pass: a signature from a different key
+    // (forged callback) must still be rejected.
+    #[test]
+    fn spki_extracted_from_x509_cert_rejects_forged_signature() {
+        let cert_pem = include_str!("../tests/test_platform_cert.pem");
+        let spki_pem = extract_spki_public_key_pem(cert_pem).expect("SPKI extraction succeeds");
+
+        let message = "POST\n/v3/pay/notifications\nts\nnn\nforged-body\n";
+        let err = verify_callback_signature(&spki_pem, message, "AAAA").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                WechatPayError::SignatureInvalid | WechatPayError::ConfigInvalid(_)
+            ),
+            "forged signature must not verify, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn spki_extraction_rejects_non_certificate_pem() {
+        let result = extract_spki_public_key_pem(public_key_pem().as_str());
+        assert!(
+            result.is_err(),
+            "a bare SPKI PEM is not a certificate — extraction must fail closed"
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::application::http::state::AppState;
 use axum::Router;
 
 pub fn realm_router() -> Router<AppState> {
-    Router::new()
+    let router = Router::new()
         .route(
             "/",
             axum::routing::get(crud::list_realms).post(crud::create_realm),
@@ -80,5 +80,13 @@ pub fn realm_router() -> Router<AppState> {
             "/{realmId}/config/custom-domain",
             axum::routing::get(custom_domain_config::handle_get_custom_domain_config)
                 .put(custom_domain_config::handle_update_custom_domain_config),
-        )
+        );
+
+    // Realm deletion is dormant: NOT exposed in prod. To ship it, move this
+    // route into the chain above and restore the OpenAPI entry in
+    // server/mod.rs; cfg(test) keeps the wipe tests running meanwhile.
+    #[cfg(test)]
+    let router = router.route("/{realmId}", axum::routing::delete(crud::delete_realm));
+
+    router
 }

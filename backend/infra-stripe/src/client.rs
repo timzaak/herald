@@ -606,10 +606,9 @@ impl StripeClient {
         let age_seconds = now.saturating_sub(timestamp_i64);
 
         if age_seconds > 900 {
-            return Err(CoreError::BadRequest(format!(
-                "Webhook timestamp is too old: {} seconds",
-                age_seconds
-            )));
+            // 401 (WebhookTimestampExpired), matching the utoipa contract and
+            // the Creem handler's InvalidWebhookSignature mapping.
+            return Err(CoreError::WebhookTimestampExpired);
         }
 
         if age_seconds < -900 {
@@ -630,9 +629,10 @@ impl StripeClient {
         if constant_time_eq(computed_signature.as_bytes(), expected_signature.as_bytes()) {
             Ok(())
         } else {
-            Err(CoreError::BadRequest(
-                "Invalid webhook signature".to_string(),
-            ))
+            // 401 (InvalidWebhookSignature), matching the utoipa contract and
+            // the Creem handler's mapping; a forged signature is an auth
+            // failure, not a malformed request.
+            Err(CoreError::InvalidWebhookSignature)
         }
     }
 }
@@ -683,7 +683,9 @@ mod tests {
         let signature_header = format!("t={},v1=invalid_signature", timestamp);
 
         let result = StripeClient::verify_webhook_signature(payload, &signature_header, secret);
-        assert!(result.is_err());
+        // A forged signature is an auth failure (401 via InvalidWebhookSignature),
+        // not a malformed request — matches the handler's utoipa contract.
+        assert!(matches!(result, Err(CoreError::InvalidWebhookSignature)));
     }
 
     #[test]
@@ -695,7 +697,8 @@ mod tests {
         let signature_header = format!("t={},v1=some_signature", old_timestamp);
 
         let result = StripeClient::verify_webhook_signature(payload, &signature_header, secret);
-        assert!(result.is_err());
+        // Replayed/expired signatures map to 401 (WebhookTimestampExpired), like Creem.
+        assert!(matches!(result, Err(CoreError::WebhookTimestampExpired)));
     }
 
     #[tokio::test]

@@ -64,6 +64,12 @@ impl RealmPolicy for PermissionBasedRealmPolicy {
         }
     }
 
+    fn can_delete_realm(&self, identity: Identity) -> impl Future<Output = bool> + Send {
+        // Same gate as create: realm.manage exists only in the admin realm and
+        // is the create/delete permission.
+        self.can_create_realm(identity)
+    }
+
     fn can_update_own_realm_settings(
         &self,
         identity: Identity,

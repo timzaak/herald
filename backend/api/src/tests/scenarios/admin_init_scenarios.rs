@@ -197,4 +197,93 @@ mod tests {
             "Should not create new admin users when users already exist"
         );
     }
+
+    /// WHY: if `is_production` classification drifts or the bail is removed,
+    /// an empty production DB silently gets an admin account with password
+    /// "password". The gate only fires on an empty account table, hence the wipe.
+    async fn clear_accounts_for_init_gate(ctx: &AdminInitTestContext) {
+        sqlx::query("DELETE FROM account")
+            .execute(&ctx.app_state.pool)
+            .await
+            .expect("Failed to clear account table");
+    }
+
+    /// Single home for the env writes so setup/restore pairs stay in sync.
+    /// SAFETY (edition-2024): nextest per-test process isolation only —
+    /// plain multithreaded `cargo test` races concurrent env readers.
+    fn set_admin_password_env(value: Option<&str>) {
+        unsafe {
+            match value {
+                Some(v) => std::env::set_var("ADMIN_PASSWORD", v),
+                None => std::env::remove_var("ADMIN_PASSWORD"),
+            }
+        }
+    }
+
+    #[test_context(AdminInitTestContext)]
+    #[tokio::test]
+    async fn test_scenario_init_admin_user_production_requires_admin_password(
+        ctx: &mut AdminInitTestContext,
+    ) {
+        clear_accounts_for_init_gate(ctx).await;
+
+        let prior = std::env::var("ADMIN_PASSWORD").ok();
+        set_admin_password_env(None);
+        let result = init_admin_user(&ctx.app_state.pool, "production").await;
+        // Restore before asserts so the process env is stable even on panic.
+        set_admin_password_env(prior.as_deref());
+
+        let err = result.expect_err("production init MUST bail when ADMIN_PASSWORD is unset");
+        assert!(
+            err.to_string().contains("ADMIN_PASSWORD"),
+            "the bail must name the missing variable, got: {err}"
+        );
+    }
+
+    #[test_context(AdminInitTestContext)]
+    #[tokio::test]
+    async fn test_scenario_init_admin_user_production_rejects_empty_admin_password(
+        ctx: &mut AdminInitTestContext,
+    ) {
+        clear_accounts_for_init_gate(ctx).await;
+
+        // An explicitly-set-but-empty value would seed a usable empty password,
+        // so it counts as unset and must bail like the unset case.
+        let prior = std::env::var("ADMIN_PASSWORD").ok();
+        set_admin_password_env(Some("   "));
+        let result = init_admin_user(&ctx.app_state.pool, "production").await;
+        set_admin_password_env(prior.as_deref());
+
+        assert!(
+            result.is_err(),
+            "production init MUST bail on an explicitly empty ADMIN_PASSWORD"
+        );
+    }
+
+    #[test_context(AdminInitTestContext)]
+    #[tokio::test]
+    async fn test_scenario_init_admin_user_default_password_allowed_only_outside_production(
+        ctx: &mut AdminInitTestContext,
+    ) {
+        clear_accounts_for_init_gate(ctx).await;
+
+        let prior = std::env::var("ADMIN_PASSWORD").ok();
+        set_admin_password_env(None);
+        // Control: the identical unset state outside production seeds the
+        // documented default password and succeeds — the gate is
+        // production-scoped, not global.
+        let result = init_admin_user(&ctx.app_state.pool, "test").await;
+        set_admin_password_env(prior.as_deref());
+
+        result.expect("non-production init MUST succeed without ADMIN_PASSWORD (default password)");
+        let count: i64 = sqlx::query("SELECT count(*) as count FROM account")
+            .fetch_one(&ctx.app_state.pool)
+            .await
+            .unwrap()
+            .get("count");
+        assert_eq!(
+            count, 1,
+            "the default-password path must seed exactly the one admin account"
+        );
+    }
 }

@@ -285,7 +285,7 @@ impl AdminUserRepository for PostgresAdminUserRepository {
         ))
     }
 
-    async fn delete_user(&self, user_id: Uuid) -> UserAdminResult<bool> {
+    async fn delete_user(&self, realm_id: &str, user_id: Uuid) -> UserAdminResult<bool> {
         let mut tx = self.pool.begin().await.map_err(|e| {
             tracing::error!("Failed to begin transaction: {}", e);
             UserAdminError::DatabaseError(format!("Failed to begin transaction: {}", e))
@@ -309,14 +309,27 @@ impl AdminUserRepository for PostgresAdminUserRepository {
                 UserAdminError::DatabaseError(format!("Failed to delete profile: {}", e))
             })?;
 
-        let result = sqlx::query("DELETE FROM account WHERE id = $1")
+        // Realm-scoped: the account DELETE gates the txn — a realm mismatch
+        // yields 0 rows and the uncommitted txn is dropped, discarding the
+        // user_roles/profile deletes above (no cross-realm erase).
+        let result = sqlx::query("DELETE FROM account WHERE id = $1 AND realm_id = $2")
             .bind(user_id)
+            .bind(realm_id)
             .execute(&mut *tx)
             .await
             .map_err(|e| {
                 tracing::error!("Failed to delete account: {}", e);
                 UserAdminError::DatabaseError(format!("Failed to delete account: {}", e))
             })?;
+
+        if result.rows_affected() == 0 {
+            tracing::info!(
+                "User delete skipped (not in realm or already gone): user_id={}, realm_id={}",
+                user_id,
+                realm_id
+            );
+            return Ok(false);
+        }
 
         // Attribute values are deleted AFTER the account row (no FK/cascade;
         // hidden values of deleted definitions included, DEC-user-attributes-009):

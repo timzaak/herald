@@ -2532,6 +2532,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wiremock",
+ "x509-cert",
 ]
 
 [[package]]

@@ -71,6 +71,8 @@ pub mod payment_attempt_status_guard_scenarios;
 
 pub mod webhook_grant_idempotency_scenarios;
 
+pub mod webhook_signature_rejection_scenarios;
+
 // US-IF-010, US-IF-008
 pub mod credit_note_manual_scenarios;
 

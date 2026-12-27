@@ -427,7 +427,8 @@ mod tests {
         }
     }
 
-    // Fake /v3/certificates body: one encrypted placeholder cert entry per serial.
+    // Fake /v3/certificates body: one encrypted X.509 cert entry per serial
+    // (a real certificate — download-time SPKI extraction must parse it).
     fn cert_body(key: &[u8], serials: &[&str]) -> String {
         use aes_gcm::aead::{Aead, KeyInit, Payload};
         use base64::Engine;
@@ -439,7 +440,7 @@ mod tests {
                 .encrypt(
                     aes_gcm::Nonce::from_slice(b"nonce1234567"),
                     Payload {
-                        msg: b"-----BEGIN CERTIFICATE-----x-----END CERTIFICATE-----",
+                        msg: include_str!("../tests/test_platform_cert.pem").as_bytes(),
                         aad: b"cert",
                     },
                 )
@@ -508,7 +509,7 @@ mod tests {
         );
 
         let pem = client.get_platform_public_key(&realm, "S1").await.unwrap();
-        assert!(pem.contains("BEGIN CERTIFICATE"));
+        assert!(pem.contains("BEGIN PUBLIC KEY"));
     }
 
     // Regression (review 20260919 finding 6): cert rotation landing inside the
@@ -545,7 +546,7 @@ mod tests {
 
         // Warm the cache with the pre-rotation set.
         let pem = client.get_platform_public_key(&realm, "S1").await.unwrap();
-        assert!(pem.contains("BEGIN CERTIFICATE"));
+        assert!(pem.contains("BEGIN PUBLIC KEY"));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
 
         drop(mock_pre_rotation);
@@ -577,7 +578,7 @@ mod tests {
             .get_platform_public_key(&realm, "S2-rotated")
             .await
             .expect("rotated serial must resolve after the throttle window");
-        assert!(pem.contains("BEGIN CERTIFICATE"));
+        assert!(pem.contains("BEGIN PUBLIC KEY"));
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
