@@ -39,6 +39,9 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // rustls cannot auto-select in this graph — install before any TLS use (OTLP/LDAP/IAP).
+    herald_infra::crypto_provider::install_ring_crypto_provider();
+
     let args = Args::parse();
 
     if let Some(output_path) = args.export_openapi {

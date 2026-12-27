@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 herald-api = { path = "../api" }
 herald-core = { path = "../core" }
+herald-infra = { path = "../infra" }
 herald-worker = { path = "../worker" }
 tokio = { workspace = true }
 anyhow = { workspace = true }

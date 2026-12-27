@@ -2503,6 +2503,7 @@ dependencies = [
  "clap",
  "herald-api",
  "herald-core",
+ "herald-infra",
  "herald-worker",
  "tokio",
  "tracing",

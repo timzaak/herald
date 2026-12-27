@@ -43,6 +43,8 @@ async fn authenticate(
     username: &str,
     password: &str,
 ) -> Result<herald_domain::ldap::LdapAuthenticatedUser, LdapAuthError> {
+    // rustls cannot auto-select in the unified test graph (ring + aws-lc-rs both enabled).
+    herald_infra::crypto_provider::install_ring_crypto_provider();
     Ldap3Authenticator::default()
         .authenticate(config, username, password)
         .await

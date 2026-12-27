@@ -290,6 +290,7 @@ mod tests {
 
     #[test]
     fn extra_ca_fixture_pem_loads() {
+        crate::crypto_provider::install_ring_crypto_provider();
         let pem = include_str!("../tests/ldap-directory-assets/certs/ca.crt");
         assert!(
             extra_ca_client_config(&settings_with_ca(Some(pem)))
