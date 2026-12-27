@@ -3,7 +3,7 @@
 // Checks every markdown link ]](/docs...) : does the target .mdx exist,
 // and does the #anchor match a heading slug in that file?
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { dirname, join } from "node:path";
 import GithubSlugger from "github-slugger";
 
 const CONTENT = "content/docs";
@@ -24,7 +24,10 @@ const GENERATED = new Set(["docs/openapi"]);
 const headingsByFile = new Map(); // "docs/zh/configuration" -> Set of slugs
 for (const f of files) {
   // key matches link path minus leading slash: content/docs/zh/x.mdx -> docs/zh/x
-  const key = f.replace(/\\/g, "/").replace(/^content\//, "").replace(/\.mdx$/, "");
+  const key = f
+    .replace(/\\/g, "/")
+    .replace(/^content\//, "")
+    .replace(/\.mdx$/, "");
   const slugger = new GithubSlugger();
   const slugs = new Set();
   let inFence = false;
