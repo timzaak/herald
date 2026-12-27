@@ -507,7 +507,7 @@ test('US-PU-010 空态: 无配额且无余额的用户显示空态提示', async
   // && spendableFromQuota === 0 && spendableFromPool === 0). To verify that
   // empty state we drain the registration grants first.
   const emptyUserApi = await createBearerApiContext(loginPage.getAccessToken())
-  let drainedTotal = 0
+  let drainedTotal: number
   try {
     // endpoints so the drain is robust to grant-amount changes in the seed.
     const backendUrl =

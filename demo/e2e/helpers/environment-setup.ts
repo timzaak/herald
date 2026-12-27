@@ -199,7 +199,7 @@ export async function verifyRealmProperties(
       return !!window.localStorage.getItem('cas.auth.token')
     })
   } catch {
-    isLoggedIn = false
+    // evaluate can throw mid-navigation; keep the initial not-logged-in state
   }
 
   if (!isLoggedIn && !currentUrl.includes('/manage')) {

@@ -905,7 +905,7 @@ async function listInvoices(
   const pageSize = 100
   const base = { pageSize: String(pageSize), ...filters }
   const merged: InvoiceRow[] = []
-  let total = 0
+  let total: number
   for (let page = 1; ; page += 1) {
     const qs = new URLSearchParams({ ...base, page: String(page) }).toString()
     const resp = await request.get(`${BASE_URL}/api/bill/invoices?${qs}`)
