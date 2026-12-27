@@ -28,7 +28,11 @@ describe('api-client locale-resolution failure degrades to legacy request', () =
     let seenAuthorization: string | null = 'unset'
     server.use(
       http.get('*/api/user/profile', ({ request }) => {
-        seenAcceptLanguage = request.headers.get('accept-language')
+        // msw 3 normalizes requests browser-style, adding the synthetic
+        // default `accept-language: *` when the sender set none; map it back
+        // to null so "header-free request" stays observable.
+        const acceptLanguage = request.headers.get('accept-language')
+        seenAcceptLanguage = acceptLanguage === '*' ? null : acceptLanguage
         seenAuthorization = request.headers.get('authorization')
         return HttpResponse.json({
           id: 'u-1',

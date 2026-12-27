@@ -8,6 +8,9 @@ export function RootRouteError({ error, reset }: ErrorComponentProps) {
   const router = useRouter()
   const [showDetail, setShowDetail] = useState(false)
   const needsRealm = error instanceof RealmRequiredError
+  // ErrorComponentProps.error is `unknown` in current @tanstack/react-router;
+  // thrown values may be plain objects carrying `message`, not just Error.
+  const detailMessage = (error as { message?: unknown } | undefined)?.message
 
   const retry = () => {
     // Invalidate re-runs the failed loader; reset clears the catch boundary.
@@ -42,7 +45,7 @@ export function RootRouteError({ error, reset }: ErrorComponentProps) {
             回首页
           </Button>
         </div>
-        {import.meta.env.DEV && error?.message ? (
+        {import.meta.env.DEV && detailMessage != null ? (
           <div className="mt-6 text-left">
             <button
               type="button"
@@ -53,7 +56,7 @@ export function RootRouteError({ error, reset }: ErrorComponentProps) {
             </button>
             {showDetail ? (
               <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                <code>{error.message}</code>
+                <code>{String(detailMessage)}</code>
               </pre>
             ) : null}
           </div>
