@@ -212,3 +212,50 @@ async fn test_scenario_audit_users_view_insufficient(ctx: &mut TestContext) {
         "User with only users.view should get 403 Forbidden for audit list"
     );
 }
+
+// US-AU-001, PRD §4.2 — a denied operation must leave a FAILED audit event:
+// without it, repeated probing of the permission boundary is invisible to
+// auditors (the 403 alone proves access control, not observability).
+
+#[test_context(TestContext)]
+#[tokio::test]
+async fn test_scenario_permission_denial_writes_failed_audit_row(ctx: &mut TestContext) {
+    let app = ctx.create_unified_test_router();
+
+    let (user_token, user_id) =
+        create_admin_session_with_user(ctx, "denied-audit-row@test.com", 1800).await;
+    grant_single_permission(ctx, &user_id, "users", "view").await;
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/dashboard/stats".to_string())
+        .header(header::AUTHORIZATION, format!("Bearer {}", user_token))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT action, result, target_id FROM audit_events
+         WHERE realm_id = $1 AND actor_id = $2 AND action = 'rbac.permission_denied'",
+    )
+    .bind(&ctx._realm_id)
+    .bind(&user_id)
+    .fetch_optional(&ctx._app_state.pool)
+    .await
+    .expect("Failed to query audit_events for permission_denied row");
+
+    let (action, result, target_id) = row.expect(
+        "a 403 denial MUST record a best-effort audit row (record_permission_denied_audit)",
+    );
+    assert_eq!(action, "rbac.permission_denied");
+    assert_eq!(
+        result, "failure",
+        "a denied operation is a failed audit event"
+    );
+    assert_eq!(
+        target_id, "dashboard.view",
+        "the audit row must identify the denied permission"
+    );
+}

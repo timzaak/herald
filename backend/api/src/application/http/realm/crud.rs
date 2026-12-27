@@ -6,6 +6,7 @@ use axum::{
 use herald_api_base::application::http::auth::util::{ClientIp, user_agent_from_headers};
 use herald_core::domain::audit::AuditContext;
 use herald_core::domain::authentication::Identity;
+use herald_core::domain::authorization::permission_service::PermissionService;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
@@ -371,4 +372,75 @@ pub async fn update_realm(
         })?;
 
     Ok(ApiResult::ok(RealmResponse::from(realm)))
+}
+
+/// Delete realm
+///
+/// Deletes the realm and ALL data scoped to it (accounts, clients, RBAC,
+/// billing, points, attributes, webhooks). Irreversible. Requires
+/// `realm.manage` in the admin realm; the admin realm itself cannot be deleted.
+#[utoipa::path(
+    delete,
+    path = "/api/realms/{realmId}",
+    tag = "realms",
+    params(
+        ("realmId" = String, Path, description = "Realm ID"),
+    ),
+    responses(
+        (status = 204, description = "Realm and all realm-scoped data deleted"),
+        (status = 400, description = "Bad request (e.g. the admin realm cannot be deleted)", body = crate::application::http::server::api_entities::ErrorResponse),
+        (status = 401, description = "Unauthorized", body = crate::application::http::server::api_entities::ErrorResponse),
+        (status = 403, description = "Forbidden - requires realm.manage in the admin realm", body = crate::application::http::server::api_entities::ErrorResponse),
+        (status = 404, description = "Realm not found", body = crate::application::http::server::api_entities::ErrorResponse),
+        (status = 500, description = "Internal server error", body = crate::application::http::server::api_entities::ErrorResponse),
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn delete_realm(
+    Path(realm_id): Path<String>,
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+) -> Result<ApiResult<()>, ApiError> {
+    let realm_service = state.service.realm_service();
+
+    tracing::info!(
+        realm_id = %realm_id,
+        actor_realm = %identity.realm_id(),
+        "Deleting realm"
+    );
+
+    let ctx = AuditContext::admin(&identity, ip, user_agent_from_headers(&headers));
+    realm_service
+        .delete_realm(identity, ctx, realm_id.clone())
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to delete realm {realm_id}: {e}");
+            match e {
+                herald_core::domain::common::entities::app_errors::CoreError::Forbidden(msg) => {
+                    ApiError::forbidden(msg)
+                }
+                herald_core::domain::common::entities::app_errors::CoreError::NotFound => {
+                    ApiError::not_found("Realm not found")
+                }
+                herald_core::domain::common::entities::app_errors::CoreError::BadRequest(msg) => {
+                    ApiError::bad_request(msg)
+                }
+                _ => ApiError::internal("Internal server error"),
+            }
+        })?;
+
+    // Best-effort: stale permission-cache entries carry 60-600s TTLs and
+    // rate-limit/OTP/org keys are TTL-bounded too, so a failed invalidation
+    // self-heals; browser-token families die with their user rows.
+    if let Err(e) = state
+        .permission_checker
+        .invalidate_realm_cache(&realm_id)
+        .await
+    {
+        tracing::warn!(realm_id = %realm_id, error = %e, "Failed to invalidate realm permission cache after delete");
+    }
+
+    Ok(ApiResult::no_content())
 }

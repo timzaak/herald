@@ -1,4 +1,6 @@
 use herald_domain::authorization::principal_types;
+use herald_domain::client::ADMIN_WEB_CONSOLE_CLIENT_ID;
+use herald_domain::realm::ADMIN_REALM_ID;
 use herald_domain::security_constants::DEFAULT_BCRYPT_COST;
 use sqlx::{PgPool, Row};
 use std::env;
@@ -9,23 +11,35 @@ use uuid::Uuid;
 pub const BUILTIN_ROLE_REALM_ADMIN: &str = "realm-admin";
 pub const BUILTIN_ROLE_USER: &str = "user";
 
+/// Resolves the admin realm id and admin-web-console client id used to seed
+/// platform RBAC and the admin user. `ADMIN_REALM_ID` overrides the realm; it
+/// must reference a realm whose `client_app` contains the seeded
+/// `admin-web-console` client — otherwise startup aborts fail-closed.
 pub async fn get_admin_root_id(pg: &PgPool) -> anyhow::Result<(String, String)> {
     let realm_id: String = match env::var("ADMIN_REALM_ID") {
         Ok(admin_realm) => admin_realm,
         Err(_) => {
-            let realm_id_opt: Option<String> = sqlx::query("select id from realm limit 1")
+            // Deterministic: migration 0001 seeds this realm id — an
+            // unordered LIMIT 1 returns an arbitrary realm once user realms
+            // exist.
+            sqlx::query("select id from realm where id = $1")
+                .bind(ADMIN_REALM_ID)
                 .fetch_one(pg)
                 .await
-                .map(|x| x.get("id"))?;
-            realm_id_opt.unwrap_or_else(|| "admin".to_string())
+                .map(|x| x.get::<String, _>("id"))?
         }
     };
 
     // roles.client_id stores the client identifier string (e.g. 'admin-web-console'), not the UUID.
-    let client_id: String = sqlx::query("select client_id from client_app limit 1")
-        .fetch_one(pg)
-        .await
-        .map(|x| x.get("client_id"))?;
+    // Scoped to the admin realm: an unordered cross-realm LIMIT 1 could return
+    // any realm's client app.
+    let client_id: String =
+        sqlx::query("select client_id from client_app where realm_id = $1 and client_id = $2")
+            .bind(&realm_id)
+            .bind(ADMIN_WEB_CONSOLE_CLIENT_ID)
+            .fetch_one(pg)
+            .await
+            .map(|x| x.get::<String, _>("client_id"))?;
     Ok((realm_id, client_id))
 }
 

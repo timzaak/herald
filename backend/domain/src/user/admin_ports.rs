@@ -83,7 +83,14 @@ pub trait AdminUserRepository: Send + Sync {
         email: &str,
     ) -> impl Future<Output = UserAdminResult<Option<AdminUserEntity>>> + Send;
 
-    fn delete_user(&self, user_id: Uuid) -> impl Future<Output = UserAdminResult<bool>> + Send;
+    /// Realm-scoped delete: the SQL constrains `account.realm_id` so a stale
+    /// or missing realm boundary check cannot erase another realm's user
+    /// (check-then-act between the service lookup and this write is TOCTOU-prone).
+    fn delete_user(
+        &self,
+        realm_id: &str,
+        user_id: Uuid,
+    ) -> impl Future<Output = UserAdminResult<bool>> + Send;
 
     fn update_user_password(
         &self,

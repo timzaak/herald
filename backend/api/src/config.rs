@@ -559,4 +559,56 @@ cname_target = "custom.localhost"
             );
         }
     }
+
+    /// WHY: a regression in `reject_weak_optional_env` silently weakens the
+    /// production startup guard for INTERNAL_API_KEY / ADMIN_PASSWORD /
+    /// TOTP_SECRET_KEY, so each contract branch is pinned directly.
+    #[test]
+    fn reject_weak_optional_env_branches() {
+        let name = "T6_TEST_WEAK_SECRET_A";
+
+        // SAFETY (edition-2024): test-only var name, unique to this test; nextest
+        // runs each test in its own process so no cross-test interference.
+        // Unset passes regardless of unset_ok (an absent var is the consumer's
+        // fail-closed responsibility).
+        unsafe {
+            std::env::remove_var(name);
+        }
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", true).is_ok());
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", false).is_ok());
+
+        // Explicitly empty: allowed only when the consumer tolerates empty.
+        unsafe {
+            std::env::set_var(name, "   ");
+        }
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", true).is_ok());
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", false).is_err());
+
+        // Armed placeholder values are rejected even at sufficient length
+        // ("change-me…" prefixes and the exact words password/admin/secret
+        // would otherwise sneak past the length bar).
+        unsafe {
+            std::env::set_var(name, "change-me-please-long-enough");
+        }
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", true).is_err());
+        unsafe {
+            std::env::set_var(name, "password");
+        }
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "password", false).is_err());
+
+        // Armed but shorter than min_len is rejected.
+        unsafe {
+            std::env::set_var(name, "short");
+        }
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", true).is_err());
+
+        unsafe {
+            std::env::set_var(name, "a-value-of-sufficient-length");
+        }
+        assert!(ApiConfig::reject_weak_optional_env(name, 8, "secret", true).is_ok());
+
+        unsafe {
+            std::env::remove_var(name);
+        }
+    }
 }

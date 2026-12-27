@@ -10,6 +10,17 @@ on:
       - 'docs/**'
       - 'LICENSE'
       - '.github/workflows/**'
+  # PR validation (feature branches, Dependabot bumps). Unlike push, workflow
+  # files are NOT ignored here: an action-bump PR is then exercised by this
+  # workflow itself running with the bumped action versions.
+  pull_request:
+    branches:
+      - 'main'
+      - 'develop-*'
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'LICENSE'
   # Manual dispatch (gh workflow run): paths-filter has no diff to compare on
   # dispatch, so every job's `if` below ORs in the event name to run all four.
   workflow_dispatch:
