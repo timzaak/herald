@@ -5,6 +5,10 @@ description: "Run Herald on a single host with docker compose — three containe
 
 Run Herald on a single host with docker compose — three containers for the backend, database, and cache. A single-instance deployment can drop the Redis container entirely and use the in-process cache instead; see [Running without Redis](#running-without-redis-single-instance).
 
+To try Herald without deploying anything, use the hosted demo at [auth.fornetcode.com](https://auth.fornetcode.com) (see [Getting Started](/docs/getting-started)).
+
+> **Applicable version:** **v0.8.3** (December 2026). The commands and image tags below were verified against this release; on an older release, re-check the `HERALD_IMAGE` tag and config keys against your version. For how the security-relevant paths are implemented, see [Security](/docs/security).
+
 ## Architecture
 
 ```
@@ -86,7 +90,7 @@ Leave the database and Redis addresses at their defaults (`db:5432`, `redis:6379
 `.env` injects env vars into the herald container. In production `ADMIN_PASSWORD` and `TOTP_SECRET_KEY` are required (placeholders are rejected at startup); `INTERNAL_API_KEY` should stay unset unless you explicitly need `/api/internal/*`:
 
 ```bash
-# Image to run. Pin a version for reproducible deploys, e.g. ghcr.io/timzaak/herald:0.6.8
+# Image to run. Pin a version for reproducible deploys, e.g. ghcr.io/timzaak/herald:0.8.3
 HERALD_IMAGE=ghcr.io/timzaak/herald:latest
 
 # ADMIN_PASSWORD is required in production or startup bails (backend/core/src/admin/user.rs:63).
@@ -146,7 +150,7 @@ curl http://localhost:3000/health
 A JSON response like this means the backend, database, and cache are all wired up:
 
 ```json
-{"status":"healthy","database":true,"redis":true,"version":"0.6.8","uptime":45,"timestamp":"..."}
+{"status":"healthy","database":true,"redis":true,"version":"0.8.3","uptime":45,"timestamp":"..."}
 ```
 
 The `redis` field reports cache health. Under the default Redis backend it is a live PING; under the memory backend (below) the cache is in-process and the field is always `true`.
@@ -228,6 +232,17 @@ real_ip_header = "CF-Connecting-IP"
 
 Without this, two things silently break: rate limiting and audit logs see Cloudflare edge IPs, so all visitors share a handful of addresses and per-IP limits throttle everyone together; and tenant custom domains never advance past "pending verification", because `cname_verified`/`tls_ready` only flip on an HTTPS request that arrives through a trusted proxy. Both settings are documented in [Configuration → server](/docs/configuration#server).
 
+## Hardening a public demo
+
+If you open self-service realm signup to the internet, note that every protection below is fail-closed — it only protects when explicitly switched on:
+
+- **Signup toggle** — *Settings → Platform → Allow Public Self-Service Signup* in the admin realm. Ships off; a missing or off toggle refuses signups.
+- **Turnstile** — configured per Client App in the console (enable it on `admin-web-console` and set the secret key). The well-known Cloudflare test secret is rejected in production environments, so the captcha cannot silently no-op.
+- **IP quota** — self-service realm creation is capped at 2 realms per IP per 24 h (code constant `SIGNUP_IP_RATE_LIMIT` in `backend/domain/src/security_constants.rs`).
+- **Login rate limits** — 30/min per IP and 5/min per identifier on password login (code constants in the same file).
+- **Internal endpoints** — leave `INTERNAL_API_KEY` unset so `/api/internal/*` stays fail-closed (see [Runtime env](#runtime-env-env)).
+- **Network** — the compose file binds herald to `127.0.0.1:3000` by default; keep TLS termination in front of it (Caddy or Cloudflare).
+
 ## Upgrade
 
 An upgrade swaps only the image; PostgreSQL and Redis are untouched. Expect a few seconds of downtime.
@@ -258,11 +273,45 @@ cat backup.sql | docker compose exec -T db psql -U herald herald
 
 Redis holds cache and sessions; losing it is not serious — the app rebuilds the cache. Under the memory backend the same state lives in the herald process and is rebuilt the same way on restart. The `pgdata` volume survives `docker compose down`, but `docker compose down -v` deletes the volume too — do not add `-v`.
 
+## Monitoring
+
+### Health checks
+
+The image ships a built-in Docker healthcheck (`docker/Dockerfile`): every 30 seconds it requests `/health` inside the container, and `docker compose ps` shows herald as `healthy` only while the check passes. `/health` reports more than liveness — the `database` and `redis` fields tell you whether the backing services are reachable (see [Verify](#verify)).
+
+### Logs
+
+Follow the logs with:
+
+```bash
+docker compose logs -f herald
+```
+
+Log verbosity comes from config `[server].log_level` (default `info`); setting `RUST_LOG` in `.env` overrides it — e.g. `RUST_LOG=info`, or a per-crate directive like `RUST_LOG=herald_app=debug`. Restart the herald container after changing either.
+
+### Scheduled backups
+
+Do not rely on remembering to back up before upgrades — schedule the `pg_dump` from [Backup and restore](#backup-and-restore) with cron on the host. `-T` is required because cron runs without a TTY, `%` must be escaped in crontab, and the target directory must exist:
+
+```
+0 3 * * * cd /opt/herald && docker compose exec -T db pg_dump -U herald herald > /opt/herald/backups/herald_$(date +\%Y\%m\%d).sql
+```
+
+Keep a few days of files and test a restore occasionally.
+
+### External uptime probing
+
+The in-container healthcheck cannot catch DNS, TLS, or reverse-proxy failures — probe from outside. Point an external uptime service (UptimeRobot, Healthchecks.io, or similar) at `https://your-domain.com/health` and treat a non-200 response or `"database":false` as downtime. A dead-man's-switch service (Healthchecks.io) can also receive a ping from the cron job above, so a silently stopped backup alerts you instead of failing quietly: create a check, then end the cron line with a ping that reports success or `/fail`:
+
+```
+... pg_dump ... && curl -fsS --max-time 10 https://hc-ping.com/<uuid> || curl -fsS --max-time 10 https://hc-ping.com/<uuid>/fail
+```
+
 ## CI/CD
 
 The project builds images automatically with GitHub Actions, defined in `.github/workflows/cd.yml`.
 
-Pushing a `v`-prefixed tag triggers it (e.g. `git tag v0.6.8 && git push origin v0.6.8`). The pipeline does four things: builds on amd64 and arm64, merges a multi-arch manifest, pushes `ghcr.io/timzaak/herald:<tag>` and `ghcr.io/timzaak/herald:latest`, and creates a GitHub Release.
+Pushing a `v`-prefixed tag triggers it (e.g. `git tag v0.8.3 && git push origin v0.8.3`). The pipeline does four things: builds on amd64 and arm64, merges a multi-arch manifest, pushes `ghcr.io/timzaak/herald:<tag>` and `ghcr.io/timzaak/herald:latest`, and creates a GitHub Release.
 
 The Dockerfile is a five-stage build (`cargo-chef` to cache Rust deps → backend release → frontend build with OpenAPI generation → alpine runtime). The final image runs as a non-root user with a built-in `/health` check every 30 seconds. To build locally:
 

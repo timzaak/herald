@@ -1,0 +1,76 @@
+# Weekly version updates, grouped per project to keep PR count low. Security
+# fixes for GitHub-native advisories arrive independently of these entries;
+# keeping dependencies close to current is what keeps those updates small.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      cargo-backend:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: cargo
+    directory: /sdk/rust
+    schedule:
+      interval: weekly
+    groups:
+      cargo-sdk-rust:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      npm-frontend:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /sdk/web
+    schedule:
+      interval: weekly
+    groups:
+      npm-sdk-web:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /sdk/node
+    schedule:
+      interval: weekly
+    groups:
+      npm-sdk-node:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /demo
+    schedule:
+      interval: weekly
+    groups:
+      npm-demo:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /docs-web
+    schedule:
+      interval: weekly
+    groups:
+      npm-docs-web:
+        applies-to: version-updates
+        patterns: ['*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns: ['*']

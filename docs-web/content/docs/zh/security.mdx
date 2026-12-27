@@ -1,0 +1,86 @@
+---
+title: 安全
+description: "Herald 的安全自查清单：认证流程、令牌存储、租户隔离、权限校验、支付回调验签与密钥管理如何实现，每项附代码与测试证据链接。"
+---
+
+## 适用版本
+
+**v0.8.3**（2026 年 12 月）。以下每条结论都在该版本的代码与测试上核实过，逐项给出实现位置与测试名；若你部署的是更早版本，请对照你的检出代码重新核对。
+
+报告安全漏洞请见仓库根目录的 [SECURITY.md](https://github.com/timzaak/herald/blob/main/SECURITY.md)（GitHub 私密漏洞报告或邮件，含响应时限承诺）。本页描述安全相关路径的实现方式——目的是让你能逐项审计，而不是要求你信任宣传。
+
+## 认证流程
+
+**密码**使用 bcrypt cost 12 哈希（`DEFAULT_BCRYPT_COST`，`backend/domain/src/security_constants.rs:101`；调用点 `backend/domain/src/user/services/basic.rs:68-70`）。登录双重限流：每 IP 30 次/分、每标识符（邮箱、手机号、用户名分别计数，防止攻击者在标识间转移暴力破解）5 次/分——`backend/api-auth/src/login.rs:182-188` 与 `:247-258`；常量及其 OWASP/业界锚点见 `backend/domain/src/security_constants.rs:50-55`。未知标识符会烧一次 dummy bcrypt 校验（`DUMMY_BCRYPT_HASH`，`backend/domain/src/security_constants.rs:105`），使响应时序无法泄露账号是否存在。
+
+**一次性验证码（邮箱与短信 OTP）**以 SHA-256 摘要落库、300 秒 TTL，用 GET-and-DELETE 原子认领（同一验证码永远不能被读两次），每次验证失败递增独立计数——失败 5 次即销毁验证码。邮箱 OTP：`backend/api-auth/src/email_otp.rs:445-570`（认领在 `:489-507`）。短信 OTP 同模式（`backend/api-base/src/application/http/auth/util.rs:864-930`），并将验证码绑定 realm、Client App 与用途，全发送路径共享按 (realm, 手机号) 的统一发送预算（`backend/api-auth/src/sms_otp.rs:313-319`）。测试：`email_otp_send_verify_scenarios.rs`（40 个用例，如 `test_scenario_email_otp_verify_wrong_code_increments_attempts_then_invalidates`）、`sms_otp_send_verify_scenarios.rs`、`support_phone_security_scenarios.rs`。
+
+**TOTP 双因素**密钥以 AES-256-GCM 加密落库，加密密钥为 `TOTP_SECRET_KEY`（生产启动强制 ≥32 字节非占位符——`backend/api/src/config.rs:326`；运行时加解密每次调用重查密钥长度，`backend/domain/src/user_totp/service.rs:161-177`）。重放防护是登录与 reauth 共享的原子 check-and-set 守卫（`backend/api-auth/src/totp_replay.rs:34-52`，120 秒窗口），连续失败 5 次锁定 15 分钟（`backend/api-auth/src/verify_totp.rs:251-268`）。备份码 bcrypt 哈希且一次性烧码。测试：`user_totp_scenarios.rs`——尤其是 `test_scenario_totp_concurrent_same_code_single_acceptance`（同一验证码并发提交只被接受一次）。
+
+**Passkeys** 断言校验完全委托 WebAuthn 库（RP ID、origin、challenge、签名与签名计数器），challenge 原子一次性消费；请求 Origin 必须与配置的 RP origin 或 Client App `allowed_origins` 白名单匹配，伪造 Origin 无法降级第二因素要求（`backend/domain/src/user_passkey/service.rs:335-401`、`backend/api-auth/src/passkey_rp.rs:59-111`）。测试：`user_passkey_scenarios.rs`——如 `test_password_login_crafted_origin_cannot_drop_passkey_second_factor`。
+
+**第三方登录与设备流**：OAuth `state` 是服务端存储的一次性令牌，GET-and-DELETE 原子消费加 300 秒过期，并与 realm、provider、redirect 三重匹配（`backend/api-oauth/src/helper.rs:436-466`）。设备流 user code 由 OS RNG 生成，per-user 猜测限流（5 分钟 20 次）与轮询退避（`slow_down`）。测试：`oauth_pkce_scenarios.rs`（code 重放、verifier 不匹配、state 不匹配、redirect 绕过全部被拒）、`device_code_scenarios.rs`、`unified_oauth_scenarios.rs`。
+
+**人机验证**：Cloudflare Turnstile 按 Client App 启用即强制，fail-closed（缺 secret → 500、缺 token → 400），官方测试密钥在生产被拒绝（`backend/api-base/src/application/http/auth/util.rs:229-297`，测试密钥守卫在 `:263-274`）。测试：`client_app_turnstile_scenarios.rs`。
+
+## 令牌存储与轮换
+
+**访问与刷新令牌是不透明随机令牌（32 字节、OS RNG），不是 JWT。** 它们只以 SHA-256 摘要形式存在于 Redis 中并带 TTL——不存在攻击者可伪造或解码的自包含令牌（`backend/infra/src/authentication/mod.rs:287-318`）。JWT 只出现在外部方需要的场合：OIDC id_token（RS256，10 分钟 TTL）、外部 MCP 资源访问令牌（RS256，15 分钟 TTL，audience 绑定资源 URI 且不入库——吊销靠密钥 generation 计数器结构性实现；`backend/api-oauth/src/external_token.rs:3-6,29-66`）。
+
+**刷新轮换带重用检测。** 每次刷新在单个原子 Redis Function 内消费当前刷新令牌并写入后继；已持有后继的令牌被重放时，整个令牌家族（全部 access 与 refresh 令牌）立即撤销（`backend/infra/src/authentication/mod.rs:66-95`——`REUSE` 分支）。访问令牌存活 15 分钟；刷新令牌有轮换无法延长的硬绝对过期（1–90 天，按 Client App 配置）。测试：`browser_token_reuse_revokes_the_successor_family`、`browser_token_concurrent_refresh_allows_only_one_rotation`、`browser_token_absolute_ttl_rejects_refresh`（`backend/infra/src/authentication/mod.rs:3514-3573`）；场景级 `mcp_concurrent_refresh_has_exactly_one_winner`。
+
+**吊销**：登出吊销当前令牌家族；改密码吊销其它会话；管理员禁用、删除或重置用户密码吊销该用户全部家族（吊销失败则整个管理操作失败——fail-closed，`backend/domain/src/user/services/admin.rs:875-901`）；禁用 Client App 吊销其家族。作为纵深防御，认证中间件每请求复查用户禁用状态（`backend/api-base/src/application/http/auth/identity_middleware.rs:135-142`）。测试：`user_sessions_scenarios.rs`（`test_update_user_to_forbidden_revokes_all_sessions`、`test_revoke_all_sessions_all_tokens_fail`）。
+
+**入站 JWT 校验**（Google / Apple id_token）显式钉定 RS256、强制 audience 与 issuer、`exp` 必填——算法混淆类攻击被钉定关闭（`backend/infra/src/oauth/providers/google.rs:223-232`）。
+
+## 租户隔离
+
+**realm 来自令牌，不来自 URL。** 管理台路由不接受 `{realmId}` 路径参数；认证中间件将 Bearer token 解析到用户记录，用户存储的 realm 与令牌 realm 不符即拒绝（`backend/api-base/src/application/http/auth/identity_middleware.rs:135-137`）。带路径 realm 的端点会与令牌 realm 比对，不匹配返回 403。按设计不存在超管跨 realm 权限（`backend/domain/src/authentication/identity.rs:167-170`——"Own-realm only — no super-admin cross-realm access"）；特殊 `admin` realm 可以列出与创建 realm，但不能读写其它 realm 的数据。
+
+**仓储查询逐条带 realm 过滤**（不存在会被遗忘的全局 scope 对象）：仓储函数显式接收 `realm_id` 参数并过滤——如 `backend/infra/src/user/repositories.rs:141-145`。少量按主键查询的 helper 跳过 realm 过滤，由调用方在使用前比对 realm 兜底（领域层在写入/删除前拒绝跨 realm 目标）。
+
+**测试在内容级断言隔离**：`realm_isolation_scenarios.rs`（admin 不能触达其它 realm）、`dashboard_stats_scenarios.rs:403`（`test_scenario_dashboard_stats_realm_isolation_no_leakage`——双 realm 造数并断言互不可见）、`audit_scenarios.rs:455,514`（跨 realm 审计详情 → 404），以及 sessions、webhooks、roles、client apps、device 端点的跨 realm 403/404 断言。测试框架为每个测试使用独立数据库 schema（`backend/test-support/src/schema_test_context.rs:52-67`），测试之间也彼此隔离。
+
+## 权限校验
+
+**管理台访问双重门禁。** 第一层，路由中间件只放行发给管理台 Client 的第一方令牌（`require_admin_console_token`，`backend/api-base/src/application/http/auth/identity_middleware.rs:156-166`；凭据校验 `backend/api-base/src/application/http/common/auth_utils.rs:284-294`）。第二层，每个 handler 校验细粒度 RBAC 权限——如 webhook 列表需要 `webhooks.view`（`backend/api-admin/src/webhooks.rs:264-266`）。我们逐个核对了各管理台 router（users、roles、permissions、API keys、client apps、webhooks、audit、dashboard、MCP resources、realm config、points、legal），未发现漏挂权限的敏感端点。权限由按 realm 种子的 RBAC 策略支撑（`backend/domain/src/rbac_init/services.rs:109-146`），`manage` 蕴含 `view`，通配符策略被拒绝。
+
+**API key** 是 256 位随机令牌，仅展示一次，落库为以部署 salt 为钥的 SHA-256 哈希（≥16 字符、非占位符、且不等于源码公开的默认值——启动时强制，`backend/api/src/config.rs:329-337`）；校验是哈希索引查找加实时复查（key 及其绑定 Client App 仍启用）（`backend/domain/src/client_api_keys/services.rs:18-30`、`backend/api-base/src/application/http/common/api_key_utils.rs:97-176`）。API key 端点每次调用额外强制 realm 归属——API key 也不能跨 realm（`backend/api-ext/src/authz.rs:18-76`）。
+
+**用户自有资源一律从令牌解析 user**，不信任请求参数——如积分钱包（`backend/api-points/src/wallets.rs:389-395`）与发票归属（`backend/api-billing/src/invoice_handlers.rs:107-137`，非本人 → 403）。跨用户读取需要 `points.view` 类权限。测试：`test_scenario_user_cannot_view_other_user_balance`、`api_keys_permission_scenarios.rs`、`permission_security_scenarios.rs`、`delegated_admin_escalation_scenarios.rs`（自我提权被阻断）。
+
+**每次 403 拒绝都写入 Failure 审计事件**（审计 PRD §4.2，`backend/api-base/src/application/http/common/auth_utils.rs:167-202`），管理写操作同样落审计。
+
+## 支付回调验签
+
+**所有入站支付 webhook 在解析任何内容之前先对原始请求字节验签**，未认证字节永远到不了 JSON 解析器。
+
+- **Stripe**：`t=…,v1=…` HMAC-SHA256 对 `"{timestamp}.{原始body}"`，±15 分钟重放窗口，常量时间比较，失败 → 400（`backend/api-billing/src/stripe_webhook_handlers.rs:3476-3524`——验签在 `:3515-3519`，解析在 `:3521`；验签函数 `backend/infra-stripe/src/client.rs:569-637`）。
+- **Creem**：`hmac` crate 常量时间 `verify_slice` 对原始 body 做 hex HMAC-SHA256，失败 → 401（`backend/api-billing/src/webhooks.rs:22-41`，handler `backend/api-billing/src/webhook_handlers.rs:2231-2278`）。
+- **微信支付 v3**：RSA-SHA256 平台证书验签对 `{timestamp}\n{nonce}\n{原始body}\n`，同样 ±15 分钟窗口，先验签后解密；金额不符与跨 realm 均被拒；失败 → 422 FAIL 且零状态变更（`backend/api-billing/src/wechat_webhook_handlers.rs:79-168`、`backend/infra-wechatpay/src/signing.rs:66-81`）。
+- **Apple App Store**：JWS 以捆绑的 Apple Root CA-G3 作为唯一信任锚校验，并匹配 bundle ID 与环境（`backend/infra-iap/src/apple/verifier.rs:15-39`）；内嵌交易 JWS 单独再验；退款/吊销处理先于权益发放。Google Play 无 webhook 面——收据经 Google 官方 API 服务端到服务端校验，并做归属（`obfuscatedExternalAccountId`）与商品 ID 匹配。
+- **幂等**：每个事件按唯一 `(realm, provider, external_event_id)` 行去重，履约层再加 Redis 幂等键；状态标记丢失绝不判为"新事件"（一个恰好此形的 fail-open 缺陷在早期审计中被发现并修复，`backend/domain/src/points/idempotency_service.rs:104-116`）。补偿任务只重放 `processed` 为假的事件，补漏不会重复履约。
+
+**已知限制**：微信支付验签依赖手工配置 `platform_public_key`；平台证书自动下载路径目前无法解析 X.509 证书 PEM 并 fail-closed（未手工配置前所有回调被 422 拒绝）。启用微信支付前请先看部署指南。
+
+**测试**：`wechat_webhook_scenarios.rs`（`test_wechat_callback_invalid_signature_rejected`——无签名 → 422 且不落事件；`test_wechat_callback_amount_mismatch_rejected`；`test_wechat_callback_duplicate_event_no_double_grant`）、`apple_webhook_scenarios.rs`（`test_iap_apple_webhook_tampered_leaf_cert_rejected`，无效签名 → 200 但零副作用）、`iap_receipt_scenarios.rs`（错误信任锚 → 422）、`webhook_grant_idempotency_scenarios.rs`（Stripe/Creem 重复事件不重复发放）、`webhook_compensation_scenarios.rs`（已处理事件跳过）。
+
+## 密钥管理
+
+**启动门禁**（生产环境；`backend/api/src/config.rs:296-338`）：JWT secret ≥32 字符非占位符（任何环境都不得为空，`backend/api/src/lib.rs:427-439`）；custom-domain `ask_key` ≥32 字符；`ADMIN_PASSWORD` 必填且 ≥12 字符——bootstrap 在生产拒绝以默认密码种子管理员（`backend/core/src/admin/user.rs:55-71`）；`TOTP_SECRET_KEY` ≥32 字符；API key salt ≥16 字符且不等于源码公开的默认值；`INTERNAL_API_KEY` 若启用 ≥32 字符——未设置时内部路由根本不挂载且中间件 fail-closed 返回 401（`backend/api-base/src/application/http/internal_auth.rs:114-146`，条件挂载 `backend/api/src/application/http/server/mod.rs:45-54`）。无法解析的 trusted-proxy CIDR 会让启动中止而不是静默降级（`backend/api-base/src/application/http/real_ip.rs:23-38`）。`app_env` 可识别但拼写错误的值会被拒绝，生产门禁不会因拼写失误被绕过（`backend/api/src/config.rs:247-258`）。
+
+**静态加密**：上游凭据（Stripe/Creem key、Apple p8、Google 服务账号、微信私钥、SMTP/LDAP/短信密钥）以 JWT secret 派生 KEK 做 AES-256-GCM 密封（`backend/infra/src/secret_sealing.rs`）；OIDC 签名私钥同样密封（`backend/infra/src/oidc_signing_key.rs`）。
+
+**脱敏纪律**：短信上游错误对凭据做 `[REDACTED]` 并从错误 URL 中剥离凭据（`backend/core/src/third/sms.rs:210-224`）；出站 webhook secret 只回显末 4 位 hint（`backend/domain/src/webhook_outbound.rs:282-284`）；realm_config 凭据行不允许明文存储或回显（`backend/api/src/application/http/realm_config/mod.rs:185-203`）；内部 API key 与 ask-key 比较使用逐字节无短路的常量时间比较（`backend/api-base/src/application/http/internal_auth.rs:18-29`）。测试：`twilio_and_aliyun_upstream_error_redacts_secrets`、`generate_secret_shape_and_hint_never_leak_the_key`。
+
+## 已知限制
+
+直说——没有局限清单的自查是宣传，不是证据：
+
+- **微信支付证书自动下载 fail-closed 失效**（上文已述）：需手工配置 `platform_public_key` 用于验签。
+- **微信小程序令牌**是发给小程序客户端的短时效 HS256 JWT；Herald 服务端从不校验它（没有任何端点接受它），但签发后无法在过期前吊销（默认 7 天）。
+- **自助改密/重置后的会话吊销是 best-effort**：若操作中令牌存储不可达，旧会话可能短暂存活（受刷新令牌绝对 TTL 上限约束）；管理员发起的禁用则把吊销失败当作硬错误。
+- **限流与部分启动门禁只在生产环境生效**（`app_env=production`）；非生产部署为开发体验有意跳过。打包 Docker 镜像默认即生产配置。
+- **memory 缓存后端**（可选的无 Redis 单实例部署）在容量压力下会提前逐出未过期条目——包括限流计数器与 OTP 尝试计数——且不跨进程共享状态；Redis 是默认项，也是多实例生产的文档要求。
+- **审计写入是 best-effort**，管理操作审计行目前不带 IP/UA 元数据（登录审计带）。
+- 本自查由维护者完成，而非外部审计师。上方代码与测试链接让你能逐项亲自验证——这正是本页的目的。

@@ -6,6 +6,8 @@
 [![CD Pipeline](https://github.com/timzaak/herald/actions/workflows/cd.yml/badge.svg)](https://github.com/timzaak/herald/actions/workflows/cd.yml)
 [![Release](https://img.shields.io/github/v/release/timzaak/herald)](https://github.com/timzaak/herald/releases/latest)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-8A2BE2)](https://deepwiki.com/timzaak/herald)
+[![Dependency Audit](https://github.com/timzaak/herald/actions/workflows/dependency-audit.yml/badge.svg)](https://github.com/timzaak/herald/actions/workflows/dependency-audit.yml)
+[![License](https://img.shields.io/github/license/timzaak/herald)](LICENSE)
 
 **给用 AI 编程工具做产品的你：一套更安全、对 AI 友好的账户体系，计费、积分和管理后台一应俱全、彼此打通。**
 

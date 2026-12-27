@@ -1,0 +1,78 @@
+name: Deployment story
+description: "Tell us how you run Herald in production — named or anonymous, any scale counts."
+title: "[Deployment] <your product name, or 'anonymous'>"
+labels: ["deployment-story"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing how you run Herald! Nothing on this form is published
+        automatically — we confirm the content with you first, and anonymous,
+        aggregate-level disclosure (scale bands instead of names and links) is
+        explicitly welcome. See the [case studies page](https://www.fornetcode.com/en/docs/case-studies)
+        for how cases are presented.
+  - type: input
+    id: product
+    attributes:
+      label: Product name & link
+      description: "Or write 'anonymous' and use the disclosure field below."
+    validations:
+      required: true
+  - type: dropdown
+    id: disclosure
+    attributes:
+      label: How may we publish this?
+      description: "Anonymous means aggregate scale only — no product name, no link."
+      options:
+        - "Named (product name + link)"
+        - "Anonymous (aggregate scale only)"
+        - "Decide later"
+    validations:
+      required: true
+  - type: input
+    id: scale
+    attributes:
+      label: Scale magnitude
+      description: "Users / realms / requests per day — whatever is honest and comfortable."
+      placeholder: "e.g. ~500 users, 1 realm, self-hosted on one VPS"
+    validations:
+      required: true
+  - type: textarea
+    id: features
+    attributes:
+      label: Herald features you run
+      description: "Auth flows, billing, points, MCP, custom domains, LDAP, ..."
+      placeholder: "e.g. password + TOTP login, Stripe billing, API keys"
+    validations:
+      required: true
+  - type: textarea
+    id: pitfalls
+    attributes:
+      label: Pitfalls
+      description: "What bit you during deployment — the most valuable section for the next reader."
+    validations:
+      required: false
+  - type: textarea
+    id: why
+    attributes:
+      label: Why Herald
+      description: "And what you compared it against."
+    validations:
+      required: false
+  - type: dropdown
+    id: consent
+    attributes:
+      label: May we publish this on the docs site (possibly edited)?
+      options:
+        - "Yes, after review with me"
+        - "Yes, freely"
+        - "No — internal feedback only"
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Contact (optional)
+      description: "Email or GitHub handle for follow-up questions."
+    validations:
+      required: false

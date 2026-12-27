@@ -1,11 +1,5 @@
 export type ProviderType =
-  | 'google'
-  | 'github'
-  | 'facebook'
-  | 'apple'
-  | 'discord'
-  | 'wechat'
-  | 'wechat_miniprogram'
+  'google' | 'github' | 'facebook' | 'apple' | 'discord' | 'wechat' | 'wechat_miniprogram'
 
 export const PROVIDER_TYPES: readonly ProviderType[] = [
   'google',

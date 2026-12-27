@@ -6,6 +6,8 @@
 [![CD Pipeline](https://github.com/timzaak/herald/actions/workflows/cd.yml/badge.svg)](https://github.com/timzaak/herald/actions/workflows/cd.yml)
 [![Release](https://img.shields.io/github/v/release/timzaak/herald)](https://github.com/timzaak/herald/releases/latest)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-8A2BE2)](https://deepwiki.com/timzaak/herald)
+[![Dependency Audit](https://github.com/timzaak/herald/actions/workflows/dependency-audit.yml/badge.svg)](https://github.com/timzaak/herald/actions/workflows/dependency-audit.yml)
+[![License](https://img.shields.io/github/license/timzaak/herald)](LICENSE)
 
 **A safer, AI-ready account system for products built with AI coding tools — with billing, credits, and an admin console wired in.**
 

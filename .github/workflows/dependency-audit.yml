@@ -1,0 +1,103 @@
+name: Dependency Audit
+
+on:
+  push:
+    branches:
+      - 'main'
+      - 'develop-*'
+    paths:
+      # Audits read lockfiles and manifests; trigger on any change to them.
+      - 'backend/Cargo.lock'
+      - 'backend/**/Cargo.toml'
+      - 'sdk/rust/Cargo.lock'
+      - 'sdk/rust/**/Cargo.toml'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'sdk/web/package.json'
+      - 'sdk/web/package-lock.json'
+      - 'sdk/node/package.json'
+      - 'sdk/node/package-lock.json'
+      - 'demo/package.json'
+      - 'demo/package-lock.json'
+      - 'docs-web/package.json'
+      - 'docs-web/package-lock.json'
+  schedule:
+    # Weekly Monday 03:00 UTC: catches advisory-DB updates without repo churn.
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: Cargo audit (${{ matrix.workspace }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: ['backend', 'sdk/rust']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit ${{ matrix.workspace }} lockfile
+        working-directory: ${{ matrix.workspace }}
+        # Exemptions — each entry carries its reason and expiry; re-evaluate at
+        # expiry or when the blocking dependency moves:
+        # - RUSTSEC-2023-0071 rsa 0.9.10 — Marvin private-key timing side
+        #   channel; Herald only verifies Apple's public JWS signatures, no
+        #   private-key operations on this crate. Fixed in rsa 0.10, which
+        #   requires an app-store-server-library major bump. Expiry: 2027-06-30.
+        # - RUSTSEC-2026-0387 crypto-bigint 0.5.5 — constant-time op timing
+        #   variability; same Apple-IAP chain, fixed in crypto-bigint 0.7
+        #   (major). Expiry: 2027-06-30.
+        # - RUSTSEC-2026-0620 curve25519-dalek 4.1.3 — AVX-512 backend scalar
+        #   mult bug; reached via jsonwebtoken's ed25519 (dormant: Herald
+        #   verifies RS256 only); fixed in curve25519-dalek 5.1.0 (major).
+        #   Expiry: 2027-06-30.
+        # The three above are all pulled by app-store-server-library 4.3; the
+        # fix lands with its crypto-stack migration, not a lockfile bump.
+        # - RUSTSEC-2026-0235 rkyv 0.7.46 — not in the linux-gnu target graph
+        #   (other-platform/dev resolution only), not linked into the shipped
+        #   image. Expiry: 2027-03-31.
+        # - RUSTSEC-2026-0459 libsqlite3-sys 0.30.1 — not in the linux-gnu
+        #   target graph; the shipped service uses Postgres and Redis only.
+        #   Expiry: 2027-03-31.
+        run: cargo audit \
+          --ignore RUSTSEC-2023-0071 \
+          --ignore RUSTSEC-2026-0387 \
+          --ignore RUSTSEC-2026-0620 \
+          --ignore RUSTSEC-2026-0235 \
+          --ignore RUSTSEC-2026-0459
+
+  npm-audit:
+    name: npm audit (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ['frontend', 'sdk/web', 'sdk/node', 'demo', 'docs-web']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      # npm audit reads package-lock.json and queries the registry — no
+      # install needed. Gate: production deps at high/critical severity;
+      # dev-only and lower severities log without failing the build.
+      - name: Audit ${{ matrix.project }} dependencies
+        working-directory: ${{ matrix.project }}
+        run: npm audit --omit=dev --audit-level=high

@@ -5,6 +5,10 @@ description: "用 docker compose 在一台服务器上跑起 Herald，三个容�
 
 用 docker compose 在一台服务器上跑起 Herald，三个容器搞定后端、数据库和缓存。单实例部署可以把 Redis 容器整个去掉，改用进程内缓存，见[无 Redis 部署（单实例）](#无-redis-部署单实例)。
 
+部署前想先试用？打开在线演示 [auth.fornetcode.com](https://auth.fornetcode.com)，无需部署（见[快速上手](/docs/zh/getting-started)）。
+
+> **适用版本：** **v0.8.3**（2026 年 12 月）。下文命令与镜像 tag 都在该版本上验证过；部署更早版本时，请对照你的版本核对 `HERALD_IMAGE` tag 与配置项。安全相关路径的实现方式见[安全](/docs/zh/security)。
+
 ## 架构
 
 ```
@@ -86,7 +90,7 @@ cname_target = "custom.your-domain.com"
 `.env` 给 herald 容器注入环境变量。生产模式下 `ADMIN_PASSWORD` 和 `TOTP_SECRET_KEY` 必填（占位值会被启动校验拒绝）；`INTERNAL_API_KEY` 保持未设置，除非你确实要用 `/api/internal/*`：
 
 ```bash
-# 镜像地址。pin 版本可保证部署可复现，比如 ghcr.io/timzaak/herald:0.6.8
+# 镜像地址。pin 版本可保证部署可复现，比如 ghcr.io/timzaak/herald:0.8.3
 HERALD_IMAGE=ghcr.io/timzaak/herald:latest
 
 # 生产模式下 ADMIN_PASSWORD 必填，否则启动直接 bail（backend/core/src/admin/user.rs:63）
@@ -144,7 +148,7 @@ curl http://localhost:3000/health
 返回类似下面的 JSON 就说明后端、数据库、缓存都通了：
 
 ```json
-{"status":"healthy","database":true,"redis":true,"version":"0.6.8","uptime":45,"timestamp":"..."}
+{"status":"healthy","database":true,"redis":true,"version":"0.8.3","uptime":45,"timestamp":"..."}
 ```
 
 `redis` 字段反映缓存健康状态。默认的 Redis 后端下它是真实的 PING 结果；memory 后端（见下文）下缓存在进程内，该字段恒为 `true`。
@@ -225,6 +229,17 @@ real_ip_header = "CF-Connecting-IP"
 
 不配的话有两件事会无声地坏掉：限流和审计日志看到的都是 Cloudflare 边缘 IP，全体访客共享几个地址，按 IP 限流等于把所有人捆在一起限；租户自定义域名的 CNAME/TLS 状态永远不会生效——`cname_verified`/`tls_ready` 只在经可信代理送达的 HTTPS 请求下才推进。这两个设置详见[配置 → server](/docs/zh/configuration#server)。
 
+## 公开 Demo 加固
+
+把自助开通入口对公网开放时，注意下面的防护全部默认关闭（fail-closed）——显式开启才生效：
+
+- **开通开关**——admin realm 的 *Settings → 平台 → 允许公开自助开通*。出厂关闭；开关缺失或关闭时拒绝开通。
+- **Turnstile**——按 Client App 配置（在控制台给 `admin-web-console` 开启并填 secret key）。Cloudflare 官方测试 secret 在生产环境会被拒绝，人机校验不会无声跳过。
+- **IP 配额**——自助开通 realm 每 IP 24 小时最多 2 个（代码常量 `SIGNUP_IP_RATE_LIMIT`，`backend/domain/src/security_constants.rs`）。
+- **登录限流**——密码登录每 IP 30 次/分、每标识符 5 次/分（同一文件里的代码常量）。
+- **内部端点**——`INTERNAL_API_KEY` 保持未设置，`/api/internal/*` 保持 fail-closed（见[运行时环境 .env](#运行时环境-env)）。
+- **网络**——compose 默认把 herald 绑在 `127.0.0.1:3000`；前面保持 TLS 终止（Caddy 或 Cloudflare）。
+
 ## 升级
 
 升级只换镜像，PostgreSQL 和 Redis 不动。中间有几秒服务中断。
@@ -255,11 +270,45 @@ cat backup.sql | docker compose exec -T db psql -U herald herald
 
 Redis 是缓存和会话，丢了不严重，App 会自动重建。memory 后端下这些状态在 herald 进程里，重启后同样自动重建。Volume `pgdata` 删容器不会丢数据，但 `docker compose down -v` 会把 volume 一起删，注意别加 `-v`。
 
+## 监控
+
+### 健康检查
+
+镜像内置 Docker healthcheck（`docker/Dockerfile`）：每 30 秒在容器内请求一次 `/health`，检查不通过时 `docker compose ps` 里的 herald 就不会显示 `healthy`。`/health` 报告的不只是存活——`database` 和 `redis` 字段说明后端服务是否可达（见[验证](#验证)）。
+
+### 日志
+
+看日志：
+
+```bash
+docker compose logs -f herald
+```
+
+日志级别来自 config 的 `[server].log_level`（默认 `info`）；在 `.env` 里设置 `RUST_LOG` 会覆盖它——比如 `RUST_LOG=info`，或按 crate 的指令 `RUST_LOG=herald_app=debug`。改完任一项都要重启 herald 容器。
+
+### 定时备份
+
+别指望每次升级前都记得手动备份——用宿主机 cron 把[备份与恢复](#备份与恢复)里的 `pg_dump` 排成定时任务。`-T` 必须加（cron 环境没有 TTY），crontab 里 `%` 要转义，目标目录要先建好：
+
+```
+0 3 * * * cd /opt/herald && docker compose exec -T db pg_dump -U herald herald > /opt/herald/backups/herald_$(date +\%Y\%m\%d).sql
+```
+
+保留最近几天的备份文件，偶尔演练一次恢复。
+
+### 外部存活探测
+
+容器内 healthcheck 探不到 DNS、TLS、反向代理的问题——要从外部探。把外部 uptime 服务（UptimeRobot、Healthchecks.io 等）指到 `https://你的域名/health`，非 200 响应或 `"database":false` 都算宕机。将死开关（dead man's switch）类服务（如 Healthchecks.io）还可以接收上面 cron 任务的 ping——备份悄悄停了也能告警，而不是无声失败：建一个 check，然后让 cron 行末尾 ping 成功或 `/fail`：
+
+```
+... pg_dump ... && curl -fsS --max-time 10 https://hc-ping.com/<uuid> || curl -fsS --max-time 10 https://hc-ping.com/<uuid>/fail
+```
+
 ## CI/CD
 
 项目用 GitHub Actions 自动构建镜像，流程在 `.github/workflows/cd.yml`。
 
-推一个 `v` 开头的 tag 触发（比如 `git tag v0.6.8 && git push origin v0.6.8`）。流程做四件事：在 amd64 和 arm64 上分别构建、合并多架构 manifest、推送到 `ghcr.io/timzaak/herald:<tag>` 和 `ghcr.io/timzaak/herald:latest`、创建 GitHub Release。
+推一个 `v` 开头的 tag 触发（比如 `git tag v0.8.3 && git push origin v0.8.3`）。流程做四件事：在 amd64 和 arm64 上分别构建、合并多架构 manifest、推送到 `ghcr.io/timzaak/herald:<tag>` 和 `ghcr.io/timzaak/herald:latest`、创建 GitHub Release。
 
 Dockerfile 用五阶段构建（`cargo-chef` 缓存 Rust 依赖 → 后端 release → 前端 build 含 OpenAPI 生成 → alpine 运行时）。最终镜像非 root 用户运行，内置每 30 秒一次的 `/health` 健康检查。本地构建：
 
