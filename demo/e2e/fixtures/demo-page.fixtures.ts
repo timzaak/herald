@@ -283,7 +283,7 @@ export async function ensureRealm1Exists(
     }
   } catch (error) {
     console.error('[ensureRealm1Exists] 检查或创建 realm1 时出错:', error)
-    throw new Error(`Failed to ensure realm1 exists: ${error}`)
+    throw new Error(`Failed to ensure realm1 exists: ${error}`, { cause: error })
   }
 }
 

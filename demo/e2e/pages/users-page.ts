@@ -202,7 +202,8 @@ export class UsersPage extends BasePage {
         `Dialog visible: ${isDialogStillVisible}, ` +
         `Submit button disabled: ${isButtonDisabled}, ` +
         `Button text: "${buttonText}". ` +
-        `Original error: ${error}`
+        `Original error: ${error}`,
+        { cause: error },
       )
     }
 

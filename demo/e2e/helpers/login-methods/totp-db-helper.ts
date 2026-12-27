@@ -272,7 +272,7 @@ export async function ensureAdminNoTOTP(
   realmId: string = 'admin'
 ): Promise<boolean> {
   const client = await pool.connect()
-  let userId: string | null = null
+  let userId: string | null
 
   try {
     const result: QueryResult = await client.query(

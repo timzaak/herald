@@ -568,8 +568,8 @@ test.describe('[Regular User] Support Paywall — purchase grants role + already
       // from the logged-in user's access token (same pattern as the file's
       // other admin/user API helpers).
       const userApi = await createBearerApiContext(sessionToken)
-      let status = 0
-      let respBody: unknown = {}
+      let status: number
+      let respBody: unknown
       try {
         const resp = await userApi.post(
           `${purchaseBaseUrl()}/api/bill/purchase/payment-attempts`,

@@ -82,7 +82,7 @@ export async function validateBackendHealth(
   const warnings: ValidationWarning[] = []
   let response: BackendHealthResponse | undefined
   let requestId: string | undefined
-  let lastError: Error | null = null
+  let lastError: Error | null
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
@@ -110,7 +110,9 @@ export async function validateBackendHealth(
       try {
         body = JSON.parse(bodyText)
       } catch (parseError) {
-        throw new Error(`Invalid JSON response: ${bodyText.substring(0, 200)}`)
+        throw new Error(`Invalid JSON response: ${bodyText.substring(0, 200)}`, {
+          cause: parseError,
+        })
       }
 
       if (apiResponse.status() !== 200) {

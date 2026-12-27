@@ -112,6 +112,7 @@ async function startServer(config: {
     const detail = startupErrors.length > 0 ? `\nstderr:\n  ${startupErrors.join('\n  ')}` : ''
     throw new Error(
       `[external-mcp-server] failed to become ready on ${localBaseUrl}: ${error instanceof Error ? error.message : String(error)}${detail}`,
+      { cause: error },
     )
   }
 

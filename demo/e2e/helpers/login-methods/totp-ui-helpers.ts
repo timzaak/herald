@@ -125,7 +125,7 @@ async function ensureUserExists(
 
   console.log(`[TOTP Helper] Ensuring user exists: ${email}`)
 
-  let adminLoggedIn = false
+  let adminLoggedIn: boolean
   try {
     await page.context().clearCookies()
     try {
