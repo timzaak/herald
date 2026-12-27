@@ -305,6 +305,10 @@ pub enum ConfigType {
     ///
     /// Valid config_key values:
     /// - `bundle_id`: App Bundle ID (non-secret)
+    /// - `app_apple_id`: numeric Apple App ID from App Store Connect → App
+    ///   Information, e.g. `1234567890` (non-secret). **Required when
+    ///   `environment` is `production`** — Apple policy enforced by the
+    ///   upstream app-store-server-library 6.0+; sandbox never consults it
     /// - `issuer_id`: App Store Connect Issuer ID (non-secret)
     /// - `key_id`: App Store Connect Key ID (non-secret)
     /// - `private_key_p8`: `.p8` private key in PEM form (secret, mark

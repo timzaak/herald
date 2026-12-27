@@ -8,11 +8,11 @@ use crate::apple::models::{
     StatusResponse, TransactionHistoryRequest,
 };
 use crate::error::IapError;
-use app_store_server_library::api_client::api::app_store_server_api::{
-    ApiError, AppStoreServerApiClient, GetTransactionHistoryVersion,
-};
 use app_store_server_library::api_client::error::ConfigurationError;
 use app_store_server_library::api_client::transport::{Transport, TransportError};
+use app_store_server_library::app_store_server_api_client::{
+    AppStoreServerApiClient, AppStoreServerApiClientError, GetTransactionHistoryVersion,
+};
 use std::sync::Arc;
 
 /// [`Transport`] over a caller-supplied shared `reqwest::Client`. `base_url_override`
@@ -191,7 +191,7 @@ impl AppleServerApiClient {
         request: TransactionHistoryRequest,
     ) -> Result<HistoryResponse, IapError> {
         self.inner
-            .get_transaction_history_with_version(
+            .get_transaction_history(
                 transaction_id,
                 revision,
                 &request,
@@ -221,11 +221,11 @@ fn map_config_error(err: ConfigurationError) -> IapError {
 
 /// Apple API failures share Google's 422 `verification_failed` mapping, so they
 /// reuse the same string-bearing variant.
-fn map_api_error(err: ApiError) -> IapError {
+fn map_api_error(err: AppStoreServerApiClientError) -> IapError {
     IapError::AppleVerification(format!(
         "status={} code={:?} msg={}",
-        err.http_status_code,
-        err.error_code,
-        err.error_message.unwrap_or_default()
+        err.status(),
+        err.api_error(),
+        err.message().unwrap_or_default()
     ))
 }

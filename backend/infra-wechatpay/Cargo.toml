@@ -13,13 +13,12 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
 base64 = { workspace = true }
-sha2 = { workspace = true, features = ["oid"] }
 aes-gcm = { workspace = true }
 moka = { workspace = true }
 once_cell = { workspace = true }
 # Pure-Rust crypto stack (no openssl / native-tls / third-party WeChat SDK —
 # DEC-wechat-support-004). `rsa` is declared directly, mirroring `infra-iap`.
-rsa = "0.9"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 # X.509 parsing: downloaded platform certificates are X.509 `BEGIN CERTIFICATE`
 # PEMs, but `rsa`'s key parsers only accept SPKI/PKCS#1 — the SPKI public key
 # is extracted at download time. Already in the tree via infra-iap.

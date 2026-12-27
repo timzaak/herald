@@ -7,8 +7,8 @@ use base64::engine::general_purpose::STANDARD;
 use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
 use rsa::pkcs1v15::Pkcs1v15Sign;
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
-use rsa::{RsaPrivateKey, RsaPublicKey};
-use sha2::{Digest, Sha256};
+use rsa::sha2::{Digest, Sha256};
+use rsa::{PrivateKey, PublicKey};
 
 use crate::error::WechatPayError;
 
@@ -18,7 +18,7 @@ pub const AUTH_SCHEME: &str = "WECHATPAY2-SHA256-RSA2048";
 /// (path + query, no host; empty body for GET), RSA-SHA256 with the merchant key.
 #[allow(clippy::too_many_arguments)]
 pub fn build_authorization_header(
-    private_key: &RsaPrivateKey,
+    private_key: &PrivateKey,
     mch_id: &str,
     serial_no: &str,
     method: &str,
@@ -34,7 +34,7 @@ pub fn build_authorization_header(
 }
 
 fn sign_message(
-    key: &RsaPrivateKey,
+    key: &PrivateKey,
     method: &str,
     url_with_query: &str,
     timestamp: &str,
@@ -49,7 +49,7 @@ fn sign_message(
 
 /// JSAPI `paySign`; message is `{appId}\n{timeStamp}\n{nonceStr}\n{package}\n`.
 pub fn sign_jsapi_params(
-    key: &RsaPrivateKey,
+    key: &PrivateKey,
     app_id: &str,
     time_stamp: &str,
     nonce_str: &str,
@@ -82,7 +82,7 @@ pub fn extract_spki_public_key_pem(cert_pem: &str) -> Result<String, WechatPayEr
         .map_err(|e| {
             WechatPayError::ConfigInvalid(format!("invalid platform certificate SPKI: {e}"))
         })?;
-    let public_key = RsaPublicKey::from_public_key_der(&spki_der).map_err(|e| {
+    let public_key = PublicKey::from_public_key_der(&spki_der).map_err(|e| {
         WechatPayError::ConfigInvalid(format!(
             "platform certificate does not carry an RSA public key: {e}"
         ))
@@ -104,8 +104,8 @@ pub fn verify_callback_signature(
     let decoded_signature = STANDARD.decode(signature_b64)?;
     // Accepts SPKI and PKCS#1 PEMs — platform certs are X.509 SPKI, the manual
     // override may be either form.
-    let public_key = RsaPublicKey::from_public_key_pem(platform_public_key_pem)
-        .or_else(|_| RsaPublicKey::from_pkcs1_pem(platform_public_key_pem))
+    let public_key = PublicKey::from_public_key_pem(platform_public_key_pem)
+        .or_else(|_| PublicKey::from_pkcs1_pem(platform_public_key_pem))
         .map_err(|_| WechatPayError::ConfigInvalid("invalid platform public key".into()))?;
     let digest = Sha256::digest(message.as_bytes());
     public_key
@@ -146,9 +146,9 @@ pub fn decrypt_aes_gcm(
 }
 
 /// PKCS#8 or PKCS#1; callers cache the result instead of re-parsing per signature.
-pub fn parse_private_key(private_key_pem: &str) -> Result<RsaPrivateKey, WechatPayError> {
-    RsaPrivateKey::from_pkcs8_pem(private_key_pem)
-        .or_else(|_| RsaPrivateKey::from_pkcs1_pem(private_key_pem))
+pub fn parse_private_key(private_key_pem: &str) -> Result<PrivateKey, WechatPayError> {
+    PrivateKey::from_pkcs8_pem(private_key_pem)
+        .or_else(|_| PrivateKey::from_pkcs1_pem(private_key_pem))
         .map_err(|e| WechatPayError::ConfigInvalid(format!("invalid merchant private key: {e}")))
 }
 
@@ -161,13 +161,13 @@ mod tests {
 
     fn public_key_pem() -> String {
         use rsa::pkcs8::EncodePublicKey;
-        let key = RsaPrivateKey::from_pkcs8_pem(TEST_PRIVATE_KEY_PEM).unwrap();
-        rsa::RsaPublicKey::from(&key)
+        let key = PrivateKey::from_pkcs8_pem(TEST_PRIVATE_KEY_PEM).unwrap();
+        rsa::PublicKey::from(&key)
             .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
             .unwrap()
     }
 
-    fn test_key() -> RsaPrivateKey {
+    fn test_key() -> PrivateKey {
         parse_private_key(TEST_PRIVATE_KEY_PEM).unwrap()
     }
 

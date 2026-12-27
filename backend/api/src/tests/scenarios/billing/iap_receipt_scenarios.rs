@@ -135,6 +135,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -167,6 +168,127 @@ mod tests {
         );
     }
 
+    // WHY (Apple policy, upstream 7.0): a production realm without the numeric
+    // app_apple_id must fail closed at credential load — verification may not
+    // silently degrade to a bundle-id-only check. 404 not_configured, and the
+    // receipt is never even parsed.
+    #[test_context(IapReceiptContext)]
+    #[tokio::test]
+    async fn test_iap_receipt_apple_production_missing_app_apple_id_returns_404(
+        ctx: &mut IapReceiptContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        let (token, _user_id) =
+            create_admin_session_with_user(ctx, "iap-apple-noappid@test.com", 1800).await;
+
+        let mapping_id = insert_mapping(
+            ctx,
+            &realm_id,
+            "apple",
+            "com.herald.test.pro.monthly",
+            "recurring",
+            "pro",
+        )
+        .await;
+        insert_apple_realm_config(
+            &ctx.app_state.pool,
+            &realm_id,
+            "com.herald.test",
+            "issuer-test",
+            "key-test",
+            "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
+            "production",
+            // The whole point: the app_apple_id row is absent.
+            None,
+        )
+        .await;
+
+        let app = ctx.create_unified_test_router();
+        let response = app
+            .oneshot(iap_receipt_request(
+                &realm_id,
+                &token,
+                json!({
+                    "provider": "apple",
+                    "receipt": "not-a-valid-jws",
+                    "productId": "com.herald.test.pro.monthly",
+                    "targetType": "entitlement_mapping",
+                    "targetId": mapping_id,
+                    "productType": "recurring",
+                }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "production without app_apple_id must fail closed as not-configured (404)"
+        );
+        let body = body_json(response).await;
+        assert!(
+            body.to_string().contains("app_apple_id"),
+            "the 404 must name the missing key so the admin can fix it, got {body}"
+        );
+    }
+
+    // WHY: with app_apple_id present the production verifier constructs fine and
+    // rejection lands on the (missing) Apple x5c chain — the fail-closed guard
+    // must not reject well-configured realms.
+    #[test_context(IapReceiptContext)]
+    #[tokio::test]
+    async fn test_iap_receipt_apple_production_with_app_apple_id_reaches_verification(
+        ctx: &mut IapReceiptContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        let (token, _user_id) =
+            create_admin_session_with_user(ctx, "iap-apple-appid@test.com", 1800).await;
+
+        let mapping_id = insert_mapping(
+            ctx,
+            &realm_id,
+            "apple",
+            "com.herald.test.pro.monthly",
+            "recurring",
+            "pro",
+        )
+        .await;
+        insert_apple_realm_config(
+            &ctx.app_state.pool,
+            &realm_id,
+            "com.herald.test",
+            "issuer-test",
+            "key-test",
+            "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
+            "production",
+            Some(1_234_567_890),
+        )
+        .await;
+
+        let app = ctx.create_unified_test_router();
+        let response = app
+            .oneshot(iap_receipt_request(
+                &realm_id,
+                &token,
+                json!({
+                    "provider": "apple",
+                    "receipt": "not-a-valid-jws",
+                    "productId": "com.herald.test.pro.monthly",
+                    "targetType": "entitlement_mapping",
+                    "targetId": mapping_id,
+                    "productType": "recurring",
+                }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "with app_apple_id configured, a chain-less JWS must fail as 422 verification_failed"
+        );
+    }
+
     // US-IAP-003 — well-formed shape but no real x5c chain still rejects: disabling
     // OCSP must not weaken the chain check.
     #[test_context(IapReceiptContext)]
@@ -193,6 +315,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -244,6 +367,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -343,6 +467,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 

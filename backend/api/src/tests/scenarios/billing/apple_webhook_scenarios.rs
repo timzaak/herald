@@ -92,6 +92,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -143,6 +144,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -191,6 +193,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -262,6 +265,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -321,6 +325,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -450,6 +455,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -507,6 +513,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -564,7 +571,9 @@ mod tests {
         AppleVerifier::new(
             "com.herald.test".to_string(),
             AppleEnvironment::LocalTesting,
+            None,
         )
+        .expect("LocalTesting verifier construction needs no app_apple_id")
     }
 
     async fn seed_apple_owner_and_subscription(

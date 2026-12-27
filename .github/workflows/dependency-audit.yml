@@ -54,24 +54,38 @@ jobs:
         # Exemptions — each entry carries its reason and expiry; re-evaluate at
         # expiry or when the blocking dependency moves:
         # - RUSTSEC-2023-0071 rsa 0.9.10 — Marvin private-key timing side
-        #   channel; Herald only verifies Apple's public JWS signatures, no
-        #   private-key operations on this crate. Fixed in rsa 0.10, which
-        #   requires an app-store-server-library major bump. Expiry: 2027-06-30.
+        #   channel. Re-verified 2026-12 after the app-store-server-library 7.0
+        #   + rsa 0.10 migration: Herald's own and Apple-chain rsa usage is on
+        #   0.10; the 0.9 copy remains via (a) jsonwebtoken 10.4 rust_crypto
+        #   (RS256 ID-token signing; inputs are self-chosen token payloads, not
+        #   attacker-chosen ciphertexts) and (b) sqlx-mysql 0.8.6 (lockfile
+        #   only — Herald builds Postgres, the mysql feature is off). Next
+        #   lever: jsonwebtoken 11/12 (12.0 uses rsa 0.10). Expiry: 2027-06-30.
         # - RUSTSEC-2026-0387 crypto-bigint 0.5.5 — constant-time op timing
-        #   variability; same Apple-IAP chain, fixed in crypto-bigint 0.7
-        #   (major). Expiry: 2027-06-30.
-        # - RUSTSEC-2026-0620 curve25519-dalek 4.1.3 — AVX-512 backend scalar
-        #   mult bug; reached via jsonwebtoken's ed25519 (dormant: Herald
-        #   verifies RS256 only); fixed in curve25519-dalek 5.1.0 (major).
+        #   variability; via the elliptic-curve 0.13 / p256 0.13 line held by
+        #   jsonwebtoken 10.4 and passkey-auth 0.1.3 (the rsa 0.10 stack is
+        #   already on crypto-bigint 0.7). Next lever: jsonwebtoken 12
+        #   (p256 0.14); passkey-auth has not moved off p256 0.13 yet.
         #   Expiry: 2027-06-30.
-        # The three above are all pulled by app-store-server-library 4.3; the
-        # fix lands with its crypto-stack migration, not a lockfile bump.
+        # - RUSTSEC-2026-0620 curve25519-dalek 4.1.3 — AVX-512 backend scalar
+        #   mult bug; via ed25519-dalek 2.2 held by jsonwebtoken 10.4 (dormant:
+        #   Herald uses RS256 only) and passkey-auth 0.1.3. dalek 5.1.1 (fixed)
+        #   is already in-tree for ed25519-dalek 3 via x509-validator. Next
+        #   lever: jsonwebtoken 12 (ed25519-dalek 3) + a passkey-auth release.
+        #   Expiry: 2027-06-30.
+        # The three above share one root: jsonwebtoken 10.4's rust_crypto
+        # feature stack (plus passkey-auth, plus lockfile-only sqlx-mysql).
+        # Migrating to jsonwebtoken 12 is the next dependency milestone.
         # - RUSTSEC-2026-0235 rkyv 0.7.46 — not in the linux-gnu target graph
         #   (other-platform/dev resolution only), not linked into the shipped
         #   image. Expiry: 2027-03-31.
         # - RUSTSEC-2026-0459 libsqlite3-sys 0.30.1 — not in the linux-gnu
         #   target graph; the shipped service uses Postgres and Redis only.
         #   Expiry: 2027-03-31.
+        # Note: RUSTSEC-2026-0173 (proc-macro-error2 unmaintained, via
+        # validator 0.20) is warning-severity only and intentionally not
+        # ignored here; the tracking note lives in backend/Cargo.toml next to
+        # the axum-valid dependency (blocked by gengteng/axum-valid#42).
         # Block scalar (`|`): a plain scalar here folds the backslash line
         # continuations into `\ ` (escaped space), turning each `--ignore`
         # into an unrecognized subcommand with a leading space.

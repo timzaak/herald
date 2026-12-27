@@ -121,6 +121,9 @@ fn validate_iap_target_type(target_type: &str) -> Result<(), validator::Validati
 /// Loaded Apple credentials for a realm.
 struct AppleCredentials {
     bundle_id: String,
+    /// Numeric Apple App ID (App Store Connect → App Information). Apple policy
+    /// (upstream library 6.0+): mandatory for `production`, unused for `sandbox`.
+    app_apple_id: Option<i64>,
     #[allow(dead_code)]
     issuer_id: String,
     #[allow(dead_code)]
@@ -176,8 +179,34 @@ async fn load_apple_credentials(
         }
     };
 
+    // app_apple_id (numeric Apple App ID) is required for production since the
+    // upstream 6.0 line — Apple policy, fail-closed with an actionable hint.
+    // Sandbox never consults it, so it stays optional there.
+    let app_apple_id = match environment {
+        AppleEnvironment::Production => {
+            let raw = get("app_apple_id").map_err(|_| IapError::NotConfigured {
+                realm_id: realm_id.to_string(),
+                provider: "apple (app_apple_id missing: required for production — the numeric \
+                           Apple ID under App Store Connect → App Information)"
+                    .to_string(),
+            })?;
+            Some(raw.trim().parse::<i64>().map_err(|_| IapError::NotConfigured {
+                realm_id: realm_id.to_string(),
+                provider: format!(
+                    "apple (app_apple_id must be the numeric Apple ID from App Store Connect → \
+                     App Information, got '{raw}')"
+                ),
+            })?)
+        }
+        AppleEnvironment::Sandbox => None,
+        // Unreachable from the parsed value above (the admin form only writes
+        // production|sandbox); the library's test-only envs never consult app_apple_id.
+        _ => None,
+    };
+
     Ok(AppleCredentials {
         bundle_id: get("bundle_id")?,
+        app_apple_id,
         issuer_id: get("issuer_id")?,
         key_id: get("key_id")?,
         private_key_p8: get("private_key_p8")?.into_bytes(),
@@ -254,9 +283,16 @@ async fn load_config_map(
         .collect())
 }
 
-/// Apple JWS verifier rooted at the bundled Apple Root CA - G3.
-fn apple_verifier_for(creds: &AppleCredentials) -> AppleVerifier {
-    AppleVerifier::new(creds.bundle_id.clone(), creds.environment.clone())
+/// Apple JWS verifier rooted at the bundled Apple Root CA - G3. Fallible since
+/// the upstream 7.0 line (constructor can reject a Production config without
+/// app_apple_id) — `load_apple_credentials` pre-validates, so this is the
+/// fail-closed backstop.
+fn apple_verifier_for(creds: &AppleCredentials) -> Result<AppleVerifier, IapError> {
+    AppleVerifier::new(
+        creds.bundle_id.clone(),
+        creds.environment.clone(),
+        creds.app_apple_id,
+    )
 }
 
 /// Per-realm Google Developer API client; rooted at `base_url` (test injection)
@@ -360,10 +396,15 @@ async fn record_iap_audit(
 }
 
 /// Stable string form of an Apple V2 notification type for idempotency keys and details.
+/// `None` = upstream could not decode the wire value (an Apple type newer than the
+/// library's enum) — same fallback as an unserializable value.
 fn apple_notification_type_str(
-    notification_type: &herald_infra_iap::apple::models::NotificationTypeV2,
+    notification_type: &Option<herald_infra_iap::apple::models::NotificationTypeV2>,
 ) -> String {
-    serde_json::to_string(notification_type).unwrap_or_else(|_| "\"UNKNOWN\"".to_string())
+    match notification_type {
+        Some(t) => serde_json::to_string(t).unwrap_or_else(|_| "\"UNKNOWN\"".to_string()),
+        None => "\"UNKNOWN\"".to_string(),
+    }
 }
 
 /// True when the synthetic payment event exists and is processed — caller skips re-fulfillment.
@@ -397,12 +438,12 @@ async fn apple_refund_or_revoke_recorded(
     original_transaction_id: &str,
 ) -> Result<Option<String>, CoreError> {
     for notification_type in [
-        herald_infra_iap::apple::models::NotificationTypeV2::Refund,
+        herald_infra_iap::apple::models::NotificationTypeV2::AdvancedCommerceRefund,
         herald_infra_iap::apple::models::NotificationTypeV2::Revoke,
     ] {
         let synthetic_event_id = format!(
             "apple:{original_transaction_id}:{}",
-            apple_notification_type_str(&notification_type)
+            apple_notification_type_str(&Some(notification_type))
         );
         if state
             .billing_repository
@@ -535,7 +576,7 @@ pub async fn submit_iap_receipt(
         "apple" => {
             let creds = load_apple_credentials(&state, &realm_id).await;
             let creds = creds.map_err(iap_error_to_api_error)?;
-            let verifier = apple_verifier_for(&creds);
+            let verifier = apple_verifier_for(&creds).map_err(iap_error_to_api_error)?;
             let txn = verifier
                 .verify_signed_transaction(&input.receipt)
                 .map_err(iap_error_to_api_error)?;
@@ -1260,7 +1301,7 @@ async fn process_apple_notification(
     let creds = load_apple_credentials(state, realm_id)
         .await
         .map_err(iap_error_to_core_error)?;
-    let verifier = apple_verifier_for(&creds);
+    let verifier = apple_verifier_for(&creds).map_err(iap_error_to_core_error)?;
 
     let notification = verifier
         .verify_and_decode_notification(body)
@@ -1314,18 +1355,23 @@ pub async fn process_apple_notification_decoded(
     // REFUND/REVOKE are revocation events with their own idempotency key
     // `{originalTransactionId}:{notificationType}` — never deduped against
     // (and not deduping) the original purchase event.
+    // The serde wire value stays "REFUND" so stored idempotency keys written
+    // before the 7.0 library upgrade keep matching.
     use herald_infra_iap::apple::models::NotificationTypeV2;
+    // Upstream 7.0: the field is Option — Apple types newer than the library's
+    // enum decode as None and must not crash the dispatch.
     let notification_type = notification.notification_type.clone();
-    if matches!(
-        notification_type,
-        NotificationTypeV2::Refund | NotificationTypeV2::Revoke
-    ) {
+    if let Some(
+        notification_type @ (NotificationTypeV2::AdvancedCommerceRefund
+        | NotificationTypeV2::Revoke),
+    ) = &notification_type
+    {
         return process_apple_refund_or_revoke(
             state,
             realm_id,
             &original_transaction_id,
             &billing_type,
-            &notification_type,
+            notification_type,
             &product_id,
         )
         .await;
@@ -1334,8 +1380,8 @@ pub async fn process_apple_notification_decoded(
     // Lifecycle notifications (support-iap.md §3.2/§5.1) MUST dispatch before
     // the first-purchase idempotency skip, which would otherwise swallow every
     // post-purchase notification against the original purchase's payment_event.
-    match notification_type {
-        NotificationTypeV2::DidRenew => {
+    match notification_type.as_ref() {
+        Some(NotificationTypeV2::DidRenew) => {
             return process_apple_renewal(
                 state,
                 realm_id,
@@ -1348,7 +1394,7 @@ pub async fn process_apple_notification_decoded(
             )
             .await;
         }
-        NotificationTypeV2::Expired | NotificationTypeV2::GracePeriodExpired => {
+        Some(NotificationTypeV2::Expired | NotificationTypeV2::GracePeriodExpired) => {
             return process_apple_expiration(
                 state,
                 realm_id,
@@ -1358,7 +1404,7 @@ pub async fn process_apple_notification_decoded(
             )
             .await;
         }
-        NotificationTypeV2::DidFailToRenew => {
+        Some(NotificationTypeV2::DidFailToRenew) => {
             return process_apple_renewal_failure(
                 state,
                 realm_id,
@@ -1369,7 +1415,7 @@ pub async fn process_apple_notification_decoded(
             )
             .await;
         }
-        NotificationTypeV2::DidChangeRenewalStatus => {
+        Some(NotificationTypeV2::DidChangeRenewalStatus) => {
             return process_apple_renewal_status_change(
                 state,
                 realm_id,
@@ -1380,7 +1426,9 @@ pub async fn process_apple_notification_decoded(
             )
             .await;
         }
-        // Everything else falls through to the first-purchase path (idempotency-skips originals).
+        // Everything else (including None = an Apple type newer than the
+        // library's enum) falls through to the first-purchase path
+        // (idempotency-skips originals).
         _ => {}
     }
 
@@ -1665,7 +1713,7 @@ async fn process_apple_refund_or_revoke(
     notification_type: &herald_infra_iap::apple::models::NotificationTypeV2,
     product_id: &str,
 ) -> Result<(), CoreError> {
-    let notification_type_str = apple_notification_type_str(notification_type);
+    let notification_type_str = apple_notification_type_str(&Some(notification_type.clone()));
 
     // Per-notification-type key: a replay is a no-op and never collides with
     // the purchase event (keyed on the bare originalTransactionId).
@@ -2141,7 +2189,8 @@ async fn process_apple_renewal(
             true,
             period_start,
             period_end,
-            notification.notification_uuid.clone(),
+            // Option since upstream 7.0; the callee ignores the provider event id.
+            String::new(),
         )
         .await?;
 

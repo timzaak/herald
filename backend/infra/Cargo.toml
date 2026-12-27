@@ -33,7 +33,10 @@ rand = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 ldap3 = { workspace = true }
-rsa = "0.9"
+rsa = "0.10"
+# rsa 0.10 keygen wants rand-core 0.10 TryCryptoRng; getrandom::SysRng is the
+# canonical zero-setup provider (already in the tree via rsa).
+getrandom = "0.4"
 aes-gcm = { workspace = true }
 rustls = { workspace = true }
 rustls-pki-types = { workspace = true }

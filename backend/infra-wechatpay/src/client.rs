@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use once_cell::sync::{Lazy, OnceCell};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ pub struct WechatPayClient {
     base_url: String,
     certs: PlatformCertCache,
     /// Lazily parsed: the webhook path never signs, so it must not require a valid key.
-    private_key: OnceCell<RsaPrivateKey>,
+    private_key: OnceCell<PrivateKey>,
 }
 
 impl WechatPayClient {
@@ -78,7 +78,7 @@ impl WechatPayClient {
         })
     }
 
-    fn signing_key(&self) -> Result<&RsaPrivateKey, WechatPayError> {
+    fn signing_key(&self) -> Result<&PrivateKey, WechatPayError> {
         self.private_key
             .get_or_try_init(|| parse_private_key(&self.config.private_key_pem))
     }

@@ -159,23 +159,11 @@ mod tests {
     //! dep) instead of shipping a static PEM fixture.
 
     use super::*;
+    use crate::test_util::fresh_rsa_pem;
     use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-    use rand::rngs::OsRng;
-    use rsa::pkcs1::EncodeRsaPrivateKey;
-    use rsa::{RsaPrivateKey, pkcs1::LineEnding};
     use serde::Deserialize;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    /// Fresh 2048-bit RSA keypair as PKCS#1 PEM (slow, ~tens of ms, avoids a static fixture).
-    fn fresh_rsa_pem() -> Vec<u8> {
-        let mut rng = OsRng;
-        let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate RSA keypair");
-        key.to_pkcs1_pem(LineEnding::LF)
-            .expect("encode PKCS#1 PEM")
-            .as_bytes()
-            .to_vec()
-    }
 
     #[derive(Debug, Deserialize, PartialEq)]
     struct GrantClaims {
@@ -224,14 +212,14 @@ mod tests {
         );
 
         let private_key =
-            rsa::RsaPrivateKey::from_pkcs1_pem(std::str::from_utf8(signing_pem).unwrap())
+            rsa::PrivateKey::from_pkcs1_pem(std::str::from_utf8(signing_pem).unwrap())
                 .expect("parse signing private key PEM");
-        // jsonwebtoken 9.3 `from_rsa_components` takes base64url strings of
-        // the modulus / exponent.
-        let n_b64 =
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(private_key.n().to_bytes_be());
-        let e_b64 =
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(private_key.e().to_bytes_be());
+        // jsonwebtoken `from_rsa_components` takes base64url modulus/exponent;
+        // RFC 7518 JWK forbids leading zero octets — encode trimmed big-endian.
+        let n_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(private_key.n().to_be_bytes_trimmed_vartime());
+        let e_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(private_key.e().to_be_bytes_trimmed_vartime());
         let decoding_key = DecodingKey::from_rsa_components(&n_b64, &e_b64)
             .expect("build RSA decoding key from public components");
         // aud/exp are asserted directly below, so disable jsonwebtoken's aud validation.

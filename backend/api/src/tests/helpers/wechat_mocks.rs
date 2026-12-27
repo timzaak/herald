@@ -8,25 +8,24 @@ use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rand::rngs::OsRng;
+use getrandom::SysRng;
 use rsa::pkcs1v15::Pkcs1v15Sign;
 use rsa::pkcs8::EncodePublicKey;
-use rsa::{RsaPrivateKey, RsaPublicKey};
-use sha2::{Digest, Sha256};
+use rsa::sha2::{Digest, Sha256};
+use rsa::{PrivateKey, PublicKey};
 use sqlx::PgPool;
 use std::sync::OnceLock;
 
 pub struct WechatPlatformKey {
-    private: RsaPrivateKey,
+    private: PrivateKey,
     pub public_key_pem: String,
 }
 
 impl WechatPlatformKey {
     fn generate() -> Self {
-        let mut rng = OsRng;
-        let private =
-            RsaPrivateKey::new(&mut rng, 2048).expect("generate platform RSA key for tests");
-        let public = RsaPublicKey::from(&private);
+        let mut rng = SysRng;
+        let private = PrivateKey::new(&mut rng, 2048).expect("generate platform RSA key for tests");
+        let public = PublicKey::from(&private);
         let public_key_pem = public
             .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
             .expect("encode platform public key PEM");

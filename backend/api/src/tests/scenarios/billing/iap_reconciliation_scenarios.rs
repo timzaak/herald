@@ -167,6 +167,7 @@ mod tests {
             "key-test",
             "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg\n-----END PRIVATE KEY-----",
             "sandbox",
+            None,
         )
         .await;
 
@@ -323,6 +324,7 @@ mod tests {
             "key-test",
             test_apple_ec_p8_pem(),
             "sandbox",
+            None,
         )
         .await;
         sqlx::query(

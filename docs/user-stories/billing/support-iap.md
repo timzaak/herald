@@ -28,12 +28,22 @@
 Given 我是 realm-1 的管理员
 When 我在支付平台管理页面点击 "Add Provider" 按钮
 And 我选择平台类型为 "Apple App Store IAP"
-And 我填写配置信息（Bundle ID、Issuer ID、Key ID、.p8 私钥、通知环境 sandbox/production）
+And 我填写配置信息（Bundle ID、Apple App ID、Issuer ID、Key ID、.p8 私钥、通知环境 sandbox/production）
+And 通知环境为 production 时我填写了数字 Apple App ID（App Store Connect → App 信息；sandbox 时可留空）
 And 我提交表单
 Then IAP 渠道配置创建成功
 And 系统显示成功消息
 And .p8 私钥显示为脱敏格式
 And 系统提示我需在 App Store Connect 配置服务端通知 URL
+```
+
+**场景 1b：production 环境缺失 Apple App ID 被拒绝（Apple 政策）**
+```gherkin
+Given 我是 realm-1 的管理员
+And 我选择通知环境为 production
+When 我未填写 Apple App ID 或填写了非数字内容并提交表单
+Then 表单校验失败并提示 "生产环境必须填写 Apple App ID"
+And 若该配置已绕过前端写入（如 API 直写），Herald 在凭证加载时 fail-closed 返回 not configured（404），凭证校验不再静默退化为仅 Bundle ID 校验
 ```
 
 **场景 2：配置 Google Play Billing 凭证**

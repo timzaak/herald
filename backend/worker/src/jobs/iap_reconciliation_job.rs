@@ -278,8 +278,8 @@ impl IapReconciliationJob {
             ))
             .expect("interval lookback is far inside DateTime's range");
         let request = NotificationHistoryRequest {
-            start_date: Some(start),
-            end_date: Some(now),
+            start_date: start,
+            end_date: now,
             notification_type: None,
             notification_subtype: None,
             transaction_id: None,
@@ -423,9 +423,11 @@ impl IapReconciliationJob {
             };
 
             // lastTransactions covers the whole subscription group; match the asked-about entry.
+            // `data` is Option since the 7.0 line — a missing array simply yields no match.
             let apple_status = response
                 .data
                 .iter()
+                .flatten()
                 .filter_map(|group| group.last_transactions.as_deref())
                 .flatten()
                 .find(|txn| {
@@ -464,8 +466,8 @@ impl IapReconciliationJob {
                 ))
                 .expect("interval lookback is far inside DateTime's range");
             let request = NotificationHistoryRequest {
-                start_date: Some(start),
-                end_date: Some(now),
+                start_date: start,
+                end_date: now,
                 notification_type: None,
                 notification_subtype: None,
                 transaction_id: Some(original_transaction_id.clone()),

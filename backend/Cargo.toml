@@ -61,7 +61,14 @@ tokio = { version = "1.48", features = ["macros", "rt-multi-thread", "signal"] }
 
 # Web framework
 axum = { version = "0.8", features = ["macros"] }
-axum-valid = { version = "0.24" }
+# axum-valid is the coupling point for the validator line: it hard-depends on
+# validator ^0.20 (0.25.0, 2026-06). validator 0.21 (2026-07) is a no-op
+# release for us (edition 2024 + proc-macro-error2 → proc-macro-error3), and
+# its only real driver — RUSTSEC-2026-0173 (proc-macro-error2 unmaintained) —
+# is warning-severity in cargo audit, not a CI failure. Upstream bump is
+# gengteng/axum-valid#42 (open). Stay on 0.20 and bump both together once the
+# PR merges.
+axum-valid = { version = "0.25" }
 tower = { version = "0.5" }
 tower-http = { version = "0.6", features = ["cors", "trace", "fs", "request-id", "timeout"] }
 hyper = { version = "1.5", features = ["full"] }
@@ -109,16 +116,21 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 log = "0.4"
 
 # OpenTelemetry observability (pinned combo).
-# Lockstep note: tower-otel-http-metrics 0.16.0 depends on opentelemetry 0.30,
-# so the whole OTel stack is pinned to the 0.30 line (not 0.32) to keep the
-# RED metrics middleware library usable. tracing-opentelemetry 0.31 pairs with
-# opentelemetry 0.30 (tracing-opentelemetry leads opentelemetry by one version).
-# Do NOT bump any single crate here without re-running cargo check for the whole set.
-opentelemetry = "0.30.0"
-opentelemetry_sdk = { version = "0.30.0", features = ["rt-tokio"] }
-opentelemetry-otlp = { version = "0.30.0", default-features = false, features = ["http-proto", "reqwest-rustls-webpki-roots", "metrics", "trace"] }
-tracing-opentelemetry = "0.31.0"
-tower-otel-http-metrics = { version = "0.16.0", features = ["axum"] }
+# Lockstep note: the RED HTTP metrics middleware is vendored in-repo
+# (api/src/observability/red_metrics.rs, ported from tower-otel-http-metrics
+# 0.16 — upstream stalled on opentelemetry 0.30), so the stack follows the
+# current opentelemetry line. tracing-opentelemetry pairs with opentelemetry
+# by leading one minor (0.34 ↔ 0.33). opentelemetry_sdk's `rt-tokio` feature
+# was removed in 0.31 (batch exporters are runtime-agnostic now); signals are
+# feature-gated. opentelemetry-otlp: `reqwest-rustls-webpki-roots` was removed
+# upstream in 0.33 (broken with reqwest 0.13) — use `reqwest-rustls`.
+# Do NOT bump any single crate here without re-running cargo check for the
+# whole set. 0.33 behavior notes: OTLP retry is on by default (3 attempts,
+# exponential backoff); export bodies are capped at 64 MiB.
+opentelemetry = "0.33.1"
+opentelemetry_sdk = { version = "0.33.1", features = ["metrics", "trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-rustls", "metrics", "trace"] }
+tracing-opentelemetry = "0.34.0"
 
 # Configuration
 toml = "0.9"
@@ -130,6 +142,7 @@ utoipa = { version = "6.0", features = ["axum_extras", "uuid", "chrono", "openap
 utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 
 # Validation
+# validator 0.21 is blocked by axum-valid (see the axum-valid note above); bump together when upstream support lands.
 validator = { version = "0.20", features = ["derive"] }
 idna = "1.1"
 
@@ -182,10 +195,12 @@ hex = "0.4"
 passkey-auth = "0.1"
 
 # App Store Server API + JWS/x5c verification (ES256 + Apple Root CA self-managed).
-# RustCrypto p256, MIT, no openssl.
-# `api-client-reqwest` enables the App Store Server API client + reqwest transport.
-# `ocsp` is intentionally NOT enabled — verification is offline (trust anchor self-managed).
-app-store-server-library = { version = "4.3", features = ["api-client-reqwest"] }
+# RustCrypto backend (`rust_crypto`), MIT/Apache-2.0 dual, no openssl; chain
+# verification delegated to x509-validator since 6.0.
+# `api-client` (Transport-trait flavour, no bundled HTTP client) keeps Herald's
+# own reqwest transport and avoids a second reqwest major. Offline verification
+# is preserved via `enable_online_checks = false` at the verifier call site.
+app-store-server-library = { version = "7.0", features = ["rust_crypto", "api-client"] }
 
 # `http` types are surfaced by the app-store-server-library Transport trait.
 http = "1.4"

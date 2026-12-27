@@ -8,7 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use rsa::{
-    RsaPrivateKey, RsaPublicKey,
+    PrivateKey, PublicKey,
     pkcs8::{EncodePrivateKey, LineEnding},
     traits::PublicKeyParts,
 };
@@ -28,17 +28,19 @@ pub struct TestRsaKeypair {
 
 impl TestRsaKeypair {
     fn from_generated() -> Self {
-        use rand::rngs::OsRng;
-        let mut rng = OsRng;
+        use getrandom::SysRng;
+        let mut rng = SysRng;
         let priv_key =
-            RsaPrivateKey::new(&mut rng, 2048).expect("failed to generate 2048-bit RSA key");
+            PrivateKey::new(&mut rng, 2048).expect("failed to generate 2048-bit RSA key");
         Self::from_private_key(priv_key)
     }
 
-    fn from_private_key(priv_key: RsaPrivateKey) -> Self {
-        let pub_key = RsaPublicKey::from(&priv_key);
-        let n_b64 = URL_SAFE_NO_PAD.encode(pub_key.n().to_bytes_be());
-        let e_b64 = URL_SAFE_NO_PAD.encode(pub_key.e().to_bytes_be());
+    fn from_private_key(priv_key: PrivateKey) -> Self {
+        let pub_key = PublicKey::from(&priv_key);
+        // JWK minimal-octets encoding (RFC 7518): trimmed big-endian, not the
+        // limb-size-padded plain `to_bytes`.
+        let n_b64 = URL_SAFE_NO_PAD.encode(pub_key.n().to_be_bytes_trimmed_vartime());
+        let e_b64 = URL_SAFE_NO_PAD.encode(pub_key.e().to_be_bytes_trimmed_vartime());
         let private_key_pem = priv_key
             .to_pkcs8_pem(LineEnding::LF)
             .expect("failed to encode RSA private key as PKCS#8 PEM")

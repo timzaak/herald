@@ -10,7 +10,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use herald_domain::security_constants::OIDC_SIGNING_KEY_RETENTION_SECONDS;
 use rsa::{
-    RsaPrivateKey, RsaPublicKey,
+    PrivateKey, PublicKey,
     pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding},
     traits::PublicKeyParts,
 };
@@ -94,8 +94,10 @@ fn decrypt_pem(kek: &[u8; 32], stored: &[u8]) -> Result<String, OidcSigningKeyEr
 }
 
 fn generate_keypair() -> Result<(uuid::Uuid, String), OidcSigningKeyError> {
-    let mut rng = rand::rngs::OsRng;
-    let private_key = RsaPrivateKey::new(&mut rng, 2048)
+    // rsa 0.10 keys off its own rand_core (0.10) rng traits; `rand` 0.8's OsRng
+    // no longer satisfies them. The aead `OsRng` import stays for AES-GCM nonces.
+    let mut rng = getrandom::SysRng;
+    let private_key = PrivateKey::new(&mut rng, 2048)
         .map_err(|e| OidcSigningKeyError::Crypto(format!("RSA keygen failed: {e}")))?;
     let pem = private_key
         .to_pkcs8_pem(LineEnding::LF)
@@ -105,13 +107,15 @@ fn generate_keypair() -> Result<(uuid::Uuid, String), OidcSigningKeyError> {
 }
 
 fn jwk_from_pem(kid: &str, pem: &str) -> Result<JwkPublicKey, OidcSigningKeyError> {
-    let private_key = RsaPrivateKey::from_pkcs8_pem(pem)
+    let private_key = PrivateKey::from_pkcs8_pem(pem)
         .map_err(|e| OidcSigningKeyError::Crypto(format!("stored key unparsable: {e}")))?;
-    let public_key = RsaPublicKey::from(&private_key);
+    let public_key = PublicKey::from(&private_key);
+    // JWK (RFC 7518 §6.3.1) forbids leading zero octets; the trimmed big-endian
+    // encoding also avoids crypto-bigint 0.7's limb-size padding in plain `to_bytes`.
     Ok(JwkPublicKey {
         kid: kid.to_string(),
-        n_b64: URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be()),
-        e_b64: URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be()),
+        n_b64: URL_SAFE_NO_PAD.encode(public_key.n().to_be_bytes_trimmed_vartime()),
+        e_b64: URL_SAFE_NO_PAD.encode(public_key.e().to_be_bytes_trimmed_vartime()),
     })
 }
 
@@ -344,22 +348,22 @@ mod tests {
     // client-side verification fail while local signing succeeds.
     #[test]
     fn jwk_components_match_generated_private_key() {
-        let mut rng = rand::rngs::OsRng;
-        let private_key = RsaPrivateKey::new(&mut rng, 2048).expect("keygen");
+        let mut rng = getrandom::SysRng;
+        let private_key = PrivateKey::new(&mut rng, 2048).expect("keygen");
         let pem = private_key
             .to_pkcs8_pem(LineEnding::LF)
             .unwrap()
             .to_string();
         let jwk = jwk_from_pem("kid-test", &pem).expect("valid PEM must derive a JWK");
-        let public_key = RsaPublicKey::from(&private_key);
+        let public_key = PublicKey::from(&private_key);
         assert_eq!(jwk.kid, "kid-test");
         assert_eq!(
             jwk.n_b64,
-            URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be())
+            URL_SAFE_NO_PAD.encode(public_key.n().to_be_bytes_trimmed_vartime())
         );
         assert_eq!(
             jwk.e_b64,
-            URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be())
+            URL_SAFE_NO_PAD.encode(public_key.e().to_be_bytes_trimmed_vartime())
         );
         // RSA-2048 public exponent is 65537 -> base64url "AQAB".
         assert_eq!(jwk.e_b64, "AQAB");

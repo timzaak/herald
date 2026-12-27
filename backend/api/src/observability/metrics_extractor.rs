@@ -5,7 +5,8 @@
 
 use axum::http::{Request, Response};
 use opentelemetry::{KeyValue, Value};
-use tower_otel_http_metrics::{RequestAttributeExtractor, ResponseAttributeExtractor};
+// Vendored RED middleware traits (see red_metrics.rs — tower-otel-http-metrics is gone).
+use crate::observability::red_metrics::{RequestAttributeExtractor, ResponseAttributeExtractor};
 
 const ERROR_TYPE_LABEL: &str = "error.type";
 

@@ -214,21 +214,9 @@ mod tests {
 
     use super::*;
     use crate::google::service_account::GoogleServiceAccountAuth;
-    use rand::rngs::OsRng;
-    use rsa::pkcs1::EncodeRsaPrivateKey;
-    use rsa::{RsaPrivateKey, pkcs1::LineEnding};
+    use crate::test_util::fresh_rsa_pem;
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    /// Throwaway RSA private key (PKCS#1 PEM) for the JWT grant stub.
-    fn fresh_rsa_pem() -> Vec<u8> {
-        let mut rng = OsRng;
-        let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate RSA keypair");
-        key.to_pkcs1_pem(LineEnding::LF)
-            .expect("encode PKCS#1 PEM")
-            .as_bytes()
-            .to_vec()
-    }
 
     /// Permissive `/token` stub returning a long-TTL access token.
     async fn mount_token_stub(server: &MockServer) {

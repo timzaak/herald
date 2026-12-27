@@ -1,6 +1,7 @@
 //! Wraps the upstream `SignedDataVerifier` with the bundled Apple Root CA - G3
-//! trust anchor. OCSP is off because the upstream gates it behind a non-default
-//! `ocsp` cargo feature (not enabled here) — offline verification, no runtime knob.
+//! trust anchor. `enable_online_checks = false` keeps verification offline
+//! (certificate expiry checked against the JWS signed date, no key cache) —
+//! the trust anchor is self-managed, no runtime knob.
 
 use crate::apple::models::{
     Environment, JWSTransactionDecodedPayload, ResponseBodyV2DecodedPayload,
@@ -24,15 +25,20 @@ pub struct AppleVerifier {
 impl AppleVerifier {
     /// Rooted at the bundled Apple Root CA - G3; `bundle_id` / `environment`
     /// are matched against the decoded payload's claims.
-    pub fn new(bundle_id: String, environment: Environment) -> Self {
+    ///
+    /// `app_apple_id` is Apple policy since upstream 6.0: **required when
+    /// `environment` is `Production`** (the numeric Apple ID from App Store
+    /// Connect → App Information), `None` for Sandbox / LocalTesting. The
+    /// caller validates this at credential-load time with an actionable error;
+    /// the upstream constructor is the fail-closed backstop.
+    pub fn new(
+        bundle_id: String,
+        environment: Environment,
+        app_apple_id: Option<i64>,
+    ) -> Result<Self, IapError> {
         // Upstream takes a vector of roots; Herald pins the single Apple Root CA - G3.
         let root_certificates = vec![APPLE_ROOT_CA_G3.to_vec()];
-        // app_apple_id is None: apps are identified by bundle_id; upstream only
-        // consults it for Production payloads lacking a bundleId (rare/legacy).
-        let inner = SignedDataVerifier::new(root_certificates, environment, bundle_id, None);
-        Self {
-            inner: Arc::new(inner),
-        }
+        Self::with_root_certificates_inner(root_certificates, environment, bundle_id, app_apple_id)
     }
 
     /// Test-only: pin a caller-supplied (self-signed fixture) trust anchor;
@@ -41,11 +47,28 @@ impl AppleVerifier {
         root_certificates: Vec<Vec<u8>>,
         bundle_id: String,
         environment: Environment,
-    ) -> Self {
-        let inner = SignedDataVerifier::new(root_certificates, environment, bundle_id, None);
-        Self {
+        app_apple_id: Option<i64>,
+    ) -> Result<Self, IapError> {
+        Self::with_root_certificates_inner(root_certificates, environment, bundle_id, app_apple_id)
+    }
+
+    fn with_root_certificates_inner(
+        root_certificates: Vec<Vec<u8>>,
+        environment: Environment,
+        bundle_id: String,
+        app_apple_id: Option<i64>,
+    ) -> Result<Self, IapError> {
+        let inner = SignedDataVerifier::new(
+            root_certificates,
+            environment,
+            bundle_id,
+            app_apple_id,
+            false,
+        )
+        .map_err(map_verifier_error)?;
+        Ok(Self {
             inner: Arc::new(inner),
-        }
+        })
     }
 
     /// Verifies a StoreKit 2 `jwsRepresentation`; any failure maps to [`IapError::AppleVerification`].
@@ -115,7 +138,9 @@ mod tests {
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
             Environment::LocalTesting,
-        );
+            None,
+        )
+        .expect("LocalTesting verifier construction needs no app_apple_id");
 
         let payload = serde_json::json!({
             "bundleId": "com.herald.test",
@@ -145,7 +170,9 @@ mod tests {
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
             Environment::LocalTesting,
-        );
+            None,
+        )
+        .expect("LocalTesting verifier construction needs no app_apple_id");
 
         let result = verifier.verify_signed_transaction("not-a-jws");
         assert!(
@@ -161,7 +188,9 @@ mod tests {
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
             Environment::LocalTesting,
-        );
+            None,
+        )
+        .expect("LocalTesting verifier construction needs no app_apple_id");
 
         let payload = serde_json::json!({
             "bundleId": "com.someone.else.app",
@@ -179,14 +208,35 @@ mod tests {
     }
 
     #[test]
+    fn production_environment_requires_app_apple_id() {
+        // WHY: Apple policy (upstream 6.0+): Production verification must be
+        // bound to the app's numeric Apple ID, not bundle id alone — otherwise
+        // verification silently degrades to a weaker identifier check.
+        let result = AppleVerifier::with_root_certificates(
+            vec![APPLE_ROOT_CA_G3.to_vec()],
+            "com.herald.test".to_string(),
+            Environment::Production,
+            None,
+        );
+        let err = result.err().map(|e| e.to_string());
+        assert!(
+            matches!(&err, Some(e) if e.contains("InvalidAppAppleId")),
+            "Production without app_apple_id must fail closed at construction, got {err:?}"
+        );
+    }
+
+    #[test]
     fn verify_signed_transaction_rejects_real_jws_under_production_no_chain() {
         // A Production verifier demands a real ES256 x5c chain; a well-formed
-        // local JWS without one must be rejected.
+        // local JWS without one must be rejected. app_apple_id is supplied so
+        // construction succeeds and the failure lands on the chain check.
         let verifier = AppleVerifier::with_root_certificates(
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
             Environment::Production,
-        );
+            Some(1_234_567_890),
+        )
+        .expect("Production verifier construction with app_apple_id");
 
         let header = serde_json::json!({ "alg": "ES256", "typ": "JWS" });
         let payload = serde_json::json!({
@@ -211,7 +261,9 @@ mod tests {
             vec![APPLE_ROOT_CA_G3.to_vec()],
             "com.herald.test".to_string(),
             Environment::LocalTesting,
-        );
+            None,
+        )
+        .expect("LocalTesting verifier construction needs no app_apple_id");
 
         // bundleId / environment live on the inner `data`; notificationUUID is required.
         let payload = serde_json::json!({
@@ -230,7 +282,7 @@ mod tests {
             .expect("LocalTesting notification with matching bundle should verify");
         assert_eq!(
             decoded.notification_type,
-            crate::apple::models::NotificationTypeV2::DidRenew
+            Some(crate::apple::models::NotificationTypeV2::DidRenew)
         );
         assert_eq!(
             decoded

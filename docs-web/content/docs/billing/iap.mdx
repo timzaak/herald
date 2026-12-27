@@ -37,11 +37,17 @@ Everything is idempotent on Apple `originalTransactionId` / Google `purchaseToke
 2. Find **App Store**, click **Configure**
 3. Fill the form:
    - **Bundle ID** (required): your app's bundle identifier, e.g. `com.example.myapp`
+   - **Apple App ID** (required for `production`): the numeric Apple ID from App Store Connect → **App Information** (e.g. `1234567890`). Apple's verification libraries refuse production receipts without it; sandbox never uses it, so leave it empty there
    - **Issuer ID** (required): App Store Connect → Users and Access → Integrations → App Store Connect API, copy the Issuer ID at the top
    - **Key ID** (required): create an API key in the same page (Team Keys), note its Key ID
    - **Private Key (.p8)** (required): download the `.p8` file when creating the key and paste its full PEM content. Apple only lets you download it once
    - **Environment**: `sandbox` while testing, `production` for the live app
 4. Click **Save**
+
+> **Note for existing production realms:** Apple's App ID requirement is enforced
+> fail-closed — a production realm without an Apple App ID fails credential
+> validation with a "not configured" (404) error until an admin fills the field on
+> the Payment Providers page.
 
 The private key is stored encrypted and shown masked. When editing later, leave it empty to keep the old value. After saving, Herald reminds you to set the server notification URL in App Store Connect — that is Step 3.
 
@@ -207,7 +213,7 @@ Confirm the notification URL in App Store Connect uses the right realm ID and th
 
 ## Checklist
 
-- [ ] App Store configured on the Payment Providers page (Bundle ID, Issuer ID, Key ID, .p8, environment)
+- [ ] App Store configured on the Payment Providers page (Bundle ID, Apple App ID, Issuer ID, Key ID, .p8, environment)
 - [ ] Google Play configured (Package Name, Service Account JSON), service account granted access in Play Console
 - [ ] Server notification URL (production + sandbox) set in App Store Connect, version V2
 - [ ] Products created in App Store Connect / Play Console, product IDs noted

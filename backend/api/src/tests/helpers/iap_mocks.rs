@@ -71,7 +71,9 @@ pub fn test_apple_ec_p8_pem() -> &'static str {
 }
 
 /// `environment` is written verbatim; the handler only accepts
-/// `production` / `sandbox`.
+/// `production` / `sandbox`. `app_apple_id: None` deliberately skips the row —
+/// pass None freely for sandbox (the key is optional there), or to exercise the
+/// production-without-app_apple_id fail-closed path.
 pub async fn insert_apple_realm_config(
     pool: &PgPool,
     realm_id: &str,
@@ -80,14 +82,19 @@ pub async fn insert_apple_realm_config(
     key_id: &str,
     private_key_p8: &str,
     environment: &str,
+    app_apple_id: Option<i64>,
 ) {
-    for (key, value, is_secret) in [
+    let mut rows: Vec<(&str, String, bool)> = vec![
         ("bundle_id", bundle_id.to_string(), false),
         ("issuer_id", issuer_id.to_string(), false),
         ("key_id", key_id.to_string(), false),
         ("private_key_p8", private_key_p8.to_string(), true),
         ("environment", environment.to_string(), false),
-    ] {
+    ];
+    if let Some(app_apple_id) = app_apple_id {
+        rows.push(("app_apple_id", app_apple_id.to_string(), false));
+    }
+    for (key, value, is_secret) in rows {
         sqlx::query(
             "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, is_secret, enabled, metadata)
              VALUES ($1, 'apple', $2, $3, $4, true, null)
@@ -351,11 +358,11 @@ impl GooglePlayMockServer {
 }
 
 pub fn fresh_rsa_pem() -> Vec<u8> {
-    use rand::rngs::OsRng;
+    use getrandom::SysRng;
     use rsa::pkcs1::EncodeRsaPrivateKey;
-    use rsa::{RsaPrivateKey, pkcs1::LineEnding};
-    let mut rng = OsRng;
-    let key = RsaPrivateKey::new(&mut rng, 2048).expect("generate RSA keypair");
+    use rsa::{PrivateKey, pkcs1::LineEnding};
+    let mut rng = SysRng;
+    let key = PrivateKey::new(&mut rng, 2048).expect("generate RSA keypair");
     key.to_pkcs1_pem(LineEnding::LF)
         .expect("encode PKCS#1 PEM")
         .as_bytes()

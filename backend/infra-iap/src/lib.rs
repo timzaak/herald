@@ -8,6 +8,9 @@ pub mod apple;
 pub mod error;
 pub mod google;
 
+#[cfg(test)]
+pub(crate) mod test_util;
+
 pub use apple::models::Environment as AppleEnvironment;
 pub use apple::server_api_client::AppleServerApiClient;
 pub use apple::verifier::{APPLE_ROOT_CA_G3, AppleVerifier};

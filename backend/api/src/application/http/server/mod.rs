@@ -1,6 +1,7 @@
 pub mod api_entities;
 pub mod app_state;
 
+use crate::observability::red_metrics::HTTPMetricsLayerBuilder;
 use axum::routing::{get, post};
 use axum::{
     Extension, Json, Router,
@@ -23,7 +24,6 @@ use tower_http::{
     services::{ServeDir, ServeFile},
     trace::TraceLayer,
 };
-use tower_otel_http_metrics::HTTPMetricsLayerBuilder;
 
 use super::points::routes;
 use utoipa::OpenApi;

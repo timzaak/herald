@@ -20,6 +20,9 @@ export const APPLE_CONFIG_KEYS = {
   KEY_ID: 'key_id',
   PRIVATE_KEY_P8: 'private_key_p8',
   ENVIRONMENT: 'environment',
+  // Numeric Apple App ID (App Store Connect → App Information); required when
+  // environment is 'production' — Apple policy enforced by the upstream library 6.0+.
+  APP_APPLE_ID: 'app_apple_id',
 } as const
 
 export const GOOGLE_CONFIG_KEYS = {

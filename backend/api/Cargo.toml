@@ -47,8 +47,10 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 tracing-opentelemetry = { workspace = true }
-# RED metrics middleware (versions/features pinned in backend/Cargo.toml [workspace.dependencies]).
-tower-otel-http-metrics = { workspace = true }
+# RED metrics middleware is vendored in-repo (observability::red_metrics) —
+# upstream tower-otel-http-metrics stalled on opentelemetry 0.30.
+http-body = "1"
+pin-project-lite = "0.2"
 # Phase 2 profiling — optional, default-off, NOT OTel-version-matrix.
 # Implementation (ConsoleLayer / pprof sampler endpoint) is intentionally NOT wired this phase.
 console-subscriber = { version = "0.5", optional = true }
@@ -89,7 +91,10 @@ base32 = { workspace = true }
 base64 = { workspace = true }
 totp-lite = { workspace = true }
 wiremock = { workspace = true }
-rsa = "0.9"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+# rsa 0.10 keygen wants rand-core 0.10 TryCryptoRng; getrandom::SysRng is the
+# canonical zero-setup provider (already in the tree via rsa).
+getrandom = "0.4"
 aes-gcm = { workspace = true }
 hmac = { workspace = true }
 sha2 = { workspace = true }
@@ -108,8 +113,8 @@ jsonwebtoken = { workspace = true }
 # MCP scenario tests: real rmcp client transport against the /mcp route.
 rmcp = { workspace = true, features = ["transport-streamable-http-client", "transport-streamable-http-client-reqwest", "client"] }
 # rmcp 3.x's StreamableHttpClient impl targets reqwest 0.13; the workspace
-# reqwest is 0.12. Renamed dep gives the tests the same reqwest copy rmcp
-# uses (feature set mirrors rmcp's own [dependencies.reqwest]).
+# reqwest is 0.12. This package alias pins the tests to the same reqwest
+# copy rmcp links (feature set mirrors rmcp's own [dependencies.reqwest]).
 rmcp-test-reqwest = { package = "reqwest", version = "0.13", default-features = false, features = ["json", "stream"] }
 
 [lints]

@@ -174,6 +174,17 @@ export function AppleIapConfigFormPage({
               required={!isEditing}
             />
 
+            <TextField
+              form={form}
+              name="appAppleId"
+              label={m['billing.apple_app_id']()}
+              dataTestId="apple-app-id-input"
+              placeholder="1234567890"
+              helpText={m['billing.apple_app_id_help']()}
+              // Apple policy: required in production, unused in sandbox.
+              required={form.state.values.environment === 'production'}
+            />
+
             <form.Field
               name="environment"
               children={(field) => (

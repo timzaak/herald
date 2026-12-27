@@ -36,7 +36,7 @@
 ### 2.1 包含功能
 
 - **App Store + Google Play 双平台内购**：作为与 Stripe、Creem 并列的独立支付渠道接入，覆盖 iOS（StoreKit 2）与 Android（Google Play Billing）
-- **IAP 凭证配置**：Realm Admin 在支付平台管理页配置 Apple（Bundle ID / Issuer ID / Key ID / `.p8` 私钥 / 通知环境 sandbox 或 production）与 Google（Package Name / Service Account JSON）的服务端校验凭证；Apple 侧另含服务端通知接收配置
+- **IAP 凭证配置**：Realm Admin 在支付平台管理页配置 Apple（Bundle ID / Apple App ID（数字，App Store Connect → App 信息；production 环境必填——Apple 官方验证库 6.0+ 政策，sandbox 不使用）/ Issuer ID / Key ID / `.p8` 私钥 / 通知环境 sandbox 或 production）与 Google（Package Name / Service Account JSON）的服务端校验凭证；Apple 侧另含服务端通知接收配置。**存量 production realm 迁移注意**：升级后未配置 Apple App ID 的 production realm 的凭证校验将 fail-closed（404 not configured），须在管理表单补配后方可恢复验证
 - **IAP 商品 → entitlement 映射**：复用现有 `provider_entitlement_mappings` 模型，provider 取 IAP 类型，external_product_id 取商店商品 ID；支持订阅（recurring）与消耗型积分包（one_time）两种商品类型
 - **客户端凭证提交驱动履约（主路径）**：移动 App 通过既有 api-billing 浏览器路由提交 Apple `jwsRepresentation`（JWS 密码学证明）或 Google `purchaseToken`，Herald 校验后履约，作为购买履约的权威触发源
 - **Apple 服务端通知兑付（事件流 + 兜底）**：接收 Apple App Store Server Notifications V2，驱动续费、退款、取消等后续生命周期，并对漏发的购买事件兜底

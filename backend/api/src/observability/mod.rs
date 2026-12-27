@@ -5,6 +5,7 @@
 //! since `with_endpoint(...)` does not append signal paths automatically.
 
 pub mod metrics_extractor;
+pub mod red_metrics;
 
 use std::time::Duration;
 
@@ -69,7 +70,7 @@ pub fn build_meter_provider(cfg: &ObservabilityConfig) -> ObservabilityHandles {
 
     let provider = SdkMeterProvider::builder().with_reader(reader).build();
 
-    // Register globally so tower-otel-http-metrics / global::meter(...) resolve here.
+    // Register globally so the vendored RED middleware / global::meter(...) resolve here.
     global::set_meter_provider(provider.clone());
 
     ObservabilityHandles {
