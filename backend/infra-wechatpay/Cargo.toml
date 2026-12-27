@@ -22,7 +22,7 @@ rsa = { version = "0.10", features = ["pkcs1v15"] }
 # X.509 parsing: downloaded platform certificates are X.509 `BEGIN CERTIFICATE`
 # PEMs, but `rsa`'s key parsers only accept SPKI/PKCS#1 — the SPKI public key
 # is extracted at download time. Already in the tree via infra-iap.
-x509-cert = { version = "0.2", default-features = false, features = ["pem"] }
+x509-cert = { version = "0.3", default-features = false, features = ["pem"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
