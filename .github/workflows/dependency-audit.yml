@@ -72,12 +72,16 @@ jobs:
         # - RUSTSEC-2026-0459 libsqlite3-sys 0.30.1 — not in the linux-gnu
         #   target graph; the shipped service uses Postgres and Redis only.
         #   Expiry: 2027-03-31.
-        run: cargo audit \
-          --ignore RUSTSEC-2023-0071 \
-          --ignore RUSTSEC-2026-0387 \
-          --ignore RUSTSEC-2026-0620 \
-          --ignore RUSTSEC-2026-0235 \
-          --ignore RUSTSEC-2026-0459
+        # Block scalar (`|`): a plain scalar here folds the backslash line
+        # continuations into `\ ` (escaped space), turning each `--ignore`
+        # into an unrecognized subcommand with a leading space.
+        run: |
+          cargo audit \
+            --ignore RUSTSEC-2023-0071 \
+            --ignore RUSTSEC-2026-0387 \
+            --ignore RUSTSEC-2026-0620 \
+            --ignore RUSTSEC-2026-0235 \
+            --ignore RUSTSEC-2026-0459
 
   npm-audit:
     name: npm audit (${{ matrix.project }})

@@ -123,10 +123,14 @@ fn decrypt_platform_cert(
         ..
     } = &entry.encrypt_certificate;
     let cert_pem = decrypt_aes_gcm(ciphertext, associated_data, nonce, api_v3_key)?;
+    // Store the bare SPKI public key, not the certificate: verification parses
+    // SPKI/PKCS#1 PEMs only, so an unextracted X.509 cert would reject every
+    // legitimate callback. Fail-closed on unparseable certs (no cache poisoning).
+    let public_key_pem = crate::signing::extract_spki_public_key_pem(&cert_pem)?;
     let expire_time = parse_rfc3339(&entry.expire_time)?;
     Ok(PlatformCert {
         serial_no: entry.serial_no.clone(),
-        public_key_pem: cert_pem,
+        public_key_pem,
         expire_time,
     })
 }
@@ -161,8 +165,32 @@ mod tests {
     #[test]
     fn parse_platform_certs_decrypts_entries() {
         let key = b"0123456789abcdef0123456789abcdef";
+        // A real X.509 cert PEM: WeChat delivers certificates, and the stored
+        // value must be the extracted bare SPKI public key (P1-1), not the cert.
+        let cert_pem = include_str!("../tests/test_platform_cert.pem");
+        let ct = encrypt_for_cert(cert_pem, key, b"nonce1234567", "cert");
+        let body = format!(
+            "[{{\"serial_no\":\"S1\",\"effective_time\":\"2026-01-01T00:00:00+08:00\",\"expire_time\":\"2027-01-01T00:00:00+08:00\",\"encrypt_certificate\":{{\"algorithm\":\"AEAD_AES_256_GCM\",\"nonce\":\"nonce1234567\",\"associated_data\":\"cert\",\"ciphertext\":\"{ct}\"}}}}]"
+        );
+        let certs = parse_platform_certs(&body, std::str::from_utf8(key).unwrap()).unwrap();
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].serial_no, "S1");
+        assert!(
+            certs[0]
+                .public_key_pem
+                .starts_with("-----BEGIN PUBLIC KEY-----"),
+            "downloaded certs must be stored as bare SPKI public keys, got: {}",
+            &certs[0].public_key_pem[..40]
+        );
+    }
+
+    // Fail-closed: a corrupt certificate must error at download-parse time
+    // instead of poisoning the cache with a key that rejects every callback.
+    #[test]
+    fn parse_platform_certs_rejects_unparseable_certificate() {
+        let key = b"0123456789abcdef0123456789abcdef";
         let ct = encrypt_for_cert(
-            "-----BEGIN CERTIFICATE-----x-----END CERTIFICATE-----",
+            "-----BEGIN CERTIFICATE-----not-a-cert-----END CERTIFICATE-----",
             key,
             b"nonce1234567",
             "cert",
@@ -170,10 +198,11 @@ mod tests {
         let body = format!(
             "[{{\"serial_no\":\"S1\",\"effective_time\":\"2026-01-01T00:00:00+08:00\",\"expire_time\":\"2027-01-01T00:00:00+08:00\",\"encrypt_certificate\":{{\"algorithm\":\"AEAD_AES_256_GCM\",\"nonce\":\"nonce1234567\",\"associated_data\":\"cert\",\"ciphertext\":\"{ct}\"}}}}]"
         );
-        let certs = parse_platform_certs(&body, std::str::from_utf8(key).unwrap()).unwrap();
-        assert_eq!(certs.len(), 1);
-        assert_eq!(certs[0].serial_no, "S1");
-        assert!(certs[0].public_key_pem.contains("BEGIN CERTIFICATE"));
+        let result = parse_platform_certs(&body, std::str::from_utf8(key).unwrap());
+        assert!(
+            result.is_err(),
+            "an unparseable X.509 cert must fail the parse, not store an unusable key"
+        );
     }
 
     // Regression (review 20260919 finding 6): a cert stays usable until it actually

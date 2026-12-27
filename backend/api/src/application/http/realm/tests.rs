@@ -292,7 +292,7 @@ async fn test_create_realm_duplicate_id_fails(ctx: &mut RealmTestContext) {
 
 #[test_context(RealmTestContext)]
 #[tokio::test]
-async fn test_delete_realm_not_supported(ctx: &mut RealmTestContext) {
+async fn test_delete_realm_success_and_wipes_data(ctx: &mut RealmTestContext) {
     let (admin_token, admin_user_id) =
         create_admin_session_with_user(ctx, "delete@cas.com", 1800).await;
     grant_realm_admin_role(ctx, &admin_user_id).await;
@@ -328,5 +328,87 @@ async fn test_delete_realm_not_supported(ctx: &mut RealmTestContext) {
         .unwrap();
 
     let resp = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        resp.status(),
+        StatusCode::NO_CONTENT,
+        "realm.manage in the admin realm deletes the realm (realm.manage is the create/delete permission)"
+    );
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/realms/deletetest")
+        .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[test_context(RealmTestContext)]
+#[tokio::test]
+async fn test_delete_realm_rejects_admin_realm(ctx: &mut RealmTestContext) {
+    let (admin_token, admin_user_id) =
+        create_admin_session_with_user(ctx, "deleteadmin@cas.com", 1800).await;
+    grant_realm_admin_role(ctx, &admin_user_id).await;
+
+    let app = ctx.create_unified_test_router();
+
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/api/realms/admin")
+        .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::BAD_REQUEST,
+        "the admin realm hosts the platform operators — deletion must be refused"
+    );
+}
+
+#[test_context(RealmTestContext)]
+#[tokio::test]
+async fn test_delete_realm_requires_realm_manage(ctx: &mut RealmTestContext) {
+    let (admin_token, admin_user_id) =
+        create_admin_session_with_user(ctx, "deletenoperm@cas.com", 1800).await;
+    // Deliberately NOT granted realm-admin (no realm.manage).
+
+    let app = ctx.create_unified_test_router();
+
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/api/realms/some-other-realm")
+        .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::FORBIDDEN,
+        "deletion requires realm.manage; a session without it must be denied"
+    );
+}
+
+#[test_context(RealmTestContext)]
+#[tokio::test]
+async fn test_delete_missing_realm_returns_404(ctx: &mut RealmTestContext) {
+    let (admin_token, admin_user_id) =
+        create_admin_session_with_user(ctx, "delete404@cas.com", 1800).await;
+    grant_realm_admin_role(ctx, &admin_user_id).await;
+
+    let app = ctx.create_unified_test_router();
+
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/api/realms/never-existed")
+        .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }

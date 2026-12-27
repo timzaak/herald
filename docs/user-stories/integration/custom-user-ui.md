@@ -214,7 +214,7 @@ When 集成方前端尝试查看资料
 Then Herald 拒绝并提示未授权
 ```
 
-> 备注：头像上传或编辑不在本故事范围；语言偏好的业务意义（认证邮件语言）见 [core/email-enhance.md](email-enhance.md) 与 [core/i18n.md](../core/i18n.md)。
+> 备注：头像上传或编辑不在本故事范围；语言偏好的业务意义（认证邮件语言）见 [core/email-enhance.md](../core/email-enhance.md) 与 [core/i18n.md](../core/i18n.md)。
 
 ---
 

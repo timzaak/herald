@@ -2,6 +2,7 @@ use sqlx::{PgPool, Row};
 use std::sync::Arc;
 use tracing::info;
 
+use crate::admin::user::get_admin_root_id;
 use crate::domain::rbac_init::RealmInitializationService;
 
 /// Idempotent default-RBAC initialization for the admin realm.
@@ -46,17 +47,4 @@ where
 
     info!("Admin realm RBAC initialized successfully");
     Ok(())
-}
-
-async fn get_admin_root_id(pg: &PgPool) -> anyhow::Result<(String, String)> {
-    let realm_id: String = sqlx::query("SELECT id FROM realm LIMIT 1")
-        .fetch_one(pg)
-        .await
-        .map(|x| x.get("id"))?;
-    // roles.client_id stores the client identifier string (e.g. 'admin-web-console'), not the UUID.
-    let client_id: String = sqlx::query("SELECT client_id FROM client_app LIMIT 1")
-        .fetch_one(pg)
-        .await
-        .map(|x| x.get("client_id"))?;
-    Ok((realm_id, client_id))
 }

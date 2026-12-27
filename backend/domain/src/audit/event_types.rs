@@ -47,6 +47,8 @@ pub enum AuditAction {
     RealmCreate,
     #[serde(rename = "realm.rbac_init")]
     RealmRbacInit,
+    #[serde(rename = "realm.delete")]
+    RealmDelete,
     /// Non-payment realm config via the generic configs API (payment providers keep dedicated `payment_config.*` actions)
     #[serde(rename = "realm_config.update")]
     RealmConfigUpdate,

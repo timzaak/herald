@@ -214,6 +214,18 @@ pub trait RealmService: Send + Sync {
         request: UpdateRealmRequest,
     ) -> impl Future<Output = Result<Realm, CoreError>> + Send;
 
+    /// Deletes a realm and ALL data scoped to it (accounts, clients, RBAC,
+    /// billing, points, attributes, webhooks — the full per-realm surface).
+    /// Requires `realm.manage` in the admin realm; the admin realm itself can
+    /// never be deleted. Audit rows for the deleted realm are removed with it;
+    /// the deletion itself is audited under the actor's realm, so it survives.
+    fn delete_realm(
+        &self,
+        identity: Identity,
+        ctx: AuditContext,
+        id: String,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     fn get_public_realm_info(
         &self,
         id: String,

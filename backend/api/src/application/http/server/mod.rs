@@ -308,6 +308,9 @@ pub struct HealthCheckResponse {
         realm::crud::get_realm,
         realm::crud::create_realm,
         realm::crud::update_realm,
+        // Not exposed yet: keep in sync with the dormant DELETE route in
+        // realm::realm_router (test-only until it ships).
+        // realm::crud::delete_realm,
         user::permissions::get_user_permissions,
         user::roles::get_user_roles,
         user::get_profile,

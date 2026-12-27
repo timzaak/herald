@@ -55,19 +55,19 @@ description: "Herald 的安全自查清单：认证流程、令牌存储、租�
 
 **所有入站支付 webhook 在解析任何内容之前先对原始请求字节验签**，未认证字节永远到不了 JSON 解析器。
 
-- **Stripe**：`t=…,v1=…` HMAC-SHA256 对 `"{timestamp}.{原始body}"`，±15 分钟重放窗口，常量时间比较，失败 → 400（`backend/api-billing/src/stripe_webhook_handlers.rs:3476-3524`——验签在 `:3515-3519`，解析在 `:3521`；验签函数 `backend/infra-stripe/src/client.rs:569-637`）。
+- **Stripe**：`t=…,v1=…` HMAC-SHA256 对 `"{timestamp}.{原始body}"`，±15 分钟重放窗口，常量时间比较；伪造或过期签名 → 401，畸形/缺失头 → 400（`backend/api-billing/src/stripe_webhook_handlers.rs:3476-3524`——验签在 `:3515-3519`，解析在 `:3521`；验签函数 `backend/infra-stripe/src/client.rs:569-638`）。
 - **Creem**：`hmac` crate 常量时间 `verify_slice` 对原始 body 做 hex HMAC-SHA256，失败 → 401（`backend/api-billing/src/webhooks.rs:22-41`，handler `backend/api-billing/src/webhook_handlers.rs:2231-2278`）。
-- **微信支付 v3**：RSA-SHA256 平台证书验签对 `{timestamp}\n{nonce}\n{原始body}\n`，同样 ±15 分钟窗口，先验签后解密；金额不符与跨 realm 均被拒；失败 → 422 FAIL 且零状态变更（`backend/api-billing/src/wechat_webhook_handlers.rs:79-168`、`backend/infra-wechatpay/src/signing.rs:66-81`）。
+- **微信支付 v3**：RSA-SHA256 平台证书验签对 `{timestamp}\n{nonce}\n{原始body}\n`，同样 ±15 分钟窗口，先验签后解密；金额不符与跨 realm 均被拒；失败 → 422 FAIL 且零状态变更（`backend/api-billing/src/wechat_webhook_handlers.rs:79-168`、`backend/infra-wechatpay/src/signing.rs:100-115`）。自动下载的平台证书（`GET /v3/certificates`）是 X.509 PEM；下载时即提取 SPKI 公钥入库，保证存储的密钥一定可解析（`backend/infra-wechatpay/src/signing.rs:64-97`，落库在 `backend/infra-wechatpay/src/platform_certs.rs:115-137`）；解析失败的证书在下载期即报错，不会污染缓存。
 - **Apple App Store**：JWS 以捆绑的 Apple Root CA-G3 作为唯一信任锚校验，并匹配 bundle ID 与环境（`backend/infra-iap/src/apple/verifier.rs:15-39`）；内嵌交易 JWS 单独再验；退款/吊销处理先于权益发放。Google Play 无 webhook 面——收据经 Google 官方 API 服务端到服务端校验，并做归属（`obfuscatedExternalAccountId`）与商品 ID 匹配。
 - **幂等**：每个事件按唯一 `(realm, provider, external_event_id)` 行去重，履约层再加 Redis 幂等键；状态标记丢失绝不判为"新事件"（一个恰好此形的 fail-open 缺陷在早期审计中被发现并修复，`backend/domain/src/points/idempotency_service.rs:104-116`）。补偿任务只重放 `processed` 为假的事件，补漏不会重复履约。
 
-**已知限制**：微信支付验签依赖手工配置 `platform_public_key`；平台证书自动下载路径目前无法解析 X.509 证书 PEM 并 fail-closed（未手工配置前所有回调被 422 拒绝）。启用微信支付前请先看部署指南。
+**已知限制**：微信支付验签此前无已知缺口——早前的缺陷（自动下载的 X.509 证书无法按裸公钥解析，未手工配置 `platform_public_key` 前所有回调被 422 拒绝）已修复：下载时即提取 SPKI 公钥（`backend/infra-wechatpay/src/signing.rs:64-97`）。手工 `platform_public_key` 覆盖路径保持不变、继续支持。
 
 **测试**：`wechat_webhook_scenarios.rs`（`test_wechat_callback_invalid_signature_rejected`——无签名 → 422 且不落事件；`test_wechat_callback_amount_mismatch_rejected`；`test_wechat_callback_duplicate_event_no_double_grant`）、`apple_webhook_scenarios.rs`（`test_iap_apple_webhook_tampered_leaf_cert_rejected`，无效签名 → 200 但零副作用）、`iap_receipt_scenarios.rs`（错误信任锚 → 422）、`webhook_grant_idempotency_scenarios.rs`（Stripe/Creem 重复事件不重复发放）、`webhook_compensation_scenarios.rs`（已处理事件跳过）。
 
 ## 密钥管理
 
-**启动门禁**（生产环境；`backend/api/src/config.rs:296-338`）：JWT secret ≥32 字符非占位符（任何环境都不得为空，`backend/api/src/lib.rs:427-439`）；custom-domain `ask_key` ≥32 字符；`ADMIN_PASSWORD` 必填且 ≥12 字符——bootstrap 在生产拒绝以默认密码种子管理员（`backend/core/src/admin/user.rs:55-71`）；`TOTP_SECRET_KEY` ≥32 字符；API key salt ≥16 字符且不等于源码公开的默认值；`INTERNAL_API_KEY` 若启用 ≥32 字符——未设置时内部路由根本不挂载且中间件 fail-closed 返回 401（`backend/api-base/src/application/http/internal_auth.rs:114-146`，条件挂载 `backend/api/src/application/http/server/mod.rs:45-54`）。无法解析的 trusted-proxy CIDR 会让启动中止而不是静默降级（`backend/api-base/src/application/http/real_ip.rs:23-38`）。`app_env` 可识别但拼写错误的值会被拒绝，生产门禁不会因拼写失误被绕过（`backend/api/src/config.rs:247-258`）。
+**启动门禁**（生产环境；`backend/api/src/config.rs:296-338`）：JWT secret ≥32 字符非占位符（任何环境都不得为空，`backend/api/src/lib.rs:427-439`）；custom-domain `ask_key` ≥32 字符；`ADMIN_PASSWORD` 必填且 ≥12 字符——bootstrap 在生产拒绝以默认密码种子管理员（`backend/core/src/admin/user.rs:63-77`）；`TOTP_SECRET_KEY` ≥32 字符；API key salt ≥16 字符且不等于源码公开的默认值；`INTERNAL_API_KEY` 若启用 ≥32 字符——未设置时内部路由根本不挂载且中间件 fail-closed 返回 401（`backend/api-base/src/application/http/internal_auth.rs:114-146`，条件挂载 `backend/api/src/application/http/server/mod.rs:45-54`）。无法解析的 trusted-proxy CIDR 会让启动中止而不是静默降级（`backend/api-base/src/application/http/real_ip.rs:23-38`）。`app_env` 可识别但拼写错误的值会被拒绝，生产门禁不会因拼写失误被绕过（`backend/api/src/config.rs:247-258`）。
 
 **静态加密**：上游凭据（Stripe/Creem key、Apple p8、Google 服务账号、微信私钥、SMTP/LDAP/短信密钥）以 JWT secret 派生 KEK 做 AES-256-GCM 密封（`backend/infra/src/secret_sealing.rs`）；OIDC 签名私钥同样密封（`backend/infra/src/oidc_signing_key.rs`）。
 
@@ -77,7 +77,7 @@ description: "Herald 的安全自查清单：认证流程、令牌存储、租�
 
 直说——没有局限清单的自查是宣传，不是证据：
 
-- **微信支付证书自动下载 fail-closed 失效**（上文已述）：需手工配置 `platform_public_key` 用于验签。
+- **微信支付证书自动下载**现已对每个下载的 X.509 证书提取 SPKI 公钥（`backend/infra-wechatpay/src/signing.rs:64-97`）；此前失效的路径（证书无法按裸公钥解析，自动配置的 realm 拒绝全部回调）已修复——回归测试：`spki_extracted_from_x509_cert_verifies_callback_signature`、`spki_extracted_from_x509_cert_rejects_forged_signature`、`parse_platform_certs_rejects_unparseable_certificate`。
 - **微信小程序令牌**是发给小程序客户端的短时效 HS256 JWT；Herald 服务端从不校验它（没有任何端点接受它），但签发后无法在过期前吊销（默认 7 天）。
 - **自助改密/重置后的会话吊销是 best-effort**：若操作中令牌存储不可达，旧会话可能短暂存活（受刷新令牌绝对 TTL 上限约束）；管理员发起的禁用则把吊销失败当作硬错误。
 - **限流与部分启动门禁只在生产环境生效**（`app_env=production`）；非生产部署为开发体验有意跳过。打包 Docker 镜像默认即生产配置。

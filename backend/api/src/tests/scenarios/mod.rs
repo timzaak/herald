@@ -24,6 +24,7 @@ pub mod placeholder_email_bind_scenarios;
 pub mod public_config_scenarios;
 pub mod realm_access_scenarios;
 pub mod realm_admin_creation_scenarios;
+pub mod realm_deletion_scenarios;
 pub mod realm_isolation_scenarios;
 pub mod realm_manage_permission_scenarios;
 pub mod realm_passkey_config_scenarios;

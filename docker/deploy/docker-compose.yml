@@ -58,7 +58,7 @@ services:
         condition: service_healthy
     environment:
       # Required env (read at runtime, NOT from config.toml)
-      # Production refuses to start without ADMIN_PASSWORD (backend/core/src/admin/user.rs:62).
+      # Production refuses to start without ADMIN_PASSWORD (backend/core/src/admin/user.rs:68).
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required in production}
       ADMIN_REALM_ID: ${ADMIN_REALM_ID:-admin}
@@ -66,7 +66,7 @@ services:
       # Leave UNSET in production: with no value the middleware rejects every
       # request (fail-closed). Only the demo e2e suite needs it.
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
-      # TOTP HMAC key — must be >=32 bytes (backend/domain/src/user_totp/service.rs:182).
+      # TOTP HMAC key — must be >=32 bytes (backend/domain/src/user_totp/service.rs:172-177).
       TOTP_SECRET_KEY: ${TOTP_SECRET_KEY:?TOTP_SECRET_KEY is required (>=32 bytes)}
     volumes:
       # Config is TOML, not env (ApiConfig::load reads only from file).

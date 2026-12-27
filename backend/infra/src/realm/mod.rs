@@ -1,6 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Statement, TransactionTrait,
 };
 use std::sync::Arc;
 
@@ -207,9 +207,117 @@ impl RealmRepository for PostgresRealmRepository {
         Ok(Self::to_domain(&result))
     }
 
-    async fn delete_realm(&self, _id: &str) -> Result<(), CoreError> {
-        Err(CoreError::BadRequest(
-            "Realm deletion is not supported".to_string(),
-        ))
+    async fn delete_realm(&self, id: &str) -> Result<(), CoreError> {
+        // Full wipe in one transaction, children before ON DELETE RESTRICT
+        // parents — the per-table comments below carry the FK audit. Tables
+        // without a realm_id column follow their parents via FK CASCADE.
+        let txn = self.db.begin().await?;
+        let backend = self.db.get_database_backend();
+
+        for &sql in WIPE_TABLE_STATEMENTS {
+            txn.execute(Statement::from_sql_and_values(
+                backend,
+                sql,
+                [id.to_string().into()],
+            ))
+            .await
+            .map_err(|e| {
+                tracing::error!(realm_id = %id, table_sql = %sql, error = %e, "realm wipe step failed");
+                CoreError::InternalServerError(format!("Failed to delete realm data ({e})"))
+            })?;
+        }
+
+        // The realm row last: FK cascades for the six realm-referencing
+        // tables fire here (their rows are already gone — no-ops).
+        realm::Entity::delete_by_id(id.to_string())
+            .exec(&txn)
+            .await
+            .map_err(|e| {
+                tracing::error!(realm_id = %id, error = %e, "realm row delete failed");
+                CoreError::InternalServerError(format!("Failed to delete realm row ({e})"))
+            })?;
+
+        txn.commit().await?;
+        tracing::info!(
+            realm_id = %id,
+            tables = WIPE_TOTAL_TABLES,
+            "realm and all realm-scoped data deleted"
+        );
+        Ok(())
     }
 }
+
+/// FK-safe ordered wipes for every realm-scoped table (regenerate from
+/// `app/migrations/*.sql`; table names static — only `realm_id` is bound).
+/// `oidc_signing_key` is platform-level and deliberately untouched.
+const WIPE_TABLE_STATEMENTS: &[&str] = &[
+    // Outbound webhooks: delivery → event → subscription (delivery RESTRICTs both)
+    "DELETE FROM outbound_delivery WHERE realm_id = $1",
+    "DELETE FROM outbound_event WHERE realm_id = $1",
+    "DELETE FROM webhook_subscription WHERE realm_id = $1",
+    // External MCP resources: grants before resources
+    "DELETE FROM external_resource_grant WHERE realm_id = $1",
+    "DELETE FROM external_mcp_resource WHERE realm_id = $1",
+    // Realm-scoped audit history (compliance wipe)
+    "DELETE FROM audit_events WHERE realm_id = $1",
+    // Realm configuration surfaces
+    "DELETE FROM custom_domain_mapping WHERE realm_id = $1",
+    "DELETE FROM email_verification_code WHERE realm_id = $1",
+    "DELETE FROM email_templates WHERE realm_id = $1",
+    "DELETE FROM oauth_provider_config WHERE realm_id = $1",
+    "DELETE FROM idempotency_keys WHERE realm_id = $1",
+    "DELETE FROM realm_config WHERE realm_id = $1",
+    // Billing core (payment rows before attempts parents cascade fine; RESTRICT targets are account-facing)
+    "DELETE FROM payment_event WHERE realm_id = $1",
+    "DELETE FROM payment_refunds WHERE realm_id = $1",
+    "DELETE FROM payment_attempts WHERE realm_id = $1",
+    "DELETE FROM invoice_number_counter WHERE realm_id = $1",
+    // Legal: consent RESTRICTs agreement_version
+    "DELETE FROM user_agreement_consent WHERE realm_id = $1",
+    "DELETE FROM legal_agreement_draft WHERE realm_id = $1",
+    "DELETE FROM legal_agreement_version WHERE realm_id = $1",
+    // User-scoped data
+    "DELETE FROM user_attribute_value WHERE realm_id = $1",
+    "DELETE FROM user_attribute_definition WHERE realm_id = $1",
+    "DELETE FROM user_client_grant WHERE realm_id = $1",
+    "DELETE FROM user_passkey_credential WHERE realm_id = $1",
+    "DELETE FROM profile WHERE realm_id = $1",
+    // Points: RESTRICT chain bottom-up (records→ledger, allocations/quota/
+    // schedules/transactions→events/rules→buckets+pem, wallets→buckets).
+    "DELETE FROM points_grant_records WHERE realm_id = $1",
+    "DELETE FROM points_consumption_allocations WHERE realm_id = $1",
+    "DELETE FROM points_quota_entitlements WHERE realm_id = $1",
+    "DELETE FROM points_grant_schedules WHERE realm_id = $1",
+    "DELETE FROM points_transactions WHERE realm_id = $1",
+    "DELETE FROM points_revocation_records WHERE realm_id = $1",
+    "DELETE FROM points_credit_ledger WHERE realm_id = $1",
+    "DELETE FROM points_distribution_events WHERE realm_id = $1",
+    "DELETE FROM points_distribution_rules WHERE realm_id = $1",
+    "DELETE FROM points_wallets WHERE realm_id = $1",
+    "DELETE FROM credit_bucket_client_apps WHERE realm_id = $1",
+    "DELETE FROM credit_buckets WHERE realm_id = $1",
+    // Subscriptions RESTRICT account; rules/events RESTRICT provider_entitlement_mappings
+    "DELETE FROM subscription_history WHERE realm_id = $1",
+    "DELETE FROM subscription WHERE realm_id = $1",
+    "DELETE FROM provider_entitlement_mappings WHERE realm_id = $1",
+    "DELETE FROM provider WHERE realm_id = $1",
+    // Invoices cascade from realm, deleted explicitly for a visible wipe set
+    "DELETE FROM invoice WHERE realm_id = $1",
+    "DELETE FROM invoice_seller_config WHERE realm_id = $1",
+    "DELETE FROM credit_note WHERE realm_id = $1",
+    // Organizations RESTRICT client_app; org_memberships.role_id NO ACTION roles → orgs before both
+    "DELETE FROM organizations WHERE realm_id = $1",
+    // client_api_keys RESTRICT client_app
+    "DELETE FROM client_api_keys WHERE realm_id = $1",
+    "DELETE FROM role_policies WHERE realm_id = $1",
+    "DELETE FROM user_roles WHERE realm_id = $1",
+    "DELETE FROM permissions WHERE realm_id = $1",
+    "DELETE FROM roles WHERE realm_id = $1",
+    "DELETE FROM user_totp_config WHERE realm_id = $1",
+    // account after its RESTRICT children (subscription, points_distribution_events) and scope rows
+    "DELETE FROM account WHERE realm_id = $1",
+    // client_app last among tables (RESTRICTed by organizations/client_api_keys/credit_bucket_client_apps)
+    "DELETE FROM client_app WHERE realm_id = $1",
+];
+
+const WIPE_TOTAL_TABLES: usize = WIPE_TABLE_STATEMENTS.len() + 1;
