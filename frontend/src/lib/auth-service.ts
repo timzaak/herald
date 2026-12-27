@@ -181,7 +181,8 @@ export async function switchFirstPartyClient(
   })
   assertActiveHeraldClient(herald)
   if (!data) {
-    throw new ClientSwitchError(response.status, resolveApiError(error).code, error)
+    // hey-api 0.99 types `response` as optional; a missing response carries no status.
+    throw new ClientSwitchError(response?.status ?? 0, resolveApiError(error).code, error)
   }
   return data
 }

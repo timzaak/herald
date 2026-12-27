@@ -27,3 +27,6 @@ coverage/
 
 # Local scratch/build output (e.g. esbuild experiments)
 tmp/
+
+# Paraglide 3 compile cache (regenerated on every compile)
+project.inlang/cache/

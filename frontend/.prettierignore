@@ -8,3 +8,4 @@ package-lock.json
 
 # Generated files
 src/routeTree.gen.ts
+project.inlang/cache/
