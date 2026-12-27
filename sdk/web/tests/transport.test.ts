@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from './mocks/server'
-import { makeClient, makeStatus, makeTokens, urls } from './helpers'
+import { makeClient, makeStatus, makeTokens, observedAcceptLanguage, urls } from './helpers'
 
 const RETRY = 'X-Herald-Refresh-Retried'
 
@@ -137,7 +137,7 @@ describe('transport (US-JS-005 / DEC-007)', () => {
 describe('client-level locale → Accept-Language (US-EE-001 / DEC-email-enhance-007)', () => {
   function registerCapturing(seen: Array<string | null>) {
     return http.post(urls.register, ({ request }) => {
-      seen.push(request.headers.get('accept-language'))
+      seen.push(observedAcceptLanguage(request))
       return HttpResponse.json({ message: 'registered', verificationRequired: true })
     })
   }
@@ -179,7 +179,7 @@ describe('client-level locale → Accept-Language (US-EE-001 / DEC-email-enhance
     let seen: string | null = 'unset'
     server.use(
       http.get(urls.status, ({ request }) => {
-        seen = request.headers.get('accept-language')
+        seen = observedAcceptLanguage(request)
         return HttpResponse.json(makeStatus())
       }),
     )
