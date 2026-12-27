@@ -24,11 +24,11 @@
     "test:run": "vitest run"
   },
   "devDependencies": {
-    "@hey-api/openapi-ts": "^0.92.3",
-    "jsdom": "^28.1.0",
-    "msw": "^2.7.1",
-    "tsup": "^8.3.5",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.7"
+    "@hey-api/openapi-ts": "^0.99.0",
+    "jsdom": "^31.3.0",
+    "msw": "^3.0.13",
+    "tsup": "^9.0.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }
