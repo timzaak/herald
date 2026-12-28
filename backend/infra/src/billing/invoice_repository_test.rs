@@ -39,7 +39,7 @@ async fn create_test_realms(db: &DatabaseConnection) {
     let backend = db.get_database_backend();
     for realm_id in test_realm_ids() {
         let _ = db
-            .execute(Statement::from_string(
+            .execute_raw(Statement::from_string(
                 backend,
                 format!(
                     "INSERT INTO realm (id, name) VALUES ('{}', 'Test Realm {}') ON CONFLICT (id) DO NOTHING",
@@ -57,7 +57,7 @@ async fn create_test_accounts(db: &DatabaseConnection) {
     for realm_id in test_realm_ids() {
         let account_id = test_account_id(realm_id);
         let _ = db
-            .execute(Statement::from_string(
+            .execute_raw(Statement::from_string(
                 backend,
                 format!(
                     "INSERT INTO account (id, realm_id, email, status) VALUES ('{}', '{}', 'test@{}', 1) ON CONFLICT (id) DO NOTHING",
@@ -68,7 +68,7 @@ async fn create_test_accounts(db: &DatabaseConnection) {
 
         let user_id = test_user_id(realm_id);
         let _ = db
-            .execute(Statement::from_string(
+            .execute_raw(Statement::from_string(
                 backend,
                 format!(
                     "INSERT INTO account (id, realm_id, email, status) VALUES ('{}', '{}', 'user@{}', 1) ON CONFLICT (id) DO NOTHING",

@@ -135,7 +135,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
             "SELECT {DEFINITION_COLUMNS} FROM user_attribute_definition \
              WHERE realm_id = $1 ORDER BY created_at, id"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(realm_id)
             .fetch_all(&*self.pool)
             .await
@@ -181,7 +181,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              RETURNING {DEFINITION_COLUMNS}"
         );
-        let row = sqlx::query(&insert_sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(insert_sql))
             .bind(realm_id)
             .bind(name)
             .bind(&patch.display_name)
@@ -220,7 +220,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
             "SELECT {DEFINITION_COLUMNS} FROM user_attribute_definition \
              WHERE realm_id = $1 AND name = $2 FOR UPDATE"
         );
-        let existing = sqlx::query(&select_sql)
+        let existing = sqlx::query(sqlx::AssertSqlSafe(select_sql))
             .bind(realm_id)
             .bind(name)
             .fetch_optional(&mut *tx)
@@ -247,7 +247,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
              WHERE realm_id = $1 AND name = $2 \
              RETURNING {DEFINITION_COLUMNS}"
         );
-        let row = sqlx::query(&update_sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(update_sql))
             .bind(realm_id)
             .bind(name)
             .bind(&patch.display_name)
@@ -277,7 +277,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
             "DELETE FROM user_attribute_definition WHERE realm_id = $1 AND name = $2 \
              RETURNING {DEFINITION_COLUMNS}"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(realm_id)
             .bind(name)
             .fetch_optional(&*self.pool)
@@ -347,7 +347,7 @@ impl UserAttributeRepository for PostgresUserAttributeRepository {
                  WHERE realm_id = $1 AND name = ANY($2) FOR SHARE"
             ),
         };
-        let rows = sqlx::query(&select_sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(select_sql))
             .bind(realm_id)
             .bind(&names)
             .fetch_all(&mut *tx)

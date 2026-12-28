@@ -335,9 +335,9 @@ impl OrgMembershipRepository for PostgresOrgMembershipRepository {
         org_id: Uuid,
         user_id: Uuid,
     ) -> Result<Option<OrgMemberDetail>, CoreError> {
-        let row: Option<MemberDetailRow> = sqlx::query_as(&format!(
+        let row: Option<MemberDetailRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{MEMBER_DETAIL_SQL} WHERE m.org_id = $1 AND m.user_id = $2"
-        ))
+        )))
         .bind(org_id)
         .bind(user_id)
         .fetch_optional(&self.pool)
@@ -354,9 +354,9 @@ impl OrgMembershipRepository for PostgresOrgMembershipRepository {
         page_size: u64,
     ) -> Result<(Vec<OrgMemberDetail>, i64), CoreError> {
         let offset = page.saturating_sub(1).saturating_mul(page_size);
-        let rows: Vec<MemberDetailRow> = sqlx::query_as(&format!(
+        let rows: Vec<MemberDetailRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{MEMBER_DETAIL_SQL} WHERE m.org_id = $1 ORDER BY m.created_at, m.id LIMIT $2 OFFSET $3"
-        ))
+        )))
         .bind(org_id)
         .bind(page_size as i64)
         .bind(offset as i64)

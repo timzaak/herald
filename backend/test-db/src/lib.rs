@@ -62,19 +62,22 @@ pub async fn recreate_template_schema(pool: &PgPool, schema_name: &str) {
     .unwrap_or(false);
 
     if schema_exists {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#,
             schema_name
-        ))
+        )))
         .execute(pool)
         .await
         .expect("Failed to drop stale template schema");
     }
 
-    sqlx::query(&format!(r#"CREATE SCHEMA "{}""#, schema_name))
-        .execute(pool)
-        .await
-        .expect("Failed to create template schema");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"CREATE SCHEMA "{}""#,
+        schema_name
+    )))
+    .execute(pool)
+    .await
+    .expect("Failed to create template schema");
 }
 
 pub async fn run_template_migrations(pool: &PgPool, schema_name: &str) {
@@ -83,10 +86,13 @@ pub async fn run_template_migrations(pool: &PgPool, schema_name: &str) {
         .await
         .expect("Failed to acquire migration connection");
 
-    sqlx::query(&format!(r#"SET search_path TO "{}""#, schema_name))
-        .execute(&mut *conn)
-        .await
-        .expect("Failed to set search_path");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SET search_path TO "{}""#,
+        schema_name
+    )))
+    .execute(&mut *conn)
+    .await
+    .expect("Failed to set search_path");
 
     let migrations_dir = "../app/migrations";
     let mut migration_files = tokio::fs::read_dir(migrations_dir)
@@ -140,10 +146,13 @@ pub async fn init_template_data(pool: &PgPool, schema_name: &str) {
         .await
         .expect("Failed to acquire template init connection");
 
-    sqlx::query(&format!(r#"SET search_path TO "{}""#, schema_name))
-        .execute(&mut *conn)
-        .await
-        .expect("Failed to set search_path");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SET search_path TO "{}""#,
+        schema_name
+    )))
+    .execute(&mut *conn)
+    .await
+    .expect("Failed to set search_path");
 
     let realm_id = "default-template-realm";
     sqlx::query(r#"INSERT INTO realm (id, name) VALUES ($1, 'Template Realm')"#)
@@ -163,10 +172,13 @@ pub async fn init_template_data(pool: &PgPool, schema_name: &str) {
 }
 
 pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, new_schema: &str) {
-    sqlx::query(&format!(r#"CREATE SCHEMA IF NOT EXISTS "{}""#, new_schema))
-        .execute(pool)
-        .await
-        .expect("Failed to create new schema");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"CREATE SCHEMA IF NOT EXISTS "{}""#,
+        new_schema
+    )))
+    .execute(pool)
+    .await
+    .expect("Failed to create new schema");
 
     let tables: Vec<String> = sqlx::query_scalar(
         r#"
@@ -198,7 +210,10 @@ pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, ne
             new_schema, table, template_schema, table
         );
 
-        if let Err(error) = sqlx::query(&create_table_sql).execute(pool).await {
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(create_table_sql))
+            .execute(pool)
+            .await
+        {
             tracing::warn!("Failed to copy table structure {}: {}", table, error);
             continue;
         }
@@ -209,7 +224,10 @@ pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, ne
                 new_schema, table, template_schema, table
             );
 
-            if let Err(error) = sqlx::query(&copy_data_sql).execute(pool).await {
+            if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(copy_data_sql))
+                .execute(pool)
+                .await
+            {
                 tracing::warn!("Failed to copy table data {}: {}", table, error);
             }
         }
@@ -234,7 +252,10 @@ pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, ne
             new_schema, view_name, view_definition
         );
 
-        if let Err(error) = sqlx::query(&create_view_sql).execute(pool).await {
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(create_view_sql))
+            .execute(pool)
+            .await
+        {
             tracing::warn!("Failed to copy view {}: {}", view_name, error);
         }
     }
@@ -258,7 +279,10 @@ pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, ne
             new_schema, sequence
         );
 
-        if let Err(error) = sqlx::query(&create_seq_sql).execute(pool).await {
+        if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(create_seq_sql))
+            .execute(pool)
+            .await
+        {
             tracing::warn!("Failed to copy sequence {}: {}", sequence, error);
         }
     }
@@ -317,10 +341,10 @@ pub async fn create_isolated_schema_database(
 }
 
 pub async fn drop_schema(pool: &PgPool, schema_name: &str) {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#,
         schema_name
-    ))
+    )))
     .execute(pool)
     .await
     .expect("Failed to drop test schema");
@@ -338,8 +362,12 @@ impl SharedTestDatabaseHandle {
 }
 
 fn postgres_url(host: &str, port: u16) -> String {
+    // Keep sqlx's default named prepared statement cache enabled: PgDog runs in
+    // transaction pooling mode and tracks named statements, whereas sqlx 0.9 with
+    // statement-cache-capacity=0 uses unnamed statements across two Sync round-trips
+    // (Parse+Sync then Bind+Execute+Sync), which breaks across PgDog server checkouts.
     format!(
-        "postgres://postgres:postgres@{}:{}/postgres?sslmode=disable&statement-cache-capacity=0",
+        "postgres://postgres:postgres@{}:{}/postgres?sslmode=disable",
         host, port
     )
 }
@@ -347,7 +375,7 @@ fn postgres_url(host: &str, port: u16) -> String {
 fn postgres_url_with_schema(host: &str, port: u16, schema: &str) -> String {
     let search_path_option = format!("-c%20search_path={}", schema);
     format!(
-        "postgres://postgres:postgres@{}:{}/postgres?sslmode=disable&statement-cache-capacity=0&options={}",
+        "postgres://postgres:postgres@{}:{}/postgres?sslmode=disable&options={}",
         host, port, search_path_option
     )
 }
@@ -396,7 +424,10 @@ async fn execute_sql_batch_with_do_blocks(
 }
 
 async fn execute_statement(conn: &mut sqlx::pool::PoolConnection<sqlx::Postgres>, statement: &str) {
-    if let Err(error) = sqlx::query(statement).execute(&mut **conn).await {
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(statement))
+        .execute(&mut **conn)
+        .await
+    {
         let err_str = error.to_string().to_lowercase();
         if !err_str.contains("already exists") && !err_str.contains("duplicate") {
             tracing::warn!(

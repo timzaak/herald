@@ -137,7 +137,7 @@ impl AdminUserRepository for PostgresAdminUserRepository {
             param_count = param_count.saturating_add(1);
             query.push_str(&format!(" WHERE id = ${}", param_count));
 
-            let mut query_builder = sqlx::query(&query);
+            let mut query_builder = sqlx::query(sqlx::AssertSqlSafe(query));
 
             if let Some(e) = email {
                 query_builder = query_builder.bind(e);
@@ -1028,7 +1028,8 @@ impl UserRoleRepository for PostgresUserRoleRepository {
             placeholders
         );
 
-        let mut query_builder = sqlx::query_as::<_, (String, Uuid, String)>(&query);
+        let mut query_builder =
+            sqlx::query_as::<_, (String, Uuid, String)>(sqlx::AssertSqlSafe(query));
 
         for api_key_id in api_key_ids {
             query_builder = query_builder.bind(api_key_id);
@@ -1103,7 +1104,7 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
                 DateTime<Utc>,
                 DateTime<Utc>,
             ),
-        >(&query);
+        >(sqlx::AssertSqlSafe(query));
         query_builder = query_builder.bind(realm_id);
 
         for role_id in role_ids {
@@ -1217,7 +1218,7 @@ impl RolePolicyRepository for PostgresRolePolicyRepository {
                 DateTime<Utc>,
                 DateTime<Utc>,
             ),
-        >(&query);
+        >(sqlx::AssertSqlSafe(query));
 
         for role_id in role_ids {
             query_builder = query_builder.bind(role_id);

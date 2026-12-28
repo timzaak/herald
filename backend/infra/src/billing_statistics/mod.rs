@@ -74,7 +74,7 @@ impl PostgresBillingStatisticsRepository {
         // Independent queries — run concurrently.
         let (provider_rows, trend_rows) = tokio::try_join!(
             async {
-                sqlx::query_as::<_, ProviderCurrencyRow>(&format!(
+                sqlx::query_as::<_, ProviderCurrencyRow>(sqlx::AssertSqlSafe(format!(
                     r#"
                     SELECT payment_provider, currency,
                            COUNT(*) FILTER (WHERE status = 'Succeeded')::BIGINT AS succeeded_count,
@@ -85,7 +85,7 @@ impl PostgresBillingStatisticsRepository {
                     GROUP BY payment_provider, currency
                     ORDER BY payment_provider, currency
                     "#
-                ))
+                )))
                 .bind(realm_id)
                 .bind(window.days())
                 .fetch_all(&self.pool)
@@ -168,14 +168,14 @@ impl PostgresBillingStatisticsRepository {
         // Independent queries — run concurrently.
         let (totals, bucket_rows, trend_rows) = tokio::try_join!(
             async {
-                sqlx::query_as::<_, TotalsRow>(&format!(
+                sqlx::query_as::<_, TotalsRow>(sqlx::AssertSqlSafe(format!(
                     r#"
                     SELECT COALESCE(SUM(ABS(amount)), 0)::BIGINT AS total_consumed,
                            COUNT(DISTINCT user_id)::BIGINT        AS consuming_users
                     FROM points_transactions
                     WHERE realm_id = $1 AND type = 'consume' AND {filter}
                     "#
-                ))
+                )))
                 .bind(realm_id)
                 .bind(window.days())
                 .fetch_one(&self.pool)
@@ -183,7 +183,7 @@ impl PostgresBillingStatisticsRepository {
                 .map_err(|e: sqlx::Error| CoreError::DatabaseError(e.to_string()))
             },
             async {
-                sqlx::query_as::<_, BucketRow>(&format!(
+                sqlx::query_as::<_, BucketRow>(sqlx::AssertSqlSafe(format!(
                     r#"
                     SELECT pt.bucket_id, cb.bucket_key, cb.name AS bucket_name,
                            SUM(ABS(pt.amount))::BIGINT AS consumed_points
@@ -194,7 +194,7 @@ impl PostgresBillingStatisticsRepository {
                     GROUP BY pt.bucket_id, cb.bucket_key, cb.name
                     ORDER BY consumed_points DESC, pt.bucket_id
                     "#
-                ))
+                )))
                 .bind(realm_id)
                 .bind(window.days())
                 .fetch_all(&self.pool)

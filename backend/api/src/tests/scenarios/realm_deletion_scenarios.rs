@@ -247,12 +247,13 @@ mod tests {
         seed_wipe_probe_rows(ctx, &realm_id).await;
 
         for table in PROBE_TABLES {
-            let count: i64 =
-                sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE realm_id = $1"))
-                    .bind(&realm_id)
-                    .fetch_one(&ctx.app_state.pool)
-                    .await
-                    .expect("probe count before delete");
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM {table} WHERE realm_id = $1"
+            )))
+            .bind(&realm_id)
+            .fetch_one(&ctx.app_state.pool)
+            .await
+            .expect("probe count before delete");
             assert!(count > 0, "probe must seed {table} before deletion");
         }
 
@@ -270,12 +271,13 @@ mod tests {
         );
 
         for table in PROBE_TABLES {
-            let count: i64 =
-                sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE realm_id = $1"))
-                    .bind(&realm_id)
-                    .fetch_one(&ctx.app_state.pool)
-                    .await
-                    .expect("probe count after delete");
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COUNT(*) FROM {table} WHERE realm_id = $1"
+            )))
+            .bind(&realm_id)
+            .fetch_one(&ctx.app_state.pool)
+            .await
+            .expect("probe count after delete");
             assert_eq!(
                 count, 0,
                 "deleted realm must leave zero rows in {table} (no residual credentials or PII)"

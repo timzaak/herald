@@ -119,10 +119,10 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
         realm_id: &str,
         invoice_id: Uuid,
     ) -> Result<Vec<CreditNote>, CoreError> {
-        let rows = sqlx::query_as::<_, CreditNoteRow>(&format!(
+        let rows = sqlx::query_as::<_, CreditNoteRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM credit_note WHERE realm_id = $1 AND invoice_id = $2 ORDER BY created_at",
             cols = CREDIT_NOTE_COLUMNS
-        ))
+        )))
         .bind(realm_id)
         .bind(invoice_id)
         .fetch_all(self.db.get_postgres_connection_pool())
@@ -138,10 +138,10 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
         &self,
         external_credit_note_id: &str,
     ) -> Result<Option<CreditNote>, CoreError> {
-        let row = sqlx::query_as::<_, CreditNoteRow>(&format!(
+        let row = sqlx::query_as::<_, CreditNoteRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM credit_note WHERE external_credit_note_id = $1",
             cols = CREDIT_NOTE_COLUMNS
-        ))
+        )))
         .bind(external_credit_note_id)
         .fetch_optional(self.db.get_postgres_connection_pool())
         .await
@@ -215,10 +215,10 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
         if input.source == CreditNoteSource::Stripe
             && let Some(ext_id) = &input.external_credit_note_id
         {
-            let existing = sqlx::query_as::<_, CreditNoteRow>(&format!(
+            let existing = sqlx::query_as::<_, CreditNoteRow>(sqlx::AssertSqlSafe(format!(
                 "SELECT {cols} FROM credit_note WHERE external_credit_note_id = $1",
                 cols = CREDIT_NOTE_COLUMNS
-            ))
+            )))
             .bind(ext_id)
             .fetch_optional(&mut *tx)
             .await
@@ -247,12 +247,12 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
 
-        let row = sqlx::query_as::<_, CreditNoteRow>(&format!(
+        let row = sqlx::query_as::<_, CreditNoteRow>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO credit_note (id, invoice_id, realm_id, amount, currency, source, status, external_credit_note_id, memo, created_by_user_id, created_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
              RETURNING {cols}",
             cols = CREDIT_NOTE_COLUMNS
-        ))
+        )))
             .bind(id)
             .bind(input.invoice_id)
             .bind(&input.realm_id)
@@ -331,18 +331,19 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
 
         // FOR UPDATE the credit note; the unique index on external_credit_note_id
         // guarantees global uniqueness, realm_id is a defensive cross-tenant bound.
-        let existing: Option<CreditNoteRow> = sqlx::query_as::<_, CreditNoteRow>(&format!(
-            "SELECT {cols} FROM credit_note \
+        let existing: Option<CreditNoteRow> =
+            sqlx::query_as::<_, CreditNoteRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {cols} FROM credit_note \
              WHERE external_credit_note_id = $1 AND realm_id = $2 FOR UPDATE",
-            cols = CREDIT_NOTE_COLUMNS
-        ))
-        .bind(external_credit_note_id)
-        .bind(realm_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| {
-            CoreError::DatabaseError(format!("Failed to lock credit note for void: {}", e))
-        })?;
+                cols = CREDIT_NOTE_COLUMNS
+            )))
+            .bind(external_credit_note_id)
+            .bind(realm_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| {
+                CoreError::DatabaseError(format!("Failed to lock credit note for void: {}", e))
+            })?;
 
         let existing = existing.ok_or_else(|| {
             CoreError::DatabaseError(format!(
@@ -376,10 +377,10 @@ impl CreditNoteRepository for PostgresCreditNoteRepository {
             CoreError::DatabaseError(format!("Failed to reverse invoice refund totals: {}", e))
         })?;
 
-        let voided_row = sqlx::query_as::<_, CreditNoteRow>(&format!(
+        let voided_row = sqlx::query_as::<_, CreditNoteRow>(sqlx::AssertSqlSafe(format!(
             "UPDATE credit_note SET status = $1 WHERE id = $2 RETURNING {cols}",
             cols = CREDIT_NOTE_COLUMNS
-        ))
+        )))
         .bind(CreditNoteStatus::Voided.as_str())
         .bind(existing.id)
         .fetch_one(&mut *tx)

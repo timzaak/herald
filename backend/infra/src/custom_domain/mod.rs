@@ -65,10 +65,10 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
         let db = self.db.clone();
 
         async move {
-            let row = sqlx::query_as(&format!(
+            let row = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT {SELECT_COLS} FROM custom_domain_mapping
                  WHERE hostname = $1 AND enabled = true"
-            ))
+            )))
             .bind(&hostname)
             .fetch_optional(db.get_postgres_connection_pool())
             .await
@@ -106,10 +106,10 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
             })?;
 
             if existing.is_some() {
-                let row: MappingDbRow = sqlx::query_as(&format!(
+                let row: MappingDbRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                     "SELECT {SELECT_COLS} FROM custom_domain_mapping
                      WHERE realm_id = $1 AND hostname = $2 AND enabled = true"
-                ))
+                )))
                 .bind(&realm_id)
                 .bind(&hostname)
                 .fetch_one(db.get_postgres_connection_pool())
@@ -170,7 +170,7 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
 
             // ON CONFLICT(hostname) covers re-publish after restore (enabled=false row
             // of the same realm); status resets to pending (design §4.2.2).
-            let row: MappingDbRow = sqlx::query_as(&format!(
+            let row: MappingDbRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO custom_domain_mapping (id, realm_id, hostname, enabled, cname_verified, tls_ready, status_checked_at, created_at, updated_at)
                  VALUES (uuidv7(), $1, $2, true, false, false, NULL, now(), now())
                  ON CONFLICT (hostname) DO UPDATE SET
@@ -181,7 +181,7 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
                      status_checked_at = NULL,
                      updated_at = now()
                  RETURNING {SELECT_COLS}"
-            ))
+            )))
             .bind(&realm_id)
             .bind(&hostname)
             .fetch_one(&mut *tx)

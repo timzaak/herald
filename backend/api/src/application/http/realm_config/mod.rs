@@ -301,7 +301,7 @@ async fn ensure_provider_config_deletable(
         return Ok(());
     };
 
-    let active_count: i64 = sqlx::query_scalar(&format!(
+    let active_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         // Same access-granting set as the entitlement disable guards: a disputed
         // subscription still grants access, so its provider config stays undeletable.
         "SELECT COUNT(*)
@@ -309,7 +309,7 @@ async fn ensure_provider_config_deletable(
          WHERE realm_id = $1
            AND payment_provider = $2
            AND status IN ({ACCESS_GRANTING_SUBSCRIPTION_STATUSES_SQL})",
-    ))
+    )))
     .bind(realm_id)
     .bind(provider)
     .fetch_one(&state.pool)

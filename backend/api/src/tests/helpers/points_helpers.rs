@@ -1504,7 +1504,7 @@ pub async fn get_derived_balance_by_credit_type(
          WHERE user_id = $1 AND realm_id = $2 AND credit_type = $3 AND ({pred})",
         pred = DERIVED_AVAILABLE_PREDICATE
     );
-    let ledger_total: i64 = sqlx::query_scalar(&sql)
+    let ledger_total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(user_id)
         .bind(realm_id)
         .bind(credit_type.to_string())
@@ -1534,7 +1534,7 @@ pub async fn get_derived_total_balance(
          WHERE user_id = $1 AND realm_id = $2 AND ({pred})",
         pred = DERIVED_AVAILABLE_PREDICATE
     );
-    let ledger_total: i64 = sqlx::query_scalar(&sql)
+    let ledger_total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(user_id)
         .bind(realm_id)
         .fetch_one(&ctx.app_state.pool)

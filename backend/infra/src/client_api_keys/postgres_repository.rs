@@ -103,10 +103,7 @@ impl ClientApiKeyRepository {
             .checked_sub_signed(chrono::Duration::minutes(1))
             .expect("1-minute lookback fits the DateTime range");
         let _ = client_api_key::Entity::update_many()
-            .col_expr(
-                client_api_key::Column::LastUsedAt,
-                Expr::val(last_used_at).into(),
-            )
+            .col_expr(client_api_key::Column::LastUsedAt, Expr::val(last_used_at))
             .filter(client_api_key::Column::Id.eq(id))
             .filter(
                 sea_orm::Condition::any()

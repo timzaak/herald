@@ -1180,12 +1180,12 @@ mod tests {
         .execute(&ctx.app_state.pool)
         .await
         .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"CREATE TRIGGER ap_otf_block_points_revoke BEFORE UPDATE ON points_credit_ledger
                FOR EACH ROW
                WHEN (OLD.source_id = '{attempt_id}')
                EXECUTE FUNCTION ap_otf_block_points_revoke()"#
-        ))
+        )))
         .execute(&ctx.app_state.pool)
         .await
         .unwrap();

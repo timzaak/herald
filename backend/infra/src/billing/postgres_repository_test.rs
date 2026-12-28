@@ -56,7 +56,7 @@ async fn create_test_realms(db: &DatabaseConnection) {
 
     for realm_id in test_realm_ids {
         let _ = db
-            .execute(Statement::from_string(
+            .execute_raw(Statement::from_string(
                 backend,
                 format!(
                     "INSERT INTO realm (id, name) VALUES ('{}', 'Test Realm {}') ON CONFLICT (id) DO NOTHING",
