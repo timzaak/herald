@@ -29,15 +29,23 @@ impl AsRef<str> for AgreementType {
     }
 }
 
-impl TryFrom<&str> for AgreementType {
-    type Error = String;
+impl std::str::FromStr for AgreementType {
+    type Err = String;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "terms_of_service" => Ok(AgreementType::TermsOfService),
             "privacy_policy" => Ok(AgreementType::PrivacyPolicy),
             other => Err(format!("unknown agreement type: {other}")),
         }
+    }
+}
+
+impl TryFrom<&str> for AgreementType {
+    type Error = String;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 

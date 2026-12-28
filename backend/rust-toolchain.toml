@@ -2,4 +2,4 @@
 # Pinned so local dev (t-push) and CI run the same Rust version.
 # CI 工具链浮动到 stable 曾导致新 clippy lint 在本地 1.96 通过、CI 1.97 失败。
 # 升级时同步修改此 channel，本地与 CI 必须一致。
-channel = "1.96.1"
+channel = "1.101.0"

@@ -9,8 +9,6 @@ license.workspace = true
 # This is intentionally not a library crate
 
 [dependencies]
-herald-sdk = { path = "../../sdk/rust" }
-herald-test-support = { path = "../test-support" }
 herald-core = { path = "../core" }
 herald-api-base = { path = "../api-base" }
 
@@ -26,6 +24,10 @@ serde_json = { workspace = true }
 redis = { workspace = true }
 
 [dev-dependencies]
+herald-sdk = { path = "../../sdk/rust" }
+herald-test-support = { path = "../test-support" }
 tokio = { workspace = true, features = ["full"] }
 tower = { workspace = true }
 serde_json = { workspace = true }
+
+[lints]

@@ -2,7 +2,7 @@
 # Build order: backend first, then frontend (which depends on backend for API generation)
 
 # Stage 1: Shared Rust build environment
-FROM rust:1.90-alpine AS backend-chef
+FROM rust:1.100.1-alpine AS backend-chef
 WORKDIR /app
 
 # backend/rust-toolchain.toml pins the toolchain for the build step, but it

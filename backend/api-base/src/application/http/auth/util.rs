@@ -875,7 +875,7 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
     let stored_raw: Option<String> = cache
         .get_del(key)
         .await
-        .map_err(&cache_err)?
+        .map_err(cache_err)?
         .and_then(|bytes| String::from_utf8(bytes).ok());
     // Drop the non-production debug echo with the record so the raw code
     // never outlives the consumable it mirrors. Production never writes an
@@ -895,11 +895,11 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
     })?;
 
     if constant_time_eq(&hash_otp_code(code), stored.code()) {
-        cache.del(attempts_key).await.map_err(&cache_err)?;
+        cache.del(attempts_key).await.map_err(cache_err)?;
         return Ok(Ok(stored));
     }
 
-    let attempts: i64 = cache.incr(attempts_key, 1).await.map_err(&cache_err)?;
+    let attempts: i64 = cache.incr(attempts_key, 1).await.map_err(cache_err)?;
     if attempts == 1 {
         // TTL recomputed from the stored absolute expiry (post-claim TTL is negative); `.max(1)` avoids
         // leaving the counter with no TTL at all.
@@ -907,7 +907,7 @@ pub async fn claim_sms_otp_code<T: OtpRecord>(
         cache
             .expire(attempts_key, remaining_secs as u64)
             .await
-            .map_err(&cache_err)?;
+            .map_err(cache_err)?;
     }
     if attempts >= stored.max_attempts() {
         // Burned: drop the counter too so the user must request a new code.
