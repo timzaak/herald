@@ -1,11 +1,11 @@
 ---
 title: OpenID Connect Integration
-description: "Connect Grafana, Vault, or any standard OIDC client to your Herald realm with a single issuer URL — discovery, RS256 id_token, and userinfo ride on the existing OAuth 2.0 Authorization Code + PKCE flow, no Herald SDK required."
+description: "Connect Grafana, Vault, or any standard OIDC client to your Herald realm with a single issuer URL. Discovery, RS256 id_token, and userinfo use the existing OAuth 2.0 Authorization Code + PKCE flow with no Herald SDK."
 ---
 
-Herald speaks OpenID Connect on top of its existing OAuth 2.0 Authorization Code + PKCE flow. Off-the-shelf OIDC clients — Grafana, Vault, and anything else that asks for an issuer URL — can sign users in with their Herald accounts without an Herald SDK or private API knowledge.
+Herald supports OpenID Connect on top of its existing OAuth 2.0 Authorization Code + PKCE flow. Standard OIDC clients (Grafana, Vault, and any client accepting an issuer URL) can sign users in with Herald accounts without a Herald SDK or private API knowledge.
 
-The identity layer is minimal by design: OIDC Discovery, a JWKS endpoint publishing RS256 public keys, an `id_token` issued alongside the access token, and a userinfo endpoint. There is no separate scope/consent system. The only scope with OIDC semantics is the literal `openid` token, and requests that omit it follow the standard OAuth flow (no `id_token` is issued).
+The identity layer includes OIDC Discovery, a JWKS endpoint publishing RS256 public keys, an `id_token` issued alongside the access token, and a userinfo endpoint. There is no separate scope/consent system. The only scope with OIDC semantics is the literal `openid` token; requests omitting it follow the standard OAuth flow without an `id_token`.
 
 ## 1. The Issuer URL
 
@@ -15,7 +15,7 @@ Every realm has its own issuer, derived from your Herald host (or the realm's cu
 https://your-herald-host/api/oauth/{realmId}
 ```
 
-Standard OIDC clients need nothing else — they fetch the provider metadata from `{issuer}/.well-known/openid-configuration` and configure themselves from it:
+Standard OIDC clients fetch provider metadata from `{issuer}/.well-known/openid-configuration` and configure themselves from it:
 
 | Endpoint | URL |
 |----------|-----|
@@ -33,7 +33,7 @@ OIDC logins use the same Client Apps as the OAuth flow:
 
 1. In the Herald admin console, create or reuse a **Client App** for your realm.
 2. Register the client's redirect URI (for Grafana, `https://your-grafana-host/login/generic_oauth`).
-3. Keep PKCE enabled — Herald's token endpoint is a pure public client (`token_endpoint_auth_methods_supported: ["none"]`). A client secret is never validated; if your tool insists on one, any placeholder value works.
+3. Keep PKCE enabled. Herald's token endpoint is a public client (`token_endpoint_auth_methods_supported: ["none"]`). A client secret is never validated; if your tool requires one, any placeholder value works.
 
 New to Client Apps and redirect whitelists? The [third-party integration guide](/docs/integration/third-party-backend) walks through the same preparation in detail.
 
@@ -42,7 +42,7 @@ New to Client Apps and redirect whitelists? The [third-party integration guide](
 The flow is the standard OIDC Authorization Code + PKCE sequence; the only addition is the `openid` scope (and optionally a `nonce`):
 
 1. The client sends the user to `{issuer}/authorize` with `response_type=code`, `scope=openid ...`, `code_challenge`/`code_challenge_method=S256`, `state`, and optionally `nonce`.
-2. The user signs in on the regular Herald login page — password, TOTP, passkey, LDAP, and any consent gate behave exactly as for any other login.
+2. The user signs in on the regular Herald login page. Password, TOTP, passkey, LDAP, and any consent gate behave the same as for any other login.
 3. Herald redirects back to the registered redirect URI with the authorization code.
 4. The client exchanges the code at `{issuer}/token` with its `code_verifier`. The token endpoint accepts both `application/x-www-form-urlencoded` (the RFC 6749 form every standard OIDC client uses) and JSON, so Grafana-style clients and existing Herald integrations work unchanged. When the scope contains `openid`, the response gains an `id_token` field next to the existing `access_token`. Without `openid`, no `id_token` is issued; the token response is the standard OAuth one.
 
@@ -75,7 +75,7 @@ curl -H "Authorization: Bearer <access_token>" \
   https://your-herald-host/api/oauth/{realmId}/userinfo
 ```
 
-The response carries the same identity claims as the id_token (`sub`, `email`, `email_verified`, `nickname`) — same source, same values, and never cached (`Cache-Control: no-store`). Rejections come in two flavors: an invalid, expired, or cross-realm token gets HTTP 401, while a valid token whose flow did not request the `openid` scope gets HTTP 403 (per OIDC Core §5.3.1 this includes first-party console sessions) — identity claims are served only for openid-consented credentials.
+The response carries the same identity claims as the id_token (`sub`, `email`, `email_verified`, `nickname`), from the same source, and is never cached (`Cache-Control: no-store`). Invalid, expired, or cross-realm tokens receive HTTP 401. Valid tokens whose flow did not request the `openid` scope receive HTTP 403 (per OIDC Core §5.3.1, including first-party console sessions); identity claims are served only for openid-consented credentials.
 
 ## 6. Connecting a Generic OIDC Client (Grafana Example)
 
@@ -106,9 +106,9 @@ curl -X POST -H "X-Herald-Ask-Key: <shared secret>" \
   https://your-herald-host/api/internal/oidc/signing-key/rotate
 ```
 
-The response reports the new `kid`, the overlap deadline, and the retired key ids. The previous key stays in the JWKS set for **7 days** so id_tokens issued before the rotation keep verifying — rotation is transparent to logged-in users. Two concurrent rotations resolve as HTTP 409 for the loser; re-running is safe.
+The response reports the new `kid`, the overlap deadline, and the retired key ids. The previous key stays in the JWKS set for **7 days** so previously issued id_tokens keep verifying. Two concurrent rotations return HTTP 409 for the loser; re-running is safe.
 
-> **Changing the `[jwt] secret` requires one rotation.** The stored signing-key ciphertext is sealed with a key derived from the `[jwt] secret`. After changing that secret, the old key material becomes unreadable (JWKS and id_token issuance fail closed) — run the rotation above once to mint a fresh key and restore service.
+> **Changing the `[jwt] secret` requires one rotation.** The stored signing-key ciphertext is sealed with a key derived from the `[jwt] secret`. After changing that secret, the old key material becomes unreadable (JWKS and id_token issuance fail closed). Run the rotation above once to mint a fresh key and restore service.
 
 ## 8. Scope Semantics and Audit
 

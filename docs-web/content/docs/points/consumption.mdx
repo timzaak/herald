@@ -1,9 +1,9 @@
 ---
 title: Points Consumption
-description: "Your backend spends credits with one atomic API call: POST /api/ext/points/{realmId}/consume. Herald routes the spend to the Credit Accounts covering that Client App, deducts quota windows first and pool balances nearest-expiry-first, and either books every transaction or rolls the whole call back — there is never a partial deduction."
+description: "Your backend spends credits with one atomic API call: POST /api/ext/points/{realmId}/consume. Herald routes the spend to the Credit Accounts covering that Client App, deducts quota windows first and pool balances nearest-expiry-first, and either books every transaction or rolls the whole call back with no partial deduction."
 ---
 
-Your backend spends credits with one atomic API call: `POST /api/ext/points/{realmId}/consume`. Herald routes the spend to the [Credit Accounts](/docs/points/account) covering that Client App, deducts quota windows first and pool balances nearest-expiry-first, and either books every transaction or rolls the whole call back — there is never a partial deduction.
+Your backend spends credits with one atomic API call: `POST /api/ext/points/{realmId}/consume`. Herald routes the spend to the [Credit Accounts](/docs/points/account) covering that Client App, deducts quota windows first and pool balances nearest-expiry-first, and either books every transaction or rolls the whole call back with no partial deduction.
 
 ## Who this is for
 
@@ -44,15 +44,15 @@ A successful response carries one `correlationId` tying the whole call together,
 
 ## Routing: which accounts get debited
 
-Your app passes only `clientAppId` and the amount — it knows nothing about accounts. Herald finds every account whose coverage set contains this Client App and debits across them in a stable order. An account that does not cover the app is never debited. If no account covers the app, the call fails with 409 `no_covered_pool`.
+Your app passes only `clientAppId` and the amount; it does not need to know about accounts. Herald finds every account whose coverage set contains this Client App and debits across them in a stable order. An account that does not cover the app is never debited. If no account covers the app, the call fails with 409 `no_covered_pool`.
 
 ## Deduction order and atomicity
 
 Inside one transaction, per account, wallets and their ledger rows are locked in a fixed order (deadlock-free), then:
 
-1. **Quota windows first.** For `subscription` and `free_periodic` credits under a rolling [quota](/docs/points/quota), the window remainder is deducted first — subscription windows before free-periodic ones. Window usage is recorded as consume transactions; it does not touch the ledger, because window usage is aggregated from the transaction log itself.
-2. **Overflow to pools.** Whatever the windows cannot cover spills over to the pool ledgers (top-up, registration, granted, and the non-quota remainder), debiting ledger rows nearest-expiry-first, so credits about to expire are always spent before fresh ones.
-3. **All or nothing.** If quota remainder plus pool balance cannot cover the amount, everything rolls back and the call returns 409 `insufficient_points` with `have` / `need` — no partial deduction ever lands.
+1. **Quota windows first.** For `subscription` and `free_periodic` credits under a rolling [quota](/docs/points/quota), the window remainder is deducted first (subscription windows before free-periodic ones). Window usage is recorded as consume transactions; it does not touch the ledger, because window usage is aggregated from the transaction log itself.
+2. **Overflow to pools.** Whatever the windows cannot cover spills over to the pool ledgers (top-up, registration, granted, and the non-quota remainder), debiting ledger rows nearest-expiry-first, so credits about to expire are spent before newer ones.
+3. **All or nothing.** If quota remainder plus pool balance cannot cover the amount, everything rolls back and the call returns 409 `insufficient_points` with `have` / `need`. No partial deduction is recorded.
 
 A wallet that is `frozen` or `closed` rejects the whole call with 400 `wallet_frozen_or_closed`.
 
@@ -76,20 +76,20 @@ Every leg of a consume is a row in `points_transactions` with a negative `amount
 
 ## Clawback: refunds, cancellations, expiry
 
-- **Top-up refund**: clawback runs per refund and is anchored to the originating payment — each refund reduces the ledgers granted by that payment by `refund amount / original payment amount`, capped at what remains, so several partial refunds add up to the refunded share instead of over-revoking. The idempotency unit is the provider's refund ID: the same refund redelivered claws back once. When cumulative refunds reach the full payment, the last refund sweeps everything that source still has, rounding remainders included. Unrelated credits are never touched.
-- **Subscription refund or immediate cancellation**: grants made by that subscription are revoked (remaining ledger amounts), and its quota entitlements are revoked. Already-consumed usage is not retro-adjusted — window usage rolls off naturally as the window slides.
-- **Subscription cancel at period end**: no clawback; the user keeps what the last period granted.
-- **Upgrade**: the old mapping's grants are revoked and the new mapping's rules execute in the same transaction. **Downgrade**: nothing is revoked; the next renewal grants by the new rules.
-- **Expiry**: a background sweep marks expired ledger rows; the balance stops counting them the moment they expire.
+- Top-up refund: clawback runs per refund and is anchored to the originating payment. Each refund reduces the ledgers granted by that payment by `refund amount / original payment amount`, capped at what remains, so several partial refunds add up to the refunded share instead of over-revoking. The idempotency unit is the provider's refund ID: the same refund redelivered claws back once. When cumulative refunds reach the full payment, the last refund sweeps everything that source still has, rounding remainders included. Unrelated credits are never touched.
+- Subscription refund or immediate cancellation: grants made by that subscription are revoked (remaining ledger amounts), and its quota entitlements are revoked. Already-consumed usage is not retro-adjusted; window usage rolls off as the window slides.
+- Subscription cancel at period end: no clawback; the user keeps what the last period granted.
+- Upgrade: the old mapping's grants are revoked and the new mapping's rules execute in the same transaction. Downgrade: nothing is revoked; the next renewal grants by the new rules.
+- Expiry: a background sweep marks expired ledger rows; the balance stops counting them once they expire.
 
 ## Consumption statistics
 
-`GET /api/points/{realmId}/stats/consumption?days=7|30` (permission `points.view`) measures `consume` transactions only — refunds and revocations never offset the figures. It returns the total consumed, distinct consuming users, a per-account breakdown, and a zero-filled daily trend. The admin console renders it under `/{realmId}/manage/billing/statistics` (Points panel).
+`GET /api/points/{realmId}/stats/consumption?days=7|30` (permission `points.view`) measures `consume` transactions only; refunds and revocations do not offset the figures. It returns the total consumed, distinct consuming users, a per-account breakdown, and a zero-filled daily trend. The admin console renders it under `/{realmId}/manage/billing/statistics` (Points panel).
 
 ## Related docs
 
-- [Credit Accounts](/docs/points/account) — the account model, credit types, and the ledger behind these balances
-- [Points Quotas](/docs/points/quota) — configuring the rolling windows deducted first
-- [Paywall configuration](/docs/points/paywall) — payment-granted roles and points rules
-- [Third-party backend integration](/docs/integration/third-party-backend) — Client API Keys and the ext API surface
-- [Billing Architecture](/docs/billing/overview) — the payment side that fills these accounts
+- [Credit Accounts](/docs/points/account): account model, credit types, and ledger
+- [Points Quotas](/docs/points/quota): configuring rolling windows deducted first
+- [Paywall configuration](/docs/points/paywall): payment-granted roles and points rules
+- [Third-party backend integration](/docs/integration/third-party-backend): Client API Keys and ext API surface
+- [Billing Architecture](/docs/billing/overview): mappings, subscriptions, and webhooks

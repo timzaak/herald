@@ -1,38 +1,26 @@
 ---
-title: "Why does Herald handle refunds if it’s an auth server?"
-description: "A customer buys 100 image credits, spends 70 and asks for a refund. What happens to the 10 credits you gave them for free?"
+title: "Why does Herald handle refunds if it's an auth server?"
+description: "Why credit ledger entries and payment-granted roles both keep a reference to the original payment."
 date: "2026-12-25"
 author: timzaak
 ---
 
-Say you’re building an image generator. You sell a $20 pack of 100 credits. A customer uses 70 of them, runs into a bug, and writes in. You give them 10 extra credits while you work on a fix.
+Suppose you sell a $20 pack of 100 image-generation credits. A customer spends 70, hits a bug, and you manually grant 10 extra credits while fixing it. Later they ask for a refund anyway. When the refund finishes, they should still have those 10 manual credits left, not 0.
 
-The fix takes too long. They ask for their money back. You agree.
+## Why a single `users.credits` column breaks on refunds
 
-How many credits should they have left?
+If you only store a single `users.credits` integer, at refund time it reads `40`. Subtracting the original pack size (`100`) and clamping to `0` wipes out the 10 credits you granted manually. What actually needs to be clawed back is `30`: the unspent portion of that specific purchase.
 
-I’d expect to see 10. If I opened the admin console and saw zero, I’d be annoyed. I’d just promised this person ten more tries.
+Herald stores each grant as its own ledger entry tied to its source payment. On a full refund, it deducts only the 30 credits remaining from that purchase and leaves the manual grant untouched. On a partial $10 refund (50 credits worth), there are only 30 credits left in that grant, so Herald removes those 30.
 
-## What you lose with a single balance
+## Keeping payment references on roles
 
-Ask a coding assistant to add credits to your app and you might end up with a column called `users.credits`. It’ll do fine for a while. At refund time it tells you the customer has 40 credits. Subtract 100 and clamp the result to zero, and you’ve just taken back the apology, too.
+Now suppose the same $20 one-time purchase also grants a role (for example `hd_export`) that unlocks high-resolution exports.
 
-You could look up the original purchase. That gives you the 100 again. The number you actually need is 30, the unspent part of that particular purchase.
+On a partial $10 refund, the customer keeps `hd_export`. If you refund the remaining $10 later, Herald revokes the role grant linked to that payment. If the customer also held `hd_export` from a manual admin assignment (for example as a beta tester), that manual grant stays active until an admin removes it separately.
 
-Herald keeps track of which grant each credit came from. When Herald processes the full refund, it takes back the 30 still attached to that payment. The manual grant has its own entry in the ledger.
+Tracking the payment reference on both the credit ledger and role grants avoids having to guess months later why a user has a given permission when a refund webhook arrives.
 
-Try a $10 refund instead. Half the pack would be 50 credits. There are only 30 left in the pack, so Herald takes those 30. In this example the customer ends up with the same balance either way.
+One caveat: WeChat Pay does not send refund events to Herald. If you refund a WeChat Pay order in the merchant dashboard, you have to revoke any related credits or roles manually (see the [paywall guide](/docs/points/paywall)).
 
-## Where auth comes in
-
-Now suppose the same $20 purchase also gives the buyer permanent access to high-resolution exports. In Herald you’d give the buyer a role, say `hd_export`, as part of that one-time purchase.
-
-Here the two refunds give different answers. The customer who got $10 back can still export in high resolution. If you refund the other $10 next week, Herald revokes the role granted by the purchase.
-
-What if you’d already given this customer the same role by hand as a beta tester? They can still export. You’d have to end their beta access separately.
-
-That’s why we keep the payment reference around on both sides. Otherwise, a refund handler has to reconstruct why someone had permission to do something, possibly months after you granted it.
-
-There’s a catch with WeChat Pay. Herald doesn’t get a refund event from that channel. If you issue a refund in the merchant dashboard, you’ll need to handle the access change yourself. The [paywall guide](/docs/points/paywall) covers that case.
-
-If you’re trying Herald in a small app, I’d start with the [credit ledger](/docs/points/consumption). Try refunding a pack on a test account that also has a manual grant. Look at which entries changed. A balance of 10 by itself still won’t tell you whether you got it right.
+If you want to verify this behavior yourself, check the [credit ledger docs](/docs/points/consumption) and refund a pack on a test account that also has a manual grant, then inspect the individual ledger entries instead of only looking at the total balance.

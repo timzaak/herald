@@ -9,7 +9,7 @@ Herald 没有独立的 paywall 模块，也不解释「功能」的语义。它�
 
 ## 给谁看
 
-两类人。配置映射的 Realm Admin（需要 `billing.manage`），以及在应用里做权限判断的开发者。如果你还不知道积分账户、映射、订阅投影这些概念，先读[计费架构](/docs/zh/billing/overview)。
+本页适合配置映射的 Realm Admin（需要 `billing.manage`）以及在应用里做权限判断的开发者。如需先了解积分账户、映射和订阅投影等概念，见[计费架构](/docs/zh/billing/overview)。
 
 ## 三个正交维度
 
@@ -88,11 +88,11 @@ one_time + 授予角色的商品强制一人一次。判断依据两条：用户
 | 买断部分退款 | 角色保留；积分照常按单笔退款比例回收 |
 | 买断正常取消、到期 | 不触碰角色（一次性 = 永久解锁） |
 
-两个边界情况：
+边界情况：
 
-- `customer.subscription.deleted` 是终态。终态之后迟到的 `invoice.payment_succeeded` 续费事件按非法状态迁移拒绝（400），已回收的角色不会复活。
-- **WeChat 渠道没有退款信号源**。商户侧退款在 Herald 内不产生任何事件，买断退款后角色无法自动回收。要退款，先在 Herald 手工移除该用户的支付来源角色，再走商户退款流程。
-- **争议事件不回收买断角色**。Stripe、Creem 的争议处理只覆盖订阅，买断被争议时角色保留，部分退款换来的保留也不会因争议失效。该能力缺口另行方案解决。
+- `customer.subscription.deleted` 是终态。终态之后迟到的 `invoice.payment_succeeded` 续费事件会按非法状态迁移拒绝（400），已回收的角色不会恢复。
+- WeChat 渠道没有退款信号源。商户侧退款在 Herald 内不会产生事件，买断退款后角色无法自动回收。如需退款，请先在 Herald 手工移除该用户的支付来源角色，再发起商户退款。
+- 争议事件不回收买断角色。Stripe、Creem 的争议处理仅覆盖订阅，买断被争议时角色会保留，部分退款换来的保留也不会因争议失效。
 
 ## 应用侧怎么判断
 
@@ -113,6 +113,6 @@ one_time + 授予角色的商品强制一人一次。判断依据两条：用户
 
 ## 相关文档
 
-- [计费架构](/docs/zh/billing/overview) — 积分账户、Entitlement Mapping、订阅投影的整体模型
-- [第三方应用集成](/docs/zh/integration/third-party-backend) — Herald 认证中间件与 resource/action 权限检查的完整接入
-- [Stripe 对接指南](/docs/zh/billing/stripe-payment)、[Creem 对接指南](/docs/zh/billing/creem-payment)、[IAP 对接指南](/docs/zh/billing/iap)、[WeChat Pay 对接指南](/docs/zh/billing/wechat-payment) — 各支付方的配置与 webhook 处理
+- [计费架构](/docs/zh/billing/overview)：积分账户、Entitlement Mapping 与订阅投影的整体模型
+- [第三方应用集成](/docs/zh/integration/third-party-backend)：Herald 认证中间件与 resource/action 权限检查接入
+- [Stripe 对接指南](/docs/zh/billing/stripe-payment)、[Creem 对接指南](/docs/zh/billing/creem-payment)、[IAP 对接指南](/docs/zh/billing/iap)、[WeChat Pay 对接指南](/docs/zh/billing/wechat-payment)：各支付方的配置与 webhook 处理

@@ -41,7 +41,7 @@ Windows 用户可以直接 `powershell -ExecutionPolicy ByPass -c "irm https://a
 
 ## 启动服务
 
-本地开发只需要 PostgreSQL。仓库自带的开发配置（`backend/config/config.toml`）默认 `[cache] backend = "memory"`——进程内 moka 缓存，不需要启动 Redis 容器。
+本地开发只需要 PostgreSQL。仓库自带的开发配置（`backend/config/config.toml`）默认使用 `[cache] backend = "memory"`（进程内 moka 缓存），不需要启动 Redis 容器。
 
 1. 启动 PostgreSQL 容器，然后启动后端和前端：
 

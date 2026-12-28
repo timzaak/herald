@@ -66,8 +66,8 @@ Selects the backend for Herald's cache layer (token storage, permission caching,
 |---|---|---|---|---|---|
 | `backend` | string (`"redis"` \| `"memory"`) | `redis` | unset (redis) | No | Cache backend selection |
 
-- `"memory"` — the in-process moka store, no Redis service required. Cache and session state lives inside the backend process: no cross-instance sharing, no persistence, lost on restart (users log in again), locks degrade to in-process. The store is capped at 100,000 entries and may evict entries that have not expired yet under pressure, so rate-limit counters and other security state can reset early. Fits local development, tests, and single-instance light deployments.
-- `"redis"` — the default. `[redis] url` must point at a reachable Redis; the backend connects and health-checks it at startup, refusing to boot if it is unreachable. Required for multi-instance deployments (instances share cache and sessions through it).
+- `"memory"`: the in-process moka store, no Redis service required. Cache and session state lives inside the backend process (no cross-instance sharing, no persistence, lost on restart so users log in again, locks degrade to in-process). The store is capped at 100,000 entries and may evict entries that have not expired yet under pressure, so rate-limit counters and other security state can reset early. Fits local development, tests, and single-instance light deployments.
+- `"redis"`: the default. `[redis] url` must point at a reachable Redis; the backend connects and health-checks it at startup, refusing to boot if it is unreachable. Required for multi-instance deployments (instances share cache and sessions through it).
 
 With `backend = "memory"` the `[redis]` section can be omitted entirely.
 
@@ -103,9 +103,9 @@ HTTP server and logging settings.
 | `trusted_proxies` | string array | `[]` (empty) | `[]` | No | Trusted reverse-proxy CIDRs. Forwarded IP headers are honored only when the connection's socket peer falls inside one of these ranges; otherwise they are ignored and the socket peer IP is used (that IP drives rate limiting and audit logs). Empty = trust nothing, correct when Herald is exposed directly. An invalid CIDR aborts startup. |
 | `real_ip_header` | string | `X-Forwarded-For` | `X-Forwarded-For` | No | Which header a trusted proxy writes the real client IP into: `X-Forwarded-For` (rightmost-untrusted chain algorithm), `CF-Connecting-IP` (Cloudflare, single value), or `X-Real-IP` (nginx/traefik, single value). |
 
-`app_env` is a closed-set tri-state switch, NOT a free-form label: `production`/`prod` enable the production-only security gates (secret validation, first-boot admin password requirement, payment-provider `base_url` override rejection, rate limiting, Turnstile test-secret rejection), while `demo`/`development`/`dev`/`test` disable them. Any other spelling (a typo, trailing whitespace, `staging`) is REJECTED at startup — an unrecognized value would otherwise silently run the deployment with every gate disabled. Using `0.0.0.0` for `bind_address` means listening on all network interfaces.
+`app_env` is a closed-set tri-state switch, not a free-form label: `production`/`prod` enable the production-only security gates (secret validation, first-boot admin password requirement, payment-provider `base_url` override rejection, rate limiting, Turnstile test-secret rejection), while `demo`/`development`/`dev`/`test` disable them. Any other spelling (a typo, trailing whitespace, `staging`) is rejected at startup so an unrecognized value cannot silently disable every gate. Using `0.0.0.0` for `bind_address` listens on all network interfaces.
 
-`trusted_proxies` also gates tenant custom-domain status: a realm's `cname_verified`/`tls_ready` flip to verified only when an HTTPS request for that hostname arrives through a peer listed there — an `X-Forwarded-Proto` from anyone else is client-forgeable and ignored. A TLS-terminating ingress missing from the list leaves every custom domain stuck at "pending verification" with no error. Behind Cloudflare's proxy, set `trusted_proxies` to the published Cloudflare ranges (https://www.cloudflare.com/ips/) and `real_ip_header = "CF-Connecting-IP"`, or rate limiting and audit logs collapse onto a handful of Cloudflare edge IPs — see [Deployment → Behind Cloudflare](/docs/deployment#behind-cloudflare).
+`trusted_proxies` also gates tenant custom-domain status: a realm's `cname_verified`/`tls_ready` flip to verified only when an HTTPS request for that hostname arrives through a peer listed there (an `X-Forwarded-Proto` from anyone else is client-forgeable and ignored). A TLS-terminating ingress missing from the list leaves every custom domain stuck at "pending verification" with no error. Behind Cloudflare's proxy, set `trusted_proxies` to the published Cloudflare ranges (https://www.cloudflare.com/ips/) and `real_ip_header = "CF-Connecting-IP"`, or rate limiting and audit logs collapse onto a handful of Cloudflare edge IPs. See [Deployment → Behind Cloudflare](/docs/deployment#behind-cloudflare).
 
 ```toml
 [server]
@@ -172,7 +172,7 @@ OpenTelemetry observability settings. The whole section is optional: a config fi
 Two things to note:
 
 - **Metrics are always on**: regardless of `traces_enabled`, metrics (the OTLP meter provider plus the RED metrics middleware) are always exported to `otlp_endpoint`. An OTLP collector must be reachable at that endpoint for the metrics to be collected.
-- **Traces are off by default**: `traces_enabled = false` is deliberate, to keep trace-export back-pressure off the request path. Set it to `true` to splice into the tracing registry; traces are flushed on graceful shutdown.
+- **Traces are off by default**: `traces_enabled = false` avoids adding trace-export back-pressure to the request path. Set it to `true` to splice into the tracing registry; traces are flushed on graceful shutdown.
 
 `sqlx_slow_statement_ms` controls sqlx's slow-statement logging: SQL whose execution time exceeds the threshold is logged, useful for tracking down slow queries.
 
@@ -193,7 +193,7 @@ Global settings for the per-Realm custom-domain feature. `ask_key` is a shared s
 
 | Parameter | Type | Code Default | Docker Config Value | Required | Description |
 |---|---|---|---|---|---|
-| `ask_key` | string | `""` (empty) | unset | **Yes (production)** | Shared secret for the reverse-proxy On-Demand TLS authorization query (`X-Herald-Ask-Key` header). A non-empty value is **required for the server to boot** — the startup guard rejects an empty key. |
+| `ask_key` | string | `""` (empty) | unset | **Yes (production)** | Shared secret for the reverse-proxy On-Demand TLS authorization query (`X-Herald-Ask-Key` header). A non-empty value is **required for the server to boot**; the startup guard rejects an empty key. |
 | `cname_target` | string | `""` (empty) | unset | No | Herald-owned hostname shown to Realm Admins as the CNAME target (e.g., `custom.herald.com`). Surfaced as `cnameTarget` in the custom-domain config response. |
 
 Both fields are optional at parse time (`#[serde(default)]`), but `ask_key` is enforced non-empty at startup on the server-build path. Generate a random secret:
@@ -241,7 +241,7 @@ pause_threshold = 16
 
 ## Terms and Privacy Policy Configuration
 
-Each realm's Terms of Service and Privacy Policy are not config-file entries — they are published dynamically from the admin console. System initialization seeds a platform default template for both (placeholder text; have it reviewed by legal counsel before relying on it).
+Each realm's Terms of Service and Privacy Policy are not config-file entries; they are published dynamically from the admin console. System initialization seeds a platform default template for both (placeholder text; have it reviewed by legal counsel before relying on it).
 
 Configure at: log in as Realm Admin → admin console → Settings → Legal.
 
@@ -255,7 +255,7 @@ Fill in the editor on the Legal tab with your Terms and/or Privacy Policy text (
 
 ### Reverting to the default template
 
-A realm with a custom version can click "Revert to platform default". This does not delete custom history — it snapshots the current platform default as a new custom version. The version number still increments and users still re-consent.
+A realm with a custom version can click "Revert to platform default". This does not delete custom history; it snapshots the current platform default as a new custom version. The version number still increments and users still re-consent.
 
 ### Internal deployments: turning consent off
 
@@ -266,7 +266,7 @@ The "Require legal consent" switch at the top of the Legal tab targets internal 
 - keeps all existing consent records, audit events, and published versions; drafts and publishing keep working;
 - on re-enable, users who signed up while it was off are asked to consent at their next login (no bulk backfill).
 
-The switch defaults to on, and a missing config row reads as on. It only affects legal consent — the authorization consent screen for third-party apps (OAuth scope consent) is unchanged.
+The switch defaults to on, and a missing config row reads as on. It only affects legal consent; the authorization consent screen for third-party apps (OAuth scope consent) is unchanged.
 
 ## RBAC Configuration
 

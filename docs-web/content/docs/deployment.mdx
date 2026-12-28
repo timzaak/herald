@@ -1,9 +1,9 @@
 ---
 title: Deployment
-description: "Run Herald on a single host with docker compose — three containers for the backend, database, and cache."
+description: "Run Herald on a single host with docker compose: three containers for the backend, database, and cache."
 ---
 
-Run Herald on a single host with docker compose — three containers for the backend, database, and cache. A single-instance deployment can drop the Redis container entirely and use the in-process cache instead; see [Running without Redis](#running-without-redis-single-instance).
+Run Herald on a single host with docker compose: three containers for the backend, database, and cache. A single-instance deployment can drop the Redis container and use the in-process cache instead; see [Running without Redis](#running-without-redis-single-instance).
 
 To try Herald without deploying anything, use the hosted demo at [auth.fornetcode.com](https://auth.fornetcode.com) (see [Getting Started](/docs/getting-started)).
 
@@ -19,7 +19,7 @@ Internet ──→ Caddy (80/443) ──→ herald (3000)
 
 External traffic enters through Caddy. Caddy terminates TLS and forwards to the herald container on port 3000. The backend binary inside that container serves both API requests (`/api/*`) and frontend static files (`/app/frontend/dist`), so the frontend is not deployed separately.
 
-The three containers sit on one compose network and address each other by service name (herald reaches PostgreSQL at `db:5432`). Caddy is an optional reverse proxy — add it only when you need HTTPS or a custom domain.
+The three containers sit on one compose network and address each other by service name (herald reaches PostgreSQL at `db:5432`). Caddy is optional; add it when you need HTTPS or a custom domain.
 
 ## Prerequisites
 
@@ -56,7 +56,7 @@ openssl rand -hex 24      # .env INTERNAL_API_KEY
 openssl rand -base64 48   # .env TOTP_SECRET_KEY (at least 32 bytes)
 ```
 
-Herald reads app config only from a TOML file (`ApiConfig::load` in `backend/api/src/config.rs`), so the JWT secret goes in `config.toml`. But the admin bootstrap and a few service keys are read from env vars at runtime — those go in `.env`. You need both.
+Herald reads app config only from a TOML file (`ApiConfig::load` in `backend/api/src/config.rs`), so the JWT secret goes in `config.toml`. The admin bootstrap and several service keys are read from env vars at runtime and go in `.env`. Both files are required.
 
 ### App config: config.toml
 
@@ -83,7 +83,7 @@ ask_key = "replace-with-your-custom-domain-key"
 cname_target = "custom.your-domain.com"
 ```
 
-Leave the database and Redis addresses at their defaults (`db:5432`, `redis:6379`) — they match the compose service names. If `[custom_domain].ask_key` stays `change-me-in-production`, the server refuses to start. See [Configuration](/docs/configuration#custom_domain).
+Leave the database and Redis addresses at their defaults (`db:5432`, `redis:6379`) to match the compose service names. If `[custom_domain].ask_key` stays `change-me-in-production`, the server refuses to start. See [Configuration](/docs/configuration#custom_domain).
 
 ### Runtime env: .env
 
@@ -119,7 +119,7 @@ your-domain.com {
 }
 ```
 
-`herald` is the compose service name — Caddy reaches it over the compose network. Replace `your-domain.com` with your domain. Caddy fetches and renews the Let's Encrypt certificate automatically; no manual cert config.
+`herald` is the compose service name, reachable over the compose network. Replace `your-domain.com` with your domain. Caddy fetches and renews the Let's Encrypt certificate automatically.
 
 > **Security note (plain-HTTP port & SNI binding):** `docker-compose.yml` binds port `3000` to `127.0.0.1:3000` by default so plain HTTP is not exposed directly to the internet. When serving custom domains, always terminate TLS at Caddy or nginx and enforce SNI-to-`Host` matching (Caddy's default TLS virtual-hosting or nginx checking `$ssl_server_name = $host`) so clients cannot send arbitrary forged `Host` headers to `/api/public-config/custom-domain/resolve`.
 
@@ -159,7 +159,7 @@ Open `https://your-domain.com` (with Caddy) or `http://YOUR-SERVER-IP:3000` (wit
 
 ## Running without Redis (single instance)
 
-The compose file ships a Redis container because the image's default cache backend is `redis`. For a single-instance deployment you can drop it — the in-process moka backend needs no Redis service. In `config.toml`, replace the `[redis]` block with:
+The compose file ships a Redis container because the image's default cache backend is `redis`. For a single-instance deployment you can drop it and use the in-process moka backend instead. In `config.toml`, replace the `[redis]` block with:
 
 ```toml
 [cache]
@@ -168,7 +168,7 @@ backend = "memory"
 
 Then in `docker-compose.yml` delete the `redis` service and the `redis:` entry under herald's `depends_on`, and run `docker compose up -d` as before.
 
-Trade-offs: cache and session state lives inside the herald process — no cross-instance sharing, no persistence, and a restart loses it (users log in again). The memory store is capped at 100,000 entries and may evict unexpired entries under pressure, so rate-limit counters can reset early. Production multi-instance deployments must keep Redis.
+Trade-offs: cache and session state lives inside the herald process (no cross-instance sharing, no persistence, lost on restart, so users must log in again). The memory store is capped at 100,000 entries and may evict unexpired entries under pressure, so rate-limit counters can reset early. Production multi-instance deployments must keep Redis.
 
 ## Add Caddy for HTTPS
 
@@ -194,7 +194,7 @@ volumes:
   caddy-config:
 ```
 
-Then `docker compose up -d caddy`. On first start Caddy requests a certificate from Let's Encrypt. If DNS has not propagated yet or port 80 is blocked, the request fails and Caddy retries — you will see `acme: error` in the logs.
+Then `docker compose up -d caddy`. On first start Caddy requests a certificate from Let's Encrypt. If DNS has not propagated yet or port 80 is blocked, the request fails and Caddy retries; `acme: error` appears in the logs.
 
 After editing the Caddyfile, no container restart is needed:
 
@@ -234,14 +234,14 @@ Without this, two things silently break: rate limiting and audit logs see Cloudf
 
 ## Hardening a public demo
 
-If you open self-service realm signup to the internet, note that every protection below is fail-closed — it only protects when explicitly switched on:
+If you open self-service realm signup to the internet, every protection below is fail-closed (only active when explicitly enabled):
 
-- **Signup toggle** — *Settings → Platform → Allow Public Self-Service Signup* in the admin realm. Ships off; a missing or off toggle refuses signups.
-- **Turnstile** — configured per Client App in the console (enable it on `admin-web-console` and set the secret key). The well-known Cloudflare test secret is rejected in production environments, so the captcha cannot silently no-op.
-- **IP quota** — self-service realm creation is capped at 2 realms per IP per 24 h (code constant `SIGNUP_IP_RATE_LIMIT` in `backend/domain/src/security_constants.rs`).
-- **Login rate limits** — 30/min per IP and 5/min per identifier on password login (code constants in the same file).
-- **Internal endpoints** — leave `INTERNAL_API_KEY` unset so `/api/internal/*` stays fail-closed (see [Runtime env](#runtime-env-env)).
-- **Network** — the compose file binds herald to `127.0.0.1:3000` by default; keep TLS termination in front of it (Caddy or Cloudflare).
+- **Signup toggle**: *Settings → Platform → Allow Public Self-Service Signup* in the admin realm. Off by default; a missing or off toggle refuses signups.
+- **Turnstile**: configured per Client App in the console (enable it on `admin-web-console` and set the secret key). The Cloudflare test secret is rejected in production environments.
+- **IP quota**: self-service realm creation is capped at 2 realms per IP per 24 h (code constant `SIGNUP_IP_RATE_LIMIT` in `backend/domain/src/security_constants.rs`).
+- **Login rate limits**: 30/min per IP and 5/min per identifier on password login (code constants in the same file).
+- **Internal endpoints**: leave `INTERNAL_API_KEY` unset so `/api/internal/*` stays fail-closed (see [Runtime env](#runtime-env-env)).
+- **Network**: the compose file binds herald to `127.0.0.1:3000` by default; terminate TLS in front of it (Caddy or Cloudflare).
 
 ## Upgrade
 
@@ -271,13 +271,13 @@ docker compose exec db pg_dump -U herald herald > backup.sql
 cat backup.sql | docker compose exec -T db psql -U herald herald
 ```
 
-Redis holds cache and sessions; losing it is not serious — the app rebuilds the cache. Under the memory backend the same state lives in the herald process and is rebuilt the same way on restart. The `pgdata` volume survives `docker compose down`, but `docker compose down -v` deletes the volume too — do not add `-v`.
+Redis holds cache and sessions; if lost, the app rebuilds the cache. Under the memory backend the same state lives in the herald process and is rebuilt on restart. The `pgdata` volume survives `docker compose down`, but `docker compose down -v` deletes it.
 
 ## Monitoring
 
 ### Health checks
 
-The image ships a built-in Docker healthcheck (`docker/Dockerfile`): every 30 seconds it requests `/health` inside the container, and `docker compose ps` shows herald as `healthy` only while the check passes. `/health` reports more than liveness — the `database` and `redis` fields tell you whether the backing services are reachable (see [Verify](#verify)).
+The image ships a built-in Docker healthcheck (`docker/Dockerfile`): every 30 seconds it requests `/health` inside the container, and `docker compose ps` shows herald as `healthy` only while the check passes. The `database` and `redis` fields in `/health` report whether the backing services are reachable (see [Verify](#verify)).
 
 ### Logs
 
@@ -287,11 +287,11 @@ Follow the logs with:
 docker compose logs -f herald
 ```
 
-Log verbosity comes from config `[server].log_level` (default `info`); setting `RUST_LOG` in `.env` overrides it — e.g. `RUST_LOG=info`, or a per-crate directive like `RUST_LOG=herald_app=debug`. Restart the herald container after changing either.
+Log verbosity comes from config `[server].log_level` (default `info`); setting `RUST_LOG` in `.env` overrides it (e.g. `RUST_LOG=info`, or a per-crate directive like `RUST_LOG=herald_app=debug`). Restart the herald container after changing either.
 
 ### Scheduled backups
 
-Do not rely on remembering to back up before upgrades — schedule the `pg_dump` from [Backup and restore](#backup-and-restore) with cron on the host. `-T` is required because cron runs without a TTY, `%` must be escaped in crontab, and the target directory must exist:
+Schedule the `pg_dump` from [Backup and restore](#backup-and-restore) with cron on the host. `-T` is required because cron runs without a TTY, `%` must be escaped in crontab, and the target directory must exist:
 
 ```
 0 3 * * * cd /opt/herald && docker compose exec -T db pg_dump -U herald herald > /opt/herald/backups/herald_$(date +\%Y\%m\%d).sql
@@ -301,7 +301,7 @@ Keep a few days of files and test a restore occasionally.
 
 ### External uptime probing
 
-The in-container healthcheck cannot catch DNS, TLS, or reverse-proxy failures — probe from outside. Point an external uptime service (UptimeRobot, Healthchecks.io, or similar) at `https://your-domain.com/health` and treat a non-200 response or `"database":false` as downtime. A dead-man's-switch service (Healthchecks.io) can also receive a ping from the cron job above, so a silently stopped backup alerts you instead of failing quietly: create a check, then end the cron line with a ping that reports success or `/fail`:
+The in-container healthcheck cannot catch DNS, TLS, or reverse-proxy failures. Point an external uptime service (UptimeRobot, Healthchecks.io, or similar) at `https://your-domain.com/health` and treat a non-200 response or `"database":false` as downtime. With Healthchecks.io, the cron job above can also ping a check on success or `/fail`:
 
 ```
 ... pg_dump ... && curl -fsS --max-time 10 https://hc-ping.com/<uuid> || curl -fsS --max-time 10 https://hc-ping.com/<uuid>/fail
@@ -331,7 +331,7 @@ Check the logs:
 docker compose logs herald
 ```
 
-Most likely a secret is missing. In production, the required set is: `[jwt] secret` and `[custom_domain] ask_key` in `config.toml` (not placeholders), and `ADMIN_PASSWORD`, `TOTP_SECRET_KEY` in `.env`. `INTERNAL_API_KEY` is not required — leave it unset.
+Most likely a secret is missing. In production, the required set is: `[jwt] secret` and `[custom_domain] ask_key` in `config.toml` (not placeholders), and `ADMIN_PASSWORD`, `TOTP_SECRET_KEY` in `.env`. `INTERNAL_API_KEY` is not required; leave it unset.
 
 ### herald cannot reach the database
 
@@ -339,7 +339,7 @@ The logs show `connection refused`. Check that herald's `depends_on` waits for t
 
 ### herald cannot reach Redis
 
-The logs show `Redis health check failed`. With `[cache] backend = "redis"` (the image default), the backend requires a reachable Redis at boot. Check that the `redis` service is up and the URL in `config.toml` is `redis:6379` — or, on a single-instance deployment, switch to the memory backend and drop the container (see [Running without Redis](#running-without-redis-single-instance)).
+The logs show `Redis health check failed`. With `[cache] backend = "redis"` (the image default), the backend requires a reachable Redis at boot. Check that the `redis` service is up and the URL in `config.toml` is `redis:6379`, or switch to the memory backend on a single-instance deployment and drop the container (see [Running without Redis](#running-without-redis-single-instance)).
 
 ### Caddy certificate request fails
 
@@ -347,11 +347,11 @@ The logs show `acme: error`. Check that the domain's DNS points at the server IP
 
 ### Custom domains stuck at "pending verification"
 
-`cname_verified`/`tls_ready` only advance when an HTTPS request for the hostname arrives through a proxy listed in `[server].trusted_proxies`. Behind Cloudflare or any other TLS ingress, add its ranges there and set the matching `real_ip_header` — see [Behind Cloudflare](#behind-cloudflare). If the ingress is already trusted, check that the domain's CNAME actually points at your `cname_target` (see [Custom domains](/docs/customization/custom-domain)).
+`cname_verified`/`tls_ready` only advance when an HTTPS request for the hostname arrives through a proxy listed in `[server].trusted_proxies`. Behind Cloudflare or any other TLS ingress, add its ranges there and set the matching `real_ip_header` (see [Behind Cloudflare](#behind-cloudflare)). If the ingress is already trusted, check that the domain's CNAME points at your `cname_target` (see [Custom domains](/docs/customization/custom-domain)).
 
 ### realm-admin role not found
 
-This should not happen — migrations run before seeding. If it does, restart herald; migrations are idempotent:
+Migrations run before seeding, so this should not happen. If it does, restart herald; migrations are idempotent:
 
 ```bash
 docker compose restart herald

@@ -1,75 +1,73 @@
 ---
 title: Passkey Authentication
-description: "Herald's Passkey support is built on WebAuthn / FIDO2. The same credential works as a passwordless first factor (conditional UI) and as a second factor after password login. Password and TOTP are always kept as fallbacks so a lost device or unsupported browser never locks a user out."
+description: "Herald's Passkey support is built on WebAuthn / FIDO2. A single credential works as both a passwordless first factor (conditional UI) and a second factor after password login. Password and TOTP remain available as fallbacks."
 ---
 
-Herald's Passkey support is built on WebAuthn / FIDO2. The same credential works as a passwordless first factor (conditional UI) and as a second factor after password login. Password and TOTP are always kept as fallbacks so a lost device or an unsupported browser never locks a user out.
+Herald's Passkey support is built on WebAuthn / FIDO2. The same credential works as a passwordless first factor (conditional UI) and as a second factor after password login. Password and TOTP remain available as fallbacks so a lost device or unsupported browser does not lock users out.
 
 ## Who this is for
 
-Developers and Realm Admins who need to understand or turn on Passkey in a Realm. It covers what Passkey does in Herald, how the two login modes behave, how Realm policy and user device management work, and the security rules the implementation enforces. It is not an API reference — for endpoints and schemas, see the [OpenAPI reference](/docs/openapi).
+Developers and Realm Admins enabling or integrating Passkey in a Realm. Covers the two login modes, Realm policy, user device management, and enforced security rules. For endpoints and schemas, see the [OpenAPI reference](/docs/openapi).
 
 ## What problem it solves
 
-Passkey is a public-key credential that stays on the user's device. The private key never leaves it, and the assertion is bound to the origin (RP_ID), so a phishing page on a look-alike domain cannot produce a valid assertion. Passkey is an additional option alongside TOTP — it does not replace it, and both remain available as fallbacks.
+A Passkey is a public-key credential stored on the user's device. The private key stays on the device and assertions are bound to the origin (`RP_ID`), blocking phishing pages on look-alike domains. Passkey complements TOTP rather than replacing it; both remain available as fallbacks.
 
 ## Two login modes
 
-One Passkey credential serves both modes. This is a deliberate design choice: a user who registers a Passkey does not have to think about "is this a login credential or a 2FA credential" — it is both.
+One registered Passkey serves both modes:
 
-**First factor (passwordless).** On the login page, the browser auto-fills any discoverable credential the user has registered on this browser (conditional UI) when the username field is focused, or the user clicks *Use Passkey*. The server issues a fresh assertion challenge, the device signs it, and on success a Bearer token is issued directly — no password is ever entered.
+**First factor (passwordless):** On the login page, the browser autofills discoverable credentials registered on that browser (conditional UI) when the username field is focused, or the user clicks *Use Passkey*. The server issues an assertion challenge, the device signs it, and on success Herald issues a Bearer token without a password.
 
-**Second factor.** The user enters email and password. After the password verifies, if the user has a registered Passkey, Herald offers a Passkey verification step alongside TOTP. The user completes the ceremony and a Bearer token is issued. This mode parallels the existing TOTP second-factor flow.
+**Second factor:** After email and password verification, users with a registered Passkey can complete a Passkey verification step alongside TOTP. On success Herald issues a Bearer token.
 
-In both modes the outcome on success is the same token issuance path TOTP uses.
+Both modes use the same token issuance path as TOTP.
 
 ## Realm configuration
 
-Realm Admins control Passkey under *Settings → Security*. The configuration reuses the same Realm-config storage TOTP uses, so there is no separate Passkey settings surface to learn.
+Realm Admins configure Passkey under *Settings → Security*, reusing the same Realm-config storage as TOTP.
 
 | Setting | Meaning |
 |---------|---------|
-| `enabled` | Whether Passkey is offered at all in this Realm. Off → the registration entry point and the login option are hidden |
-| `force_enabled` | When on, users without a Passkey are nudged to register one on next login. The fallback to password / TOTP is still kept, so a user is never locked out by a missing device or unsupported browser |
-| `user_verification` | `preferred` or `required`. Applies to both registration and authentication ceremonies under this Realm |
-| `cross_platform_authenticator` | Whether roaming authenticators (YubiKey, a phone as a cross-device credential) are accepted. Defaults to allowed to stay compatible with common synced-passkey ecosystems (iCloud Keychain, Google Password Manager) |
+| `enabled` | Whether Passkey is offered in this Realm. Off hides the registration entry point and login option |
+| `force_enabled` | When on, users without a Passkey are prompted to register one on next login. Password / TOTP fallback remains available |
+| `user_verification` | `preferred` or `required`. Applies to registration and authentication ceremonies in this Realm |
+| `cross_platform_authenticator` | Whether roaming authenticators (YubiKey, cross-device phone credentials) are accepted. Defaults to allowed for compatibility with synced-passkey ecosystems (iCloud Keychain, Google Password Manager) |
 
-Disabling Passkey is a hard, realm-wide off switch: new registrations are blocked and existing credentials immediately stop working for both first-factor login and second-factor verification. Stored credentials are not deleted — they become usable again once the Realm re-enables Passkey. Until then, everyone falls back to password / TOTP.
+Disabling Passkey blocks new registrations and stops existing credentials from working for both first-factor login and second-factor verification. Stored credentials are kept and work again if Passkey is re-enabled; while disabled, users fall back to password / TOTP.
 
 ## User device management
 
-A user can register multiple Passkeys and manage them under *Profile → Security*. Each credential carries:
+Users can register multiple Passkeys and manage them under *Profile → Security*. Each credential stores:
 
-- a device name (a default like "iCloud Keychain" or the authenticator name, editable by the user)
-- registration time and last-used time
-- whether it is a syncable passkey (sync passkey)
+- Device name (default such as "iCloud Keychain" or the authenticator name, editable)
+- Registration time and last-used time
+- Whether it is a syncable passkey
 
-Rename and delete are both supported. Deleting the **last** Passkey is gated by an explicit risk prompt: the user must confirm they understand they will only be able to log in with password / TOTP afterward. A deleted credential is immediately unusable; if it was the last one, conditional UI no longer surfaces for that user.
+Rename and delete are supported. Deleting the **last** Passkey requires confirming a risk prompt stating that future logins will use password / TOTP only. A deleted credential stops working immediately; if it was the last one, conditional UI no longer appears for that user.
 
-Passkey registration requires the current password to be confirmed first, matching the existing convention for security-sensitive operations.
+Registering a Passkey requires confirming the current password first.
 
 ## Fallback and degradation
 
-Herald never implements a "passwordless-only" mode. Every Passkey surface keeps a fallback:
+Herald always keeps a fallback alongside Passkey:
 
-- On the login page, *Use password instead* is always reachable.
-- If a browser does not support WebAuthn, the Passkey entry point is hidden and only password / TOTP login is shown.
-- If a Passkey ceremony fails, the message is a unified "Passkey verification failed" with a retry and a fallback to password — the specific failure reason is never exposed, to avoid leaking which step failed.
+- *Use password instead* is always reachable on the login page.
+- Browsers without WebAuthn support hide the Passkey entry point and show only password / TOTP login.
+- Failed Passkey ceremonies return a unified "Passkey verification failed" message with retry and password fallback, without exposing which step failed.
 - Under `force_enabled`, users without a Passkey are guided to register one but can still skip and use password / TOTP.
 
-TOTP, when enabled, is itself a fallback after password login. The two are presented as parallel second-factor options, not a priority-ordered chain.
+When TOTP is enabled, it and Passkey are shown as parallel second-factor options after password login.
 
 ## Security rules the implementation enforces
 
-These are not suggestions; the backend rejects ceremonies that violate them.
-
-- **Challenge is one-time and short-lived.** Each registration and authentication challenge has a 5-minute (300s) TTL and is deleted immediately after it is consumed, whether the ceremony succeeds or fails.
-- **Origin and RP_ID are checked.** The assertion's origin must match the deployment's `RP_ID` / `RP_ORIGIN`. These come from environment configuration, not hard-coded, so the same build serves different deployment domains.
-- **Counter is monotonic per credential.** Every successful authentication updates the stored counter and rejects non-increasing values, to detect credential cloning.
-- **Only metadata is stored server-side.** The server keeps the credential ID, COSE public key, counter, transports, aaguid, backup eligibility/state, and the user-chosen nickname. The private key never leaves the user's device and is never persisted server-side.
-- **Failure reasons are not leaked.** Verify failures return a single generic message.
-- **Rate limiting.** The Passkey registration and authentication endpoints are subject to the same rate-limit policy as the existing login / authentication endpoints.
-- **Auditing.** Key events are written to the audit log: successful registration, credential deletion, Realm policy changes (including force-mode changes), and Passkey login success / failure.
+- One-time, short-lived challenges: each registration and authentication challenge has a 5-minute (300s) TTL and is deleted immediately on consumption, whether the ceremony succeeds or fails.
+- Origin and `RP_ID` checks: assertion origins must match the deployment's `RP_ID` / `RP_ORIGIN` environment configuration.
+- Monotonic counter per credential: each successful authentication updates the stored counter and rejects non-increasing values to detect cloning.
+- Metadata-only storage: the server stores credential ID, COSE public key, counter, transports, aaguid, backup eligibility/state, and nickname. Private keys never leave the device.
+- Generic failure messages: verify failures return one generic error.
+- Rate limiting: registration and authentication endpoints use the same rate-limit policy as other login endpoints.
+- Auditing: successful registration, credential deletion, Realm policy changes (including force mode), and Passkey login success/failure are logged.
 
 ## Data flow
 
@@ -93,11 +91,11 @@ flowchart LR
     RP -->|on success| SESS
 ```
 
-Both the first-factor and the second-factor path reuse the same RP, challenge store, and credential store; they differ only in whether the ceremony runs before or after password verification, and which temp-session key the challenge is anchored to.
+Both first-factor and second-factor paths share the same RP, challenge store, and credential store. They differ only in whether the ceremony runs before or after password verification and which temp-session key anchors the challenge.
 
 ## Related docs
 
-- [Passkey PRD](https://github.com/timzaak/herald/blob/main/docs/prd/auth/passkey.md) — product scope, business rules, and acceptance goals
-- [Passkey user stories](https://github.com/timzaak/herald/blob/main/docs/user-stories/auth/passkey.md) — US-PK-001..010 acceptance scenarios
-- [TOTP tutorial context](/docs/configuration) — TOTP is the shared fallback; Realm security config lives here
-- [OpenAPI reference](/docs/openapi) — endpoint and schema details
+- [Passkey PRD](https://github.com/timzaak/herald/blob/main/docs/prd/auth/passkey.md): product scope, business rules, and acceptance goals
+- [Passkey user stories](https://github.com/timzaak/herald/blob/main/docs/user-stories/auth/passkey.md): US-PK-001..010 acceptance scenarios
+- [TOTP tutorial context](/docs/configuration): shared fallback and Realm security config
+- [OpenAPI reference](/docs/openapi): endpoint and schema details

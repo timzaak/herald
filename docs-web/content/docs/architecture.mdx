@@ -42,13 +42,13 @@ docker/                  # Dockerfile
 Backend: Rust 2024 edition + Axum 0.8 + SeaORM 1.1 + sqlx 0.8 + PostgreSQL 16+ + Tokio. The cache sits behind one interface (`CacheBackend`) with two interchangeable backends: Redis, or an in-process moka store for running without a Redis service.
 Frontend: React 19 + TypeScript + TanStack Router/Query/Form + Tailwind CSS v4 + Vite 7.
 
-These aren't picked to follow trends. Each choice solves a concrete problem:
+These choices address concrete constraints:
 
-- **Axum over actix-web**: native tokio runtime, clean integration with the tower middleware ecosystem, and trait-based handlers that read better than macro-based routing.
-- **SeaORM alongside sqlx**: SeaORM handles routine CRUD (the entity crate is auto-generated), while sqlx deals with complex queries and migrations. Both point at the same PostgreSQL — SeaORM sits on top of sqlx under the hood.
-- **Cache layer (`CacheBackend`)**: token storage (access/refresh token families), permission caching, rate limiting, idempotency keys — all behind one semantic interface, so callers don't know which backend is active. The Redis backend wraps a custom `RedisConnectionManager` that automatically switches to DB 1 during tests for data isolation; the memory backend (`[cache] backend = "memory"`, the local-dev default) is an in-process moka store, single-instance only.
-- **TanStack Router**: file-based routing with type safety. Path parameters like `$realmId` get their types inferred at compile time. More reliable than react-router's runtime matching.
-- **API type generation**: the backend exports OpenAPI JSON via utoipa, and the frontend generates TypeScript clients and types with `@hey-api/openapi-ts`. When the backend API changes, one command — `npm run generate-api` — brings the frontend types back in sync.
+- **Axum over actix-web**: native tokio runtime, direct tower middleware integration, and trait-based handlers.
+- **SeaORM alongside sqlx**: SeaORM handles routine CRUD (the entity crate is auto-generated), and sqlx handles complex queries and migrations. Both share the same PostgreSQL database (SeaORM uses sqlx underneath).
+- **Cache layer (`CacheBackend`)**: token storage (access/refresh token families), permission caching, rate limiting, and idempotency keys all sit behind one interface. The Redis backend wraps a custom `RedisConnectionManager` that switches to DB 1 during tests for isolation. The memory backend (`[cache] backend = "memory"`, the local-dev default) is an in-process moka store for single-instance use only.
+- **TanStack Router**: file-based routing with compile-time type inference for path parameters such as `$realmId`.
+- **API type generation**: the backend exports OpenAPI JSON via utoipa, and the frontend generates TypeScript clients and types with `@hey-api/openapi-ts`. Run `npm run generate-api` to sync frontend types after backend API changes.
 
 ## Core Request Flow
 
@@ -79,7 +79,7 @@ No business logic lives here. To change a table schema, write a migration SQL fi
 
 ### domain — Domain Layer
 
-Pure business logic. `Cargo.toml` primarily depends on foundational crates (serde, uuid, chrono, bcrypt, etc.), but also pulls in sea-orm, sqlx, redis, reqwest, and axum — these are used solely for `From<ExternalError>` error conversions. The domain layer does not directly query databases or make HTTP requests.
+Pure business logic. `Cargo.toml` depends mainly on foundational crates (serde, uuid, chrono, bcrypt, etc.), plus sea-orm, sqlx, redis, reqwest, and axum solely for `From<ExternalError>` error conversions. The domain layer does not directly query databases or make HTTP requests.
 
 Key submodules:
 
@@ -92,7 +92,7 @@ Key submodules:
 | `points` | Points accounts (pooled per credit account), top-up, consumption, expiration, idempotency |
 | `payment_attempt` | Unified payment attempts (abstracting over payment channels) |
 | `purchase` | Purchase fulfillment (one-time top-up or subscription activation) |
-| `realm` | Tenant management (manual creation by Admin Realm admins, plus a public self-service signup entry hosted on the admin realm — `/api/auth/admin/signup` — that lets an unauthenticated visitor provision a new realm and become its admin) |
+| `realm` | Tenant management (manual creation by Admin Realm admins, plus a public self-service signup entry hosted on the admin realm at `/api/auth/admin/signup` that lets an unauthenticated visitor provision a new realm and become its admin) |
 | `realm_config` | Tenant configuration (payment provider secrets, etc.) |
 | `client` | Third-party application management |
 | `client_app` | Client App entity and logic |
@@ -106,25 +106,25 @@ Key submodules:
 | `common` | Shared domain utility types |
 | `security_constants` | Security-related constants |
 
-Each submodule contains `ports/` (trait definitions), `entities/` (domain entities), and `service.rs` (business logic). Ports define Repository traits with methods like `find_by_id`, `save`, and `update` — without caring whether the backing store is PostgreSQL or in-memory.
+Each submodule contains `ports/` (trait definitions), `entities/` (domain entities), and `service.rs` (business logic). Ports define Repository traits with methods like `find_by_id`, `save`, and `update`, independent of whether the backing store is PostgreSQL or in-memory.
 
 ### infra — Infrastructure Implementations
 
-Concrete implementations of domain layer traits, named `PostgresXxxRepository` — one struct per trait.
+Concrete implementations of domain layer traits, named `PostgresXxxRepository` (one struct per trait).
 
 Beyond database repositories:
-- `cache/` — `CacheBackend`, the semantic cache interface with the Redis and in-process moka implementations
-- `redis/` — `RedisConnectionManager`, connection pool with test isolation
-- `authorization/` — `PermissionCache` / `CachedPermissionChecker`, permission caching
-- `billing/` — invoice PDF generation (IronPress), encryption key management
+- `cache/`: `CacheBackend`, the semantic cache interface with Redis and in-process moka implementations
+- `redis/`: `RedisConnectionManager`, connection pool with test isolation
+- `authorization/`: `PermissionCache` / `CachedPermissionChecker`, permission caching
+- `billing/`: invoice PDF generation (IronPress), encryption key management
 
-Payment channel clients live in separate crates (`infra-creem`, `infra-iap`, `infra-stripe`, `infra-wechatpay`) rather than inside the main `infra` crate. The reason is to avoid pulling in provider SDKs you don't need — if you only use Stripe, the WeChat Pay SDK won't get compiled.
+Payment channel clients live in separate crates (`infra-creem`, `infra-iap`, `infra-stripe`, `infra-wechatpay`) rather than inside the main `infra` crate. This avoids compiling unused provider SDKs (for example, Stripe-only builds skip the WeChat Pay SDK).
 
 ### core — Assembly Layer
 
 Two responsibilities:
 
-1. **ApplicationService Builder**: wires domain services together with infra repositories. Builder pattern — inject database and permission_checker (which wraps the cache backend) in sequence, then call `.build()` to produce an `ApplicationService`.
+1. **ApplicationService Builder**: wires domain services together with infra repositories using a builder pattern. Inject database and permission_checker (which wraps the cache backend) in sequence, then call `.build()` to produce an `ApplicationService`.
 2. **Re-exports**: `herald_domain` becomes `domain`, `herald_entity` becomes `entity`, `herald_infra` becomes `infrastructure`. Other crates can write `use herald_core::domain::xxx` directly.
 
 ### api crates — HTTP Interface
@@ -152,7 +152,7 @@ Splitting into multiple crates is a compile-time optimization. `api-billing` is 
 Recurring tasks that run in the same process as the API server:
 
 - **Points expiration**: hourly scan for expired points, batch-marked as expired
-- **Points pre-grant**: every 5 minutes, scans grant schedules due soon (subscription renewals, free periodic grants) and pre-grants them ahead of their effective time, absorbing webhook and scheduling latency. This is a performance optimization, not a correctness guarantee — even when this job is not running, balance queries and consumption sync-grant due credits on the request path
+- **Points pre-grant**: every 5 minutes, scans grant schedules due soon (subscription renewals, free periodic grants) and pre-grants them ahead of their effective time to absorb webhook and scheduling latency. This is a performance optimization, not a correctness requirement; balance queries and consumption sync-grant due credits on the request path even when this job is not running.
 - **Invoice overdue marking**: hourly scan for unpaid invoices, marked as overdue
 
 `WorkerConfig` is generic over `R: InvoiceRepository`, making it straightforward to inject mocks during testing. Production uses `PostgresInvoiceRepository`.
@@ -177,11 +177,11 @@ Steps 8 and 9 run concurrently. `tokio::select!` waits for either one to finish 
 
 Three packages under `sdk/`, published separately (`.github/workflows/publish-sdk.yml`, `publish-node-sdk.yml`, `publish-web-sdk.yml`):
 
-- `sdk/rust` (crate `herald-sdk`) — server-side Rust wrapper over `/api/ext/`: `check_permission` (moka local cache with a 5-minute TTL; cache entries are cleared in batch when a token expires), `get_subscription` by `entitlement_key`, `get_balance` / `consume_points`. The constructor takes `base_url` and `api_key`; all requests include the `X-API-Key` header automatically.
-- `sdk/node` (npm package `herald-sdk`) — the TypeScript counterpart with the same API surface and caching behaviour, plus realm / user / client-app administration over the external API. Zero runtime dependencies (native `fetch`, Node 18+).
-- `sdk/web` (npm package `herald-auth-web`) — browser SDK for end-user authentication on third-party pages: register, email verification, password reset, login (password, email code, SMS code, TOTP / passkey / email-OTP second factors), silent access-token refresh, logout. Framework-agnostic, ESM-only, with an IIFE bundle for `<script>` / CDN integration.
+- `sdk/rust` (crate `herald-sdk`): server-side Rust wrapper over `/api/ext/`. Provides `check_permission` (moka local cache with a 5-minute TTL; cache entries are cleared in batch when a token expires), `get_subscription` by `entitlement_key`, and `get_balance` / `consume_points`. The constructor takes `base_url` and `api_key`, and all requests include `X-API-Key`.
+- `sdk/node` (npm package `herald-sdk`): TypeScript counterpart with the same API surface and caching behaviour, plus realm / user / client-app administration over the external API. Zero runtime dependencies (native `fetch`, Node 18+).
+- `sdk/web` (npm package `herald-auth-web`): browser SDK for end-user authentication on third-party pages (register, email verification, password reset, login via password, email code, SMS code, TOTP / passkey / email-OTP second factors, silent access-token refresh, and logout). Framework-agnostic, ESM-only, with an IIFE bundle for `<script>` / CDN integration.
 
-Each API key is explicitly bound to a client app at creation (the binding is required — there is no default). A key bound to the built-in `admin-api-client` (which seeds disabled on new realms and must be enabled by a realm admin) is realm-wide and can access external API resources for any client app in the same realm. A key bound to an ordinary client app can only access permission checks, subscriptions, and points for that client app. `api-ext` enforces this scope for subscription, points, and permission-check endpoints. API key authentication rechecks the bound client app's enabled state even on cache hits, so disabling a client app immediately blocks its API keys.
+Each API key must be explicitly bound to a client app at creation (there is no default). A key bound to the built-in `admin-api-client` (which seeds disabled on new realms and must be enabled by a realm admin) is realm-wide and can access external API resources for any client app in the same realm. A key bound to an ordinary client app can only access permission checks, subscriptions, and points for that client app. `api-ext` enforces this scope for subscription, points, and permission-check endpoints. API key authentication rechecks the bound client app's enabled state even on cache hits, so disabling a client app immediately blocks its API keys.
 
 ### frontend — React Admin Panel
 

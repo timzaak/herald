@@ -21,7 +21,7 @@ Complete these steps in the Herald admin console before writing code:
 
 1. Create a realm (tenant) and note the `realm_id`
 2. Create a client app under that realm and note the `client_id`
-3. Generate an API Key for the realm. The secret is shown once. Store it somewhere your backend can read at startup -- config file or secret manager, not hardcoded. You must choose the client app this key binds to; pick the built-in `admin-api-client` only for realm-wide scope (it ships disabled on new realms — enable it in the Client App list first)
+3. Generate an API Key for the realm. The secret is shown once. Store it somewhere your backend can read at startup (config file or secret manager, not hardcoded). You must choose the client app this key binds to; pick the built-in `admin-api-client` only for realm-wide scope (it ships disabled on new realms; enable it in the Client App list first)
 4. Define permission points in `resource:action` format, e.g. `product:read`, `device:manage`
 5. Create roles and assign permission points to them
 6. Create an admin user and assign roles
@@ -707,9 +707,9 @@ If you use an axios-style client instead of the `fetch` wrapper, wire the same l
 
 ### Popup login: recommended window size
 
-Instead of a full-page redirect, login can run in a popup: the main page stays put, `window.open` loads the authorize entry (for example `/api/auth/oauth/start?redirect=/devices` — the 302 continues inside the popup), and your callback landing page hands the result back with `window.opener.postMessage(...)` before calling `window.close()`.
+Instead of a full-page redirect, login can run in a popup: the main page stays put, `window.open` loads the authorize entry (for example `/api/auth/oauth/start?redirect=/devices`, and the 302 continues inside the popup), and your callback landing page hands the result back with `window.opener.postMessage(...)` before calling `window.close()`.
 
-The popup size is entirely the caller's decision — when the third argument to `window.open` omits `width`/`height`, the browser opens a near-fullscreen default window, and Herald's login/consent pages are responsive and simply fill whatever window they get (a page cannot shrink its host window). Out-of-the-box defaults from mainstream libraries are a good anchor: Auth0's auth0-js uses 500×600, MSAL.js uses 483×600, oidc-client-ts uses 640×640. Herald's login page can stack a second-factor (TOTP/passkey) step on top of the credential form, so it runs slightly taller than a single form — we recommend **500×640**, centered on the current window, resizable:
+The popup size is entirely the caller's decision. When the third argument to `window.open` omits `width`/`height`, the browser opens a near-fullscreen default window, and Herald's login/consent pages are responsive and fill whatever window they get (a page cannot shrink its host window). Defaults from mainstream libraries are a good anchor: Auth0's auth0-js uses 500×600, MSAL.js uses 483×600, oidc-client-ts uses 640×640. Herald's login page can stack a second-factor (TOTP/passkey) step on top of the credential form, so we recommend **500×640**, centered on the current window, resizable:
 
 ```typescript
 function openLoginPopup(startUrl: string): Window {
@@ -732,19 +732,19 @@ function openLoginPopup(startUrl: string): Window {
 Two pitfalls:
 
 - Do not put `noopener` or `noreferrer` in the features string. The callback landing page needs `window.opener` to `postMessage` the result back; `noopener` (and `noreferrer`, which implies it) nulls the opener and cuts that channel.
-- Popups are a poor fit on narrow screens (cramped content covering the main page) — fall back to the full-page redirect when `window.innerWidth` is small.
+- Popups are a poor fit on narrow screens (cramped content covering the main page); fall back to the full-page redirect when `window.innerWidth` is small.
 
 ### Google One Tap
 
 Google One Tap lets a signed-in Google user log into your app from your own page, with no redirect to a Herald or Google login screen. Herald verifies the Google ID Token server-side (signature, issuer, audience, expiry) and issues the same Bearer token family as the redirect flow, so One Tap and the redirect flow resolve to the same Herald account. The integration has six steps:
 
-1. Read the Google `clientId` from `GET /api/public-config/{realmId}` — take the entry whose `name === "google"` in the `oauthProviders` array and use its `clientId`. If your page already loads public-config for the login form, reuse that cached `clientId` instead of fetching again.
+1. Read the Google `clientId` from `GET /api/public-config/{realmId}` (take the entry whose `name === "google"` in the `oauthProviders` array and use its `clientId`). If your page already loads public-config for the login form, reuse that cached `clientId` instead of fetching again.
 2. Load the GIS SDK from `https://accounts.google.com/gsi/client` and call `google.accounts.id.initialize({ client_id: clientId, callback })`.
 3. Call `google.accounts.id.prompt()` to show the overlay.
 4. When the user chooses an account, Google invokes `callback` with a `credential` field (the ID Token JWT).
 5. `POST /api/oauth/{realmId}/google/one-tap` with body `{ credential, clientId, downstreamState? }`. Note that `realmId` is a path parameter, not part of the body.
 6. Branch on the response:
-   - **Direct session mode** (no `downstreamState`): the response is a Bearer token set. Store it with `storeTokens` from [Token Storage](#token-storage) — the response uses camelCase keys (`accessToken`, …), so adapt them to the snake_case `TokenSet` the helper expects (see the snippet below).
+   - **Direct session mode** (no `downstreamState`): the response is a Bearer token set. Store it with `storeTokens` from [Token Storage](#token-storage). Because the response uses camelCase keys (`accessToken`, …), adapt them to the snake_case `TokenSet` the helper expects (see the snippet below).
    - **Downstream authorization-code mode** (`downstreamState` present): the response is `{ redirectUri }` containing `?code=ac_...&state=...`. Continue with the Code+PKCE flow from section 2 (`oauth_callback` / `exchange_oauth_code`).
 
 ```typescript
@@ -825,8 +825,8 @@ Load the SDK with a single script tag (GIS is not an npm package):
 
 **Integrator responsibilities and degradation:**
 
-- Register every origin that runs this code in Google Cloud Console under the OAuth client's _Authorized JavaScript origins_. Without this the GIS SDK refuses to load and the overlay never appears — this is the integrator's responsibility, not Herald's.
-- If the user is not signed into Google, or the origin is not authorized, the overlay does not appear. This is normal degradation — always keep a regular login entry (the OAuth redirect flow) alongside One Tap.
+- Register every origin that runs this code in Google Cloud Console under the OAuth client's _Authorized JavaScript origins_. Without this the GIS SDK refuses to load and the overlay never appears; this is the integrator's responsibility, not Herald's.
+- If the user is not signed into Google, or the origin is not authorized, the overlay does not appear. This is normal degradation; always keep a regular login entry (the OAuth redirect flow) alongside One Tap.
 - Token handling is identical to the rest of this section: access token in memory, refresh token in `localStorage`, and `authedFetch` attaches the Bearer header and refreshes on 401. One Tap only changes how you obtain the first token set.
 - The actual response shape follows the backend OpenAPI spec. When `downstreamState` is omitted the backend returns the direct-session token set (`accessToken` / `refreshToken` / `userId` / `expiresIn` / `refreshExpiresIn` / `tokenType`, matching `OneTapDirectResponse`); when present it returns `{ redirectUri }` (`OneTapCodeResponse`). Confirm the live 200 response declared on the endpoint against the OpenAPI document.
 
@@ -867,7 +867,7 @@ let user = herald_client.get_user("my-realm", &user_id).await?;
 
 Reads return every **declared** attribute of the realm with the user's
 values (visibility flags never filter this permission-granted surface);
-writes are merge semantics — provided keys replace, omitted keys stay
+writes are merge semantics: provided keys replace, omitted keys stay
 untouched, all-or-nothing. See [User Attributes](/docs/integration/user-attributes)
 for the declaration model and error codes.
 
@@ -905,7 +905,7 @@ let app = herald_client.get_client_app("my-realm", &app.id).await?;
 
 `get_client_app` takes the client app's `id` (a UUID), not its `client_id`. Both fields come back from `create_client_app` and `list_client_apps`.
 
-Prefer an API key bound to the client app your backend serves. Use the `admin-api-client` key only for cross-client-app management (it ships disabled on new realms — enable it before issuing keys against it).
+Prefer an API key bound to the client app your backend serves. Use the `admin-api-client` key only for cross-client-app management (it ships disabled on new realms; enable it before issuing keys against it).
 
 ## 5. Points System
 

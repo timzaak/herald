@@ -1,17 +1,17 @@
 ---
 title: Email Templates
-description: "Realm Admins customize the five tenant-scoped authentication emails — subject, plain text, and HTML, per language variant — from the Realm Settings console: view the effective template and its source, edit with save-time validation, delete to fall back, and preview with sample variables. No database access required."
+description: "Realm Admins customize five tenant-scoped authentication emails (subject, plain text, and HTML, per language variant) in Realm Settings: view effective templates and sources, edit with save-time validation, delete to fall back, and preview with sample variables."
 ---
 
-Realm Admins customize the five tenant-scoped authentication emails — subject, plain text, and HTML, per language variant — from the Realm Settings console: view the effective template and its source, edit with save-time validation, delete to fall back, and preview with sample variables. No database access required.
+Realm Admins customize five tenant-scoped authentication emails (subject, plain text, and HTML, per language variant) from the Realm Settings console: view the effective template and its source, edit with save-time validation, delete to fall back, and preview with sample variables. No database access is required.
 
-Before this feature, a tenant's email templates could only be changed by inserting rows into the database directly, and a broken template surfaced only when the next send failed. The management surface moves both points: templates are edited in the console, and an invalid template is rejected at save time with a field-level error while your draft stays on screen.
+Invalid templates are rejected at save time with a field-level error while the draft remains on screen.
 
 ## Who this is for
 
-Realm Admins who want their realm's emails to carry their brand copy and languages. The page also serves developers who need to understand how templates are stored and resolved. It is not an API reference — for endpoints and schemas, see the [OpenAPI reference](/docs/openapi).
+Realm Admins customizing their realm's email copy and languages, and developers who need to understand how templates are stored and resolved. For endpoints and schemas, see the [OpenAPI reference](/docs/openapi).
 
-End users never see this surface; they only receive the result.
+End users only receive the rendered emails.
 
 ## The five manageable email types
 
@@ -23,15 +23,15 @@ End users never see this surface; they only receive the result.
 | `email_changed` | Notification sent to the old address after an email change | `{{brand_name}}`, `{{action_url}}` |
 | `login_otp` | Email login code | `{{brand_name}}`, `{{code}}` |
 
-Two platform-scoped emails — the self-service signup verification code and the welcome email — are not manageable here; they belong to the platform operator and keep their existing storage. The welcome email additionally uses `{{realm_name}}`, `{{realm_id}}`, and `{{contact_email}}`, variables that exist for that type only.
+Two platform-scoped emails (the self-service signup verification code and the welcome email) are managed by the platform operator rather than here. The welcome email additionally uses `{{realm_name}}`, `{{realm_id}}`, and `{{contact_email}}`.
 
-Unknown, unclosed, or type-disallowed variables fail validation — they never render as empty silently.
+Unknown, unclosed, or type-disallowed variables fail validation instead of rendering as empty strings.
 
 ## Slots and source resolution
 
-Each type has one languageless default slot plus one slot per explicit language variant you create, addressed as `kind:locale` — for example `verify_email` (default) and `verify_email:zh-CN` (Simplified Chinese variant). The variant label set is not restricted; it must be a language tag in canonical form (ASCII letters, digits, hyphens, up to 35 characters — `zh-cn` is stored and addressed as `zh-CN`).
+Each type has one languageless default slot plus one slot per language variant, addressed as `kind:locale` (for example `verify_email` for the default and `verify_email:zh-CN` for Simplified Chinese). Variant tags must be canonical language tags (ASCII letters, digits, hyphens, up to 35 characters; `zh-cn` is stored and addressed as `zh-CN`).
 
-When a send looks up which template to use, it walks this order and takes the first hit:
+When sending, Herald walks this order and uses the first match:
 
 | Priority | Candidate |
 |----------|-----------|
@@ -41,42 +41,42 @@ When a send looks up which template to use, it walks this order and takes the fi
 | 4 | The global languageless default |
 | 5 | The built-in template for the target language, or built-in English |
 
-The management list shows, for every slot, the effective subject and a source badge: **Custom** (your realm's row), **Global** (a platform-level row), or **Built-in default**. When nothing is customized, the effective content — global or built-in — is visible read-only and serves as the starting point when you edit.
+The management list shows each slot's effective subject and a source badge: **Custom** (your realm's row), **Global** (a platform-level row), or **Built-in default**. Uncustomized slots show the effective global or built-in content read-only as the starting point for editing.
 
-Which language a given send resolves to is a separate mechanism — account preferred locale, then request language, then English — documented in the [Email Language](/docs/integration/email-language) guide.
+Language selection per send (account preferred locale, then request language, then English) is documented in [Email Language](/docs/integration/email-language).
 
 ## Editing and save validation
 
-Each slot edits three fields: subject, plain-text body, and HTML body. On save, the server runs the same variable validation the send path uses, plus structural checks:
+Each slot has three fields: subject, plain-text body, and HTML body. On save, the server runs the same variable validation used at send time plus structural checks:
 
-- `{{brand_name}}` and `{{action_url}}` are legal everywhere; `{{code}}` only in `login_otp`. Unknown or unclosed placeholders are rejected.
+- `{{brand_name}}` and `{{action_url}}` are legal everywhere; `{{code}}` is allowed only in `login_otp`. Unknown or unclosed placeholders are rejected.
 - All three fields are required (non-empty after trimming) and length-capped.
-- The subject must not contain line breaks — this blocks email header injection through a crafted subject.
-- The language tag, for variants, must match the canonical form described above.
+- Subjects may not contain line breaks (prevents email header injection).
+- Variant language tags must match the canonical form described above.
 
-A rejected save returns a `{field, message}` error; the console shows it next to the offending field and keeps your draft on screen. The last saved version keeps serving sends while the editor holds the rejected draft, so a bad edit never breaks delivery.
+A rejected save returns a `{field, message}` error displayed next to the field while keeping the draft on screen. The previously saved version continues serving sends until a valid update is saved.
 
-Two admins editing the same slot: the last save wins. There is no merge.
+If two admins edit the same slot, the last save wins (no merge).
 
 ## Deleting and fallback
 
-Deleting a custom slot — the whole default or a single language variant — is a two-step confirmation. The confirm step states the fallback order and that the action is irreversible; after deletion, the result view shows the actual source and subject the type now resolves to, read from the delete response rather than guessed client-side. The next send uses the fallback template; already-sent email is never retro-edited.
+Deleting a custom slot (either the default or a single language variant) uses a two-step confirmation showing the fallback order and noting that deletion is irreversible. Afterward, the UI displays the actual fallback source and subject returned by the delete response. The next send uses the fallback template; already-sent emails are unaffected.
 
-Deleting a slot that another admin removed first is treated as success (idempotent), not an error.
+Deleting a slot that another admin already removed succeeds idempotently.
 
 ## Previewing
 
-The editor previews the current draft — including unsaved changes — with sample variables: your realm's resolved brand name, an action link pointing at a reserved test domain, and the code `123456`. Subject and plain text render as text; HTML renders inside a sandboxed frame. Rendering goes through the same pipeline as a real send, so escaping and subject cleanup behave identically.
+The editor previews the current draft (including unsaved changes) with sample variables: your realm's resolved brand name, an action link pointing to a reserved test domain, and the code `123456`. Subject and plain text render as text; HTML renders in a sandboxed frame. Rendering uses the same pipeline as sending, so escaping and subject cleanup behave identically.
 
-Preview sends no email, writes nothing, and works whether or not an email channel is configured. Invalid draft content produces the same field-level error as a save, never a blank render.
+Preview sends no email, writes no data, and works without an email channel configured. Invalid drafts return the same field-level errors as save.
 
 ## Where this lives in the console
 
-Realm Settings → **Email** tab, below the channel configuration and test-email card. Viewing and previewing require the realm-config view permission; editing and deleting require the manage permission. With view-only permission the panel is read-only — no edit or delete buttons, preview still available. Non-admins never see the entry, and cross-realm access is rejected server-side.
+Realm Settings → **Email** tab, below the channel configuration and test-email card. Viewing and previewing require the realm-config view permission; editing and deleting require the manage permission. With view-only permission, edit and delete buttons are hidden while preview stays available. Non-admins cannot see the entry, and cross-realm access is rejected server-side.
 
 ## API surface
 
-The console is built on four endpoints under `/api/configs/email/templates`, authenticated as a realm admin with the permissions above:
+Four endpoints under `/api/configs/email/templates`, authenticated as a realm admin with the permissions above:
 
 | Method and path | Purpose |
 |-----------------|---------|
@@ -85,8 +85,8 @@ The console is built on four endpoints under `/api/configs/email/templates`, aut
 | `DELETE /api/configs/email/templates/{templateType}` | Delete a custom slot; the response carries the fallback content and source |
 | `POST /api/configs/email/templates/preview` | Render a draft with sample variables; no side effects |
 
-`{templateType}` is `kind` or `kind:locale`. When you call the API outside the generated clients, encode the colon — `reset_password%3Azh-CN` — to keep it a single path segment. Schemas and error shapes are in the [OpenAPI reference](/docs/openapi).
+`{templateType}` is `kind` or `kind:locale`. When calling the API directly, URL-encode the colon (`reset_password%3Azh-CN`) to keep it in a single path segment. Schemas and error shapes are in the [OpenAPI reference](/docs/openapi).
 
 ## How templates interact with language selection
 
-The [Email Language](/docs/integration/email-language) guide explains how each send resolves its language. Custom templates plug into that mechanism: once your realm has a template for the resolved language, sends in that language use your copy; everything else — the priority of account preference over request language, whole-email single-language rendering — is unchanged. Deleting your custom template simply puts the built-in or global fallback back in play for the next send.
+See [Email Language](/docs/integration/email-language) for how each send resolves its language. When a realm defines a custom template for the resolved language, sends use that template; account preference priority over request language and single-language rendering remain unchanged. Deleting a custom template restores the built-in or global fallback on the next send.

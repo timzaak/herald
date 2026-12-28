@@ -21,7 +21,7 @@ Herald 不会设置任何 Cookie。OAuth 回调之后，你的后端把 token �
 
 1. 创建一个 realm（租户），记下 `realm_id`
 2. 在 realm 下创建一个 client app（代表你的服务），记下 `client_id`
-3. 为这个 realm 生成一个 API Key，保存密钥值——只显示一次，丢了得重新生成。生成时**必须**选择绑定的 Client App；需要 realm 级范围时选择内置的 `admin-api-client`（该内置客户端默认停用，先在 Client App 列表启用它）
+3. 为这个 realm 生成一个 API Key，保存密钥值（只显示一次，丢失需重新生成）。生成时**必须**选择绑定的 Client App；需要 realm 级范围时选择内置的 `admin-api-client`（该内置客户端默认停用，先在 Client App 列表启用它）
 4. 定义权限点。权限格式是 `resource:action`，比如 `product:read`、`device:manage`
 5. 创建角色，把权限点分配给角色
 6. 创建一个管理员用户，把角色分配给这个用户
@@ -186,7 +186,7 @@ pub async fn oauth_start(
 
 1. 生成 `code_verifier`（随机字符串）和 `code_challenge`（SHA256 哈希后 Base64url 编码）
 2. 构造 Herald 授权 URL，把用户重定向过去
-3. 把 `{state, code_verifier, return_to, redirect_uri}` 存到一个短期 `APP_OAUTH` Cookie 里。这只是 PKCE/OAuth 状态——不是会话，也不是 token
+3. 把 `{state, code_verifier, return_to, redirect_uri}` 存到一个短期 `APP_OAUTH` Cookie 里。这只是 PKCE/OAuth 状态，不是会话，也不是 token
 4. `return_to` 记录用户原始页面，回调时用
 
 #### oauth_callback：换 token，把 token 返回给前端
@@ -277,13 +277,13 @@ async fn exchange_oauth_code(
 }
 ```
 
-PKCE 的安全性在于 `code_verifier` 只存在你的后端的临时 PKCE 状态 Cookie 里，不经过前端 URL。授权码是一次性的——Herald 用 `GETDEL` 原子操作读取并删除，同一个 code 换第二次会报错。
+PKCE 的安全性在于 `code_verifier` 只存在后端的临时 PKCE 状态 Cookie 里，不经过前端 URL。授权码是一次性的：Herald 用 `GETDEL` 原子操作读取并删除，同一个 code 换第二次会报错。
 
 Herald 在 JSON 响应里返回 token；你的后端把这份 JSON 转发给前端。前端把 access token 存内存、refresh token 存 `localStorage`，并在每次调你后端 API 时带 `Authorization: Bearer <access_token>`。Herald 本身不在任何地方设置 Cookie。
 
 #### 临时 PKCE 状态 Cookie 辅助函数
 
-这些辅助函数只处理授权→回调跳转期间那个短期的 `APP_OAUTH` Cookie，里面装的是 OAuth/PKCE 状态。它们不用于任何认证会话——这个模型里没有会话 Cookie。
+这些辅助函数只处理授权→回调跳转期间那个短期的 `APP_OAUTH` Cookie，里面装的是 OAuth/PKCE 状态。它们不用于任何认证会话，这个模型里没有会话 Cookie。
 
 ```rust
 // 授权→回调跳转期间存放临时 OAuth/PKCE 状态的短期 Cookie。
@@ -452,13 +452,13 @@ fn extract_auth_token(request: &Request) -> Option<String> {
 | 你的 API Key 无权检查这个 token | `allowed=false, error=forbidden` 或 `cross_realm_access_forbidden` | 403 | 显示无权限提示。检查 API Key 绑定的 realm 和 Client App |
 | Herald 服务不可用 | `allowed=false, error=internal_error`、网络错误或 500 | 503 | 提示服务暂时不可用 |
 
-503 而不是放行——认证服务挂掉时继续处理请求等于绕过了认证。
+503 而不是放行：认证服务挂掉时继续处理请求等于绕过了认证。
 
 ### 设计权限模型
 
 权限分两个维度：**资源**（resource）和**操作**（action）。你自己定义，Herald 只管存储和校验。
 
-路径到权限的映射在中间件里做。这段代码和 Herald 没有关系——Herald 只回答"这个用户能不能做 `product:read`"，路径映射是你的中间件决定的。
+路径到权限的映射在中间件里做。这段代码与 Herald 无关：Herald 只回答"这个用户能不能做 `product:read`"，路径映射由你的中间件决定。
 
 ```rust
 pub fn extract_permission(path: &str, method: &Method) -> Option<Rule> {
@@ -573,7 +573,7 @@ async function getAuthConfig(): Promise<AuthConfig> {
 
 ### Token 存储
 
-OAuth 回调返回 token 集合后，把 access token 存内存（模块级变量），refresh token 存 `localStorage`。access token 不要进 `localStorage`——刷新页面就丢，这是有意为之，缩小暴露面。
+OAuth 回调返回 token 集合后，把 access token 存内存（模块级变量），refresh token 存 `localStorage`。access token 不要进 `localStorage`（刷新页面即丢，以缩小暴露面）。
 
 ```typescript
 // 内存里的 access token；刷新页面就丢，正合意图。
@@ -711,7 +711,7 @@ export function handle401(): void {
 
 整页跳转之外，登录也可以在弹窗里完成：主页面保持不动，`window.open` 打开 authorize 入口（例如 `/api/auth/oauth/start?redirect=/devices`，302 会在弹窗内继续跳转），回调落点用 `window.opener.postMessage(...)` 把结果交回主页面后 `window.close()`。
 
-弹窗尺寸完全由调用方控制——`window.open` 第三个参数里没有 `width`/`height` 时，浏览器会开一个接近全屏的默认窗口；而 Herald 登录/授权页是响应式页面，窗口给多大就填多大，自身无法缩小宿主窗口。主流方案的开箱默认值可作参照：Auth0 的 auth0-js 为 500×600，MSAL.js 为 483×600，oidc-client-ts 为 640×640。Herald 登录页可能在凭证表单之上叠加第二因素（TOTP/passkey）步骤，纵向比单表单略长，推荐 **500×640**、相对当前窗口居中、允许用户手动拉伸：
+弹窗尺寸完全由调用方控制：`window.open` 第三个参数里没有 `width`/`height` 时，浏览器会开一个接近全屏的默认窗口；Herald 登录/授权页是响应式页面，窗口给多大就填多大，自身无法缩小宿主窗口。主流方案的开箱默认值可作参照：Auth0 的 auth0-js 为 500×600，MSAL.js 为 483×600，oidc-client-ts 为 640×640。Herald 登录页可能在凭证表单之上叠加第二因素（TOTP/passkey）步骤，纵向比单表单略长，推荐 **500×640**、相对当前窗口居中、允许用户手动拉伸：
 
 ```typescript
 function openLoginPopup(startUrl: string): Window {
@@ -740,13 +740,13 @@ function openLoginPopup(startUrl: string): Window {
 
 Google One Tap 让已登录 Google 的用户在你自己的页面上一键登录，全程不跳转到 Herald 或 Google 登录页。Herald 在服务端校验 Google ID Token（签名、签发者、受众、过期时间），并签发与跳转式登录完全一致的 Bearer token 家族，因此 One Tap 与跳转式登录会落到同一个 Herald 账号上。集成分六步：
 
-1. 从 `GET /api/public-config/{realmId}` 读取 Google 的 `clientId`——在 `oauthProviders` 数组里取 `name === "google"` 的条目，使用其 `clientId`。如果你的页面已经为登录表单加载了 public-config，直接复用其中缓存的 `clientId`，不必再次请求。
+1. 从 `GET /api/public-config/{realmId}` 读取 Google 的 `clientId`（在 `oauthProviders` 数组里取 `name === "google"` 的条目，使用其 `clientId`）。如果你的页面已经为登录表单加载了 public-config，直接复用其中缓存的 `clientId`，不必再次请求。
 2. 加载 GIS SDK（`https://accounts.google.com/gsi/client`），调用 `google.accounts.id.initialize({ client_id: clientId, callback })`。
 3. 调用 `google.accounts.id.prompt()` 弹出浮层。
 4. 用户选择账号后，Google 调用 `callback` 并传入 `credential` 字段（即 ID Token JWT）。
 5. `POST /api/oauth/{realmId}/google/one-tap`，body 为 `{ credential, clientId, downstreamState? }`。注意 `realmId` 是路径参数，不在 body 中。
 6. 按响应分支处理：
-   - **直接会话模式**（不带 `downstreamState`）：响应是 Bearer token 集合。用 [Token 存储](#token-存储) 里的 `storeTokens` 写入——响应用的是 camelCase 键（`accessToken`、…），需适配成 helper 期望的 snake_case `TokenSet`（见下方代码）。
+   - **直接会话模式**（不带 `downstreamState`）：响应是 Bearer token 集合。用 [Token 存储](#token-存储) 里的 `storeTokens` 写入；响应用的是 camelCase 键（`accessToken`、…），需适配成 helper 期望的 snake_case `TokenSet`（见下方代码）。
    - **下游授权码模式**（带 `downstreamState`）：响应为 `{ redirectUri }`，含 `?code=ac_...&state=...`。按第 2 节的 Code+PKCE 流程继续（`oauth_callback` / `exchange_oauth_code`）。
 
 ```typescript
@@ -827,8 +827,8 @@ async function sendOneTapCredential(
 
 **集成方职责与降级：**
 
-- 在 Google Cloud Console 的 OAuth 客户端 _Authorized JavaScript origins_ 中登记每一个运行此代码的源。不登记的话 GIS SDK 会拒绝加载、浮层不弹出——这是集成方的职责，不由 Herald 负责。
-- 如果用户未登录 Google 或源未授权，浮层不会出现。这是正常降级——始终保留一个常规登录入口（OAuth 跳转流程）与 One Tap 并存。
+- 在 Google Cloud Console 的 OAuth 客户端 _Authorized JavaScript origins_ 中登记每一个运行此代码的源。不登记的话 GIS SDK 会拒绝加载、浮层不弹出；这是集成方的职责，不由 Herald 负责。
+- 如果用户未登录 Google 或源未授权，浮层不会出现。这是正常降级，始终保留一个常规登录入口（OAuth 跳转流程）与 One Tap 并存。
 - token 持有方式与本节其余部分一致：access token 存内存，refresh token 存 `localStorage`，`authedFetch` 负责附加 Bearer 头并在 401 时刷新。One Tap 只是换了一个获取首份 token 集合的入口。
 - 实际响应形态以后端 OpenAPI 为准。不带 `downstreamState` 时后端返回直接会话 token 集合（`accessToken` / `refreshToken` / `userId` / `expiresIn` / `refreshExpiresIn` / `tokenType`，对应 `OneTapDirectResponse`）；带 `downstreamState` 时返回 `{ redirectUri }`（`OneTapCodeResponse`）。请以 OpenAPI 文档中端点声明的实际 200 响应为准。
 
@@ -867,7 +867,7 @@ let user = herald_client.get_user("my-realm", &user_id).await?;
 
 #### 用户属性
 
-读取返回该 Realm 全部**已声明**属性及该用户的值（可见性开关不过滤这个权限授予面）；写入为合并语义——提供的键整体替换、未提及的键不动、全有全无。声明模型与错误码见[用户属性](/zh/docs/integration/user-attributes)。
+读取返回该 Realm 全部**已声明**属性及该用户的值（可见性开关不过滤这个权限授予面）；写入为合并语义：提供的键整体替换、未提及的键不动、全有全无。声明模型与错误码见[用户属性](/zh/docs/integration/user-attributes)。
 
 ```rust
 let attrs = herald_client.get_user_attributes("my-realm", &user_id).await?;
@@ -932,7 +932,7 @@ println!("扣费后余额: {}", result.transactions[0].balance_after);
 
 扣减发生在哪个积分账户由 Herald 根据 `client_app_id` 自动决定：系统找到所有覆盖这个 Client App 的积分账户池，按过期时间从近到远跨池扣减。你的后端不用关心积分账户，但要知道同一个用户在不同 Client App 下的可用余额可能不同，取决于哪些积分账户覆盖了那个应用。积分账户的背景见[计费架构](/docs/zh/billing/overview#积分账户)。
 
-余额是 Herald 实时从积分账本派生计算的，不含尚未到生效时间的预发积分——你查到的余额就是当前可消费的额度。
+余额是 Herald 实时从积分账本派生计算的，不含尚未到生效时间的预发积分，查到的余额就是当前可消费的额度。
 
 ## 6. 订阅系统
 
@@ -1220,9 +1220,9 @@ try {
 
 三种部署方式均适用，按运维简单来选：
 
-- 同主机不同端口（你的后端 `127.0.0.1:3000`，Herald `127.0.0.1:8080`）——开发环境最方便
-- 反向代理统一入口（Caddy 或 Nginx 把 `/api/auth/*`、`/api/admin/*` 转发到你的后端，后端内部访问 Herald）——生产环境推荐，对外只有一个源
-- 不同源（Herald 在 `auth.example.com`，你的应用在 `app.example.com`）——无需共享 Cookie Domain，因为没有 Cookie 跨边界
+- 同主机不同端口（你的后端 `127.0.0.1:3000`，Herald `127.0.0.1:8080`）：开发环境最方便
+- 反向代理统一入口（Caddy 或 Nginx 把 `/api/auth/*`、`/api/admin/*` 转发到你的后端，后端内部访问 Herald）：生产环境推荐，对外只有一个源
+- 不同源（Herald 在 `auth.example.com`，你的应用在 `app.example.com`）：无需共享 Cookie Domain，因为没有 Cookie 跨边界
 
 只有当浏览器直接调 Herald 时（也就是自建 UI、自己托管登录页对接 Herald API 的场景），浏览器到 Herald 的 CORS 才需要关心。那是另一种集成形态，见 [White-label / 自定义用户 UI](/docs/zh/customization/branding)。
 
@@ -1235,7 +1235,7 @@ try {
 - **复用检测**：再次提交已经轮换过的 refresh token 会吊销整个 refresh token 家族，强制重新登录。
 - **绝对生命周期**：超过配置的绝对窗口后，刷新不再延长会话。
 
-token TTL 和刷新轮换的绝对窗口按 Client App 配置。token 模型下的确切字段名和默认值在 Client App 配置里——完整 schema 见[配置](/docs/zh/configuration)，token 处理在托管 UI 场景下的表现见 [White-label / 自定义用户 UI](/docs/zh/customization/branding)。下表用行为语言描述三种生命周期策略。
+token TTL 和刷新轮换的绝对窗口按 Client App 配置。token 模型下的确切字段名和默认值在 Client App 配置里（完整 schema 见[配置](/docs/zh/configuration)，token 处理在托管 UI 场景下的表现见 [White-label / 自定义用户 UI](/docs/zh/customization/branding)）。下表用行为语言描述三种生命周期策略。
 
 | 策略 | 行为 | 典型用途 |
 |------|------|---------|

@@ -7,7 +7,7 @@ A hands-on Creem integration guide for Realm Admins. Follow it end to end and yo
 
 ## Who this is for
 
-Realm Admins who manage Herald's billing configuration. No code required — the whole flow happens in the admin console.
+Realm Admins managing Herald's billing configuration. Everything is done in the admin console; no code is required.
 
 ## Prerequisites
 
@@ -17,7 +17,7 @@ Realm Admins who manage Herald's billing configuration. No code required — the
 
 ## How Creem differs from Stripe
 
-Creem has no metadata feature like Stripe's Product/Price. That means Herald cannot auto-import the entitlement_key from provider products the way it can with Stripe. Creem product info must be configured manually in Herald — both the entitlement and the points policy.
+Creem has no metadata feature like Stripe's Product/Price, so Herald cannot auto-import `entitlement_key` from provider products. Both the entitlement and points policy must be configured manually in Herald.
 
 Everything else (Checkout, Webhook, subscription projection) is essentially the same as Stripe.
 
@@ -41,7 +41,7 @@ Configure Creem's connection info in the Herald admin console.
    - **Webhook Secret** (required): the webhook signing secret; obtained after creating the Webhook, see below
 4. Click **Save**
 
-Saving valid credentials enables Creem — there is no separate enable toggle.
+Saving valid credentials enables Creem. There is no separate enable toggle.
 
 ### Create the Creem Webhook
 
@@ -52,7 +52,7 @@ Saving valid credentials enables Creem — there is no separate enable toggle.
    - **URL**: `https://your-herald-domain/api/third/pay/{realmId}/creem/webhooks`
      - Replace `{realmId}` with your realm ID, e.g. `admin`
 
-4. Select events — you must check all 12 below; missing any one breaks the corresponding payment flow:
+4. Select events. All 12 events below must be checked; omitting any one breaks the corresponding payment flow:
 
 ### Checkout events
 

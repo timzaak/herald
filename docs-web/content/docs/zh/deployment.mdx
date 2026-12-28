@@ -157,7 +157,7 @@ curl http://localhost:3000/health
 
 ## 无 Redis 部署（单实例）
 
-compose 默认带 Redis 容器，因为镜像的默认缓存后端是 `redis`。单实例部署可以去掉它——进程内 moka 后端不需要 Redis 服务。在 `config.toml` 里把 `[redis]` 一节换成：
+compose 默认带 Redis 容器，因为镜像的默认缓存后端是 `redis`。单实例部署可以去掉它，改用进程内 moka 后端。在 `config.toml` 里把 `[redis]` 一节换成：
 
 ```toml
 [cache]
@@ -166,7 +166,7 @@ backend = "memory"
 
 再在 `docker-compose.yml` 里删掉 `redis` 服务和 herald `depends_on` 里的 `redis:` 条目，照常 `docker compose up -d`。
 
-代价：缓存和会话状态都在 herald 进程里——多实例间不共享、无持久化、重启即丢（用户要重新登录）。memory 存储上限 10 万条，压力下可能逐出未过期条目，限流计数器可能被提前重置。生产多实例部署必须保留 Redis。
+代价：缓存和会话状态存储在 herald 进程内（多实例间不共享、无持久化、重启后丢失，用户需要重新登录）。memory 存储上限 10 万条，容量压力下可能逐出未过期条目，限流计数器可能被提前重置。生产多实例部署必须保留 Redis。
 
 ## 加上 Caddy（HTTPS）
 
@@ -227,18 +227,18 @@ trusted_proxies = [
 real_ip_header = "CF-Connecting-IP"
 ```
 
-不配的话有两件事会无声地坏掉：限流和审计日志看到的都是 Cloudflare 边缘 IP，全体访客共享几个地址，按 IP 限流等于把所有人捆在一起限；租户自定义域名的 CNAME/TLS 状态永远不会生效——`cname_verified`/`tls_ready` 只在经可信代理送达的 HTTPS 请求下才推进。这两个设置详见[配置 → server](/docs/zh/configuration#server)。
+不配的话有两件事会无声地坏掉：限流和审计日志看到的都是 Cloudflare 边缘 IP，全体访客共享几个地址，按 IP 限流会把所有人一起限流；租户自定义域名的 CNAME/TLS 状态也不会推进，因为 `cname_verified`/`tls_ready` 只在经可信代理送达的 HTTPS 请求下才会更新。这两个设置详见[配置 → server](/docs/zh/configuration#server)。
 
 ## 公开 Demo 加固
 
-把自助开通入口对公网开放时，注意下面的防护全部默认关闭（fail-closed）——显式开启才生效：
+把自助开通入口对公网开放时，以下防护均默认关闭（fail-closed），需显式开启：
 
-- **开通开关**——admin realm 的 *Settings → 平台 → 允许公开自助开通*。出厂关闭；开关缺失或关闭时拒绝开通。
-- **Turnstile**——按 Client App 配置（在控制台给 `admin-web-console` 开启并填 secret key）。Cloudflare 官方测试 secret 在生产环境会被拒绝，人机校验不会无声跳过。
-- **IP 配额**——自助开通 realm 每 IP 24 小时最多 2 个（代码常量 `SIGNUP_IP_RATE_LIMIT`，`backend/domain/src/security_constants.rs`）。
-- **登录限流**——密码登录每 IP 30 次/分、每标识符 5 次/分（同一文件里的代码常量）。
-- **内部端点**——`INTERNAL_API_KEY` 保持未设置，`/api/internal/*` 保持 fail-closed（见[运行时环境 .env](#运行时环境-env)）。
-- **网络**——compose 默认把 herald 绑在 `127.0.0.1:3000`；前面保持 TLS 终止（Caddy 或 Cloudflare）。
+- **开通开关**：admin realm 的 *Settings → 平台 → 允许公开自助开通*。默认关闭，开关缺失或关闭时拒绝开通。
+- **Turnstile**：按 Client App 配置（在控制台给 `admin-web-console` 开启并填 secret key）。Cloudflare 官方测试 secret 在生产环境会被拒绝。
+- **IP 配额**：自助开通 realm 每 IP 24 小时最多 2 个（代码常量 `SIGNUP_IP_RATE_LIMIT`，`backend/domain/src/security_constants.rs`）。
+- **登录限流**：密码登录每 IP 30 次/分、每标识符 5 次/分（同一文件里的代码常量）。
+- **内部端点**：`INTERNAL_API_KEY` 保持未设置，`/api/internal/*` 保持 fail-closed（见[运行时环境 .env](#运行时环境-env)）。
+- **网络**：compose 默认把 herald 绑在 `127.0.0.1:3000`；前面保持 TLS 终止（Caddy 或 Cloudflare）。
 
 ## 升级
 
@@ -274,7 +274,7 @@ Redis 是缓存和会话，丢了不严重，App 会自动重建。memory 后端
 
 ### 健康检查
 
-镜像内置 Docker healthcheck（`docker/Dockerfile`）：每 30 秒在容器内请求一次 `/health`，检查不通过时 `docker compose ps` 里的 herald 就不会显示 `healthy`。`/health` 报告的不只是存活——`database` 和 `redis` 字段说明后端服务是否可达（见[验证](#验证)）。
+镜像内置 Docker healthcheck（`docker/Dockerfile`）：每 30 秒在容器内请求一次 `/health`，检查不通过时 `docker compose ps` 里的 herald 不会显示 `healthy`。`/health` 中的 `database` 和 `redis` 字段反映后端服务是否可达（见[验证](#验证)）。
 
 ### 日志
 
@@ -284,11 +284,11 @@ Redis 是缓存和会话，丢了不严重，App 会自动重建。memory 后端
 docker compose logs -f herald
 ```
 
-日志级别来自 config 的 `[server].log_level`（默认 `info`）；在 `.env` 里设置 `RUST_LOG` 会覆盖它——比如 `RUST_LOG=info`，或按 crate 的指令 `RUST_LOG=herald_app=debug`。改完任一项都要重启 herald 容器。
+日志级别来自 config 的 `[server].log_level`（默认 `info`）；在 `.env` 里设置 `RUST_LOG` 会覆盖它（如 `RUST_LOG=info`，或按 crate 设置 `RUST_LOG=herald_app=debug`）。改完任一项都要重启 herald 容器。
 
 ### 定时备份
 
-别指望每次升级前都记得手动备份——用宿主机 cron 把[备份与恢复](#备份与恢复)里的 `pg_dump` 排成定时任务。`-T` 必须加（cron 环境没有 TTY），crontab 里 `%` 要转义，目标目录要先建好：
+用宿主机 cron 把[备份与恢复](#备份与恢复)里的 `pg_dump` 排成定时任务。`-T` 必须加（cron 环境没有 TTY），crontab 里 `%` 要转义，目标目录要先建好：
 
 ```
 0 3 * * * cd /opt/herald && docker compose exec -T db pg_dump -U herald herald > /opt/herald/backups/herald_$(date +\%Y\%m\%d).sql
@@ -298,7 +298,7 @@ docker compose logs -f herald
 
 ### 外部存活探测
 
-容器内 healthcheck 探不到 DNS、TLS、反向代理的问题——要从外部探。把外部 uptime 服务（UptimeRobot、Healthchecks.io 等）指到 `https://你的域名/health`，非 200 响应或 `"database":false` 都算宕机。将死开关（dead man's switch）类服务（如 Healthchecks.io）还可以接收上面 cron 任务的 ping——备份悄悄停了也能告警，而不是无声失败：建一个 check，然后让 cron 行末尾 ping 成功或 `/fail`：
+容器内 healthcheck 探不到 DNS、TLS、反向代理的问题，需要从外部探测。把外部 uptime 服务（UptimeRobot、Healthchecks.io 等）指到 `https://你的域名/health`，非 200 响应或 `"database":false` 都算宕机。使用 Healthchecks.io 时，也可以在 cron 任务末尾加上成功或 `/fail` 的 ping 告警：
 
 ```
 ... pg_dump ... && curl -fsS --max-time 10 https://hc-ping.com/<uuid> || curl -fsS --max-time 10 https://hc-ping.com/<uuid>/fail
@@ -328,7 +328,7 @@ docker build -f docker/Dockerfile -t herald-app:local .
 docker compose logs herald
 ```
 
-大概率是密钥没填。生产模式下必填的是：`config.toml` 里的 `[jwt] secret` 和 `[custom_domain] ask_key`（不能是占位值），`.env` 里的 `ADMIN_PASSWORD`、`TOTP_SECRET_KEY`。`INTERNAL_API_KEY` 不是必填项——保持未设置即可。
+大概率是密钥没填。生产模式下必填的是：`config.toml` 里的 `[jwt] secret` 和 `[custom_domain] ask_key`（不能是占位值），`.env` 里的 `ADMIN_PASSWORD`、`TOTP_SECRET_KEY`。`INTERNAL_API_KEY` 不是必填项，保持未设置即可。
 
 ### herald 连不上数据库
 

@@ -9,7 +9,7 @@ Herald has no standalone paywall module and does not interpret what a "feature" 
 
 ## Who this is for
 
-Two audiences: the Realm Admin who configures the mappings (requires `billing.manage`), and the developer who gates access in the application. If Credit Accounts, mappings, or subscription projections are new to you, read the [billing architecture](/docs/billing/overview) first.
+Realm Admins who configure mappings (requires `billing.manage`), and developers who gate access in the application. If Credit Accounts, mappings, or subscription projections are new to you, read [billing architecture](/docs/billing/overview) first.
 
 ## Three orthogonal dimensions
 
@@ -88,11 +88,11 @@ Role revocation only removes assignments with the payment-granted source. `user_
 | Buyout partially refunded | Roles kept; credits still clawed back per refund |
 | Buyout normally canceled or expired | Roles untouched (one-time = permanent unlock) |
 
-Two edge cases:
+Edge cases:
 
 - `customer.subscription.deleted` is terminal. A late `invoice.payment_succeeded` renewal after it is rejected as an illegal state transition (400), and revoked roles do not come back.
-- **The WeChat channel has no refund signal.** A merchant-side refund produces no event inside Herald, so a refunded buyout's roles cannot be revoked automatically. To refund, manually remove the user's payment-source roles in Herald first, then run the merchant refund flow.
-- **Disputes do not revoke buyout roles.** Stripe and Creem dispute handling covers subscriptions only, so a disputed one-time purchase keeps its roles, and the retention granted by a partial refund is not undone by the dispute. Closing this gap is a separate work item.
+- The WeChat channel has no refund signal. A merchant-side refund produces no event inside Herald, so a refunded buyout's roles cannot be revoked automatically. To refund, manually remove the user's payment-source roles in Herald first, then run the merchant refund flow.
+- Disputes do not revoke buyout roles. Stripe and Creem dispute handling covers subscriptions only, so a disputed one-time purchase keeps its roles, and the retention granted by a partial refund is not undone by the dispute.
 
 ## Checking the wall in your application
 
@@ -113,6 +113,6 @@ The resource/action vocabulary is defined entirely by your application; Herald n
 
 ## Related docs
 
-- [Billing architecture](/docs/billing/overview) — the overall model of Credit Accounts, Entitlement Mappings, and subscription projections
-- [Third-party integration](/docs/integration/third-party-backend) — the full Herald auth middleware and resource/action permission check wiring
-- [Stripe integration guide](/docs/billing/stripe-payment), [Creem integration guide](/docs/billing/creem-payment), [IAP integration guide](/docs/billing/iap), [WeChat Pay integration guide](/docs/billing/wechat-payment) — provider configuration and webhook handling
+- [Billing architecture](/docs/billing/overview): Credit Accounts, Entitlement Mappings, and subscription projections
+- [Third-party integration](/docs/integration/third-party-backend): Herald auth middleware and resource/action permission checks
+- [Stripe integration guide](/docs/billing/stripe-payment), [Creem integration guide](/docs/billing/creem-payment), [IAP integration guide](/docs/billing/iap), [WeChat Pay integration guide](/docs/billing/wechat-payment): provider configuration and webhook handling

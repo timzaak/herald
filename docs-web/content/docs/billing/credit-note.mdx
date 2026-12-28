@@ -5,7 +5,7 @@ description: "Herald's invoice system supports three sources: Stripe external sy
 
 Herald's invoice system supports three sources: Stripe external sync, Creem MoR sync, and Herald self-issued (manual). A Credit Note records a refund voucher at the invoice level, so an invoice's "refunded amount" and "remaining payable" stay consistent with the actual money collected.
 
-Stripe invoice refunds work in two layers: the Refund at the Charge layer is handled by `charge.refunded` for credits clawback; the Credit Note at the Invoice layer is handled by `credit_note.created` / `credit_note.voided` for invoice amounts. This feature covers only the latter. Creem is a Merchant of Record — tax compliance is Creem's responsibility, and Herald does not maintain Credit Notes. Offline refunds on manual invoices are recorded by a Realm Admin who manually creates a Manual Credit Note.
+Stripe invoice refunds work in two layers: Charge-layer Refunds are handled by `charge.refunded` for credits clawback, and Invoice-layer Credit Notes are handled by `credit_note.created` / `credit_note.voided` for invoice amounts. This page covers only the latter. Creem is a Merchant of Record, so tax compliance is Creem's responsibility and Herald does not maintain Credit Notes for it. Offline refunds on manual invoices are recorded by a Realm Admin creating a Manual Credit Note.
 
 ## Who this is for
 
@@ -28,7 +28,7 @@ stateDiagram-v2
     active --> [*]
 ```
 
-The invoice's own state machine is unaffected and remains `draft / issued / paid / void / overdue`. A Credit Note only overlays two derived display dimensions — "refunded" and "remaining payable" — on a `paid` invoice.
+The invoice's own state machine is unaffected and remains `draft / issued / paid / void / overdue`. A Credit Note only overlays two derived display dimensions ("refunded" and "remaining payable") on a `paid` invoice.
 
 ## Data model
 
@@ -111,7 +111,7 @@ If a manual invoice already has an active Credit Note, the admin cannot void it.
 Invoice cannot be voided while it has active refund credit notes
 ```
 
-Only voided Credit Notes do not block voiding — they are audit evidence only.
+Only voided Credit Notes do not block voiding; they serve as audit evidence only.
 
 ## Frontend display
 
@@ -152,7 +152,7 @@ Regular users see only the refund summary (e.g. "Refunded 30/100") in their invo
 
 ## Related docs
 
-- `docs/user-stories/billing/invoice-fallback.md` — US-IF-007 ~ US-IF-011
+- `docs/user-stories/billing/invoice-fallback.md`: US-IF-007 ~ US-IF-011
 - [Invoice main flow](/docs/billing/invoice)
 - [Stripe payment and webhooks](/docs/billing/stripe-payment)
-- `docs/user-stories/billing/webhook-compensation.md` — Webhook compensation mechanism
+- `docs/user-stories/billing/webhook-compensation.md`: Webhook compensation mechanism

@@ -42,13 +42,13 @@ docker/                  # Dockerfile
 后端：Rust 2024 edition + Axum 0.8 + SeaORM 1.1 + sqlx 0.8 + PostgreSQL 16+ + Tokio。缓存在一个接口（`CacheBackend`）后面挂两个可互换的后端：Redis，或免 Redis 服务的进程内 moka 存储。
 前端：React 19 + TypeScript + TanStack Router/Query/Form + Tailwind CSS v4 + Vite 7。
 
-选型理由不是凑热门，而是每项都有具体约束：
+技术选型的具体考虑：
 
-- **Axum** 而不是 actix-web：tokio 原生，和 tower 中间件生态无缝衔接，trait-based handler 写起来更干净。
-- **SeaORM + sqlx 并存**：SeaORM 处理常规 CRUD（entity crate 自动生成），sqlx 处理复杂查询和迁移。两套连接池指向同一个 PostgreSQL，SeaORM 底层用的就是 sqlx。
-- **缓存层（`CacheBackend`）**：token 存储（access/refresh token 家族）、权限缓存、限流、幂等键都在一个语义化接口后面，调用方不感知当前后端。Redis 后端用自建的 `RedisConnectionManager` 包装，测试时自动切到 DB 1 隔离数据；memory 后端（`[cache] backend = "memory"`，本地开发默认）是进程内 moka 存储，仅限单实例。
-- **TanStack Router**：类型安全的文件路由，`$realmId` 这类路径参数直接推导类型。比 react-router 的运行时匹配靠谱。
-- **API 类型生成**：后端用 utoipa 导出 OpenAPI JSON，前端用 `@hey-api/openapi-ts` 生成 TypeScript client 和类型。后端接口变了，`npm run generate-api` 一条命令同步。
+- **Axum**（替代 actix-web）：tokio 原生，直接集成 tower 中间件生态，trait-based handler 简洁直观。
+- **SeaORM + sqlx 并存**：SeaORM 处理常规 CRUD（entity crate 自动生成），sqlx 处理复杂查询和迁移。两套连接池指向同一个 PostgreSQL，SeaORM 底层基于 sqlx。
+- **缓存层（`CacheBackend`）**：token 存储（access/refresh token 家族）、权限缓存、限流、幂等键统一走同一接口。Redis 后端封装了自建的 `RedisConnectionManager`，测试时自动切换到 DB 1 隔离数据；memory 后端（`[cache] backend = "memory"`，本地开发默认）是进程内 moka 存储，仅限单实例。
+- **TanStack Router**：类型安全的文件路由，`$realmId` 这类路径参数在编译期推导类型。
+- **API 类型生成**：后端用 utoipa 导出 OpenAPI JSON，前端用 `@hey-api/openapi-ts` 生成 TypeScript client 和类型。后端接口变更后，运行 `npm run generate-api` 同步。
 
 ## 核心流程
 
@@ -79,7 +79,7 @@ SeaORM 自动生成的实体定义。覆盖用户、角色、权限、订阅、�
 
 ### domain — 领域层
 
-纯业务逻辑。Cargo.toml 依赖以基础库为主（serde、uuid、chrono、bcrypt 等），但也引入了 sea-orm、sqlx、redis、reqwest、axum——这些是为了实现 `From<ExternalError>` 错误转换，domain 层本身不直接操作数据库或发起 HTTP 请求。
+纯业务逻辑。`Cargo.toml` 依赖以基础库为主（serde、uuid、chrono、bcrypt 等），同时也引入了 sea-orm、sqlx、redis、reqwest、axum，仅用于实现 `From<ExternalError>` 错误转换，domain 层本身不直接操作数据库或发起 HTTP 请求。
 
 关键子模块：
 
@@ -114,12 +114,12 @@ SeaORM 自动生成的实体定义。覆盖用户、角色、权限、订阅、�
 domain 层 trait 的具体实现。`PostgresXxxRepository` 命名，一个 trait 对应一个实现。
 
 除了数据库仓库，还有：
-- `cache/` — `CacheBackend`，语义化缓存接口，含 Redis 与进程内 moka 两套实现
-- `redis/` — `RedisConnectionManager`，连接池 + 测试隔离
-- `authorization/` — `PermissionCache` / `CachedPermissionChecker`，权限缓存
-- `billing/` — 发票 PDF 生成（IronPress）、加密密钥管理
+- `cache/`：`CacheBackend`，语义化缓存接口，包含 Redis 与进程内 moka 两套实现
+- `redis/`：`RedisConnectionManager`，连接池与测试隔离
+- `authorization/`：`PermissionCache` / `CachedPermissionChecker`，权限缓存
+- `billing/`：发票 PDF 生成（IronPress）、加密密钥管理
 
-支付渠道客户端是独立的 crate（`infra-creem`、`infra-iap`、`infra-stripe`、`infra-wechatpay`），不放在主 `infra` 里。原因是避免引入不需要的 provider SDK 依赖——如果你只用 Stripe，不会把微信支付的 SDK 也编译进去。
+支付渠道客户端放在独立 crate 中（`infra-creem`、`infra-iap`、`infra-stripe`、`infra-wechatpay`），避免编译不需要的 SDK（例如仅使用 Stripe 时不会编译微信支付 SDK）。
 
 ### core — 组装层
 
@@ -153,7 +153,7 @@ domain 层 trait 的具体实现。`PostgresXxxRepository` 命名，一个 trait
 定时执行的循环任务，和 API server 跑在同一个进程里：
 
 - **积分过期**：每小时扫描过期积分，批量标记为已过期
-- **积分预发放**：每 5 分钟扫描即将到期的积分发放计划（订阅续费、免费周期），在生效时间前提前预发，吸收 webhook 与调度延迟。这是性能优化而非正确性保障——即使该任务不运行，余额查询与消费也会在请求路径同步补发已到期权益
+- **积分预发放**：每 5 分钟扫描即将到期的积分发放计划（订阅续费、免费周期），在生效时间前提前发放，以吸收 webhook 与调度延迟。该任务是性能优化，而非正确性依赖；即使不运行，余额查询与消费也会在请求路径同步补发已到期权益。
 - **发票逾期标记**：每小时扫描未支付发票，标记逾期状态
 
 `WorkerConfig` 接受泛型 `R: InvoiceRepository`，方便测试时注入 mock。实际生产用 `PostgresInvoiceRepository`。
@@ -206,7 +206,7 @@ TanStack Query 管理服务端状态，TanStack Form + Zod 处理表单验证，
 
 ## 用户协议、隐私政策与账户注销
 
-Herald 把「知情同意」和「被遗忘权」做成了可配置的标准能力，而不是写死在代码里。这样每个 Realm 可以决定：用平台提供的默认条款，还是用自己的条款；用户注册/登录时如何同意；用户如何自助注销账户。
+Herald 将用户协议/隐私政策同意与账户注销实现为可配置能力。每个 Realm 可以选择使用平台默认条款或自定义条款，并在注册/登录时要求同意、支持用户自助注销。
 
 ### 协议版本化
 

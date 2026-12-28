@@ -130,7 +130,7 @@ Herald 使用 Stripe 的 inline pricing 创建 Checkout Session，不需要在 S
 
 ### 多货币价格（可选）
 
-一个产品可以挂多个货币的 Price——在 Stripe Dashboard 为每个货币加一个 Price（比如 $9.99/月 和 €9.99/月），重新同步后每个 Price 各成一行映射。购买页会按货币分组，由用户显式选择货币。api-ext 按货币解析接口见[多货币定价指南](/docs/zh/billing/multi-currency)。
+一个产品可以挂多个货币的 Price：在 Stripe Dashboard 为每个货币加一个 Price（比如 $9.99/月 和 €9.99/月），重新同步后每个 Price 各成一行映射。购买页会按货币分组，由用户显式选择货币。api-ext 按货币解析接口见[多货币定价指南](/docs/zh/billing/multi-currency)。
 
 ## Step 4: 同步 Stripe 商品到 Herald
 
@@ -174,7 +174,7 @@ Herald 使用 Stripe 的 inline pricing 创建 Checkout Session，不需要在 S
 
 ### 归属积分账户
 
-每条映射必须显式挂在某个积分账户上（必填）。同步进来的映射如果在创建时没有指定账户，需由管理员补绑；如果这个套餐属于某条独立业务线，去 **积分账户** 页面把它挂到对应的积分账户。积分账户决定用户购买后积分进哪个池、哪些 Client App 能消费这些积分。
+每条映射必须显式挂在某个积分账户上（必填）。同步进来的映射如果在创建时没有指定账户，需由管理员补绑；如果这个套餐属于某条独立业务线，去 **积分账户** 页面把它挂到对应的积分账户。
 
 积分账户决定了两件事：用户购买后积分进哪个池、哪些 Client App 能消费这些积分。积分账户的概念见[计费架构](/docs/zh/billing/overview#积分账户)。
 
@@ -198,7 +198,7 @@ Stripe Product 和 Price 支持 metadata。如果在 Stripe Dashboard 中给 Pro
 8. Herald 从 metadata 解析 entitlement_key，创建订阅投影、发放积分
 9. 后续每个计费周期，Stripe 自动扣款并发 `invoice.payment_succeeded`，Herald 发放续费积分
 
-产品带多个货币的 Price 时，Herald 购买页按货币分组，没有预选的默认货币。用户先选货币，再在组内选计费周期，支付尝试指向选中的那一行——扣款货币始终与展示一致。
+产品带多个货币的 Price 时，Herald 购买页按货币分组，没有预选的默认货币。用户先选货币，再在组内选计费周期，支付尝试指向选中的那一行，扣款货币始终与展示一致。
 
 ### 一次性支付（积分包 / Payment Intent）
 

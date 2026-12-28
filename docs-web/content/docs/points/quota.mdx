@@ -5,15 +5,15 @@ description: "Configure rolling-window quotas for subscription and free-periodic
 
 Configure rolling-window quotas for subscription and free-periodic credits. A single entitlement can carry multiple windows, e.g. `{5h: 500, week: 5000, month: 20000}`. At any moment the available quota is the minimum of "limit − used-in-window" across all windows. If the 5-hour window is exhausted, the current available quota is 0 even if the weekly/monthly windows still have room.
 
-This applies to `subscription_credit` (credits granted with a subscription) and `free_periodic_credit` (free credits granted per period). Top-up, registration, and granted credits are pool balances — they are not affected by window quotas.
+This applies to `subscription_credit` (credits granted with a subscription) and `free_periodic_credit` (free credits granted per period). Top-up, registration, and granted credits are pool balances and are not affected by window quotas.
 
 ## Who this is for
 
-Realm Admins who configure subscription quotas and the free-period quota for new users. The configuration happens in the admin console or via API.
+Realm Admins who configure subscription quotas and the free-period quota for new users. Configuration happens in the admin console or via API.
 
 ## Core idea
 
-A quota window has two fields: a length in seconds and a limit. The window is rolling — it looks back `windowSeconds` from now and sums what was consumed. At least one window, at most eight. The user's available quota is the minimum remaining across all configured windows, so the tightest window is the one that bites.
+A quota window has two fields: a length in seconds and a limit. The window is rolling: it looks back `windowSeconds` from now and sums what was consumed. At least one window, at most eight. The user's available quota is the minimum remaining across all configured windows, so the tightest window applies.
 
 ## Configure subscription quotas
 
@@ -115,4 +115,4 @@ Validation matches the Entitlement Mapping rules: `windowSeconds` greater than 0
 
 ## How consumption mixes with pool balance
 
-On consume, the window quota is deducted first within the same transaction; any overflow is taken from the top-up / registration / granted pools. If the combined total is insufficient, the whole consume rolls back and is rejected — no partial deduction. See [Billing Architecture](/docs/billing/overview) for the credit-account and pool model.
+On consume, the window quota is deducted first within the same transaction; any overflow is taken from the top-up / registration / granted pools. If the combined total is insufficient, the whole consume rolls back and is rejected with no partial deduction. See [Billing Architecture](/docs/billing/overview) for the credit-account and pool model.

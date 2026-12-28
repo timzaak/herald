@@ -7,7 +7,7 @@ A hands-on IAP integration guide for Realm Admins. Configure subscriptions, cred
 
 ## Who this is for
 
-Realm Admins who manage Herald's billing configuration, plus the mobile app developers wiring the purchase flow on the client side. Mobile apps are bound by Apple's and Google's digital-goods policies and cannot use Stripe or Creem checkout pages — in-app purchase (IAP) is a separate payment channel that sits next to them.
+Realm Admins managing Herald's billing configuration, and mobile app developers wiring the client-side purchase flow. Mobile apps are bound by Apple's and Google's digital-goods policies and cannot use Stripe or Creem checkout pages, so in-app purchase (IAP) is a separate payment channel alongside them.
 
 ## Prerequisites
 
@@ -19,13 +19,13 @@ Realm Admins who manage Herald's billing configuration, plus the mobile app deve
 
 ## Core concepts
 
-Herald does not maintain a local product catalog for IAP either. You create products in App Store Connect and Play Console, then create an Entitlement Mapping in Herald telling the system "store product `pro_monthly` corresponds to Herald's `pro` entitlement." Unlike Stripe and Creem, IAP products cannot be synced into Herald with one click — there is no catalog API worth polling, so mappings are created manually.
+Herald does not maintain a local product catalog for IAP either. You create products in App Store Connect and Play Console, then create an Entitlement Mapping in Herald linking a store product (such as `pro_monthly`) to a Herald entitlement (such as `pro`). Unlike Stripe and Creem, IAP products cannot be synced into Herald automatically because there is no catalog API worth polling; mappings are created manually.
 
-The fulfillment path is different from web payments, and this is the part worth understanding before you start:
+The fulfillment path differs from web payments:
 
 1. The user completes the purchase inside your mobile app (StoreKit 2 / Play Billing).
-2. Your app submits the purchase proof to Herald — Apple `jwsRepresentation` or Google `purchaseToken`. Herald verifies it locally (JWS signature against the Apple Root CA) or by calling the Google Play Developer API, then fulfills. **This submission is the authoritative trigger for fulfillment.**
-3. After the initial purchase, the lifecycle is driven by the platforms: Apple pushes App Store Server Notifications V2 (renewal, refund, cancel, plus a fallback for missed purchases); Google has no server notification in this integration, so Herald polls the Developer API on a schedule. Google events land in Herald at the next polling cycle at the latest.
+2. Your app submits the purchase proof to Herald: Apple `jwsRepresentation` or Google `purchaseToken`. Herald verifies it locally (JWS signature against the Apple Root CA) or via the Google Play Developer API, then fulfills. **This submission is the authoritative trigger for fulfillment.**
+3. Subsequent lifecycle events are driven by the platforms. Apple pushes App Store Server Notifications V2 (renewal, refund, cancel, plus a fallback for missed purchases). Google has no server notification in this integration, so Herald polls the Developer API on a schedule; Google events land in Herald at the next polling cycle at the latest.
 
 Everything is idempotent on Apple `originalTransactionId` / Google `purchaseToken`. A client submission and a platform notification for the same transaction fulfill exactly once.
 
@@ -45,11 +45,11 @@ Everything is idempotent on Apple `originalTransactionId` / Google `purchaseToke
 4. Click **Save**
 
 > **Note for existing production realms:** Apple's App ID requirement is enforced
-> fail-closed — a production realm without an Apple App ID fails credential
+> fail-closed. A production realm without an Apple App ID fails credential
 > validation with a "not configured" (404) error until an admin fills the field on
 > the Payment Providers page.
 
-The private key is stored encrypted and shown masked. When editing later, leave it empty to keep the old value. After saving, Herald reminds you to set the server notification URL in App Store Connect — that is Step 3.
+The private key is stored encrypted and shown masked. When editing later, leave it empty to keep the old value. After saving, Herald prompts you to set the server notification URL in App Store Connect (Step 3).
 
 ## Step 2: Configure the Google Play connection
 
@@ -62,7 +62,7 @@ The private key is stored encrypted and shown masked. When editing later, leave 
    - **Service Account JSON** (required): paste the full JSON key content
 6. Click **Save**
 
-The JSON is stored encrypted and shown masked; leave it empty on edit to keep the old value. There is no RTDN / Pub/Sub to configure — Herald drives the Google lifecycle by scheduled polling.
+The JSON is stored encrypted and shown masked; leave it empty on edit to keep the old value. There is no RTDN / Pub/Sub to configure, as Herald drives the Google lifecycle by scheduled polling.
 
 ## Step 3: Set the Apple server notification URL
 
@@ -77,7 +77,7 @@ Apple pushes subscription lifecycle events to Herald through App Store Server No
    Replace `{realmId}` with your realm ID, e.g. `admin`. Herald exposes one endpoint; it tells sandbox from production by the `environment` field inside the signed payload, not by the URL.
 4. Keep the notification version at **V2**
 
-The endpoint has no HTTP authentication on purpose — the JWS signature on every notification, verified against the Apple Root CA, is the trust root. Notifications that fail verification are discarded and logged.
+The endpoint has no HTTP authentication. The JWS signature on every notification, verified against the Apple Root CA, is the trust root. Notifications that fail verification are discarded and logged.
 
 ## Step 4: Create products in the stores
 
@@ -97,7 +97,7 @@ Create the products on the store side first. Pricing, subscription periods, refu
 - **Buyouts**: use a non-consumable one-time product (e.g. `lifetime_pro`)
 - **Non-renewing subscriptions**: create a subscription product with a prepaid (non-auto-renewing) base plan, then configure the fixed service period in Herald
 
-Note the exact product IDs — the mapping in the next step matches on them, and the same product ID can only be mapped once per provider per Realm.
+Record the exact product IDs. The mapping in the next step matches on them, and the same product ID can only be mapped once per provider per Realm.
 
 Buyouts and non-renewing subscriptions use different entitlement semantics from credit packs and auto-renewing subscriptions. Configure them deliberately in the next step.
 
@@ -108,7 +108,7 @@ Buyouts and non-renewing subscriptions use different entitlement semantics from 
 3. Fill the dialog:
    - **Provider**: `App Store` or `Google Play`
    - **External Product ID**: the store product ID from Step 4, e.g. `pro_monthly`
-   - **Entitlement Key**: something you recognize, e.g. `pro`. Used in SDK queries and points policy — try not to change it later
+   - **Entitlement Key**: a readable identifier, e.g. `pro`, used in SDK queries and points policy. Avoid changing it after creation
    - **Credit Account**: which pool the purchased credits land in
    - **Billing Type**: `Recurring` for auto-renewing subscriptions, `OneTime` for consumable credit packs or buyouts, and `Non-renewing` for fixed-duration subscriptions
    - **Billing Period** (recurring only): the subscription period
@@ -143,8 +143,8 @@ For Google Play, send `"provider": "google"` and put the Play Billing `purchaseT
 
 What Herald does with it:
 
-- **Apple**: verifies the JWS locally (x5c certificate chain + ES256 + Apple Root CA). No callback to Apple is needed. User binding comes from the `appAccountToken` you set when starting the StoreKit purchase — set it to the Herald user ID.
-- **Google**: looks up the real state through the Developer API (`subscriptionsv2.get` / `products.get`). User binding comes from `obfuscatedExternalAccountId` — set it to the Herald user ID. On success Herald acknowledges subscriptions and non-consumable buyouts, while it consumes credit packs **inside the fulfillment transaction**. Miss the 3-day acknowledgement window and Google silently refunds the purchase, so this is deliberately not deferred.
+- **Apple**: verifies the JWS locally (x5c certificate chain + ES256 + Apple Root CA). No callback to Apple is needed. User binding comes from the `appAccountToken` set when starting the StoreKit purchase; set it to the Herald user ID.
+- **Google**: looks up the real state through the Developer API (`subscriptionsv2.get` / `products.get`). User binding comes from `obfuscatedExternalAccountId`; set it to the Herald user ID. On success Herald acknowledges subscriptions and non-consumable buyouts, while it consumes credit packs **inside the fulfillment transaction**. Missing the 3-day acknowledgement window causes Google to silently refund the purchase.
 
 The response carries the payment attempt:
 
@@ -160,7 +160,7 @@ Your app can poll the attempt state through the existing attempt query API with 
 
 ## Step 7: Lifecycle after the first purchase
 
-- **Apple**: renewals, cancellations, refunds, and grace-period changes arrive as server notifications and are applied to the subscription projection. If the client never submitted the receipt (app uninstalled, network lost), the notification itself fulfills the purchase as a fallback. Sandbox notifications are lossy and can arrive out of order — that is normal; the scheduled pull covers what they miss.
+- **Apple**: renewals, cancellations, refunds, and grace-period changes arrive as server notifications and are applied to the subscription projection. If the client never submitted the receipt (app uninstalled, network lost), the notification itself fulfills the purchase as a fallback. Sandbox notifications are lossy and can arrive out of order; the scheduled pull covers what they miss.
 - **Google**: there are no server notifications. A scheduled job re-reads every active subscription token through `subscriptionsv2.get` and pulls `voidedpurchases.list` for refunds. Renewals, cancels, and refunds appear in Herald at the next polling cycle at the latest. Treat this lag as part of the contract when your app checks entitlement state.
 
 Both paths reuse the same idempotent fulfillment as the receipt endpoint, so overlaps never double-grant.
@@ -195,11 +195,11 @@ The receipt is valid but belongs to a different Herald user. The `appAccountToke
 
 ### `already_consumed` / `verification_failed` (422)
 
-The purchase was already consumed (Google consumable), or the proof failed verification — a tampered JWS, a revoked purchase, or a Google API lookup that came back not-purchased. The attempt is marked failed; the scheduled pull or a platform notification can still settle it later.
+The purchase was already consumed (Google consumable), or the proof failed verification (a tampered JWS, a revoked purchase, or a Google API lookup that returned not-purchased). The attempt is marked failed; the scheduled pull or a platform notification can still settle it later.
 
 ### Google purchase got refunded a few days later
 
-The subscription was not acknowledged or the consumable was not consumed within Google's 3-day window. Herald does this inside the fulfillment transaction, so if you see it happen, the fulfillment itself failed — check the attempt's `failureReason` and the backend logs around the submission.
+The subscription was not acknowledged or the consumable was not consumed within Google's 3-day window. Herald performs this inside the fulfillment transaction, so this indicates fulfillment itself failed. Check the attempt's `failureReason` and the backend logs around the submission.
 
 ### Duplicate mapping error when creating
 
@@ -207,7 +207,7 @@ The same provider + product ID already has a mapping in this Realm. Edit the exi
 
 ### Apple events not arriving
 
-Confirm the notification URL in App Store Connect uses the right realm ID and that your public address is reachable from Apple. Remember sandbox notifications are lossy by nature — before assuming a bug, check whether the scheduled pull picked the event up on its next cycle.
+Confirm the notification URL in App Store Connect uses the right realm ID and that your public address is reachable from Apple. Sandbox notifications are lossy; check whether the scheduled pull picked up the event on its next cycle.
 
 ---
 

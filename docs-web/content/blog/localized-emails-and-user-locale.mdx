@@ -1,49 +1,39 @@
 ---
 title: "Why Herald sends an English email for zh-TW,zh;q=0.9"
-description: "A browser asks for Chinese twice. Herald’s built-in email templates include Simplified Chinese. Why does the login code arrive in English?"
+description: "Why Accept-Language: zh-TW,zh;q=0.9 falls back to English instead of Simplified Chinese when picking Herald's built-in email templates."
 date: "2026-12-25"
 author: timzaak
 ---
 
-These two assertions sit a few lines apart in Herald’s [email tests](https://github.com/timzaak/herald/blob/main/backend/core/src/third/email.rs).
+In Herald's [email tests](https://github.com/timzaak/herald/blob/main/backend/core/src/third/email.rs), these two assertions sit right next to each other:
 
 ```rust
 assert_eq!(resolve_email_locale(Some("zh")), "zh-CN");
 assert_eq!(resolve_email_locale(Some("zh-TW,zh;q=0.9")), "en");
 ```
 
-The second one looks like a bug. Take the header apart and there’s a perfectly good `zh` sitting right there. We just said we could handle it.
+At first glance the second line looks wrong, because `zh` is right there in the header and Herald includes Simplified Chinese built-in templates.
 
-Herald ships email templates in English and Simplified Chinese. If you walk down the browser’s list looking for the first language we support, you’ll skip `zh-TW`, pick up `zh` and send Simplified Chinese. You’ve also thrown away the best clue you had about which script the reader uses.
+If we simply picked the first supported language in the header, the parser would skip `zh-TW`, match `zh`, and send Simplified Chinese to someone who explicitly asked for Traditional Chinese first. Falling back to English is not ideal either (ideally we would ship Traditional Chinese built-in templates), but silently switching scripts based on a lower-priority bare `zh` felt worse.
 
-We chose English here. It’s an awkward fallback, particularly for someone who didn’t ask for English anywhere in that header. I’d much prefer to send them a Traditional Chinese email.
+## How the parser handles `zh`
 
-## How much can we infer from two letters?
+On its own, `zh` is ambiguous, and mapping it to `zh-CN` is just a default we chose. When a header also requests Traditional Chinese, `resolve_email_locale` tracks the highest quality weight (`q`) seen for Traditional Chinese and ignores any bare `zh` whose weight is equal to or lower than it. In `zh-TW,zh;q=0.9`, `zh-TW` defaults to `q=1.0` and `zh` is `0.9`, so `zh` is dropped and the function falls back to `en`.
 
-On its own, `zh` tells us very little. Mapping it to Simplified Chinese is a default we picked for Herald. Once the browser has specifically asked for Traditional Chinese, I don’t think the less specific entry gives us enough reason to switch scripts.
+If the header explicitly lists `zh-CN` (for example `zh-TW,zh-CN;q=0.9`), we honor it and send Simplified Chinese. If `zh-TW` has `q=0`, it is ignored.
 
-So the parser remembers the highest weight it saw for Traditional Chinese. It drops a bare `zh` if its weight is equal to or lower than that. In the example above, `zh-TW` has an implicit weight of 1 and `zh` has 0.9.
+## Custom translations and lookup order
 
-Change the second entry to `zh-CN` and we’ll happily send Simplified Chinese. The browser explicitly listed it as an alternative. And if you set `zh-TW;q=0`, that entry gets no say at all.
+If you add a Traditional Chinese template saved as `verify_email:zh-TW` and a user has `zh-TW` stored on their account, Herald does **not** pass that account preference through `resolve_email_locale` before querying the database. Otherwise it would look up `verify_email:en` and never find your template.
 
-## What if you have a translation?
+The lookup checks the tenant's `verify_email:zh-TW` first. Legacy untagged tenant templates (`verify_email`) still override global translations so upgrades do not unexpectedly replace copy you already customized. Only when neither tenant nor global templates match do we pass the saved tag to `resolve_email_locale` to pick a built-in template.
 
-Suppose you’ve written a Traditional Chinese verification email and saved it as `verify_email:zh-TW`. A user has `zh-TW` saved on their account.
+When testing a custom template on the login-code path, note that if an account has no saved language yet, Herald runs `Accept-Language` through `resolve_email_locale` before the template lookup. Sending `Accept-Language: zh-TW` alone will not trigger `login_otp:zh-TW`; set the test account's locale to `zh-TW` first.
 
-If we ran that account preference through the function above before looking in the database, we’d go looking for `verify_email:en`. You could spend all afternoon editing the Chinese template and never see a word of it in your inbox.
+## Email change notifications across devices
 
-That’s why Herald keeps the account’s language tag intact for the template lookup. Herald checks your tenant’s `verify_email:zh-TW` first. There’s one wrinkle if you customized emails before we added languages. Your old `verify_email` still takes precedence over a global translation. We didn’t want a server upgrade to silently replace copy you’d already written.
+Changing an email address involves two emails, potentially opened on different devices: you submit the change on a laptop, open the confirmation link on a phone, and Herald then sends a notification to the old address.
 
-If none of the tenant or global templates match, we pass the saved tag to `resolve_email_locale` to pick a built-in template.
+For users without a saved `account.locale`, Herald caches the language from the initial request alongside the confirmation flow and reuses it for the notification sent to the old address. If that cache entry has expired, it falls back to English. A saved `account.locale` always overrides the cached header.
 
-This distinction matters when you test a translation. On the login code path, Herald runs the browser header through the parser before looking up templates if the account has no saved language. Sending `Accept-Language: zh-TW` alone won’t exercise your `login_otp:zh-TW` template. Set the test account’s language to `zh-TW` first.
-
-## A second email, on a different device
-
-There’s another way to lose the language halfway through a request to change your email address.
-
-You start on your laptop. Herald sends a confirmation link to the new address. You open it on your phone, and Herald sends a heads-up to the old address. Which device should pick the language for that last email?
-
-For accounts without a saved preference, we use the language from the laptop. Herald caches it alongside the confirmation flow and retrieves it when you follow the link. If the cache entry is gone, the notification falls back to English. A preference you’ve saved in the meantime wins over both.
-
-If you’re debugging this, check `account.locale` before you start changing browser settings. Signup can fill it in on the first verification email. Once it has a value, you can change `Accept-Language` all day without affecting the next login code. The [email language guide](/docs/integration/email-language) shows how to update it from your app.
+If email languages seem stuck during debugging, inspect `account.locale` before tweaking browser headers. Signup can populate it on the first verification email, and once set, changing `Accept-Language` no longer affects login codes. See the [email language guide](/docs/integration/email-language) for how to update it from your app.

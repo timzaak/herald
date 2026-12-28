@@ -7,7 +7,7 @@ description: "面向 Realm Admin 的 IAP 对接操作指南，涵盖订阅、积
 
 ## 给谁看
 
-负责管理 Herald 计费配置的 Realm Admin，以及在客户端对接购买流程的移动 App 开发者。移动 App 受 Apple / Google 数字商品政策约束，用不了 Stripe / Creem 的 Checkout 页面——内购（IAP）是与它们并列的独立支付渠道。
+负责管理 Herald 计费配置的 Realm Admin，以及在客户端对接购买流程的移动 App 开发者。移动 App 受 Apple / Google 数字商品政策约束，无法使用 Stripe / Creem 的 Checkout 页面，因此内购（IAP）是与它们并列的独立支付渠道。
 
 ## 前置条件
 
@@ -19,13 +19,13 @@ description: "面向 Realm Admin 的 IAP 对接操作指南，涵盖订阅、积
 
 ## 核心概念
 
-IAP 同样不维护本地商品目录。你在 App Store Connect 和 Play Console 里建商品，然后在 Herald 里建一条 Entitlement Mapping，告诉系统"商店商品 `pro_monthly` 对应 Herald 的 `pro` 权益"。和 Stripe / Creem 不同的是，IAP 商品不能一键同步进 Herald——没有值得轮询的目录 API，映射靠手工创建。
+IAP 同样不维护本地商品目录。你在 App Store Connect 和 Play Console 创建商品，然后在 Herald 创建 Entitlement Mapping，将商店商品（如 `pro_monthly`）对应到 Herald 权益（如 `pro`）。与 Stripe / Creem 不同，IAP 没有可供轮询的目录 API，无法一键同步，映射需手动创建。
 
-履约链路和 Web 支付不一样，开工前先把这段弄明白：
+履约链路与 Web 支付不同：
 
-1. 用户在你的移动 App 里完成购买（StoreKit 2 / Play Billing）。
-2. App 把购买凭证提交给 Herald——Apple 的 `jwsRepresentation` 或 Google 的 `purchaseToken`。Herald 本地验签（用 Apple Root CA 验 JWS）或调 Google Play Developer API 回查，然后履约。**这次提交是购买履约的权威触发源。**
-3. 首次购买之后的生命周期由平台驱动：Apple 推 App Store Server Notifications V2（续费、退款、取消，外加漏发购买的兜底）；Google 在本对接里没有服务端通知，由 Herald 定时轮询 Developer API 驱动。Google 的事件最迟在下一个轮询周期落到 Herald。
+1. 用户在你的移动 App 内完成购买（StoreKit 2 / Play Billing）。
+2. App 把购买凭证提交给 Herald（Apple 的 `jwsRepresentation` 或 Google 的 `purchaseToken`）。Herald 在本地验签（用 Apple Root CA 验证 JWS）或调用 Google Play Developer API 回查，然后履约。**这次提交是购买履约的权威触发源。**
+3. 首次购买后的生命周期由平台驱动：Apple 推送 App Store Server Notifications V2（续费、退款、取消，以及漏发购买的兜底）；Google 在本对接中没有服务端通知，由 Herald 定时轮询 Developer API 驱动，事件最迟在下一个轮询周期同步到 Herald。
 
 所有路径都以 Apple `originalTransactionId` / Google `purchaseToken` 幂等去重。同一笔交易，客户端提交和平台通知各履约一次，不会重复发放。
 
@@ -56,7 +56,7 @@ IAP 同样不维护本地商品目录。你在 App Store Connect 和 Play Consol
    - **Service Account JSON**（必填）：粘贴完整 JSON 密钥内容
 6. 点击 **Save**
 
-JSON 加密存储、脱敏显示；编辑时留空即保留旧值。不需要配置 RTDN / Pub/Sub——Google 生命周期由 Herald 定时轮询驱动。
+JSON 加密存储、脱敏显示；编辑时留空即保留旧值。无需配置 RTDN / Pub/Sub，Google 生命周期由 Herald 定时轮询驱动。
 
 ## Step 3: 设置 Apple 服务端通知 URL
 
@@ -71,7 +71,7 @@ Apple 通过 App Store Server Notifications V2 把订阅生命周期事件推给
    把 `{realmId}` 替换成你的 realm ID，比如 `admin`。Herald 只暴露一个端点，靠通知 payload 里的 `environment` 字段区分 sandbox 和 production，不靠 URL 区分。
 4. 通知版本保持 **V2**
 
-这个端点故意不做 HTTP 鉴权——每条通知上的 JWS 签名（用 Apple Root CA 验证）就是信任根。验签失败的通知直接丢弃并记录诊断。
+这个端点不做 HTTP 鉴权，以每条通知上经过 Apple Root CA 验证的 JWS 签名作为信任根。验签失败的通知直接丢弃并记录日志。
 
 ## Step 4: 在商店侧创建商品
 
@@ -91,7 +91,7 @@ Apple 通过 App Store Server Notifications V2 把订阅生命周期事件推给
 - **买断**：使用非消耗型一次性商品（如 `lifetime_pro`）
 - **非续期订阅**：创建订阅商品并配置预付费（Prepaid，非自动续费）基础方案，再在 Herald 配置固定服务期
 
-记下准确的商品 ID——下一步的映射按它匹配，同一 provider + 商品 ID 在同一 Realm 内只能映射一次。
+记下准确的商品 ID。下一步的映射按它匹配，同一 provider + 商品 ID 在同一 Realm 内只能映射一次。
 
 买断和非续期订阅的权益语义不同于积分包和自动续期订阅，需要在下一步按对应类型配置。
 
@@ -137,8 +137,8 @@ Google Play 则传 `"provider": "google"`，`receipt` 填 Play Billing 的 `purc
 
 Herald 收到后做什么：
 
-- **Apple**：本地验 JWS（x5c 证书链 + ES256 + Apple Root CA），不需要回调 Apple。用户绑定来自你发起 StoreKit 购买时设置的 `appAccountToken`——把它设成 Herald 用户 ID。
-- **Google**：调 Developer API（`subscriptionsv2.get` / `products.get`）回查真实状态。用户绑定来自 `obfuscatedExternalAccountId`——同样设成 Herald 用户 ID。校验成功后 Herald 在**履约事务内**确认订阅和非消耗型买断，只消耗积分包。Google 有 3 天确认硬截止，超期会静默退款，所以这一步刻意不做异步延迟。
+- **Apple**：本地验证 JWS（x5c 证书链 + ES256 + Apple Root CA），无需回调 Apple。用户绑定来自发起 StoreKit 购买时设置的 `appAccountToken`，需设为 Herald 用户 ID。
+- **Google**：调用 Developer API（`subscriptionsv2.get` / `products.get`）回查真实状态。用户绑定来自 `obfuscatedExternalAccountId`，同样设为 Herald 用户 ID。校验成功后 Herald 在**履约事务内**确认订阅和非消耗型买断，只消耗积分包。Google 有 3 天确认硬截止，超期会静默退款，因此这一步不做异步延迟。
 
 响应里带支付尝试结果：
 
@@ -189,11 +189,11 @@ App 可以用 `PurchaseStatusRead` scope 调既有 attempt 查询接口轮询状
 
 ### `already_consumed` / `verification_failed`（422）
 
-商品已被消耗（Google 消耗型），或凭证校验没过——JWS 被篡改、购买被撤销、Google API 回查不是已购状态。attempt 标记为 failed，之后的定时拉取或平台通知仍可能把它结清。
+商品已被消耗（Google 消耗型），或凭证校验失败（JWS 被篡改、购买被撤销、Google API 回查不是已购状态）。attempt 会标记为 failed，之后的定时拉取或平台通知仍可能把它结清。
 
 ### Google 购买几天后被退款了
 
-订阅没在 3 天内 acknowledge，或消耗型没在 3 天内 consume，Google 静默退款。Herald 在履约事务内就做这一步，所以真看到这种情况，说明履约本身失败了——查 attempt 的 `failureReason` 和提交时点前后的后端日志。
+订阅未在 3 天内 acknowledge，或消耗型未在 3 天内 consume，Google 会静默退款。Herald 在履约事务内执行这一步，出现此情况说明履约本身失败。请检查 attempt 的 `failureReason` 和提交时间点前后的后端日志。
 
 ### 创建映射时提示重复
 
@@ -201,7 +201,7 @@ App 可以用 `PurchaseStatusRead` scope 调既有 attempt 查询接口轮询状
 
 ### Apple 事件没到达
 
-确认 App Store Connect 里的通知 URL realm ID 正确、你的公网地址对 Apple 可达。另外记住沙盒通知天生会丢——先别急着当 bug 查，看看定时拉取是不是已经在下个周期把事件补上了。
+确认 App Store Connect 中的通知 URL realm ID 正确，且公网地址对 Apple 可达。沙盒通知可能丢失，建议先检查定时拉取是否已在下个周期补上该事件。
 
 ---
 

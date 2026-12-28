@@ -7,7 +7,7 @@ Enable Google Pay and Apple Pay on your existing Stripe and Creem checkout rails
 
 ## Who this is for
 
-Two audiences read this page for different reasons. Realm Admins who want the wallet buttons to show up for web buyers — that part is account-side configuration, and Herald needs no code changes. Mobile developers integrating a Herald purchase into an iOS or Android app who want to confirm payment with Apple Pay or Google Pay instead of opening a checkout page in a browser — that part uses the PaymentIntent flow described below.
+Two audiences use this guide: Realm Admins enabling web wallet buttons on the provider side (no Herald code changes needed), and mobile developers integrating Apple Pay or Google Pay into an iOS or Android app using the PaymentIntent flow below.
 
 ## Core concepts
 
@@ -16,13 +16,13 @@ Wallets are a funding source, not a payment channel. A purchase paid with Apple 
 There are two distinct surfaces:
 
 - **Web (hosted checkout)**: buyers are redirected to the Stripe Hosted Checkout or Creem hosted page. When the wallet is enabled on the account side and the buyer's browser qualifies, the wallet button appears on that page by itself. Herald never renders wallet buttons in its own UI.
-- **Mobile app (PaymentIntent flow)**: instead of a redirect, the app declares `flow: "payment_intent"` when creating the payment attempt and receives a real Stripe `clientSecret` (`pi_..._secret_...`). The app's native wallet SDK — PassKit on iOS, Google Pay on Android — uses that secret to confirm the payment inside the app. Fulfillment still happens through the webhook when Stripe reports the intent succeeded.
+- **Mobile app (PaymentIntent flow)**: instead of a redirect, the app declares `flow: "payment_intent"` when creating the payment attempt and receives a real Stripe `clientSecret` (`pi_..._secret_...`). The app's native wallet SDK (PassKit on iOS, Google Pay on Android) uses that secret to confirm the payment inside the app. Fulfillment still happens through the webhook when Stripe reports the intent succeeded.
 
-Two boundary rules hold in both cases. The `clientSecret` is returned only on the attempt-creation response, only to the attempt owner — never on the status endpoint. And the Stripe publishable key (`pk_...`) is exposed through the provider list so the mobile Stripe SDK can initialize; the secret key and webhook secret are never exposed anywhere.
+Two boundary rules hold in both cases. The `clientSecret` is returned only on the attempt-creation response, only to the attempt owner, and never on the status endpoint. And the Stripe publishable key (`pk_...`) is exposed through the provider list so the mobile Stripe SDK can initialize; the secret key and webhook secret are never exposed anywhere.
 
-The PaymentIntent flow is restricted: Stripe only, one-time purchases only (credit packs and buyouts). Subscriptions need the hosted Checkout lifecycle, and Creem has no raw PaymentIntent surface — a request that declares the flow for anything else is rejected with a clear error rather than silently falling back to a hosted redirect.
+The PaymentIntent flow is restricted: Stripe only, one-time purchases only (credit packs and buyouts). Subscriptions need the hosted Checkout lifecycle, and Creem has no raw PaymentIntent surface. A request that declares the flow for anything else is rejected with an error rather than falling back to a hosted redirect.
 
-## Step 1: Web wallets — enable on the account side
+## Step 1: Web wallets: enable on the account side
 
 Nothing in Herald changes for web wallet payments.
 
@@ -32,11 +32,11 @@ For Stripe:
 2. Enable **Apple Pay** and **Google Pay** for your account
 3. Save. New Stripe Hosted Checkout sessions start offering the wallets immediately
 
-Whether a buyer actually sees the button depends on their browser: Apple Pay requires Safari on an Apple device, Google Pay requires Chrome, and both require HTTPS. If a buyer reports the wallet is missing, this browser matrix is the first thing to check — not the Herald configuration.
+Whether a buyer sees the button depends on their browser: Apple Pay requires Safari on an Apple device, Google Pay requires Chrome, and both require HTTPS. If a buyer reports the wallet is missing, check this browser matrix before Herald configuration.
 
 For Creem, wallets are part of the Merchant-of-Record checkout. Availability follows your Creem account configuration and the buyer's region and currency (USD and EUR); there is no separate switch to flip.
 
-## Step 2: Mobile app — the PaymentIntent flow
+## Step 2: Mobile app: the PaymentIntent flow
 
 The purchase still starts from the same endpoint every other provider uses. The only difference is the `flow` field:
 
@@ -70,14 +70,14 @@ To confirm the payment, the app needs the Stripe publishable key. Fetch it from 
 GET /api/third/pay/{realmId}/providers
 ```
 
-The `stripe` entry includes `publishableKey: "pk_..."`. Other providers' entries have no such field — do not expect it on Creem.
+The `stripe` entry includes `publishableKey: "pk_..."`. Other providers' entries do not include this field.
 
 On the client, initialize the Stripe SDK with the publishable key and confirm the PaymentIntent with the wallet:
 
 - **iOS**: `PaymentSheet` or `STPAPIClient.confirmPayment` with a PassKit `PKPayment`
 - **Android**: the Google Pay launcher, returning the token to the Stripe SDK
 
-Herald never sees the wallet confirmation itself. When the intent succeeds, Stripe fires the `payment_intent.succeeded` webhook, Herald matches it back to the attempt through metadata, and fulfillment runs exactly as it does for a hosted checkout — subscription created, points granted, or one-time role assigned by billing type. The app polls the attempt status endpoint to learn when fulfillment completed.
+Herald never sees the wallet confirmation itself. When the intent succeeds, Stripe fires the `payment_intent.succeeded` webhook, Herald matches it back to the attempt through metadata, and fulfillment runs the same way as a hosted checkout (subscription created, points granted, or one-time role assigned by billing type). The app polls the attempt status endpoint to learn when fulfillment completed.
 
 If the wallet confirmation fails on the device, nothing happens on the Herald side: the attempt stays pending, and your app handles retry or fallback UX. The attempt expires on the usual schedule if never completed.
 
@@ -88,10 +88,10 @@ A short checklist, because "Herald doesn't support wallets" is almost always one
 - **Stripe Dashboard**: Apple Pay / Google Pay not enabled on the account
 - **Browser**: Apple Pay needs Safari on an Apple device; Google Pay needs Chrome; both need HTTPS
 - **Creem**: buyer's region or currency (USD/EUR) outside wallet availability
-- **Mobile**: missing Apple Merchant ID or Google Play configuration in the app itself — that is integrator territory, Herald does not hold those credentials
+- **Mobile**: missing Apple Merchant ID or Google Play configuration in the app itself; these credentials are managed by the app integrator, not Herald
 
 ## Related
 
-- [Stripe Integration](/docs/billing/stripe-payment) — the checkout rails wallets ride on
-- [Creem Integration](/docs/billing/creem-payment) — Merchant-of-Record checkout with built-in wallets
-- [Custom User UI](/docs/integration/custom-user-ui) — the browser-token purchase path mobile apps reuse
+- [Stripe Integration](/docs/billing/stripe-payment): the checkout rails wallets ride on
+- [Creem Integration](/docs/billing/creem-payment): Merchant-of-Record checkout with built-in wallets
+- [Custom User UI](/docs/integration/custom-user-ui): the browser-token purchase path mobile apps reuse

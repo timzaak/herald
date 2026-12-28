@@ -41,7 +41,7 @@ On Windows, run `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv
 
 ## Starting Up
 
-Local development needs only PostgreSQL. The bundled dev config (`backend/config/config.toml`) ships `[cache] backend = "memory"` — an in-process moka cache — so there is no Redis container to start.
+Local development needs only PostgreSQL. The bundled dev config (`backend/config/config.toml`) ships `[cache] backend = "memory"` (an in-process moka cache), so no Redis container is required.
 
 1. Start PostgreSQL, then the backend and frontend:
 
@@ -92,6 +92,6 @@ The backend then connects to `[redis] url` (default `redis://127.0.0.1:6379`) an
 
 Once everything is running, open http://localhost:3000 to access the frontend. The admin user specified during realm creation has super admin permissions, and can invite users and configure permissions. See [Architecture](/docs/architecture) for what each module does.
 
-Realms are normally created by an Admin Realm admin from the management console. The admin realm can also open a public self-service signup entry — toggle *Settings → Platform → Allow Public Self-Service Signup* in the admin realm. When enabled, visitors can open `/admin/auth/signup`, fill in the form, and a new realm is provisioned on the spot with the visitor as its admin. The entry is fail-closed: a missing or off toggle refuses signups, and the same-IP 24-hour quota (2 realms) plus Cloudflare Turnstile (bound to the admin-web-console Client App) guard the public endpoint.
+Realms are normally created by an Admin Realm admin from the management console. The admin realm can also enable public self-service signup under *Settings → Platform → Allow Public Self-Service Signup*. When enabled, visitors can open `/admin/auth/signup`, fill in the form, and provision a new realm with themselves as admin. The entry is fail-closed: a missing or off toggle refuses signups, and the same-IP 24-hour quota (2 realms) plus Cloudflare Turnstile (bound to the admin-web-console Client App) guard the public endpoint.
 
 Before pointing real users at Herald, read [Security](/docs/security): every security-relevant path (authentication, token storage, tenant isolation) is documented with evidence links into the code and tests.

@@ -1,42 +1,42 @@
 ---
 title: Case Studies
-description: "Who runs Herald and what they built with it — named or anonymous, any scale counts. The first third-party case could be yours."
+description: "Known Herald deployments, named or anonymous, plus how to submit yours."
 ---
 
 ## Applicable version
 
-**v0.8.3** (December 2026). Features named in the cases below were available on this release line at the time of writing.
+**v0.8.3** (December 2026). Features listed below were available on this release line when written.
 
-## How this page works
+## Scope
 
-Herald is young, and this page is deliberately honest: it currently lists one case — our own — and grows as real deployments come in. Every third-party case is published only after we confirm the content with the deployer, and **anonymous, aggregate-level disclosure** (scale bands instead of names and links) is explicitly welcome. Nothing here is invented.
+This page currently lists our own deployment only. Third-party cases are added after the deployer confirms the details, and anonymous entries using scale bands (instead of names and links) are fine.
 
-## Our own deployment
+## Our deployment
 
-### herald-app-example — a complete Flutter app on Herald
+### herald-app-example (Flutter app on Herald)
 
 | | |
 | --- | --- |
 | Product | [herald-app-example](https://github.com/timzaak/herald-app-example) (open source) |
-| Who runs it | The Herald team — self-hosted by us, the developers |
-| What it is | A complete Flutter application integrating Herald authentication, developed entirely with AI |
-| Herald features used | Multi-tenant realm isolation, password login with browser-token sessions (to be confirmed by the team) |
-| Scale | *(to be filled by the team — no numbers claimed)* |
-| Pitfalls | *(to be filled by the team)* |
+| Operator | Herald maintainers (self-hosted) |
+| Summary | A Flutter application integrated with Herald auth, built with AI tools |
+| Features used | Multi-tenant realm isolation, password login with browser-token sessions (to be confirmed) |
+| Scale | *(to be added)* |
+| Pitfalls | *(to be added)* |
 
-Facts above are taken from the project's README; the fields marked *to be filled* are left open rather than invented. Herald itself is developed with a hybrid Claude Code, GLM, and Codex workflow — the same repo documents that.
+Details above come from the repository README. Fields without confirmed data are left empty.
 
-## The template third-party cases follow
+## Template for third-party cases
 
-Each case answers six questions — any subset you are comfortable sharing works:
+Include any subset of the following six items:
 
-1. **Product name and link** — or "anonymous" with a scale band instead ("~10k monthly signups").
-2. **Scale magnitude** — users, realms, requests per day; whatever is honest and comfortable.
-3. **Herald features you run** — auth flows, billing, points, MCP, custom domains, LDAP, ...
-4. **Pitfalls** — what bit you during deployment. This is the most valuable section for the next reader.
-5. **Why Herald** — and what you compared it against.
-6. **Attribution** — named (product + link) or anonymous aggregate; both are publishable.
+1. **Product name and link**, or "anonymous" with a rough scale band (for example "~10k monthly signups").
+2. **Scale**: users, realms, or daily requests.
+3. **Features used**: auth flows, billing, points, MCP, custom domains, LDAP, etc.
+4. **Pitfalls**: anything that went wrong or surprised you during deployment.
+5. **Why Herald**: what you compared it against and why you chose it.
+6. **Attribution**: named (product + link) or anonymous.
 
-## The first third-party case could be yours
+## Submit a deployment
 
-If Herald is running your product — a side project on one VPS counts — we would love to document it. Submit through the [deployment story issue form](https://github.com/timzaak/herald/issues/new?template=deployment-story.yml) and we will confirm the content with you before anything is published. Questions first? Reach us through the channels in the repository README.
+If you run Herald in a real project (including a side project on a single VPS), open the [deployment story issue form](https://github.com/timzaak/herald/issues/new?template=deployment-story.yml). We will review and confirm the write-up with you before publishing.

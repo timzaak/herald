@@ -7,7 +7,7 @@ A hands-on Stripe integration guide for Realm Admins. Follow it end to end and y
 
 ## Who this is for
 
-Realm Admins who manage Herald's billing configuration. The whole flow happens in the admin console — no code required.
+Realm Admins managing Herald's billing configuration. Everything happens in the admin console; no code is required.
 
 ## Prerequisites
 
@@ -35,7 +35,7 @@ Fill in the Stripe credentials in the Herald admin console.
    - **Webhook Secret** (required): starts with `whsec_`. Obtained in the next step
 4. Click **Save**
 
-Saving valid credentials enables Stripe — there is no separate enable toggle. Herald detects the environment from the API key prefix: `sk_test_` goes to test, `sk_live_` goes to production.
+Saving valid credentials enables Stripe. There is no separate enable toggle. Herald detects the environment from the API key prefix: `sk_test_` goes to test, `sk_live_` goes to production.
 
 ## Step 2: Configure the Stripe Webhook
 
@@ -97,7 +97,7 @@ Click **Select events** and check the events below. Missing any one of them brea
 | `invoice.paid` | Billing → invoice.paid | Sync the Stripe invoice into Herald's external invoices |
 | `invoice.voided` | Billing → invoice.voided | Sync the Stripe invoice into Herald's external invoices |
 
-All 20 events above must be checked. Herald logs and returns 200 for events outside this list — they are safely ignored.
+All 20 events above must be checked. Herald logs and returns 200 for events outside this list and ignores them.
 
 ### Get the Webhook Secret
 
@@ -130,7 +130,7 @@ Herald uses Stripe's inline pricing to create the Checkout Session, so you don't
 
 ### Prices in multiple currencies (optional)
 
-One product can carry Prices in several currencies — add one Price per currency in the Stripe Dashboard (e.g. $9.99/month and €9.99/month), re-run the sync, and each Price lands as its own mapping row. The purchase page then groups prices by currency and the user explicitly picks one. The api-ext resolution endpoints are covered in the [Multi-Currency Pricing guide](/docs/billing/multi-currency).
+One product can carry Prices in several currencies. Add one Price per currency in the Stripe Dashboard (e.g. $9.99/month and €9.99/month), re-run the sync, and each Price lands as its own mapping row. The purchase page then groups prices by currency and the user explicitly picks one. The api-ext resolution endpoints are covered in the [Multi-Currency Pricing guide](/docs/billing/multi-currency).
 
 ## Step 4: Sync Stripe products into Herald
 
@@ -148,9 +148,9 @@ After sync you will see the list of products pulled from Stripe. Each record con
 - The owning Credit Account (required; newly synced mappings must be bound to a Credit Account by the admin, and can be reassigned afterwards)
 - Points policy state
 
-The list's primary label is the Stripe product name. When the product name is missing, it falls back to the External Product ID, then a placeholder — never an empty label. The product filter matches on product name; hitting the external ID also counts.
+The list's primary label is the Stripe product name. When the product name is missing, it falls back to the External Product ID, then a placeholder; never an empty label. The product filter matches on product name; hitting the external ID also counts.
 
-Price display respects Stripe's unit conversion. Stripe syncs the price as the smallest currency unit integer (e.g. 999 means 9.99); the list and detail convert it to the major unit (9.99). This conversion branch applies only to Stripe — Creem never hits it.
+Price display respects Stripe's unit conversion. Stripe syncs the price as the smallest currency unit integer (e.g. 999 means 9.99); the list and detail convert it to the major unit (9.99). This conversion branch applies only to Stripe, not Creem.
 
 Sync also pulls Stripe `Product.metadata` and `Price.metadata` (the merchant-defined key/value pairs you set in the Stripe Dashboard) into the mapping detail's display info, read-only. Re-sync uses Stripe's current value as the override. Herald never writes back to Stripe metadata; the authoritative source is the Stripe Dashboard.
 
@@ -164,7 +164,7 @@ Each mapping tells Herald: "this Stripe product = this Herald entitlement".
 
 1. In the **Entitlement Mappings** list, find the mapping to configure
 2. Click edit and modify these fields:
-   - **Entitlement Key** (required): change it to something you recognize, e.g. `pro-monthly`. This key is used in SDK queries, points policy, and webhook handling — try not to change it after creation
+   - **Entitlement Key** (required): a readable identifier, e.g. `pro-monthly`, used in SDK queries, points policy, and webhook handling. Avoid changing it after creation
    - **Billing Type**: Recurring (subscription) or OneTime (one-time purchase)
    - **Points Per Period**: how many credits to grant per billing period
    - **Grant On Subscribe**: whether to grant credits on first subscription
@@ -180,7 +180,7 @@ The Credit Account decides two things: which pool the user's credits land in aft
 
 ### Stripe Metadata import (optional)
 
-Stripe Products and Prices support metadata. If you add `herald_entitlement_key` to a Product or Price in the Stripe Dashboard, Herald reads it automatically on sync. But this is only an import source, not the source of truth — the local Herald configuration wins.
+Stripe Products and Prices support metadata. If you add `herald_entitlement_key` to a Product or Price in the Stripe Dashboard, Herald reads it automatically on sync. This is only an import source, not the source of truth; the local Herald configuration takes precedence.
 
 ## Step 6: User payment flow
 
@@ -198,7 +198,7 @@ After configuration, the user-side flow is as follows.
 8. Herald parses the entitlement_key from metadata, creates the subscription projection, and grants credits
 9. On each subsequent billing period, Stripe charges automatically and fires `invoice.payment_succeeded`; Herald grants renewal credits
 
-When the product carries Prices in several currencies, the Herald purchase page groups them by currency with no pre-selected default. The user picks a currency, picks a billing period inside that group, and the payment attempt targets that exact row — the charge currency always matches what was shown.
+When the product carries Prices in several currencies, the Herald purchase page groups them by currency with no pre-selected default. The user picks a currency, picks a billing period inside that group, and the payment attempt targets that exact row, so the charge currency always matches what was shown.
 
 ### One-time payment (credit pack / Payment Intent)
 

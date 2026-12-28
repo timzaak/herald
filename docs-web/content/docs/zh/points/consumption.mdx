@@ -1,9 +1,9 @@
 ---
 title: 积分消耗
-description: "你的后端用一个原子调用花积分：POST /api/ext/points/{realmId}/consume。Herald 把这次消费路由到覆盖该 Client App 的积分账户，先扣滚动配额窗口、再按最近过期优先扣池余额，要么全部入账、要么整体回滚——永远不存在部分扣减。"
+description: "后端通过原子调用 POST /api/ext/points/{realmId}/consume 扣减积分。Herald 将消费路由到覆盖该 Client App 的积分账户，先扣滚动配额窗口，再按最近过期优先扣池余额；要么全部入账，要么整体回滚，不会产生部分扣减。"
 ---
 
-你的后端用一个原子调用花积分：`POST /api/ext/points/{realmId}/consume`。Herald 把这次消费路由到覆盖该 Client App 的[积分账户](/docs/zh/points/account)，先扣滚动配额窗口、再按最近过期优先扣池余额，要么全部入账、要么整体回滚——永远不存在部分扣减。
+后端通过原子调用 `POST /api/ext/points/{realmId}/consume` 扣减积分。Herald 将消费路由到覆盖该 Client App 的[积分账户](/docs/zh/points/account)，先扣滚动配额窗口，再按最近过期优先扣池余额；要么全部入账，要么整体回滚，不会产生部分扣减。
 
 ## 给谁看
 
@@ -44,15 +44,15 @@ POST /api/ext/points/{realmId}/consume
 
 ## 路由：扣哪些账户
 
-你的应用只传 `clientAppId` 和金额——它不需要知道积分账户的存在。Herald 找到覆盖集包含该 Client App 的所有账户，按稳定顺序跨账户扣减。不覆盖该应用的账户永远不会被扣。没有任何账户覆盖时，调用以 409 `no_covered_pool` 失败。
+应用只需传入 `clientAppId` 和金额，无需关心积分账户。Herald 会查找覆盖集包含该 Client App 的所有账户，按固定顺序跨账户扣减。不覆盖该应用的账户不会被扣减。若没有任何账户覆盖该应用，调用返回 409 `no_covered_pool`。
 
 ## 扣减顺序与原子性
 
-在一个事务里，逐账户按固定顺序（防死锁）锁定钱包和账本行，然后：
+在单个事务内，逐账户按固定顺序锁定钱包和账本行（防止死锁），然后：
 
-1. **先扣配额窗口。** 带滚动[配额](/docs/zh/points/quota)的 `subscription` 和 `free_periodic` 积分先扣窗口余量——subscription 窗口先于 free_periodic。窗口用量记录为 consume 流水，不动账本，因为窗口用量本身就是从流水聚合出来的。
-2. **溢出进池子。** 窗口盖不住的部分溢到池余额（充值、注册、主动发放，以及不设配额的剩余额度），按最近过期优先逐条扣账本行——快过期的积分永远先于新积分被花掉。
-3. **要么全有要么全无。** 若配额余量加池余额不够覆盖金额，整体回滚，返回 409 `insufficient_points` 并附 `have` / `need`——任何部分扣减都不会落账。
+1. **先扣配额窗口。** 带滚动[配额](/docs/zh/points/quota)的 `subscription` 和 `free_periodic` 积分先扣窗口余量（subscription 窗口优先于 free_periodic）。窗口用量记录为 consume 流水，不动账本，因为窗口用量本身由流水聚合得出。
+2. **溢出扣池余额。** 窗口不足的部分从池余额（充值、注册、主动发放，以及不设配额的剩余额度）中按最近过期优先逐条扣减账本行，确保即将过期的积分先被消耗。
+3. **要么全有要么全无。** 若配额余量加池余额不足以覆盖消费金额，事务整体回滚并返回 409 `insufficient_points`（附带 `have` / `need`），不会产生部分扣减。
 
 钱包处于 `frozen` 或 `closed` 状态时，整个调用以 400 `wallet_frozen_or_closed` 拒绝。
 
@@ -76,20 +76,20 @@ POST /api/ext/points/{realmId}/consume
 
 ## 回冲：退款、取消与过期
 
-- **充值退款**：按单笔回冲、锚定原支付——每笔退款只削减那笔支付发放出的账本行，按 `退款金额 / 原支付金额` 比例、以剩余额度封顶，多笔部分退款的累计回冲对齐累计退款比例，不会重复扣减。幂等单位是支付方退款单：同一笔退款重复推送只回冲一次。累计退款达到原支付金额的那笔会清掉该来源全部剩余积分（含取整残差）。绝不波及无关积分。
-- **订阅退款或立即取消**：该订阅发放的积分被收回（账本剩余额度），其配额权益同时撤销。已消费的用量不做反向调整——窗口用量随窗口滚动自然释放。
-- **订阅到期取消**：不回冲，用户保留最后一个周期已发放的积分。
-- **升级**：同一事务内撤销旧映射的发放并执行新映射的规则。**降级**：不回冲，下个续费周期按新规则发放。
-- **过期**：后台任务扫描过期账本行；行一过期就不再计入余额。
+- 充值退款：按单笔回冲并锚定原支付。每笔退款仅削减该笔支付发放的账本行，按 `退款金额 / 原支付金额` 比例计算并以剩余额度封顶，多笔部分退款的累计回冲对齐累计退款比例，不会超扣。幂等单位是支付方退款单，同一笔退款重复推送只回冲一次。累计退款达到原支付金额时，最后一笔会清掉该来源全部剩余积分（含取整残差），不影响其他无关积分。
+- 订阅退款或立即取消：收回该订阅发放的积分（账本剩余额度），并同时撤销其配额权益。已消费的用量不做反向调整，窗口用量随窗口滚动自然释放。
+- 订阅到期取消：不回冲，用户保留最后一个周期已发放的积分。
+- 升级：同一事务内撤销旧映射的发放并执行新映射的规则。降级：不回冲，下个续费周期按新规则发放。
+- 过期：后台任务扫描过期账本行；行过期后不再计入余额。
 
 ## 消耗统计
 
-`GET /api/points/{realmId}/stats/consumption?days=7|30`（`points.view` 权限）只统计 `consume` 流水——退款和回冲不冲减数字。返回总消耗、去重消费用户数、按账户的分组和按天零填充的趋势。管理台渲染在 `/{realmId}/manage/billing/statistics`（积分面板）。
+`GET /api/points/{realmId}/stats/consumption?days=7|30`（需要 `points.view` 权限）仅统计 `consume` 流水，退款和回冲不冲减数值。返回总消耗、去重消费用户数、按账户分组明细及按天零填充的趋势。管理台对应页面为 `/{realmId}/manage/billing/statistics`（积分面板）。
 
 ## 相关文档
 
-- [积分账户](/docs/zh/points/account)——账户模型、积分类型与余额背后的账本
-- [积分配额](/docs/zh/points/quota)——配置被优先扣减的滚动窗口
-- [付费墙配置](/docs/zh/points/paywall)——支付授予角色与积分规则
-- [第三方后端集成](/docs/zh/integration/third-party-backend)——Client API Key 与 ext API 全貌
-- [计费架构](/docs/zh/billing/overview)——给这些账户注入积分的支付侧
+- [积分账户](/docs/zh/points/account)：账户模型、积分类型与账本
+- [积分配额](/docs/zh/points/quota)：配置优先扣减的滚动窗口
+- [付费墙配置](/docs/zh/points/paywall)：支付授予角色与积分规则
+- [第三方后端集成](/docs/zh/integration/third-party-backend)：Client API Key 与 ext API 说明
+- [计费架构](/docs/zh/billing/overview)：映射、订阅与回调

@@ -1,53 +1,49 @@
 ---
 title: "From Demo to Production: Why Herald Is the Foundation for Your AI Product"
-description: An AI demo and a product people pay for differ by a layer of infrastructure you did not write. Herald ships that layer as an open-source foundation, with three integration surfaces for AI, and ends in a three-container docker compose deployment.
+description: How Herald bundles multi-tenant auth, billing, points, and an admin console in one Apache-2.0 Rust + React codebase, plus its three AI integration surfaces.
 date: "2026-09-10"
 author: timzaak
 ---
 
-An AI demo comes together fast: a backend calling a model API, a frontend with a chat box, the API key in `.env`, two days over a weekend. Nobody asks where sign-up lives during the demo, because the demo runs on your own account.
+Building an AI prototype takes a weekend: a backend calling a model API, a chat UI, and an API key in `.env`. Once you start charging users, you immediately need registration, password recovery, tenant isolation, role-based access, subscriptions, credit packs, usage deduction, and refund handling. None of that is what makes your product different, yet skipping any piece stops you from taking payments.
 
-Charging money changes the question list. Users need to register, log in, and recover passwords. Different customers' data needs isolation. Admins and regular users need different permissions. You need to sell subscriptions and credit packs. A token-metered product needs to know how much allowance each user has left, what was consumed, and how a refund claws back. None of this differentiates the product, but miss one item and you cannot charge for it. The code is boring to write, slow to test, and the failures cost money directly.
+## Why put it in one codebase
 
-## Why Herald as the foundation
+When teams add billing and auth to an AI product, they usually pick between building everything in-house, stitching separate SaaS vendors together, or self-hosting a combined base.
 
-Three routes exist. Write everything from scratch: auth, billing, and an admin console cost a competent backend engineer months, and none of that code differentiates anything. Stitch SaaS providers together: auth from one vendor, payments from another, the credit ledger written by hand. The problem is that identity and the ledger live in different systems, so "who bought what, can therefore use what, and has how much left" has no single answer, and every mapping and every webhook reconciliation stays your code. The third route is an open-source, self-hosted foundation. That is Herald.
+Building auth, billing, and an admin console from scratch takes months. Stitching an auth vendor with a payment provider and a custom credit table leaves identity and ledger data in separate systems, so you still have to write and maintain all the mapping and webhook reconciliation code yourself.
 
-Herald is an Apache-2.0 Rust + React project that puts multi-tenant auth, payments, points, and an admin console in one codebase. There is no standalone "paywall module". Payments and entitlements form one pipeline: a provider product maps to an entitlement_key, the entitlement maps to a role, the role carries permissions. A successful purchase grants roles and points automatically; a refund or canceled subscription revokes them. Revocation only touches grants with a payment source, so a role an admin assigned by hand survives. Application code asks the usual question ("can this user do `ai:read`?") and never learns whether the permission was bought or configured.
+Herald takes the third route. It is an Apache-2.0 Rust + React codebase that puts multi-tenant auth, payments, credits, and an admin console together. Payments and permissions share one pipeline: a provider product maps to an `entitlement_key`, that entitlement maps to roles and point rules, and roles carry permissions. A successful payment grants the configured roles and credits; a refund or canceled subscription revokes the payment-sourced grants without touching roles an admin assigned manually. Your app code only checks `ai:read` and never cares whether the user bought it or got it from an admin.
 
-Multi-tenancy is built on realms. Each realm has its own users, roles, client apps, branding, and billing setup, invisible to the others: an API key from realm A asking about realm B gets `not_found`, not data. The payment side covers Stripe, Creem, WeChat Pay, and App Store / Google Play in-app purchase reconciliation, with multi-currency invoices. The points side is multi-pool balances: top-ups, refunds, expiry, per-user ledgers, with consumption debited across pools, nearest expiry first.
+Each tenant lives in its own realm with separate users, roles, client apps, branding, and billing config. An API key scoped to realm A querying realm B gets `not_found`. Payments support Stripe, Creem, WeChat Pay, and App Store / Google Play in-app purchase reconciliation with multi-currency invoices. Credits live in per-pool ledgers covering top-ups, refunds, expiry, and nearest-expiry-first deduction across pools.
 
-How Herald itself is built backs the positioning: the project uses a hybrid AI-assisted workflow of Claude Code, GLM, and Codex. "Built for AI-assisted iteration" is not the marketing line, it is the development method.
+We build Herald itself using Claude Code, GLM, and Codex alongside manual engineering.
 
 ## Three integration surfaces for AI
 
-Coding tools, runtime agents, and your own backend each get their own lane.
+### Docs and OpenAPI specs
 
-### Docs and API specs
-
-Coding tools want structured material, not scraped HTML. The site serves a full documentation index at [llms.txt](https://www.fornetcode.com/llms.txt) and the complete text at llms-full.txt; appending `.md` to any documentation URL returns the Markdown source, for example https://www.fornetcode.com/en/docs/integration/mcp.md. The OpenAPI spec sits in the repo at `docs-web/openapi.json` and regenerates from the backend with one command. When AI writes integration code, the field names it uses are real.
+Coding agents work much better with structured docs than scraped HTML. The site exposes an index at [llms.txt](https://www.fornetcode.com/llms.txt), full text at `llms-full.txt`, and Markdown source for any docs page by appending `.md` (for example `https://www.fornetcode.com/en/docs/integration/mcp.md`). The OpenAPI spec lives at `docs-web/openapi.json` and regenerates from the backend in one command, so generated client code uses real field names.
 
 ### The MCP server
 
-Runtime agents connect directly to Herald's MCP endpoint at `/mcp/{realmId}`, Streamable HTTP transport, same domain as the REST API, no separate deployment. The URL is the whole configuration — the client registers itself via the discovery metadata and a browser sign-in grants your user's identity.
+Herald serves an MCP endpoint at `/mcp/{realmId}` over Streamable HTTP on the same domain as the REST API, with no extra service to deploy. Point an MCP client at that URL and it handles discovery, registration, and browser sign-in:
 
 ```bash
 claude mcp add --transport http herald https://your-herald-host/mcp/your-realm-id
 ```
 
-Nine read-only tools come with it: five admin queries (`query_users`, `get_points_balance`, `list_points_transactions`, `list_audit_logs`, `get_realm_config_status`) gated by the authorizing user's RBAC, plus four self tools (`get_my_profile`, `get_my_points_balance`, `list_my_points_transactions`, `list_my_subscriptions`) gated by the granted OAuth scopes. A user without `users.view` calling `query_users` gets `permission_denied` and zero data. The realm always comes from the credential, so an agent cannot wander across tenants. The rate limit is 60 requests per 60 seconds per user.
+The server ships nine read-only tools: five admin queries (`query_users`, `get_points_balance`, `list_points_transactions`, `list_audit_logs`, `get_realm_config_status`) gated by the signed-in user's RBAC permissions, and four self tools (`get_my_profile`, `get_my_points_balance`, `list_my_points_transactions`, `list_my_subscriptions`) gated by OAuth scopes. Calls are rate-limited to 60 requests per 60 seconds per user.
 
-Errors are designed to be agent-readable: `permission_denied`, `not_found`, `invalid_argument`, `internal_error`, and no partial data alongside a failure. Outputs are deliberately minimized, because agents may carry results into third-party models: audit tools never return IP addresses, user agents, or event details; the config status tool reports which entries exist and whether they are enabled, never the values.
-
-After connecting, ask the agent to call the zero-argument `get_my_profile`. If it echoes your own id and email, the whole chain works: discovery, registration, browser authorization, RBAC, data access.
+Because agent responses often flow into third-party models, outputs stay minimal: audit tools omit IP addresses, user agents, and raw event details, and config status reports only whether entries exist and are enabled. Failures return structured error codes (`permission_denied`, `not_found`, `invalid_argument`, `internal_error`) with no partial data. After connecting, call `get_my_profile` with no arguments to verify the full flow from discovery through RBAC.
 
 ### SDKs
 
-Your backend integrates through an SDK. Rust gets the `herald-sdk` crate, Node gets an npm package of the same name with the same methods, and direct-browser scenarios get `herald-auth-web`, which has zero runtime dependencies.
+Server integrations use `herald-sdk` (a Rust crate and a matching Node npm package). Browser-only setups can use `herald-auth-web`, which has zero runtime dependencies.
 
-The typical shape is a BFF: the frontend talks only to your backend. Login goes through OAuth 2.1 Authorization Code + PKCE, the `code_verifier` stays on your server, and the token set reaches the frontend as JSON. From then on the frontend sends `Authorization: Bearer` on every call, and your middleware maps request paths to `resource:action` permission points that Herald adjudicates. The access token is short-lived and lives in frontend memory; refresh tokens rotate on every refresh, and replaying an already-rotated refresh token revokes the whole family, forcing a re-login.
+In a typical BFF setup, the frontend talks to your backend, login uses OAuth 2.1 Authorization Code + PKCE with `code_verifier` kept on the server, and access tokens stay in memory while refresh tokens rotate on every use (replaying an old refresh token revokes the whole token family).
 
-The Node side of the business calls looks like this:
+Here is a Node example for checking permissions and charging credits:
 
 ```ts
 import { HeraldClient } from 'herald-sdk'
@@ -67,11 +63,11 @@ const result = await client.consumePoints(
 )
 ```
 
-`consumePoints` requires an idempotency key: on a network-timeout retry, the same key guarantees no double charge. Which pool gets debited is decided by the `client_app_id`: Herald finds every pool covering that app and debits nearest-expiry-first, so your code never manages pools. Subscription status is one `getSubscription` call: payment happens between Herald and the provider, and your backend only queries. The full walkthrough, including admin-console prerequisites and frontend token handling, is in the [third-party backend guide](/docs/integration/third-party-backend).
+`consumePoints` takes an idempotency key so retries after a network timeout do not double-charge. Herald picks which pools to debit based on `client_app_id`, spending nearest-expiry pools first. Subscription status is a single `getSubscription` call. See the [third-party backend guide](/docs/integration/third-party-backend) for the full setup.
 
-## The path from demo to production
+## Local setup to deployment
 
-Step one, run it locally:
+1. Start it locally:
 
 ```bash
 git clone https://github.com/timzaak/herald.git
@@ -79,20 +75,23 @@ cd herald
 uv run scripts/demo-start.py
 ```
 
-The frontend is at http://localhost:3000 and the backend API at http://localhost:8080.
+The frontend runs at `http://localhost:3000` and the API at `http://localhost:8080`.
 
-Step two, six chores in the admin console: create a realm; create a client app; generate an API key; define permission points in `resource:action` form (`ai:read`, `ai:run`); create roles and attach permissions; create an admin user. Actions have hierarchy: `manage` covers `view` and `create`, so one `ai:manage` beats configuring all three.
+2. In the admin console, create a realm, a client app, and an API key. Define permissions in `resource:action` format (`ai:read`, `ai:run`; `manage` covers `view` and `create`), attach them to roles, and create an admin user.
 
-Step three, configure the paywall. In the console under Billing → Entitlement Mappings, each mapping combines three independent dimensions: billing_type (recurring / one_time / non_renewing), points distribution rules, and payment-granted roles. Recurring plus points plus roles is a membership subscription: renewals re-grant, and cancellation, expiry, and refund all revoke. One_time with points only is a credit pack, repeatable. One_time with roles is a buyout unlock, once per user; concurrent double-buys are caught at the database layer by a partial unique index, and a direct payment-attempt creation gets a 409 `already_owned`.
+3. Configure billing under **Billing -> Entitlement Mappings**. Each mapping combines `billing_type` (`recurring`, `one_time`, or `non_renewing`), point distribution rules, and payment-granted roles:
+   - `recurring` + points + roles works as a membership subscription.
+   - `one_time` + points works as a repeatable credit pack.
+   - `one_time` + roles works as a one-time unlock. A partial unique index blocks concurrent double purchases at the database layer, returning `409 already_owned`.
 
-Step four, deploy. docker compose with three containers: herald, PostgreSQL, Redis. The backend binary serves both the API and the frontend static files, so the frontend is not deployed separately; add a Caddy in front when you need HTTPS or a custom domain. A single 2GB machine runs it.
+4. Deploy with Docker Compose using three containers: Herald, PostgreSQL, and Redis. The backend binary serves the compiled frontend static files directly, so you only need a reverse proxy like Caddy in front if you want HTTPS or a custom domain. A 2 GB server is enough to run it.
 
-One category of work you never write: the production details you would otherwise squeeze into the two weeks before launch are already handled. Authorization codes are single-use, so a replayed exchange fails. Refresh tokens rotate with reuse detection. When auth is unavailable, your backend returns 503 instead of letting requests through. Payment webhooks are idempotent. Admin operations land in audit logs. Each of those deserves its own post, but the point is that they are already there, not on your launch checklist.
+Common launch-week chores are built into the backend: single-use authorization codes, refresh token rotation with reuse detection, fail-closed `503` handling when auth is unavailable, idempotent payment webhooks, and audit logging for admin actions.
 
-## A reference implementation, and where not to use it
+## Example repo and when not to use Herald
 
-[herald-app-example](https://github.com/timzaak/herald-app-example) is a complete Flutter app with Herald authentication, developed entirely by AI. It shows what fully AI-driven development looks like on this foundation, and it is a starting point to copy from.
+[herald-app-example](https://github.com/timzaak/herald-app-example) is a Flutter app integrated with Herald auth, built with AI tools as a working reference you can copy.
 
-For internal tools, single-tenant products, or anything that never charges, Herald is overkill; Next.js plus an auth library ships faster. The value rests on three premises: multiple tenants, charging money, metered usage. AI products tend to hit all three.
+Skip Herald if you are building an internal tool, a single-tenant app, or a free product. Next.js plus a small auth library will be simpler and faster. Herald mainly pays off when you need multi-tenancy, paid entitlements, and metered credit usage in the same system.
 
-The live demo runs at [auth.fornetcode.com](https://auth.fornetcode.com): click "Create Your Realm" on the sign-in page and you get your own isolated realm, with its admin console yours to click through. Documentation starts at [getting started](/docs/getting-started), with dedicated guides for [MCP integration](/docs/integration/mcp), [paywall configuration](/docs/points/paywall), and [deployment](/docs/deployment).
+To try it online, open [auth.fornetcode.com](https://auth.fornetcode.com) and click **Create Your Realm**. From there, check [getting started](/docs/getting-started), [MCP integration](/docs/integration/mcp), [paywall configuration](/docs/points/paywall), and [deployment](/docs/deployment).

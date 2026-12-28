@@ -1,11 +1,11 @@
 ---
 title: OpenID Connect 集成
-description: "用一个 issuer URL 把 Grafana、Vault 等标准 OIDC 客户端接入 Herald 租户——discovery、RS256 id_token 与 userinfo 叠加在既有 OAuth 2.0 授权码 + PKCE 流程之上，无需 Herald SDK。"
+description: "用一个 issuer URL 把 Grafana、Vault 等标准 OIDC 客户端接入 Herald 租户。discovery、RS256 id_token 与 userinfo 叠加在既有 OAuth 2.0 授权码 + PKCE 流程之上，无需 Herald SDK。"
 ---
 
-Herald 在既有 OAuth 2.0 Authorization Code + PKCE 流程之上提供 OpenID Connect 身份层。现成的 OIDC 客户端——Grafana、Vault 以及任何只要求填 issuer 的工具——都能用 Herald 账号登录，无需 Herald SDK 或私有 API 知识。
+Herald 在既有 OAuth 2.0 Authorization Code + PKCE 流程之上提供 OpenID Connect 身份层。现成的 OIDC 客户端（Grafana、Vault 及其他只要求填 issuer 的工具）都能用 Herald 账号登录，无需 Herald SDK 或私有 API。
 
-这个身份层刻意保持最小：标准 OIDC Discovery、发布 RS256 公钥的 JWKS 端点、随访问令牌一并签发的 `id_token`、以及 userinfo 端点。没有独立的 scope/consent 体系。唯一具有 OIDC 语义的 scope 是字面量 `openid`，不含它的请求走标准 OAuth 流程（不签发 `id_token`）。
+这个身份层包含标准 OIDC Discovery、发布 RS256 公钥的 JWKS 端点、随访问令牌一并签发的 `id_token` 以及 userinfo 端点，没有独立的 scope/consent 体系。唯一具有 OIDC 语义的 scope 是字面量 `openid`，不含它的请求走标准 OAuth 流程（不签发 `id_token`）。
 
 ## 1. Issuer URL
 
@@ -15,7 +15,7 @@ Herald 在既有 OAuth 2.0 Authorization Code + PKCE 流程之上提供 OpenID C
 https://your-herald-host/api/oauth/{realmId}
 ```
 
-标准 OIDC 客户端只需要这一个值——它们从 `{issuer}/.well-known/openid-configuration` 拉取提供方元数据并自行完成配置：
+标准 OIDC 客户端从 `{issuer}/.well-known/openid-configuration` 拉取提供方元数据并自行完成配置：
 
 | 端点 | URL |
 |------|-----|
@@ -33,7 +33,7 @@ OIDC 登录与 OAuth 流程共用同一套 Client App：
 
 1. 在 Herald 管理后台为租户创建或复用一个 **Client App**。
 2. 登记客户端的回调 URI（Grafana 为 `https://your-grafana-host/login/generic_oauth`）。
-3. 保持 PKCE 开启——Herald 的令牌端点是纯公共客户端（`token_endpoint_auth_methods_supported: ["none"]`），从不校验 client secret；工具非要填的话，任意占位值即可。
+3. 保持 PKCE 开启。Herald 的令牌端点是纯公共客户端（`token_endpoint_auth_methods_supported: ["none"]`），不校验 client secret；工具必填时填任意占位值即可。
 
 第一次接触 Client App 与回调白名单？[第三方后端集成指南](/docs/zh/integration/third-party-backend)对同一套准备步骤有完整走查。
 
@@ -42,7 +42,7 @@ OIDC 登录与 OAuth 流程共用同一套 Client App：
 流程就是标准 OIDC 授权码 + PKCE 序列，唯一的增加项是 `openid` scope（以及可选的 `nonce`）：
 
 1. 客户端把用户导向 `{issuer}/authorize`，携带 `response_type=code`、`scope=openid ...`、`code_challenge`/`code_challenge_method=S256`、`state`，可选 `nonce`。
-2. 用户在常规 Herald 登录页完成登录——密码、TOTP、Passkey、LDAP 与同意闸门的行为与其他登录完全一致。
+2. 用户在常规 Herald 登录页完成登录，密码、TOTP、Passkey、LDAP 与同意闸门的行为与其他登录一致。
 3. Herald 携带授权码重定向回已登记的回调 URI。
 4. 客户端用 `code_verifier` 在 `{issuer}/token` 换取令牌。令牌端点同时接受 `application/x-www-form-urlencoded`（RFC 6749 表单编码，标准 OIDC 客户端的默认形态）与 JSON，Grafana 类客户端与既有 Herald 集成都不用改。scope 含 `openid` 时，响应在既有 `access_token` 之外增加 `id_token` 字段；不含 `openid` 时不签发 `id_token`，令牌响应即标准 OAuth 响应。
 
@@ -75,7 +75,7 @@ curl -H "Authorization: Bearer <access_token>" \
   https://your-herald-host/api/oauth/{realmId}/userinfo
 ```
 
-响应携带与 id_token 相同的身份声明（`sub`、`email`、`email_verified`、`nickname`）——同一数据源、同样的值，且响应禁止缓存（`Cache-Control: no-store`）。拒绝分两种：无效、过期或跨租户的令牌返回 401；令牌本身有效但流程未请求 `openid` scope 的返回 403（按 OIDC Core §5.3.1，一方控制台会话也在此列）——身份声明只服务于经过 openid 授权的凭据。
+响应携带与 id_token 相同的身份声明（`sub`、`email`、`email_verified`、`nickname`），数据源一致，且禁止缓存（`Cache-Control: no-store`）。无效、过期或跨租户的令牌返回 401；令牌有效但未请求 `openid` scope 的返回 403（按 OIDC Core §5.3.1，一方控制台会话也在此列），身份声明仅向经过 openid 授权的凭据返回。
 
 ## 6. 接入通用 OIDC 客户端（Grafana 示例）
 
@@ -106,9 +106,9 @@ curl -X POST -H "X-Herald-Ask-Key: <shared secret>" \
   https://your-herald-host/api/internal/oidc/signing-key/rotate
 ```
 
-响应报告新的 `kid`、重叠截止时间与退役密钥 ID。旧密钥在 **7 天**内继续留在 JWKS 集合中，轮换前签发的 id_token 仍可验签——对已登录用户完全透明。并发轮换的败者收到 HTTP 409；重复执行是安全的。
+响应报告新的 `kid`、重叠截止时间与退役密钥 ID。旧密钥在 **7 天**内继续留在 JWKS 集合中，轮换前签发的 id_token 仍可验签。并发轮换的败者收到 HTTP 409；重复执行是安全的。
 
-> **更换 `[jwt] secret` 后须执行一次轮换。** 存储的签名密钥密文由 `[jwt] secret` 派生的密钥封装。更换该 secret 后旧密钥材料不可读（JWKS 与 id_token 签发 fail closed）——执行一次上述轮换，铸造新密钥即可恢复服务。
+> **更换 `[jwt] secret` 后须执行一次轮换。** 存储的签名密钥密文由 `[jwt] secret` 派生的密钥封装。更换该 secret 后旧密钥材料不可读（JWKS 与 id_token 签发 fail closed）。执行一次上述轮换生成新密钥即可恢复服务。
 
 ## 8. Scope 语义与审计
 

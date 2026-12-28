@@ -71,9 +71,9 @@ WeChat mappings are created manually, like IAP mappings, because there is no cat
    - **Points Per Period / Grant On Purchase**: the credit policy, or none for a pure membership
 4. Submit
 
-WeChat has no hosted catalog, so the order amount comes from the mapping rather than a provider Price — that's what the **Price** and **Currency** fields are for. WeChat is the only provider whose mappings accept a manual price: entering one on any other provider's mapping is rejected by the API. It is also a single-price channel — the purchase page shows one price with no currency switcher, whatever the user's currency preference is (see the [Multi-Currency Pricing guide](/docs/billing/multi-currency)).
+WeChat has no hosted catalog, so the order amount comes from the mapping rather than a provider Price, which is what the **Price** and **Currency** fields are for. WeChat is the only provider whose mappings accept a manual price; entering one on any other provider's mapping is rejected by the API. It is also a single-price channel: the purchase page shows one price with no currency switcher, regardless of the user's currency preference (see the [Multi-Currency Pricing guide](/docs/billing/multi-currency)).
 
-Mappings without a configured price (e.g. created straight in the database) still sell — the order goes out with a 1-fen sentinel amount to satisfy the payment attempt constraint. If a test order shows 0.01 CNY, this is why.
+Mappings without a configured price (e.g. created straight in the database) still sell; the order goes out with a 1-fen sentinel amount to satisfy the payment attempt constraint. If a test order shows 0.01 CNY, this is why.
 
 ## Step 3: The purchase flow
 
@@ -101,7 +101,7 @@ The response's `paymentContext.wechatCodeUrl` carries the QR content. Render it 
 
 ### JSAPI (inside WeChat)
 
-Pass `"paymentScene": "jsapi"` and the `openid`. The response's `paymentContext.wechatJsapiParams` carries `{appId, timeStamp, nonceStr, package, signType, paySign}` — invoke the payment sheet with:
+Pass `"paymentScene": "jsapi"` and the `openid`. The response's `paymentContext.wechatJsapiParams` carries `{appId, timeStamp, nonceStr, package, signType, paySign}`. Invoke the payment sheet with:
 
 ```js
 WeixinJSBridge.invoke('getBrandWCPayRequest', wechatJsapiParams, (res) => {
@@ -121,13 +121,13 @@ When payment completes, WeChat POSTs to your Notify URL with `Wechatpay-Timestam
 2. Decrypts the resource with your APIv3 key (AES-256-GCM)
 3. Deduplicates by WeChat's event ID
 4. Locates the attempt through the merchant order number and compares the paid amount against the attempt amount
-5. On `trade_state = SUCCESS`, marks the attempt succeeded and fulfills by billing type — credits into the mapped Credit Account, or a subscription row for non-renewing mappings
+5. On `trade_state = SUCCESS`, marks the attempt succeeded and fulfills by billing type: credits into the mapped Credit Account, or a subscription row for non-renewing mappings
 
-Anything wrong — bad signature, failed decryption, amount mismatch, unknown order — is rejected without touching the attempt. Herald does not retry failed processing itself; WeChat redelivers failed callbacks on its own schedule, and a manual replay entry exists for operators (same compensation path as Stripe and Creem webhooks).
+Any error (bad signature, failed decryption, amount mismatch, unknown order) is rejected without touching the attempt. Herald does not retry failed processing itself; WeChat redelivers failed callbacks on its own schedule, and a manual replay entry exists for operators (same compensation path as Stripe and Creem webhooks).
 
 Non-renewing memberships end on their own: the subscription row reaches its fixed end date and the entitlement lapses. There is no renewal webhook to wait for and no charge. The user re-purchases to extend, and the new purchase creates a fresh subscription row.
 
-WeChat transactions do not enter Herald's invoice system. WeChat Pay has no invoice API for third parties, so unlike Stripe and Creem there are no external invoices to sync — see [Invoice management](/docs/billing/invoice).
+WeChat transactions do not enter Herald's invoice system. WeChat Pay has no invoice API for third parties, so unlike Stripe and Creem there are no external invoices to sync (see [Invoice management](/docs/billing/invoice)).
 
 ---
 
@@ -144,7 +144,7 @@ WeChat transactions do not enter Herald's invoice system. WeChat Pay has no invo
 
 ### Order created but shows 0.01 CNY
 
-The mapping has no price set. Herald sends a 1-fen sentinel so the attempt row passes its `amount > 0` constraint. Set the price (see Step 2) and place a new order — the old attempt keeps its original amount.
+The mapping has no price set. Herald sends a 1-fen sentinel so the attempt row passes its `amount > 0` constraint. Set the price (see Step 2) and place a new order; the old attempt keeps its original amount.
 
 ### Callback rejected with signature verification failure
 
@@ -152,7 +152,7 @@ Either the platform certificate cache is stale (Herald refreshes it automaticall
 
 ### Callback rejected with amount mismatch
 
-The mapping's price changed between order creation and payment. The attempt remembers the original amount; WeChat charged the current one. The rejected callback is the safety net working as designed — reconcile manually, then re-issue the order.
+The mapping's price changed between order creation and payment. The attempt remembers the original amount; WeChat charged the current one. Reconcile manually, then re-issue the order.
 
 ### JSAPI order returns 400 "openid is required"
 
@@ -160,7 +160,7 @@ The mapping's price changed between order creation and payment. The attempt reme
 
 ### QR code expired almost immediately
 
-Attempt expiry is capped at 2 hours (WeChat's per-order limit). An attempt that expires at once usually means an old attempt for the same target was still open — close or let it lapse, then request a new QR code.
+Attempt expiry is capped at 2 hours (WeChat's per-order limit). An attempt that expires immediately usually means an old attempt for the same target was still open. Close it or let it lapse, then request a new QR code.
 
 ### Callbacks never arrive
 

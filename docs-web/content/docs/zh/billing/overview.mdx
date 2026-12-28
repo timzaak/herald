@@ -1,6 +1,6 @@
 ---
 title: Herald 计费架构
-description: "Herald 的计费系统不维护本地商品目录。Stripe、Creem 这些支付方管理 Product、Price、Checkout 和订阅生命周期；Herald 只保留做授权和积分发放所需的最小数据——刚好够支撑一面与每笔支付、退款自动同步的付费墙。"
+description: "Herald 的计费系统不维护本地商品目录。Stripe、Creem 这些支付方管理 Product、Price、Checkout 和订阅生命周期；Herald 只保留做授权和积分发放所需的最小数据。"
 ---
 
 Herald 的计费系统不维护本地商品目录。Stripe、Creem 这些支付方管理 Product、Price、Checkout 和订阅生命周期；Herald 只保留做授权和积分发放所需的最小数据。
@@ -26,7 +26,7 @@ Herald 的计费系统不维护本地商品目录。Stripe、Creem 这些支付�
 
 积分账户是积分的隔离单元。一个 Realm 可以建多个积分账户，各个账户的余额互相独立、互不影响。它解决的问题是：一个 Realm 下可能同时跑多条业务线，比如一个 AI 对话应用和一个图片生成应用，它们的积分要分开结算、分开消费，不能串。每个积分账户覆盖一组 Client App，只有被覆盖的 Client App 才能消费这个池的积分。
 
-支付入账进 Entitlement Mapping 绑定的账户；注册与免费周期积分由 Realm 的发放规则路由。余额由逐笔发放的积分账本派生，沿五种积分类型（充值、会员、注册、免费周期、主动发放）分别展开。完整模型——字段、约束、账本与管理 API——见[积分账户](/docs/zh/points/account)；消费侧见[积分消耗](/docs/zh/points/consumption)。
+支付入账进 Entitlement Mapping 绑定的账户；注册与免费周期积分由 Realm 的发放规则路由。余额由逐笔发放的积分账本派生，沿五种积分类型（充值、会员、注册、免费周期、主动发放）分别展开。完整模型（字段、约束、账本与管理 API）见[积分账户](/docs/zh/points/account)；消费侧见[积分消耗](/docs/zh/points/consumption)。
 
 ### Entitlement Mapping
 
@@ -42,7 +42,7 @@ Entitlement Mapping 是一张映射表，把支付方的外部商品 ID 映射�
 | `entitlement_key` | Herald 内部的权益标识（如 `pro-plan`） |
 | `bucket_id` | 归属的积分账户。购买该商品后积分进入这个积分账户的池 |
 | `billing_type` | 计费类型：Recurring、OneTime 或 Non-renewing |
-| `point_rules` | 映射拥有的积分分发规则。留空是合法的——纯权益映射或纯支付记录（有效期、发放策略都配在规则上） |
+| `point_rules` | 映射拥有的积分分发规则。留空是合法的，用于纯权益映射或纯支付记录（有效期、发放策略都配在规则上） |
 | `granted_role_ids` | 支付成功后自动授予的角色。空 = 不授予角色；配置步骤见[支付墙配置指南](/docs/zh/points/paywall) |
 | `enabled` | 是否启用。禁用后 webhook 仍更新订阅投影，但不触发积分发放 |
 
@@ -51,7 +51,7 @@ Entitlement Mapping 是一张映射表，把支付方的外部商品 ID 映射�
 | 字段 | 说明 |
 |------|------|
 | 产品名 | 列表和分组的主标签优先用它。缺失时回退到外部产品 id，再不行给占位，不显示空标签 |
-| 价格 | 展示时按支付方区分单位。Stripe 同步的是最小货币单位整数（例如 999 表示 9.99），换算成主货币单位展示；Creem 直接用原值（字符串如 `"9.99"`），不再统一除以 100。WeChat Pay 没有可同步的目录——价格直接配置在映射上，以分为单位的整数，下单时直接作为订单金额。单位换算由支付方来源驱动，不跨支付方共用同一条换算分支 |
+| 价格 | 展示时按支付方区分单位。Stripe 同步的是最小货币单位整数（例如 999 表示 9.99），换算成主货币单位展示；Creem 直接用原值（字符串如 `"9.99"`），不再统一除以 100。WeChat Pay 没有可同步的目录：价格直接配置在映射上，以分为单位的整数，下单时直接作为订单金额。单位换算由支付方来源驱动，不跨支付方共用同一条换算分支 |
 | 币种 | 商品币种，跟随同步覆盖 |
 | 计费类型 | recurring / one_time / non_renewing；Stripe 和 Creem 从支付方同步，无目录的支付方（IAP、WeChat Pay）由管理员设置 |
 | 计费周期 | Stripe 取 `Price.recurring.interval`（day/week/month/year），只读，不接受人工输入，重新同步以 Stripe 当前值为准。Creem 取其产品响应里的 `billing_period`（形如 `every-month`，前端做文案映射），缺失时显示"—"，不伪造 |
@@ -64,7 +64,7 @@ Entitlement Mapping 是一张映射表，把支付方的外部商品 ID 映射�
 映射通过三种方式产生：
 
 1. **管理员手动同步**：调用支付方 Product API，拉取所有商品，自动创建或更新映射。新建的映射需绑定到本 Realm 的一个积分账户（必填，管理员可在同步后改挂到别的账户）。适用于 Stripe 和 Creem。
-2. **管理员手工创建**：IAP 支付方（App Store / Google Play）和 WeChat Pay 没有商品目录同步，管理员直接建映射——IAP 用商店商品 ID，WeChat Pay 自定商品 ID 并在映射上配价格。
+2. **管理员手工创建**：IAP 支付方（App Store / Google Play）和 WeChat Pay 没有商品目录同步，管理员直接建映射（IAP 用商店商品 ID，WeChat Pay 自定商品 ID 并在映射上配价格）。
 3. **Webhook 增量更新**：支付事件触发时从 webhook payload 提取信息更新缓存。
 
 同步失败时本地缓存继续服务，不会静默降级。
@@ -157,7 +157,7 @@ flowchart LR
 
 ## SDK 消费怎么路由
 
-第三方应用通过 SDK 消费积分时只传 Client App 和金额，不感知积分账户。Herald 找到所有覆盖这个 Client App 的积分账户池，先扣配额窗口、再按过期时间从近到远扣池余额，原子完成、不超额。完整的消费语义——请求、扣减顺序、流水与回冲——见[积分消耗](/docs/zh/points/consumption)。
+第三方应用通过 SDK 消费积分时只传 Client App 和金额，不感知积分账户。Herald 找到所有覆盖这个 Client App 的积分账户池，先扣配额窗口、再按过期时间从近到远扣池余额，原子完成、不超额。完整的消费语义（请求、扣减顺序、流水与回冲）见[积分消耗](/docs/zh/points/consumption)。
 
 ## 支持的支付方
 
@@ -167,23 +167,23 @@ flowchart LR
 | Creem | Product API | Checkout | Checkout | Checkout metadata，webhook 返回 |
 | Apple App Store IAP | App Store Connect（无同步，手工建映射） | StoreKit 2 + 服务端通知 V2 | 消耗型，凭 receipt 提交履约 | 经 `appAccountToken` 绑定用户 |
 | Google Play Billing | Play Console（无同步，手工建映射） | Play Billing + 定时轮询（无 RTDN） | 消耗型，凭 receipt 提交履约 | 经 `obfuscatedExternalAccountId` 绑定用户 |
-| WeChat Pay | 无（按订单定价，手工建映射） | 仅 non-renewing——固定期、单次付款、不自动续费 | 统一下单（PC 扫码 Native / 微信内 JSAPI） | 无目录 metadata；价格与币种配置在映射上 |
+| WeChat Pay | 无（按订单定价，手工建映射） | 仅 non-renewing：固定期、单次付款、不自动续费 | 统一下单（PC 扫码 Native / 微信内 JSAPI） | 无目录 metadata；价格与币种配置在映射上 |
 
-Stripe、Creem、WeChat Pay 是发起式平台，通过 PaymentAttempt 统一管理支付过程。WeChat 订阅到固定截止日为止——没有续费扣款，用户重新购买续期。IAP 同样经 PaymentAttempt 入账，但履约由移动 App 提交购买凭证（Apple `jwsRepresentation` / Google `purchaseToken`）触发，而不是 checkout webhook——平台通知（Apple）和定时轮询（Google）只负责之后的生命周期。详见 [IAP 对接指南](/docs/zh/billing/iap) 与 [WeChat Pay 对接指南](/docs/zh/billing/wechat-payment)。
+Stripe、Creem、WeChat Pay 是发起式平台，通过 PaymentAttempt 统一管理支付过程。WeChat 订阅到固定截止日结束，没有续费扣款，用户需重新购买续期。IAP 同样经 PaymentAttempt 入账，但履约由移动 App 提交购买凭证（Apple `jwsRepresentation` / Google `purchaseToken`）触发，而不是 checkout webhook；平台通知（Apple）和定时轮询（Google）只负责之后的生命周期。详见 [IAP 对接指南](/docs/zh/billing/iap) 与 [WeChat Pay 对接指南](/docs/zh/billing/wechat-payment)。
 
 ### 多货币
 
-货币挂在目录本身：每个 Stripe Price 自带货币，一个产品卖多种货币就是多行映射。没有默认货币——购买页展示全部已配置货币，由用户显式选择；按货币解析是严格的——不回退第二个货币，不产生零金额扣款。Creem、IAP、WeChat Pay 保持单一价格（WeChat 的手工价格与币种配置在映射上）。详见[多货币定价指南](/docs/zh/billing/multi-currency)。
+货币挂在目录本身：每个 Stripe Price 自带货币，一个产品卖多种货币就是多行映射。没有默认货币，购买页展示全部已配置货币，由用户显式选择；按货币解析是严格的，不回退第二个货币，也不产生零金额扣款。Creem、IAP、WeChat Pay 保持单一价格（WeChat 的手工价格与币种配置在映射上）。详见[多货币定价指南](/docs/zh/billing/multi-currency)。
 
 ## 相关文档
 
-- [支付墙配置指南](/docs/zh/points/paywall) — 在映射上配置授予角色：支付授予、退款回收、应用侧检查
-- [积分账户](/docs/zh/points/account) — 积分账户模型：字段、覆盖集、积分类型与账本
-- [积分消耗](/docs/zh/points/consumption) — 消费调用、扣减顺序、流水记录与回冲
-- [积分账户用户故事](https://github.com/timzaak/herald/blob/main/docs/user-stories/billing/credit-bucket.md) — 积分账户目录、覆盖集、购买入池、跨池消费、订阅生命周期的验收场景
-- [Stripe 对接指南](/docs/zh/billing/stripe-payment) — Stripe 支付方配置和 Webhook 处理
-- [多货币定价指南](/docs/zh/billing/multi-currency) — 货币偏好、购买页分组与按货币解析价格
-- [Creem 对接指南](/docs/zh/billing/creem-payment) — Creem 支付方配置和 Webhook 处理
-- [IAP 对接指南](/docs/zh/billing/iap) — App Store / Google Play 内购配置、receipt 提交与生命周期处理
-- [WeChat Pay 对接指南](/docs/zh/billing/wechat-payment) — WeChat Pay 配置、按订单定价的映射与 Native / JSAPI 购买流程
-- [发票管理](/docs/zh/billing/invoice) — 发票创建、开票、PDF 生成
+- [支付墙配置指南](/docs/zh/points/paywall)：在映射上配置授予角色（支付授予、退款回收、应用侧检查）
+- [积分账户](/docs/zh/points/account)：积分账户模型（字段、覆盖集、积分类型与账本）
+- [积分消耗](/docs/zh/points/consumption)：消费调用、扣减顺序、流水记录与回冲
+- [积分账户用户故事](https://github.com/timzaak/herald/blob/main/docs/user-stories/billing/credit-bucket.md)：积分账户目录、覆盖集、购买入池、跨池消费、订阅生命周期的验收场景
+- [Stripe 对接指南](/docs/zh/billing/stripe-payment)：Stripe 支付方配置和 Webhook 处理
+- [多货币定价指南](/docs/zh/billing/multi-currency)：货币偏好、购买页分组与按货币解析价格
+- [Creem 对接指南](/docs/zh/billing/creem-payment)：Creem 支付方配置和 Webhook 处理
+- [IAP 对接指南](/docs/zh/billing/iap)：App Store / Google Play 内购配置、receipt 提交与生命周期处理
+- [WeChat Pay 对接指南](/docs/zh/billing/wechat-payment)：WeChat Pay 配置、按订单定价的映射与 Native / JSAPI 购买流程
+- [发票管理](/docs/zh/billing/invoice)：发票创建、开票、PDF 生成

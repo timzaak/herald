@@ -1,82 +1,46 @@
 ---
 title: Announcing the Herald Blog
-description: A place for release notes, engineering deep dives, and roadmap updates for Herald.
+description: Notes on releases, design decisions, and upcoming work for Herald.
 date: "2026-09-03"
 author: timzaak
 ---
 
-We are launching the Herald blog.
+We added a blog to the Herald site.
 
-Documentation answers "how do I use this?" — it is reference material, written to stay
-correct, not to tell a story. But a project also needs a place for the other two
-questions: "why is it built this way?" and "what is changing?". Changelogs list pull
-requests; commit messages explain a diff, not a decision. This blog is where those
-conversations live.
+The docs cover setup and API usage, and git commits record individual changes, but neither is a great place to explain why a feature works the way it does or what changed across a release. We will post here when there is something concrete to write up:
 
-## What to expect
+- Release summaries for larger features and breaking changes, including migration steps when existing deployments need updating.
+- Design notes on parts like realms, points billing, and the MCP server, covering tradeoffs that do not fit into reference tables.
+- Short updates on what is coming next.
 
-Three kinds of posts:
+We do not have a fixed posting schedule.
 
-- **Release notes** — notable features and breaking changes, beyond the commit log.
-  When something like wallet payments or the MCP server ships, the post explains what
-  changed for you, why, and what (if anything) you need to migrate — not just that the
-  PR merged.
-- **Engineering deep dives** — how realms, points billing, and the MCP tools work
-  internally, and which tradeoffs we took to get there. The parts that don't fit in
-  API reference tables.
-- **Roadmap updates** — what we are building next and why, so you can plan around it.
+## Example: how we scoped the MCP server
 
-Posts appear when there is something worth saying, not on a fixed schedule.
+Herald exposes `/mcp` with nine read-only tools: five admin tools (`query_users`, `get_points_balance`, `list_points_transactions`, `list_audit_logs`, `get_realm_config_status`) and four self-service tools for the signed-in user's profile, points balance, transactions, and subscriptions.
 
-## Example: what a deep dive looks like
+We kept the first version read-only on purpose. Letting an agent inspect balances or logs carries far less risk than letting it issue refunds or modify roles, and read access already covers most tenant lookup tasks. Write tools can come later behind explicit permissions.
 
-Take the MCP server. Herald serves `/mcp` with nine read-only tools: the five admin
-tools `query_users`, `get_points_balance`, `list_points_transactions`, `list_audit_logs`,
-and `get_realm_config_status`, plus four self tools for the authorizing user's own
-profile, points balance, transactions, and subscriptions. The tool list is the boring part.
-The interesting part is the set of decisions behind it:
+Every tool call runs under the identity of the user who completed browser sign-in, and the realm ID comes from that credential rather than from tool arguments. A grant issued in realm A asking about realm B receives `not_found`. Permission checks apply per tool as well: without `users.view`, `query_users` returns `permission_denied` with no payload.
 
-- **Read-only first.** An agent that reads a points balance is low-risk; an agent that
-  issues refunds is not. Read tools cover the common "answer a question about my
-  tenant" case, and write tools will only arrive behind explicit permissions.
-- **Your identity is the boundary.** Every call runs under the user who completed
-  the browser sign-in, and the realm always comes from that credential — a grant in
-  realm A asking about realm B gets `not_found`, not a leak. An agent cannot wander
-  across tenants.
-- **Permissions gate each tool.** A user without `users.view` gets a clear
-  `permission_denied` error and zero data. Grant roles with least privilege,
-  widen later if a workflow needs it.
-
-Connecting an agent is deliberately one command — the tenant URL alone; the client
-registers itself and the browser sign-in grants your identity:
+To connect a client, pass the realm's MCP URL:
 
 ```bash
 claude mcp add --transport http herald https://your-herald-host/mcp/your-realm-id
 ```
 
-From that point the agent answers questions like "how many credits does this user
-have left?" through a typed tool call instead of hand-writing REST requests and
-parsing HTML-free JSON by luck.
+The client registers itself via discovery metadata, opens a browser sign-in, and then queries Herald through typed tool calls instead of ad-hoc HTTP requests.
 
-## Where Herald is today
+## Current status
 
-If this blog is your first contact with the project: Herald is an open-source,
-self-hosted foundation for AI products — multi-tenant auth, billing and payments,
-points and credits, consent handling, and an admin console, all under Apache-2.0.
+Herald is an open-source (Apache-2.0), self-hosted backend for multi-tenant auth, billing, credits, consent management, and an admin console.
 
-As of this post, the auth side covers passkeys, TOTP, LDAP login, Apple sign-in, and
-OAuth providers; billing spans subscriptions and one-time purchases across Stripe,
-Creem, WeChat Pay, and in-app-purchase reconciliation, with multi-currency invoices;
-and points run on multi-pool balances with distribution and quota rules. The
-[documentation](/docs/getting-started) covers all of it end to end.
+It currently supports passkeys, TOTP, LDAP, Apple sign-in, and OAuth providers on the auth side; subscriptions and one-time purchases via Stripe, Creem, WeChat Pay, and App Store / Google Play receipt reconciliation with multi-currency invoices on the billing side; and multi-pool credit balances with distribution and quota rules. See the [documentation](/docs/getting-started) for full details.
 
-## How to follow along
+## Where to follow updates
 
-- **Watch the [GitHub repository](https://github.com/timzaak/herald)** — release tags
-  and their notes land there first.
-- **Browse the [docs](/docs/getting-started)** — updated with every release.
-- **Read this blog** — the list page collects every post.
+- Release tags and notes go to the [GitHub repository](https://github.com/timzaak/herald) first.
+- Setup and API guides stay updated in the [docs](/docs/getting-started).
+- Longer write-ups will show up here.
 
-That's the tour. Thanks for reading, and thanks to
-everyone who opened an issue or starred the repo — that feedback directly shapes the
-roadmap.
+Thanks to everyone who has opened issues, tested builds, or starred the repo.

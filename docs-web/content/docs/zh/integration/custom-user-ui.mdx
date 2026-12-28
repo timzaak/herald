@@ -1,21 +1,21 @@
 ---
 title: Custom User UI（自建终端用户前端）
-description: "集成方可以在自己的 origin 上自建整套终端用户前端——注册、登录、账户中心——而不需要自己的后端。前端通过 /login 端点拿到浏览器持有的 Bearer token 直接调用 /api/user/*。这是自建 UI 路径，区别于 White-label 品牌化，也区别于后端中转的 OAuth（BFF）路径。"
+description: "在自己的 origin 上自建终端用户前端（注册、登录、账户中心），无需自有后端。通过 /login 获取浏览器持有的 Bearer token 并直接调用 /api/user/*。"
 ---
 
-集成方可以在自己的 origin 上自建整套终端用户前端——注册、登录、账户中心——而不需要自己的后端。前端通过 `/login` 端点拿到浏览器持有的 Bearer token 直接调用 `/api/user/*`。这是自建 UI 路径，区别于 White-label 品牌化，也区别于后端中转的 OAuth（BFF）路径。
+集成方可以在自己的 origin 上自建终端用户前端（注册、登录、账户中心），无需自有后端。前端通过 `/login` 获取浏览器持有的 Bearer token，直接调用 `/api/user/*`。这条路径区别于 White-label 品牌化，也区别于后端中转的 OAuth（BFF）路径。
 
 这条路径**没有官方 JS SDK**。前端用普通 `fetch` 加 `Authorization: Bearer <access_token>` 头与 Herald 交互。
 
 ## 给谁看
 
-想把整套终端用户体验——注册、登录、密码重置、账户中心（资料、密码、2FA、Passkey、积分、订阅、发票、注销账户）——建在自己控制的域名上，用自有路由、自有设计系统、自有文案、自有埋点，且不想为此起一个后端的开发者与集成方。
+适合希望在自有域名上自建终端用户体验（注册、登录、密码重置、账户中心：资料、密码、2FA、Passkey、积分、订阅、发票、注销账户）且不想维护后端的开发者与集成方。
 
-如果你只是想在 Herald 托管的 auth 页面上换成自己的 logo 和配色——那是 [White-label](/docs/zh/customization/branding)，零代码——这条路径不适合你。如果你已经有后端，希望由后端中转 token、把用户调用代理成一个 BFF——那是 [Third-Party Integration](/docs/zh/integration/third-party-backend)，由你的后端做 OAuth + BFF 并在服务端持有 token——这条路径同样不适合你。
+如果只是想给 Herald 托管的认证页替换 logo 和配色，请使用 [White-label](/docs/zh/customization/branding)（零代码）。如果已有后端并希望由后端中转 token、代理用户调用（BFF），请使用 [Third-Party Integration](/docs/zh/integration/third-party-backend)。
 
 ## 解决什么问题
 
-Herald 交付一套托管前端（可通过 White-label 做品牌化），同时也暴露完整的面向用户的 API 面。集成方可以在自己的 origin 上构建完整的终端用户旅程——自有路由、自有设计系统、自有文案、自有埋点——并直接向 Herald 认证。
+Herald 提供托管前端（支持 White-label 品牌化），同时暴露完整的用户侧 API。集成方可以在自有 origin 上使用自己的路由、设计系统、文案和埋点，并直接向 Herald 完成认证。
 
 登录会签发一个浏览器持有的 Bearer token。这条路径上**完全没有 `Set-Cookie`**，所以集成方的前端不需要与 Herald 共享域名。浏览器在客户端存储 token，并在每次调用时以 Bearer 头附上。跨域访问由 Realm 管理员按 Client App 配置的 origin 允许清单治理。
 
@@ -35,12 +35,12 @@ Herald 交付一套托管前端（可通过 White-label 做品牌化），同时
 
 Herald 有两类浏览器凭证：
 
-- **`FirstParty`**——Herald 自家的托管前端。通过 Authorization Code + PKCE 签发。携带用户的完整 RBAC（在用户拥有相应角色的前提下包含管理能力）。
-- **`CustomUserUi`**——集成方自建的前端。通过 `POST /api/auth/{realmId}/login` 直接签发。**仅限用户自助权限范围。** 管理能力和未知能力默认拒绝，无论 URL 前缀如何、无论用户实际拥有什么角色——管理员通过 Custom User UI 登录，该 token 依然无法触达管理端点。
+- **`FirstParty`**：Herald 自家的托管前端，通过 Authorization Code + PKCE 签发。携带用户的完整 RBAC（用户拥有相应角色时包含管理能力）。
+- **`CustomUserUi`**：集成方自建的前端，通过 `POST /api/auth/{realmId}/login` 直接签发。**仅限用户自助权限范围。** 无论 URL 前缀或用户实际角色如何，管理能力和未知能力默认拒绝；管理员通过 Custom User UI 登录，该 token 也无法调用管理端点。
 
-`CustomUserUi` token 只能触达 `/api/user/*` 下的用户自助面：资料、改密、TOTP 绑定/解绑/校验、Passkey 注册/解绑/改名/校验、积分、下单、发票、订阅、注销账户。即便底层用户是管理员，也无法触达 `/api/admin/*`。
+`CustomUserUi` token 只能访问 `/api/user/*` 下的用户自助端点：资料、改密、TOTP 绑定/解绑/校验、Passkey 注册/解绑/改名/校验、积分、下单、发票、订阅、注销账户。即便底层用户是管理员，也无法访问 `/api/admin/*`。
 
-Realm 和用户由 token 在服务端推导出来。前端在已认证的 `/api/user/*` 调用上**绝不**传 `realmId` 或 `userId`——Bearer token 是唯一身份。数据按当前用户隔离；一个 token 无法读写或改动其他用户的数据。
+Realm 和用户由 token 在服务端推导出来。前端在已认证的 `/api/user/*` 调用上**绝不**传 `realmId` 或 `userId`，Bearer token 是唯一身份。数据按当前用户隔离；一个 token 无法读写或改动其他用户的数据。
 
 CORS **不是**认证边界。它只决定哪些浏览器 origin 可以带着 Bearer token 发起跨域请求；权限上限和按用户的数据隔离无论 origin 如何都在服务端强制执行。
 
@@ -48,10 +48,10 @@ CORS **不是**认证边界。它只决定哪些浏览器 origin 可以带着 Be
 
 在写代码之前，Realm 管理员必须为你的前端配置一个 Client App：
 
-1. **允许的 origin**——列出你的前端实际托管的精确 HTTPS origin（如 `https://app.example.com`）。不支持通配，精确匹配。不在清单内的 origin 发起的跨域请求，在 auth 端点和 user 端点上都会被拒绝。
-2. **预注册的跳转目标**——一个邮箱验证结果页 URL，一个密码重置结果页 URL。公开的邮箱验证和密码重置端点只会跳转到这两个目标；任意跳转 URL 都会被拒绝。
-3. **Turnstile（按 Client App 配置）**——Cloudflare Turnstile 配置在 Client App 上，不是全局配置。开启 `turnstile_enabled` 后，前端必须渲染组件、完成挑战，并在 `/login`、`/register`、邮箱验证、密码重置以及邮箱验证码 send 请求里带上生成的 `turnstileToken`。Turnstile 状态按 `clientId` 查询，所以每个 Client App 可以用自己的 site key，也可以各自关闭 Turnstile。
-4. **已启用**——该 Client App 必须处于启用状态。后续禁用会使它的浏览器 token 家族失效。
+1. **允许的 origin**：列出前端实际托管的精确 HTTPS origin（如 `https://app.example.com`）。不支持通配符，精确匹配。不在清单内的 origin 发起的跨域请求在 auth 和 user 端点上都会被拒绝。
+2. **预注册的跳转目标**：一个邮箱验证结果页 URL 和一个密码重置结果页 URL。公开的邮箱验证和密码重置端点只会跳转到这两个目标，任意跳转 URL 都会被拒绝。
+3. **Turnstile（按 Client App 配置）**：Cloudflare Turnstile 配置在 Client App 上，而非全局。开启 `turnstile_enabled` 后，前端必须渲染组件、完成挑战，并在 `/login`、`/register`、邮箱验证、密码重置以及邮箱验证码 send 请求中带上 `turnstileToken`。Turnstile 状态按 `clientId` 查询，因此每个 Client App 可以配置自己的 site key，或各自关闭。
+4. **已启用**：该 Client App 必须处于启用状态。后续禁用会使它的浏览器 token 家族失效。
 
 Realm 还必须启用注册和登录。按 IP 的限速对所有公开端点生效，与是否开启 Turnstile 无关。
 
@@ -129,7 +129,7 @@ if (body.requiresTotp) {
 }
 ```
 
-这个调用**不要**传 `oauthClientId` / `redirectUri` / `state`——这些会触发 OAuth（PKCE → `FirstParty`）分支，返回授权码而非 token set。Custom User UI 路径省略它们，`/login` 才会直接签发 `CustomUserUi` token。
+这个调用**不要**传 `oauthClientId`、`redirectUri` 或 `state`。这些参数会触发 OAuth（PKCE → `FirstParty`）分支，返回授权码而非 token set。省略它们，`/login` 才会直接签发 `CustomUserUi` token。
 
 第二步（TOTP）用同样的 token set 形状收尾。把第一步拿到的 `tempToken` 连同验证码放进 body：
 
@@ -238,9 +238,9 @@ await fetch("https://auth.herald.example/api/user/change-password", {
 });
 ```
 
-TOTP 用第 2 步发 `{targetOperation, factor: "totp", totpCode}`；Passkey 用 `factor: "passkey"` 加上 WebAuthn ceremony 拿到的 `passkeyAssertion` 对象。`targetOperation` 的取值是 `snake_case`——`change_password`、`delete_account` 等。
+TOTP 在第 2 步发 `{targetOperation, factor: "totp", totpCode}`；Passkey 用 `factor: "passkey"` 加上 WebAuthn ceremony 拿到的 `passkeyAssertion` 对象。`targetOperation` 取值为 `snake_case`（如 `change_password`、`delete_account`）。
 
-给 Passkey 改名**不需要**重认证——它只是元数据更新，直接通过 `/api/user/*` 带 Bearer token 调用即可。
+给 Passkey 改名**不需要**重认证，它只更新元数据，直接携带 Bearer token 调用 `/api/user/*` 即可。
 
 ## token 的存储与刷新
 
@@ -252,7 +252,7 @@ token 的存储和 XSS 防护由集成方负责。Herald 通过权限上限、�
 - **单次 401 → 刷新一次 → 重试一次。** `/api/user/*` 的任何 `401` 都只触发一次刷新；原调用用新 access token 重试一次。
 - **刷新失败 → 清除并重新登录。** 如果 `/refresh` 本身返回 `401`（token 复用、refresh token 家族绝对过期或 token 无效），整个家族已被吊销。清空两个存储并跳转登录页。不要循环。
 
-由于 refresh token 存在 `localStorage`，你的前端一旦出现 XSS，攻击者就能把它偷走。请把 XSS 防护当作硬性要求：CSP、对用户渲染的 HTML 做转义、审计依赖、避免用不可信输入拼 `innerHTML`。被盗 refresh token 的危害半径是被限制的——轮换 refresh token、复用检测（复用即吊销家族）以及仅限用户权限的上限，都缩小了被盗 token 能做的事——但预防仍然是集成方的职责。
+由于 refresh token 存在 `localStorage`，前端一旦出现 XSS，攻击者就能把它偷走。请做好 XSS 防护：启用 CSP、对用户内容做转义、审计依赖、避免用不可信输入拼 `innerHTML`。轮换 refresh token、复用检测（复用即吊销家族）和仅限用户权限的上限都能缩小泄露后的影响，但 XSS 防护由集成方负责。
 
 ## 高危操作需要重新认证
 
@@ -275,7 +275,7 @@ token 的存储和 XSS 防护由集成方负责。Herald 通过权限上限、�
 
 Realm 管理员按 Client App 配置允许的 origin 清单。origin 精确匹配（无通配），并对配置的 origin 设置 `allow_credentials` 为 `true`。不在清单内的 origin 发起的请求，会在 CORS 预检阶段被浏览器拒绝，`/api/auth/*` 和 `/api/user/*` 皆然。
 
-要启用一个新的部署 origin，管理员在 Herald 管理台把它加到 Client App 的允许清单里。设计上不支持通配——每一个 origin 都是一份显式的信任授予。
+要启用新的部署 origin，管理员需要在 Herald 管理台把它加入 Client App 的允许清单。不支持通配符，每个 origin 都必须显式授权。
 
 CORS 是浏览器层面的可达性检查，**不是**认证边界。权限上限（`CustomUserUi` 不能触达管理端点）和按用户的数据隔离，在每次调用上都在服务端强制执行，与 origin 无关。一个通过了 CORS 的请求，如果 token 缺少权限，依然会在鉴权环节失败。
 
@@ -295,9 +295,9 @@ CORS 是浏览器层面的可达性检查，**不是**认证边界。权限上�
 
 ## 相关文档
 
-- [Custom User UI PRD](https://github.com/timzaak/herald/blob/main/docs/prd/integration/custom-user-ui.md)——产品范围、业务规则、验收目标
-- [Custom User UI 用户故事](https://github.com/timzaak/herald/blob/main/docs/user-stories/integration/custom-user-ui.md)——验收场景
-- [Third-Party Integration](/docs/zh/integration/third-party-backend)——后端中转的 OAuth + BFF 路径
-- [White-label](/docs/zh/customization/branding)——品牌化 Herald 托管 auth 页面，零代码
-- [Configuration](/docs/zh/configuration)——realm 与 client-app 设置，包括允许的 origin 和跳转目标
-- [OpenAPI 参考](/docs/openapi)——`/api/auth/*` 与 `/api/user/*` 的端点和 schema 细节
+- [Custom User UI PRD](https://github.com/timzaak/herald/blob/main/docs/prd/integration/custom-user-ui.md)：产品范围、业务规则、验收目标
+- [Custom User UI 用户故事](https://github.com/timzaak/herald/blob/main/docs/user-stories/integration/custom-user-ui.md)：验收场景
+- [Third-Party Integration](/docs/zh/integration/third-party-backend)：后端中转的 OAuth + BFF 路径
+- [White-label](/docs/zh/customization/branding)：品牌化 Herald 托管 auth 页面（零代码）
+- [Configuration](/docs/zh/configuration)：realm 与 client-app 设置，包括允许的 origin 和跳转目标
+- [OpenAPI 参考](/docs/openapi)：`/api/auth/*` 与 `/api/user/*` 的端点和 schema 细节

@@ -22,6 +22,8 @@ pub struct Es256Authenticator {
     counter: u32,
     flags: u8,
     rp_id: String,
+    // With empty allowCredentials, passkey-auth requires userHandle (WebAuthn-3 §7.2 step 6).
+    user_handle: Option<String>,
 }
 
 impl Es256Authenticator {
@@ -36,6 +38,7 @@ impl Es256Authenticator {
             counter: 0,
             flags: FLAG_UP | FLAG_UV,
             rp_id: String::new(),
+            user_handle: None,
         }
     }
 
@@ -107,6 +110,7 @@ impl Es256Authenticator {
             .as_str()
             .unwrap_or("localhost")
             .to_string();
+        self.user_handle = options["user"]["id"].as_str().map(str::to_string);
         let challenge_b64 = options["challenge"].as_str().expect("challenge field");
         let (_cdj_raw, cdj_b64) = client_data("webauthn.create", challenge_b64, origin);
         let attestation = B64URL.encode(self.attestation_object());
@@ -131,6 +135,7 @@ impl Es256Authenticator {
             "id": B64URL.encode(&self.credential_id),
             "type": "public-key",
             "rawId": B64URL.encode(&self.credential_id),
+            "userHandle": self.user_handle,
             "authenticatorData": B64URL.encode(&auth_data),
             "clientDataJSON": cdj_b64,
             "signature": B64URL.encode(&sig),
