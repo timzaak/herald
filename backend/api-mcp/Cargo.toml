@@ -22,9 +22,8 @@ url = { workspace = true }
 # MCP official Rust SDK.
 rmcp = { workspace = true }
 # Must resolve to the same schemars copy rmcp 3.16 uses, or the JsonSchema
-# derives produce a trait from a different crate version. Declared here
-# (not in [workspace.dependencies]) so this crate alone pins the alignment.
-schemars = "1"
+# derives produce a trait from a different crate version.
+schemars = { workspace = true }
 
 [lints]
 workspace = true

@@ -482,7 +482,8 @@ impl UserRepository for PostgresUserRepository {
         let mut acc_model: account::ActiveModel = account_model.into();
         let mut hasher = sha2::Sha256::new();
         hasher.update(original_email.as_bytes());
-        let email_hash = format!("{:x}", hasher.finalize());
+        // digest 0.11 output no longer implements LowerHex; hex-encode explicitly.
+        let email_hash = hex::encode(hasher.finalize());
         let anonymized_email = format!("deleted+{}@anonymized.local", user_id);
         acc_model.status = Set(i16::from(UserStatus::Deleted));
         acc_model.email = Set(anonymized_email);

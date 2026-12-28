@@ -3,7 +3,6 @@ use axum::{
     extract::{Path, State},
     http::HeaderMap,
 };
-use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
     ClientIp, is_email_verification_required, is_registration_disposable_email_blocked,
     is_registration_email_domain_allowed, is_registration_enabled,
@@ -14,6 +13,7 @@ use herald_api_base::application::http::common::public_helper::realm_public_url_
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::security_constants::{REGISTER_EMAIL_RATE_LIMIT, REGISTER_IP_RATE_LIMIT};
 use herald_core::domain::user::ports::{UserRepository, UserService};
 use herald_core::domain::user::value_objects::RegisterRequest as DomainRegisterRequest;

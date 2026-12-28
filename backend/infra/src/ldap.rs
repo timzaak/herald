@@ -102,7 +102,15 @@ fn extra_ca_client_config(
         })?;
     }
 
-    let config = rustls::ClientConfig::builder()
+    // rustls 0.23.49 deprecated the process-default `builder()`; pin the ring
+    // provider explicitly (matches the workspace rustls feature set and
+    // DEC-support-ldap-004). ring's provider is deprecated upstream in favor
+    // of aws-lc-rs, but switching backends is out of scope here.
+    #[allow(deprecated, reason = "ring stays the pinned backend for now")]
+    let provider = rustls::crypto::ring::default_provider();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| LdapAuthError::Unavailable(format!("tls config unusable: {e}")))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(Some(Arc::new(config)))

@@ -158,7 +158,8 @@ async fn complete_totp_login(
 
 /// TOTP code at now+offset_secs; all variants share the 30s-step, 6-digit, SHA-256 profile — one generator keeps test codes locked to production parameters.
 fn totp_code_at(secret: &str, offset_secs: i64) -> String {
-    let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
+    let secret_bytes = base32::RFC4648
+        .decode(secret)
         .expect("Failed to decode secret");
     let time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

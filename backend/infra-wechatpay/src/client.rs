@@ -438,7 +438,10 @@ mod tests {
         let ciphertext = STANDARD.encode(
             cipher
                 .encrypt(
-                    aes_gcm::Nonce::from_slice(b"nonce1234567"),
+                    &(b"nonce1234567"
+                        .as_slice()
+                        .try_into()
+                        .expect("12-byte nonce")),
                     Payload {
                         msg: include_str!("../tests/test_platform_cert.pem").as_bytes(),
                         aad: b"cert",

@@ -8,7 +8,7 @@ use crate::models::{
 };
 use herald_domain::common::entities::app_errors::CoreError;
 use herald_domain::telemetry::external_http::timed_external_http_span;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::time::Duration;
 

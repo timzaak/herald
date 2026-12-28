@@ -152,7 +152,7 @@ mod tests {
         let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).unwrap();
         let ct = cipher
             .encrypt(
-                aes_gcm::Nonce::from_slice(nonce),
+                &(nonce.try_into().expect("test nonce is 12 bytes")),
                 Payload {
                     msg: plain.as_bytes(),
                     aad: aad.as_bytes(),

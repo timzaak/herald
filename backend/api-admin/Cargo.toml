@@ -10,7 +10,6 @@ herald-api-base = { path = "../api-base" }
 herald-core = { path = "../core" }
 herald-entity = { path = "../entity" }
 axum = { workspace = true }
-axum-valid = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 utoipa = { workspace = true }

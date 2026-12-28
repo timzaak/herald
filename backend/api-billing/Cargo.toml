@@ -31,7 +31,7 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 bytes = { workspace = true }
 aes-gcm = { workspace = true }
-rsa = "0.10"
+rsa = { workspace = true }
 
 [lints]
 workspace = true

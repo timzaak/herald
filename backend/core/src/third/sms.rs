@@ -11,7 +11,7 @@ use base64::Engine;
 use herald_domain::common::canonical_locale_tag;
 use herald_domain::common::locale::{is_traditional_chinese_tag, parse_accept_language_entries};
 use herald_domain::telemetry::external_http::timed_external_http_span;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sqlx::PgPool;

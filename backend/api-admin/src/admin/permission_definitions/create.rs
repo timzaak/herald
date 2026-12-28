@@ -1,6 +1,6 @@
 use axum::{Extension, Json, extract::State};
-use axum_valid::Valid;
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::authentication::Identity;
 
 use crate::admin::permission_definitions::types::{

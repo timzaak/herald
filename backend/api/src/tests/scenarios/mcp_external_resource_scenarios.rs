@@ -83,6 +83,7 @@ async fn spawn_mcp_server(ctx: &TestContext, realm_id: &str) -> String {
     format!("http://{addr}/mcp/{realm_id}")
 }
 
+#[allow(clippy::result_large_err)]
 async fn connect_mcp(
     url: &str,
     access_token: &str,

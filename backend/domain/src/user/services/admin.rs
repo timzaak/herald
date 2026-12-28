@@ -1511,20 +1511,20 @@ const PW_CATEGORIES: &[&[u8]] = &[
 
 /// Guarantees at least one character from each category: lowercase, uppercase, digit, special.
 fn generate_random_password() -> String {
-    use rand::Rng;
+    use rand::RngExt;
     use rand::seq::SliceRandom;
 
     let all_chars: Vec<u8> = PW_CATEGORIES
         .iter()
         .flat_map(|c| c.iter().copied())
         .collect();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
 
     // Guarantee one from each category
     let mut chars: Vec<char> = Vec::with_capacity(16);
     for &cat in PW_CATEGORIES {
         chars.push(
-            cat.get(rng.gen_range(0..cat.len()))
+            cat.get(rng.random_range(0..cat.len()))
                 .copied()
                 .expect("password categories are non-empty") as char,
         );
@@ -1534,7 +1534,7 @@ fn generate_random_password() -> String {
     for _ in 4..16 {
         chars.push(
             all_chars
-                .get(rng.gen_range(0..all_chars.len()))
+                .get(rng.random_range(0..all_chars.len()))
                 .copied()
                 .expect("password charset is non-empty") as char,
         );

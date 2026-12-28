@@ -600,9 +600,9 @@ where
 /// `"whsec_"` + base64url of 32 random bytes.
 pub fn generate_webhook_secret() -> String {
     use base64::Engine;
-    use rand::RngCore;
+    use rand::Rng;
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     format!(
         "whsec_{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
@@ -756,9 +756,9 @@ impl reqwest::dns::Resolve for SafeDnsResolver {
 /// Stripe-style timestamped signature:
 /// `v1={hex(HMAC-SHA256(key, "{unix_ts}.{body}"))}`.
 pub fn sign_delivery(secret: &str, unix_ts: i64, body: &[u8]) -> String {
-    use hmac::Mac;
+    use hmac::{KeyInit, Mac};
     type HmacSha256 = hmac::Hmac<sha2::Sha256>;
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.as_bytes())
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(secret.as_bytes())
         .expect("HMAC accepts any key length");
     mac.update(unix_ts.to_string().as_bytes());
     mac.update(b".");

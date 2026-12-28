@@ -1,12 +1,12 @@
 use crate::admin::admin_users::types::{ErrorResponse, UserCreateRequest, UserResponse};
 use axum::{Extension, Json, extract::State, http::HeaderMap};
-use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
     ClientIp, normalize_email, user_agent_from_headers,
 };
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::audit::AuditContext;
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::user::AdminUserService;

@@ -3,11 +3,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
 
-use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{ClientIp, rate_limit_hit};
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::security_constants::TURNSTILE_STATUS_IP_RATE_LIMIT;
 

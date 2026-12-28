@@ -855,12 +855,11 @@ pub fn generate_jwt_token(
         iat: now,
     };
 
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(jwt_secret.as_ref()),
-    )
-    .map_err(|e| AuthError::InternalServerError(format!("Failed to generate JWT: {}", e)))
+    let encoding_key = EncodingKey::from_secret(jwt_secret.as_ref())
+        .map_err(|e| AuthError::InternalServerError(format!("Invalid JWT secret: {}", e)))?;
+
+    encode(&Header::default(), &claims, &encoding_key)
+        .map_err(|e| AuthError::InternalServerError(format!("Failed to generate JWT: {}", e)))
 }
 
 pub fn jwt_secret(state: &AppState) -> Result<&str, AuthError> {

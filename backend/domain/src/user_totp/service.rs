@@ -3,11 +3,11 @@ use crate::user_totp::entities::{
     BackupCodeStats, TotpSetupResponse, TotpStatusResponse, UserTotpBackupCode, UserTotpConfig,
 };
 use aes_gcm::{
-    Aes256Gcm, Nonce,
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    Aes256Gcm,
+    aead::{Aead, Generate, KeyInit, Nonce},
 };
 use bcrypt::{DEFAULT_COST, hash, verify};
-use rand::Rng;
+use rand::RngExt;
 use std::env;
 use std::time::{SystemTime, UNIX_EPOCH};
 use totp_lite::{Sha256, totp_custom};
@@ -29,7 +29,7 @@ pub struct UserTotpService;
 impl UserTotpService {
     pub fn generate_secret() -> String {
         let secret: [u8; 20] = rand::random();
-        base32::encode(base32::Alphabet::Rfc4648 { padding: true }, &secret)
+        base32::RFC4648.encode(&secret)
     }
 
     pub fn generate_backup_codes() -> Vec<String> {
@@ -38,11 +38,11 @@ impl UserTotpService {
             .map(|_| {
                 (0..6)
                     .map(|_| {
-                        let idx = rand::thread_rng().gen_range(0..CHARSET.len());
+                        let idx = rand::rng().random_range(0..CHARSET.len());
                         CHARSET
                             .get(idx)
                             .copied()
-                            .expect("idx is gen_range(0..CHARSET.len())")
+                            .expect("idx is random_range(0..CHARSET.len())")
                             as char
                     })
                     .collect()
@@ -52,10 +52,9 @@ impl UserTotpService {
 
     pub fn verify_totp(secret: &str, code: &str) -> Result<bool, CoreError> {
         // Decode Base32 secret
-        let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
-            .ok_or(CoreError::InternalServerError(
-                "Invalid TOTP secret format".to_string(),
-            ))?;
+        let secret_bytes = base32::RFC4648.decode(secret).map_err(|_| {
+            CoreError::InternalServerError("Invalid TOTP secret format".to_string())
+        })?;
 
         // Get current time
         let current_time = SystemTime::now()
@@ -89,10 +88,9 @@ impl UserTotpService {
         last_code_data: Option<&str>,
     ) -> Result<TotpVerificationResult, CoreError> {
         // Decode Base32 secret
-        let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
-            .ok_or(CoreError::InternalServerError(
-                "Invalid TOTP secret format".to_string(),
-            ))?;
+        let secret_bytes = base32::RFC4648.decode(secret).map_err(|_| {
+            CoreError::InternalServerError("Invalid TOTP secret format".to_string())
+        })?;
 
         // Get current time
         let current_time = SystemTime::now()
@@ -180,7 +178,9 @@ impl UserTotpService {
             CoreError::InternalServerError("Failed to create AES cipher".to_string())
         })?;
 
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        // aead 0.6: generate_nonce was replaced by the `Generate` trait, which
+        // draws from the ambient OS RNG directly.
+        let nonce = Nonce::<Aes256Gcm>::generate();
         let ciphertext = cipher
             .encrypt(&nonce, secret.as_bytes())
             .map_err(|_| CoreError::InternalServerError("Failed to encrypt secret".to_string()))?;
@@ -228,7 +228,9 @@ impl UserTotpService {
             CoreError::InternalServerError("Invalid ciphertext encoding".to_string())
         })?;
 
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce: &Nonce<Aes256Gcm> = (&*nonce_bytes)
+            .try_into()
+            .map_err(|_| CoreError::InternalServerError("Invalid nonce length".to_string()))?;
         let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| {
             CoreError::InternalServerError("Failed to create AES cipher".to_string())
         })?;
@@ -435,8 +437,7 @@ mod tests {
         let secret = UserTotpService::generate_secret();
 
         // Calculate current TOTP code
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
         let current_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -462,8 +463,7 @@ mod tests {
         let secret = UserTotpService::generate_secret();
 
         // Calculate current TOTP code
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
         let current_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -481,8 +481,7 @@ mod tests {
     #[test]
     fn test_unit_verify_totp_with_replay_protection_valid_next_step() {
         let secret = UserTotpService::generate_secret();
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
 
         // Calculate next step code (30 seconds ahead)
         let current_time = std::time::SystemTime::now()
@@ -502,8 +501,7 @@ mod tests {
     #[test]
     fn test_unit_verify_totp_with_replay_protection_expired_previous() {
         let secret = UserTotpService::generate_secret();
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
 
         // Calculate previous step code (30 seconds ago)
         let current_time = std::time::SystemTime::now()
@@ -524,8 +522,7 @@ mod tests {
     #[test]
     fn test_unit_verify_totp_with_replay_protection_replay_attack() {
         let secret = UserTotpService::generate_secret();
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
 
         // Calculate current TOTP code
         let current_time = std::time::SystemTime::now()
@@ -557,8 +554,7 @@ mod tests {
     #[test]
     fn test_unit_verify_totp_with_replay_protection_replay_old_code() {
         let secret = UserTotpService::generate_secret();
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
 
         // Calculate previous step code (30 seconds ago - one time step before current)
         let current_time = std::time::SystemTime::now()
@@ -663,8 +659,7 @@ mod tests {
         };
 
         // Calculate current TOTP code
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
         let current_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -706,8 +701,7 @@ mod tests {
         };
 
         // Calculate current TOTP code
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: true }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648.decode(&secret).unwrap();
         let current_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

@@ -76,8 +76,8 @@ pub fn extract_spki_public_key_pem(cert_pem: &str) -> Result<String, WechatPayEr
         WechatPayError::ConfigInvalid(format!("invalid platform certificate PEM: {e}"))
     })?;
     let spki_der = cert
-        .tbs_certificate
-        .subject_public_key_info
+        .tbs_certificate()
+        .subject_public_key_info()
         .to_der()
         .map_err(|e| {
             WechatPayError::ConfigInvalid(format!("invalid platform certificate SPKI: {e}"))
@@ -130,7 +130,11 @@ pub fn decrypt_aes_gcm(
 
     let cipher = aes_gcm::Aes256Gcm::new_from_slice(api_v3_key.as_bytes())
         .map_err(|_| WechatPayError::DecryptFailed)?;
-    let nonce = aes_gcm::Nonce::from_slice(nonce_bytes);
+    // aes-gcm 0.11's own `Nonce<NonceSize>` takes the length; `aead::Nonce<A>`
+    // takes the algorithm — the latter matches the Aead method signatures.
+    let nonce: &aes_gcm::aead::Nonce<aes_gcm::Aes256Gcm> = nonce_bytes
+        .try_into()
+        .map_err(|_| WechatPayError::DecryptFailed)?;
 
     let plaintext = cipher
         .decrypt(
@@ -280,7 +284,10 @@ mod tests {
         let cipher = aes_gcm::Aes256Gcm::new_from_slice(key).unwrap();
         let ct = cipher
             .encrypt(
-                aes_gcm::Nonce::from_slice(nonce_bytes),
+                &(nonce_bytes
+                    .as_slice()
+                    .try_into()
+                    .expect("test nonce is 12 bytes")),
                 Payload {
                     msg: b"{\"out_trade_no\":\"CAS_ab_x\"}",
                     aad: b"transaction",

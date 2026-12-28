@@ -4,7 +4,7 @@
 
 use aes_gcm::{
     Aes256Gcm,
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, Generate, KeyInit, Nonce},
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -65,7 +65,9 @@ fn derive_kek(jwt_secret: &str) -> [u8; 32] {
 fn encrypt_pem(kek: &[u8; 32], pem: &str) -> Result<Vec<u8>, OidcSigningKeyError> {
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| OidcSigningKeyError::Crypto(format!("KEK invalid: {e}")))?;
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    // aead 0.6: generate_nonce was replaced by the `Generate` trait, which
+    // draws from the ambient OS RNG directly.
+    let nonce = Nonce::<Aes256Gcm>::generate();
     let ciphertext = cipher
         .encrypt(&nonce, pem.as_bytes())
         .map_err(|e| OidcSigningKeyError::Crypto(format!("encryption failed: {e}")))?;
@@ -80,10 +82,14 @@ fn decrypt_pem(kek: &[u8; 32], stored: &[u8]) -> Result<String, OidcSigningKeyEr
             "stored key material too short".to_string(),
         ));
     }
-    let (nonce, ciphertext) = stored.split_at(12);
+    let (nonce_bytes, ciphertext) = stored.split_at(12);
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| OidcSigningKeyError::Crypto(format!("KEK invalid: {e}")))?;
-    let plaintext = cipher.decrypt(nonce.into(), ciphertext).map_err(|_| {
+    // hybrid-array 0.4 dropped `From<&[u8]>` for the nonce reference; go through TryFrom.
+    let nonce: &Nonce<Aes256Gcm> = nonce_bytes
+        .try_into()
+        .map_err(|_| OidcSigningKeyError::Crypto("stored nonce has invalid length".to_string()))?;
+    let plaintext = cipher.decrypt(nonce, ciphertext).map_err(|_| {
         // Common cause: [jwt] secret rotated after this row was written; one key rotation recovers.
         OidcSigningKeyError::Crypto(
             "signing-key decryption failed (was [jwt] secret rotated?)".to_string(),

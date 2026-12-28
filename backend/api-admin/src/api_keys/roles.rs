@@ -1,9 +1,9 @@
 use axum::Json;
 use axum::extract::{Extension, Path, State};
-use axum_valid::Valid;
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::user::admin_errors::UserAdminError;
 use herald_core::domain::user::admin_ports::RoleAssignmentService;

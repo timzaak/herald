@@ -1,5 +1,5 @@
 use herald_core::domain::common::entities::app_errors::CoreError;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 /// Verify Creem webhook signature

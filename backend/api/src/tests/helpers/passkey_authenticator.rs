@@ -4,9 +4,10 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use ciborium::Value as CborValue;
-use p256::ecdsa::signature::RandomizedSigner;
+use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
-use rand::rngs::OsRng;
+use p256::elliptic_curve::Generate;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 
 const FLAG_UP: u8 = 1 << 0; // userPresent
@@ -25,9 +26,10 @@ pub struct Es256Authenticator {
 
 impl Es256Authenticator {
     pub fn new() -> Self {
-        let signing_key = SigningKey::random(&mut OsRng);
+        let mut rng = rand::rng();
+        let signing_key = SigningKey::generate_from_rng(&mut rng);
         let mut credential_id = vec![0u8; 32];
-        rand::RngCore::fill_bytes(&mut OsRng, &mut credential_id);
+        rng.fill_bytes(&mut credential_id);
         Self {
             signing_key,
             credential_id,
@@ -39,7 +41,7 @@ impl Es256Authenticator {
 
     fn cose_public_key(&self) -> Vec<u8> {
         // Encoded point: 0x04 (uncompressed) || X(32) || Y(32).
-        let point = self.signing_key.verifying_key().to_encoded_point(false);
+        let point = self.signing_key.verifying_key().to_sec1_point(false);
         let bytes = point.as_bytes();
         let x = bytes[1..33].to_vec();
         let y = bytes[33..65].to_vec();
@@ -96,7 +98,7 @@ impl Es256Authenticator {
         let mut msg = Vec::with_capacity(auth_data.len() + 32);
         msg.extend_from_slice(auth_data);
         msg.extend_from_slice(&cdj_hash);
-        let sig: Signature = self.signing_key.sign_with_rng(&mut OsRng, &msg);
+        let sig: Signature = self.signing_key.sign(&msg);
         sig.to_der().to_bytes().to_vec()
     }
 

@@ -456,13 +456,13 @@ fn decode_challenge_payload<T: for<'de> Deserialize<'de>>(
 fn credential_to_passkey_credential(
     credential: &UserPasskeyCredential,
 ) -> Result<PasskeyCredential, PasskeyError> {
-    Ok(PasskeyCredential {
-        id: passkey_auth::CredentialId(credential.credential_id.clone()),
-        public_key_cose: passkey_auth::CosePublicKey(credential.credential_public_key.clone()),
-        counter: credential.counter as u32,
-        transports: credential.transports.clone(),
-        aaguid: [0u8; 16],
-    })
+    let mut passkey_cred = PasskeyCredential::new(
+        passkey_auth::CredentialId(credential.credential_id.clone()),
+        passkey_auth::CosePublicKey(credential.credential_public_key.clone()),
+        credential.counter as u32,
+    );
+    passkey_cred.transports = credential.transports.clone();
+    Ok(passkey_cred)
 }
 
 fn credentials_to_passkey_credentials(

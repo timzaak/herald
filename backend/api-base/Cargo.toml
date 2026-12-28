@@ -12,6 +12,7 @@ sqlx = { workspace = true }
 axum = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+validator = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
@@ -31,6 +32,9 @@ hex = { workspace = true }
 ureq = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true }
 
 [lints]
 workspace = true

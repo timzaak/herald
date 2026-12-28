@@ -109,7 +109,7 @@ pub fn encrypt_resource(
     let cipher = Aes256Gcm::new_from_slice(api_v3_key.as_bytes()).expect("v3 key is 32 bytes");
     let ct = cipher
         .encrypt(
-            aes_gcm::Nonce::from_slice(nonce.as_bytes()),
+            &(nonce.as_bytes().try_into().expect("test nonce is 12 bytes")),
             Payload {
                 msg: plaintext.as_bytes(),
                 aad: associated_data.as_bytes(),

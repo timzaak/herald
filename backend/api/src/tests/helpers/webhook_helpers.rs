@@ -5,7 +5,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use hex;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;
 use sha2::Sha256;
 use tower::ServiceExt;

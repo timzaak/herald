@@ -26,7 +26,8 @@ use totp_lite::Sha256;
 
 /// 30s period, 6 digits, SHA-256 — matches the production verification parameters.
 pub fn generate_totp_code(secret: &str) -> String {
-    let secret_bytes = base32::decode(base32::Alphabet::Rfc4648 { padding: true }, secret)
+    let secret_bytes = base32::RFC4648
+        .decode(secret)
         .expect("test TOTP secret must decode");
     let current_time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

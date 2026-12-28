@@ -196,7 +196,7 @@ async fn fulfill_attempt(ctx: &TestContext, attempt_id: Uuid, provider_tx_id: &s
 
 /// Recompute the delivery signature exactly as a consumer would.
 fn verify_signature(req: &wiremock::Request) -> bool {
-    use hmac::Mac;
+    use hmac::{KeyInit, Mac};
     type HmacSha256 = hmac::Hmac<sha2::Sha256>;
     let Some(ts) = req
         .headers
@@ -212,7 +212,7 @@ fn verify_signature(req: &wiremock::Request) -> bool {
     else {
         return false;
     };
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(KNOWN_SECRET.as_bytes()).unwrap();
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(KNOWN_SECRET.as_bytes()).unwrap();
     mac.update(ts.as_bytes());
     mac.update(b".");
     mac.update(&req.body);

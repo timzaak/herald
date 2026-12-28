@@ -4,7 +4,7 @@ use axum::{
     http::HeaderMap,
     response::IntoResponse,
 };
-use axum_valid::Valid;
+use herald_api_base::application::http::valid::Valid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;

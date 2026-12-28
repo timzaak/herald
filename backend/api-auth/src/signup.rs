@@ -3,7 +3,6 @@ use axum::{
     extract::{Path, State},
     http::HeaderMap,
 };
-use axum_valid::Valid;
 use herald_api_base::application::http::auth::util::{
     ClientIp, hash_otp_code, is_email_configured, is_email_verification_required,
     is_platform_signup_enabled, is_welcome_email_enabled, normalize_email, rate_limit_hit,
@@ -13,6 +12,7 @@ use herald_api_base::application::http::common::public_helper::realm_public_url;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::audit::{
     ActorType, AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType,
     NewAuditEvent,

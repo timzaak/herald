@@ -3,7 +3,7 @@ use axum::{
     extract::{Extension, Path, State},
     http::HeaderMap,
 };
-use axum_valid::Valid;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::authentication::Identity;
 use uuid::Uuid;
 

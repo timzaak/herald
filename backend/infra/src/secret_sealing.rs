@@ -7,7 +7,7 @@
 
 use aes_gcm::{
     Aes256Gcm,
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, Generate, KeyInit, Nonce},
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -68,7 +68,9 @@ fn global_kek() -> Result<[u8; 32], SecretSealingError> {
 fn encrypt_value(kek: &[u8; 32], plaintext: &str) -> Result<String, SecretSealingError> {
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| SecretSealingError::Crypto(format!("KEK invalid: {e}")))?;
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    // aead 0.6: generate_nonce was replaced by the `Generate` trait, which
+    // draws from the ambient OS RNG directly.
+    let nonce = Nonce::<Aes256Gcm>::generate();
     let ciphertext = cipher
         .encrypt(&nonce, plaintext.as_bytes())
         .map_err(|e| SecretSealingError::Crypto(format!("encryption failed: {e}")))?;
@@ -92,10 +94,14 @@ fn decrypt_value(kek: &[u8; 32], stored: &str) -> Result<String, SecretSealingEr
             "stored secret material too short".to_string(),
         ));
     }
-    let (nonce, ciphertext) = bytes.split_at(12);
+    let (nonce_bytes, ciphertext) = bytes.split_at(12);
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| SecretSealingError::Crypto(format!("KEK invalid: {e}")))?;
-    let plaintext = cipher.decrypt(nonce.into(), ciphertext).map_err(|_| {
+    // hybrid-array 0.4 dropped `From<&[u8]>` for the nonce reference; go through TryFrom.
+    let nonce: &Nonce<Aes256Gcm> = nonce_bytes
+        .try_into()
+        .map_err(|_| SecretSealingError::Crypto("stored nonce has invalid length".to_string()))?;
+    let plaintext = cipher.decrypt(nonce, ciphertext).map_err(|_| {
         SecretSealingError::Crypto(
             "secret decryption failed (was [jwt] secret rotated?)".to_string(),
         )

@@ -2,11 +2,11 @@ use axum::{
     Json,
     extract::{Extension, State},
 };
-use axum_valid::Valid;
 use chrono::Utc;
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::client_api_keys::services::ClientApiKeyService;
 use herald_core::domain::user::RoleAssignmentService;

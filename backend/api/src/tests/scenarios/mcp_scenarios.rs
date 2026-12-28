@@ -48,6 +48,7 @@ async fn spawn_mcp_server(ctx: &TestContext) -> String {
 }
 
 /// Connects an rmcp client authenticated with an MCP OAuth access token; auth_header takes the bare token (transport renders Authorization: Bearer on every request).
+#[allow(clippy::result_large_err)]
 async fn connect_mcp(url: &str, access_token: &str) -> Result<McpClient, ClientInitializeError> {
     let transport = StreamableHttpClientTransport::with_client(
         rmcp_test_reqwest::Client::new(),

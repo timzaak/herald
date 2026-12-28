@@ -7,10 +7,10 @@ use axum::{
     extract::{Path, State},
     http::HeaderMap,
 };
-use axum_valid::Valid;
 use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::user::UserPermissionService;

@@ -31,6 +31,7 @@ async fn spawn_mcp_server(ctx: &TestContext) -> String {
     format!("http://{addr}/mcp")
 }
 
+#[allow(clippy::result_large_err)]
 async fn connect_mcp(url: &str, access_token: &str) -> Result<McpClient, ClientInitializeError> {
     let transport = StreamableHttpClientTransport::with_client(
         rmcp_test_reqwest::Client::new(),

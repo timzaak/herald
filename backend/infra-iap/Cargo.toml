@@ -24,10 +24,10 @@ urlencoding = { workspace = true }
 tokio = { workspace = true }
 wiremock = { workspace = true }
 rand = { workspace = true }
-rsa = "0.10"
+rsa = { workspace = true }
 # rsa 0.10 keygen wants rand-core 0.10 TryCryptoRng; getrandom::SysRng is the
 # canonical zero-setup provider (already in the tree via rsa).
-getrandom = "0.4"
+getrandom = { workspace = true }
 url = { workspace = true }
 
 [lints]

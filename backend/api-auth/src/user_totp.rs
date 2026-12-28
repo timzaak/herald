@@ -4,7 +4,7 @@
 #![allow(clippy::indexing_slicing)]
 
 use axum::extract::{Extension, Json, State};
-use axum_valid::Valid;
+use herald_api_base::application::http::valid::Valid;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;

@@ -2,7 +2,7 @@ use axum::{
     Json,
     extract::{Extension, State},
 };
-use axum_valid::Valid;
+use herald_api_base::application::http::valid::Valid;
 use herald_core::domain::authentication::Identity;
 
 use crate::client_apps::types::{ClientAppCreateRequest, ClientAppItem};
