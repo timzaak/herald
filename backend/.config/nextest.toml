@@ -1,10 +1,14 @@
 [profile.default]
-# A test is "slow" after one 5-minute period and is then terminated.
-slow-timeout = { period = "300s", terminate-after = 1 }
-# Global timeout covering the full ~1648-test suite (integration scenarios with
-# real PostgreSQL/Redis make it heavy). 879 tests took ~64m on CI, so 150m leaves
-# headroom for cold runners; tune down once the suite is sped up.
-global-timeout = "150m"
+# A test is terminated after two 5-minute periods (10m total). The heaviest
+# scenario needs ~225s on a typical CI runner; a contended runner (run
+# 52155877503) ran ~3x slower and 300s killed a still-progressing test, so the
+# second period absorbs runner variance while still catching real hangs.
+slow-timeout = { period = "300s", terminate-after = 2 }
+# Global timeout covering the full ~2330-test suite (integration scenarios
+# with real PostgreSQL/Redis make it heavy). 2312 tests took ~107m on CI
+# (run 51874401279), so 300m leaves ~2.8x headroom for contended runners and
+# still fits GitHub's 6h job limit with setup/compile overhead.
+global-timeout = "300m"
 # Default parallel test threads
 test-threads = 8
 # 立即显示失败输出
