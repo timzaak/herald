@@ -1,7 +1,9 @@
 import type { WechatJsapiParams } from '@/lib/api-generated'
 
 export type WechatSceneDecision =
-  { scene: 'native' } | { scene: 'jsapi'; openid: string } | { scene: 'jsapi_unavailable' }
+  | { scene: 'native' }
+  | { scene: 'jsapi'; openid: string }
+  | { scene: 'jsapi_unavailable' }
 
 // WeChat's in-app browser (identifiable only via the MicroMessenger UA token)
 // is the sole environment where JSAPI payment can be invoked; every other

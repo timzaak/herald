@@ -2788,7 +2788,7 @@
     "add_row": "Add a value",
     "remove_row": "Remove value",
     "clear_value": "Clear value",
-    "self_section_title": "Custom attributes",
+    "self_section_title": "Additional information",
     "self_saved": "Attributes saved.",
     "self_save_failed": "Saving your attributes failed.",
     "validation_empty_value": "Value must not be empty.",

@@ -7,11 +7,11 @@ React（Vite）+ TanStack Router（文件式路由）+ TanStack Query + paraglid
 `src/routes/` 下有四组顶层入口，realm 的解析规则集中在 `src/lib/realm-routing.ts`：
 
 1. **`$realmId/**`— 真实路由树。** 带租户前缀的 URL（如`/acme/manage/users`）全部在此实现：
-   管理页的 `beforeLoad` 门控（`initializeAuth`+`requireFeature`）、`validateSearch`
+管理页的 `beforeLoad` 门控（`initializeAuth`+`requireFeature`）、`validateSearch`
    和页面组件（或页面包装组件）都从这里定义并导出。
 2. **`manage/**`、`user/**`、`subscription/**`— 自定义域名镜像树。** URL 不携带 realm
-   （如`/manage/users`），realm 由后端根据请求 Host 查询已绑定的域名映射。这些文件是
-   薄别名：直接复用 `$realmId/\*\*` 树导出的组件。主域名的无前缀受保护地址会提示缺少
+（如`/manage/users`），realm 由后端根据请求 Host 查询已绑定的域名映射。这些文件是
+薄别名：直接复用 `$realmId/\*\*` 树导出的组件。主域名的无前缀受保护地址会提示缺少
    租户信息，不根据登录 store 猜测 realm。
 3. **`auth/**`、`legal/**`、`device\*` — 自定义域名公共页面。** 主域名使用
    `/{realmId}/auth/...` 等路径；旧主域名 `/auth/...` 等公共入口规范化到 admin 前缀。

@@ -11,8 +11,6 @@ export interface UserAttributesSectionProps {
   onChange: (name: string, values: string[]) => void
   errors: Record<string, string>
   disabled?: boolean
-  // 'user-attribute-' on the edit dialog, 'my-attribute-' on the profile form.
-  testidPrefix?: string
 }
 
 export function UserAttributesSection({
@@ -21,7 +19,6 @@ export function UserAttributesSection({
   onChange,
   errors,
   disabled = false,
-  testidPrefix = 'user-attribute-',
 }: UserAttributesSectionProps) {
   return (
     <div className="space-y-4 border-t border-border pt-4" data-testid="user-attributes-section">
@@ -39,7 +36,7 @@ export function UserAttributesSection({
         onChange={onChange}
         errors={errors}
         disabled={disabled}
-        testidPrefix={testidPrefix}
+        testidPrefix="user-attribute-"
       />
     </div>
   )

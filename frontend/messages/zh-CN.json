@@ -2788,7 +2788,7 @@
     "add_row": "添加一个值",
     "remove_row": "移除该值",
     "clear_value": "清除该值",
-    "self_section_title": "自定义属性",
+    "self_section_title": "更多信息",
     "self_saved": "属性已保存。",
     "self_save_failed": "保存属性失败。",
     "validation_empty_value": "值不能为空。",

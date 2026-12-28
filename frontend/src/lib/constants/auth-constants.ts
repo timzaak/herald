@@ -166,7 +166,8 @@ export const USER_ACCOUNT_CENTER_CLIENT_ID = 'user-account-center'
 export const ADMIN_API_CLIENT_ID = 'admin-api-client'
 
 export type FirstPartyClientId =
-  typeof ADMIN_WEB_CONSOLE_CLIENT_ID | typeof USER_ACCOUNT_CENTER_CLIENT_ID
+  | typeof ADMIN_WEB_CONSOLE_CLIENT_ID
+  | typeof USER_ACCOUNT_CENTER_CLIENT_ID
 
 export function firstPartyClientForPath(path: string | undefined): FirstPartyClientId {
   return path?.match(/(?:^|\/)manage(?:\/|$)/)

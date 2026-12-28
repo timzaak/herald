@@ -9,180 +9,170 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as RealmIdRouteRouteImport } from './routes/$realmId/route'
-import { Route as AuthRouteRouteImport } from './routes/auth/route'
-import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as DeviceRouteImport } from './routes/device'
-import { Route as LegalRouteRouteImport } from './routes/legal/route'
-import { Route as ManageRouteRouteImport } from './routes/manage/route'
+import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as UserRouteRouteImport } from './routes/user/route'
-import { Route as RealmIdAuthRouteRouteImport } from './routes/$realmId/auth/route'
-import { Route as RealmIdDeviceRouteImport } from './routes/$realmId/device'
-import { Route as RealmIdLegalRouteRouteImport } from './routes/$realmId/legal/route'
-import { Route as RealmIdManageRouteRouteImport } from './routes/$realmId/manage/route'
-import { Route as RealmIdUserRouteRouteImport } from './routes/$realmId/user/route'
-import { Route as AuthConsentRouteImport } from './routes/auth/consent'
-import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
-import { Route as AuthLoginRouteImport } from './routes/auth/login'
-import { Route as AuthRegisterRouteImport } from './routes/auth/register'
-import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
-import { Route as AuthSignupRouteImport } from './routes/auth/signup'
-import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
-import { Route as DeviceIndexRouteImport } from './routes/device.index'
-import { Route as DeviceUserCodeRouteImport } from './routes/device.$userCode'
-import { Route as LegalAgreementTypeRouteImport } from './routes/legal/$agreementType'
-import { Route as ManageIndexRouteImport } from './routes/manage/index'
-import { Route as ManageApiKeysRouteImport } from './routes/manage/api-keys'
-import { Route as ManageBillingRouteImport } from './routes/manage/billing'
-import { Route as ManageClientAppsRouteImport } from './routes/manage/client-apps'
-import { Route as ManagePermissionsRouteImport } from './routes/manage/permissions'
-import { Route as ManagePointsRouteImport } from './routes/manage/points'
-import { Route as ManageRealmsRouteImport } from './routes/manage/realms'
-import { Route as ManageRolesRouteImport } from './routes/manage/roles'
-import { Route as ManageSettingsRouteImport } from './routes/manage/settings'
-import { Route as ManageSubscriptionRouteImport } from './routes/manage/subscription'
-import { Route as ManageSubscriptionHistoryRouteImport } from './routes/manage/subscription-history'
+import { Route as ManageRouteRouteImport } from './routes/manage/route'
+import { Route as LegalRouteRouteImport } from './routes/legal/route'
+import { Route as AuthRouteRouteImport } from './routes/auth/route'
+import { Route as RealmIdRouteRouteImport } from './routes/$realmId/route'
+import { Route as IndexRouteImport } from './routes/index'
 import { Route as UserIndexRouteImport } from './routes/user/index'
-import { Route as UserBindEmailRouteImport } from './routes/user/bind-email'
-import { Route as UserInvoicesRouteImport } from './routes/user/invoices'
-import { Route as UserMySubscriptionsRouteImport } from './routes/user/my-subscriptions'
-import { Route as UserPointsRouteImport } from './routes/user/points'
-import { Route as UserProfileRouteImport } from './routes/user/profile'
-import { Route as UserPurchasePointsRouteImport } from './routes/user/purchase-points'
-import { Route as UserSecurityRouteImport } from './routes/user/security'
+import { Route as ManageIndexRouteImport } from './routes/manage/index'
+import { Route as DeviceIndexRouteImport } from './routes/device.index'
 import { Route as UserSubscriptionHistoryRouteImport } from './routes/user/subscription-history'
-import { Route as RealmIdAuthConsentRouteImport } from './routes/$realmId/auth/consent'
-import { Route as RealmIdAuthForgotPasswordRouteImport } from './routes/$realmId/auth/forgot-password'
-import { Route as RealmIdAuthLoginRouteImport } from './routes/$realmId/auth/login'
-import { Route as RealmIdAuthRegisterRouteImport } from './routes/$realmId/auth/register'
-import { Route as RealmIdAuthResetPasswordRouteImport } from './routes/$realmId/auth/reset-password'
-import { Route as RealmIdAuthSignupRouteImport } from './routes/$realmId/auth/signup'
-import { Route as RealmIdAuthVerifyEmailRouteImport } from './routes/$realmId/auth/verify-email'
-import { Route as RealmIdDeviceIndexRouteImport } from './routes/$realmId/device.index'
-import { Route as RealmIdDeviceUserCodeRouteImport } from './routes/$realmId/device.$userCode'
-import { Route as RealmIdLegalAgreementTypeRouteImport } from './routes/$realmId/legal/$agreementType'
-import { Route as RealmIdManageIndexRouteImport } from './routes/$realmId/manage/index'
-import { Route as RealmIdManageApiKeysRouteImport } from './routes/$realmId/manage/api-keys'
-import { Route as RealmIdManageBillingRouteImport } from './routes/$realmId/manage/billing'
-import { Route as RealmIdManageClientAppsRouteImport } from './routes/$realmId/manage/client-apps'
-import { Route as RealmIdManagePermissionsRouteImport } from './routes/$realmId/manage/permissions'
-import { Route as RealmIdManagePointsRouteImport } from './routes/$realmId/manage/points'
-import { Route as RealmIdManageRealmsRouteImport } from './routes/$realmId/manage/realms'
-import { Route as RealmIdManageRolesRouteImport } from './routes/$realmId/manage/roles'
-import { Route as RealmIdManageSettingsRouteImport } from './routes/$realmId/manage/settings'
-import { Route as RealmIdManageSubscriptionRouteImport } from './routes/$realmId/manage/subscription'
-import { Route as RealmIdManageSubscriptionHistoryRouteImport } from './routes/$realmId/manage/subscription-history'
-import { Route as RealmIdUserIndexRouteImport } from './routes/$realmId/user/index'
-import { Route as RealmIdUserBindEmailRouteImport } from './routes/$realmId/user/bind-email'
-import { Route as RealmIdUserInvoicesRouteImport } from './routes/$realmId/user/invoices'
-import { Route as RealmIdUserMySubscriptionsRouteImport } from './routes/$realmId/user/my-subscriptions'
-import { Route as RealmIdUserPointsRouteImport } from './routes/$realmId/user/points'
-import { Route as RealmIdUserProfileRouteImport } from './routes/$realmId/user/profile'
-import { Route as RealmIdUserPurchasePointsRouteImport } from './routes/$realmId/user/purchase-points'
-import { Route as RealmIdUserSecurityRouteImport } from './routes/$realmId/user/security'
-import { Route as RealmIdUserSubscriptionHistoryRouteImport } from './routes/$realmId/user/subscription-history'
-import { Route as ManageApiKeysIndexRouteImport } from './routes/manage/api-keys/index'
-import { Route as ManageApiKeysNewRouteImport } from './routes/manage/api-keys/new'
-import { Route as ManageApiKeysRevealRouteImport } from './routes/manage/api-keys/reveal'
-import { Route as ManageAuditIndexRouteImport } from './routes/manage/audit/index'
-import { Route as ManageBillingCreditBucketsRouteImport } from './routes/manage/billing/credit-buckets'
-import { Route as ManageBillingEntitlementMappingsRouteImport } from './routes/manage/billing/entitlement-mappings'
-import { Route as ManageBillingInvoicesRouteImport } from './routes/manage/billing/invoices'
-import { Route as ManageBillingOrdersRouteImport } from './routes/manage/billing/orders'
-import { Route as ManageBillingPaymentProvidersRouteImport } from './routes/manage/billing/payment-providers'
-import { Route as ManageBillingStatisticsRouteImport } from './routes/manage/billing/statistics'
-import { Route as ManageBillingSubscriptionsRouteImport } from './routes/manage/billing/subscriptions'
-import { Route as ManageClientAppsIndexRouteImport } from './routes/manage/client-apps/index'
-import { Route as ManageClientAppsNewRouteImport } from './routes/manage/client-apps/new'
-import { Route as ManagePointsDefaultConfigRouteImport } from './routes/manage/points/default-config'
-import { Route as ManagePointsRegistrationRulesRouteImport } from './routes/manage/points/registration-rules'
-import { Route as ManagePointsWalletsRouteImport } from './routes/manage/points/wallets'
-import { Route as ManageUsersIndexRouteImport } from './routes/manage/users.index'
-import { Route as ManageUsersUserIdRouteImport } from './routes/manage/users.$userId'
-import { Route as ManageWebhooksIndexRouteImport } from './routes/manage/webhooks.index'
-import { Route as ManageWebhooksNewRouteImport } from './routes/manage/webhooks.new'
-import { Route as ManageWebhooksRevealRouteImport } from './routes/manage/webhooks.reveal'
-import { Route as UserChangeEmailConfirmRouteImport } from './routes/user/change-email/confirm'
-import { Route as UserInvoicesIndexRouteImport } from './routes/user/invoices/index'
-import { Route as UserInvoicesNewRouteImport } from './routes/user/invoices/new'
-import { Route as UserMySubscriptionsIndexRouteImport } from './routes/user/my-subscriptions/index'
+import { Route as UserSecurityRouteImport } from './routes/user/security'
+import { Route as UserPurchasePointsRouteImport } from './routes/user/purchase-points'
+import { Route as UserProfileRouteImport } from './routes/user/profile'
+import { Route as UserPointsRouteImport } from './routes/user/points'
+import { Route as UserMySubscriptionsRouteImport } from './routes/user/my-subscriptions'
+import { Route as UserInvoicesRouteImport } from './routes/user/invoices'
+import { Route as UserBindEmailRouteImport } from './routes/user/bind-email'
+import { Route as ManageSubscriptionHistoryRouteImport } from './routes/manage/subscription-history'
+import { Route as ManageSubscriptionRouteImport } from './routes/manage/subscription'
+import { Route as ManageSettingsRouteImport } from './routes/manage/settings'
+import { Route as ManageRolesRouteImport } from './routes/manage/roles'
+import { Route as ManageRealmsRouteImport } from './routes/manage/realms'
+import { Route as ManagePointsRouteImport } from './routes/manage/points'
+import { Route as ManagePermissionsRouteImport } from './routes/manage/permissions'
+import { Route as ManageClientAppsRouteImport } from './routes/manage/client-apps'
+import { Route as ManageBillingRouteImport } from './routes/manage/billing'
+import { Route as ManageApiKeysRouteImport } from './routes/manage/api-keys'
+import { Route as LegalAgreementTypeRouteImport } from './routes/legal/$agreementType'
+import { Route as DeviceUserCodeRouteImport } from './routes/device.$userCode'
+import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
+import { Route as AuthSignupRouteImport } from './routes/auth/signup'
+import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
+import { Route as AuthRegisterRouteImport } from './routes/auth/register'
+import { Route as AuthLoginRouteImport } from './routes/auth/login'
+import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
+import { Route as AuthConsentRouteImport } from './routes/auth/consent'
+import { Route as RealmIdDeviceRouteImport } from './routes/$realmId/device'
+import { Route as RealmIdUserRouteRouteImport } from './routes/$realmId/user/route'
+import { Route as RealmIdManageRouteRouteImport } from './routes/$realmId/manage/route'
+import { Route as RealmIdLegalRouteRouteImport } from './routes/$realmId/legal/route'
+import { Route as RealmIdAuthRouteRouteImport } from './routes/$realmId/auth/route'
 import { Route as UserSecurityIndexRouteImport } from './routes/user/security/index'
+import { Route as UserMySubscriptionsIndexRouteImport } from './routes/user/my-subscriptions/index'
+import { Route as UserInvoicesIndexRouteImport } from './routes/user/invoices/index'
+import { Route as ManageWebhooksIndexRouteImport } from './routes/manage/webhooks.index'
+import { Route as ManageUsersIndexRouteImport } from './routes/manage/users.index'
+import { Route as ManageClientAppsIndexRouteImport } from './routes/manage/client-apps/index'
+import { Route as ManageAuditIndexRouteImport } from './routes/manage/audit/index'
+import { Route as ManageApiKeysIndexRouteImport } from './routes/manage/api-keys/index'
+import { Route as RealmIdUserIndexRouteImport } from './routes/$realmId/user/index'
+import { Route as RealmIdManageIndexRouteImport } from './routes/$realmId/manage/index'
+import { Route as RealmIdDeviceIndexRouteImport } from './routes/$realmId/device.index'
 import { Route as UserSecurityTotpSetupRouteImport } from './routes/user/security/totp-setup'
-import { Route as RealmIdManageApiKeysIndexRouteImport } from './routes/$realmId/manage/api-keys/index'
-import { Route as RealmIdManageApiKeysNewRouteImport } from './routes/$realmId/manage/api-keys/new'
-import { Route as RealmIdManageApiKeysRevealRouteImport } from './routes/$realmId/manage/api-keys/reveal'
-import { Route as RealmIdManageAuditIndexRouteImport } from './routes/$realmId/manage/audit/index'
-import { Route as RealmIdManageBillingCreditBucketsRouteImport } from './routes/$realmId/manage/billing/credit-buckets'
-import { Route as RealmIdManageBillingEntitlementMappingsRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings'
-import { Route as RealmIdManageBillingInvoicesRouteImport } from './routes/$realmId/manage/billing/invoices'
-import { Route as RealmIdManageBillingOrdersRouteImport } from './routes/$realmId/manage/billing/orders'
-import { Route as RealmIdManageBillingPaymentProvidersRouteImport } from './routes/$realmId/manage/billing/payment-providers'
-import { Route as RealmIdManageBillingStatisticsRouteImport } from './routes/$realmId/manage/billing/statistics'
-import { Route as RealmIdManageBillingSubscriptionsRouteImport } from './routes/$realmId/manage/billing/subscriptions'
-import { Route as RealmIdManageClientAppsIndexRouteImport } from './routes/$realmId/manage/client-apps/index'
-import { Route as RealmIdManageClientAppsNewRouteImport } from './routes/$realmId/manage/client-apps/new'
-import { Route as RealmIdManagePointsDefaultConfigRouteImport } from './routes/$realmId/manage/points/default-config'
-import { Route as RealmIdManagePointsRegistrationRulesRouteImport } from './routes/$realmId/manage/points/registration-rules'
-import { Route as RealmIdManagePointsWalletsRouteImport } from './routes/$realmId/manage/points/wallets'
-import { Route as RealmIdManageUsersIndexRouteImport } from './routes/$realmId/manage/users.index'
-import { Route as RealmIdManageUsersUserIdRouteImport } from './routes/$realmId/manage/users.$userId'
-import { Route as RealmIdManageWebhooksIndexRouteImport } from './routes/$realmId/manage/webhooks.index'
-import { Route as RealmIdManageWebhooksNewRouteImport } from './routes/$realmId/manage/webhooks.new'
-import { Route as RealmIdManageWebhooksRevealRouteImport } from './routes/$realmId/manage/webhooks.reveal'
-import { Route as RealmIdUserChangeEmailConfirmRouteImport } from './routes/$realmId/user/change-email/confirm'
-import { Route as RealmIdUserInvoicesIndexRouteImport } from './routes/$realmId/user/invoices/index'
-import { Route as RealmIdUserInvoicesNewRouteImport } from './routes/$realmId/user/invoices/new'
-import { Route as RealmIdUserMySubscriptionsIndexRouteImport } from './routes/$realmId/user/my-subscriptions/index'
-import { Route as RealmIdUserSecurityIndexRouteImport } from './routes/$realmId/user/security/index'
-import { Route as RealmIdUserSecurityTotpSetupRouteImport } from './routes/$realmId/user/security/totp-setup'
-import { Route as ManageApiKeysApiKeyIdEditRouteImport } from './routes/manage/api-keys/$apiKeyId.edit'
-import { Route as ManageBillingCreditBucketsIndexRouteImport } from './routes/manage/billing/credit-buckets/index'
-import { Route as ManageBillingCreditBucketsOverviewRouteImport } from './routes/manage/billing/credit-buckets/overview'
-import { Route as ManageBillingEntitlementMappingsIndexRouteImport } from './routes/manage/billing/entitlement-mappings/index'
-import { Route as ManageBillingEntitlementMappingsNewRouteImport } from './routes/manage/billing/entitlement-mappings/new'
-import { Route as ManageBillingInvoicesIndexRouteImport } from './routes/manage/billing/invoices/index'
-import { Route as ManageBillingInvoicesNewRouteImport } from './routes/manage/billing/invoices/new'
+import { Route as UserInvoicesNewRouteImport } from './routes/user/invoices/new'
+import { Route as UserChangeEmailConfirmRouteImport } from './routes/user/change-email/confirm'
+import { Route as ManageWebhooksRevealRouteImport } from './routes/manage/webhooks.reveal'
+import { Route as ManageWebhooksNewRouteImport } from './routes/manage/webhooks.new'
+import { Route as ManageUsersUserIdRouteImport } from './routes/manage/users.$userId'
+import { Route as ManagePointsWalletsRouteImport } from './routes/manage/points/wallets'
+import { Route as ManagePointsRegistrationRulesRouteImport } from './routes/manage/points/registration-rules'
+import { Route as ManagePointsDefaultConfigRouteImport } from './routes/manage/points/default-config'
+import { Route as ManageClientAppsNewRouteImport } from './routes/manage/client-apps/new'
+import { Route as ManageBillingSubscriptionsRouteImport } from './routes/manage/billing/subscriptions'
+import { Route as ManageBillingStatisticsRouteImport } from './routes/manage/billing/statistics'
+import { Route as ManageBillingPaymentProvidersRouteImport } from './routes/manage/billing/payment-providers'
+import { Route as ManageBillingOrdersRouteImport } from './routes/manage/billing/orders'
+import { Route as ManageBillingInvoicesRouteImport } from './routes/manage/billing/invoices'
+import { Route as ManageBillingEntitlementMappingsRouteImport } from './routes/manage/billing/entitlement-mappings'
+import { Route as ManageBillingCreditBucketsRouteImport } from './routes/manage/billing/credit-buckets'
+import { Route as ManageApiKeysRevealRouteImport } from './routes/manage/api-keys/reveal'
+import { Route as ManageApiKeysNewRouteImport } from './routes/manage/api-keys/new'
+import { Route as RealmIdUserSubscriptionHistoryRouteImport } from './routes/$realmId/user/subscription-history'
+import { Route as RealmIdUserSecurityRouteImport } from './routes/$realmId/user/security'
+import { Route as RealmIdUserPurchasePointsRouteImport } from './routes/$realmId/user/purchase-points'
+import { Route as RealmIdUserProfileRouteImport } from './routes/$realmId/user/profile'
+import { Route as RealmIdUserPointsRouteImport } from './routes/$realmId/user/points'
+import { Route as RealmIdUserMySubscriptionsRouteImport } from './routes/$realmId/user/my-subscriptions'
+import { Route as RealmIdUserInvoicesRouteImport } from './routes/$realmId/user/invoices'
+import { Route as RealmIdUserBindEmailRouteImport } from './routes/$realmId/user/bind-email'
+import { Route as RealmIdManageSubscriptionHistoryRouteImport } from './routes/$realmId/manage/subscription-history'
+import { Route as RealmIdManageSubscriptionRouteImport } from './routes/$realmId/manage/subscription'
+import { Route as RealmIdManageSettingsRouteImport } from './routes/$realmId/manage/settings'
+import { Route as RealmIdManageRolesRouteImport } from './routes/$realmId/manage/roles'
+import { Route as RealmIdManageRealmsRouteImport } from './routes/$realmId/manage/realms'
+import { Route as RealmIdManagePointsRouteImport } from './routes/$realmId/manage/points'
+import { Route as RealmIdManagePermissionsRouteImport } from './routes/$realmId/manage/permissions'
+import { Route as RealmIdManageClientAppsRouteImport } from './routes/$realmId/manage/client-apps'
+import { Route as RealmIdManageBillingRouteImport } from './routes/$realmId/manage/billing'
+import { Route as RealmIdManageApiKeysRouteImport } from './routes/$realmId/manage/api-keys'
+import { Route as RealmIdLegalAgreementTypeRouteImport } from './routes/$realmId/legal/$agreementType'
+import { Route as RealmIdDeviceUserCodeRouteImport } from './routes/$realmId/device.$userCode'
+import { Route as RealmIdAuthVerifyEmailRouteImport } from './routes/$realmId/auth/verify-email'
+import { Route as RealmIdAuthSignupRouteImport } from './routes/$realmId/auth/signup'
+import { Route as RealmIdAuthResetPasswordRouteImport } from './routes/$realmId/auth/reset-password'
+import { Route as RealmIdAuthRegisterRouteImport } from './routes/$realmId/auth/register'
+import { Route as RealmIdAuthLoginRouteImport } from './routes/$realmId/auth/login'
+import { Route as RealmIdAuthForgotPasswordRouteImport } from './routes/$realmId/auth/forgot-password'
+import { Route as RealmIdAuthConsentRouteImport } from './routes/$realmId/auth/consent'
 import { Route as ManageBillingPaymentProvidersIndexRouteImport } from './routes/manage/billing/payment-providers/index'
-import { Route as ManageBillingPaymentProvidersAppleRouteImport } from './routes/manage/billing/payment-providers/apple'
-import { Route as ManageBillingPaymentProvidersCreemRouteImport } from './routes/manage/billing/payment-providers/creem'
-import { Route as ManageBillingPaymentProvidersGoogleRouteImport } from './routes/manage/billing/payment-providers/google'
-import { Route as ManageBillingPaymentProvidersStripeRouteImport } from './routes/manage/billing/payment-providers/stripe'
-import { Route as ManageBillingPaymentProvidersWechatRouteImport } from './routes/manage/billing/payment-providers/wechat'
-import { Route as ManageClientAppsClientAppIdEditRouteImport } from './routes/manage/client-apps/$clientAppId.edit'
+import { Route as ManageBillingInvoicesIndexRouteImport } from './routes/manage/billing/invoices/index'
+import { Route as ManageBillingEntitlementMappingsIndexRouteImport } from './routes/manage/billing/entitlement-mappings/index'
+import { Route as ManageBillingCreditBucketsIndexRouteImport } from './routes/manage/billing/credit-buckets/index'
+import { Route as RealmIdUserSecurityIndexRouteImport } from './routes/$realmId/user/security/index'
+import { Route as RealmIdUserMySubscriptionsIndexRouteImport } from './routes/$realmId/user/my-subscriptions/index'
+import { Route as RealmIdUserInvoicesIndexRouteImport } from './routes/$realmId/user/invoices/index'
+import { Route as RealmIdManageWebhooksIndexRouteImport } from './routes/$realmId/manage/webhooks.index'
+import { Route as RealmIdManageUsersIndexRouteImport } from './routes/$realmId/manage/users.index'
+import { Route as RealmIdManageClientAppsIndexRouteImport } from './routes/$realmId/manage/client-apps/index'
+import { Route as RealmIdManageAuditIndexRouteImport } from './routes/$realmId/manage/audit/index'
+import { Route as RealmIdManageApiKeysIndexRouteImport } from './routes/$realmId/manage/api-keys/index'
 import { Route as ManageWebhooksWebhookIdEditRouteImport } from './routes/manage/webhooks.$webhookId.edit'
-import { Route as RealmIdManageApiKeysApiKeyIdEditRouteImport } from './routes/$realmId/manage/api-keys/$apiKeyId.edit'
-import { Route as RealmIdManageBillingCreditBucketsIndexRouteImport } from './routes/$realmId/manage/billing/credit-buckets/index'
-import { Route as RealmIdManageBillingCreditBucketsOverviewRouteImport } from './routes/$realmId/manage/billing/credit-buckets/overview'
-import { Route as RealmIdManageBillingEntitlementMappingsIndexRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings/index'
-import { Route as RealmIdManageBillingEntitlementMappingsNewRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings/new'
-import { Route as RealmIdManageBillingInvoicesIndexRouteImport } from './routes/$realmId/manage/billing/invoices/index'
-import { Route as RealmIdManageBillingInvoicesNewRouteImport } from './routes/$realmId/manage/billing/invoices/new'
+import { Route as ManageClientAppsClientAppIdEditRouteImport } from './routes/manage/client-apps/$clientAppId.edit'
+import { Route as ManageBillingPaymentProvidersWechatRouteImport } from './routes/manage/billing/payment-providers/wechat'
+import { Route as ManageBillingPaymentProvidersStripeRouteImport } from './routes/manage/billing/payment-providers/stripe'
+import { Route as ManageBillingPaymentProvidersGoogleRouteImport } from './routes/manage/billing/payment-providers/google'
+import { Route as ManageBillingPaymentProvidersCreemRouteImport } from './routes/manage/billing/payment-providers/creem'
+import { Route as ManageBillingPaymentProvidersAppleRouteImport } from './routes/manage/billing/payment-providers/apple'
+import { Route as ManageBillingInvoicesNewRouteImport } from './routes/manage/billing/invoices/new'
+import { Route as ManageBillingEntitlementMappingsNewRouteImport } from './routes/manage/billing/entitlement-mappings/new'
+import { Route as ManageBillingCreditBucketsOverviewRouteImport } from './routes/manage/billing/credit-buckets/overview'
+import { Route as ManageApiKeysApiKeyIdEditRouteImport } from './routes/manage/api-keys/$apiKeyId.edit'
+import { Route as RealmIdUserSecurityTotpSetupRouteImport } from './routes/$realmId/user/security/totp-setup'
+import { Route as RealmIdUserInvoicesNewRouteImport } from './routes/$realmId/user/invoices/new'
+import { Route as RealmIdUserChangeEmailConfirmRouteImport } from './routes/$realmId/user/change-email/confirm'
+import { Route as RealmIdManageWebhooksRevealRouteImport } from './routes/$realmId/manage/webhooks.reveal'
+import { Route as RealmIdManageWebhooksNewRouteImport } from './routes/$realmId/manage/webhooks.new'
+import { Route as RealmIdManageUsersUserIdRouteImport } from './routes/$realmId/manage/users.$userId'
+import { Route as RealmIdManagePointsWalletsRouteImport } from './routes/$realmId/manage/points/wallets'
+import { Route as RealmIdManagePointsRegistrationRulesRouteImport } from './routes/$realmId/manage/points/registration-rules'
+import { Route as RealmIdManagePointsDefaultConfigRouteImport } from './routes/$realmId/manage/points/default-config'
+import { Route as RealmIdManageClientAppsNewRouteImport } from './routes/$realmId/manage/client-apps/new'
+import { Route as RealmIdManageBillingSubscriptionsRouteImport } from './routes/$realmId/manage/billing/subscriptions'
+import { Route as RealmIdManageBillingStatisticsRouteImport } from './routes/$realmId/manage/billing/statistics'
+import { Route as RealmIdManageBillingPaymentProvidersRouteImport } from './routes/$realmId/manage/billing/payment-providers'
+import { Route as RealmIdManageBillingOrdersRouteImport } from './routes/$realmId/manage/billing/orders'
+import { Route as RealmIdManageBillingInvoicesRouteImport } from './routes/$realmId/manage/billing/invoices'
+import { Route as RealmIdManageBillingEntitlementMappingsRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings'
+import { Route as RealmIdManageBillingCreditBucketsRouteImport } from './routes/$realmId/manage/billing/credit-buckets'
+import { Route as RealmIdManageApiKeysRevealRouteImport } from './routes/$realmId/manage/api-keys/reveal'
+import { Route as RealmIdManageApiKeysNewRouteImport } from './routes/$realmId/manage/api-keys/new'
 import { Route as RealmIdManageBillingPaymentProvidersIndexRouteImport } from './routes/$realmId/manage/billing/payment-providers/index'
-import { Route as RealmIdManageBillingPaymentProvidersAppleRouteImport } from './routes/$realmId/manage/billing/payment-providers/apple'
-import { Route as RealmIdManageBillingPaymentProvidersCreemRouteImport } from './routes/$realmId/manage/billing/payment-providers/creem'
-import { Route as RealmIdManageBillingPaymentProvidersGoogleRouteImport } from './routes/$realmId/manage/billing/payment-providers/google'
-import { Route as RealmIdManageBillingPaymentProvidersStripeRouteImport } from './routes/$realmId/manage/billing/payment-providers/stripe'
-import { Route as RealmIdManageBillingPaymentProvidersWechatRouteImport } from './routes/$realmId/manage/billing/payment-providers/wechat'
-import { Route as RealmIdManageClientAppsClientAppIdEditRouteImport } from './routes/$realmId/manage/client-apps/$clientAppId.edit'
-import { Route as RealmIdManageWebhooksWebhookIdEditRouteImport } from './routes/$realmId/manage/webhooks.$webhookId.edit'
-import { Route as RealmIdUserMySubscriptionsSubscriptionIdHistoryRouteImport } from './routes/$realmId/user/my-subscriptions/$subscriptionId/history'
+import { Route as RealmIdManageBillingInvoicesIndexRouteImport } from './routes/$realmId/manage/billing/invoices/index'
+import { Route as RealmIdManageBillingEntitlementMappingsIndexRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings/index'
+import { Route as RealmIdManageBillingCreditBucketsIndexRouteImport } from './routes/$realmId/manage/billing/credit-buckets/index'
 import { Route as ManageBillingInvoicesInvoiceIdEditRouteImport } from './routes/manage/billing/invoices/$invoiceId.edit'
+import { Route as RealmIdUserMySubscriptionsSubscriptionIdHistoryRouteImport } from './routes/$realmId/user/my-subscriptions/$subscriptionId/history'
+import { Route as RealmIdManageWebhooksWebhookIdEditRouteImport } from './routes/$realmId/manage/webhooks.$webhookId.edit'
+import { Route as RealmIdManageClientAppsClientAppIdEditRouteImport } from './routes/$realmId/manage/client-apps/$clientAppId.edit'
+import { Route as RealmIdManageBillingPaymentProvidersWechatRouteImport } from './routes/$realmId/manage/billing/payment-providers/wechat'
+import { Route as RealmIdManageBillingPaymentProvidersStripeRouteImport } from './routes/$realmId/manage/billing/payment-providers/stripe'
+import { Route as RealmIdManageBillingPaymentProvidersGoogleRouteImport } from './routes/$realmId/manage/billing/payment-providers/google'
+import { Route as RealmIdManageBillingPaymentProvidersCreemRouteImport } from './routes/$realmId/manage/billing/payment-providers/creem'
+import { Route as RealmIdManageBillingPaymentProvidersAppleRouteImport } from './routes/$realmId/manage/billing/payment-providers/apple'
+import { Route as RealmIdManageBillingInvoicesNewRouteImport } from './routes/$realmId/manage/billing/invoices/new'
+import { Route as RealmIdManageBillingEntitlementMappingsNewRouteImport } from './routes/$realmId/manage/billing/entitlement-mappings/new'
+import { Route as RealmIdManageBillingCreditBucketsOverviewRouteImport } from './routes/$realmId/manage/billing/credit-buckets/overview'
+import { Route as RealmIdManageApiKeysApiKeyIdEditRouteImport } from './routes/$realmId/manage/api-keys/$apiKeyId.edit'
 import { Route as RealmIdManageBillingInvoicesInvoiceIdEditRouteImport } from './routes/$realmId/manage/billing/invoices/$invoiceId.edit'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const RealmIdRouteRoute = RealmIdRouteRouteImport.update({
-  id: '/$realmId',
-  path: '/$realmId',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AuthRouteRoute = AuthRouteRouteImport.update({
-  id: '/auth',
-  path: '/auth',
+const DeviceRoute = DeviceRouteImport.update({
+  id: '/device',
+  path: '/device',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CallbackRoute = CallbackRouteImport.update({
@@ -190,14 +180,9 @@ const CallbackRoute = CallbackRouteImport.update({
   path: '/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DeviceRoute = DeviceRouteImport.update({
-  id: '/device',
-  path: '/device',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LegalRouteRoute = LegalRouteRouteImport.update({
-  id: '/legal',
-  path: '/legal',
+const UserRouteRoute = UserRouteRouteImport.update({
+  id: '/user',
+  path: '/user',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManageRouteRoute = ManageRouteRouteImport.update({
@@ -205,175 +190,44 @@ const ManageRouteRoute = ManageRouteRouteImport.update({
   path: '/manage',
   getParentRoute: () => rootRouteImport,
 } as any)
-const UserRouteRoute = UserRouteRouteImport.update({
-  id: '/user',
-  path: '/user',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const RealmIdAuthRouteRoute = RealmIdAuthRouteRouteImport.update({
-  id: '/auth',
-  path: '/auth',
-  getParentRoute: () => RealmIdRouteRoute,
-} as any)
-const RealmIdDeviceRoute = RealmIdDeviceRouteImport.update({
-  id: '/device',
-  path: '/device',
-  getParentRoute: () => RealmIdRouteRoute,
-} as any)
-const RealmIdLegalRouteRoute = RealmIdLegalRouteRouteImport.update({
+const LegalRouteRoute = LegalRouteRouteImport.update({
   id: '/legal',
   path: '/legal',
-  getParentRoute: () => RealmIdRouteRoute,
+  getParentRoute: () => rootRouteImport,
 } as any)
-const RealmIdManageRouteRoute = RealmIdManageRouteRouteImport.update({
-  id: '/manage',
-  path: '/manage',
-  getParentRoute: () => RealmIdRouteRoute,
+const AuthRouteRoute = AuthRouteRouteImport.update({
+  id: '/auth',
+  path: '/auth',
+  getParentRoute: () => rootRouteImport,
 } as any)
-const RealmIdUserRouteRoute = RealmIdUserRouteRouteImport.update({
-  id: '/user',
-  path: '/user',
-  getParentRoute: () => RealmIdRouteRoute,
+const RealmIdRouteRoute = RealmIdRouteRouteImport.update({
+  id: '/$realmId',
+  path: '/$realmId',
+  getParentRoute: () => rootRouteImport,
 } as any)
-const AuthConsentRoute = AuthConsentRouteImport.update({
-  id: '/consent',
-  path: '/consent',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
-  id: '/forgot-password',
-  path: '/forgot-password',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthLoginRoute = AuthLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthRegisterRoute = AuthRegisterRouteImport.update({
-  id: '/register',
-  path: '/register',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthResetPasswordRoute = AuthResetPasswordRouteImport.update({
-  id: '/reset-password',
-  path: '/reset-password',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthSignupRoute = AuthSignupRouteImport.update({
-  id: '/signup',
-  path: '/signup',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const AuthVerifyEmailRoute = AuthVerifyEmailRouteImport.update({
-  id: '/verify-email',
-  path: '/verify-email',
-  getParentRoute: () => AuthRouteRoute,
-} as any)
-const DeviceIndexRoute = DeviceIndexRouteImport.update({
+const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => DeviceRoute,
+  getParentRoute: () => rootRouteImport,
 } as any)
-const DeviceUserCodeRoute = DeviceUserCodeRouteImport.update({
-  id: '/$userCode',
-  path: '/$userCode',
-  getParentRoute: () => DeviceRoute,
-} as any)
-const LegalAgreementTypeRoute = LegalAgreementTypeRouteImport.update({
-  id: '/$agreementType',
-  path: '/$agreementType',
-  getParentRoute: () => LegalRouteRoute,
+const UserIndexRoute = UserIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => UserRouteRoute,
 } as any)
 const ManageIndexRoute = ManageIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => ManageRouteRoute,
 } as any)
-const ManageApiKeysRoute = ManageApiKeysRouteImport.update({
-  id: '/api-keys',
-  path: '/api-keys',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageBillingRoute = ManageBillingRouteImport.update({
-  id: '/billing',
-  path: '/billing',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageClientAppsRoute = ManageClientAppsRouteImport.update({
-  id: '/client-apps',
-  path: '/client-apps',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManagePermissionsRoute = ManagePermissionsRouteImport.update({
-  id: '/permissions',
-  path: '/permissions',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManagePointsRoute = ManagePointsRouteImport.update({
-  id: '/points',
-  path: '/points',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageRealmsRoute = ManageRealmsRouteImport.update({
-  id: '/realms',
-  path: '/realms',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageRolesRoute = ManageRolesRouteImport.update({
-  id: '/roles',
-  path: '/roles',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageSettingsRoute = ManageSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageSubscriptionRoute = ManageSubscriptionRouteImport.update({
-  id: '/subscription',
-  path: '/subscription',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageSubscriptionHistoryRoute =
-  ManageSubscriptionHistoryRouteImport.update({
-    id: '/subscription-history',
-    path: '/subscription-history',
-    getParentRoute: () => ManageRouteRoute,
-  } as any)
-const UserIndexRoute = UserIndexRouteImport.update({
+const DeviceIndexRoute = DeviceIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => UserRouteRoute,
+  getParentRoute: () => DeviceRoute,
 } as any)
-const UserBindEmailRoute = UserBindEmailRouteImport.update({
-  id: '/bind-email',
-  path: '/bind-email',
-  getParentRoute: () => UserRouteRoute,
-} as any)
-const UserInvoicesRoute = UserInvoicesRouteImport.update({
-  id: '/invoices',
-  path: '/invoices',
-  getParentRoute: () => UserRouteRoute,
-} as any)
-const UserMySubscriptionsRoute = UserMySubscriptionsRouteImport.update({
-  id: '/my-subscriptions',
-  path: '/my-subscriptions',
-  getParentRoute: () => UserRouteRoute,
-} as any)
-const UserPointsRoute = UserPointsRouteImport.update({
-  id: '/points',
-  path: '/points',
-  getParentRoute: () => UserRouteRoute,
-} as any)
-const UserProfileRoute = UserProfileRouteImport.update({
-  id: '/profile',
-  path: '/profile',
-  getParentRoute: () => UserRouteRoute,
-} as any)
-const UserPurchasePointsRoute = UserPurchasePointsRouteImport.update({
-  id: '/purchase-points',
-  path: '/purchase-points',
+const UserSubscriptionHistoryRoute = UserSubscriptionHistoryRouteImport.update({
+  id: '/subscription-history',
+  path: '/subscription-history',
   getParentRoute: () => UserRouteRoute,
 } as any)
 const UserSecurityRoute = UserSecurityRouteImport.update({
@@ -381,210 +235,274 @@ const UserSecurityRoute = UserSecurityRouteImport.update({
   path: '/security',
   getParentRoute: () => UserRouteRoute,
 } as any)
-const UserSubscriptionHistoryRoute = UserSubscriptionHistoryRouteImport.update({
-  id: '/subscription-history',
-  path: '/subscription-history',
+const UserPurchasePointsRoute = UserPurchasePointsRouteImport.update({
+  id: '/purchase-points',
+  path: '/purchase-points',
   getParentRoute: () => UserRouteRoute,
 } as any)
-const RealmIdAuthConsentRoute = RealmIdAuthConsentRouteImport.update({
-  id: '/consent',
-  path: '/consent',
-  getParentRoute: () => RealmIdAuthRouteRoute,
-} as any)
-const RealmIdAuthForgotPasswordRoute =
-  RealmIdAuthForgotPasswordRouteImport.update({
-    id: '/forgot-password',
-    path: '/forgot-password',
-    getParentRoute: () => RealmIdAuthRouteRoute,
-  } as any)
-const RealmIdAuthLoginRoute = RealmIdAuthLoginRouteImport.update({
-  id: '/login',
-  path: '/login',
-  getParentRoute: () => RealmIdAuthRouteRoute,
-} as any)
-const RealmIdAuthRegisterRoute = RealmIdAuthRegisterRouteImport.update({
-  id: '/register',
-  path: '/register',
-  getParentRoute: () => RealmIdAuthRouteRoute,
-} as any)
-const RealmIdAuthResetPasswordRoute =
-  RealmIdAuthResetPasswordRouteImport.update({
-    id: '/reset-password',
-    path: '/reset-password',
-    getParentRoute: () => RealmIdAuthRouteRoute,
-  } as any)
-const RealmIdAuthSignupRoute = RealmIdAuthSignupRouteImport.update({
-  id: '/signup',
-  path: '/signup',
-  getParentRoute: () => RealmIdAuthRouteRoute,
-} as any)
-const RealmIdAuthVerifyEmailRoute = RealmIdAuthVerifyEmailRouteImport.update({
-  id: '/verify-email',
-  path: '/verify-email',
-  getParentRoute: () => RealmIdAuthRouteRoute,
-} as any)
-const RealmIdDeviceIndexRoute = RealmIdDeviceIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => RealmIdDeviceRoute,
-} as any)
-const RealmIdDeviceUserCodeRoute = RealmIdDeviceUserCodeRouteImport.update({
-  id: '/$userCode',
-  path: '/$userCode',
-  getParentRoute: () => RealmIdDeviceRoute,
-} as any)
-const RealmIdLegalAgreementTypeRoute =
-  RealmIdLegalAgreementTypeRouteImport.update({
-    id: '/$agreementType',
-    path: '/$agreementType',
-    getParentRoute: () => RealmIdLegalRouteRoute,
-  } as any)
-const RealmIdManageIndexRoute = RealmIdManageIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageApiKeysRoute = RealmIdManageApiKeysRouteImport.update({
-  id: '/api-keys',
-  path: '/api-keys',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageBillingRoute = RealmIdManageBillingRouteImport.update({
-  id: '/billing',
-  path: '/billing',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageClientAppsRoute = RealmIdManageClientAppsRouteImport.update({
-  id: '/client-apps',
-  path: '/client-apps',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManagePermissionsRoute =
-  RealmIdManagePermissionsRouteImport.update({
-    id: '/permissions',
-    path: '/permissions',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdManagePointsRoute = RealmIdManagePointsRouteImport.update({
-  id: '/points',
-  path: '/points',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageRealmsRoute = RealmIdManageRealmsRouteImport.update({
-  id: '/realms',
-  path: '/realms',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageRolesRoute = RealmIdManageRolesRouteImport.update({
-  id: '/roles',
-  path: '/roles',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageSettingsRoute = RealmIdManageSettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageSubscriptionRoute =
-  RealmIdManageSubscriptionRouteImport.update({
-    id: '/subscription',
-    path: '/subscription',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdManageSubscriptionHistoryRoute =
-  RealmIdManageSubscriptionHistoryRouteImport.update({
-    id: '/subscription-history',
-    path: '/subscription-history',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdUserIndexRoute = RealmIdUserIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => RealmIdUserRouteRoute,
-} as any)
-const RealmIdUserBindEmailRoute = RealmIdUserBindEmailRouteImport.update({
-  id: '/bind-email',
-  path: '/bind-email',
-  getParentRoute: () => RealmIdUserRouteRoute,
-} as any)
-const RealmIdUserInvoicesRoute = RealmIdUserInvoicesRouteImport.update({
-  id: '/invoices',
-  path: '/invoices',
-  getParentRoute: () => RealmIdUserRouteRoute,
-} as any)
-const RealmIdUserMySubscriptionsRoute =
-  RealmIdUserMySubscriptionsRouteImport.update({
-    id: '/my-subscriptions',
-    path: '/my-subscriptions',
-    getParentRoute: () => RealmIdUserRouteRoute,
-  } as any)
-const RealmIdUserPointsRoute = RealmIdUserPointsRouteImport.update({
-  id: '/points',
-  path: '/points',
-  getParentRoute: () => RealmIdUserRouteRoute,
-} as any)
-const RealmIdUserProfileRoute = RealmIdUserProfileRouteImport.update({
+const UserProfileRoute = UserProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
-  getParentRoute: () => RealmIdUserRouteRoute,
+  getParentRoute: () => UserRouteRoute,
 } as any)
-const RealmIdUserPurchasePointsRoute =
-  RealmIdUserPurchasePointsRouteImport.update({
-    id: '/purchase-points',
-    path: '/purchase-points',
-    getParentRoute: () => RealmIdUserRouteRoute,
-  } as any)
-const RealmIdUserSecurityRoute = RealmIdUserSecurityRouteImport.update({
-  id: '/security',
-  path: '/security',
-  getParentRoute: () => RealmIdUserRouteRoute,
+const UserPointsRoute = UserPointsRouteImport.update({
+  id: '/points',
+  path: '/points',
+  getParentRoute: () => UserRouteRoute,
 } as any)
-const RealmIdUserSubscriptionHistoryRoute =
-  RealmIdUserSubscriptionHistoryRouteImport.update({
+const UserMySubscriptionsRoute = UserMySubscriptionsRouteImport.update({
+  id: '/my-subscriptions',
+  path: '/my-subscriptions',
+  getParentRoute: () => UserRouteRoute,
+} as any)
+const UserInvoicesRoute = UserInvoicesRouteImport.update({
+  id: '/invoices',
+  path: '/invoices',
+  getParentRoute: () => UserRouteRoute,
+} as any)
+const UserBindEmailRoute = UserBindEmailRouteImport.update({
+  id: '/bind-email',
+  path: '/bind-email',
+  getParentRoute: () => UserRouteRoute,
+} as any)
+const ManageSubscriptionHistoryRoute =
+  ManageSubscriptionHistoryRouteImport.update({
     id: '/subscription-history',
     path: '/subscription-history',
-    getParentRoute: () => RealmIdUserRouteRoute,
+    getParentRoute: () => ManageRouteRoute,
   } as any)
-const ManageApiKeysIndexRoute = ManageApiKeysIndexRouteImport.update({
+const ManageSubscriptionRoute = ManageSubscriptionRouteImport.update({
+  id: '/subscription',
+  path: '/subscription',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageSettingsRoute = ManageSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageRolesRoute = ManageRolesRouteImport.update({
+  id: '/roles',
+  path: '/roles',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageRealmsRoute = ManageRealmsRouteImport.update({
+  id: '/realms',
+  path: '/realms',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManagePointsRoute = ManagePointsRouteImport.update({
+  id: '/points',
+  path: '/points',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManagePermissionsRoute = ManagePermissionsRouteImport.update({
+  id: '/permissions',
+  path: '/permissions',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageClientAppsRoute = ManageClientAppsRouteImport.update({
+  id: '/client-apps',
+  path: '/client-apps',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageBillingRoute = ManageBillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageApiKeysRoute = ManageApiKeysRouteImport.update({
+  id: '/api-keys',
+  path: '/api-keys',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const LegalAgreementTypeRoute = LegalAgreementTypeRouteImport.update({
+  id: '/$agreementType',
+  path: '/$agreementType',
+  getParentRoute: () => LegalRouteRoute,
+} as any)
+const DeviceUserCodeRoute = DeviceUserCodeRouteImport.update({
+  id: '/$userCode',
+  path: '/$userCode',
+  getParentRoute: () => DeviceRoute,
+} as any)
+const AuthVerifyEmailRoute = AuthVerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthSignupRoute = AuthSignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthResetPasswordRoute = AuthResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthRegisterRoute = AuthRegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthLoginRoute = AuthLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthConsentRoute = AuthConsentRouteImport.update({
+  id: '/consent',
+  path: '/consent',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const RealmIdDeviceRoute = RealmIdDeviceRouteImport.update({
+  id: '/device',
+  path: '/device',
+  getParentRoute: () => RealmIdRouteRoute,
+} as any)
+const RealmIdUserRouteRoute = RealmIdUserRouteRouteImport.update({
+  id: '/user',
+  path: '/user',
+  getParentRoute: () => RealmIdRouteRoute,
+} as any)
+const RealmIdManageRouteRoute = RealmIdManageRouteRouteImport.update({
+  id: '/manage',
+  path: '/manage',
+  getParentRoute: () => RealmIdRouteRoute,
+} as any)
+const RealmIdLegalRouteRoute = RealmIdLegalRouteRouteImport.update({
+  id: '/legal',
+  path: '/legal',
+  getParentRoute: () => RealmIdRouteRoute,
+} as any)
+const RealmIdAuthRouteRoute = RealmIdAuthRouteRouteImport.update({
+  id: '/auth',
+  path: '/auth',
+  getParentRoute: () => RealmIdRouteRoute,
+} as any)
+const UserSecurityIndexRoute = UserSecurityIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => ManageApiKeysRoute,
+  getParentRoute: () => UserSecurityRoute,
 } as any)
-const ManageApiKeysNewRoute = ManageApiKeysNewRouteImport.update({
-  id: '/new',
-  path: '/new',
-  getParentRoute: () => ManageApiKeysRoute,
+const UserMySubscriptionsIndexRoute =
+  UserMySubscriptionsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => UserMySubscriptionsRoute,
+  } as any)
+const UserInvoicesIndexRoute = UserInvoicesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => UserInvoicesRoute,
 } as any)
-const ManageApiKeysRevealRoute = ManageApiKeysRevealRouteImport.update({
-  id: '/reveal',
-  path: '/reveal',
-  getParentRoute: () => ManageApiKeysRoute,
+const ManageWebhooksIndexRoute = ManageWebhooksIndexRouteImport.update({
+  id: '/webhooks/',
+  path: '/webhooks/',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageUsersIndexRoute = ManageUsersIndexRouteImport.update({
+  id: '/users/',
+  path: '/users/',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageClientAppsIndexRoute = ManageClientAppsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ManageClientAppsRoute,
 } as any)
 const ManageAuditIndexRoute = ManageAuditIndexRouteImport.update({
   id: '/audit/',
   path: '/audit/',
   getParentRoute: () => ManageRouteRoute,
 } as any)
-const ManageBillingCreditBucketsRoute =
-  ManageBillingCreditBucketsRouteImport.update({
-    id: '/credit-buckets',
-    path: '/credit-buckets',
-    getParentRoute: () => ManageBillingRoute,
-  } as any)
-const ManageBillingEntitlementMappingsRoute =
-  ManageBillingEntitlementMappingsRouteImport.update({
-    id: '/entitlement-mappings',
-    path: '/entitlement-mappings',
-    getParentRoute: () => ManageBillingRoute,
-  } as any)
-const ManageBillingInvoicesRoute = ManageBillingInvoicesRouteImport.update({
-  id: '/invoices',
-  path: '/invoices',
-  getParentRoute: () => ManageBillingRoute,
+const ManageApiKeysIndexRoute = ManageApiKeysIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ManageApiKeysRoute,
 } as any)
-const ManageBillingOrdersRoute = ManageBillingOrdersRouteImport.update({
-  id: '/orders',
-  path: '/orders',
+const RealmIdUserIndexRoute = RealmIdUserIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdManageIndexRoute = RealmIdManageIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdDeviceIndexRoute = RealmIdDeviceIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => RealmIdDeviceRoute,
+} as any)
+const UserSecurityTotpSetupRoute = UserSecurityTotpSetupRouteImport.update({
+  id: '/totp-setup',
+  path: '/totp-setup',
+  getParentRoute: () => UserSecurityRoute,
+} as any)
+const UserInvoicesNewRoute = UserInvoicesNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => UserInvoicesRoute,
+} as any)
+const UserChangeEmailConfirmRoute = UserChangeEmailConfirmRouteImport.update({
+  id: '/change-email/confirm',
+  path: '/change-email/confirm',
+  getParentRoute: () => UserRouteRoute,
+} as any)
+const ManageWebhooksRevealRoute = ManageWebhooksRevealRouteImport.update({
+  id: '/webhooks/reveal',
+  path: '/webhooks/reveal',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageWebhooksNewRoute = ManageWebhooksNewRouteImport.update({
+  id: '/webhooks/new',
+  path: '/webhooks/new',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManageUsersUserIdRoute = ManageUsersUserIdRouteImport.update({
+  id: '/users/$userId',
+  path: '/users/$userId',
+  getParentRoute: () => ManageRouteRoute,
+} as any)
+const ManagePointsWalletsRoute = ManagePointsWalletsRouteImport.update({
+  id: '/wallets',
+  path: '/wallets',
+  getParentRoute: () => ManagePointsRoute,
+} as any)
+const ManagePointsRegistrationRulesRoute =
+  ManagePointsRegistrationRulesRouteImport.update({
+    id: '/registration-rules',
+    path: '/registration-rules',
+    getParentRoute: () => ManagePointsRoute,
+  } as any)
+const ManagePointsDefaultConfigRoute =
+  ManagePointsDefaultConfigRouteImport.update({
+    id: '/default-config',
+    path: '/default-config',
+    getParentRoute: () => ManagePointsRoute,
+  } as any)
+const ManageClientAppsNewRoute = ManageClientAppsNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => ManageClientAppsRoute,
+} as any)
+const ManageBillingSubscriptionsRoute =
+  ManageBillingSubscriptionsRouteImport.update({
+    id: '/subscriptions',
+    path: '/subscriptions',
+    getParentRoute: () => ManageBillingRoute,
+  } as any)
+const ManageBillingStatisticsRoute = ManageBillingStatisticsRouteImport.update({
+  id: '/statistics',
+  path: '/statistics',
   getParentRoute: () => ManageBillingRoute,
 } as any)
 const ManageBillingPaymentProvidersRoute =
@@ -593,287 +511,187 @@ const ManageBillingPaymentProvidersRoute =
     path: '/payment-providers',
     getParentRoute: () => ManageBillingRoute,
   } as any)
-const ManageBillingStatisticsRoute = ManageBillingStatisticsRouteImport.update({
-  id: '/statistics',
-  path: '/statistics',
+const ManageBillingOrdersRoute = ManageBillingOrdersRouteImport.update({
+  id: '/orders',
+  path: '/orders',
   getParentRoute: () => ManageBillingRoute,
 } as any)
-const ManageBillingSubscriptionsRoute =
-  ManageBillingSubscriptionsRouteImport.update({
-    id: '/subscriptions',
-    path: '/subscriptions',
-    getParentRoute: () => ManageBillingRoute,
-  } as any)
-const ManageClientAppsIndexRoute = ManageClientAppsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => ManageClientAppsRoute,
+const ManageBillingInvoicesRoute = ManageBillingInvoicesRouteImport.update({
+  id: '/invoices',
+  path: '/invoices',
+  getParentRoute: () => ManageBillingRoute,
 } as any)
-const ManageClientAppsNewRoute = ManageClientAppsNewRouteImport.update({
-  id: '/new',
-  path: '/new',
-  getParentRoute: () => ManageClientAppsRoute,
-} as any)
-const ManagePointsDefaultConfigRoute =
-  ManagePointsDefaultConfigRouteImport.update({
-    id: '/default-config',
-    path: '/default-config',
-    getParentRoute: () => ManagePointsRoute,
-  } as any)
-const ManagePointsRegistrationRulesRoute =
-  ManagePointsRegistrationRulesRouteImport.update({
-    id: '/registration-rules',
-    path: '/registration-rules',
-    getParentRoute: () => ManagePointsRoute,
-  } as any)
-const ManagePointsWalletsRoute = ManagePointsWalletsRouteImport.update({
-  id: '/wallets',
-  path: '/wallets',
-  getParentRoute: () => ManagePointsRoute,
-} as any)
-const ManageUsersIndexRoute = ManageUsersIndexRouteImport.update({
-  id: '/users/',
-  path: '/users/',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageUsersUserIdRoute = ManageUsersUserIdRouteImport.update({
-  id: '/users/$userId',
-  path: '/users/$userId',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageWebhooksIndexRoute = ManageWebhooksIndexRouteImport.update({
-  id: '/webhooks/',
-  path: '/webhooks/',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageWebhooksNewRoute = ManageWebhooksNewRouteImport.update({
-  id: '/webhooks/new',
-  path: '/webhooks/new',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const ManageWebhooksRevealRoute = ManageWebhooksRevealRouteImport.update({
-  id: '/webhooks/reveal',
-  path: '/webhooks/reveal',
-  getParentRoute: () => ManageRouteRoute,
-} as any)
-const UserChangeEmailConfirmRoute = UserChangeEmailConfirmRouteImport.update({
-  id: '/change-email/confirm',
-  path: '/change-email/confirm',
-  getParentRoute: () => UserRouteRoute,
-} as any)
-const UserInvoicesIndexRoute = UserInvoicesIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => UserInvoicesRoute,
-} as any)
-const UserInvoicesNewRoute = UserInvoicesNewRouteImport.update({
-  id: '/new',
-  path: '/new',
-  getParentRoute: () => UserInvoicesRoute,
-} as any)
-const UserMySubscriptionsIndexRoute =
-  UserMySubscriptionsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => UserMySubscriptionsRoute,
-  } as any)
-const UserSecurityIndexRoute = UserSecurityIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => UserSecurityRoute,
-} as any)
-const UserSecurityTotpSetupRoute = UserSecurityTotpSetupRouteImport.update({
-  id: '/totp-setup',
-  path: '/totp-setup',
-  getParentRoute: () => UserSecurityRoute,
-} as any)
-const RealmIdManageApiKeysIndexRoute =
-  RealmIdManageApiKeysIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => RealmIdManageApiKeysRoute,
-  } as any)
-const RealmIdManageApiKeysNewRoute = RealmIdManageApiKeysNewRouteImport.update({
-  id: '/new',
-  path: '/new',
-  getParentRoute: () => RealmIdManageApiKeysRoute,
-} as any)
-const RealmIdManageApiKeysRevealRoute =
-  RealmIdManageApiKeysRevealRouteImport.update({
-    id: '/reveal',
-    path: '/reveal',
-    getParentRoute: () => RealmIdManageApiKeysRoute,
-  } as any)
-const RealmIdManageAuditIndexRoute = RealmIdManageAuditIndexRouteImport.update({
-  id: '/audit/',
-  path: '/audit/',
-  getParentRoute: () => RealmIdManageRouteRoute,
-} as any)
-const RealmIdManageBillingCreditBucketsRoute =
-  RealmIdManageBillingCreditBucketsRouteImport.update({
-    id: '/credit-buckets',
-    path: '/credit-buckets',
-    getParentRoute: () => RealmIdManageBillingRoute,
-  } as any)
-const RealmIdManageBillingEntitlementMappingsRoute =
-  RealmIdManageBillingEntitlementMappingsRouteImport.update({
+const ManageBillingEntitlementMappingsRoute =
+  ManageBillingEntitlementMappingsRouteImport.update({
     id: '/entitlement-mappings',
     path: '/entitlement-mappings',
-    getParentRoute: () => RealmIdManageBillingRoute,
+    getParentRoute: () => ManageBillingRoute,
   } as any)
-const RealmIdManageBillingInvoicesRoute =
-  RealmIdManageBillingInvoicesRouteImport.update({
-    id: '/invoices',
-    path: '/invoices',
-    getParentRoute: () => RealmIdManageBillingRoute,
+const ManageBillingCreditBucketsRoute =
+  ManageBillingCreditBucketsRouteImport.update({
+    id: '/credit-buckets',
+    path: '/credit-buckets',
+    getParentRoute: () => ManageBillingRoute,
   } as any)
-const RealmIdManageBillingOrdersRoute =
-  RealmIdManageBillingOrdersRouteImport.update({
-    id: '/orders',
-    path: '/orders',
-    getParentRoute: () => RealmIdManageBillingRoute,
-  } as any)
-const RealmIdManageBillingPaymentProvidersRoute =
-  RealmIdManageBillingPaymentProvidersRouteImport.update({
-    id: '/payment-providers',
-    path: '/payment-providers',
-    getParentRoute: () => RealmIdManageBillingRoute,
-  } as any)
-const RealmIdManageBillingStatisticsRoute =
-  RealmIdManageBillingStatisticsRouteImport.update({
-    id: '/statistics',
-    path: '/statistics',
-    getParentRoute: () => RealmIdManageBillingRoute,
-  } as any)
-const RealmIdManageBillingSubscriptionsRoute =
-  RealmIdManageBillingSubscriptionsRouteImport.update({
-    id: '/subscriptions',
-    path: '/subscriptions',
-    getParentRoute: () => RealmIdManageBillingRoute,
-  } as any)
-const RealmIdManageClientAppsIndexRoute =
-  RealmIdManageClientAppsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => RealmIdManageClientAppsRoute,
-  } as any)
-const RealmIdManageClientAppsNewRoute =
-  RealmIdManageClientAppsNewRouteImport.update({
-    id: '/new',
-    path: '/new',
-    getParentRoute: () => RealmIdManageClientAppsRoute,
-  } as any)
-const RealmIdManagePointsDefaultConfigRoute =
-  RealmIdManagePointsDefaultConfigRouteImport.update({
-    id: '/default-config',
-    path: '/default-config',
-    getParentRoute: () => RealmIdManagePointsRoute,
-  } as any)
-const RealmIdManagePointsRegistrationRulesRoute =
-  RealmIdManagePointsRegistrationRulesRouteImport.update({
-    id: '/registration-rules',
-    path: '/registration-rules',
-    getParentRoute: () => RealmIdManagePointsRoute,
-  } as any)
-const RealmIdManagePointsWalletsRoute =
-  RealmIdManagePointsWalletsRouteImport.update({
-    id: '/wallets',
-    path: '/wallets',
-    getParentRoute: () => RealmIdManagePointsRoute,
-  } as any)
-const RealmIdManageUsersIndexRoute = RealmIdManageUsersIndexRouteImport.update({
-  id: '/users/',
-  path: '/users/',
-  getParentRoute: () => RealmIdManageRouteRoute,
+const ManageApiKeysRevealRoute = ManageApiKeysRevealRouteImport.update({
+  id: '/reveal',
+  path: '/reveal',
+  getParentRoute: () => ManageApiKeysRoute,
 } as any)
-const RealmIdManageUsersUserIdRoute =
-  RealmIdManageUsersUserIdRouteImport.update({
-    id: '/users/$userId',
-    path: '/users/$userId',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdManageWebhooksIndexRoute =
-  RealmIdManageWebhooksIndexRouteImport.update({
-    id: '/webhooks/',
-    path: '/webhooks/',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdManageWebhooksNewRoute =
-  RealmIdManageWebhooksNewRouteImport.update({
-    id: '/webhooks/new',
-    path: '/webhooks/new',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdManageWebhooksRevealRoute =
-  RealmIdManageWebhooksRevealRouteImport.update({
-    id: '/webhooks/reveal',
-    path: '/webhooks/reveal',
-    getParentRoute: () => RealmIdManageRouteRoute,
-  } as any)
-const RealmIdUserChangeEmailConfirmRoute =
-  RealmIdUserChangeEmailConfirmRouteImport.update({
-    id: '/change-email/confirm',
-    path: '/change-email/confirm',
-    getParentRoute: () => RealmIdUserRouteRoute,
-  } as any)
-const RealmIdUserInvoicesIndexRoute =
-  RealmIdUserInvoicesIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => RealmIdUserInvoicesRoute,
-  } as any)
-const RealmIdUserInvoicesNewRoute = RealmIdUserInvoicesNewRouteImport.update({
+const ManageApiKeysNewRoute = ManageApiKeysNewRouteImport.update({
   id: '/new',
   path: '/new',
-  getParentRoute: () => RealmIdUserInvoicesRoute,
+  getParentRoute: () => ManageApiKeysRoute,
 } as any)
-const RealmIdUserMySubscriptionsIndexRoute =
-  RealmIdUserMySubscriptionsIndexRouteImport.update({
+const RealmIdUserSubscriptionHistoryRoute =
+  RealmIdUserSubscriptionHistoryRouteImport.update({
+    id: '/subscription-history',
+    path: '/subscription-history',
+    getParentRoute: () => RealmIdUserRouteRoute,
+  } as any)
+const RealmIdUserSecurityRoute = RealmIdUserSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdUserPurchasePointsRoute =
+  RealmIdUserPurchasePointsRouteImport.update({
+    id: '/purchase-points',
+    path: '/purchase-points',
+    getParentRoute: () => RealmIdUserRouteRoute,
+  } as any)
+const RealmIdUserProfileRoute = RealmIdUserProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdUserPointsRoute = RealmIdUserPointsRouteImport.update({
+  id: '/points',
+  path: '/points',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdUserMySubscriptionsRoute =
+  RealmIdUserMySubscriptionsRouteImport.update({
+    id: '/my-subscriptions',
+    path: '/my-subscriptions',
+    getParentRoute: () => RealmIdUserRouteRoute,
+  } as any)
+const RealmIdUserInvoicesRoute = RealmIdUserInvoicesRouteImport.update({
+  id: '/invoices',
+  path: '/invoices',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdUserBindEmailRoute = RealmIdUserBindEmailRouteImport.update({
+  id: '/bind-email',
+  path: '/bind-email',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdManageSubscriptionHistoryRoute =
+  RealmIdManageSubscriptionHistoryRouteImport.update({
+    id: '/subscription-history',
+    path: '/subscription-history',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageSubscriptionRoute =
+  RealmIdManageSubscriptionRouteImport.update({
+    id: '/subscription',
+    path: '/subscription',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageSettingsRoute = RealmIdManageSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManageRolesRoute = RealmIdManageRolesRouteImport.update({
+  id: '/roles',
+  path: '/roles',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManageRealmsRoute = RealmIdManageRealmsRouteImport.update({
+  id: '/realms',
+  path: '/realms',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManagePointsRoute = RealmIdManagePointsRouteImport.update({
+  id: '/points',
+  path: '/points',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManagePermissionsRoute =
+  RealmIdManagePermissionsRouteImport.update({
+    id: '/permissions',
+    path: '/permissions',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageClientAppsRoute = RealmIdManageClientAppsRouteImport.update({
+  id: '/client-apps',
+  path: '/client-apps',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManageBillingRoute = RealmIdManageBillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManageApiKeysRoute = RealmIdManageApiKeysRouteImport.update({
+  id: '/api-keys',
+  path: '/api-keys',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdLegalAgreementTypeRoute =
+  RealmIdLegalAgreementTypeRouteImport.update({
+    id: '/$agreementType',
+    path: '/$agreementType',
+    getParentRoute: () => RealmIdLegalRouteRoute,
+  } as any)
+const RealmIdDeviceUserCodeRoute = RealmIdDeviceUserCodeRouteImport.update({
+  id: '/$userCode',
+  path: '/$userCode',
+  getParentRoute: () => RealmIdDeviceRoute,
+} as any)
+const RealmIdAuthVerifyEmailRoute = RealmIdAuthVerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => RealmIdAuthRouteRoute,
+} as any)
+const RealmIdAuthSignupRoute = RealmIdAuthSignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => RealmIdAuthRouteRoute,
+} as any)
+const RealmIdAuthResetPasswordRoute =
+  RealmIdAuthResetPasswordRouteImport.update({
+    id: '/reset-password',
+    path: '/reset-password',
+    getParentRoute: () => RealmIdAuthRouteRoute,
+  } as any)
+const RealmIdAuthRegisterRoute = RealmIdAuthRegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => RealmIdAuthRouteRoute,
+} as any)
+const RealmIdAuthLoginRoute = RealmIdAuthLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => RealmIdAuthRouteRoute,
+} as any)
+const RealmIdAuthForgotPasswordRoute =
+  RealmIdAuthForgotPasswordRouteImport.update({
+    id: '/forgot-password',
+    path: '/forgot-password',
+    getParentRoute: () => RealmIdAuthRouteRoute,
+  } as any)
+const RealmIdAuthConsentRoute = RealmIdAuthConsentRouteImport.update({
+  id: '/consent',
+  path: '/consent',
+  getParentRoute: () => RealmIdAuthRouteRoute,
+} as any)
+const ManageBillingPaymentProvidersIndexRoute =
+  ManageBillingPaymentProvidersIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => RealmIdUserMySubscriptionsRoute,
-  } as any)
-const RealmIdUserSecurityIndexRoute =
-  RealmIdUserSecurityIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => RealmIdUserSecurityRoute,
-  } as any)
-const RealmIdUserSecurityTotpSetupRoute =
-  RealmIdUserSecurityTotpSetupRouteImport.update({
-    id: '/totp-setup',
-    path: '/totp-setup',
-    getParentRoute: () => RealmIdUserSecurityRoute,
-  } as any)
-const ManageApiKeysApiKeyIdEditRoute =
-  ManageApiKeysApiKeyIdEditRouteImport.update({
-    id: '/$apiKeyId/edit',
-    path: '/$apiKeyId/edit',
-    getParentRoute: () => ManageApiKeysRoute,
-  } as any)
-const ManageBillingCreditBucketsIndexRoute =
-  ManageBillingCreditBucketsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => ManageBillingCreditBucketsRoute,
-  } as any)
-const ManageBillingCreditBucketsOverviewRoute =
-  ManageBillingCreditBucketsOverviewRouteImport.update({
-    id: '/overview',
-    path: '/overview',
-    getParentRoute: () => ManageBillingCreditBucketsRoute,
-  } as any)
-const ManageBillingEntitlementMappingsIndexRoute =
-  ManageBillingEntitlementMappingsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => ManageBillingEntitlementMappingsRoute,
-  } as any)
-const ManageBillingEntitlementMappingsNewRoute =
-  ManageBillingEntitlementMappingsNewRouteImport.update({
-    id: '/new',
-    path: '/new',
-    getParentRoute: () => ManageBillingEntitlementMappingsRoute,
+    getParentRoute: () => ManageBillingPaymentProvidersRoute,
   } as any)
 const ManageBillingInvoicesIndexRoute =
   ManageBillingInvoicesIndexRouteImport.update({
@@ -881,34 +699,80 @@ const ManageBillingInvoicesIndexRoute =
     path: '/',
     getParentRoute: () => ManageBillingInvoicesRoute,
   } as any)
-const ManageBillingInvoicesNewRoute =
-  ManageBillingInvoicesNewRouteImport.update({
-    id: '/new',
-    path: '/new',
-    getParentRoute: () => ManageBillingInvoicesRoute,
-  } as any)
-const ManageBillingPaymentProvidersIndexRoute =
-  ManageBillingPaymentProvidersIndexRouteImport.update({
+const ManageBillingEntitlementMappingsIndexRoute =
+  ManageBillingEntitlementMappingsIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => ManageBillingPaymentProvidersRoute,
+    getParentRoute: () => ManageBillingEntitlementMappingsRoute,
   } as any)
-const ManageBillingPaymentProvidersAppleRoute =
-  ManageBillingPaymentProvidersAppleRouteImport.update({
-    id: '/apple',
-    path: '/apple',
-    getParentRoute: () => ManageBillingPaymentProvidersRoute,
+const ManageBillingCreditBucketsIndexRoute =
+  ManageBillingCreditBucketsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => ManageBillingCreditBucketsRoute,
   } as any)
-const ManageBillingPaymentProvidersCreemRoute =
-  ManageBillingPaymentProvidersCreemRouteImport.update({
-    id: '/creem',
-    path: '/creem',
-    getParentRoute: () => ManageBillingPaymentProvidersRoute,
+const RealmIdUserSecurityIndexRoute =
+  RealmIdUserSecurityIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdUserSecurityRoute,
   } as any)
-const ManageBillingPaymentProvidersGoogleRoute =
-  ManageBillingPaymentProvidersGoogleRouteImport.update({
-    id: '/google',
-    path: '/google',
+const RealmIdUserMySubscriptionsIndexRoute =
+  RealmIdUserMySubscriptionsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdUserMySubscriptionsRoute,
+  } as any)
+const RealmIdUserInvoicesIndexRoute =
+  RealmIdUserInvoicesIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdUserInvoicesRoute,
+  } as any)
+const RealmIdManageWebhooksIndexRoute =
+  RealmIdManageWebhooksIndexRouteImport.update({
+    id: '/webhooks/',
+    path: '/webhooks/',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageUsersIndexRoute = RealmIdManageUsersIndexRouteImport.update({
+  id: '/users/',
+  path: '/users/',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManageClientAppsIndexRoute =
+  RealmIdManageClientAppsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdManageClientAppsRoute,
+  } as any)
+const RealmIdManageAuditIndexRoute = RealmIdManageAuditIndexRouteImport.update({
+  id: '/audit/',
+  path: '/audit/',
+  getParentRoute: () => RealmIdManageRouteRoute,
+} as any)
+const RealmIdManageApiKeysIndexRoute =
+  RealmIdManageApiKeysIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdManageApiKeysRoute,
+  } as any)
+const ManageWebhooksWebhookIdEditRoute =
+  ManageWebhooksWebhookIdEditRouteImport.update({
+    id: '/webhooks/$webhookId/edit',
+    path: '/webhooks/$webhookId/edit',
+    getParentRoute: () => ManageRouteRoute,
+  } as any)
+const ManageClientAppsClientAppIdEditRoute =
+  ManageClientAppsClientAppIdEditRouteImport.update({
+    id: '/$clientAppId/edit',
+    path: '/$clientAppId/edit',
+    getParentRoute: () => ManageClientAppsRoute,
+  } as any)
+const ManageBillingPaymentProvidersWechatRoute =
+  ManageBillingPaymentProvidersWechatRouteImport.update({
+    id: '/wechat',
+    path: '/wechat',
     getParentRoute: () => ManageBillingPaymentProvidersRoute,
   } as any)
 const ManageBillingPaymentProvidersStripeRoute =
@@ -917,53 +781,165 @@ const ManageBillingPaymentProvidersStripeRoute =
     path: '/stripe',
     getParentRoute: () => ManageBillingPaymentProvidersRoute,
   } as any)
-const ManageBillingPaymentProvidersWechatRoute =
-  ManageBillingPaymentProvidersWechatRouteImport.update({
-    id: '/wechat',
-    path: '/wechat',
+const ManageBillingPaymentProvidersGoogleRoute =
+  ManageBillingPaymentProvidersGoogleRouteImport.update({
+    id: '/google',
+    path: '/google',
     getParentRoute: () => ManageBillingPaymentProvidersRoute,
   } as any)
-const ManageClientAppsClientAppIdEditRoute =
-  ManageClientAppsClientAppIdEditRouteImport.update({
-    id: '/$clientAppId/edit',
-    path: '/$clientAppId/edit',
-    getParentRoute: () => ManageClientAppsRoute,
+const ManageBillingPaymentProvidersCreemRoute =
+  ManageBillingPaymentProvidersCreemRouteImport.update({
+    id: '/creem',
+    path: '/creem',
+    getParentRoute: () => ManageBillingPaymentProvidersRoute,
   } as any)
-const ManageWebhooksWebhookIdEditRoute =
-  ManageWebhooksWebhookIdEditRouteImport.update({
-    id: '/webhooks/$webhookId/edit',
-    path: '/webhooks/$webhookId/edit',
-    getParentRoute: () => ManageRouteRoute,
+const ManageBillingPaymentProvidersAppleRoute =
+  ManageBillingPaymentProvidersAppleRouteImport.update({
+    id: '/apple',
+    path: '/apple',
+    getParentRoute: () => ManageBillingPaymentProvidersRoute,
   } as any)
-const RealmIdManageApiKeysApiKeyIdEditRoute =
-  RealmIdManageApiKeysApiKeyIdEditRouteImport.update({
-    id: '/$apiKeyId/edit',
-    path: '/$apiKeyId/edit',
-    getParentRoute: () => RealmIdManageApiKeysRoute,
-  } as any)
-const RealmIdManageBillingCreditBucketsIndexRoute =
-  RealmIdManageBillingCreditBucketsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => RealmIdManageBillingCreditBucketsRoute,
-  } as any)
-const RealmIdManageBillingCreditBucketsOverviewRoute =
-  RealmIdManageBillingCreditBucketsOverviewRouteImport.update({
-    id: '/overview',
-    path: '/overview',
-    getParentRoute: () => RealmIdManageBillingCreditBucketsRoute,
-  } as any)
-const RealmIdManageBillingEntitlementMappingsIndexRoute =
-  RealmIdManageBillingEntitlementMappingsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => RealmIdManageBillingEntitlementMappingsRoute,
-  } as any)
-const RealmIdManageBillingEntitlementMappingsNewRoute =
-  RealmIdManageBillingEntitlementMappingsNewRouteImport.update({
+const ManageBillingInvoicesNewRoute =
+  ManageBillingInvoicesNewRouteImport.update({
     id: '/new',
     path: '/new',
-    getParentRoute: () => RealmIdManageBillingEntitlementMappingsRoute,
+    getParentRoute: () => ManageBillingInvoicesRoute,
+  } as any)
+const ManageBillingEntitlementMappingsNewRoute =
+  ManageBillingEntitlementMappingsNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => ManageBillingEntitlementMappingsRoute,
+  } as any)
+const ManageBillingCreditBucketsOverviewRoute =
+  ManageBillingCreditBucketsOverviewRouteImport.update({
+    id: '/overview',
+    path: '/overview',
+    getParentRoute: () => ManageBillingCreditBucketsRoute,
+  } as any)
+const ManageApiKeysApiKeyIdEditRoute =
+  ManageApiKeysApiKeyIdEditRouteImport.update({
+    id: '/$apiKeyId/edit',
+    path: '/$apiKeyId/edit',
+    getParentRoute: () => ManageApiKeysRoute,
+  } as any)
+const RealmIdUserSecurityTotpSetupRoute =
+  RealmIdUserSecurityTotpSetupRouteImport.update({
+    id: '/totp-setup',
+    path: '/totp-setup',
+    getParentRoute: () => RealmIdUserSecurityRoute,
+  } as any)
+const RealmIdUserInvoicesNewRoute = RealmIdUserInvoicesNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => RealmIdUserInvoicesRoute,
+} as any)
+const RealmIdUserChangeEmailConfirmRoute =
+  RealmIdUserChangeEmailConfirmRouteImport.update({
+    id: '/change-email/confirm',
+    path: '/change-email/confirm',
+    getParentRoute: () => RealmIdUserRouteRoute,
+  } as any)
+const RealmIdManageWebhooksRevealRoute =
+  RealmIdManageWebhooksRevealRouteImport.update({
+    id: '/webhooks/reveal',
+    path: '/webhooks/reveal',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageWebhooksNewRoute =
+  RealmIdManageWebhooksNewRouteImport.update({
+    id: '/webhooks/new',
+    path: '/webhooks/new',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageUsersUserIdRoute =
+  RealmIdManageUsersUserIdRouteImport.update({
+    id: '/users/$userId',
+    path: '/users/$userId',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManagePointsWalletsRoute =
+  RealmIdManagePointsWalletsRouteImport.update({
+    id: '/wallets',
+    path: '/wallets',
+    getParentRoute: () => RealmIdManagePointsRoute,
+  } as any)
+const RealmIdManagePointsRegistrationRulesRoute =
+  RealmIdManagePointsRegistrationRulesRouteImport.update({
+    id: '/registration-rules',
+    path: '/registration-rules',
+    getParentRoute: () => RealmIdManagePointsRoute,
+  } as any)
+const RealmIdManagePointsDefaultConfigRoute =
+  RealmIdManagePointsDefaultConfigRouteImport.update({
+    id: '/default-config',
+    path: '/default-config',
+    getParentRoute: () => RealmIdManagePointsRoute,
+  } as any)
+const RealmIdManageClientAppsNewRoute =
+  RealmIdManageClientAppsNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => RealmIdManageClientAppsRoute,
+  } as any)
+const RealmIdManageBillingSubscriptionsRoute =
+  RealmIdManageBillingSubscriptionsRouteImport.update({
+    id: '/subscriptions',
+    path: '/subscriptions',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageBillingStatisticsRoute =
+  RealmIdManageBillingStatisticsRouteImport.update({
+    id: '/statistics',
+    path: '/statistics',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageBillingPaymentProvidersRoute =
+  RealmIdManageBillingPaymentProvidersRouteImport.update({
+    id: '/payment-providers',
+    path: '/payment-providers',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageBillingOrdersRoute =
+  RealmIdManageBillingOrdersRouteImport.update({
+    id: '/orders',
+    path: '/orders',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageBillingInvoicesRoute =
+  RealmIdManageBillingInvoicesRouteImport.update({
+    id: '/invoices',
+    path: '/invoices',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageBillingEntitlementMappingsRoute =
+  RealmIdManageBillingEntitlementMappingsRouteImport.update({
+    id: '/entitlement-mappings',
+    path: '/entitlement-mappings',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageBillingCreditBucketsRoute =
+  RealmIdManageBillingCreditBucketsRouteImport.update({
+    id: '/credit-buckets',
+    path: '/credit-buckets',
+    getParentRoute: () => RealmIdManageBillingRoute,
+  } as any)
+const RealmIdManageApiKeysRevealRoute =
+  RealmIdManageApiKeysRevealRouteImport.update({
+    id: '/reveal',
+    path: '/reveal',
+    getParentRoute: () => RealmIdManageApiKeysRoute,
+  } as any)
+const RealmIdManageApiKeysNewRoute = RealmIdManageApiKeysNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => RealmIdManageApiKeysRoute,
+} as any)
+const RealmIdManageBillingPaymentProvidersIndexRoute =
+  RealmIdManageBillingPaymentProvidersIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
   } as any)
 const RealmIdManageBillingInvoicesIndexRoute =
   RealmIdManageBillingInvoicesIndexRouteImport.update({
@@ -971,34 +947,46 @@ const RealmIdManageBillingInvoicesIndexRoute =
     path: '/',
     getParentRoute: () => RealmIdManageBillingInvoicesRoute,
   } as any)
-const RealmIdManageBillingInvoicesNewRoute =
-  RealmIdManageBillingInvoicesNewRouteImport.update({
-    id: '/new',
-    path: '/new',
-    getParentRoute: () => RealmIdManageBillingInvoicesRoute,
-  } as any)
-const RealmIdManageBillingPaymentProvidersIndexRoute =
-  RealmIdManageBillingPaymentProvidersIndexRouteImport.update({
+const RealmIdManageBillingEntitlementMappingsIndexRoute =
+  RealmIdManageBillingEntitlementMappingsIndexRouteImport.update({
     id: '/',
     path: '/',
-    getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
+    getParentRoute: () => RealmIdManageBillingEntitlementMappingsRoute,
   } as any)
-const RealmIdManageBillingPaymentProvidersAppleRoute =
-  RealmIdManageBillingPaymentProvidersAppleRouteImport.update({
-    id: '/apple',
-    path: '/apple',
-    getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
+const RealmIdManageBillingCreditBucketsIndexRoute =
+  RealmIdManageBillingCreditBucketsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => RealmIdManageBillingCreditBucketsRoute,
   } as any)
-const RealmIdManageBillingPaymentProvidersCreemRoute =
-  RealmIdManageBillingPaymentProvidersCreemRouteImport.update({
-    id: '/creem',
-    path: '/creem',
-    getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
+const ManageBillingInvoicesInvoiceIdEditRoute =
+  ManageBillingInvoicesInvoiceIdEditRouteImport.update({
+    id: '/$invoiceId/edit',
+    path: '/$invoiceId/edit',
+    getParentRoute: () => ManageBillingInvoicesRoute,
   } as any)
-const RealmIdManageBillingPaymentProvidersGoogleRoute =
-  RealmIdManageBillingPaymentProvidersGoogleRouteImport.update({
-    id: '/google',
-    path: '/google',
+const RealmIdUserMySubscriptionsSubscriptionIdHistoryRoute =
+  RealmIdUserMySubscriptionsSubscriptionIdHistoryRouteImport.update({
+    id: '/$subscriptionId/history',
+    path: '/$subscriptionId/history',
+    getParentRoute: () => RealmIdUserMySubscriptionsRoute,
+  } as any)
+const RealmIdManageWebhooksWebhookIdEditRoute =
+  RealmIdManageWebhooksWebhookIdEditRouteImport.update({
+    id: '/webhooks/$webhookId/edit',
+    path: '/webhooks/$webhookId/edit',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageClientAppsClientAppIdEditRoute =
+  RealmIdManageClientAppsClientAppIdEditRouteImport.update({
+    id: '/$clientAppId/edit',
+    path: '/$clientAppId/edit',
+    getParentRoute: () => RealmIdManageClientAppsRoute,
+  } as any)
+const RealmIdManageBillingPaymentProvidersWechatRoute =
+  RealmIdManageBillingPaymentProvidersWechatRouteImport.update({
+    id: '/wechat',
+    path: '/wechat',
     getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
   } as any)
 const RealmIdManageBillingPaymentProvidersStripeRoute =
@@ -1007,35 +995,47 @@ const RealmIdManageBillingPaymentProvidersStripeRoute =
     path: '/stripe',
     getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
   } as any)
-const RealmIdManageBillingPaymentProvidersWechatRoute =
-  RealmIdManageBillingPaymentProvidersWechatRouteImport.update({
-    id: '/wechat',
-    path: '/wechat',
+const RealmIdManageBillingPaymentProvidersGoogleRoute =
+  RealmIdManageBillingPaymentProvidersGoogleRouteImport.update({
+    id: '/google',
+    path: '/google',
     getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
   } as any)
-const RealmIdManageClientAppsClientAppIdEditRoute =
-  RealmIdManageClientAppsClientAppIdEditRouteImport.update({
-    id: '/$clientAppId/edit',
-    path: '/$clientAppId/edit',
-    getParentRoute: () => RealmIdManageClientAppsRoute,
+const RealmIdManageBillingPaymentProvidersCreemRoute =
+  RealmIdManageBillingPaymentProvidersCreemRouteImport.update({
+    id: '/creem',
+    path: '/creem',
+    getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
   } as any)
-const RealmIdManageWebhooksWebhookIdEditRoute =
-  RealmIdManageWebhooksWebhookIdEditRouteImport.update({
-    id: '/webhooks/$webhookId/edit',
-    path: '/webhooks/$webhookId/edit',
-    getParentRoute: () => RealmIdManageRouteRoute,
+const RealmIdManageBillingPaymentProvidersAppleRoute =
+  RealmIdManageBillingPaymentProvidersAppleRouteImport.update({
+    id: '/apple',
+    path: '/apple',
+    getParentRoute: () => RealmIdManageBillingPaymentProvidersRoute,
   } as any)
-const RealmIdUserMySubscriptionsSubscriptionIdHistoryRoute =
-  RealmIdUserMySubscriptionsSubscriptionIdHistoryRouteImport.update({
-    id: '/$subscriptionId/history',
-    path: '/$subscriptionId/history',
-    getParentRoute: () => RealmIdUserMySubscriptionsRoute,
+const RealmIdManageBillingInvoicesNewRoute =
+  RealmIdManageBillingInvoicesNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => RealmIdManageBillingInvoicesRoute,
   } as any)
-const ManageBillingInvoicesInvoiceIdEditRoute =
-  ManageBillingInvoicesInvoiceIdEditRouteImport.update({
-    id: '/$invoiceId/edit',
-    path: '/$invoiceId/edit',
-    getParentRoute: () => ManageBillingInvoicesRoute,
+const RealmIdManageBillingEntitlementMappingsNewRoute =
+  RealmIdManageBillingEntitlementMappingsNewRouteImport.update({
+    id: '/new',
+    path: '/new',
+    getParentRoute: () => RealmIdManageBillingEntitlementMappingsRoute,
+  } as any)
+const RealmIdManageBillingCreditBucketsOverviewRoute =
+  RealmIdManageBillingCreditBucketsOverviewRouteImport.update({
+    id: '/overview',
+    path: '/overview',
+    getParentRoute: () => RealmIdManageBillingCreditBucketsRoute,
+  } as any)
+const RealmIdManageApiKeysApiKeyIdEditRoute =
+  RealmIdManageApiKeysApiKeyIdEditRouteImport.update({
+    id: '/$apiKeyId/edit',
+    path: '/$apiKeyId/edit',
+    getParentRoute: () => RealmIdManageApiKeysRoute,
   } as any)
 const RealmIdManageBillingInvoicesInvoiceIdEditRoute =
   RealmIdManageBillingInvoicesInvoiceIdEditRouteImport.update({
@@ -1985,25 +1985,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/$realmId': {
-      id: '/$realmId'
-      path: '/$realmId'
-      fullPath: '/$realmId'
-      preLoaderRoute: typeof RealmIdRouteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/auth': {
-      id: '/auth'
-      path: '/auth'
-      fullPath: '/auth'
-      preLoaderRoute: typeof AuthRouteRouteImport
+    '/device': {
+      id: '/device'
+      path: '/device'
+      fullPath: '/device'
+      preLoaderRoute: typeof DeviceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/callback': {
@@ -2013,18 +1999,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/device': {
-      id: '/device'
-      path: '/device'
-      fullPath: '/device'
-      preLoaderRoute: typeof DeviceRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/legal': {
-      id: '/legal'
-      path: '/legal'
-      fullPath: '/legal'
-      preLoaderRoute: typeof LegalRouteRouteImport
+    '/user': {
+      id: '/user'
+      path: '/user'
+      fullPath: '/user'
+      preLoaderRoute: typeof UserRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manage': {
@@ -2034,194 +2013,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/user': {
-      id: '/user'
-      path: '/user'
-      fullPath: '/user'
-      preLoaderRoute: typeof UserRouteRouteImport
+    '/legal': {
+      id: '/legal'
+      path: '/legal'
+      fullPath: '/legal'
+      preLoaderRoute: typeof LegalRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/$realmId/auth': {
-      id: '/$realmId/auth'
+    '/auth': {
+      id: '/auth'
       path: '/auth'
-      fullPath: '/$realmId/auth'
-      preLoaderRoute: typeof RealmIdAuthRouteRouteImport
-      parentRoute: typeof RealmIdRouteRoute
+      fullPath: '/auth'
+      preLoaderRoute: typeof AuthRouteRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/$realmId/device': {
-      id: '/$realmId/device'
-      path: '/device'
-      fullPath: '/$realmId/device'
-      preLoaderRoute: typeof RealmIdDeviceRouteImport
-      parentRoute: typeof RealmIdRouteRoute
+    '/$realmId': {
+      id: '/$realmId'
+      path: '/$realmId'
+      fullPath: '/$realmId'
+      preLoaderRoute: typeof RealmIdRouteRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/$realmId/legal': {
-      id: '/$realmId/legal'
-      path: '/legal'
-      fullPath: '/$realmId/legal'
-      preLoaderRoute: typeof RealmIdLegalRouteRouteImport
-      parentRoute: typeof RealmIdRouteRoute
-    }
-    '/$realmId/manage': {
-      id: '/$realmId/manage'
-      path: '/manage'
-      fullPath: '/$realmId/manage'
-      preLoaderRoute: typeof RealmIdManageRouteRouteImport
-      parentRoute: typeof RealmIdRouteRoute
-    }
-    '/$realmId/user': {
-      id: '/$realmId/user'
-      path: '/user'
-      fullPath: '/$realmId/user'
-      preLoaderRoute: typeof RealmIdUserRouteRouteImport
-      parentRoute: typeof RealmIdRouteRoute
-    }
-    '/auth/consent': {
-      id: '/auth/consent'
-      path: '/consent'
-      fullPath: '/auth/consent'
-      preLoaderRoute: typeof AuthConsentRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/auth/forgot-password': {
-      id: '/auth/forgot-password'
-      path: '/forgot-password'
-      fullPath: '/auth/forgot-password'
-      preLoaderRoute: typeof AuthForgotPasswordRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/auth/login': {
-      id: '/auth/login'
-      path: '/login'
-      fullPath: '/auth/login'
-      preLoaderRoute: typeof AuthLoginRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/auth/register': {
-      id: '/auth/register'
-      path: '/register'
-      fullPath: '/auth/register'
-      preLoaderRoute: typeof AuthRegisterRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/auth/reset-password': {
-      id: '/auth/reset-password'
-      path: '/reset-password'
-      fullPath: '/auth/reset-password'
-      preLoaderRoute: typeof AuthResetPasswordRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/auth/signup': {
-      id: '/auth/signup'
-      path: '/signup'
-      fullPath: '/auth/signup'
-      preLoaderRoute: typeof AuthSignupRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/auth/verify-email': {
-      id: '/auth/verify-email'
-      path: '/verify-email'
-      fullPath: '/auth/verify-email'
-      preLoaderRoute: typeof AuthVerifyEmailRouteImport
-      parentRoute: typeof AuthRouteRoute
-    }
-    '/device/': {
-      id: '/device/'
+    '/': {
+      id: '/'
       path: '/'
-      fullPath: '/device/'
-      preLoaderRoute: typeof DeviceIndexRouteImport
-      parentRoute: typeof DeviceRoute
-    }
-    '/device/$userCode': {
-      id: '/device/$userCode'
-      path: '/$userCode'
-      fullPath: '/device/$userCode'
-      preLoaderRoute: typeof DeviceUserCodeRouteImport
-      parentRoute: typeof DeviceRoute
-    }
-    '/legal/$agreementType': {
-      id: '/legal/$agreementType'
-      path: '/$agreementType'
-      fullPath: '/legal/$agreementType'
-      preLoaderRoute: typeof LegalAgreementTypeRouteImport
-      parentRoute: typeof LegalRouteRoute
-    }
-    '/manage/': {
-      id: '/manage/'
-      path: '/'
-      fullPath: '/manage/'
-      preLoaderRoute: typeof ManageIndexRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/api-keys': {
-      id: '/manage/api-keys'
-      path: '/api-keys'
-      fullPath: '/manage/api-keys'
-      preLoaderRoute: typeof ManageApiKeysRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/billing': {
-      id: '/manage/billing'
-      path: '/billing'
-      fullPath: '/manage/billing'
-      preLoaderRoute: typeof ManageBillingRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/client-apps': {
-      id: '/manage/client-apps'
-      path: '/client-apps'
-      fullPath: '/manage/client-apps'
-      preLoaderRoute: typeof ManageClientAppsRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/permissions': {
-      id: '/manage/permissions'
-      path: '/permissions'
-      fullPath: '/manage/permissions'
-      preLoaderRoute: typeof ManagePermissionsRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/points': {
-      id: '/manage/points'
-      path: '/points'
-      fullPath: '/manage/points'
-      preLoaderRoute: typeof ManagePointsRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/realms': {
-      id: '/manage/realms'
-      path: '/realms'
-      fullPath: '/manage/realms'
-      preLoaderRoute: typeof ManageRealmsRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/roles': {
-      id: '/manage/roles'
-      path: '/roles'
-      fullPath: '/manage/roles'
-      preLoaderRoute: typeof ManageRolesRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/settings': {
-      id: '/manage/settings'
-      path: '/settings'
-      fullPath: '/manage/settings'
-      preLoaderRoute: typeof ManageSettingsRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/subscription': {
-      id: '/manage/subscription'
-      path: '/subscription'
-      fullPath: '/manage/subscription'
-      preLoaderRoute: typeof ManageSubscriptionRouteImport
-      parentRoute: typeof ManageRouteRoute
-    }
-    '/manage/subscription-history': {
-      id: '/manage/subscription-history'
-      path: '/subscription-history'
-      fullPath: '/manage/subscription-history'
-      preLoaderRoute: typeof ManageSubscriptionHistoryRouteImport
-      parentRoute: typeof ManageRouteRoute
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/user/': {
       id: '/user/'
@@ -2230,46 +2048,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UserIndexRouteImport
       parentRoute: typeof UserRouteRoute
     }
-    '/user/bind-email': {
-      id: '/user/bind-email'
-      path: '/bind-email'
-      fullPath: '/user/bind-email'
-      preLoaderRoute: typeof UserBindEmailRouteImport
-      parentRoute: typeof UserRouteRoute
+    '/manage/': {
+      id: '/manage/'
+      path: '/'
+      fullPath: '/manage/'
+      preLoaderRoute: typeof ManageIndexRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/user/invoices': {
-      id: '/user/invoices'
-      path: '/invoices'
-      fullPath: '/user/invoices'
-      preLoaderRoute: typeof UserInvoicesRouteImport
-      parentRoute: typeof UserRouteRoute
+    '/device/': {
+      id: '/device/'
+      path: '/'
+      fullPath: '/device/'
+      preLoaderRoute: typeof DeviceIndexRouteImport
+      parentRoute: typeof DeviceRoute
     }
-    '/user/my-subscriptions': {
-      id: '/user/my-subscriptions'
-      path: '/my-subscriptions'
-      fullPath: '/user/my-subscriptions'
-      preLoaderRoute: typeof UserMySubscriptionsRouteImport
-      parentRoute: typeof UserRouteRoute
-    }
-    '/user/points': {
-      id: '/user/points'
-      path: '/points'
-      fullPath: '/user/points'
-      preLoaderRoute: typeof UserPointsRouteImport
-      parentRoute: typeof UserRouteRoute
-    }
-    '/user/profile': {
-      id: '/user/profile'
-      path: '/profile'
-      fullPath: '/user/profile'
-      preLoaderRoute: typeof UserProfileRouteImport
-      parentRoute: typeof UserRouteRoute
-    }
-    '/user/purchase-points': {
-      id: '/user/purchase-points'
-      path: '/purchase-points'
-      fullPath: '/user/purchase-points'
-      preLoaderRoute: typeof UserPurchasePointsRouteImport
+    '/user/subscription-history': {
+      id: '/user/subscription-history'
+      path: '/subscription-history'
+      fullPath: '/user/subscription-history'
+      preLoaderRoute: typeof UserSubscriptionHistoryRouteImport
       parentRoute: typeof UserRouteRoute
     }
     '/user/security': {
@@ -2279,334 +2076,243 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UserSecurityRouteImport
       parentRoute: typeof UserRouteRoute
     }
-    '/user/subscription-history': {
-      id: '/user/subscription-history'
-      path: '/subscription-history'
-      fullPath: '/user/subscription-history'
-      preLoaderRoute: typeof UserSubscriptionHistoryRouteImport
+    '/user/purchase-points': {
+      id: '/user/purchase-points'
+      path: '/purchase-points'
+      fullPath: '/user/purchase-points'
+      preLoaderRoute: typeof UserPurchasePointsRouteImport
       parentRoute: typeof UserRouteRoute
     }
-    '/$realmId/auth/consent': {
-      id: '/$realmId/auth/consent'
-      path: '/consent'
-      fullPath: '/$realmId/auth/consent'
-      preLoaderRoute: typeof RealmIdAuthConsentRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/auth/forgot-password': {
-      id: '/$realmId/auth/forgot-password'
-      path: '/forgot-password'
-      fullPath: '/$realmId/auth/forgot-password'
-      preLoaderRoute: typeof RealmIdAuthForgotPasswordRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/auth/login': {
-      id: '/$realmId/auth/login'
-      path: '/login'
-      fullPath: '/$realmId/auth/login'
-      preLoaderRoute: typeof RealmIdAuthLoginRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/auth/register': {
-      id: '/$realmId/auth/register'
-      path: '/register'
-      fullPath: '/$realmId/auth/register'
-      preLoaderRoute: typeof RealmIdAuthRegisterRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/auth/reset-password': {
-      id: '/$realmId/auth/reset-password'
-      path: '/reset-password'
-      fullPath: '/$realmId/auth/reset-password'
-      preLoaderRoute: typeof RealmIdAuthResetPasswordRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/auth/signup': {
-      id: '/$realmId/auth/signup'
-      path: '/signup'
-      fullPath: '/$realmId/auth/signup'
-      preLoaderRoute: typeof RealmIdAuthSignupRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/auth/verify-email': {
-      id: '/$realmId/auth/verify-email'
-      path: '/verify-email'
-      fullPath: '/$realmId/auth/verify-email'
-      preLoaderRoute: typeof RealmIdAuthVerifyEmailRouteImport
-      parentRoute: typeof RealmIdAuthRouteRoute
-    }
-    '/$realmId/device/': {
-      id: '/$realmId/device/'
-      path: '/'
-      fullPath: '/$realmId/device/'
-      preLoaderRoute: typeof RealmIdDeviceIndexRouteImport
-      parentRoute: typeof RealmIdDeviceRoute
-    }
-    '/$realmId/device/$userCode': {
-      id: '/$realmId/device/$userCode'
-      path: '/$userCode'
-      fullPath: '/$realmId/device/$userCode'
-      preLoaderRoute: typeof RealmIdDeviceUserCodeRouteImport
-      parentRoute: typeof RealmIdDeviceRoute
-    }
-    '/$realmId/legal/$agreementType': {
-      id: '/$realmId/legal/$agreementType'
-      path: '/$agreementType'
-      fullPath: '/$realmId/legal/$agreementType'
-      preLoaderRoute: typeof RealmIdLegalAgreementTypeRouteImport
-      parentRoute: typeof RealmIdLegalRouteRoute
-    }
-    '/$realmId/manage/': {
-      id: '/$realmId/manage/'
-      path: '/'
-      fullPath: '/$realmId/manage/'
-      preLoaderRoute: typeof RealmIdManageIndexRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/api-keys': {
-      id: '/$realmId/manage/api-keys'
-      path: '/api-keys'
-      fullPath: '/$realmId/manage/api-keys'
-      preLoaderRoute: typeof RealmIdManageApiKeysRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/billing': {
-      id: '/$realmId/manage/billing'
-      path: '/billing'
-      fullPath: '/$realmId/manage/billing'
-      preLoaderRoute: typeof RealmIdManageBillingRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/client-apps': {
-      id: '/$realmId/manage/client-apps'
-      path: '/client-apps'
-      fullPath: '/$realmId/manage/client-apps'
-      preLoaderRoute: typeof RealmIdManageClientAppsRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/permissions': {
-      id: '/$realmId/manage/permissions'
-      path: '/permissions'
-      fullPath: '/$realmId/manage/permissions'
-      preLoaderRoute: typeof RealmIdManagePermissionsRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/points': {
-      id: '/$realmId/manage/points'
-      path: '/points'
-      fullPath: '/$realmId/manage/points'
-      preLoaderRoute: typeof RealmIdManagePointsRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/realms': {
-      id: '/$realmId/manage/realms'
-      path: '/realms'
-      fullPath: '/$realmId/manage/realms'
-      preLoaderRoute: typeof RealmIdManageRealmsRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/roles': {
-      id: '/$realmId/manage/roles'
-      path: '/roles'
-      fullPath: '/$realmId/manage/roles'
-      preLoaderRoute: typeof RealmIdManageRolesRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/settings': {
-      id: '/$realmId/manage/settings'
-      path: '/settings'
-      fullPath: '/$realmId/manage/settings'
-      preLoaderRoute: typeof RealmIdManageSettingsRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/subscription': {
-      id: '/$realmId/manage/subscription'
-      path: '/subscription'
-      fullPath: '/$realmId/manage/subscription'
-      preLoaderRoute: typeof RealmIdManageSubscriptionRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/subscription-history': {
-      id: '/$realmId/manage/subscription-history'
-      path: '/subscription-history'
-      fullPath: '/$realmId/manage/subscription-history'
-      preLoaderRoute: typeof RealmIdManageSubscriptionHistoryRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/user/': {
-      id: '/$realmId/user/'
-      path: '/'
-      fullPath: '/$realmId/user/'
-      preLoaderRoute: typeof RealmIdUserIndexRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/$realmId/user/bind-email': {
-      id: '/$realmId/user/bind-email'
-      path: '/bind-email'
-      fullPath: '/$realmId/user/bind-email'
-      preLoaderRoute: typeof RealmIdUserBindEmailRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/$realmId/user/invoices': {
-      id: '/$realmId/user/invoices'
-      path: '/invoices'
-      fullPath: '/$realmId/user/invoices'
-      preLoaderRoute: typeof RealmIdUserInvoicesRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/$realmId/user/my-subscriptions': {
-      id: '/$realmId/user/my-subscriptions'
-      path: '/my-subscriptions'
-      fullPath: '/$realmId/user/my-subscriptions'
-      preLoaderRoute: typeof RealmIdUserMySubscriptionsRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/$realmId/user/points': {
-      id: '/$realmId/user/points'
-      path: '/points'
-      fullPath: '/$realmId/user/points'
-      preLoaderRoute: typeof RealmIdUserPointsRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/$realmId/user/profile': {
-      id: '/$realmId/user/profile'
+    '/user/profile': {
+      id: '/user/profile'
       path: '/profile'
-      fullPath: '/$realmId/user/profile'
-      preLoaderRoute: typeof RealmIdUserProfileRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
+      fullPath: '/user/profile'
+      preLoaderRoute: typeof UserProfileRouteImport
+      parentRoute: typeof UserRouteRoute
     }
-    '/$realmId/user/purchase-points': {
-      id: '/$realmId/user/purchase-points'
-      path: '/purchase-points'
-      fullPath: '/$realmId/user/purchase-points'
-      preLoaderRoute: typeof RealmIdUserPurchasePointsRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
+    '/user/points': {
+      id: '/user/points'
+      path: '/points'
+      fullPath: '/user/points'
+      preLoaderRoute: typeof UserPointsRouteImport
+      parentRoute: typeof UserRouteRoute
     }
-    '/$realmId/user/security': {
-      id: '/$realmId/user/security'
-      path: '/security'
-      fullPath: '/$realmId/user/security'
-      preLoaderRoute: typeof RealmIdUserSecurityRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
+    '/user/my-subscriptions': {
+      id: '/user/my-subscriptions'
+      path: '/my-subscriptions'
+      fullPath: '/user/my-subscriptions'
+      preLoaderRoute: typeof UserMySubscriptionsRouteImport
+      parentRoute: typeof UserRouteRoute
     }
-    '/$realmId/user/subscription-history': {
-      id: '/$realmId/user/subscription-history'
+    '/user/invoices': {
+      id: '/user/invoices'
+      path: '/invoices'
+      fullPath: '/user/invoices'
+      preLoaderRoute: typeof UserInvoicesRouteImport
+      parentRoute: typeof UserRouteRoute
+    }
+    '/user/bind-email': {
+      id: '/user/bind-email'
+      path: '/bind-email'
+      fullPath: '/user/bind-email'
+      preLoaderRoute: typeof UserBindEmailRouteImport
+      parentRoute: typeof UserRouteRoute
+    }
+    '/manage/subscription-history': {
+      id: '/manage/subscription-history'
       path: '/subscription-history'
-      fullPath: '/$realmId/user/subscription-history'
-      preLoaderRoute: typeof RealmIdUserSubscriptionHistoryRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/manage/api-keys/': {
-      id: '/manage/api-keys/'
-      path: '/'
-      fullPath: '/manage/api-keys/'
-      preLoaderRoute: typeof ManageApiKeysIndexRouteImport
-      parentRoute: typeof ManageApiKeysRoute
-    }
-    '/manage/api-keys/new': {
-      id: '/manage/api-keys/new'
-      path: '/new'
-      fullPath: '/manage/api-keys/new'
-      preLoaderRoute: typeof ManageApiKeysNewRouteImport
-      parentRoute: typeof ManageApiKeysRoute
-    }
-    '/manage/api-keys/reveal': {
-      id: '/manage/api-keys/reveal'
-      path: '/reveal'
-      fullPath: '/manage/api-keys/reveal'
-      preLoaderRoute: typeof ManageApiKeysRevealRouteImport
-      parentRoute: typeof ManageApiKeysRoute
-    }
-    '/manage/audit/': {
-      id: '/manage/audit/'
-      path: '/audit'
-      fullPath: '/manage/audit/'
-      preLoaderRoute: typeof ManageAuditIndexRouteImport
+      fullPath: '/manage/subscription-history'
+      preLoaderRoute: typeof ManageSubscriptionHistoryRouteImport
       parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/credit-buckets': {
-      id: '/manage/billing/credit-buckets'
-      path: '/credit-buckets'
-      fullPath: '/manage/billing/credit-buckets'
-      preLoaderRoute: typeof ManageBillingCreditBucketsRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/subscription': {
+      id: '/manage/subscription'
+      path: '/subscription'
+      fullPath: '/manage/subscription'
+      preLoaderRoute: typeof ManageSubscriptionRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/entitlement-mappings': {
-      id: '/manage/billing/entitlement-mappings'
-      path: '/entitlement-mappings'
-      fullPath: '/manage/billing/entitlement-mappings'
-      preLoaderRoute: typeof ManageBillingEntitlementMappingsRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/settings': {
+      id: '/manage/settings'
+      path: '/settings'
+      fullPath: '/manage/settings'
+      preLoaderRoute: typeof ManageSettingsRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/invoices': {
-      id: '/manage/billing/invoices'
-      path: '/invoices'
-      fullPath: '/manage/billing/invoices'
-      preLoaderRoute: typeof ManageBillingInvoicesRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/roles': {
+      id: '/manage/roles'
+      path: '/roles'
+      fullPath: '/manage/roles'
+      preLoaderRoute: typeof ManageRolesRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/orders': {
-      id: '/manage/billing/orders'
-      path: '/orders'
-      fullPath: '/manage/billing/orders'
-      preLoaderRoute: typeof ManageBillingOrdersRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/realms': {
+      id: '/manage/realms'
+      path: '/realms'
+      fullPath: '/manage/realms'
+      preLoaderRoute: typeof ManageRealmsRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/payment-providers': {
-      id: '/manage/billing/payment-providers'
-      path: '/payment-providers'
-      fullPath: '/manage/billing/payment-providers'
-      preLoaderRoute: typeof ManageBillingPaymentProvidersRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/points': {
+      id: '/manage/points'
+      path: '/points'
+      fullPath: '/manage/points'
+      preLoaderRoute: typeof ManagePointsRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/statistics': {
-      id: '/manage/billing/statistics'
-      path: '/statistics'
-      fullPath: '/manage/billing/statistics'
-      preLoaderRoute: typeof ManageBillingStatisticsRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/permissions': {
+      id: '/manage/permissions'
+      path: '/permissions'
+      fullPath: '/manage/permissions'
+      preLoaderRoute: typeof ManagePermissionsRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/billing/subscriptions': {
-      id: '/manage/billing/subscriptions'
-      path: '/subscriptions'
-      fullPath: '/manage/billing/subscriptions'
-      preLoaderRoute: typeof ManageBillingSubscriptionsRouteImport
-      parentRoute: typeof ManageBillingRoute
+    '/manage/client-apps': {
+      id: '/manage/client-apps'
+      path: '/client-apps'
+      fullPath: '/manage/client-apps'
+      preLoaderRoute: typeof ManageClientAppsRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
-    '/manage/client-apps/': {
-      id: '/manage/client-apps/'
+    '/manage/billing': {
+      id: '/manage/billing'
+      path: '/billing'
+      fullPath: '/manage/billing'
+      preLoaderRoute: typeof ManageBillingRouteImport
+      parentRoute: typeof ManageRouteRoute
+    }
+    '/manage/api-keys': {
+      id: '/manage/api-keys'
+      path: '/api-keys'
+      fullPath: '/manage/api-keys'
+      preLoaderRoute: typeof ManageApiKeysRouteImport
+      parentRoute: typeof ManageRouteRoute
+    }
+    '/legal/$agreementType': {
+      id: '/legal/$agreementType'
+      path: '/$agreementType'
+      fullPath: '/legal/$agreementType'
+      preLoaderRoute: typeof LegalAgreementTypeRouteImport
+      parentRoute: typeof LegalRouteRoute
+    }
+    '/device/$userCode': {
+      id: '/device/$userCode'
+      path: '/$userCode'
+      fullPath: '/device/$userCode'
+      preLoaderRoute: typeof DeviceUserCodeRouteImport
+      parentRoute: typeof DeviceRoute
+    }
+    '/auth/verify-email': {
+      id: '/auth/verify-email'
+      path: '/verify-email'
+      fullPath: '/auth/verify-email'
+      preLoaderRoute: typeof AuthVerifyEmailRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/auth/signup': {
+      id: '/auth/signup'
+      path: '/signup'
+      fullPath: '/auth/signup'
+      preLoaderRoute: typeof AuthSignupRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/auth/reset-password': {
+      id: '/auth/reset-password'
+      path: '/reset-password'
+      fullPath: '/auth/reset-password'
+      preLoaderRoute: typeof AuthResetPasswordRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/auth/register': {
+      id: '/auth/register'
+      path: '/register'
+      fullPath: '/auth/register'
+      preLoaderRoute: typeof AuthRegisterRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/auth/login': {
+      id: '/auth/login'
+      path: '/login'
+      fullPath: '/auth/login'
+      preLoaderRoute: typeof AuthLoginRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/auth/forgot-password': {
+      id: '/auth/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/auth/forgot-password'
+      preLoaderRoute: typeof AuthForgotPasswordRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/auth/consent': {
+      id: '/auth/consent'
+      path: '/consent'
+      fullPath: '/auth/consent'
+      preLoaderRoute: typeof AuthConsentRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/$realmId/device': {
+      id: '/$realmId/device'
+      path: '/device'
+      fullPath: '/$realmId/device'
+      preLoaderRoute: typeof RealmIdDeviceRouteImport
+      parentRoute: typeof RealmIdRouteRoute
+    }
+    '/$realmId/user': {
+      id: '/$realmId/user'
+      path: '/user'
+      fullPath: '/$realmId/user'
+      preLoaderRoute: typeof RealmIdUserRouteRouteImport
+      parentRoute: typeof RealmIdRouteRoute
+    }
+    '/$realmId/manage': {
+      id: '/$realmId/manage'
+      path: '/manage'
+      fullPath: '/$realmId/manage'
+      preLoaderRoute: typeof RealmIdManageRouteRouteImport
+      parentRoute: typeof RealmIdRouteRoute
+    }
+    '/$realmId/legal': {
+      id: '/$realmId/legal'
+      path: '/legal'
+      fullPath: '/$realmId/legal'
+      preLoaderRoute: typeof RealmIdLegalRouteRouteImport
+      parentRoute: typeof RealmIdRouteRoute
+    }
+    '/$realmId/auth': {
+      id: '/$realmId/auth'
+      path: '/auth'
+      fullPath: '/$realmId/auth'
+      preLoaderRoute: typeof RealmIdAuthRouteRouteImport
+      parentRoute: typeof RealmIdRouteRoute
+    }
+    '/user/security/': {
+      id: '/user/security/'
       path: '/'
-      fullPath: '/manage/client-apps/'
-      preLoaderRoute: typeof ManageClientAppsIndexRouteImport
-      parentRoute: typeof ManageClientAppsRoute
+      fullPath: '/user/security/'
+      preLoaderRoute: typeof UserSecurityIndexRouteImport
+      parentRoute: typeof UserSecurityRoute
     }
-    '/manage/client-apps/new': {
-      id: '/manage/client-apps/new'
-      path: '/new'
-      fullPath: '/manage/client-apps/new'
-      preLoaderRoute: typeof ManageClientAppsNewRouteImport
-      parentRoute: typeof ManageClientAppsRoute
+    '/user/my-subscriptions/': {
+      id: '/user/my-subscriptions/'
+      path: '/'
+      fullPath: '/user/my-subscriptions/'
+      preLoaderRoute: typeof UserMySubscriptionsIndexRouteImport
+      parentRoute: typeof UserMySubscriptionsRoute
     }
-    '/manage/points/default-config': {
-      id: '/manage/points/default-config'
-      path: '/default-config'
-      fullPath: '/manage/points/default-config'
-      preLoaderRoute: typeof ManagePointsDefaultConfigRouteImport
-      parentRoute: typeof ManagePointsRoute
+    '/user/invoices/': {
+      id: '/user/invoices/'
+      path: '/'
+      fullPath: '/user/invoices/'
+      preLoaderRoute: typeof UserInvoicesIndexRouteImport
+      parentRoute: typeof UserInvoicesRoute
     }
-    '/manage/points/registration-rules': {
-      id: '/manage/points/registration-rules'
-      path: '/registration-rules'
-      fullPath: '/manage/points/registration-rules'
-      preLoaderRoute: typeof ManagePointsRegistrationRulesRouteImport
-      parentRoute: typeof ManagePointsRoute
-    }
-    '/manage/points/wallets': {
-      id: '/manage/points/wallets'
-      path: '/wallets'
-      fullPath: '/manage/points/wallets'
-      preLoaderRoute: typeof ManagePointsWalletsRouteImport
-      parentRoute: typeof ManagePointsRoute
+    '/manage/webhooks/': {
+      id: '/manage/webhooks/'
+      path: '/webhooks'
+      fullPath: '/manage/webhooks/'
+      preLoaderRoute: typeof ManageWebhooksIndexRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
     '/manage/users/': {
       id: '/manage/users/'
@@ -2615,18 +2321,74 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageUsersIndexRouteImport
       parentRoute: typeof ManageRouteRoute
     }
-    '/manage/users/$userId': {
-      id: '/manage/users/$userId'
-      path: '/users/$userId'
-      fullPath: '/manage/users/$userId'
-      preLoaderRoute: typeof ManageUsersUserIdRouteImport
+    '/manage/client-apps/': {
+      id: '/manage/client-apps/'
+      path: '/'
+      fullPath: '/manage/client-apps/'
+      preLoaderRoute: typeof ManageClientAppsIndexRouteImport
+      parentRoute: typeof ManageClientAppsRoute
+    }
+    '/manage/audit/': {
+      id: '/manage/audit/'
+      path: '/audit'
+      fullPath: '/manage/audit/'
+      preLoaderRoute: typeof ManageAuditIndexRouteImport
       parentRoute: typeof ManageRouteRoute
     }
-    '/manage/webhooks/': {
-      id: '/manage/webhooks/'
-      path: '/webhooks'
-      fullPath: '/manage/webhooks/'
-      preLoaderRoute: typeof ManageWebhooksIndexRouteImport
+    '/manage/api-keys/': {
+      id: '/manage/api-keys/'
+      path: '/'
+      fullPath: '/manage/api-keys/'
+      preLoaderRoute: typeof ManageApiKeysIndexRouteImport
+      parentRoute: typeof ManageApiKeysRoute
+    }
+    '/$realmId/user/': {
+      id: '/$realmId/user/'
+      path: '/'
+      fullPath: '/$realmId/user/'
+      preLoaderRoute: typeof RealmIdUserIndexRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/manage/': {
+      id: '/$realmId/manage/'
+      path: '/'
+      fullPath: '/$realmId/manage/'
+      preLoaderRoute: typeof RealmIdManageIndexRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/device/': {
+      id: '/$realmId/device/'
+      path: '/'
+      fullPath: '/$realmId/device/'
+      preLoaderRoute: typeof RealmIdDeviceIndexRouteImport
+      parentRoute: typeof RealmIdDeviceRoute
+    }
+    '/user/security/totp-setup': {
+      id: '/user/security/totp-setup'
+      path: '/totp-setup'
+      fullPath: '/user/security/totp-setup'
+      preLoaderRoute: typeof UserSecurityTotpSetupRouteImport
+      parentRoute: typeof UserSecurityRoute
+    }
+    '/user/invoices/new': {
+      id: '/user/invoices/new'
+      path: '/new'
+      fullPath: '/user/invoices/new'
+      preLoaderRoute: typeof UserInvoicesNewRouteImport
+      parentRoute: typeof UserInvoicesRoute
+    }
+    '/user/change-email/confirm': {
+      id: '/user/change-email/confirm'
+      path: '/change-email/confirm'
+      fullPath: '/user/change-email/confirm'
+      preLoaderRoute: typeof UserChangeEmailConfirmRouteImport
+      parentRoute: typeof UserRouteRoute
+    }
+    '/manage/webhooks/reveal': {
+      id: '/manage/webhooks/reveal'
+      path: '/webhooks/reveal'
+      fullPath: '/manage/webhooks/reveal'
+      preLoaderRoute: typeof ManageWebhooksRevealRouteImport
       parentRoute: typeof ManageRouteRoute
     }
     '/manage/webhooks/new': {
@@ -2636,292 +2398,292 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageWebhooksNewRouteImport
       parentRoute: typeof ManageRouteRoute
     }
-    '/manage/webhooks/reveal': {
-      id: '/manage/webhooks/reveal'
-      path: '/webhooks/reveal'
-      fullPath: '/manage/webhooks/reveal'
-      preLoaderRoute: typeof ManageWebhooksRevealRouteImport
+    '/manage/users/$userId': {
+      id: '/manage/users/$userId'
+      path: '/users/$userId'
+      fullPath: '/manage/users/$userId'
+      preLoaderRoute: typeof ManageUsersUserIdRouteImport
       parentRoute: typeof ManageRouteRoute
     }
-    '/user/change-email/confirm': {
-      id: '/user/change-email/confirm'
-      path: '/change-email/confirm'
-      fullPath: '/user/change-email/confirm'
-      preLoaderRoute: typeof UserChangeEmailConfirmRouteImport
-      parentRoute: typeof UserRouteRoute
-    }
-    '/user/invoices/': {
-      id: '/user/invoices/'
-      path: '/'
-      fullPath: '/user/invoices/'
-      preLoaderRoute: typeof UserInvoicesIndexRouteImport
-      parentRoute: typeof UserInvoicesRoute
-    }
-    '/user/invoices/new': {
-      id: '/user/invoices/new'
-      path: '/new'
-      fullPath: '/user/invoices/new'
-      preLoaderRoute: typeof UserInvoicesNewRouteImport
-      parentRoute: typeof UserInvoicesRoute
-    }
-    '/user/my-subscriptions/': {
-      id: '/user/my-subscriptions/'
-      path: '/'
-      fullPath: '/user/my-subscriptions/'
-      preLoaderRoute: typeof UserMySubscriptionsIndexRouteImport
-      parentRoute: typeof UserMySubscriptionsRoute
-    }
-    '/user/security/': {
-      id: '/user/security/'
-      path: '/'
-      fullPath: '/user/security/'
-      preLoaderRoute: typeof UserSecurityIndexRouteImport
-      parentRoute: typeof UserSecurityRoute
-    }
-    '/user/security/totp-setup': {
-      id: '/user/security/totp-setup'
-      path: '/totp-setup'
-      fullPath: '/user/security/totp-setup'
-      preLoaderRoute: typeof UserSecurityTotpSetupRouteImport
-      parentRoute: typeof UserSecurityRoute
-    }
-    '/$realmId/manage/api-keys/': {
-      id: '/$realmId/manage/api-keys/'
-      path: '/'
-      fullPath: '/$realmId/manage/api-keys/'
-      preLoaderRoute: typeof RealmIdManageApiKeysIndexRouteImport
-      parentRoute: typeof RealmIdManageApiKeysRoute
-    }
-    '/$realmId/manage/api-keys/new': {
-      id: '/$realmId/manage/api-keys/new'
-      path: '/new'
-      fullPath: '/$realmId/manage/api-keys/new'
-      preLoaderRoute: typeof RealmIdManageApiKeysNewRouteImport
-      parentRoute: typeof RealmIdManageApiKeysRoute
-    }
-    '/$realmId/manage/api-keys/reveal': {
-      id: '/$realmId/manage/api-keys/reveal'
-      path: '/reveal'
-      fullPath: '/$realmId/manage/api-keys/reveal'
-      preLoaderRoute: typeof RealmIdManageApiKeysRevealRouteImport
-      parentRoute: typeof RealmIdManageApiKeysRoute
-    }
-    '/$realmId/manage/audit/': {
-      id: '/$realmId/manage/audit/'
-      path: '/audit'
-      fullPath: '/$realmId/manage/audit/'
-      preLoaderRoute: typeof RealmIdManageAuditIndexRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/billing/credit-buckets': {
-      id: '/$realmId/manage/billing/credit-buckets'
-      path: '/credit-buckets'
-      fullPath: '/$realmId/manage/billing/credit-buckets'
-      preLoaderRoute: typeof RealmIdManageBillingCreditBucketsRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/billing/entitlement-mappings': {
-      id: '/$realmId/manage/billing/entitlement-mappings'
-      path: '/entitlement-mappings'
-      fullPath: '/$realmId/manage/billing/entitlement-mappings'
-      preLoaderRoute: typeof RealmIdManageBillingEntitlementMappingsRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/billing/invoices': {
-      id: '/$realmId/manage/billing/invoices'
-      path: '/invoices'
-      fullPath: '/$realmId/manage/billing/invoices'
-      preLoaderRoute: typeof RealmIdManageBillingInvoicesRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/billing/orders': {
-      id: '/$realmId/manage/billing/orders'
-      path: '/orders'
-      fullPath: '/$realmId/manage/billing/orders'
-      preLoaderRoute: typeof RealmIdManageBillingOrdersRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/billing/payment-providers': {
-      id: '/$realmId/manage/billing/payment-providers'
-      path: '/payment-providers'
-      fullPath: '/$realmId/manage/billing/payment-providers'
-      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/billing/statistics': {
-      id: '/$realmId/manage/billing/statistics'
-      path: '/statistics'
-      fullPath: '/$realmId/manage/billing/statistics'
-      preLoaderRoute: typeof RealmIdManageBillingStatisticsRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/billing/subscriptions': {
-      id: '/$realmId/manage/billing/subscriptions'
-      path: '/subscriptions'
-      fullPath: '/$realmId/manage/billing/subscriptions'
-      preLoaderRoute: typeof RealmIdManageBillingSubscriptionsRouteImport
-      parentRoute: typeof RealmIdManageBillingRoute
-    }
-    '/$realmId/manage/client-apps/': {
-      id: '/$realmId/manage/client-apps/'
-      path: '/'
-      fullPath: '/$realmId/manage/client-apps/'
-      preLoaderRoute: typeof RealmIdManageClientAppsIndexRouteImport
-      parentRoute: typeof RealmIdManageClientAppsRoute
-    }
-    '/$realmId/manage/client-apps/new': {
-      id: '/$realmId/manage/client-apps/new'
-      path: '/new'
-      fullPath: '/$realmId/manage/client-apps/new'
-      preLoaderRoute: typeof RealmIdManageClientAppsNewRouteImport
-      parentRoute: typeof RealmIdManageClientAppsRoute
-    }
-    '/$realmId/manage/points/default-config': {
-      id: '/$realmId/manage/points/default-config'
-      path: '/default-config'
-      fullPath: '/$realmId/manage/points/default-config'
-      preLoaderRoute: typeof RealmIdManagePointsDefaultConfigRouteImport
-      parentRoute: typeof RealmIdManagePointsRoute
-    }
-    '/$realmId/manage/points/registration-rules': {
-      id: '/$realmId/manage/points/registration-rules'
-      path: '/registration-rules'
-      fullPath: '/$realmId/manage/points/registration-rules'
-      preLoaderRoute: typeof RealmIdManagePointsRegistrationRulesRouteImport
-      parentRoute: typeof RealmIdManagePointsRoute
-    }
-    '/$realmId/manage/points/wallets': {
-      id: '/$realmId/manage/points/wallets'
+    '/manage/points/wallets': {
+      id: '/manage/points/wallets'
       path: '/wallets'
-      fullPath: '/$realmId/manage/points/wallets'
-      preLoaderRoute: typeof RealmIdManagePointsWalletsRouteImport
-      parentRoute: typeof RealmIdManagePointsRoute
+      fullPath: '/manage/points/wallets'
+      preLoaderRoute: typeof ManagePointsWalletsRouteImport
+      parentRoute: typeof ManagePointsRoute
     }
-    '/$realmId/manage/users/': {
-      id: '/$realmId/manage/users/'
-      path: '/users'
-      fullPath: '/$realmId/manage/users/'
-      preLoaderRoute: typeof RealmIdManageUsersIndexRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
+    '/manage/points/registration-rules': {
+      id: '/manage/points/registration-rules'
+      path: '/registration-rules'
+      fullPath: '/manage/points/registration-rules'
+      preLoaderRoute: typeof ManagePointsRegistrationRulesRouteImport
+      parentRoute: typeof ManagePointsRoute
     }
-    '/$realmId/manage/users/$userId': {
-      id: '/$realmId/manage/users/$userId'
-      path: '/users/$userId'
-      fullPath: '/$realmId/manage/users/$userId'
-      preLoaderRoute: typeof RealmIdManageUsersUserIdRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
+    '/manage/points/default-config': {
+      id: '/manage/points/default-config'
+      path: '/default-config'
+      fullPath: '/manage/points/default-config'
+      preLoaderRoute: typeof ManagePointsDefaultConfigRouteImport
+      parentRoute: typeof ManagePointsRoute
     }
-    '/$realmId/manage/webhooks/': {
-      id: '/$realmId/manage/webhooks/'
-      path: '/webhooks'
-      fullPath: '/$realmId/manage/webhooks/'
-      preLoaderRoute: typeof RealmIdManageWebhooksIndexRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/webhooks/new': {
-      id: '/$realmId/manage/webhooks/new'
-      path: '/webhooks/new'
-      fullPath: '/$realmId/manage/webhooks/new'
-      preLoaderRoute: typeof RealmIdManageWebhooksNewRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/manage/webhooks/reveal': {
-      id: '/$realmId/manage/webhooks/reveal'
-      path: '/webhooks/reveal'
-      fullPath: '/$realmId/manage/webhooks/reveal'
-      preLoaderRoute: typeof RealmIdManageWebhooksRevealRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
-    }
-    '/$realmId/user/change-email/confirm': {
-      id: '/$realmId/user/change-email/confirm'
-      path: '/change-email/confirm'
-      fullPath: '/$realmId/user/change-email/confirm'
-      preLoaderRoute: typeof RealmIdUserChangeEmailConfirmRouteImport
-      parentRoute: typeof RealmIdUserRouteRoute
-    }
-    '/$realmId/user/invoices/': {
-      id: '/$realmId/user/invoices/'
-      path: '/'
-      fullPath: '/$realmId/user/invoices/'
-      preLoaderRoute: typeof RealmIdUserInvoicesIndexRouteImport
-      parentRoute: typeof RealmIdUserInvoicesRoute
-    }
-    '/$realmId/user/invoices/new': {
-      id: '/$realmId/user/invoices/new'
+    '/manage/client-apps/new': {
+      id: '/manage/client-apps/new'
       path: '/new'
-      fullPath: '/$realmId/user/invoices/new'
-      preLoaderRoute: typeof RealmIdUserInvoicesNewRouteImport
-      parentRoute: typeof RealmIdUserInvoicesRoute
+      fullPath: '/manage/client-apps/new'
+      preLoaderRoute: typeof ManageClientAppsNewRouteImport
+      parentRoute: typeof ManageClientAppsRoute
     }
-    '/$realmId/user/my-subscriptions/': {
-      id: '/$realmId/user/my-subscriptions/'
-      path: '/'
-      fullPath: '/$realmId/user/my-subscriptions/'
-      preLoaderRoute: typeof RealmIdUserMySubscriptionsIndexRouteImport
-      parentRoute: typeof RealmIdUserMySubscriptionsRoute
+    '/manage/billing/subscriptions': {
+      id: '/manage/billing/subscriptions'
+      path: '/subscriptions'
+      fullPath: '/manage/billing/subscriptions'
+      preLoaderRoute: typeof ManageBillingSubscriptionsRouteImport
+      parentRoute: typeof ManageBillingRoute
     }
-    '/$realmId/user/security/': {
-      id: '/$realmId/user/security/'
-      path: '/'
-      fullPath: '/$realmId/user/security/'
-      preLoaderRoute: typeof RealmIdUserSecurityIndexRouteImport
-      parentRoute: typeof RealmIdUserSecurityRoute
+    '/manage/billing/statistics': {
+      id: '/manage/billing/statistics'
+      path: '/statistics'
+      fullPath: '/manage/billing/statistics'
+      preLoaderRoute: typeof ManageBillingStatisticsRouteImport
+      parentRoute: typeof ManageBillingRoute
     }
-    '/$realmId/user/security/totp-setup': {
-      id: '/$realmId/user/security/totp-setup'
-      path: '/totp-setup'
-      fullPath: '/$realmId/user/security/totp-setup'
-      preLoaderRoute: typeof RealmIdUserSecurityTotpSetupRouteImport
-      parentRoute: typeof RealmIdUserSecurityRoute
+    '/manage/billing/payment-providers': {
+      id: '/manage/billing/payment-providers'
+      path: '/payment-providers'
+      fullPath: '/manage/billing/payment-providers'
+      preLoaderRoute: typeof ManageBillingPaymentProvidersRouteImport
+      parentRoute: typeof ManageBillingRoute
     }
-    '/manage/api-keys/$apiKeyId/edit': {
-      id: '/manage/api-keys/$apiKeyId/edit'
-      path: '/$apiKeyId/edit'
-      fullPath: '/manage/api-keys/$apiKeyId/edit'
-      preLoaderRoute: typeof ManageApiKeysApiKeyIdEditRouteImport
+    '/manage/billing/orders': {
+      id: '/manage/billing/orders'
+      path: '/orders'
+      fullPath: '/manage/billing/orders'
+      preLoaderRoute: typeof ManageBillingOrdersRouteImport
+      parentRoute: typeof ManageBillingRoute
+    }
+    '/manage/billing/invoices': {
+      id: '/manage/billing/invoices'
+      path: '/invoices'
+      fullPath: '/manage/billing/invoices'
+      preLoaderRoute: typeof ManageBillingInvoicesRouteImport
+      parentRoute: typeof ManageBillingRoute
+    }
+    '/manage/billing/entitlement-mappings': {
+      id: '/manage/billing/entitlement-mappings'
+      path: '/entitlement-mappings'
+      fullPath: '/manage/billing/entitlement-mappings'
+      preLoaderRoute: typeof ManageBillingEntitlementMappingsRouteImport
+      parentRoute: typeof ManageBillingRoute
+    }
+    '/manage/billing/credit-buckets': {
+      id: '/manage/billing/credit-buckets'
+      path: '/credit-buckets'
+      fullPath: '/manage/billing/credit-buckets'
+      preLoaderRoute: typeof ManageBillingCreditBucketsRouteImport
+      parentRoute: typeof ManageBillingRoute
+    }
+    '/manage/api-keys/reveal': {
+      id: '/manage/api-keys/reveal'
+      path: '/reveal'
+      fullPath: '/manage/api-keys/reveal'
+      preLoaderRoute: typeof ManageApiKeysRevealRouteImport
       parentRoute: typeof ManageApiKeysRoute
     }
-    '/manage/billing/credit-buckets/': {
-      id: '/manage/billing/credit-buckets/'
-      path: '/'
-      fullPath: '/manage/billing/credit-buckets/'
-      preLoaderRoute: typeof ManageBillingCreditBucketsIndexRouteImport
-      parentRoute: typeof ManageBillingCreditBucketsRoute
-    }
-    '/manage/billing/credit-buckets/overview': {
-      id: '/manage/billing/credit-buckets/overview'
-      path: '/overview'
-      fullPath: '/manage/billing/credit-buckets/overview'
-      preLoaderRoute: typeof ManageBillingCreditBucketsOverviewRouteImport
-      parentRoute: typeof ManageBillingCreditBucketsRoute
-    }
-    '/manage/billing/entitlement-mappings/': {
-      id: '/manage/billing/entitlement-mappings/'
-      path: '/'
-      fullPath: '/manage/billing/entitlement-mappings/'
-      preLoaderRoute: typeof ManageBillingEntitlementMappingsIndexRouteImport
-      parentRoute: typeof ManageBillingEntitlementMappingsRoute
-    }
-    '/manage/billing/entitlement-mappings/new': {
-      id: '/manage/billing/entitlement-mappings/new'
+    '/manage/api-keys/new': {
+      id: '/manage/api-keys/new'
       path: '/new'
-      fullPath: '/manage/billing/entitlement-mappings/new'
-      preLoaderRoute: typeof ManageBillingEntitlementMappingsNewRouteImport
-      parentRoute: typeof ManageBillingEntitlementMappingsRoute
+      fullPath: '/manage/api-keys/new'
+      preLoaderRoute: typeof ManageApiKeysNewRouteImport
+      parentRoute: typeof ManageApiKeysRoute
     }
-    '/manage/billing/invoices/': {
-      id: '/manage/billing/invoices/'
-      path: '/'
-      fullPath: '/manage/billing/invoices/'
-      preLoaderRoute: typeof ManageBillingInvoicesIndexRouteImport
-      parentRoute: typeof ManageBillingInvoicesRoute
+    '/$realmId/user/subscription-history': {
+      id: '/$realmId/user/subscription-history'
+      path: '/subscription-history'
+      fullPath: '/$realmId/user/subscription-history'
+      preLoaderRoute: typeof RealmIdUserSubscriptionHistoryRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
     }
-    '/manage/billing/invoices/new': {
-      id: '/manage/billing/invoices/new'
-      path: '/new'
-      fullPath: '/manage/billing/invoices/new'
-      preLoaderRoute: typeof ManageBillingInvoicesNewRouteImport
-      parentRoute: typeof ManageBillingInvoicesRoute
+    '/$realmId/user/security': {
+      id: '/$realmId/user/security'
+      path: '/security'
+      fullPath: '/$realmId/user/security'
+      preLoaderRoute: typeof RealmIdUserSecurityRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/purchase-points': {
+      id: '/$realmId/user/purchase-points'
+      path: '/purchase-points'
+      fullPath: '/$realmId/user/purchase-points'
+      preLoaderRoute: typeof RealmIdUserPurchasePointsRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/profile': {
+      id: '/$realmId/user/profile'
+      path: '/profile'
+      fullPath: '/$realmId/user/profile'
+      preLoaderRoute: typeof RealmIdUserProfileRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/points': {
+      id: '/$realmId/user/points'
+      path: '/points'
+      fullPath: '/$realmId/user/points'
+      preLoaderRoute: typeof RealmIdUserPointsRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/my-subscriptions': {
+      id: '/$realmId/user/my-subscriptions'
+      path: '/my-subscriptions'
+      fullPath: '/$realmId/user/my-subscriptions'
+      preLoaderRoute: typeof RealmIdUserMySubscriptionsRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/invoices': {
+      id: '/$realmId/user/invoices'
+      path: '/invoices'
+      fullPath: '/$realmId/user/invoices'
+      preLoaderRoute: typeof RealmIdUserInvoicesRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/bind-email': {
+      id: '/$realmId/user/bind-email'
+      path: '/bind-email'
+      fullPath: '/$realmId/user/bind-email'
+      preLoaderRoute: typeof RealmIdUserBindEmailRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/manage/subscription-history': {
+      id: '/$realmId/manage/subscription-history'
+      path: '/subscription-history'
+      fullPath: '/$realmId/manage/subscription-history'
+      preLoaderRoute: typeof RealmIdManageSubscriptionHistoryRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/subscription': {
+      id: '/$realmId/manage/subscription'
+      path: '/subscription'
+      fullPath: '/$realmId/manage/subscription'
+      preLoaderRoute: typeof RealmIdManageSubscriptionRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/settings': {
+      id: '/$realmId/manage/settings'
+      path: '/settings'
+      fullPath: '/$realmId/manage/settings'
+      preLoaderRoute: typeof RealmIdManageSettingsRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/roles': {
+      id: '/$realmId/manage/roles'
+      path: '/roles'
+      fullPath: '/$realmId/manage/roles'
+      preLoaderRoute: typeof RealmIdManageRolesRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/realms': {
+      id: '/$realmId/manage/realms'
+      path: '/realms'
+      fullPath: '/$realmId/manage/realms'
+      preLoaderRoute: typeof RealmIdManageRealmsRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/points': {
+      id: '/$realmId/manage/points'
+      path: '/points'
+      fullPath: '/$realmId/manage/points'
+      preLoaderRoute: typeof RealmIdManagePointsRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/permissions': {
+      id: '/$realmId/manage/permissions'
+      path: '/permissions'
+      fullPath: '/$realmId/manage/permissions'
+      preLoaderRoute: typeof RealmIdManagePermissionsRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/client-apps': {
+      id: '/$realmId/manage/client-apps'
+      path: '/client-apps'
+      fullPath: '/$realmId/manage/client-apps'
+      preLoaderRoute: typeof RealmIdManageClientAppsRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/billing': {
+      id: '/$realmId/manage/billing'
+      path: '/billing'
+      fullPath: '/$realmId/manage/billing'
+      preLoaderRoute: typeof RealmIdManageBillingRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/api-keys': {
+      id: '/$realmId/manage/api-keys'
+      path: '/api-keys'
+      fullPath: '/$realmId/manage/api-keys'
+      preLoaderRoute: typeof RealmIdManageApiKeysRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/legal/$agreementType': {
+      id: '/$realmId/legal/$agreementType'
+      path: '/$agreementType'
+      fullPath: '/$realmId/legal/$agreementType'
+      preLoaderRoute: typeof RealmIdLegalAgreementTypeRouteImport
+      parentRoute: typeof RealmIdLegalRouteRoute
+    }
+    '/$realmId/device/$userCode': {
+      id: '/$realmId/device/$userCode'
+      path: '/$userCode'
+      fullPath: '/$realmId/device/$userCode'
+      preLoaderRoute: typeof RealmIdDeviceUserCodeRouteImport
+      parentRoute: typeof RealmIdDeviceRoute
+    }
+    '/$realmId/auth/verify-email': {
+      id: '/$realmId/auth/verify-email'
+      path: '/verify-email'
+      fullPath: '/$realmId/auth/verify-email'
+      preLoaderRoute: typeof RealmIdAuthVerifyEmailRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/signup': {
+      id: '/$realmId/auth/signup'
+      path: '/signup'
+      fullPath: '/$realmId/auth/signup'
+      preLoaderRoute: typeof RealmIdAuthSignupRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/reset-password': {
+      id: '/$realmId/auth/reset-password'
+      path: '/reset-password'
+      fullPath: '/$realmId/auth/reset-password'
+      preLoaderRoute: typeof RealmIdAuthResetPasswordRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/register': {
+      id: '/$realmId/auth/register'
+      path: '/register'
+      fullPath: '/$realmId/auth/register'
+      preLoaderRoute: typeof RealmIdAuthRegisterRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/login': {
+      id: '/$realmId/auth/login'
+      path: '/login'
+      fullPath: '/$realmId/auth/login'
+      preLoaderRoute: typeof RealmIdAuthLoginRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/forgot-password': {
+      id: '/$realmId/auth/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/$realmId/auth/forgot-password'
+      preLoaderRoute: typeof RealmIdAuthForgotPasswordRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/consent': {
+      id: '/$realmId/auth/consent'
+      path: '/consent'
+      fullPath: '/$realmId/auth/consent'
+      preLoaderRoute: typeof RealmIdAuthConsentRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
     }
     '/manage/billing/payment-providers/': {
       id: '/manage/billing/payment-providers/'
@@ -2930,25 +2692,102 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageBillingPaymentProvidersIndexRouteImport
       parentRoute: typeof ManageBillingPaymentProvidersRoute
     }
-    '/manage/billing/payment-providers/apple': {
-      id: '/manage/billing/payment-providers/apple'
-      path: '/apple'
-      fullPath: '/manage/billing/payment-providers/apple'
-      preLoaderRoute: typeof ManageBillingPaymentProvidersAppleRouteImport
-      parentRoute: typeof ManageBillingPaymentProvidersRoute
+    '/manage/billing/invoices/': {
+      id: '/manage/billing/invoices/'
+      path: '/'
+      fullPath: '/manage/billing/invoices/'
+      preLoaderRoute: typeof ManageBillingInvoicesIndexRouteImport
+      parentRoute: typeof ManageBillingInvoicesRoute
     }
-    '/manage/billing/payment-providers/creem': {
-      id: '/manage/billing/payment-providers/creem'
-      path: '/creem'
-      fullPath: '/manage/billing/payment-providers/creem'
-      preLoaderRoute: typeof ManageBillingPaymentProvidersCreemRouteImport
-      parentRoute: typeof ManageBillingPaymentProvidersRoute
+    '/manage/billing/entitlement-mappings/': {
+      id: '/manage/billing/entitlement-mappings/'
+      path: '/'
+      fullPath: '/manage/billing/entitlement-mappings/'
+      preLoaderRoute: typeof ManageBillingEntitlementMappingsIndexRouteImport
+      parentRoute: typeof ManageBillingEntitlementMappingsRoute
     }
-    '/manage/billing/payment-providers/google': {
-      id: '/manage/billing/payment-providers/google'
-      path: '/google'
-      fullPath: '/manage/billing/payment-providers/google'
-      preLoaderRoute: typeof ManageBillingPaymentProvidersGoogleRouteImport
+    '/manage/billing/credit-buckets/': {
+      id: '/manage/billing/credit-buckets/'
+      path: '/'
+      fullPath: '/manage/billing/credit-buckets/'
+      preLoaderRoute: typeof ManageBillingCreditBucketsIndexRouteImport
+      parentRoute: typeof ManageBillingCreditBucketsRoute
+    }
+    '/$realmId/user/security/': {
+      id: '/$realmId/user/security/'
+      path: '/'
+      fullPath: '/$realmId/user/security/'
+      preLoaderRoute: typeof RealmIdUserSecurityIndexRouteImport
+      parentRoute: typeof RealmIdUserSecurityRoute
+    }
+    '/$realmId/user/my-subscriptions/': {
+      id: '/$realmId/user/my-subscriptions/'
+      path: '/'
+      fullPath: '/$realmId/user/my-subscriptions/'
+      preLoaderRoute: typeof RealmIdUserMySubscriptionsIndexRouteImport
+      parentRoute: typeof RealmIdUserMySubscriptionsRoute
+    }
+    '/$realmId/user/invoices/': {
+      id: '/$realmId/user/invoices/'
+      path: '/'
+      fullPath: '/$realmId/user/invoices/'
+      preLoaderRoute: typeof RealmIdUserInvoicesIndexRouteImport
+      parentRoute: typeof RealmIdUserInvoicesRoute
+    }
+    '/$realmId/manage/webhooks/': {
+      id: '/$realmId/manage/webhooks/'
+      path: '/webhooks'
+      fullPath: '/$realmId/manage/webhooks/'
+      preLoaderRoute: typeof RealmIdManageWebhooksIndexRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/users/': {
+      id: '/$realmId/manage/users/'
+      path: '/users'
+      fullPath: '/$realmId/manage/users/'
+      preLoaderRoute: typeof RealmIdManageUsersIndexRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/client-apps/': {
+      id: '/$realmId/manage/client-apps/'
+      path: '/'
+      fullPath: '/$realmId/manage/client-apps/'
+      preLoaderRoute: typeof RealmIdManageClientAppsIndexRouteImport
+      parentRoute: typeof RealmIdManageClientAppsRoute
+    }
+    '/$realmId/manage/audit/': {
+      id: '/$realmId/manage/audit/'
+      path: '/audit'
+      fullPath: '/$realmId/manage/audit/'
+      preLoaderRoute: typeof RealmIdManageAuditIndexRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/api-keys/': {
+      id: '/$realmId/manage/api-keys/'
+      path: '/'
+      fullPath: '/$realmId/manage/api-keys/'
+      preLoaderRoute: typeof RealmIdManageApiKeysIndexRouteImport
+      parentRoute: typeof RealmIdManageApiKeysRoute
+    }
+    '/manage/webhooks/$webhookId/edit': {
+      id: '/manage/webhooks/$webhookId/edit'
+      path: '/webhooks/$webhookId/edit'
+      fullPath: '/manage/webhooks/$webhookId/edit'
+      preLoaderRoute: typeof ManageWebhooksWebhookIdEditRouteImport
+      parentRoute: typeof ManageRouteRoute
+    }
+    '/manage/client-apps/$clientAppId/edit': {
+      id: '/manage/client-apps/$clientAppId/edit'
+      path: '/$clientAppId/edit'
+      fullPath: '/manage/client-apps/$clientAppId/edit'
+      preLoaderRoute: typeof ManageClientAppsClientAppIdEditRouteImport
+      parentRoute: typeof ManageClientAppsRoute
+    }
+    '/manage/billing/payment-providers/wechat': {
+      id: '/manage/billing/payment-providers/wechat'
+      path: '/wechat'
+      fullPath: '/manage/billing/payment-providers/wechat'
+      preLoaderRoute: typeof ManageBillingPaymentProvidersWechatRouteImport
       parentRoute: typeof ManageBillingPaymentProvidersRoute
     }
     '/manage/billing/payment-providers/stripe': {
@@ -2958,75 +2797,187 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManageBillingPaymentProvidersStripeRouteImport
       parentRoute: typeof ManageBillingPaymentProvidersRoute
     }
-    '/manage/billing/payment-providers/wechat': {
-      id: '/manage/billing/payment-providers/wechat'
-      path: '/wechat'
-      fullPath: '/manage/billing/payment-providers/wechat'
-      preLoaderRoute: typeof ManageBillingPaymentProvidersWechatRouteImport
+    '/manage/billing/payment-providers/google': {
+      id: '/manage/billing/payment-providers/google'
+      path: '/google'
+      fullPath: '/manage/billing/payment-providers/google'
+      preLoaderRoute: typeof ManageBillingPaymentProvidersGoogleRouteImport
       parentRoute: typeof ManageBillingPaymentProvidersRoute
     }
-    '/manage/client-apps/$clientAppId/edit': {
-      id: '/manage/client-apps/$clientAppId/edit'
-      path: '/$clientAppId/edit'
-      fullPath: '/manage/client-apps/$clientAppId/edit'
-      preLoaderRoute: typeof ManageClientAppsClientAppIdEditRouteImport
-      parentRoute: typeof ManageClientAppsRoute
+    '/manage/billing/payment-providers/creem': {
+      id: '/manage/billing/payment-providers/creem'
+      path: '/creem'
+      fullPath: '/manage/billing/payment-providers/creem'
+      preLoaderRoute: typeof ManageBillingPaymentProvidersCreemRouteImport
+      parentRoute: typeof ManageBillingPaymentProvidersRoute
     }
-    '/manage/webhooks/$webhookId/edit': {
-      id: '/manage/webhooks/$webhookId/edit'
-      path: '/webhooks/$webhookId/edit'
-      fullPath: '/manage/webhooks/$webhookId/edit'
-      preLoaderRoute: typeof ManageWebhooksWebhookIdEditRouteImport
-      parentRoute: typeof ManageRouteRoute
+    '/manage/billing/payment-providers/apple': {
+      id: '/manage/billing/payment-providers/apple'
+      path: '/apple'
+      fullPath: '/manage/billing/payment-providers/apple'
+      preLoaderRoute: typeof ManageBillingPaymentProvidersAppleRouteImport
+      parentRoute: typeof ManageBillingPaymentProvidersRoute
     }
-    '/$realmId/manage/api-keys/$apiKeyId/edit': {
-      id: '/$realmId/manage/api-keys/$apiKeyId/edit'
+    '/manage/billing/invoices/new': {
+      id: '/manage/billing/invoices/new'
+      path: '/new'
+      fullPath: '/manage/billing/invoices/new'
+      preLoaderRoute: typeof ManageBillingInvoicesNewRouteImport
+      parentRoute: typeof ManageBillingInvoicesRoute
+    }
+    '/manage/billing/entitlement-mappings/new': {
+      id: '/manage/billing/entitlement-mappings/new'
+      path: '/new'
+      fullPath: '/manage/billing/entitlement-mappings/new'
+      preLoaderRoute: typeof ManageBillingEntitlementMappingsNewRouteImport
+      parentRoute: typeof ManageBillingEntitlementMappingsRoute
+    }
+    '/manage/billing/credit-buckets/overview': {
+      id: '/manage/billing/credit-buckets/overview'
+      path: '/overview'
+      fullPath: '/manage/billing/credit-buckets/overview'
+      preLoaderRoute: typeof ManageBillingCreditBucketsOverviewRouteImport
+      parentRoute: typeof ManageBillingCreditBucketsRoute
+    }
+    '/manage/api-keys/$apiKeyId/edit': {
+      id: '/manage/api-keys/$apiKeyId/edit'
       path: '/$apiKeyId/edit'
-      fullPath: '/$realmId/manage/api-keys/$apiKeyId/edit'
-      preLoaderRoute: typeof RealmIdManageApiKeysApiKeyIdEditRouteImport
+      fullPath: '/manage/api-keys/$apiKeyId/edit'
+      preLoaderRoute: typeof ManageApiKeysApiKeyIdEditRouteImport
+      parentRoute: typeof ManageApiKeysRoute
+    }
+    '/$realmId/user/security/totp-setup': {
+      id: '/$realmId/user/security/totp-setup'
+      path: '/totp-setup'
+      fullPath: '/$realmId/user/security/totp-setup'
+      preLoaderRoute: typeof RealmIdUserSecurityTotpSetupRouteImport
+      parentRoute: typeof RealmIdUserSecurityRoute
+    }
+    '/$realmId/user/invoices/new': {
+      id: '/$realmId/user/invoices/new'
+      path: '/new'
+      fullPath: '/$realmId/user/invoices/new'
+      preLoaderRoute: typeof RealmIdUserInvoicesNewRouteImport
+      parentRoute: typeof RealmIdUserInvoicesRoute
+    }
+    '/$realmId/user/change-email/confirm': {
+      id: '/$realmId/user/change-email/confirm'
+      path: '/change-email/confirm'
+      fullPath: '/$realmId/user/change-email/confirm'
+      preLoaderRoute: typeof RealmIdUserChangeEmailConfirmRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/manage/webhooks/reveal': {
+      id: '/$realmId/manage/webhooks/reveal'
+      path: '/webhooks/reveal'
+      fullPath: '/$realmId/manage/webhooks/reveal'
+      preLoaderRoute: typeof RealmIdManageWebhooksRevealRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/webhooks/new': {
+      id: '/$realmId/manage/webhooks/new'
+      path: '/webhooks/new'
+      fullPath: '/$realmId/manage/webhooks/new'
+      preLoaderRoute: typeof RealmIdManageWebhooksNewRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/users/$userId': {
+      id: '/$realmId/manage/users/$userId'
+      path: '/users/$userId'
+      fullPath: '/$realmId/manage/users/$userId'
+      preLoaderRoute: typeof RealmIdManageUsersUserIdRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/points/wallets': {
+      id: '/$realmId/manage/points/wallets'
+      path: '/wallets'
+      fullPath: '/$realmId/manage/points/wallets'
+      preLoaderRoute: typeof RealmIdManagePointsWalletsRouteImport
+      parentRoute: typeof RealmIdManagePointsRoute
+    }
+    '/$realmId/manage/points/registration-rules': {
+      id: '/$realmId/manage/points/registration-rules'
+      path: '/registration-rules'
+      fullPath: '/$realmId/manage/points/registration-rules'
+      preLoaderRoute: typeof RealmIdManagePointsRegistrationRulesRouteImport
+      parentRoute: typeof RealmIdManagePointsRoute
+    }
+    '/$realmId/manage/points/default-config': {
+      id: '/$realmId/manage/points/default-config'
+      path: '/default-config'
+      fullPath: '/$realmId/manage/points/default-config'
+      preLoaderRoute: typeof RealmIdManagePointsDefaultConfigRouteImport
+      parentRoute: typeof RealmIdManagePointsRoute
+    }
+    '/$realmId/manage/client-apps/new': {
+      id: '/$realmId/manage/client-apps/new'
+      path: '/new'
+      fullPath: '/$realmId/manage/client-apps/new'
+      preLoaderRoute: typeof RealmIdManageClientAppsNewRouteImport
+      parentRoute: typeof RealmIdManageClientAppsRoute
+    }
+    '/$realmId/manage/billing/subscriptions': {
+      id: '/$realmId/manage/billing/subscriptions'
+      path: '/subscriptions'
+      fullPath: '/$realmId/manage/billing/subscriptions'
+      preLoaderRoute: typeof RealmIdManageBillingSubscriptionsRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/billing/statistics': {
+      id: '/$realmId/manage/billing/statistics'
+      path: '/statistics'
+      fullPath: '/$realmId/manage/billing/statistics'
+      preLoaderRoute: typeof RealmIdManageBillingStatisticsRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/billing/payment-providers': {
+      id: '/$realmId/manage/billing/payment-providers'
+      path: '/payment-providers'
+      fullPath: '/$realmId/manage/billing/payment-providers'
+      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/billing/orders': {
+      id: '/$realmId/manage/billing/orders'
+      path: '/orders'
+      fullPath: '/$realmId/manage/billing/orders'
+      preLoaderRoute: typeof RealmIdManageBillingOrdersRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/billing/invoices': {
+      id: '/$realmId/manage/billing/invoices'
+      path: '/invoices'
+      fullPath: '/$realmId/manage/billing/invoices'
+      preLoaderRoute: typeof RealmIdManageBillingInvoicesRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/billing/entitlement-mappings': {
+      id: '/$realmId/manage/billing/entitlement-mappings'
+      path: '/entitlement-mappings'
+      fullPath: '/$realmId/manage/billing/entitlement-mappings'
+      preLoaderRoute: typeof RealmIdManageBillingEntitlementMappingsRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/billing/credit-buckets': {
+      id: '/$realmId/manage/billing/credit-buckets'
+      path: '/credit-buckets'
+      fullPath: '/$realmId/manage/billing/credit-buckets'
+      preLoaderRoute: typeof RealmIdManageBillingCreditBucketsRouteImport
+      parentRoute: typeof RealmIdManageBillingRoute
+    }
+    '/$realmId/manage/api-keys/reveal': {
+      id: '/$realmId/manage/api-keys/reveal'
+      path: '/reveal'
+      fullPath: '/$realmId/manage/api-keys/reveal'
+      preLoaderRoute: typeof RealmIdManageApiKeysRevealRouteImport
       parentRoute: typeof RealmIdManageApiKeysRoute
     }
-    '/$realmId/manage/billing/credit-buckets/': {
-      id: '/$realmId/manage/billing/credit-buckets/'
-      path: '/'
-      fullPath: '/$realmId/manage/billing/credit-buckets/'
-      preLoaderRoute: typeof RealmIdManageBillingCreditBucketsIndexRouteImport
-      parentRoute: typeof RealmIdManageBillingCreditBucketsRoute
-    }
-    '/$realmId/manage/billing/credit-buckets/overview': {
-      id: '/$realmId/manage/billing/credit-buckets/overview'
-      path: '/overview'
-      fullPath: '/$realmId/manage/billing/credit-buckets/overview'
-      preLoaderRoute: typeof RealmIdManageBillingCreditBucketsOverviewRouteImport
-      parentRoute: typeof RealmIdManageBillingCreditBucketsRoute
-    }
-    '/$realmId/manage/billing/entitlement-mappings/': {
-      id: '/$realmId/manage/billing/entitlement-mappings/'
-      path: '/'
-      fullPath: '/$realmId/manage/billing/entitlement-mappings/'
-      preLoaderRoute: typeof RealmIdManageBillingEntitlementMappingsIndexRouteImport
-      parentRoute: typeof RealmIdManageBillingEntitlementMappingsRoute
-    }
-    '/$realmId/manage/billing/entitlement-mappings/new': {
-      id: '/$realmId/manage/billing/entitlement-mappings/new'
+    '/$realmId/manage/api-keys/new': {
+      id: '/$realmId/manage/api-keys/new'
       path: '/new'
-      fullPath: '/$realmId/manage/billing/entitlement-mappings/new'
-      preLoaderRoute: typeof RealmIdManageBillingEntitlementMappingsNewRouteImport
-      parentRoute: typeof RealmIdManageBillingEntitlementMappingsRoute
-    }
-    '/$realmId/manage/billing/invoices/': {
-      id: '/$realmId/manage/billing/invoices/'
-      path: '/'
-      fullPath: '/$realmId/manage/billing/invoices/'
-      preLoaderRoute: typeof RealmIdManageBillingInvoicesIndexRouteImport
-      parentRoute: typeof RealmIdManageBillingInvoicesRoute
-    }
-    '/$realmId/manage/billing/invoices/new': {
-      id: '/$realmId/manage/billing/invoices/new'
-      path: '/new'
-      fullPath: '/$realmId/manage/billing/invoices/new'
-      preLoaderRoute: typeof RealmIdManageBillingInvoicesNewRouteImport
-      parentRoute: typeof RealmIdManageBillingInvoicesRoute
+      fullPath: '/$realmId/manage/api-keys/new'
+      preLoaderRoute: typeof RealmIdManageApiKeysNewRouteImport
+      parentRoute: typeof RealmIdManageApiKeysRoute
     }
     '/$realmId/manage/billing/payment-providers/': {
       id: '/$realmId/manage/billing/payment-providers/'
@@ -3035,25 +2986,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersIndexRouteImport
       parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
     }
-    '/$realmId/manage/billing/payment-providers/apple': {
-      id: '/$realmId/manage/billing/payment-providers/apple'
-      path: '/apple'
-      fullPath: '/$realmId/manage/billing/payment-providers/apple'
-      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersAppleRouteImport
-      parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
+    '/$realmId/manage/billing/invoices/': {
+      id: '/$realmId/manage/billing/invoices/'
+      path: '/'
+      fullPath: '/$realmId/manage/billing/invoices/'
+      preLoaderRoute: typeof RealmIdManageBillingInvoicesIndexRouteImport
+      parentRoute: typeof RealmIdManageBillingInvoicesRoute
     }
-    '/$realmId/manage/billing/payment-providers/creem': {
-      id: '/$realmId/manage/billing/payment-providers/creem'
-      path: '/creem'
-      fullPath: '/$realmId/manage/billing/payment-providers/creem'
-      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersCreemRouteImport
-      parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
+    '/$realmId/manage/billing/entitlement-mappings/': {
+      id: '/$realmId/manage/billing/entitlement-mappings/'
+      path: '/'
+      fullPath: '/$realmId/manage/billing/entitlement-mappings/'
+      preLoaderRoute: typeof RealmIdManageBillingEntitlementMappingsIndexRouteImport
+      parentRoute: typeof RealmIdManageBillingEntitlementMappingsRoute
     }
-    '/$realmId/manage/billing/payment-providers/google': {
-      id: '/$realmId/manage/billing/payment-providers/google'
-      path: '/google'
-      fullPath: '/$realmId/manage/billing/payment-providers/google'
-      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersGoogleRouteImport
+    '/$realmId/manage/billing/credit-buckets/': {
+      id: '/$realmId/manage/billing/credit-buckets/'
+      path: '/'
+      fullPath: '/$realmId/manage/billing/credit-buckets/'
+      preLoaderRoute: typeof RealmIdManageBillingCreditBucketsIndexRouteImport
+      parentRoute: typeof RealmIdManageBillingCreditBucketsRoute
+    }
+    '/manage/billing/invoices/$invoiceId/edit': {
+      id: '/manage/billing/invoices/$invoiceId/edit'
+      path: '/$invoiceId/edit'
+      fullPath: '/manage/billing/invoices/$invoiceId/edit'
+      preLoaderRoute: typeof ManageBillingInvoicesInvoiceIdEditRouteImport
+      parentRoute: typeof ManageBillingInvoicesRoute
+    }
+    '/$realmId/user/my-subscriptions/$subscriptionId/history': {
+      id: '/$realmId/user/my-subscriptions/$subscriptionId/history'
+      path: '/$subscriptionId/history'
+      fullPath: '/$realmId/user/my-subscriptions/$subscriptionId/history'
+      preLoaderRoute: typeof RealmIdUserMySubscriptionsSubscriptionIdHistoryRouteImport
+      parentRoute: typeof RealmIdUserMySubscriptionsRoute
+    }
+    '/$realmId/manage/webhooks/$webhookId/edit': {
+      id: '/$realmId/manage/webhooks/$webhookId/edit'
+      path: '/webhooks/$webhookId/edit'
+      fullPath: '/$realmId/manage/webhooks/$webhookId/edit'
+      preLoaderRoute: typeof RealmIdManageWebhooksWebhookIdEditRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/client-apps/$clientAppId/edit': {
+      id: '/$realmId/manage/client-apps/$clientAppId/edit'
+      path: '/$clientAppId/edit'
+      fullPath: '/$realmId/manage/client-apps/$clientAppId/edit'
+      preLoaderRoute: typeof RealmIdManageClientAppsClientAppIdEditRouteImport
+      parentRoute: typeof RealmIdManageClientAppsRoute
+    }
+    '/$realmId/manage/billing/payment-providers/wechat': {
+      id: '/$realmId/manage/billing/payment-providers/wechat'
+      path: '/wechat'
+      fullPath: '/$realmId/manage/billing/payment-providers/wechat'
+      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersWechatRouteImport
       parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
     }
     '/$realmId/manage/billing/payment-providers/stripe': {
@@ -3063,40 +3049,54 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersStripeRouteImport
       parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
     }
-    '/$realmId/manage/billing/payment-providers/wechat': {
-      id: '/$realmId/manage/billing/payment-providers/wechat'
-      path: '/wechat'
-      fullPath: '/$realmId/manage/billing/payment-providers/wechat'
-      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersWechatRouteImport
+    '/$realmId/manage/billing/payment-providers/google': {
+      id: '/$realmId/manage/billing/payment-providers/google'
+      path: '/google'
+      fullPath: '/$realmId/manage/billing/payment-providers/google'
+      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersGoogleRouteImport
       parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
     }
-    '/$realmId/manage/client-apps/$clientAppId/edit': {
-      id: '/$realmId/manage/client-apps/$clientAppId/edit'
-      path: '/$clientAppId/edit'
-      fullPath: '/$realmId/manage/client-apps/$clientAppId/edit'
-      preLoaderRoute: typeof RealmIdManageClientAppsClientAppIdEditRouteImport
-      parentRoute: typeof RealmIdManageClientAppsRoute
+    '/$realmId/manage/billing/payment-providers/creem': {
+      id: '/$realmId/manage/billing/payment-providers/creem'
+      path: '/creem'
+      fullPath: '/$realmId/manage/billing/payment-providers/creem'
+      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersCreemRouteImport
+      parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
     }
-    '/$realmId/manage/webhooks/$webhookId/edit': {
-      id: '/$realmId/manage/webhooks/$webhookId/edit'
-      path: '/webhooks/$webhookId/edit'
-      fullPath: '/$realmId/manage/webhooks/$webhookId/edit'
-      preLoaderRoute: typeof RealmIdManageWebhooksWebhookIdEditRouteImport
-      parentRoute: typeof RealmIdManageRouteRoute
+    '/$realmId/manage/billing/payment-providers/apple': {
+      id: '/$realmId/manage/billing/payment-providers/apple'
+      path: '/apple'
+      fullPath: '/$realmId/manage/billing/payment-providers/apple'
+      preLoaderRoute: typeof RealmIdManageBillingPaymentProvidersAppleRouteImport
+      parentRoute: typeof RealmIdManageBillingPaymentProvidersRoute
     }
-    '/$realmId/user/my-subscriptions/$subscriptionId/history': {
-      id: '/$realmId/user/my-subscriptions/$subscriptionId/history'
-      path: '/$subscriptionId/history'
-      fullPath: '/$realmId/user/my-subscriptions/$subscriptionId/history'
-      preLoaderRoute: typeof RealmIdUserMySubscriptionsSubscriptionIdHistoryRouteImport
-      parentRoute: typeof RealmIdUserMySubscriptionsRoute
+    '/$realmId/manage/billing/invoices/new': {
+      id: '/$realmId/manage/billing/invoices/new'
+      path: '/new'
+      fullPath: '/$realmId/manage/billing/invoices/new'
+      preLoaderRoute: typeof RealmIdManageBillingInvoicesNewRouteImport
+      parentRoute: typeof RealmIdManageBillingInvoicesRoute
     }
-    '/manage/billing/invoices/$invoiceId/edit': {
-      id: '/manage/billing/invoices/$invoiceId/edit'
-      path: '/$invoiceId/edit'
-      fullPath: '/manage/billing/invoices/$invoiceId/edit'
-      preLoaderRoute: typeof ManageBillingInvoicesInvoiceIdEditRouteImport
-      parentRoute: typeof ManageBillingInvoicesRoute
+    '/$realmId/manage/billing/entitlement-mappings/new': {
+      id: '/$realmId/manage/billing/entitlement-mappings/new'
+      path: '/new'
+      fullPath: '/$realmId/manage/billing/entitlement-mappings/new'
+      preLoaderRoute: typeof RealmIdManageBillingEntitlementMappingsNewRouteImport
+      parentRoute: typeof RealmIdManageBillingEntitlementMappingsRoute
+    }
+    '/$realmId/manage/billing/credit-buckets/overview': {
+      id: '/$realmId/manage/billing/credit-buckets/overview'
+      path: '/overview'
+      fullPath: '/$realmId/manage/billing/credit-buckets/overview'
+      preLoaderRoute: typeof RealmIdManageBillingCreditBucketsOverviewRouteImport
+      parentRoute: typeof RealmIdManageBillingCreditBucketsRoute
+    }
+    '/$realmId/manage/api-keys/$apiKeyId/edit': {
+      id: '/$realmId/manage/api-keys/$apiKeyId/edit'
+      path: '/$apiKeyId/edit'
+      fullPath: '/$realmId/manage/api-keys/$apiKeyId/edit'
+      preLoaderRoute: typeof RealmIdManageApiKeysApiKeyIdEditRouteImport
+      parentRoute: typeof RealmIdManageApiKeysRoute
     }
     '/$realmId/manage/billing/invoices/$invoiceId/edit': {
       id: '/$realmId/manage/billing/invoices/$invoiceId/edit'

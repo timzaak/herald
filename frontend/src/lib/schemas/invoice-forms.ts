@@ -185,7 +185,8 @@ export const applyInvoiceSchema = z.object({
 export type ApplyInvoiceFormData = z.infer<typeof applyInvoiceSchema>
 
 export type PrefilledInvoiceReference =
-  { type: 'paymentAttempt'; id: string } | { type: 'subscription'; id: string }
+  | { type: 'paymentAttempt'; id: string }
+  | { type: 'subscription'; id: string }
 
 export const voidInvoiceSchema = z.object({
   voidReason: z.string().max(500).optional().nullable(),

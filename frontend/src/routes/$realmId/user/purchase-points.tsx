@@ -58,7 +58,12 @@ export const Route = createFileRoute('/$realmId/user/purchase-points')({
 })
 
 type PurchaseStep =
-  'packages' | 'payment' | 'processing' | 'complete' | 'cancelled' | 'unsuccessful'
+  | 'packages'
+  | 'payment'
+  | 'processing'
+  | 'complete'
+  | 'cancelled'
+  | 'unsuccessful'
 
 export function PurchasePointsRoute() {
   const realmId = useResolvedRealmId()

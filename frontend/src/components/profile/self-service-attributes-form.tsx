@@ -6,7 +6,7 @@ import { m } from '@/paraglide/messages'
 import { setMyAttributes, type UserAttributeEntryDto } from '@/lib/api-generated'
 import { myUserAttributesQueryOptions, queryKeys } from '@/data/query-options'
 import { resolveApiError } from '@/lib/error-utils'
-import { UserAttributesSection } from '@/components/users/user-attributes-section'
+import { AttributeValuesEditor } from '@/components/shared/attribute-values-editor'
 import { useAttributeValues } from '@/components/users/use-attribute-values'
 import {
   buildAttributesRecordSchema,
@@ -90,7 +90,10 @@ function SelfServiceAttributesFormInner({ entries }: { entries: UserAttributeEnt
   return (
     <section className="space-y-4" data-testid="self-service-attributes-section">
       <h2 className="text-base font-semibold">{m['user_attributes.self_section_title']()}</h2>
-      <UserAttributesSection
+      {/* Editor directly, no UserAttributesSection chrome: the admin label
+          duplicates this h2; the save-order hint is admin jargon on a
+          user-facing profile. */}
+      <AttributeValuesEditor
         entries={entries}
         values={values}
         onChange={handleChange}
