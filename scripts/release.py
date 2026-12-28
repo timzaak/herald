@@ -52,7 +52,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+NUMBER = r"(?:0|[1-9][0-9]*)"
+SEMVER_RE = re.compile(rf"^v?({NUMBER})\.({NUMBER})\.({NUMBER})(-rc(?:\.{NUMBER})?)?$")
 
 CARGO_WORKSPACE_MANIFEST = REPO_ROOT / "backend" / "Cargo.toml"
 CARGO_SDK_MANIFEST = REPO_ROOT / "sdk" / "rust" / "Cargo.toml"
@@ -88,19 +89,21 @@ class Semver:
     major: int
     minor: int
     patch: int
+    suffix: str = ""
 
     @classmethod
     def parse(cls, text: str) -> "Semver":
         match = SEMVER_RE.fullmatch(text.strip())
         if not match:
-            raise ValueError(f"Invalid version '{text}'. Use X.Y.Z or vX.Y.Z.")
-        return cls(*(int(part) for part in match.groups()))
+            raise ValueError(f"Invalid version '{text}'. Use X.Y.Z, X.Y.Z-rc or X.Y.Z-rc.N (optional v prefix).")
+        major, minor, patch, suffix = match.groups()
+        return cls(int(major), int(minor), int(patch), suffix or "")
 
     def bump_patch(self) -> "Semver":
         return Semver(self.major, self.minor, self.patch + 1)
 
     def __str__(self) -> str:
-        return f"{self.major}.{self.minor}.{self.patch}"
+        return f"{self.major}.{self.minor}.{self.patch}{self.suffix}"
 
 
 @dataclass(frozen=True)
@@ -167,7 +170,9 @@ def latest_semver_tag(tags: list[str]) -> Semver | None:
     versions: list[Semver] = []
     for tag in tags:
         try:
-            versions.append(Semver.parse(tag))
+            version = Semver.parse(tag)
+            if not version.suffix:
+                versions.append(version)
         except ValueError:
             continue
     if not versions:
@@ -199,7 +204,7 @@ def display_path(path: Path) -> str:
 
 
 def previous_release_tag(tags: list[str], current_version: str) -> str | None:
-    """Highest semver tag strictly below the releasing version."""
+    """Highest stable tag strictly below the releasing version."""
     current = Semver.parse(current_version)
     current_key = (current.major, current.minor, current.patch)
     best_tag: str | None = None
@@ -208,6 +213,8 @@ def previous_release_tag(tags: list[str], current_version: str) -> str | None:
         try:
             version = Semver.parse(tag)
         except ValueError:
+            continue
+        if version.suffix:
             continue
         key = (version.major, version.minor, version.patch)
         if key >= current_key:
@@ -433,7 +440,7 @@ def resolve_target_version(raw_version: str | None, assume_yes: bool, tags: list
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Release project version with v-prefixed git tags.")
-    parser.add_argument("version", nargs="?", help="Target version, X.Y.Z or vX.Y.Z. Final tag is always vX.Y.Z.")
+    parser.add_argument("version", nargs="?", help="Target version, X.Y.Z, X.Y.Z-rc or X.Y.Z-rc.N (optional v prefix). Tags always include the v prefix.")
     parser.add_argument("--yes", action="store_true", help="Accept the auto-recommended version when version is omitted.")
     parser.add_argument("--no-push", action="store_true", help="Create the release commit and tag locally without pushing.")
     parser.add_argument("--dry-run", action="store_true", help="Preflight, resolved version and SDK publish decisions, without editing files (still exports the OpenAPI spec, which builds the backend once).")

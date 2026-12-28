@@ -106,7 +106,9 @@ jobs:
 
       - name: Extract and validate version
         run: |
-          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          number='(0|[1-9][0-9]*)'
+          pattern="^v${number}[.]${number}[.]${number}(-rc([.]${number})?)?$"
+          if [[ ! "${GITHUB_REF_NAME}" =~ $pattern ]]; then
             echo "Invalid release tag format: ${GITHUB_REF_NAME}" >&2
             exit 1
           fi
@@ -119,10 +121,11 @@ jobs:
           for f in *; do
             sources+=("${REGISTRY}/${IMAGE_NAME}@sha256:${f}")
           done
-          docker buildx imagetools create \
-            -t "${REGISTRY}/${IMAGE_NAME}:${VERSION}" \
-            -t "${REGISTRY}/${IMAGE_NAME}:latest" \
-            "${sources[@]}"
+          tags=(-t "${REGISTRY}/${IMAGE_NAME}:${VERSION}")
+          if [[ "$VERSION" != *-* ]]; then
+            tags+=(-t "${REGISTRY}/${IMAGE_NAME}:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
 
       # Untagged intermediate digests only — the build cache lives in the
       # separate herald-buildcache package and is pruned by
@@ -156,7 +159,7 @@ jobs:
         id: versions
         run: |
           current="${GITHUB_REF_NAME}"
-          # Highest previous release tag reachable from the release commit's
+          # Highest previous stable release tag reachable from the release commit's
           # parent; this release's own tag points at the release commit and is
           # therefore excluded by --merged.
           prev=$(git tag --merged "${current}^" --sort=-v:refname \
@@ -237,4 +240,5 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-rc') }}
           generate_release_notes: true

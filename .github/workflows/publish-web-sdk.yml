@@ -86,6 +86,9 @@ jobs:
         working-directory: sdk/web
         run: |
           args=(--access public)
+          if [[ $(node -p "require('./package.json').version") == *-rc* ]]; then
+            args+=(--tag rc)
+          fi
           if [ "${{ inputs.dry-run }}" = "true" ]; then
             args+=(--dry-run)
           fi
