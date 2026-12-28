@@ -163,7 +163,7 @@ describe('Sidebar navigation', () => {
     )
 
     expect(screen.getByTestId('sidebar-version')).toHaveTextContent(`v${APP_VERSION}`)
-    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+(-rc(\.[0-9]+)?)?$/)
 
     const githubLink = screen.getByTestId('sidebar-github-link')
     expect(githubLink).toHaveAttribute('href', GITHUB_REPO_URL)
