@@ -426,11 +426,11 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         let invoice_number =
             Self::reserve_invoice_number_tx(&mut tx, &input.realm_id, year).await?;
 
-        let invoice_row = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let invoice_row = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO invoice ({insert_cols}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33::numeric,$34,$35::numeric,$36,$37::numeric,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52) RETURNING {read_cols}",
             insert_cols = INVOICE_COLUMNS,
             read_cols = INVOICE_COLUMNS_READ
-        ))
+        )))
             .bind(id)
             .bind(&input.realm_id)
             .bind(&invoice_number)
@@ -529,10 +529,10 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         let now = chrono::Utc::now();
         let mut tx = self.db.get_postgres_connection_pool().begin().await?;
 
-        let existing = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let existing = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM invoice WHERE id = $1 AND realm_id = $2 FOR UPDATE",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(input.invoice_id)
         .bind(&input.realm_id)
         .fetch_optional(&mut *tx)
@@ -671,7 +671,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             )
         })?;
 
-        let updated = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let updated = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "UPDATE invoice SET
                 billing_name = $1, billing_address = $2, billing_email = $3, billing_phone = $4,
                 billing_tax_id = $5,
@@ -686,7 +686,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
              WHERE id = $27
              RETURNING {cols}",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(&billing_name)
         .bind(&billing_address)
         .bind(&billing_email)
@@ -743,10 +743,10 @@ impl InvoiceRepository for PostgresInvoiceRepository {
     ) -> Result<Option<InvoiceDetail>, CoreError> {
         let pool = self.db.get_postgres_connection_pool();
 
-        let invoice_row = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let invoice_row = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM invoice WHERE id = $1 AND realm_id = $2",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(invoice_id)
         .bind(realm_id)
         .fetch_optional(pool)
@@ -827,10 +827,10 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         let now = chrono::Utc::now();
         let mut tx = self.db.get_postgres_connection_pool().begin().await?;
 
-        let current = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let current = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM invoice WHERE id = $1 AND realm_id = $2 FOR UPDATE",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(input.invoice_id)
         .bind(&input.realm_id)
         .fetch_optional(&mut *tx)
@@ -916,7 +916,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             }
         };
 
-        let updated = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let updated = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "UPDATE invoice SET
                 status = $1,
                 issued_at = COALESCE($2, issued_at),
@@ -928,7 +928,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
              WHERE id = $8
              RETURNING {cols}",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(status_str)
         .bind(issued_at_set)
         .bind(paid_at_set)
@@ -1029,7 +1029,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
     ) -> Result<Vec<Invoice>, CoreError> {
         let today = now.date_naive();
 
-        let rows = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let rows = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM invoice
              WHERE status = 'issued'
                AND provider = 'manual'
@@ -1037,7 +1037,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
              ORDER BY due_date ASC
              LIMIT $2",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(today)
         .bind(limit)
         .fetch_all(self.db.get_postgres_connection_pool())
@@ -1194,14 +1194,14 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             .await
             .map_err(|e| CoreError::DatabaseError(format!("Failed invoice coverage check: {e}")))?;
             if !existing_external {
-                let manual_row = sqlx::query_as::<_, InvoiceRow>(&format!(
+                let manual_row = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
                     "SELECT {cols} FROM invoice
                      WHERE realm_id = $1
                        AND source IN ('admin_manual', 'user_application')
                        AND (payment_attempt_id = $2 OR subscription_id = $3)
                      LIMIT 1",
                     cols = INVOICE_COLUMNS_READ
-                ))
+                )))
                 .bind(&data.realm_id)
                 .bind(data.payment_attempt_id)
                 .bind(data.subscription_id)
@@ -1225,7 +1225,7 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             }
         }
 
-        let row = sqlx::query_as::<_, InvoiceRow>(&sql)
+        let row = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(sql))
             .bind(id) // $1  id
             .bind(&data.realm_id) // $2  realm_id
             .bind(&invoice_number) // $3  invoice_number
@@ -1270,10 +1270,10 @@ impl InvoiceRepository for PostgresInvoiceRepository {
         realm_id: &str,
         external_invoice_id: &str,
     ) -> Result<Option<Invoice>, CoreError> {
-        let row = sqlx::query_as::<_, InvoiceRow>(&format!(
+        let row = sqlx::query_as::<_, InvoiceRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {cols} FROM invoice WHERE realm_id = $1 AND external_invoice_id = $2",
             cols = INVOICE_COLUMNS_READ
-        ))
+        )))
         .bind(realm_id)
         .bind(external_invoice_id)
         .fetch_optional(self.db.get_postgres_connection_pool())
@@ -1447,7 +1447,7 @@ impl PostgresInvoiceRepository {
             "SELECT COUNT(*) as count FROM invoice WHERE {}",
             where_clause
         );
-        let mut count_query = sqlx::query_as::<_, CountRow>(&count_sql);
+        let mut count_query = sqlx::query_as::<_, CountRow>(sqlx::AssertSqlSafe(count_sql));
         count_query = count_query.bind(realm_id);
         if let Some(uid) = user_id {
             count_query = count_query.bind(uid);
@@ -1485,7 +1485,7 @@ impl PostgresInvoiceRepository {
             offset_idx = param_idx.saturating_add(1),
         );
 
-        let mut data_query = sqlx::query_as::<_, InvoiceSummaryRow>(&data_sql);
+        let mut data_query = sqlx::query_as::<_, InvoiceSummaryRow>(sqlx::AssertSqlSafe(data_sql));
         data_query = data_query.bind(realm_id);
         if let Some(uid) = user_id {
             data_query = data_query.bind(uid);

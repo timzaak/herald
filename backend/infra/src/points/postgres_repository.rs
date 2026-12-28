@@ -2804,7 +2804,8 @@ impl PointsRepository for PostgresPointsRepository {
         ));
         let offset = page.saturating_sub(1).saturating_mul(page_size);
 
-        let mut query = sqlx::query_as::<_, PointsTransactionRow>(&sql).bind(realm_id);
+        let mut query =
+            sqlx::query_as::<_, PointsTransactionRow>(sqlx::AssertSqlSafe(sql)).bind(realm_id);
         if let Some(user_id) = filters.user_id {
             query = query.bind(user_id);
         }

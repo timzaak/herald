@@ -130,7 +130,7 @@ pub async fn list_orders(
         AND (NOT $6 OR EXISTS (SELECT 1 FROM payment_refunds r WHERE r.realm_id=p.realm_id AND r.payment_attempt_id=p.id))
         ORDER BY p.created_at DESC,p.id DESC LIMIT 21 OFFSET $7"
     );
-    let mut items = sqlx::query_as::<_, PaymentOrder>(&sql)
+    let mut items = sqlx::query_as::<_, PaymentOrder>(sqlx::AssertSqlSafe(sql))
         .bind(admin.realm_id())
         .bind(filters.provider)
         .bind(filters.status)
@@ -168,7 +168,7 @@ pub async fn order_detail(
     // row (and, for roles, the subscription ids), so they stay sequenced.
     let (order, refunds, invoices, points_allowed, roles_allowed, users_allowed) = tokio::try_join!(
         async {
-            sqlx::query_as::<_, PaymentOrder>(&sql)
+            sqlx::query_as::<_, PaymentOrder>(sqlx::AssertSqlSafe(sql))
                 .bind(realm)
                 .bind(id)
                 .fetch_optional(&state.pool)

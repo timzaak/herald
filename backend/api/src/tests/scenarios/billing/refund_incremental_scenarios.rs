@@ -1069,12 +1069,12 @@ mod tests {
         .execute(&ctx._app_state.pool)
         .await
         .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"CREATE TRIGGER ri_rp5_block_revoke BEFORE DELETE ON user_roles
                FOR EACH ROW
                WHEN (OLD.source = 'payment' AND OLD.source_id = '{attempt_id}')
                EXECUTE FUNCTION ri_rp5_block_role_revoke()"#
-        ))
+        )))
         .execute(&ctx._app_state.pool)
         .await
         .unwrap();

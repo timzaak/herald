@@ -121,6 +121,7 @@ impl RealmRepository for PostgresRealmRepository {
         }
 
         if let Some(search_term) = &filters.search {
+            use sea_orm::ExprTrait;
             let search_pattern = format!("%{}%", search_term);
             query = query.filter(
                 realm::Column::Id
@@ -215,7 +216,7 @@ impl RealmRepository for PostgresRealmRepository {
         let backend = self.db.get_database_backend();
 
         for &sql in WIPE_TABLE_STATEMENTS {
-            txn.execute(Statement::from_sql_and_values(
+            txn.execute_raw(Statement::from_sql_and_values(
                 backend,
                 sql,
                 [id.to_string().into()],

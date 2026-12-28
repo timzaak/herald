@@ -115,7 +115,7 @@ async fn validate_resource_ownership(
         "SELECT user_id FROM {} WHERE id = $1 AND realm_id = $2",
         resource.table_name()
     );
-    let owner: Option<Option<Uuid>> = sqlx::query_scalar(&query)
+    let owner: Option<Option<Uuid>> = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
         .bind(resource_id)
         .bind(realm_id)
         .fetch_optional(pool)
@@ -1409,7 +1409,7 @@ pub async fn get_invoice_apply_eligibility(
         "SELECT user_id FROM {} WHERE id = $1 AND realm_id = $2",
         resource.table_name()
     );
-    let owner: Option<Option<Uuid>> = sqlx::query_scalar(&owner_sql)
+    let owner: Option<Option<Uuid>> = sqlx::query_scalar(sqlx::AssertSqlSafe(owner_sql))
         .bind(query.reference_id)
         .bind(&realm_id)
         .fetch_optional(&state.pool)

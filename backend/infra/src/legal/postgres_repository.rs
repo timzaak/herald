@@ -564,7 +564,10 @@ fn sqlx_error(err: &DbErr) -> Option<&sqlx::postgres::PgDatabaseError> {
         _ => return None,
     };
     match runtime {
-        RuntimeErr::SqlxError(sqlx::error::Error::Database(db)) => db.try_downcast_ref(),
+        RuntimeErr::SqlxError(err) => match err.as_ref() {
+            sqlx::error::Error::Database(db) => db.try_downcast_ref(),
+            _ => None,
+        },
         _ => None,
     }
 }

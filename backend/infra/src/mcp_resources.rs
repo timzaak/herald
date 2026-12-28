@@ -2,8 +2,8 @@
 // the api-admin CRUD face share these queries so whitelist semantics cannot drift.
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
+    QueryFilter, QueryOrder, Set,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -254,7 +254,7 @@ impl PostgresExternalMcpResourceRepository {
                 proposed.into(),
             ],
         );
-        let row = self.db.query_one(stmt).await?.ok_or_else(|| {
+        let row = self.db.query_one_raw(stmt).await?.ok_or_else(|| {
             CoreError::InternalServerError("grant upsert returned no row".to_string())
         })?;
         let stored: serde_json::Value = row.try_get("", "granted_scopes")?;

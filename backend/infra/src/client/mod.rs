@@ -455,9 +455,10 @@ pub(crate) fn is_unique_constraint_violation(error: &sea_orm::DbErr, constraint:
         sea_orm::DbErr::Query(runtime)
         | sea_orm::DbErr::Exec(runtime)
         | sea_orm::DbErr::Conn(runtime) => match runtime {
-            sea_orm::RuntimeErr::SqlxError(sqlx::error::Error::Database(db)) => {
-                db.code().as_deref() == Some("23505")
-            }
+            sea_orm::RuntimeErr::SqlxError(err) => match err.as_ref() {
+                sqlx::error::Error::Database(db) => db.code().as_deref() == Some("23505"),
+                _ => false,
+            },
             _ => false,
         },
         _ => false,

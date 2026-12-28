@@ -30,10 +30,13 @@ fn is_phone_unique_violation(err: &sea_orm::DbErr) -> bool {
         _ => return false,
     };
     match runtime {
-        sea_orm::RuntimeErr::SqlxError(sqlx::error::Error::Database(db)) => db
-            .try_downcast_ref::<sqlx::postgres::PgDatabaseError>()
-            .map(|pg| pg.code() == "23505")
-            .unwrap_or(false),
+        sea_orm::RuntimeErr::SqlxError(err) => match err.as_ref() {
+            sqlx::error::Error::Database(db) => db
+                .try_downcast_ref::<sqlx::postgres::PgDatabaseError>()
+                .map(|pg| pg.code() == "23505")
+                .unwrap_or(false),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -164,7 +167,7 @@ impl UserRepository for PostgresUserRepository {
         // excluded so the phone branch never resurrects an anonymized identifier.
         let row = self
             .db
-            .query_one(Statement::from_sql_and_values(
+            .query_one_raw(Statement::from_sql_and_values(
                 sea_orm::DatabaseBackend::Postgres,
                 r#"
                 SELECT id, password, status,
@@ -225,7 +228,7 @@ impl UserRepository for PostgresUserRepository {
         use sea_orm::ConnectionTrait;
         let result = self
             .db
-            .execute(Statement::from_sql_and_values(
+            .execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "UPDATE account SET phone = $1, phone_version = phone_version + 1, updated_at = NOW() WHERE realm_id = $2 AND id = $3",
                 [phone.into(), realm_id.into(), user_id.into()],
@@ -253,7 +256,7 @@ impl UserRepository for PostgresUserRepository {
         use sea_orm::ConnectionTrait;
         let result = self
             .db
-            .execute(Statement::from_sql_and_values(
+            .execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "UPDATE account SET phone = $1, phone_version = phone_version + 1, updated_at = NOW() WHERE realm_id = $2 AND id = $3 AND phone_version = $4",
                 [
@@ -497,7 +500,7 @@ impl UserRepository for PostgresUserRepository {
         acc_model.update(&txn).await?;
 
         // Purge attribute values including hidden values of deleted definitions (DEC-user-attributes-009).
-        txn.execute(Statement::from_sql_and_values(
+        txn.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "DELETE FROM user_attribute_value WHERE realm_id = $1 AND user_id = $2",
             [realm_id.into(), user_id.into()],
@@ -544,7 +547,7 @@ impl UserRepository for PostgresUserRepository {
 
         // OAuth provider bindings: the soft delete never fires the FK cascade,
         // so provider rows (open_id/union_id/email PII) are removed explicitly.
-        use sea_orm::ConnectionTrait;
+        use sea_orm::{ConnectionTrait, ExprTrait};
         let delete_stmt = sea_orm::sea_query::Query::delete()
             .from_table(sea_orm::sea_query::Alias::new("provider"))
             .cond_where(
@@ -552,8 +555,7 @@ impl UserRepository for PostgresUserRepository {
                     .eq(user_id),
             )
             .to_owned();
-        let backend = txn.get_database_backend();
-        txn.execute(backend.build(&delete_stmt)).await?;
+        txn.execute(&delete_stmt).await?;
 
         txn.commit().await?;
         Ok(())

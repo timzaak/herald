@@ -73,7 +73,7 @@ async fn count_available_ledger_rows_on_bucket(pool: &sqlx::PgPool, bucket_id: U
           WHERE bucket_id = $1 AND ({pred})",
         pred = DERIVED_AVAILABILITY_PREDICATE
     );
-    sqlx::query_scalar(&sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(bucket_id)
         .fetch_one(pool)
         .await

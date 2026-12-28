@@ -737,12 +737,12 @@ impl PostgresBillingRepository {
         .map_err(|e| CoreError::DatabaseError(e.to_string()))?
         .ok_or(CoreError::NotFound)?;
         if was_enabled && !mapping.enabled {
-            let active: bool = sqlx::query_scalar(&format!(
+            let active: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT EXISTS (SELECT 1 FROM subscription WHERE realm_id = $1 \
                  AND payment_provider = $2 AND external_product_id = $3 \
                  AND external_price_id IS NOT DISTINCT FROM $4 \
                  AND status IN ({ACCESS_GRANTING_SUBSCRIPTION_STATUSES_SQL}))"
-            ))
+            )))
             .bind(&mapping.realm_id)
             .bind(&mapping.payment_provider)
             .bind(&mapping.external_product_id)
@@ -1556,14 +1556,14 @@ impl BillingRepository for PostgresBillingRepository {
         };
 
         // The has_access constant lives next to `SubscriptionStatus::has_access` so SQL and Rust cannot drift.
-        let (total, access_rows): (i64, i64) = sqlx::query_as(&format!(
+        let (total, access_rows): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT COUNT(*),
                     COUNT(*) FILTER (
                         WHERE status IN ({HAS_ACCESS_SUBSCRIPTION_STATUSES_SQL})
                     )
              FROM subscription
              WHERE realm_id = $1 AND user_id = $2"
-        ))
+        )))
         .bind(realm_id)
         .bind(user_id)
         .fetch_one(self.db.get_postgres_connection_pool())
@@ -2053,7 +2053,8 @@ impl BillingRepository for PostgresBillingRepository {
         let pool = self.db.get_postgres_connection_pool();
 
         let count_sql = format!("SELECT COUNT(*) FROM subscription WHERE {}", where_clause);
-        let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql).bind(realm_id);
+        let mut count_query =
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql)).bind(realm_id);
         if let Some(ref ek) = entitlement_key_param {
             count_query = count_query.bind(ek);
         }
@@ -2077,7 +2078,7 @@ impl BillingRepository for PostgresBillingRepository {
             param_idx,
             param_idx.saturating_add(1)
         );
-        let mut data_query = sqlx::query(&data_sql).bind(realm_id);
+        let mut data_query = sqlx::query(sqlx::AssertSqlSafe(data_sql)).bind(realm_id);
         if let Some(ref ek) = entitlement_key_param {
             data_query = data_query.bind(ek);
         }
@@ -2281,7 +2282,7 @@ impl BillingRepository for PostgresBillingRepository {
         }
         if !disabling_price_ids.is_empty() || disabling_includes_null_price {
             // Access-granting statuses mirror SubscriptionStatus::has_access().
-            let active_count: i64 = sqlx::query_scalar(&format!(
+            let active_count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT COUNT(*) FROM subscription \
                  WHERE realm_id = $1 \
                    AND payment_provider = $2 \
@@ -2291,7 +2292,7 @@ impl BillingRepository for PostgresBillingRepository {
                         external_price_id = ANY($4) \
                      OR ($5 AND external_price_id IS NULL) \
                    )"
-            ))
+            )))
             .bind(&input.realm_id)
             .bind(&input.payment_provider)
             .bind(&input.external_product_id)
