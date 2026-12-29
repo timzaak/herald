@@ -125,6 +125,7 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
         with:
+          shared-key: "backend-test-archive"
           workspaces: |
             backend -> target
             sdk/rust -> target
@@ -257,7 +258,10 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
         with:
-          workspaces: backend -> target
+          shared-key: "backend-clippy"
+          workspaces: |
+            backend -> target
+            sdk/rust -> target
 
       - name: Run full workspace clippy
         working-directory: backend
