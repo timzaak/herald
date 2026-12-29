@@ -97,8 +97,7 @@ export interface UseEmailOtpVerifyMutationOptions {
 }
 
 type EmailOtpVerifyOutcome =
-  | { kind: 'success' }
-  | { kind: 'second-factor'; tempToken: string; secondFactors: string[] }
+  { kind: 'success' } | { kind: 'second-factor'; tempToken: string; secondFactors: string[] }
 
 /** On success the SDK applies the token set itself; onSuccess carries no payload (no PKCE branch). */
 export function useEmailOtpVerifyMutation({
