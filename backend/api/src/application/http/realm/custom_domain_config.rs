@@ -227,9 +227,15 @@ pub async fn handle_update_custom_domain_config(
 /// Query parameters for the internal custom-domain ask endpoint.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CustomDomainHostQuery {
-    /// The hostname to look up (e.g. `login.acme.com`). Compared as-is against
-    /// the normalized, lowercased `custom_domain_mapping.hostname` column.
-    pub host: String,
+    /// Hostname to look up, matching Caddy's native `on_demand_tls.ask` query param
+    /// (`?domain=login.acme.com`).
+    pub domain: Option<String>,
+    /// Legacy alias for `domain` (`?host=login.acme.com`).
+    pub host: Option<String>,
+    /// Optional shared secret (`?ask_key=...`) for Caddy's native `on_demand_tls.ask`, which
+    /// cannot attach custom request headers. When `X-Herald-Ask-Key` is present it takes
+    /// precedence over this parameter.
+    pub ask_key: Option<String>,
 }
 
 /// Response body for the Caddy On-Demand TLS ask authorization gate.
@@ -244,20 +250,23 @@ pub struct CustomDomainAuthorizeResponse {
 
 /// Caddy On-Demand TLS ask authorization endpoint.
 ///
-/// Returns `200 {"authorized": true}` when `host` matches a published+enabled
-/// `custom_domain_mapping` row; `404` on a miss (Caddy declines TLS issuance); `401` when the
-/// `X-Herald-Ask-Key` header is missing or mismatches the configured shared
-/// secret. Never exposes realm information — this is a certificate-abuse gate.
+/// Returns `200 {"authorized": true}` when `domain` (or legacy `host`) matches a
+/// published+enabled `custom_domain_mapping` row; `404` on a miss (Caddy declines TLS issuance);
+/// `401` when neither `X-Herald-Ask-Key` nor `?ask_key=` matches the configured shared secret.
+/// Never exposes realm information — this is a certificate-abuse gate.
 #[utoipa::path(
     get,
     path = "/api/internal/custom-domain/authorize",
     tag = "realms",
     params(
-        ("host" = String, Query, description = "Hostname to authorize for TLS issuance")
+        ("domain" = Option<String>, Query, description = "Hostname to authorize for TLS issuance (Caddy native on_demand_tls.ask parameter)"),
+        ("host" = Option<String>, Query, description = "Legacy alias for domain"),
+        ("ask_key" = Option<String>, Query, description = "Shared secret fallback when X-Herald-Ask-Key header cannot be sent (e.g. Caddy native on_demand_tls.ask)"),
     ),
     responses(
         (status = 200, description = "Host is authorized for TLS issuance", body = CustomDomainAuthorizeResponse),
-        (status = 401, description = "Missing or mismatched X-Herald-Ask-Key", body = ErrorResponse),
+        (status = 400, description = "Missing domain/host query parameter", body = ErrorResponse),
+        (status = 401, description = "Missing or mismatched X-Herald-Ask-Key / ask_key", body = ErrorResponse),
         (status = 404, description = "Host is not a published custom domain; Caddy declines issuance", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse),
     ),
@@ -269,16 +278,23 @@ pub async fn handle_custom_domain_authorize(
 ) -> Result<Json<CustomDomainAuthorizeResponse>, ApiError> {
     // Ask-key gate: constant-time compare, own sliding-window throttle; the
     // key is validated non-empty at startup.
-    herald_api_base::application::http::internal_auth::require_ask_key(
+    herald_api_base::application::http::internal_auth::require_ask_key_or_query(
         &headers,
+        query.ask_key.as_deref(),
         &state.custom_domain_ask_key,
         &ASK_KEY_FAILURE_THROTTLE,
     )?;
 
+    let raw_host = query
+        .domain
+        .as_deref()
+        .or(query.host.as_deref())
+        .ok_or_else(|| ApiError::bad_request("Missing domain or host query parameter"))?;
+
     // Predicate is `enabled` only (cname/tls are display-only — otherwise ask
     // ↔ TLS issuance would be circular); normalize case/trailing dot to match
     // what publish stored, else legitimately published hosts 404.
-    let host = normalize_custom_domain_host(&query.host)
+    let host = normalize_custom_domain_host(raw_host)
         .ok_or_else(|| ApiError::not_found("Custom domain not found"))?;
     let mapping = state
         .custom_domain_mapping_repo

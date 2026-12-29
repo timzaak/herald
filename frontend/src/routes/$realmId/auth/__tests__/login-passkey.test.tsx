@@ -72,6 +72,8 @@ vi.mock('@/hooks/use-oauth-login', () => ({
   useOAuthLogin: () => ({ initiateOAuthLogin: vi.fn() }),
 }))
 
+const mockPasskeyStatusQueryFn = vi.fn(() => Promise.resolve({ enabled: true }))
+
 vi.mock('@/data/query-options', () => ({
   publicConfigQueryOptions: () => ({
     queryKey: ['public-config', 'test-realm'],
@@ -105,7 +107,7 @@ vi.mock('@/data/query-options', () => ({
   // per-test MSW handlers on /login/passkey/options drive the real behaviour.
   passkeyStatusQueryOptions: () => ({
     queryKey: ['passkey-status', 'test-realm'],
-    queryFn: () => Promise.resolve({ enabled: true }),
+    queryFn: mockPasskeyStatusQueryFn,
   }),
   toAuthConsentAgreements: (agreements: LegalAgreementSummary[]) =>
     agreements.map((agreement) => ({
@@ -182,6 +184,8 @@ describe('LoginPage passkey second-factor routing', () => {
     vi.clearAllMocks()
     mockLoginFlow.mockReset()
     mockCompleteLoginAfterPasskey.mockReset()
+    mockPasskeyStatusQueryFn.mockReset()
+    mockPasskeyStatusQueryFn.mockResolvedValue({ enabled: true })
 
     // Keep WebAuthn "supported" so the Passkey2FaForm renders its button path.
     Object.defineProperty(window, 'PublicKeyCredential', {
@@ -444,6 +448,43 @@ describe('LoginPage passkey second-factor routing', () => {
       const agreement = await screen.findByTestId('passkey-reconsent-agreement-privacy_policy')
       expect(agreement).toBeInTheDocument()
       expect(screen.getByTestId('passkey-agree-and-continue-button')).toBeInTheDocument()
+    })
+  })
+
+  describe('passkey status loading gate', () => {
+    it('GIVEN passkey status is still loading WHEN LoginPage mounts THEN should NOT mount PasskeyLoginForm or call /login/passkey/options', async () => {
+      // WHY: Mounting optimistically while /passkey/status is in-flight fired
+      // POST /login/passkey/options before knowing whether passkey is enabled,
+      // causing console 404s (twice under React StrictMode) for disabled realms.
+      let resolveStatus!: (value: { enabled: boolean }) => void
+      mockPasskeyStatusQueryFn.mockImplementationOnce(
+        () =>
+          new Promise<{ enabled: boolean }>((resolve) => {
+            resolveStatus = resolve
+          })
+      )
+
+      const optionsRequested = vi.fn()
+      server.resetHandlers()
+      server.use(
+        http.post(`${API_BASE_URL}/api/auth/:realmId/login/passkey/options`, () => {
+          optionsRequested()
+          return HttpResponse.json({ message: 'passkey disabled' }, { status: 404 })
+        })
+      )
+
+      renderLoginPage()
+
+      await screen.findByTestId('login-submit-button')
+      expect(screen.queryByTestId('passkey-login-button')).not.toBeInTheDocument()
+      expect(optionsRequested).not.toHaveBeenCalled()
+
+      resolveStatus({ enabled: false })
+      await waitFor(() => {
+        expect(mockPasskeyStatusQueryFn).toHaveBeenCalledTimes(1)
+      })
+      expect(screen.queryByTestId('passkey-login-button')).not.toBeInTheDocument()
+      expect(optionsRequested).not.toHaveBeenCalled()
     })
   })
 })

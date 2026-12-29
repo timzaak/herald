@@ -76,7 +76,7 @@ impl Default for FailureThrottle {
 
 static INTERNAL_KEY_THROTTLE: FailureThrottle = FailureThrottle::new();
 
-/// Shared-secret gate (`X-Herald-Ask-Key`) for Caddy on-demand-TLS ask and OIDC signing-key rotation.
+/// Shared-secret gate (`X-Herald-Ask-Key`) for OIDC signing-key rotation and internal callers.
 /// Missing header = plain 401; only non-empty comparisons are throttled (pass the endpoint's own
 /// [`FailureThrottle`]) and compared in constant time.
 pub fn require_ask_key(
@@ -88,6 +88,31 @@ pub fn require_ask_key(
         .get("x-herald-ask-key")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
+    verify_ask_key(provided, expected, throttle)
+}
+
+/// Same gate as [`require_ask_key`], with a query-parameter fallback (`?ask_key=...`) for callers
+/// such as Caddy's native `on_demand_tls.ask` that cannot attach custom request headers.
+/// A non-empty `X-Herald-Ask-Key` header always takes precedence over the query parameter.
+pub fn require_ask_key_or_query(
+    headers: &HeaderMap,
+    query_key: Option<&str>,
+    expected: &str,
+    throttle: &FailureThrottle,
+) -> Result<(), ApiError> {
+    let header_key = headers
+        .get("x-herald-ask-key")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty());
+    let provided = header_key.or(query_key).unwrap_or("");
+    verify_ask_key(provided, expected, throttle)
+}
+
+fn verify_ask_key(
+    provided: &str,
+    expected: &str,
+    throttle: &FailureThrottle,
+) -> Result<(), ApiError> {
     let attempt_is_guess = !provided.is_empty();
     if attempt_is_guess && !throttle.allows_attempt() {
         return Err(ApiError::too_many_requests("Too many ask key attempts"));

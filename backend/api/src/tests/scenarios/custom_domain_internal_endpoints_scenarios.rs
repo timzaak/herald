@@ -229,6 +229,74 @@ async fn custom_domain_authorize_does_not_leak_realm(ctx: &mut TestContext) {
     );
 }
 
+/// Caddy native `on_demand_tls.ask` sends `?domain=<host>` with no custom headers, preserving
+/// `?ask_key=<secret>` configured in the ask URL.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn custom_domain_authorize_supports_caddy_native_domain_and_ask_key_query_params(
+    ctx: &mut TestContext,
+) {
+    let hostname = "login.caddy-native-ask-example.com";
+    insert_custom_domain_mapping(ctx, &ctx._realm_id, hostname, true).await;
+
+    let app = router_with_ask_key(ctx);
+
+    let ok_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "{AUTHORIZE_PATH}?ask_key={TEST_ASK_KEY}&domain=Login.Caddy-Native-Ask-Example.COM."
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+    let body: Value = crate::tests::response_json(ok_resp).await;
+    assert_eq!(body, serde_json::json!({ "authorized": true }));
+
+    let miss_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "{AUTHORIZE_PATH}?ask_key={TEST_ASK_KEY}&domain=unregistered.caddy-native.example.com"
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let miss_resp = app.clone().oneshot(miss_req).await.unwrap();
+    assert_eq!(miss_resp.status(), StatusCode::NOT_FOUND);
+
+    let wrong_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "{AUTHORIZE_PATH}?ask_key=wrong-key&domain={hostname}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let wrong_resp = app.clone().oneshot(wrong_req).await.unwrap();
+    assert_eq!(wrong_resp.status(), StatusCode::UNAUTHORIZED);
+
+    let precedence_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "{AUTHORIZE_PATH}?ask_key={TEST_ASK_KEY}&domain={hostname}"
+        ))
+        .header("x-herald-ask-key", "wrong-header-key")
+        .body(Body::empty())
+        .unwrap();
+    let precedence_resp = app.clone().oneshot(precedence_req).await.unwrap();
+    assert_eq!(
+        precedence_resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "a non-empty wrong X-Herald-Ask-Key header must not fall back to ?ask_key="
+    );
+
+    let missing_host_req = Request::builder()
+        .method("GET")
+        .uri(format!("{AUTHORIZE_PATH}?ask_key={TEST_ASK_KEY}"))
+        .body(Body::empty())
+        .unwrap();
+    let missing_host_resp = app.oneshot(missing_host_req).await.unwrap();
+    assert_eq!(missing_host_resp.status(), StatusCode::BAD_REQUEST);
+}
+
 #[test_context(TestContext)]
 #[tokio::test]
 async fn custom_domain_resolve_returns_realm_and_public_config_for_published_host(

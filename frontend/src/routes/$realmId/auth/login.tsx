@@ -216,9 +216,10 @@ export function LoginPage() {
   // (e.g. browser unsupported, or a rare race where the flag and the begin
   // endpoint disagree). Anonymous; safe to query unconditionally.
   const { data: passkeyStatus } = useQuery(passkeyStatusQueryOptions(realmId))
-  // `!== false` keeps the entry optimistically visible while the query loads
-  // (matches the pre-flag UX); it is hidden only on an explicit `enabled:false`.
-  const passkeyEnabled = passkeyStatus?.enabled !== false
+  // Strictly `=== true` so PasskeyLoginForm does not mount (and fire the
+  // begin-options probe that 404s when disabled) while the status query loads
+  // or if it fails (matches `ldapEnabled` above).
+  const passkeyEnabled = passkeyStatus?.enabled === true
 
   // Per-realm white-label config. Derived once so every auth
   // sub-state (consent, TOTP, passkey 2FA, main form) reuses the same brand
