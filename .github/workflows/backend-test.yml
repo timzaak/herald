@@ -5,6 +5,22 @@ on:
   # Reusable by ci.yml on push/PR so manual/t-release full runs and CI gates
   # share one sharded definition.
   workflow_call:
+    inputs:
+      mode:
+        description: "Test selection mode: 'full' (entire workspace) or 'selected' (packages list)"
+        required: false
+        type: string
+        default: "full"
+      packages:
+        description: "Space-separated Cargo package names to test when mode is 'selected'"
+        required: false
+        type: string
+        default: ""
+      shards:
+        description: "Shard count (1 or 20); matrix is derived from this validated count"
+        required: false
+        type: number
+        default: 20
   # schedule:
   #   - cron: "0 17 * * *"  # UTC 17:00 = 北京时间 01:00
 
@@ -49,7 +65,50 @@ jobs:
       needs.check-backend-changes.outputs.has_changes == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      shard_count: ${{ steps.plan.outputs.shard_count }}
+      shard_matrix: ${{ steps.plan.outputs.shard_matrix }}
+      extra_nextest_args: ${{ steps.plan.outputs.extra_nextest_args }}
     steps:
+      - name: Plan test archive and shard matrix
+        id: plan
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'full' }}
+          INPUT_PACKAGES: ${{ inputs.packages || '' }}
+          INPUT_SHARDS: ${{ inputs.shards || '20' }}
+        run: |
+          set -euo pipefail
+          MODE="${INPUT_MODE}"
+          SHARDS="${INPUT_SHARDS}"
+          if [[ "$MODE" != "full" && "$MODE" != "selected" ]]; then
+            echo "Invalid mode: $MODE (expected 'full' or 'selected')" >&2
+            exit 1
+          fi
+          if [[ "$MODE" == "selected" && -z "${INPUT_PACKAGES// /}" ]]; then
+            echo "mode=selected requires non-empty packages input" >&2
+            exit 1
+          fi
+          if [[ "$SHARDS" != "1" && "$SHARDS" != "20" ]]; then
+            echo "Invalid shards: $SHARDS (expected 1 or 20)" >&2
+            exit 1
+          fi
+          if [[ "$MODE" == "full" ]]; then
+            SHARDS="20"
+            EXTRA_ARGS=""
+          else
+            # Routed subset runs may leave some shards with zero tests.
+            EXTRA_ARGS="--no-tests=pass"
+          fi
+          if [[ "$SHARDS" == "1" ]]; then
+            MATRIX="[1]"
+          else
+            MATRIX="[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]"
+          fi
+          echo "shard_count=$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "shard_matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "extra_nextest_args=$EXTRA_ARGS" >> "$GITHUB_OUTPUT"
+          echo "Plan: mode=$MODE shards=$SHARDS packages=${INPUT_PACKAGES:-<workspace>}"
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
 
@@ -70,11 +129,30 @@ jobs:
             backend -> target
             sdk/rust -> target
 
-      # Build test binaries once so the 20 shards skip redundant compilation
+      # Build test binaries once so the shards skip redundant compilation
       # and avoid 20x concurrent herald-api-base/build.rs network fetches.
       - name: Archive backend tests
         working-directory: backend
-        run: cargo nextest archive --workspace --archive-file ../nextest-archive.tar.zst
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'full' }}
+          INPUT_PACKAGES: ${{ inputs.packages || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$INPUT_MODE" == "selected" ]]; then
+            PKG_ARGS=()
+            for pkg in $INPUT_PACKAGES; do
+              if [[ ! "$pkg" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+                echo "Invalid package name: $pkg" >&2
+                exit 1
+              fi
+              PKG_ARGS+=(-p "$pkg")
+            done
+            echo "Archiving selected crates: ${PKG_ARGS[*]}"
+            cargo nextest archive "${PKG_ARGS[@]}" --archive-file ../nextest-archive.tar.zst
+          else
+            echo "Archiving full workspace"
+            cargo nextest archive --workspace --archive-file ../nextest-archive.tar.zst
+          fi
 
       - name: Upload nextest archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (github.com/actions/upload-artifact)
@@ -94,7 +172,7 @@ jobs:
         run: cargo nextest run
 
   nextest:
-    name: Nextest (shard ${{ matrix.shard }}/20)
+    name: Nextest (shard ${{ matrix.shard }}/${{ needs.build-tests.outputs.shard_count }})
     needs: [build-tests]
     # check-backend-changes is skipped on push/PR/dispatch; without always(),
     # GitHub Actions skips downstream jobs transitively.
@@ -106,7 +184,7 @@ jobs:
       # the full failure surface is visible in one run.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        shard: ${{ fromJSON(needs.build-tests.outputs.shard_matrix) }}
 
     steps:
       - name: Checkout code
@@ -133,8 +211,17 @@ jobs:
           name: nextest-archive
           path: .
 
-      - name: Run nextest shard ${{ matrix.shard }}/20
-        run: python scripts/backend-test.py -- --archive-file ../nextest-archive.tar.zst --workspace-remap . --partition hash:${{ matrix.shard }}/20
+      - name: Run nextest shard ${{ matrix.shard }}/${{ needs.build-tests.outputs.shard_count }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ needs.build-tests.outputs.shard_count }}
+          EXTRA_NEXTEST_ARGS: ${{ needs.build-tests.outputs.extra_nextest_args }}
+        run: |
+          if [[ -n "$EXTRA_NEXTEST_ARGS" ]]; then
+            python scripts/backend-test.py -- --archive-file ../nextest-archive.tar.zst --workspace-remap . --partition "hash:${SHARD}/${SHARD_COUNT}" $EXTRA_NEXTEST_ARGS
+          else
+            python scripts/backend-test.py -- --archive-file ../nextest-archive.tar.zst --workspace-remap . --partition "hash:${SHARD}/${SHARD_COUNT}"
+          fi
 
       - name: Upload backend test log
         if: always()
