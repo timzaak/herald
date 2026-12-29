@@ -1117,6 +1117,13 @@
   },
   "settings": {
     "page_title": "设置",
+    "search": "搜索设置",
+    "clear_search": "清空搜索",
+    "no_matches": "未找到匹配的设置",
+    "group_realm": "域管理",
+    "group_access": "登录与安全",
+    "group_messages": "消息渠道",
+    "realm_details": "域信息",
     "tab_general": "通用",
     "tab_totp": "TOTP",
     "tab_passkey": "Passkey",

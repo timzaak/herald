@@ -34,7 +34,8 @@ import { SmsRoutingPanel } from '@/components/settings/sms-routing-panel'
 import { useAuth } from '@/hooks/use-auth'
 import { ADMIN_REALM_ID, PERMISSION } from '@/lib/constants/auth-constants'
 import { toast } from 'sonner'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TabsContent } from '@/components/ui/tabs'
+import { SettingsNavigation } from '@/components/settings/settings-navigation'
 import type {
   TOTPConfigForm,
   RegistrationConfigForm,
@@ -67,7 +68,7 @@ import {
   normalizeCustomDomainConfig,
   toUpdateCustomDomainConfigRequest,
 } from '@/lib/realm-config-utils'
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { PageHeader, AccessDenied, RetryAlert } from '@/components/shared'
 import {
   queryKeys,
@@ -90,7 +91,7 @@ import { useFormMutation } from '@/hooks/use-form-mutation'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { TextField } from '@/components/shared/form-fields/text-field'
 import { TextareaField } from '@/components/shared/form-fields/textarea-field'
 import { m } from '@/paraglide/messages'
@@ -140,10 +141,19 @@ function GeneralTab({ realmId }: { realmId: string }) {
 
   return (
     <Card>
-      <CardContent className="space-y-4 max-w-lg pt-6">
+      <CardHeader>
+        <CardTitle>{m['settings.realm_details']()}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-5">
         <div className="space-y-2">
-          <Label>{m['settings.general_realm_id_label']()}</Label>
-          <Input value={realmId} disabled data-testid="general-realm-id" />
+          <Label htmlFor="general-realm-id">{m['settings.general_realm_id_label']()}</Label>
+          <Input
+            id="general-realm-id"
+            className="bg-muted font-mono"
+            value={realmId}
+            readOnly
+            data-testid="general-realm-id"
+          />
         </div>
 
         <AppForm>
@@ -174,7 +184,7 @@ function GeneralTab({ realmId }: { realmId: string }) {
               />
             </div>
             {canUpdate && (
-              <div className="mt-4">
+              <div className="mt-5 flex justify-end border-t pt-4">
                 <Button
                   type="submit"
                   form="general-realm-form"
@@ -221,6 +231,7 @@ export function SettingsPage() {
   const fallbackRealmId = useResolvedRealmId()
   const routeParams = useOptionalRouteParams<{ realmId?: string }>(Route)
   const realmId = routeParams.realmId ?? fallbackRealmId
+  const isAdminRealm = realmId === ADMIN_REALM_ID
   const queryClient = useQueryClient()
   const auth = useAuth()
   const [activeTab, setActiveTab] = useState('general')
@@ -791,57 +802,10 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6" data-testid="settings-page">
+    <div className="mx-auto max-w-6xl space-y-4" data-testid="settings-page">
       <PageHeader title={m['settings.page_title']()} />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList>
-          <TabsTrigger value="general" data-testid="general-tab">
-            {m['settings.tab_general']()}
-          </TabsTrigger>
-          <TabsTrigger value="totp" data-testid="totp-tab">
-            {m['settings.tab_totp']()}
-          </TabsTrigger>
-          <TabsTrigger value="passkey" data-testid="passkey-tab">
-            {m['settings.tab_passkey']()}
-          </TabsTrigger>
-          <TabsTrigger value="registration" data-testid="registration-tab">
-            {m['settings.tab_registration']()}
-          </TabsTrigger>
-          <TabsTrigger value="email" data-testid="email-tab">
-            {m['settings.tab_email']()}
-          </TabsTrigger>
-          <TabsTrigger value="sms" data-testid="sms-tab">
-            {m['settings.tab_sms']()}
-          </TabsTrigger>
-          <TabsTrigger value="ldap" data-testid="ldap-tab">
-            {m['settings.ldap.tab']()}
-          </TabsTrigger>
-          <TabsTrigger value="providers" data-testid="providers-tab">
-            {m['settings.tab_providers']()}
-          </TabsTrigger>
-          <TabsTrigger value="user-attributes" data-testid="user-attributes-tab">
-            {m['settings.tab_user_attributes']()}
-          </TabsTrigger>
-          <TabsTrigger value="legal" data-testid="legal-tab">
-            {m['settings.legal.tab_legal']()}
-          </TabsTrigger>
-          <TabsTrigger value="white-label" data-testid="white-label-tab">
-            {m['settings.white_label.tab_white_label']()}
-          </TabsTrigger>
-          <TabsTrigger value="custom-domain" data-testid="custom-domain-tab">
-            {m['settings.custom_domain.tab_custom_domain']()}
-          </TabsTrigger>
-          <TabsTrigger value="external-mcp" data-testid="external-mcp-tab">
-            {m['settings.external_mcp.tab_external_mcp']()}
-          </TabsTrigger>
-          {realmId === ADMIN_REALM_ID && (
-            <TabsTrigger value="platform-signup" data-testid="platform-signup-tab">
-              {m['settings.tab_platform_signup']()}
-            </TabsTrigger>
-          )}
-        </TabsList>
-
+      <SettingsNavigation active={activeTab} onChange={setActiveTab} isAdminRealm={isAdminRealm}>
         <TabsContent value="general">
           <GeneralTab realmId={realmId} />
         </TabsContent>
@@ -1030,7 +994,7 @@ export function SettingsPage() {
           <ExternalMcpResourcesTab realmId={realmId} canManage={canUpdateConfig} />
         </TabsContent>
 
-        {realmId === ADMIN_REALM_ID && (
+        {isAdminRealm && (
           <TabsContent value="platform-signup">
             <div className="space-y-6">
               <SingleSwitchConfigForm
@@ -1054,7 +1018,7 @@ export function SettingsPage() {
             </div>
           </TabsContent>
         )}
-      </Tabs>
+      </SettingsNavigation>
     </div>
   )
 }

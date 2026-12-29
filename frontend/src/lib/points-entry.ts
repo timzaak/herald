@@ -4,8 +4,7 @@
  * so menu visibility and route guards never drift.
  */
 type BillingFeatures =
-  | { hasWallet?: boolean; purchaseVisible?: boolean; subscriptionVisible?: boolean }
-  | undefined
+  { hasWallet?: boolean; purchaseVisible?: boolean; subscriptionVisible?: boolean } | undefined
 
 // purchaseVisible covers one-time packs. subscriptionVisible covers all enabled mappings.
 export function canBrowseProducts(user: BillingFeatures): boolean {

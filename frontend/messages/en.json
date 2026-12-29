@@ -1117,6 +1117,13 @@
   },
   "settings": {
     "page_title": "Settings",
+    "search": "Search settings",
+    "clear_search": "Clear search",
+    "no_matches": "No matching settings",
+    "group_realm": "Realm",
+    "group_access": "Sign-in & security",
+    "group_messages": "Communication",
+    "realm_details": "Realm details",
     "tab_general": "General",
     "tab_totp": "TOTP",
     "tab_passkey": "Passkey",

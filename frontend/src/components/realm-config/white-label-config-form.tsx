@@ -41,9 +41,7 @@ const BACKGROUND_NONE = 'none'
 const BACKGROUND_IMAGE = 'image'
 const BACKGROUND_GRADIENT = 'gradient'
 type BackgroundTypeOption =
-  | typeof BACKGROUND_NONE
-  | typeof BACKGROUND_IMAGE
-  | typeof BACKGROUND_GRADIENT
+  typeof BACKGROUND_NONE | typeof BACKGROUND_IMAGE | typeof BACKGROUND_GRADIENT
 
 export interface WhiteLabelConfigFormProps {
   initialConfig: WhiteLabelConfigFormValues

@@ -48,11 +48,7 @@ function getStatusBadge(status: InvoiceStatus, label: string) {
   }
 
   const variant = INVOICE_STATUS_COLORS[status] as
-    | 'default'
-    | 'secondary'
-    | 'destructive'
-    | 'outline'
-    | undefined
+    'default' | 'secondary' | 'destructive' | 'outline' | undefined
 
   return <Badge variant={variant ?? 'secondary'}>{label}</Badge>
 }

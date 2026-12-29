@@ -22,16 +22,14 @@ export function ApiKeyRevealPage({ realmId }: ApiKeyRevealPageProps) {
   const keyData = useRouterState({
     select: (s) =>
       (s.location.state as unknown as Record<string, unknown> | undefined)?.keyData as
-        | CreateApiKeyResponse
-        | undefined,
+        CreateApiKeyResponse | undefined,
   })
 
   // Carried from the create flow; shown persistently (not a toast) so the failure isn't swallowed.
   const roleBindingError = useRouterState({
     select: (s) =>
       (s.location.state as unknown as Record<string, unknown> | undefined)?.roleBindingError as
-        | string
-        | undefined,
+        string | undefined,
   })
 
   useEffect(() => {

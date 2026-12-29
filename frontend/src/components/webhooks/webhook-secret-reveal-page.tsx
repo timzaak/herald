@@ -22,8 +22,7 @@ export function WebhookSecretRevealPage({ realmId }: WebhookSecretRevealPageProp
   const secretData = useRouterState({
     select: (s) =>
       (s.location.state as unknown as Record<string, unknown> | undefined)?.secretData as
-        | WebhookSubscriptionItemWithSecret
-        | undefined,
+        WebhookSubscriptionItemWithSecret | undefined,
   })
 
   useEffect(() => {
